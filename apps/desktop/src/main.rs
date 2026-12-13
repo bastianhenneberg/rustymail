@@ -11,8 +11,10 @@
 //! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
 //! auf iOS oder Android anders entschieden werden.
 
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -476,6 +478,18 @@ struct Postfach {
     nachrichten: Vec<NachrichtAnsicht>,
     gespraech_laedt: bool,
     schreiben: Option<Schreibmaske>,
+    /// Welche Nachrichten des offenen Gesprächs ausgeklappt sind. Ältere
+    /// stehen zugeklappt als eine Zeile da — ein Verlauf mit zwölf Mails
+    /// soll nicht zwölf Bildschirme lang sein.
+    aufgeklappt: HashSet<String>,
+    /// Nachrichten, deren Zitate eingeblendet sind.
+    zitate_offen: HashSet<String>,
+    /// Geladene Bilder, je Nachricht und Quelle.
+    bilder: HashMap<(String, String), Arc<Image>>,
+    /// Nachrichten, für die externe Bilder ausdrücklich erlaubt wurden.
+    fremdbilder: HashSet<String>,
+    /// Ein angeklickter Verweis, der auf Bestätigung wartet.
+    verweis_frage: Option<String>,
     laedt: bool,
     felder: Felder,
     hinweis: Option<String>,
@@ -511,6 +525,11 @@ impl Postfach {
             nachrichten: Vec::new(),
             gespraech_laedt: false,
             schreiben: None,
+            aufgeklappt: HashSet::new(),
+            zitate_offen: HashSet::new(),
+            bilder: HashMap::new(),
+            fremdbilder: HashSet::new(),
+            verweis_frage: None,
             laedt: false,
             felder: Felder::neu(window, cx),
             hinweis,
@@ -685,6 +704,11 @@ impl Postfach {
         };
         self.gewaehltes_gespraech = Some(thread_id.clone());
         self.nachrichten.clear();
+        self.aufgeklappt.clear();
+        self.zitate_offen.clear();
+        self.bilder.clear();
+        self.fremdbilder.clear();
+        self.verweis_frage = None;
         self.gespraech_laedt = true;
         self.hinweis = None;
         cx.notify();
@@ -712,7 +736,28 @@ impl Postfach {
         match ergebnis {
             Ok(nachrichten) => {
                 tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
+                // Die neueste Nachricht offen, die übrigen zu — es sei denn,
+                // jemand hat sie schon aufgeklappt.
+                self.aufgeklappt
+                    .retain(|id| nachrichten.iter().any(|nachricht| &nachricht.id == id));
+                if let Some(neueste) = nachrichten.last() {
+                    self.aufgeklappt.insert(neueste.id.clone());
+                }
+                // Inline-Bilder stecken in der Mail selbst und verraten
+                // niemandem etwas: Die werden gleich geholt.
+                let inline: Vec<(String, String)> = nachrichten
+                    .iter()
+                    .flat_map(|nachricht| {
+                        bildquellen(nachricht)
+                            .into_iter()
+                            .filter(|quelle| quelle.starts_with("cid:"))
+                            .map(|quelle| (nachricht.id.clone(), quelle))
+                    })
+                    .collect();
                 self.nachrichten = nachrichten;
+                for (nachricht_id, quelle) in inline {
+                    self.bild_laden(nachricht_id, quelle, window, cx);
+                }
 
                 // Geöffnet heisst gelesen — aber nur, wenn es vorher
                 // ungelesen war. Sonst landet bei jedem Öffnen ein
@@ -756,6 +801,7 @@ impl Postfach {
         &mut self,
         art: Schreibart,
         bezug: Option<String>,
+        an: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -776,7 +822,13 @@ impl Postfach {
             },
             |dies, ergebnis, window, cx| match ergebnis {
                 Ok(vorlage) => {
-                    dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, window, cx))
+                    let maske = Schreibmaske::aus_vorlage(vorlage, window, cx);
+                    if let Some(an) = an {
+                        maske
+                            .an
+                            .update(cx, |feld, cx| feld.set_value(an, window, cx));
+                    }
+                    dies.schreiben = Some(maske);
                 }
                 Err(grund) => dies.hinweis = Some(grund),
             },
@@ -962,9 +1014,144 @@ impl Postfach {
     /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
     /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
     /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
-    fn verweis_geklickt(&mut self, ziel: String, cx: &mut Context<Self>) {
-        self.hinweis = Some(format!("Verweis führt zu: {ziel}"));
+    /// Ein Verweis wird nicht sofort geöffnet. Erst steht das echte Ziel da
+    /// — der sichtbare Text eines Verweises sagt nichts darüber, wohin er
+    /// führt, und genau davon lebt jede Phishing-Mail.
+    fn verweis_geklickt(&mut self, ziel: String, window: &mut Window, cx: &mut Context<Self>) {
+        let klein = ziel.trim().to_ascii_lowercase();
+        if let Some(adresse) = klein.strip_prefix("mailto:").map(|_| &ziel.trim()[7..]) {
+            let adresse = adresse.split('?').next().unwrap_or_default().to_owned();
+            self.schreiben_oeffnen(Schreibart::Neu, None, Some(adresse), window, cx);
+        } else if klein.starts_with("https://") || klein.starts_with("http://") {
+            self.verweis_frage = Some(ziel);
+        } else {
+            self.hinweis = Some(format!("„{ziel}“ wird nicht geöffnet."));
+        }
         cx.notify();
+    }
+
+    fn aufklappen(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
+        if !self.aufgeklappt.remove(&nachricht_id) {
+            self.aufgeklappt.insert(nachricht_id);
+        }
+        cx.notify();
+    }
+
+    fn zitate_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
+        if !self.zitate_offen.remove(&nachricht_id) {
+            self.zitate_offen.insert(nachricht_id);
+        }
+        cx.notify();
+    }
+
+    /// Ein Bild holen: `cid:` aus der Mail, alles andere vom fremden Server.
+    fn bild_laden(
+        &mut self,
+        nachricht_id: String,
+        quelle: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let schluessel = (nachricht_id.clone(), quelle.clone());
+        if self.bilder.contains_key(&schluessel) {
+            return;
+        }
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                if quelle.starts_with("cid:") {
+                    kern.inline_bild(nachricht_id, quelle).await
+                } else {
+                    kern.fremdes_bild(quelle).await
+                }
+                .map_err(|fehler| fehler.to_string())
+            },
+            move |dies, ergebnis, _window, _cx| match ergebnis {
+                Ok(inhalt) => match bildformat(&inhalt.medientyp) {
+                    Some(format) => {
+                        dies.bilder.insert(
+                            schluessel,
+                            Arc::new(Image::from_bytes(format, inhalt.inhalt)),
+                        );
+                    }
+                    None => tracing::debug!(typ = %inhalt.medientyp, "Bildformat unbekannt"),
+                },
+                Err(grund) => tracing::warn!(%grund, "Bild nicht ladbar"),
+            },
+        );
+    }
+
+    fn fremdbilder_erlauben(
+        &mut self,
+        nachricht_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fremdbilder.insert(nachricht_id.clone());
+        let quellen: Vec<String> = self
+            .nachrichten
+            .iter()
+            .find(|nachricht| nachricht.id == nachricht_id)
+            .map(bildquellen)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|quelle| !quelle.starts_with("cid:"))
+            .collect();
+        for quelle in quellen {
+            self.bild_laden(nachricht_id.clone(), quelle, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Öffnen legt den Anhang in den Zwischenspeicher und übergibt ihn dem
+    /// System; Speichern legt ihn in den Download-Ordner.
+    fn anhang_holen(
+        &mut self,
+        anhang: AnhangAnsicht,
+        speichern: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let ordner = if speichern {
+            downloadordner()
+        } else {
+            zwischenspeicher().join(ordnername(&anhang.id))
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                let inhalt = kern
+                    .anhang(anhang.id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
+                std::fs::create_dir_all(&ordner).map_err(|fehler| fehler.to_string())?;
+                let ziel = if speichern {
+                    freier_name(&ordner, &inhalt.dateiname)
+                } else {
+                    ordner.join(&inhalt.dateiname)
+                };
+                std::fs::write(&ziel, &inhalt.inhalt).map_err(|fehler| fehler.to_string())?;
+                Ok::<PathBuf, String>(ziel)
+            },
+            move |dies, ergebnis, _window, cx| match ergebnis {
+                Ok(ziel) => {
+                    if speichern {
+                        dies.hinweis = Some(format!("Gespeichert: {}", ziel.display()));
+                    } else {
+                        cx.open_with_system(&ziel);
+                    }
+                }
+                Err(grund) => dies.hinweis = Some(grund),
+            },
+        );
     }
 
     fn anlegen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1146,7 +1333,7 @@ impl Postfach {
                         .xsmall()
                         .label("✎ Neue E-Mail")
                         .on_click(cx.listener(|dies, _, window, cx| {
-                            dies.schreiben_oeffnen(Schreibart::Neu, None, window, cx)
+                            dies.schreiben_oeffnen(Schreibart::Neu, None, None, window, cx)
                         })),
                 )
             });
@@ -1316,57 +1503,53 @@ impl Postfach {
             ));
         }
 
+        if let Some(ziel) = &self.verweis_frage {
+            let ziel_offen = ziel.clone();
+            inhalt = inhalt.child(
+                v_flex()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary)
+                    .child(leise("Dieser Verweis führt zu:", cx))
+                    .child(div().text_sm().whitespace_normal().child(ziel.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("verweis-oeffnen")
+                                    .primary()
+                                    .xsmall()
+                                    .label("Im Browser öffnen")
+                                    .on_click(cx.listener(move |dies, _, _window, cx| {
+                                        cx.open_url(&ziel_offen);
+                                        dies.verweis_frage = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("verweis-abbrechen")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Abbrechen")
+                                    .on_click(cx.listener(|dies, _, _window, cx| {
+                                        dies.verweis_frage = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
-            let mut block = v_flex()
-                .gap_1()
-                .pb_3()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(nachricht.betreff.clone()),
-                )
-                .child(leise(
-                    format!(
-                        "{} · {}",
-                        adresse_lesbar(&nachricht.von),
-                        zeitpunkt(nachricht.gesendet_am)
-                    ),
-                    cx,
-                ))
-                .when(!nachricht.an.is_empty(), |block| {
-                    block.child(leise(format!("an {}", adressfeld(&nachricht.an)), cx))
-                })
-                .when(!nachricht.kopie.is_empty(), |block| {
-                    block.child(leise(format!("Kopie {}", adressfeld(&nachricht.kopie)), cx))
-                })
-                .child(self.nachrichtenknoepfe(stelle, nachricht, cx));
-
-            // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
-            // Form vorliegt, hat der Kern entschieden.
-            block = match &nachricht.koerper {
-                mail_core::Koerper::Text { inhalt } => {
-                    block.child(div().text_sm().whitespace_normal().child(inhalt.clone()))
-                }
-                mail_core::Koerper::Html { dokument, .. } => {
-                    block.child(self.dokument_zeichnen(stelle, dokument, cx))
-                }
+            let karte = if self.aufgeklappt.contains(&nachricht.id) {
+                self.karte_offen(stelle, nachricht, cx).into_any_element()
+            } else {
+                self.karte_zu(stelle, nachricht, cx).into_any_element()
             };
-
-            for anhang in &nachricht.anhaenge {
-                block = block.child(leise(
-                    format!(
-                        "📎 {} · {}",
-                        anhang.dateiname,
-                        groesse_lesbar(anhang.groesse)
-                    ),
-                    cx,
-                ));
-            }
-
-            inhalt = inhalt.child(block);
+            inhalt = inhalt.child(karte);
         }
 
         if let Some(hinweis) = &self.hinweis {
@@ -1379,6 +1562,281 @@ impl Postfach {
             .h_full()
             .overflow_y_scroll()
             .child(inhalt)
+    }
+
+    /// Eine zugeklappte Nachricht: eine Zeile mit Absender, Anfang und Zeit.
+    fn karte_zu(
+        &self,
+        stelle: usize,
+        nachricht: &NachrichtAnsicht,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = nachricht.id.clone();
+        let vorschau: String = nachricht
+            .koerper_text()
+            .lines()
+            .map(str::trim)
+            .filter(|zeile| !zeile.is_empty() && !zeile.starts_with('>'))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(140)
+            .collect();
+        let theme = cx.theme();
+        h_flex()
+            .id(("zu", stelle))
+            .gap_3()
+            .py_2()
+            .px_2()
+            .rounded_md()
+            .border_b_1()
+            .border_color(theme.border)
+            .hover(|stil| stil.bg(theme.list_hover))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name_oder_adresse(&nachricht.von)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(vorschau),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(zeitpunkt(nachricht.gesendet_am)),
+            )
+            .on_click(cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)))
+    }
+
+    /// Eine ausgeklappte Nachricht. Ein Klick auf den Kopf klappt sie zu.
+    fn karte_offen(
+        &self,
+        stelle: usize,
+        nachricht: &NachrichtAnsicht,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = nachricht.id.clone();
+        let zitate_zeigen = self.zitate_offen.contains(&nachricht.id);
+        let theme = cx.theme();
+
+        let kopf = v_flex()
+            .id(("kopf", stelle))
+            .gap_0p5()
+            .cursor_pointer()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(adresse_lesbar(&nachricht.von)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(zeitpunkt_lang(nachricht.gesendet_am)),
+                    ),
+            )
+            .when(!nachricht.an.is_empty(), |kopf| {
+                kopf.child(leise(format!("an {}", adressfeld(&nachricht.an)), cx))
+            })
+            .when(!nachricht.kopie.is_empty(), |kopf| {
+                kopf.child(leise(format!("Kopie {}", adressfeld(&nachricht.kopie)), cx))
+            })
+            .on_click(cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)));
+
+        let mut karte = v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .child(kopf);
+
+        // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
+        // sonst steht zwölfmal dasselbe untereinander.
+        let gespraechsbetreff = self.aktuelle_zeile().map(|zeile| zeile.betreff.as_str());
+        if gespraechsbetreff != Some(nachricht.betreff.as_str()) {
+            karte = karte.child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(nachricht.betreff.clone()),
+            );
+        }
+
+        // Externe Bilder: erst auf Wunsch. Inline-Bilder zählen nicht.
+        let fremde = bildquellen(nachricht)
+            .iter()
+            .filter(|quelle| !quelle.starts_with("cid:"))
+            .count();
+        if fremde > 0 && !self.fremdbilder.contains(&nachricht.id) {
+            let id = nachricht.id.clone();
+            karte = karte.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(leise(
+                        if fremde == 1 {
+                            "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
+                        } else {
+                            format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
+                        },
+                        cx,
+                    ))
+                    .child(
+                        Button::new(("bilder", stelle))
+                            .ghost()
+                            .xsmall()
+                            .label("Bilder laden")
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.fremdbilder_erlauben(id.clone(), window, cx)
+                            })),
+                    ),
+            );
+        }
+
+        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
+        // Form vorliegt, hat der Kern entschieden.
+        karte = match &nachricht.koerper {
+            mail_core::Koerper::Text { inhalt } => {
+                karte.child(self.text_zeichnen(stelle, &nachricht.id, inhalt, zitate_zeigen, cx))
+            }
+            mail_core::Koerper::Html { dokument, .. } => karte.child(self.dokument_zeichnen(
+                stelle,
+                &nachricht.id,
+                dokument,
+                zitate_zeigen,
+                cx,
+            )),
+        };
+
+        for (nummer, anhang) in nachricht.anhaenge.iter().enumerate() {
+            let zum_oeffnen = anhang.clone();
+            let zum_speichern = anhang.clone();
+            karte = karte.child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(leise(
+                        format!(
+                            "📎 {} · {}",
+                            anhang.dateiname,
+                            groesse_lesbar(anhang.groesse)
+                        ),
+                        cx,
+                    ))
+                    .child(
+                        Button::new(SharedString::from(format!("oeffnen-{stelle}-{nummer}")))
+                            .ghost()
+                            .xsmall()
+                            .label("Öffnen")
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.anhang_holen(zum_oeffnen.clone(), false, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("speichern-{stelle}-{nummer}")))
+                            .ghost()
+                            .xsmall()
+                            .label("Speichern")
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.anhang_holen(zum_speichern.clone(), true, window, cx)
+                            })),
+                    ),
+            );
+        }
+
+        karte.child(self.nachrichtenknoepfe(stelle, nachricht, cx))
+    }
+
+    /// Ein Klappknopf für zitierte Zeilen.
+    fn zitatknopf(
+        &self,
+        nachricht: usize,
+        gruppe: usize,
+        nachricht_id: &str,
+        zeilen: usize,
+        offen: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = nachricht_id.to_owned();
+        let knopf = Button::new(SharedString::from(format!("zitat-{nachricht}-{gruppe}")))
+            .ghost()
+            .xsmall()
+            .label(if offen {
+                "Zitat ausblenden".to_owned()
+            } else if zeilen == 1 {
+                "··· Zitat einblenden (1 Zeile)".to_owned()
+            } else {
+                format!("··· Zitat einblenden ({zeilen} Zeilen)")
+            })
+            .on_click(
+                cx.listener(move |dies, _, _window, cx| dies.zitate_umschalten(id.clone(), cx)),
+            )
+            .into_any_element();
+        // In einer Zeile für sich, links — sonst streckt die Spalte den
+        // Knopf und die Beschriftung steht mitten im Text.
+        h_flex().child(knopf).into_any_element()
+    }
+
+    /// Eine Textmail. Zitierte Zeilen („> …") sind eingeklappt, Adressen im
+    /// Text anklickbar.
+    fn text_zeichnen(
+        &self,
+        nachricht: usize,
+        nachricht_id: &str,
+        text: &str,
+        zitate_zeigen: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut spalte = v_flex().gap_1().text_sm();
+        for (gruppe, (zitat, zeilen)) in zeilengruppen(text).into_iter().enumerate() {
+            let id = ElementId::from(SharedString::from(format!("text-{nachricht}-{gruppe}")));
+            let inhalt = zeilen.join("\n");
+            if !zitat {
+                spalte = spalte.child(div().whitespace_normal().child(self.fliesstext(
+                    id,
+                    &verweise_finden(&inhalt),
+                    cx,
+                )));
+                continue;
+            }
+            spalte = spalte.child(self.zitatknopf(
+                nachricht,
+                gruppe,
+                nachricht_id,
+                zeilen.len(),
+                zitate_zeigen,
+                cx,
+            ));
+            if zitate_zeigen {
+                spalte = spalte.child(
+                    div()
+                        .pl_2()
+                        .border_l_2()
+                        .border_color(cx.theme().border)
+                        .text_color(cx.theme().muted_foreground)
+                        .whitespace_normal()
+                        .child(self.fliesstext(id, &verweise_finden(&inhalt), cx)),
+                );
+            }
+        }
+        spalte
     }
 
     /// Antworten, Allen antworten, Weiterleiten — an JEDER Nachricht, nicht
@@ -1400,7 +1858,7 @@ impl Postfach {
                 .xsmall()
                 .label(beschriftung)
                 .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.schreiben_oeffnen(art, Some(id.clone()), window, cx)
+                    dies.schreiben_oeffnen(art, Some(id.clone()), None, window, cx)
                 }))
         };
         // „Allen antworten" nur, wenn es mehr als einen gibt, dem man
@@ -1557,12 +2015,39 @@ impl Postfach {
     fn dokument_zeichnen(
         &self,
         nachricht: usize,
+        nachricht_id: &str,
         dokument: &Dokument,
+        zitate_zeigen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut spalte = v_flex().gap_1p5().text_sm();
+        // Wie viele Blöcke in Folge zitiert sind — für die Beschriftung des
+        // Klappknopfs, der an Stelle des ersten steht.
+        let mut zitat_seit: Option<usize> = None;
 
         for (stelle, block) in dokument.bloecke.iter().enumerate() {
+            let zitiert = matches!(block, Block::Absatz { zitatebene, .. } if *zitatebene > 0);
+            if zitiert && zitat_seit.is_none() {
+                zitat_seit = Some(stelle);
+                let laenge = dokument.bloecke[stelle..]
+                    .iter()
+                    .take_while(|block| matches!(block, Block::Absatz { zitatebene, .. } if *zitatebene > 0))
+                    .count();
+                spalte = spalte.child(self.zitatknopf(
+                    nachricht,
+                    stelle,
+                    nachricht_id,
+                    laenge,
+                    zitate_zeigen,
+                    cx,
+                ));
+            } else if !zitiert {
+                zitat_seit = None;
+            }
+            if zitiert && !zitate_zeigen {
+                continue;
+            }
+
             let id = ElementId::from(SharedString::from(format!("block-{nachricht}-{stelle}")));
             let element: AnyElement = match block {
                 Block::Absatz {
@@ -1624,16 +2109,23 @@ impl Postfach {
                     .bg(cx.theme().border)
                     .into_any_element(),
                 Block::Bild { quelle, alt } => {
-                    // Bilder werden NICHT geladen. Ein `cid:`-Bild steckt
-                    // zwar in der Mail selbst, aber die Anzeige braucht erst
-                    // den Weg vom Anhang in den Zeichner; alles andere zeigt
-                    // nach draussen und bliebe auch dann aus.
-                    let beschriftung = if alt.trim().is_empty() {
-                        format!("[Bild: {}]", kurz(quelle))
-                    } else {
-                        format!("[Bild: {alt}]")
-                    };
-                    leise(beschriftung, cx).into_any_element()
+                    // `cid:`-Bilder kommen aus der Mail selbst und sind
+                    // gleich da. Externe nur, wenn sie für diese Nachricht
+                    // erlaubt wurden — sonst bleibt der Platzhalter.
+                    match self.bilder.get(&(nachricht_id.to_owned(), quelle.clone())) {
+                        Some(bild) => img(ImageSource::Image(bild.clone()))
+                            .max_w(px(640.0))
+                            .object_fit(ObjectFit::ScaleDown)
+                            .into_any_element(),
+                        None => {
+                            let beschriftung = if alt.trim().is_empty() {
+                                format!("[Bild: {}]", kurz(quelle))
+                            } else {
+                                format!("[Bild: {alt}]")
+                            };
+                            leise(beschriftung, cx).into_any_element()
+                        }
+                    }
                 }
                 Block::Tabellenzeile { zellen, kopfzeile } => {
                     let mut zeile = h_flex().gap_3();
@@ -1668,9 +2160,9 @@ impl Postfach {
 
         InteractiveText::new(id, StyledText::new(text).with_highlights(hervorhebungen)).on_click(
             bereiche,
-            cx.processor(move |dies, stelle: usize, _window, cx| {
+            cx.processor(move |dies, stelle: usize, window, cx| {
                 if let Some(ziel) = ziele.get(stelle) {
-                    dies.verweis_geklickt(ziel.clone(), cx);
+                    dies.verweis_geklickt(ziel.clone(), window, cx);
                 }
             }),
         )
@@ -1780,6 +2272,197 @@ fn zusammensetzen(abschnitte: &[Abschnitt], verweisfarbe: Hsla) -> Zusammengeset
     }
 
     (text, hervorhebungen, verweise)
+}
+
+/// Alle Bildquellen einer HTML-Nachricht.
+fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
+    match &nachricht.koerper {
+        mail_core::Koerper::Html { dokument, .. } => dokument
+            .bloecke
+            .iter()
+            .filter_map(|block| match block {
+                Block::Bild { quelle, .. } if !quelle.trim().is_empty() => Some(quelle.clone()),
+                _ => None,
+            })
+            .collect(),
+        mail_core::Koerper::Text { .. } => Vec::new(),
+    }
+}
+
+fn bildformat(medientyp: &str) -> Option<ImageFormat> {
+    Some(match medientyp.to_ascii_lowercase().as_str() {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" | "image/pjpeg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::Webp,
+        "image/gif" => ImageFormat::Gif,
+        "image/svg+xml" => ImageFormat::Svg,
+        "image/bmp" => ImageFormat::Bmp,
+        "image/tiff" => ImageFormat::Tiff,
+        _ => return None,
+    })
+}
+
+/// Text in Gruppen zerlegen: zusammenhängende zitierte Zeilen („> …") und
+/// alles dazwischen. Leere Zeilen am Rand einer Gruppe fallen weg.
+fn zeilengruppen(text: &str) -> Vec<(bool, Vec<&str>)> {
+    let mut gruppen: Vec<(bool, Vec<&str>)> = Vec::new();
+    for zeile in text.trim_end().lines() {
+        let zitat = zeile.trim_start().starts_with('>');
+        match gruppen.last_mut() {
+            Some((art, zeilen)) if *art == zitat => zeilen.push(zeile),
+            // Eine leere Zeile mitten im Zitat beendet es nicht.
+            Some((true, zeilen)) if zeile.trim().is_empty() => zeilen.push(zeile),
+            _ => gruppen.push((zitat, vec![zeile])),
+        }
+    }
+    for (_, zeilen) in &mut gruppen {
+        while zeilen.last().is_some_and(|zeile| zeile.trim().is_empty()) {
+            zeilen.pop();
+        }
+        while zeilen.first().is_some_and(|zeile| zeile.trim().is_empty()) {
+            zeilen.remove(0);
+        }
+    }
+    gruppen.retain(|(_, zeilen)| !zeilen.is_empty());
+    gruppen
+}
+
+/// Adressen in einem Text als Verweise markieren.
+fn verweise_finden(text: &str) -> Vec<Abschnitt> {
+    let mut abschnitte = Vec::new();
+    let mut rest = text;
+    while let Some(anfang) = ["https://", "http://", "mailto:"]
+        .iter()
+        .filter_map(|praefix| rest.find(praefix))
+        .min()
+    {
+        if anfang > 0 {
+            abschnitte.push(Abschnitt {
+                text: rest[..anfang].to_owned(),
+                fett: false,
+                kursiv: false,
+                verweis: None,
+            });
+        }
+        let ab = &rest[anfang..];
+        let mut laenge = ab
+            .find(|zeichen: char| zeichen.is_whitespace() || matches!(zeichen, '<' | '>' | '"'))
+            .unwrap_or(ab.len());
+        // Satzzeichen am Ende gehören zum Satz, nicht zur Adresse.
+        while laenge > 0 && ab[..laenge].ends_with(['.', ',', ';', ':', ')', '!', '?']) {
+            laenge -= 1;
+        }
+        let adresse = &ab[..laenge];
+        abschnitte.push(Abschnitt {
+            text: adresse.to_owned(),
+            fett: false,
+            kursiv: false,
+            verweis: Some(adresse.to_owned()),
+        });
+        rest = &ab[laenge..];
+        if laenge == 0 {
+            abschnitte.push(Abschnitt {
+                text: rest.to_owned(),
+                fett: false,
+                kursiv: false,
+                verweis: None,
+            });
+            return abschnitte;
+        }
+    }
+    if !rest.is_empty() {
+        abschnitte.push(Abschnitt {
+            text: rest.to_owned(),
+            fett: false,
+            kursiv: false,
+            verweis: None,
+        });
+    }
+    abschnitte
+}
+
+fn name_oder_adresse(adresse: &Adresse) -> String {
+    adresse
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| adresse.adresse.clone())
+}
+
+/// Das volle Datum für den Kopf einer geöffneten Nachricht.
+fn zeitpunkt_lang(millisekunden: i64) -> String {
+    use chrono::{Local, TimeZone};
+    Local
+        .timestamp_millis_opt(millisekunden)
+        .single()
+        .map(|zeit| zeit.format("%d.%m.%Y, %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// Der Download-Ordner aus `user-dirs.dirs`, sonst `~/Downloads`.
+fn downloadordner() -> PathBuf {
+    let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
+    let konfiguration = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| heim.join(".config"))
+        .join("user-dirs.dirs");
+    if let Ok(inhalt) = std::fs::read_to_string(konfiguration) {
+        for zeile in inhalt.lines() {
+            if let Some(wert) = zeile.trim().strip_prefix("XDG_DOWNLOAD_DIR=") {
+                let wert = wert.trim().trim_matches('"');
+                let pfad = match wert.strip_prefix("$HOME") {
+                    Some(rest) => heim.join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(wert),
+                };
+                if pfad.is_absolute() {
+                    return pfad;
+                }
+            }
+        }
+    }
+    heim.join("Downloads")
+}
+
+fn zwischenspeicher() -> PathBuf {
+    std::env::var("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned())).join(".cache")
+        })
+        .join("rustymail")
+        .join("anhaenge")
+}
+
+/// Ein Ordnername aus einer Kennung, die Schrägstriche enthält.
+fn ordnername(kennung: &str) -> String {
+    kennung
+        .chars()
+        .map(|zeichen| {
+            if zeichen.is_ascii_alphanumeric() || zeichen == '-' {
+                zeichen
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect()
+}
+
+/// „datei.pdf" — oder „datei (2).pdf", wenn es die schon gibt. Nichts wird
+/// überschrieben.
+fn freier_name(ordner: &Path, dateiname: &str) -> PathBuf {
+    let erster = ordner.join(dateiname);
+    if !erster.exists() {
+        return erster;
+    }
+    let (stamm, endung) = match dateiname.rsplit_once('.') {
+        Some((stamm, endung)) if !stamm.is_empty() => (stamm, format!(".{endung}")),
+        _ => (dateiname, String::new()),
+    };
+    (2..)
+        .map(|nummer| ordner.join(format!("{stamm} ({nummer}){endung}")))
+        .find(|pfad| !pfad.exists())
+        .unwrap_or(erster)
 }
 
 fn ueberschrift(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -1915,6 +2598,47 @@ mod tests {
     /// cargo test -p rustymail-desktop --features test-support \
     ///     -- --ignored demo_konto --nocapture
     /// ```
+    #[test]
+    fn zitierte_zeilen_bilden_gruppen_auch_ueber_leerzeilen() {
+        let text = "Danke.\n\nAm Montag schrieb A:\n> erste\n>\n> zweite\n\n> dritte\nGruss";
+        let gruppen = zeilengruppen(text);
+        let arten: Vec<bool> = gruppen.iter().map(|(zitat, _)| *zitat).collect();
+        assert_eq!(arten, [false, true, false]);
+        assert_eq!(gruppen[1].1, ["> erste", ">", "> zweite", "", "> dritte"]);
+        assert_eq!(gruppen[2].1, ["Gruss"]);
+    }
+
+    #[test]
+    fn adressen_im_text_werden_verweise_ohne_satzzeichen() {
+        let abschnitte =
+            verweise_finden("Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke");
+        let verweise: Vec<&str> = abschnitte
+            .iter()
+            .filter_map(|abschnitt| abschnitt.verweis.as_deref())
+            .collect();
+        assert_eq!(verweise, ["https://beispiel.de/a?b=1", "mailto:x@y.de"]);
+        let ganz: String = abschnitte
+            .iter()
+            .map(|abschnitt| abschnitt.text.as_str())
+            .collect();
+        assert_eq!(
+            ganz,
+            "Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke"
+        );
+    }
+
+    #[test]
+    fn speichern_ueberschreibt_nichts() {
+        let ordner = std::env::temp_dir().join(format!("rustymail-test-{}", std::process::id()));
+        std::fs::create_dir_all(&ordner).expect("ordner");
+        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a.pdf"));
+        std::fs::write(ordner.join("a.pdf"), b"x").expect("schreiben");
+        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a (2).pdf"));
+        std::fs::write(ordner.join("a (2).pdf"), b"x").expect("schreiben");
+        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a (3).pdf"));
+        std::fs::remove_dir_all(&ordner).ok();
+    }
+
     #[test]
     #[ignore = "legt ein echtes Konto an — nur von Hand"]
     fn demo_konto_gegen_greenmail_anlegen() {

@@ -19,6 +19,7 @@ use mail_proto::{Kontobackend, Zugang};
 use mail_store::{KontoZeile, Speicher};
 
 use crate::abgleich;
+use crate::anhang::{self, Anhanginhalt};
 use crate::ansicht::Adresse;
 use crate::ansicht::{
     Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, ThreadSeite,
@@ -556,6 +557,36 @@ impl Kern {
             text,
         })
         .await
+    }
+
+    /// Der Inhalt eines Anhangs, zum Öffnen oder Speichern.
+    pub async fn anhang(&self, anhang_id: String) -> Ergebnis<Anhanginhalt> {
+        let nicht_da = || Fehler::NichtGefunden { was: format!("Anhang {anhang_id}") };
+        let (nachricht_id, stelle) = anhang::kennung_zerlegen(&anhang_id).ok_or_else(nicht_da)?;
+        let rohdaten = self.rohfassung_ohne_konto(nachricht_id)?;
+        anhang::an_stelle(&rohdaten, stelle).ok_or_else(nicht_da)
+    }
+
+    /// Ein Inline-Bild (`cid:…`) einer Nachricht. Es steckt in der Mail
+    /// selbst; es zu zeigen verrät niemandem etwas.
+    pub async fn inline_bild(
+        &self,
+        nachricht_id: String,
+        content_id: String,
+    ) -> Ergebnis<Anhanginhalt> {
+        let rohdaten = self.rohfassung_ohne_konto(&nachricht_id)?;
+        anhang::nach_content_id(&rohdaten, &content_id)
+            .ok_or_else(|| Fehler::NichtGefunden { was: format!("Bild {content_id}") })
+    }
+
+    /// Ein externes Bild. NUR auf ausdrücklichen Wunsch der Person aufrufen
+    /// — der Abruf ist eine Lesebestätigung an den Absender.
+    pub async fn fremdes_bild(&self, adresse: String) -> Ergebnis<Anhanginhalt> {
+        let (inhalt, medientyp) = mail_proto::bild::holen(&adresse).await?;
+        let dateiname = anhang::dateiname_sicher(
+            adresse.split(['?', '#']).next().unwrap_or_default(),
+        );
+        Ok(Anhanginhalt { dateiname, medientyp, inhalt })
     }
 
     pub async fn nachricht(&self, _nachricht_id: String) -> Ergebnis<NachrichtAnsicht> {
@@ -1144,6 +1175,19 @@ impl Kern {
         if eigentuemer != konto_id {
             return Err(nicht_da());
         }
+        rohdaten.ok_or_else(|| Fehler::NichtGefunden {
+            was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
+        })
+    }
+
+    /// Die Rohfassung einer Nachricht, gleich aus welchem Konto. Nur zum
+    /// Lesen — beim Senden gilt `rohfassung_lesen` mit Kontoprüfung.
+    fn rohfassung_ohne_konto(&self, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
+        let (_, rohdaten) = self
+            .speicher()?
+            .rohfassung(nachricht_id)
+            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
+            .ok_or_else(|| Fehler::NichtGefunden { was: format!("Nachricht {nachricht_id}") })?;
         rohdaten.ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
         })

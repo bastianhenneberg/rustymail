@@ -16,6 +16,7 @@
 //! prüfen" und „ich erfahre nach 15 Minuten Cloud-Build, ob sie stimmt".
 
 mod abgleich;
+pub mod anhang;
 pub mod ansicht;
 pub mod dokument;
 pub mod ereignis;
@@ -26,6 +27,7 @@ pub mod konto;
 pub mod schreiben;
 pub mod tresor;
 
+pub use anhang::Anhanginhalt;
 pub use ansicht::*;
 pub use ereignis::{Ereignis, EreignisHoerer};
 pub use fehler::{Ergebnis, Fehler};

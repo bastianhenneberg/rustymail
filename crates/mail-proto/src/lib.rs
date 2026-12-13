@@ -11,6 +11,7 @@
 
 use async_trait::async_trait;
 
+pub mod bild;
 pub mod imap;
 pub mod jmap;
 pub mod sasl;
