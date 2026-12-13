@@ -58,6 +58,7 @@ fn kern_bauen(verzeichnis: &tempfile::TempDir) -> std::sync::Arc<Kern> {
 
 fn entwurf(geheimnis: &str) -> Kontoentwurf {
     Kontoentwurf {
+        absendername: None,
         beschriftung: "Testserver".into(),
         adresse: "test@localhost".into(),
         protokoll: Protokoll::Imap,

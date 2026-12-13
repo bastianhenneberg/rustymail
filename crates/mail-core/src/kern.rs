@@ -28,7 +28,10 @@ use crate::ansicht::{
 use crate::ereignis::EreignisHoerer;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::koerper;
-use crate::konto::{Kontoentwurf, Protokoll, Verbindungsdaten, tresor_kennung};
+use crate::konto::{
+    Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
+    name_oder_nichts, tresor_kennung,
+};
 use crate::schreiben::{self, Schreibart, Schreibvorlage, Sendeauftrag};
 use crate::tresor::Tresor;
 
@@ -126,6 +129,7 @@ impl Kern {
             tresor_kennung: Some(kennung.clone()),
             zuletzt_geprueft_am: None,
             gesundheit: None,
+            absendername: name_oder_nichts(entwurf.absendername.clone()),
         };
 
         let geschrieben = self.speicher().and_then(|speicher| {
@@ -142,6 +146,177 @@ impl Kern {
         }
 
         Ok(id)
+    }
+
+    /// Die Einstellungen eines Kontos, ohne Geheimnis.
+    pub async fn konto_einstellungen(&self, konto_id: String) -> Ergebnis<Kontoeinstellungen> {
+        let zeile = self.konto_zeile(&konto_id)?;
+        let verbindung = verbindungsdaten_lesen(&zeile)?;
+        Ok(Kontoeinstellungen {
+            id: zeile.id,
+            beschriftung: zeile.beschriftung,
+            adresse: zeile.adresse,
+            absendername: zeile.absendername,
+            protokoll: Protokoll::aus_text(&zeile.protokoll),
+            verbindung,
+        })
+    }
+
+    /// Ändert ein Konto.
+    ///
+    /// Zeigt das Konto danach auf einen anderen Server (anderes Protokoll,
+    /// anderer Rechner, anderer Benutzer), wird der lokale Bestand geleert:
+    /// Die gespeicherten Kennungen gelten dort nicht.
+    ///
+    /// Das Geheimnis wird wie beim Anlegen ZUERST geschrieben und bei einem
+    /// Fehlschlag der Zeile wiederhergestellt — sonst stünde ein Konto mit
+    /// alten Verbindungsdaten und neuem Passwort da, das zu keinem Server
+    /// passt.
+    pub async fn konto_bearbeiten(
+        &self,
+        konto_id: String,
+        aenderung: Kontoaenderung,
+    ) -> Ergebnis<()> {
+        let adresse = aenderung.adresse.trim().to_owned();
+        if adresse.is_empty() {
+            return Err(Fehler::Eingabe {
+                grund: "Das Konto braucht eine Adresse.".into(),
+            });
+        }
+        if aenderung.verbindung.host.trim().is_empty() {
+            return Err(Fehler::Eingabe {
+                grund: "Das Konto braucht einen Server.".into(),
+            });
+        }
+
+        let alt = self.konto_zeile(&konto_id)?;
+        let alte_verbindung = verbindungsdaten_lesen(&alt).ok();
+        let neues_protokoll = aenderung.protokoll.als_text();
+        let server_gewechselt = alt.protokoll != neues_protokoll
+            || alte_verbindung.as_ref().is_none_or(|vorher| {
+                vorher.host != aenderung.verbindung.host
+                    || vorher.port != aenderung.verbindung.port
+                    || vorher.benutzer != aenderung.verbindung.benutzer
+                    || vorher.jmap_sitzung != aenderung.verbindung.jmap_sitzung
+            });
+
+        let kennung = alt
+            .tresor_kennung
+            .clone()
+            .unwrap_or_else(|| tresor_kennung(&konto_id));
+        let neues_geheimnis = aenderung
+            .geheimnis
+            .clone()
+            .filter(|geheimnis| !geheimnis.is_empty());
+        let altes_geheimnis = match &neues_geheimnis {
+            Some(geheimnis) => {
+                let vorher = self.tresor.lies(kennung.clone())?;
+                self.tresor.schreib(kennung.clone(), geheimnis.clone())?;
+                Some(vorher)
+            }
+            None => None,
+        };
+
+        let zugang_json =
+            serde_json::to_string(&aenderung.verbindung).map_err(|fehler| Fehler::Speicher {
+                grund: format!("Verbindungsdaten nicht schreibbar: {fehler}"),
+            })?;
+        let zeile = KontoZeile {
+            id: konto_id.clone(),
+            beschriftung: if aenderung.beschriftung.trim().is_empty() {
+                adresse.clone()
+            } else {
+                aenderung.beschriftung.trim().to_owned()
+            },
+            adresse,
+            protokoll: neues_protokoll.to_owned(),
+            zugang_json: Some(zugang_json),
+            tresor_kennung: Some(kennung.clone()),
+            // Nach einer Änderung weiss niemand, ob es noch geht.
+            zuletzt_geprueft_am: None,
+            gesundheit: None,
+            absendername: name_oder_nichts(aenderung.absendername),
+        };
+
+        let geschrieben = self.speicher().and_then(|speicher| {
+            let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            };
+            speicher.konto_schreiben(&zeile).map_err(speicherfehler)?;
+            if server_gewechselt {
+                speicher
+                    .konto_bestand_leeren(&konto_id)
+                    .map_err(speicherfehler)?;
+            }
+            Ok(())
+        });
+
+        if let Err(fehler) = geschrieben {
+            match altes_geheimnis {
+                Some(Some(vorher)) => {
+                    let _ = self.tresor.schreib(kennung, vorher);
+                }
+                Some(None) => {
+                    let _ = self.tresor.loesche(kennung);
+                }
+                None => {}
+            }
+            return Err(fehler);
+        }
+
+        if server_gewechselt {
+            tracing::info!(%konto_id, "Konto zeigt auf einen anderen Server — Bestand geleert");
+        }
+        Ok(())
+    }
+
+    /// Meldet sich bei einem gespeicherten Konto an, liest und sendet nichts,
+    /// und merkt sich das Ergebnis. Ein Fehlschlag ist hier kein Fehler,
+    /// sondern das Ergebnis: `Gesundheit::Kaputt` mit dem Grund.
+    pub async fn verbindung_pruefen(&self, konto_id: String) -> Ergebnis<Gesundheit> {
+        let ergebnis = match self.backend(&konto_id) {
+            Ok(backend) => backend.pruefen().await.map_err(Fehler::from),
+            Err(fehler) => Err(fehler),
+        };
+        let (gesundheit, merken) = match ergebnis {
+            Ok(()) => (Gesundheit::Gut, "gut".to_owned()),
+            Err(fehler) => {
+                let grund = fehler.to_string();
+                (
+                    Gesundheit::Kaputt {
+                        grund: grund.clone(),
+                    },
+                    grund,
+                )
+            }
+        };
+        self.speicher()?
+            .gesundheit_merken(&konto_id, &merken, jetzt_ms())
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
+        Ok(gesundheit)
+    }
+
+    /// Prüft Verbindungsdaten, BEVOR sie gespeichert werden. Mit `konto_id`
+    /// und leerem Geheimnis gilt das gespeicherte Passwort dieses Kontos —
+    /// beim Bearbeiten muss niemand es neu eintippen, um zu prüfen.
+    pub async fn entwurf_pruefen(
+        &self,
+        entwurf: Kontoentwurf,
+        konto_id: Option<String>,
+    ) -> Ergebnis<Gesundheit> {
+        let geheimnis = match (entwurf.geheimnis.is_empty(), konto_id) {
+            (true, Some(konto_id)) => self.zugang(&konto_id)?.1,
+            _ => entwurf.geheimnis.clone(),
+        };
+        let backend = backend_bauen(entwurf.protokoll, &entwurf.verbindung, geheimnis);
+        Ok(match backend.pruefen().await {
+            Ok(()) => Gesundheit::Gut,
+            Err(fehler) => Gesundheit::Kaputt {
+                grund: Fehler::from(fehler).to_string(),
+            },
+        })
     }
 
     /// Entfernt das Konto, alles daran Hängende und den Tresoreintrag.
@@ -467,7 +642,7 @@ impl Kern {
 
         let jetzt = jetzt_ms();
         let ausgang = schreiben::Ausgang {
-            von_name: Some(&konto.beschriftung),
+            von_name: konto.absendername.as_deref(),
             von_adresse: &konto.adresse,
             an: &an,
             kopie: &kopie,
@@ -561,7 +736,9 @@ impl Kern {
 
     /// Der Inhalt eines Anhangs, zum Öffnen oder Speichern.
     pub async fn anhang(&self, anhang_id: String) -> Ergebnis<Anhanginhalt> {
-        let nicht_da = || Fehler::NichtGefunden { was: format!("Anhang {anhang_id}") };
+        let nicht_da = || Fehler::NichtGefunden {
+            was: format!("Anhang {anhang_id}"),
+        };
         let (nachricht_id, stelle) = anhang::kennung_zerlegen(&anhang_id).ok_or_else(nicht_da)?;
         let rohdaten = self.rohfassung_ohne_konto(nachricht_id)?;
         anhang::an_stelle(&rohdaten, stelle).ok_or_else(nicht_da)
@@ -575,18 +752,22 @@ impl Kern {
         content_id: String,
     ) -> Ergebnis<Anhanginhalt> {
         let rohdaten = self.rohfassung_ohne_konto(&nachricht_id)?;
-        anhang::nach_content_id(&rohdaten, &content_id)
-            .ok_or_else(|| Fehler::NichtGefunden { was: format!("Bild {content_id}") })
+        anhang::nach_content_id(&rohdaten, &content_id).ok_or_else(|| Fehler::NichtGefunden {
+            was: format!("Bild {content_id}"),
+        })
     }
 
     /// Ein externes Bild. NUR auf ausdrücklichen Wunsch der Person aufrufen
     /// — der Abruf ist eine Lesebestätigung an den Absender.
     pub async fn fremdes_bild(&self, adresse: String) -> Ergebnis<Anhanginhalt> {
         let (inhalt, medientyp) = mail_proto::bild::holen(&adresse).await?;
-        let dateiname = anhang::dateiname_sicher(
-            adresse.split(['?', '#']).next().unwrap_or_default(),
-        );
-        Ok(Anhanginhalt { dateiname, medientyp, inhalt })
+        let dateiname =
+            anhang::dateiname_sicher(adresse.split(['?', '#']).next().unwrap_or_default());
+        Ok(Anhanginhalt {
+            dateiname,
+            medientyp,
+            inhalt,
+        })
     }
 
     pub async fn nachricht(&self, _nachricht_id: String) -> Ergebnis<NachrichtAnsicht> {
@@ -1074,68 +1255,8 @@ impl Kern {
     /// Abgleich (#9864), nicht hierher.
     fn backend(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
         let (verbindung, geheimnis) = self.zugang(konto_id)?;
-        let protokoll = self
-            .speicher()?
-            .konto(konto_id)
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?
-            .map(|zeile| Protokoll::aus_text(&zeile.protokoll))
-            .unwrap_or(Protokoll::Imap);
-
-        let verschluesselung = match verbindung.verschluesselung {
-            crate::konto::Verschluesselung::Tls => mail_proto::Verschluesselung::Tls,
-            crate::konto::Verschluesselung::Starttls => mail_proto::Verschluesselung::Starttls,
-        };
-
-        let zugang = Zugang {
-            host: verbindung.host.clone(),
-            port: verbindung.port,
-            benutzer: verbindung.benutzer.clone(),
-            geheimnis,
-            verschluesselung,
-            anmeldeart: match verbindung.anmeldeart {
-                crate::konto::Anmeldeart::Passwort => mail_proto::Anmeldeart::Passwort,
-                crate::konto::Anmeldeart::XOauth2 => mail_proto::Anmeldeart::XOauth2,
-            },
-            senden: Some(mail_proto::Sendeziel {
-                host: verbindung
-                    .smtp_host
-                    .clone()
-                    .unwrap_or_else(|| verbindung.host.clone()),
-                // 465 ist implizites TLS. 587 wäre STARTTLS — das kann der
-                // Client noch nicht, und ein stiller Rückfall darauf wäre
-                // eine Klartextverbindung.
-                port: verbindung.smtp_port.unwrap_or(465),
-                verschluesselung: mail_proto::Verschluesselung::Tls,
-            }),
-        };
-
-        Ok(match protokoll {
-            Protokoll::Imap => {
-                // Der ungeprüfte Weg existiert nur mit `test-support` und
-                // steht deshalb hier als cfg, nicht als Feld am Konto: Ein
-                // Feld landete irgendwann als Haken in der Oberfläche.
-                #[cfg(feature = "test-support")]
-                {
-                    Box::new(mail_proto::imap::ImapBackend::neu_ungeprueft(zugang))
-                }
-                #[cfg(not(feature = "test-support"))]
-                {
-                    Box::new(mail_proto::imap::ImapBackend::neu(zugang))
-                }
-            }
-            Protokoll::Jmap => Box::new(mail_proto::jmap::JmapBackend::neu(
-                // Ohne eigene Sitzungsadresse der Host selbst — JMAP findet
-                // den Rest über `/.well-known/jmap`.
-                verbindung
-                    .jmap_sitzung
-                    .clone()
-                    .unwrap_or_else(|| format!("https://{}", verbindung.host)),
-                verbindung.benutzer.clone(),
-                zugang.geheimnis,
-            )),
-        })
+        let protokoll = Protokoll::aus_text(&self.konto_zeile(konto_id)?.protokoll);
+        Ok(backend_bauen(protokoll, &verbindung, geheimnis))
     }
 
     fn speicher(&self) -> Ergebnis<MutexGuard<'_, Speicher>> {
@@ -1186,8 +1307,12 @@ impl Kern {
         let (_, rohdaten) = self
             .speicher()?
             .rohfassung(nachricht_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
-            .ok_or_else(|| Fehler::NichtGefunden { was: format!("Nachricht {nachricht_id}") })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: format!("Nachricht {nachricht_id}"),
+            })?;
         rohdaten.ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
         })
@@ -1201,11 +1326,96 @@ impl Kern {
     }
 }
 
+/// Baut das Protokoll-Backend aus Verbindungsdaten und Geheimnis. Jeder
+/// Aufruf baut ein neues — die Wiederverwendung der Verbindung steckt im
+/// Backend selbst.
+fn backend_bauen(
+    protokoll: Protokoll,
+    verbindung: &Verbindungsdaten,
+    geheimnis: String,
+) -> Box<dyn Kontobackend> {
+    let verschluesselung = match verbindung.verschluesselung {
+        crate::konto::Verschluesselung::Tls => mail_proto::Verschluesselung::Tls,
+        crate::konto::Verschluesselung::Starttls => mail_proto::Verschluesselung::Starttls,
+    };
+
+    let zugang = Zugang {
+        host: verbindung.host.clone(),
+        port: verbindung.port,
+        benutzer: verbindung.benutzer.clone(),
+        geheimnis,
+        verschluesselung,
+        anmeldeart: match verbindung.anmeldeart {
+            crate::konto::Anmeldeart::Passwort => mail_proto::Anmeldeart::Passwort,
+            crate::konto::Anmeldeart::XOauth2 => mail_proto::Anmeldeart::XOauth2,
+        },
+        senden: Some(mail_proto::Sendeziel {
+            host: verbindung
+                .smtp_host
+                .clone()
+                .unwrap_or_else(|| verbindung.host.clone()),
+            // 465 ist implizites TLS. 587 wäre STARTTLS — das kann der
+            // Client noch nicht, und ein stiller Rückfall darauf wäre
+            // eine Klartextverbindung.
+            port: verbindung.smtp_port.unwrap_or(465),
+            verschluesselung: mail_proto::Verschluesselung::Tls,
+        }),
+    };
+
+    match protokoll {
+        Protokoll::Imap => {
+            // Der ungeprüfte Weg existiert nur mit `test-support` und
+            // steht deshalb hier als cfg, nicht als Feld am Konto: Ein
+            // Feld landete irgendwann als Haken in der Oberfläche.
+            #[cfg(feature = "test-support")]
+            {
+                Box::new(mail_proto::imap::ImapBackend::neu_ungeprueft(zugang))
+            }
+            #[cfg(not(feature = "test-support"))]
+            {
+                Box::new(mail_proto::imap::ImapBackend::neu(zugang))
+            }
+        }
+        Protokoll::Jmap => Box::new(mail_proto::jmap::JmapBackend::neu(
+            // Ohne eigene Sitzungsadresse der Host selbst — JMAP findet
+            // den Rest über `/.well-known/jmap`.
+            verbindung
+                .jmap_sitzung
+                .clone()
+                .unwrap_or_else(|| jmap_basis(&verbindung.host, verbindung.port)),
+            verbindung.benutzer.clone(),
+            zugang.geheimnis,
+        )),
+    }
+}
+
+/// Ohne eigene Sitzungsadresse: der Server selbst, mit Port nur, wenn er
+/// nicht der übliche ist. Ein Port 0 (alte Konten ohne Angabe) zählt als 443.
+fn jmap_basis(host: &str, port: u16) -> String {
+    match port {
+        0 | 443 => format!("https://{host}"),
+        port => format!("https://{host}:{port}"),
+    }
+}
+
+fn verbindungsdaten_lesen(zeile: &KontoZeile) -> Ergebnis<Verbindungsdaten> {
+    let rohdaten = zeile
+        .zugang_json
+        .as_deref()
+        .ok_or_else(|| Fehler::NichtGefunden {
+            was: format!("Verbindungsdaten für {}", zeile.id),
+        })?;
+    serde_json::from_str(rohdaten).map_err(|fehler| Fehler::Speicher {
+        grund: format!("Verbindungsdaten unlesbar: {fehler}"),
+    })
+}
+
 fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
     KontoAnsicht {
         id: zeile.id,
         beschriftung: zeile.beschriftung,
         adresse: zeile.adresse,
+        absendername: zeile.absendername,
         gesundheit: match zeile.gesundheit.as_deref() {
             Some("gut") => Gesundheit::Gut,
             Some(grund) => Gesundheit::Kaputt {
@@ -1326,6 +1536,9 @@ fn rolle(ordner: &mail_proto::Ordner) -> Ordnerrolle {
     }
 
     match ordner.rolle.as_deref() {
+        // Bei JMAP ist der Pfad eine Mailbox-Id; der Eingang erkennt sich
+        // dort nur an der Rolle.
+        Some("inbox") => Ordnerrolle::Eingang,
         Some("sent") => Ordnerrolle::Gesendet,
         Some("drafts") => Ordnerrolle::Entwuerfe,
         Some("trash") => Ordnerrolle::Papierkorb,
@@ -1404,6 +1617,7 @@ mod tests {
 
     fn entwurf() -> Kontoentwurf {
         Kontoentwurf {
+            absendername: None,
             beschriftung: "Arbeit".into(),
             adresse: "post@beispiel.de".into(),
             protokoll: Protokoll::Imap,
@@ -1461,6 +1675,103 @@ mod tests {
             tresor.lies(tresor_kennung(&id)).expect("lesen").is_none(),
             "Tresoreintrag blieb liegen"
         );
+    }
+
+    fn aenderung_aus(einstellungen: Kontoeinstellungen) -> Kontoaenderung {
+        Kontoaenderung {
+            beschriftung: einstellungen.beschriftung,
+            adresse: einstellungen.adresse,
+            absendername: einstellungen.absendername,
+            protokoll: einstellungen.protokoll,
+            verbindung: einstellungen.verbindung,
+            geheimnis: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn bearbeiten_ohne_passwort_laesst_das_gespeicherte_stehen() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+
+        let mut aenderung =
+            aenderung_aus(kern.konto_einstellungen(id.clone()).await.expect("lesen"));
+        aenderung.beschriftung = "Büro".into();
+        aenderung.absendername = Some("  Bastian Henneberg ".into());
+        aenderung.geheimnis = Some(String::new());
+        kern.konto_bearbeiten(id.clone(), aenderung)
+            .await
+            .expect("bearbeiten");
+
+        let danach = kern.konto_einstellungen(id.clone()).await.expect("lesen");
+        assert_eq!(danach.beschriftung, "Büro");
+        assert_eq!(danach.absendername.as_deref(), Some("Bastian Henneberg"));
+        assert_eq!(kern.zugang(&id).expect("Zugang").1, "Streng-geheim-42");
+    }
+
+    #[tokio::test]
+    async fn bearbeiten_mit_passwort_ersetzt_es() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let mut aenderung =
+            aenderung_aus(kern.konto_einstellungen(id.clone()).await.expect("lesen"));
+        aenderung.geheimnis = Some("Neu-99".into());
+        kern.konto_bearbeiten(id.clone(), aenderung)
+            .await
+            .expect("bearbeiten");
+        assert_eq!(kern.zugang(&id).expect("Zugang").1, "Neu-99");
+    }
+
+    #[tokio::test]
+    async fn ein_anderer_server_leert_den_bestand_ein_neuer_name_nicht() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let ordner_anlegen = || {
+            kern.speicher()
+                .expect("speicher")
+                .ordner_sichern(&format!("{id}/INBOX"), &id, "INBOX", '/')
+                .expect("ordner");
+        };
+        let ordner_zahl = || -> i64 {
+            kern.speicher()
+                .expect("speicher")
+                .verbindung()
+                .query_row(
+                    "SELECT count(*) FROM ordner WHERE konto_id = ?1",
+                    [&id],
+                    |z| z.get(0),
+                )
+                .expect("zaehlen")
+        };
+
+        ordner_anlegen();
+        let mut aenderung =
+            aenderung_aus(kern.konto_einstellungen(id.clone()).await.expect("lesen"));
+        aenderung.beschriftung = "Umbenannt".into();
+        kern.konto_bearbeiten(id.clone(), aenderung)
+            .await
+            .expect("bearbeiten");
+        assert_eq!(ordner_zahl(), 1, "eine neue Beschriftung wirft nichts weg");
+
+        let mut aenderung =
+            aenderung_aus(kern.konto_einstellungen(id.clone()).await.expect("lesen"));
+        aenderung.protokoll = Protokoll::Jmap;
+        kern.konto_bearbeiten(id.clone(), aenderung)
+            .await
+            .expect("bearbeiten");
+        assert_eq!(ordner_zahl(), 0, "IMAP-Kennungen gelten bei JMAP nicht");
+    }
+
+    #[tokio::test]
+    async fn bearbeiten_ohne_adresse_wird_abgelehnt() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let mut aenderung =
+            aenderung_aus(kern.konto_einstellungen(id.clone()).await.expect("lesen"));
+        aenderung.adresse = "  ".into();
+        assert!(matches!(
+            kern.konto_bearbeiten(id, aenderung).await,
+            Err(Fehler::Eingabe { .. })
+        ));
     }
 
     #[tokio::test]
@@ -1540,6 +1851,18 @@ mod gesendet_tests {
             uidvalidity: None,
             highestmodseq: None,
         }
+    }
+
+    #[test]
+    fn jmap_nimmt_den_port_nur_wenn_er_vom_ueblichen_abweicht() {
+        assert_eq!(
+            crate::kern::jmap_basis("mail.beispiel.de", 443),
+            "https://mail.beispiel.de"
+        );
+        assert_eq!(
+            crate::kern::jmap_basis("mail.beispiel.de", 8443),
+            "https://mail.beispiel.de:8443"
+        );
     }
 
     #[test]

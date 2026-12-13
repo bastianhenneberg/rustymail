@@ -19,15 +19,18 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Adresse, AnhangAnsicht, Einrichtung, Ereignis, EreignisHoerer, Kern, KontoAnsicht,
-    Kontoentwurf, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart,
-    Schreibvorlage, Sendeauftrag, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
+    Adresse, AnhangAnsicht, Anmeldeart, Einrichtung, Ereignis, EreignisHoerer, Gesundheit, Kern,
+    KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, NachrichtAnsicht,
+    OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage, Sendeauftrag, ThreadZeile,
+    Tresor, Verbindungsdaten, Verschluesselung,
 };
 
 const DIENST: &str = "rustymail";
@@ -173,10 +176,12 @@ impl EreignisHoerer for Protokollhoerer {
     }
 }
 
-/// Die Eingabefelder für ein neues Konto. Jedes ist ein eigener Zustand in
-/// GPUI (Schreibmarke, Auswahl, Rückgängig); gelesen wird erst beim Anlegen.
+/// Die Eingabefelder eines Kontos — zum Anlegen wie zum Bearbeiten. Jedes
+/// ist ein eigener Zustand in GPUI (Schreibmarke, Auswahl, Rückgängig);
+/// gelesen wird erst beim Speichern.
 struct Felder {
     beschriftung: Entity<InputState>,
+    absendername: Entity<InputState>,
     adresse: Entity<InputState>,
     host: Entity<InputState>,
     port: Entity<InputState>,
@@ -184,6 +189,7 @@ struct Felder {
     passwort: Entity<InputState>,
     smtp_host: Entity<InputState>,
     smtp_port: Entity<InputState>,
+    jmap_sitzung: Entity<InputState>,
 }
 
 impl Felder {
@@ -198,6 +204,7 @@ impl Felder {
         };
         Self {
             beschriftung: feld("", false),
+            absendername: feld("", false),
             adresse: feld("", false),
             host: feld("", false),
             port: feld("993", false),
@@ -208,13 +215,16 @@ impl Felder {
             passwort: feld("", true),
             smtp_host: feld("", false),
             smtp_port: feld("", false),
+            jmap_sitzung: feld("", false),
         }
     }
 
-    fn lesen(&self, cx: &App) -> Formular {
+    fn lesen(&self, protokoll: Protokoll, cx: &App) -> Formular {
         let wert = |feld: &Entity<InputState>| feld.read(cx).value().to_string();
         Formular {
+            protokoll,
             beschriftung: wert(&self.beschriftung),
+            absendername: wert(&self.absendername),
             adresse: wert(&self.adresse),
             host: wert(&self.host),
             port: wert(&self.port),
@@ -222,33 +232,88 @@ impl Felder {
             passwort: wert(&self.passwort),
             smtp_host: wert(&self.smtp_host),
             smtp_port: wert(&self.smtp_port),
+            jmap_sitzung: wert(&self.jmap_sitzung),
         }
     }
 
-    /// Das Passwort wird aus der Oberfläche genommen, sobald es im Tresor
-    /// liegt. Es im Feld stehen zu lassen, hiesse es für die Laufzeit des
-    /// Fensters im Speicher zu halten, ohne Grund.
-    fn leeren(&self, window: &mut Window, cx: &mut App) {
-        for (feld, wert) in [
-            (&self.beschriftung, ""),
-            (&self.adresse, ""),
-            (&self.host, ""),
-            (&self.port, "993"),
-            (&self.benutzer, ""),
-            (&self.passwort, ""),
-            (&self.smtp_host, ""),
-            (&self.smtp_port, ""),
-        ] {
+    fn setzen(
+        &self,
+        werte: [(&Entity<InputState>, String); 10],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (feld, wert) in werte {
             feld.update(cx, |feld, cx| feld.set_value(wert, window, cx));
         }
+    }
+
+    /// Leer für ein neues Konto. Auch das Passwort: Es aus der Oberfläche zu
+    /// nehmen, sobald es im Tresor liegt, heisst, es nicht ohne Grund für die
+    /// Laufzeit des Fensters im Speicher zu halten.
+    fn leeren(&self, window: &mut Window, cx: &mut App) {
+        self.setzen(
+            [
+                (&self.beschriftung, String::new()),
+                (&self.absendername, String::new()),
+                (&self.adresse, String::new()),
+                (&self.host, String::new()),
+                (&self.port, "993".to_owned()),
+                (&self.benutzer, String::new()),
+                (&self.passwort, String::new()),
+                (&self.smtp_host, String::new()),
+                (&self.smtp_port, String::new()),
+                (&self.jmap_sitzung, String::new()),
+            ],
+            window,
+            cx,
+        );
+    }
+
+    /// Mit dem gespeicherten Stand eines Kontos füllen. Das Passwort bleibt
+    /// leer — der Kern gibt es nicht heraus, und leer heisst beim Speichern:
+    /// unverändert.
+    fn fuellen(&self, konto: &Kontoeinstellungen, window: &mut Window, cx: &mut App) {
+        let verbindung = &konto.verbindung;
+        self.setzen(
+            [
+                (&self.beschriftung, konto.beschriftung.clone()),
+                (
+                    &self.absendername,
+                    konto.absendername.clone().unwrap_or_default(),
+                ),
+                (&self.adresse, konto.adresse.clone()),
+                (&self.host, verbindung.host.clone()),
+                (&self.port, verbindung.port.to_string()),
+                (&self.benutzer, verbindung.benutzer.clone()),
+                (&self.passwort, String::new()),
+                (
+                    &self.smtp_host,
+                    verbindung.smtp_host.clone().unwrap_or_default(),
+                ),
+                (
+                    &self.smtp_port,
+                    verbindung
+                        .smtp_port
+                        .map(|port| port.to_string())
+                        .unwrap_or_default(),
+                ),
+                (
+                    &self.jmap_sitzung,
+                    verbindung.jmap_sitzung.clone().unwrap_or_default(),
+                ),
+            ],
+            window,
+            cx,
+        );
     }
 }
 
 /// Was im Formular steht, als Text. Getrennt von den Feldern, damit die
 /// Prüfung ohne Fenster auskommt.
-#[derive(Default)]
 struct Formular {
+    protokoll: Protokoll,
     beschriftung: String,
+    absendername: String,
     adresse: String,
     host: String,
     port: String,
@@ -256,17 +321,33 @@ struct Formular {
     passwort: String,
     smtp_host: String,
     smtp_port: String,
+    jmap_sitzung: String,
 }
 
 impl Formular {
-    fn zu_entwurf(&self) -> Result<Kontoentwurf, String> {
+    /// Der Port, wenn das Feld leer ist: 993 für IMAP, 443 für JMAP.
+    fn vorgabeport(protokoll: Protokoll) -> u16 {
+        match protokoll {
+            Protokoll::Imap => 993,
+            Protokoll::Jmap => 443,
+        }
+    }
+
+    fn zu_entwurf(&self, anmeldeart: Anmeldeart) -> Result<Kontoentwurf, String> {
         let port: u16 = if self.port.trim().is_empty() {
-            993
+            Self::vorgabeport(self.protokoll)
         } else {
             self.port
                 .trim()
                 .parse()
-                .map_err(|_| format!("„{}“ ist kein Port", self.port))?
+                .map_err(|_| format!("„{}“ ist kein Port", self.port.trim()))?
+        };
+        let smtp_port: Option<u16> = match self.smtp_port.trim() {
+            "" => None,
+            text => Some(
+                text.parse()
+                    .map_err(|_| format!("„{text}“ ist kein SMTP-Port"))?,
+            ),
         };
 
         if self.adresse.trim().is_empty() {
@@ -275,36 +356,78 @@ impl Formular {
         if self.host.trim().is_empty() {
             return Err("Ohne Server geht es nicht.".to_owned());
         }
+        let ohne_leere = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
+        let jmap = self.protokoll == Protokoll::Jmap;
 
         Ok(Kontoentwurf {
             beschriftung: self.beschriftung.trim().to_owned(),
+            absendername: ohne_leere(&self.absendername),
             adresse: self.adresse.trim().to_owned(),
-            protokoll: Protokoll::Imap,
+            protokoll: self.protokoll,
             verbindung: Verbindungsdaten {
-                // Im Formular immer Passwort: XOAUTH2 braucht den
-                // Browser-Teil der Anmeldung, und den gibt es noch nicht.
-                anmeldeart: mail_core::Anmeldeart::Passwort,
+                // Im Formular Passwort, ausser das Konto hatte schon XOAUTH2:
+                // Den Browser-Teil dieser Anmeldung gibt es noch nicht, aber
+                // ein Bearbeiten soll sie auch nicht still umstellen.
+                anmeldeart,
                 host: self.host.trim().to_owned(),
                 // Der Benutzername ist meistens die Adresse — aber nicht
                 // immer, deshalb ein eigenes Feld mit Vorbelegung.
-                benutzer: if self.benutzer.trim().is_empty() {
-                    self.adresse.trim().to_owned()
-                } else {
-                    self.benutzer.trim().to_owned()
-                },
+                benutzer: ohne_leere(&self.benutzer)
+                    .unwrap_or_else(|| self.adresse.trim().to_owned()),
                 port,
-                verschluesselung: if port == 143 {
+                verschluesselung: if !jmap && port == 143 {
                     Verschluesselung::Starttls
                 } else {
                     Verschluesselung::Tls
                 },
-                jmap_sitzung: None,
-                smtp_host: (!self.smtp_host.trim().is_empty())
-                    .then(|| self.smtp_host.trim().to_owned()),
-                smtp_port: self.smtp_port.trim().parse().ok(),
+                // JMAP sendet über HTTP, IMAP-Konten über SMTP — das jeweils
+                // andere Feld wird nicht mitgespeichert.
+                jmap_sitzung: if jmap {
+                    ohne_leere(&self.jmap_sitzung)
+                } else {
+                    None
+                },
+                smtp_host: if jmap {
+                    None
+                } else {
+                    ohne_leere(&self.smtp_host)
+                },
+                smtp_port: if jmap { None } else { smtp_port },
             },
             geheimnis: self.passwort.clone(),
         })
+    }
+}
+
+/// Die Einstellungsansicht. `konto_id: None` heisst: neues Konto.
+struct Einstellungen {
+    konto_id: Option<String>,
+    protokoll: Protokoll,
+    anmeldeart: Anmeldeart,
+    /// Lädt gerade die gespeicherten Werte — dann ist das Formular noch
+    /// nicht das des Kontos und darf nicht gespeichert werden.
+    laedt: bool,
+    laeuft: bool,
+    pruefung_laeuft: bool,
+    pruefung: Option<Gesundheit>,
+    /// Der erste Klick auf „Entfernen" fragt nur nach.
+    entfernen_frage: bool,
+    hinweis: Option<String>,
+}
+
+impl Einstellungen {
+    fn neu(konto_id: Option<String>) -> Self {
+        Self {
+            laedt: konto_id.is_some(),
+            konto_id,
+            protokoll: Protokoll::Imap,
+            anmeldeart: Anmeldeart::Passwort,
+            laeuft: false,
+            pruefung_laeuft: false,
+            pruefung: None,
+            entfernen_frage: false,
+            hinweis: None,
+        }
     }
 }
 
@@ -492,6 +615,9 @@ struct Postfach {
     verweis_frage: Option<String>,
     laedt: bool,
     felder: Felder,
+    /// Offen, wenn die Einstellungen gezeigt werden. Sie ersetzen dann
+    /// Gesprächsliste und Lesespalte.
+    einstellungen: Option<Einstellungen>,
     hinweis: Option<String>,
 }
 
@@ -532,6 +658,7 @@ impl Postfach {
             verweis_frage: None,
             laedt: false,
             felder: Felder::neu(window, cx),
+            einstellungen: None,
             hinweis,
         };
         postfach.konten_laden(window, cx);
@@ -591,9 +718,14 @@ impl Postfach {
                 Ok(konten) => {
                     let einziges = (konten.len() == 1 && dies.gewaehltes_konto.is_none())
                         .then(|| konten[0].id.clone());
+                    let keins = konten.is_empty();
                     dies.konten = konten;
                     if let Some(id) = einziges {
                         dies.konto_waehlen(id, window, cx);
+                    }
+                    // Ohne Konto gibt es nichts anderes zu tun.
+                    if keins && dies.einstellungen.is_none() {
+                        dies.einstellungen_oeffnen(None, window, cx);
                     }
                 }
                 // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
@@ -1154,36 +1286,220 @@ impl Postfach {
         );
     }
 
-    fn anlegen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Öffnet die Einstellungen — für ein Konto oder, mit `None`, für ein
+    /// neues.
+    fn einstellungen_oeffnen(
+        &mut self,
+        konto_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.schreiben = None;
+        self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
+        let Some(konto_id) = konto_id else {
+            self.felder.leeren(window, cx);
+            cx.notify();
+            return;
+        };
         let Some(kern) = self.kern.clone() else {
             return;
         };
-        let entwurf = match self.felder.lesen(cx).zu_entwurf() {
-            Ok(entwurf) => entwurf,
-            Err(grund) => {
-                self.hinweis = Some(grund);
-                cx.notify();
-                return;
-            }
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.konto_einstellungen(konto_id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, window, cx| {
+                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+                    return;
+                };
+                einstellungen.laedt = false;
+                match ergebnis {
+                    Ok(konto) => {
+                        // Inzwischen ein anderes Konto gewählt? Dann gehört
+                        // die Antwort nicht mehr in dieses Formular.
+                        if einstellungen.konto_id.as_deref() != Some(konto.id.as_str()) {
+                            return;
+                        }
+                        einstellungen.protokoll = konto.protokoll;
+                        einstellungen.anmeldeart = konto.verbindung.anmeldeart;
+                        dies.felder.fuellen(&konto, window, cx);
+                    }
+                    Err(grund) => einstellungen.hinweis = Some(grund),
+                }
+            },
+        );
+    }
+
+    fn einstellungen_schliessen(&mut self, cx: &mut Context<Self>) {
+        self.einstellungen = None;
+        cx.notify();
+    }
+
+    /// IMAP oder JMAP. Steht im Portfeld noch der Standardport des anderen
+    /// Protokolls, wird er mitgetauscht — einen eigenen Port lässt das
+    /// Umschalten stehen.
+    fn protokoll_waehlen(
+        &mut self,
+        protokoll: Protokoll,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(einstellungen) = self.einstellungen.as_mut() else {
+            return;
         };
-        self.hinweis = None;
+        let vorher = Formular::vorgabeport(einstellungen.protokoll).to_string();
+        einstellungen.protokoll = protokoll;
+        einstellungen.pruefung = None;
+        let port = self.felder.port.read(cx).value().trim().to_owned();
+        if port.is_empty() || port == vorher {
+            let neu = Formular::vorgabeport(protokoll).to_string();
+            self.felder
+                .port
+                .update(cx, |feld, cx| feld.set_value(neu, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn einstellungen_entwurf(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(Kontoentwurf, Option<String>)> {
+        let einstellungen = self.einstellungen.as_mut()?;
+        if einstellungen.laedt {
+            return None;
+        }
+        match self
+            .felder
+            .lesen(einstellungen.protokoll, cx)
+            .zu_entwurf(einstellungen.anmeldeart)
+        {
+            Ok(entwurf) => Some((entwurf, einstellungen.konto_id.clone())),
+            Err(grund) => {
+                einstellungen.hinweis = Some(grund);
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    /// Prüft, was im Formular steht — vor dem Speichern. Bei einem
+    /// bestehenden Konto gilt ein leeres Passwortfeld als „das gespeicherte".
+    fn einstellungen_pruefen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let Some((entwurf, konto_id)) = self.einstellungen_entwurf(cx) else {
+            return;
+        };
+        if let Some(einstellungen) = self.einstellungen.as_mut() {
+            einstellungen.pruefung_laeuft = true;
+            einstellungen.pruefung = None;
+            einstellungen.hinweis = None;
+        }
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.entwurf_pruefen(entwurf, konto_id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, _window, _cx| {
+                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+                    return;
+                };
+                einstellungen.pruefung_laeuft = false;
+                match ergebnis {
+                    Ok(gesundheit) => einstellungen.pruefung = Some(gesundheit),
+                    Err(grund) => einstellungen.hinweis = Some(grund),
+                }
+            },
+        );
+    }
+
+    fn einstellungen_speichern(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let Some((entwurf, konto_id)) = self.einstellungen_entwurf(cx) else {
+            return;
+        };
+        if konto_id.is_none() && entwurf.geheimnis.is_empty() {
+            if let Some(einstellungen) = self.einstellungen.as_mut() {
+                einstellungen.hinweis = Some("Ohne Passwort geht es nicht.".to_owned());
+            }
+            cx.notify();
+            return;
+        }
+        if let Some(einstellungen) = self.einstellungen.as_mut() {
+            einstellungen.laeuft = true;
+            einstellungen.hinweis = None;
+        }
         cx.notify();
 
         self.im_kern(
             window,
             cx,
             async move {
-                kern.konto_anlegen(entwurf)
-                    .await
-                    .map_err(|fehler| fehler.to_string())
-            },
-            |dies, ergebnis, window, cx| match ergebnis {
-                Ok(_id) => {
-                    dies.felder.leeren(window, cx);
-                    dies.hinweis = None;
-                    dies.konten_laden(window, cx);
+                let id = match konto_id {
+                    None => kern.konto_anlegen(entwurf).await,
+                    Some(konto_id) => {
+                        let aenderung = Kontoaenderung {
+                            beschriftung: entwurf.beschriftung,
+                            adresse: entwurf.adresse,
+                            absendername: entwurf.absendername,
+                            protokoll: entwurf.protokoll,
+                            verbindung: entwurf.verbindung,
+                            geheimnis: (!entwurf.geheimnis.is_empty()).then_some(entwurf.geheimnis),
+                        };
+                        kern.konto_bearbeiten(konto_id.clone(), aenderung)
+                            .await
+                            .map(|()| konto_id)
+                    }
                 }
-                Err(grund) => dies.hinweis = Some(grund),
+                .map_err(|fehler| fehler.to_string())?;
+                // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
+                // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
+                let gesundheit = kern
+                    .verbindung_pruefen(id.clone())
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
+                Ok::<_, String>((id, gesundheit))
+            },
+            |dies, ergebnis, window, cx| {
+                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+                    return;
+                };
+                einstellungen.laeuft = false;
+                match ergebnis {
+                    Ok((id, gesundheit)) => {
+                        einstellungen.pruefung = Some(gesundheit);
+                        let war_neu = einstellungen.konto_id.is_none();
+                        einstellungen.konto_id = Some(id.clone());
+                        einstellungen.hinweis =
+                            Some(if war_neu { "Angelegt." } else { "Gespeichert." }.to_owned());
+                        // Das Passwort liegt jetzt im Tresor und hat im Feld
+                        // nichts mehr verloren.
+                        dies.felder
+                            .passwort
+                            .update(cx, |feld, cx| feld.set_value("", window, cx));
+                        dies.konten_laden(window, cx);
+                        // Neues Konto oder das offene: Ordner neu lesen. Der
+                        // Server kann sich geändert haben.
+                        if war_neu || dies.gewaehltes_konto.as_deref() == Some(id.as_str()) {
+                            dies.gewaehltes_gespraech = None;
+                            dies.threads.clear();
+                            dies.konto_waehlen(id, window, cx);
+                        }
+                    }
+                    Err(grund) => einstellungen.hinweis = Some(grund),
+                }
             },
         );
     }
@@ -1208,9 +1524,15 @@ impl Postfach {
                     dies.ordner.clear();
                     dies.threads.clear();
                     dies.nachrichten.clear();
+                    dies.einstellungen = None;
+                    dies.hinweis = Some("Konto entfernt.".to_owned());
                     dies.konten_laden(window, cx);
                 }
-                Err(grund) => dies.hinweis = Some(grund),
+                Err(grund) => {
+                    if let Some(einstellungen) = dies.einstellungen.as_mut() {
+                        einstellungen.hinweis = Some(grund);
+                    }
+                }
             },
         );
     }
@@ -1223,20 +1545,47 @@ impl Render for Postfach {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.spalte_konten(cx))
-            .child(self.spalte_gespraeche(cx))
-            .child(if self.schreiben.is_some() {
-                self.spalte_schreiben(cx).into_any_element()
-            } else if self.gewaehltes_gespraech.is_some() {
-                self.spalte_gespraech(window, cx).into_any_element()
-            } else {
-                self.spalte_einrichtung(cx).into_any_element()
+            .when(self.einstellungen.is_some(), |zeile| {
+                zeile.child(self.spalte_einstellungen(cx))
+            })
+            .when(self.einstellungen.is_none(), |zeile| {
+                zeile
+                    .child(self.spalte_gespraeche(cx))
+                    .child(if self.schreiben.is_some() {
+                        self.spalte_schreiben(cx).into_any_element()
+                    } else if self.gewaehltes_gespraech.is_some() {
+                        self.spalte_gespraech(window, cx).into_any_element()
+                    } else {
+                        self.spalte_leer(cx).into_any_element()
+                    })
             })
     }
 }
 
 impl Postfach {
     fn spalte_konten(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut inhalt = v_flex().gap_2().p_4().child(ueberschrift("Postfächer", cx));
+        let offen = self.einstellungen.is_some();
+        let mut inhalt = v_flex().gap_2().p_4().child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(ueberschrift("Postfächer", cx))
+                .child(
+                    Button::new("einstellungen")
+                        .ghost()
+                        .xsmall()
+                        .selected(offen)
+                        .label("⚙ Einstellungen")
+                        .on_click(cx.listener(move |dies, _, window, cx| {
+                            if offen {
+                                dies.einstellungen_schliessen(cx);
+                            } else {
+                                let konto = dies.gewaehltes_konto.clone();
+                                dies.einstellungen_oeffnen(konto, window, cx);
+                            }
+                        })),
+                ),
+        );
 
         if self.konten.is_empty() {
             inhalt = inhalt.child(leise("noch keins", cx));
@@ -1255,10 +1604,19 @@ impl Postfach {
                             .small()
                             .label(konto.beschriftung.clone())
                             .on_click(cx.listener(move |dies, _, window, cx| {
+                                if dies.einstellungen.is_some() {
+                                    dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
+                                }
                                 dies.konto_waehlen(id.clone(), window, cx)
                             })),
                     )
-                    .child(leise(konto.adresse.clone(), cx)),
+                    .child(leise(
+                        match &konto.gesundheit {
+                            Gesundheit::Kaputt { .. } => format!("⚠ {}", konto.adresse),
+                            _ => konto.adresse.clone(),
+                        },
+                        cx,
+                    )),
             );
 
             if gewaehlt {
@@ -1290,16 +1648,6 @@ impl Postfach {
                             })),
                     );
                 }
-                let id = konto.id.clone();
-                inhalt = inhalt.child(
-                    Button::new(("entfernen", nummer))
-                        .danger()
-                        .xsmall()
-                        .label("Konto entfernen")
-                        .on_click(cx.listener(move |dies, _, window, cx| {
-                            dies.entfernen(id.clone(), window, cx)
-                        })),
-                );
             }
         }
 
@@ -1899,7 +2247,10 @@ impl Postfach {
             .konten
             .iter()
             .find(|konto| konto.id == maske.konto_id)
-            .map(|konto| format!("von {} <{}>", konto.beschriftung, konto.adresse))
+            .map(|konto| match &konto.absendername {
+                Some(name) => format!("von {name} <{}>", konto.adresse),
+                None => format!("von {}", konto.adresse),
+            })
             .unwrap_or_default();
 
         let zeile = |beschriftung: &'static str, feld: &Entity<InputState>, cx: &App| {
@@ -2168,8 +2519,73 @@ impl Postfach {
         )
     }
 
-    fn spalte_einrichtung(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let feld = |beschriftung: &'static str, zustand: &Entity<InputState>, cx: &App| {
+    /// Rechts, wenn nichts geöffnet ist.
+    fn spalte_leer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut inhalt = v_flex().gap_2().p_4();
+        if let Some(hinweis) = &self.hinweis {
+            inhalt = inhalt.child(div().text_sm().child(hinweis.clone()));
+        }
+        div()
+            .id("spalte-leer")
+            .flex_1()
+            .h_full()
+            .child(inhalt.child(leise("Kein Gespräch geöffnet.", cx)))
+    }
+
+    /// Die Einstellungen: links die Konten, rechts das gewählte.
+    fn spalte_einstellungen(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(einstellungen) = &self.einstellungen else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+
+        // Die Kontenliste der Einstellungen
+        let mut liste = v_flex()
+            .gap_1()
+            .p_4()
+            .w(px(240.0))
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(ueberschrift("Konten", cx));
+        for (nummer, konto) in self.konten.iter().enumerate() {
+            let id = konto.id.clone();
+            let zustand = match &konto.gesundheit {
+                Gesundheit::Gut => "● verbunden",
+                Gesundheit::Wacklig { .. } => "● wacklig",
+                Gesundheit::Kaputt { .. } => "● gestört",
+                Gesundheit::Unbekannt => "○ nicht geprüft",
+            };
+            liste = liste.child(
+                v_flex()
+                    .child(
+                        Button::new(("einst-konto", nummer))
+                            .ghost()
+                            .small()
+                            .selected(einstellungen.konto_id.as_deref() == Some(konto.id.as_str()))
+                            .label(konto.beschriftung.clone())
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.einstellungen_oeffnen(Some(id.clone()), window, cx)
+                            })),
+                    )
+                    .child(leise(format!("{} · {zustand}", konto.adresse), cx)),
+            );
+        }
+        liste = liste.child(
+            h_flex().pt_2().child(
+                Button::new("konto-neu")
+                    .ghost()
+                    .small()
+                    .selected(einstellungen.konto_id.is_none())
+                    .label("+ Konto hinzufügen")
+                    .on_click(cx.listener(|dies, _, window, cx| {
+                        dies.einstellungen_oeffnen(None, window, cx)
+                    })),
+            ),
+        );
+
+        // Das Formular
+        let feld = |beschriftung: String, zustand: &Entity<InputState>, cx: &App| {
             v_flex()
                 .gap_0p5()
                 .child(
@@ -2181,45 +2597,249 @@ impl Postfach {
                 .child(Input::new(zustand).small())
         };
         let felder = &self.felder;
+        let jmap = einstellungen.protokoll == Protokoll::Jmap;
+        let neu = einstellungen.konto_id.is_none();
+        let gesperrt = einstellungen.laedt || einstellungen.laeuft;
 
-        let mut inhalt = v_flex()
+        let protokollknopf = |id: &'static str, text: &'static str, protokoll: Protokoll| {
+            let gewaehlt = einstellungen.protokoll == protokoll;
+            Button::new(id)
+                .small()
+                .when(gewaehlt, |knopf| knopf.primary())
+                .when(!gewaehlt, |knopf| knopf.outline())
+                .label(text)
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.protokoll_waehlen(protokoll, window, cx)
+                }))
+        };
+
+        let mut formular = v_flex()
             .gap_2()
             .p_4()
-            .max_w(px(460.0))
-            .child(ueberschrift("Konto hinzufügen", cx))
-            .child(feld("Bezeichnung", &felder.beschriftung, cx))
-            .child(feld("E-Mail-Adresse", &felder.adresse, cx))
-            .child(feld("IMAP-Server", &felder.host, cx))
-            .child(feld("Port", &felder.port, cx))
-            .child(feld("Benutzername (leer = Adresse)", &felder.benutzer, cx))
-            .child(feld("SMTP-Server (leer = wie IMAP)", &felder.smtp_host, cx))
-            .child(feld("SMTP-Port (leer = 465)", &felder.smtp_port, cx))
-            .child(feld("Passwort", &felder.passwort, cx))
+            .max_w(px(520.0))
+            .child(ueberschrift(
+                if neu {
+                    "Konto hinzufügen"
+                } else {
+                    "Konto bearbeiten"
+                },
+                cx,
+            ))
+            .child(feld(
+                "Bezeichnung (nur für dich)".into(),
+                &felder.beschriftung,
+                cx,
+            ))
+            .child(feld(
+                "Absendername (steht im „Von“)".into(),
+                &felder.absendername,
+                cx,
+            ))
+            .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx))
             .child(
-                h_flex().child(
-                    Button::new("anlegen")
-                        .primary()
-                        .small()
-                        .label("Anlegen")
-                        .on_click(cx.listener(|dies, _, window, cx| dies.anlegen(window, cx))),
+                v_flex().gap_0p5().child(leise("Protokoll", cx)).child(
+                    h_flex()
+                        .gap_1()
+                        .child(protokollknopf("prot-imap", "IMAP + SMTP", Protokoll::Imap))
+                        .child(protokollknopf("prot-jmap", "JMAP", Protokoll::Jmap)),
                 ),
-            );
+            )
+            .child(feld(
+                if jmap {
+                    "JMAP-Server".into()
+                } else {
+                    "IMAP-Server".into()
+                },
+                &felder.host,
+                cx,
+            ))
+            .child(feld(
+                format!(
+                    "Port (leer = {})",
+                    Formular::vorgabeport(einstellungen.protokoll)
+                ),
+                &felder.port,
+                cx,
+            ))
+            .child(feld(
+                "Benutzername (leer = Adresse)".into(),
+                &felder.benutzer,
+                cx,
+            ));
+        formular = if jmap {
+            formular.child(feld(
+                "Sitzungsadresse (leer = https://Server)".into(),
+                &felder.jmap_sitzung,
+                cx,
+            ))
+        } else {
+            formular
+                .child(feld(
+                    "SMTP-Server (leer = wie IMAP)".into(),
+                    &felder.smtp_host,
+                    cx,
+                ))
+                .child(feld("SMTP-Port (leer = 465)".into(), &felder.smtp_port, cx))
+        };
+        formular = formular
+            .child(leise(
+                if jmap {
+                    "Verschlüsselung: HTTPS."
+                } else {
+                    "Verschlüsselung: TLS (993 / 465). STARTTLS kommt noch."
+                },
+                cx,
+            ))
+            .child(feld(
+                if neu {
+                    "Passwort".into()
+                } else {
+                    "Neues Passwort (leer = unverändert)".into()
+                },
+                &felder.passwort,
+                cx,
+            ));
 
-        if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(div().text_sm().child(hinweis.clone()));
+        if einstellungen.anmeldeart == Anmeldeart::XOauth2 {
+            formular = formular.child(leise(
+                "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein Zugriffstoken.",
+                cx,
+            ));
         }
 
-        inhalt = inhalt.child(leise(
-            "Verbinden kommt mit Aufgabe #9863 — das Konto wird noch nicht geprüft.",
-            cx,
-        ));
+        formular = formular.child(
+            h_flex()
+                .gap_2()
+                .pt_2()
+                .child(
+                    Button::new("einst-speichern")
+                        .primary()
+                        .small()
+                        .loading(einstellungen.laeuft)
+                        .disabled(gesperrt)
+                        .label(if neu { "Anlegen" } else { "Speichern" })
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.einstellungen_speichern(window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("einst-pruefen")
+                        .outline()
+                        .small()
+                        .loading(einstellungen.pruefung_laeuft)
+                        .disabled(gesperrt || einstellungen.pruefung_laeuft)
+                        .label("Verbindung prüfen")
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.einstellungen_pruefen(window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("einst-schliessen")
+                        .ghost()
+                        .small()
+                        .label("Schliessen")
+                        .on_click(
+                            cx.listener(|dies, _, _window, cx| dies.einstellungen_schliessen(cx)),
+                        ),
+                ),
+        );
 
-        div()
-            .id("spalte-einrichtung")
+        match &einstellungen.pruefung {
+            Some(Gesundheit::Gut) => {
+                formular =
+                    formular.child(div().text_sm().text_color(theme.success).child(if jmap {
+                        "✓ Anmeldung klappt."
+                    } else {
+                        "✓ Anmeldung klappt — Posteingang und Postausgang."
+                    }));
+            }
+            Some(Gesundheit::Kaputt { grund }) | Some(Gesundheit::Wacklig { grund }) => {
+                formular = formular.child(
+                    div()
+                        .text_sm()
+                        .whitespace_normal()
+                        .text_color(theme.danger)
+                        .child(format!("✗ {grund}")),
+                );
+            }
+            Some(Gesundheit::Unbekannt) | None => {}
+        }
+        if let Some(hinweis) = &einstellungen.hinweis {
+            formular = formular.child(div().text_sm().whitespace_normal().child(hinweis.clone()));
+        }
+
+        // Entfernen, mit Rückfrage
+        if let Some(konto_id) = einstellungen.konto_id.clone() {
+            let mut gefahr = v_flex()
+                .gap_1()
+                .mt_6()
+                .pt_4()
+                .border_t_1()
+                .border_color(theme.border);
+            if einstellungen.entfernen_frage {
+                gefahr = gefahr
+                    .child(div().text_sm().whitespace_normal().child(
+                        "Wirklich entfernen? Die Kopie auf diesem Rechner und das gespeicherte \
+                         Passwort werden gelöscht. Das Postfach auf dem Server bleibt, wie es ist.",
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("entfernen-ja")
+                                    .danger()
+                                    .small()
+                                    .label("Ja, entfernen")
+                                    .on_click(cx.listener(move |dies, _, window, cx| {
+                                        dies.entfernen(konto_id.clone(), window, cx)
+                                    })),
+                            )
+                            .child(
+                                Button::new("entfernen-nein")
+                                    .ghost()
+                                    .small()
+                                    .label("Abbrechen")
+                                    .on_click(cx.listener(|dies, _, _window, cx| {
+                                        if let Some(einstellungen) = dies.einstellungen.as_mut() {
+                                            einstellungen.entfernen_frage = false;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+            } else {
+                gefahr = gefahr.child(
+                    h_flex().child(
+                        Button::new("entfernen")
+                            .danger()
+                            .small()
+                            .label("Konto entfernen …")
+                            .on_click(cx.listener(|dies, _, _window, cx| {
+                                if let Some(einstellungen) = dies.einstellungen.as_mut() {
+                                    einstellungen.entfernen_frage = true;
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+            formular = formular.child(gefahr);
+        }
+
+        h_flex()
             .flex_1()
             .h_full()
-            .overflow_y_scroll()
-            .child(inhalt)
+            .items_start()
+            .child(liste)
+            .child(
+                div()
+                    .id("einstellungen-formular")
+                    .flex_1()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(formular),
+            )
+            .into_any_element()
     }
 }
 
@@ -2598,6 +3218,54 @@ mod tests {
     /// cargo test -p rustymail-desktop --features test-support \
     ///     -- --ignored demo_konto --nocapture
     /// ```
+    fn formular(protokoll: Protokoll) -> Formular {
+        Formular {
+            protokoll,
+            beschriftung: String::new(),
+            absendername: "  ".into(),
+            adresse: " post@beispiel.de ".into(),
+            host: "mail.beispiel.de".into(),
+            port: String::new(),
+            benutzer: String::new(),
+            passwort: "geheim".into(),
+            smtp_host: "smtp.beispiel.de".into(),
+            smtp_port: "465".into(),
+            jmap_sitzung: String::new(),
+        }
+    }
+
+    #[test]
+    fn jmap_konten_tragen_keine_smtp_angaben_und_nehmen_443() {
+        let entwurf = formular(Protokoll::Jmap)
+            .zu_entwurf(Anmeldeart::Passwort)
+            .expect("Entwurf");
+        assert_eq!(entwurf.verbindung.port, 443);
+        assert_eq!(entwurf.verbindung.smtp_host, None);
+        assert_eq!(entwurf.verbindung.smtp_port, None);
+        assert_eq!(entwurf.absendername, None, "ein leerer Name ist keiner");
+        assert_eq!(entwurf.verbindung.benutzer, "post@beispiel.de");
+    }
+
+    #[test]
+    fn imap_konten_behalten_smtp_und_nehmen_993() {
+        let entwurf = formular(Protokoll::Imap)
+            .zu_entwurf(Anmeldeart::Passwort)
+            .expect("Entwurf");
+        assert_eq!(entwurf.verbindung.port, 993);
+        assert_eq!(
+            entwurf.verbindung.smtp_host.as_deref(),
+            Some("smtp.beispiel.de")
+        );
+        assert_eq!(entwurf.verbindung.smtp_port, Some(465));
+    }
+
+    #[test]
+    fn ein_kaputter_smtp_port_wird_gemeldet_statt_verschluckt() {
+        let mut eingabe = formular(Protokoll::Imap);
+        eingabe.smtp_port = "fünf".into();
+        assert!(eingabe.zu_entwurf(Anmeldeart::Passwort).is_err());
+    }
+
     #[test]
     fn zitierte_zeilen_bilden_gruppen_auch_ueber_leerzeilen() {
         let text = "Danke.\n\nAm Montag schrieb A:\n> erste\n>\n> zweite\n\n> dritte\nGruss";
@@ -2661,6 +3329,7 @@ mod tests {
             let id = kern
                 .konto_anlegen(Kontoentwurf {
                     beschriftung: "GreenMail (lokal)".into(),
+                    absendername: Some("Test Benutzer".into()),
                     adresse: "test@localhost".into(),
                     protokoll: Protokoll::Imap,
                     verbindung: Verbindungsdaten {

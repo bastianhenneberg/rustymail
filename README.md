@@ -101,6 +101,8 @@ RUSTYMAIL_TEST_HOST=mail.peppermint-digital.com \
 RUSTYMAIL_TEST_USER=rustymail-test@peppermint-digital.com \
 RUSTYMAIL_TEST_PASS=… \
   cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
+# Derselbe Rundlauf über JMAP (Lesen, EmailSubmission, Email/import):
+RUSTYMAIL_TEST_PROTOKOLL=jmap … cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
 
 RUSTYMAIL_IMAP_HOST=… RUSTYMAIL_IMAP_USER=… \
   cargo test -p mail-proto --test xoauth2_gegen_stalwart -- --ignored

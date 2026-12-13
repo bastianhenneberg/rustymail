@@ -363,9 +363,9 @@ fn ist_adresse(text: &str) -> bool {
         && !domain.starts_with('.')
         && !domain.ends_with('.')
         && !domain.contains('@')
-        && !text
-            .chars()
-            .any(|zeichen| zeichen.is_whitespace() || matches!(zeichen, '<' | '>' | ',' | ';' | '"'))
+        && !text.chars().any(|zeichen| {
+            zeichen.is_whitespace() || matches!(zeichen, '<' | '>' | ',' | ';' | '"')
+        })
 }
 
 /// Ein Anhang, der mitgeht — beim Weiterleiten aus der Rohfassung.
@@ -448,11 +448,19 @@ pub(crate) fn bauen(ausgang: &Ausgang<'_>, mit_blindkopie: bool) -> (Vec<u8>, St
         }
     }
 
+    // Ohne Namen nur die Adresse — nicht `"post@x.de" <post@x.de>`.
+    let von = match ausgang
+        .von_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(name) => {
+            Kopfadresse::new_address(Some(name.to_owned()), ausgang.von_adresse.to_owned())
+        }
+        None => Kopfadresse::new_address(None::<String>, ausgang.von_adresse.to_owned()),
+    };
     let mut bauer = MessageBuilder::new()
-        .from((
-            ausgang.von_name.unwrap_or(ausgang.von_adresse),
-            ausgang.von_adresse,
-        ))
+        .from(von)
         .subject(ausgang.betreff)
         .message_id(eigene_kennung.clone())
         .date(ausgang.gesendet_am / 1000)
@@ -526,6 +534,35 @@ mod tests {
     }
 
     const ICH: &str = "ich@beispiel.de";
+
+    #[test]
+    fn ohne_absendername_steht_nur_die_adresse_im_von() {
+        let leer: Vec<Adresse> = Vec::new();
+        let an = vec![Adresse {
+            name: None,
+            adresse: "kunde@beispiel.de".into(),
+        }];
+        let ausgang = Ausgang {
+            von_name: None,
+            von_adresse: "post@beispiel.de",
+            an: &an,
+            kopie: &leer,
+            blindkopie: &leer,
+            betreff: "Hallo",
+            text: "Text",
+            bezug: None,
+            references: &[],
+            beilagen: &[],
+            gesendet_am: 1_797_000_000_000,
+        };
+        let (roh, _) = bauen(&ausgang, false);
+        let text = String::from_utf8_lossy(&roh);
+        let von = text
+            .lines()
+            .find(|zeile| zeile.starts_with("From:"))
+            .expect("From");
+        assert_eq!(von.trim(), "From: <post@beispiel.de>");
+    }
 
     #[test]
     fn antworten_geht_an_den_absender() {

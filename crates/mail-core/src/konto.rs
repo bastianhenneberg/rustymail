@@ -88,9 +88,44 @@ pub struct Verbindungsdaten {
 pub struct Kontoentwurf {
     pub beschriftung: String,
     pub adresse: String,
+    /// Der Name im „Von". Leer oder `None`: nur die Adresse.
+    pub absendername: Option<String>,
     pub protokoll: Protokoll,
     pub verbindung: Verbindungsdaten,
     pub geheimnis: String,
+}
+
+/// Was die Einstellungen eines Kontos zeigen — alles ausser dem Geheimnis.
+/// Das Passwort geht nie zurück an die Oberfläche: Was sie nicht hat, kann
+/// sie auch nicht versehentlich anzeigen oder protokollieren.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Kontoeinstellungen {
+    pub id: String,
+    pub beschriftung: String,
+    pub adresse: String,
+    pub absendername: Option<String>,
+    pub protokoll: Protokoll,
+    pub verbindung: Verbindungsdaten,
+}
+
+/// Eine Änderung an einem bestehenden Konto. `geheimnis: None` lässt das
+/// gespeicherte Passwort stehen.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Kontoaenderung {
+    pub beschriftung: String,
+    pub adresse: String,
+    pub absendername: Option<String>,
+    pub protokoll: Protokoll,
+    pub verbindung: Verbindungsdaten,
+    pub geheimnis: Option<String>,
+}
+
+/// Ein leerer Name zählt als keiner.
+pub(crate) fn name_oder_nichts(name: Option<String>) -> Option<String> {
+    name.map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 /// Der Name, unter dem das Geheimnis eines Kontos im Tresor liegt.

@@ -130,6 +130,7 @@ mod tests {
                 tresor_kennung: None,
                 zuletzt_geprueft_am: None,
                 gesundheit: None,
+                absendername: None,
             })
             .expect("Konto");
         speicher
@@ -186,6 +187,7 @@ mod tests {
                 tresor_kennung: None,
                 zuletzt_geprueft_am: None,
                 gesundheit: None,
+                absendername: None,
             })
             .expect("Konto");
 

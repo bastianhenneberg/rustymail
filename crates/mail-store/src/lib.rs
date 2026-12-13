@@ -24,6 +24,7 @@ pub use warteschlange::{Auftrag, VERSUCHE_MAX};
 const WANDERUNGEN: &[(&str, &str)] = &[
     ("001_grundgeruest", include_str!("schema/001_grundgeruest.sql")),
     ("002_flaggen_spalten", include_str!("schema/002_flaggen_spalten.sql")),
+    ("003_absendername", include_str!("schema/003_absendername.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

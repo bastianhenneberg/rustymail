@@ -18,6 +18,10 @@
 //! RUSTYMAIL_TEST_PASS=… \
 //!   cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
 //! ```
+//!
+//! Mit `RUSTYMAIL_TEST_PROTOKOLL=jmap` läuft derselbe Weg über JMAP —
+//! Lesen, Senden (`EmailSubmission/set`) und die Kopie (`Email/import`).
+//! Abgelegt wird die Ausgangsnachricht in beiden Fällen per IMAP.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -121,9 +125,14 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
 
     let konto = kern
         .konto_anlegen(Kontoentwurf {
+            absendername: None,
             beschriftung: "Rundlauf".into(),
             adresse: benutzer.clone(),
-            protokoll: Protokoll::Imap,
+            protokoll: if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
+                Protokoll::Jmap
+            } else {
+                Protokoll::Imap
+            },
             verbindung: Verbindungsdaten {
                 host: host.clone(),
                 port: 993,
@@ -140,6 +149,10 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
         })
         .await
         .expect("Konto anlegen");
+
+    // 0. Die Prüfung meldet sich an, ohne etwas zu verändern.
+    let gesundheit = kern.verbindung_pruefen(konto.clone()).await.expect("prüfen");
+    assert_eq!(gesundheit, mail_core::Gesundheit::Gut, "Verbindung prüfen");
 
     // 1. Die Ordner kommen MIT Rollen — das kann GreenMail nicht zeigen.
     let ordner = kern.ordner(konto.clone()).await.expect("Ordner");

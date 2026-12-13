@@ -182,4 +182,12 @@ pub trait Kontobackend: Send + Sync {
     /// Verteilern und Weiterleitungen tun sie das regelmässig — und ein
     /// Server, der prüft, prüft den Umschlag.
     async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()>;
+
+    /// Anmelden, ohne etwas zu verändern — für „Verbindung prüfen". Prüft
+    /// beide Richtungen: Ein Konto, das liest, aber nicht senden kann, fällt
+    /// sonst erst beim ersten Absenden auf, mit einer fertig geschriebenen
+    /// Mail in der Hand.
+    async fn pruefen(&self) -> Ergebnis<()> {
+        self.ordner().await.map(|_| ())
+    }
 }

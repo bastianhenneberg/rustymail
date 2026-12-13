@@ -15,6 +15,8 @@ pub struct KontoAnsicht {
     pub id: String,
     pub beschriftung: String,
     pub adresse: String,
+    /// Der Name im „Von" ausgehender Mails, falls gesetzt.
+    pub absendername: Option<String>,
     pub gesundheit: Gesundheit,
     pub ungelesen: u32,
 }
@@ -24,8 +26,12 @@ pub struct KontoAnsicht {
 pub enum Gesundheit {
     Gut,
     /// Erreichbar, aber mit Vorbehalt — etwa ein Token, das bald abläuft.
-    Wacklig { grund: String },
-    Kaputt { grund: String },
+    Wacklig {
+        grund: String,
+    },
+    Kaputt {
+        grund: String,
+    },
     /// Noch nie verbunden.
     Unbekannt,
 }

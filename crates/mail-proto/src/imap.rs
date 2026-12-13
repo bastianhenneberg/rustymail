@@ -10,7 +10,6 @@
 //!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
 //!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
 
-
 use async_imap::Session;
 use async_imap::types::NameAttribute;
 use async_trait::async_trait;
@@ -22,8 +21,8 @@ use tokio::sync::{Mutex, MutexGuard};
 use tokio_rustls::TlsConnector;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
-use crate::tls::{self, Vertrauen};
 use crate::sasl::XOauth2;
+use crate::tls::{self, Vertrauen};
 use crate::{
     Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite,
     Verschluesselung, Zugang,
@@ -35,7 +34,8 @@ type Sitzung = Session<Strom>;
 /// Die Kopfzeilen, die für eine Gesprächsliste gebraucht werden — und nur
 /// die. Eine Liste, die `BODY[]` holt, zieht für 50 Zeilen ein paar Megabyte
 /// über eine Mobilverbindung.
-const KOPFFELDER: &str = "BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]";
+const KOPFFELDER: &str =
+    "BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]";
 
 pub struct ImapBackend {
     zugang: Zugang,
@@ -48,14 +48,22 @@ pub struct ImapBackend {
 
 impl ImapBackend {
     pub fn neu(zugang: Zugang) -> Self {
-        Self { zugang, vertrauen: Vertrauen::Plattform, sitzung: Mutex::new(None) }
+        Self {
+            zugang,
+            vertrauen: Vertrauen::Plattform,
+            sitzung: Mutex::new(None),
+        }
     }
 
     /// Nur für Tests gegen einen lokalen Testserver mit selbst ausgestelltem
     /// Zertifikat.
     #[cfg(feature = "test-support")]
     pub fn neu_ungeprueft(zugang: Zugang) -> Self {
-        Self { zugang, vertrauen: Vertrauen::Ungeprueft, sitzung: Mutex::new(None) }
+        Self {
+            zugang,
+            vertrauen: Vertrauen::Ungeprueft,
+            sitzung: Mutex::new(None),
+        }
     }
 
     async fn anmelden(&self) -> Ergebnis<Sitzung> {
@@ -125,6 +133,44 @@ impl ImapBackend {
         Ok(sperre)
     }
 
+    /// Eine angemeldete SMTP-Verbindung zum Postausgang.
+    async fn postausgang(
+        &self,
+    ) -> Ergebnis<mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>> {
+        let Some(ziel) = &self.zugang.senden else {
+            return Err(Protokollfehler::Unerwartet(
+                "für dieses Konto ist kein Postausgang eingerichtet".to_owned(),
+            ));
+        };
+
+        // `new` prüft den Hostnamen und gibt deshalb ein Result zurück —
+        // der Fehler ist eine Zeichenkette, keine Fehlerart.
+        let anmeldung = match self.zugang.anmeldeart {
+            Anmeldeart::Passwort => mail_send::Credentials::Plain {
+                username: self.zugang.benutzer.clone(),
+                secret: self.zugang.geheimnis.clone(),
+            },
+            Anmeldeart::XOauth2 => mail_send::Credentials::XOauth2 {
+                username: self.zugang.benutzer.clone(),
+                secret: self.zugang.geheimnis.clone(),
+            },
+        };
+
+        let bauer = mail_send::SmtpClientBuilder::new(ziel.host.clone(), ziel.port)
+            .map_err(|grund| Protokollfehler::NichtErreichbar(format!("Postausgang: {grund}")))?
+            .implicit_tls(ziel.verschluesselung == Verschluesselung::Tls)
+            .credentials(anmeldung);
+
+        #[cfg(feature = "test-support")]
+        let bauer = if self.vertrauen == Vertrauen::Ungeprueft {
+            bauer.allow_invalid_certs()
+        } else {
+            bauer
+        };
+
+        bauer.connect().await.map_err(uebersetze_smtp)
+    }
+
     /// Alle UIDs eines Ordners, absteigend.
     ///
     /// Ja, das holt bei 40.000 Nachrichten 40.000 Zahlen. IMAP kann kein
@@ -151,7 +197,10 @@ impl Kontobackend for ImapBackend {
         let mut sperre = self.sitzung().await?;
         let sitzung = sperre.as_mut().expect("eben gesetzt");
 
-        let mut strom = sitzung.list(Some(""), Some("*")).await.map_err(uebersetze)?;
+        let mut strom = sitzung
+            .list(Some(""), Some("*"))
+            .await
+            .map_err(uebersetze)?;
         let mut ordner = Vec::new();
         while let Some(eintrag) = strom.next().await {
             let eintrag = eintrag.map_err(uebersetze)?;
@@ -168,7 +217,10 @@ impl Kontobackend for ImapBackend {
             }
 
             let voller_pfad = eintrag.name().to_owned();
-            let trenner = eintrag.delimiter().and_then(|d| d.chars().next()).unwrap_or('/');
+            let trenner = eintrag
+                .delimiter()
+                .and_then(|d| d.chars().next())
+                .unwrap_or('/');
             ordner.push(Ordner {
                 name: voller_pfad
                     .rsplit(trenner)
@@ -195,7 +247,10 @@ impl Kontobackend for ImapBackend {
         let (uids, uidvalidity) = Self::uids_absteigend(sitzung, pfad).await?;
         // Die Marke ist bei IMAP die zuletzt gelieferte UID.
         let beginn = match marke.and_then(|wert| wert.parse::<u32>().ok()) {
-            Some(grenze) => uids.iter().position(|&uid| uid < grenze).unwrap_or(uids.len()),
+            Some(grenze) => uids
+                .iter()
+                .position(|&uid| uid < grenze)
+                .unwrap_or(uids.len()),
             None => 0,
         };
         let fenster: Vec<u32> = uids
@@ -206,7 +261,11 @@ impl Kontobackend for ImapBackend {
             .collect();
 
         if fenster.is_empty() {
-            return Ok(Seite { kopfzeilen: Vec::new(), weiter_ab: None, uidvalidity });
+            return Ok(Seite {
+                kopfzeilen: Vec::new(),
+                weiter_ab: None,
+                uidvalidity,
+            });
         }
 
         let menge = fenster
@@ -216,7 +275,10 @@ impl Kontobackend for ImapBackend {
             .join(",");
         let abfrage = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})");
 
-        let mut strom = sitzung.uid_fetch(menge, abfrage).await.map_err(uebersetze)?;
+        let mut strom = sitzung
+            .uid_fetch(menge, abfrage)
+            .await
+            .map_err(uebersetze)?;
         let mut kopfzeilen = Vec::new();
         while let Some(antwort) = strom.next().await {
             let antwort = antwort.map_err(uebersetze)?;
@@ -245,11 +307,19 @@ impl Kontobackend for ImapBackend {
                 .unwrap_or(usize::MAX)
         });
 
-        let weiter_ab = uids
-            .get(beginn + fenster.len())
-            .map(|_| fenster.last().copied().expect("Fenster ist nicht leer").to_string());
+        let weiter_ab = uids.get(beginn + fenster.len()).map(|_| {
+            fenster
+                .last()
+                .copied()
+                .expect("Fenster ist nicht leer")
+                .to_string()
+        });
 
-        Ok(Seite { kopfzeilen, weiter_ab, uidvalidity })
+        Ok(Seite {
+            kopfzeilen,
+            weiter_ab,
+            uidvalidity,
+        })
     }
 
     async fn rohfassung(&self, pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>> {
@@ -298,7 +368,10 @@ impl Kontobackend for ImapBackend {
                 .collect::<Vec<_>>()
                 .join(" ");
             let mut strom = sitzung
-                .uid_store(kennung.to_owned(), format!("{zeichen}FLAGS.SILENT ({liste})"))
+                .uid_store(
+                    kennung.to_owned(),
+                    format!("{zeichen}FLAGS.SILENT ({liste})"),
+                )
                 .await
                 .map_err(uebersetze)?;
             // Der Strom MUSS geleert werden, sonst bleibt die Antwort des
@@ -316,7 +389,10 @@ impl Kontobackend for ImapBackend {
         let sitzung = sperre.as_mut().expect("eben gesetzt");
 
         sitzung.select(von).await.map_err(uebersetze)?;
-        sitzung.uid_mv(kennung.to_owned(), nach).await.map_err(uebersetze)
+        sitzung
+            .uid_mv(kennung.to_owned(), nach)
+            .await
+            .map_err(uebersetze)
     }
 
     async fn anhaengen(
@@ -332,7 +408,11 @@ impl Kontobackend for ImapBackend {
         let flaggenliste = (!flaggen.is_empty()).then(|| {
             format!(
                 "({})",
-                flaggen.iter().map(als_imap_flagge).collect::<Vec<_>>().join(" ")
+                flaggen
+                    .iter()
+                    .map(als_imap_flagge)
+                    .collect::<Vec<_>>()
+                    .join(" ")
             )
         });
 
@@ -349,40 +429,7 @@ impl Kontobackend for ImapBackend {
     }
 
     async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()> {
-        let Some(ziel) = &self.zugang.senden else {
-            return Err(Protokollfehler::Unerwartet(
-                "für dieses Konto ist kein Postausgang eingerichtet".to_owned(),
-            ));
-        };
-
-        // `new` prüft den Hostnamen und gibt deshalb ein Result zurück —
-        // der Fehler ist eine Zeichenkette, keine Fehlerart.
-        let anmeldung = match self.zugang.anmeldeart {
-            Anmeldeart::Passwort => mail_send::Credentials::Plain {
-                username: self.zugang.benutzer.clone(),
-                secret: self.zugang.geheimnis.clone(),
-            },
-            Anmeldeart::XOauth2 => mail_send::Credentials::XOauth2 {
-                username: self.zugang.benutzer.clone(),
-                secret: self.zugang.geheimnis.clone(),
-            },
-        };
-
-        let bauer = mail_send::SmtpClientBuilder::new(ziel.host.clone(), ziel.port)
-            .map_err(|grund| {
-                Protokollfehler::NichtErreichbar(format!("Postausgang: {grund}"))
-            })?
-            .implicit_tls(ziel.verschluesselung == Verschluesselung::Tls)
-            .credentials(anmeldung);
-
-        #[cfg(feature = "test-support")]
-        let bauer = if self.vertrauen == Vertrauen::Ungeprueft {
-            bauer.allow_invalid_certs()
-        } else {
-            bauer
-        };
-
-        let mut klient = bauer.connect().await.map_err(uebersetze_smtp)?;
+        let mut klient = self.postausgang().await?;
 
         klient
             .send(mail_send::smtp::message::Message::new(
@@ -393,6 +440,16 @@ impl Kontobackend for ImapBackend {
             .await
             .map_err(uebersetze_smtp)?;
 
+        Ok(())
+    }
+
+    async fn pruefen(&self) -> Ergebnis<()> {
+        self.ordner().await?;
+        // `connect` meldet sich an (EHLO, AUTH) — gesendet wird nichts.
+        let klient = self.postausgang().await?;
+        if let Err(fehler) = klient.quit().await {
+            tracing::debug!(%fehler, "QUIT nach der Prüfung abgelehnt");
+        }
         Ok(())
     }
 }
@@ -544,7 +601,11 @@ fn aus_antwort(antwort: &async_imap::types::Fetch) -> Option<Kopfzeilen> {
         // Ohne Date-Kopfzeile das Empfangsdatum des Servers nehmen. Eine
         // Nachricht ohne beides gibt es nicht; eine ohne Date schon.
         gesendet_am: gesendet_am
-            .or_else(|| antwort.internal_date().map(|datum| datum.timestamp_millis()))
+            .or_else(|| {
+                antwort
+                    .internal_date()
+                    .map(|datum| datum.timestamp_millis())
+            })
             .unwrap_or(0),
         groesse: antwort.size.unwrap_or(0),
         flaggen: antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),

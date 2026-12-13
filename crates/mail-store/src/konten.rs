@@ -24,13 +24,15 @@ pub struct KontoZeile {
     pub tresor_kennung: Option<String>,
     pub zuletzt_geprueft_am: Option<i64>,
     pub gesundheit: Option<String>,
+    /// Der Name im „Von" ausgehender Mails. Leer: nur die Adresse.
+    pub absendername: Option<String>,
 }
 
 impl Speicher {
     pub fn konten(&self) -> Ergebnis<Vec<KontoZeile>> {
         let mut abfrage = self.verbindung().prepare(
             "SELECT id, beschriftung, adresse, protokoll, zugang_json,
-                    tresor_kennung, zuletzt_geprueft_am, gesundheit
+                    tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername
              FROM konten ORDER BY beschriftung",
         )?;
         let zeilen = abfrage
@@ -44,7 +46,7 @@ impl Speicher {
             .verbindung()
             .query_row(
                 "SELECT id, beschriftung, adresse, protokoll, zugang_json,
-                        tresor_kennung, zuletzt_geprueft_am, gesundheit
+                        tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername
                  FROM konten WHERE id = ?1",
                 [id],
                 lese_zeile,
@@ -53,15 +55,29 @@ impl Speicher {
         Ok(zeile)
     }
 
-    /// Anlegen oder ersetzen. `INSERT OR REPLACE` mit Absicht: Ein zweiter
-    /// Aufruf mit derselben Kennung soll nicht scheitern, sondern denselben
-    /// Stand hinterlassen — dasselbe gilt für die Warteschlange später.
+    /// Anlegen oder ersetzen: Ein zweiter Aufruf mit derselben Kennung soll
+    /// nicht scheitern, sondern denselben Stand hinterlassen.
+    ///
+    /// **Nicht `INSERT OR REPLACE`.** Das löscht die alte Zeile, bevor es die
+    /// neue schreibt — und das Löschen nimmt über `ON DELETE CASCADE` alle
+    /// Ordner und Nachrichten des Kontos mit. Jede Änderung an einem Konto
+    /// leerte so das Postfach. Aufgefallen am 13.12.2026 beim ersten Test
+    /// für „Konto bearbeiten".
     pub fn konto_schreiben(&self, konto: &KontoZeile) -> Ergebnis<()> {
         self.verbindung().execute(
-            "INSERT OR REPLACE INTO konten
+            "INSERT INTO konten
                 (id, beschriftung, adresse, protokoll, zugang_json,
-                 tresor_kennung, zuletzt_geprueft_am, gesundheit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (id) DO UPDATE SET
+                beschriftung = excluded.beschriftung,
+                adresse = excluded.adresse,
+                protokoll = excluded.protokoll,
+                zugang_json = excluded.zugang_json,
+                tresor_kennung = excluded.tresor_kennung,
+                zuletzt_geprueft_am = excluded.zuletzt_geprueft_am,
+                gesundheit = excluded.gesundheit,
+                absendername = excluded.absendername",
             params![
                 konto.id,
                 konto.beschriftung,
@@ -71,8 +87,37 @@ impl Speicher {
                 konto.tresor_kennung,
                 konto.zuletzt_geprueft_am,
                 konto.gesundheit,
+                konto.absendername,
             ],
         )?;
+        Ok(())
+    }
+
+    /// Merkt sich das Ergebnis einer Verbindungsprüfung.
+    pub fn gesundheit_merken(&self, id: &str, gesundheit: &str, am: i64) -> Ergebnis<()> {
+        self.verbindung().execute(
+            "UPDATE konten SET gesundheit = ?2, zuletzt_geprueft_am = ?3 WHERE id = ?1",
+            params![id, gesundheit, am],
+        )?;
+        Ok(())
+    }
+
+    /// Wirft alles weg, was vom Server eines Kontos stammt — Ordner,
+    /// Nachrichten, ausstehende Aufträge —, das Konto selbst bleibt.
+    ///
+    /// Nötig, wenn ein Konto auf einen anderen Server oder ein anderes
+    /// Protokoll umgestellt wird: Die gespeicherten Kennungen (IMAP-UIDs,
+    /// JMAP-Ids) gelten dort nicht, und ein Auftrag „markiere UID 17" träfe
+    /// auf dem neuen Server eine beliebige andere Nachricht.
+    pub fn konto_bestand_leeren(&self, id: &str) -> Ergebnis<()> {
+        let verbindung = self.verbindung();
+        verbindung.execute("DELETE FROM ausstehend WHERE konto_id = ?1", [id])?;
+        verbindung.execute(
+            "DELETE FROM suche WHERE nachricht_id IN
+                (SELECT id FROM nachrichten WHERE konto_id = ?1)",
+            [id],
+        )?;
+        verbindung.execute("DELETE FROM ordner WHERE konto_id = ?1", [id])?;
         Ok(())
     }
 
@@ -99,6 +144,7 @@ fn lese_zeile(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<KontoZeile> {
         tresor_kennung: zeile.get(5)?,
         zuletzt_geprueft_am: zeile.get(6)?,
         gesundheit: zeile.get(7)?,
+        absendername: zeile.get(8)?,
     })
 }
 
@@ -116,6 +162,7 @@ mod tests {
             tresor_kennung: Some(format!("konto:{id}:zugang")),
             zuletzt_geprueft_am: None,
             gesundheit: None,
+            absendername: None,
         }
     }
 
@@ -132,7 +179,10 @@ mod tests {
         );
 
         assert!(speicher.konto_loeschen("a").expect("loeschen"));
-        assert!(!speicher.konto_loeschen("a").expect("loeschen"), "zweites Löschen meldet false");
+        assert!(
+            !speicher.konto_loeschen("a").expect("loeschen"),
+            "zweites Löschen meldet false"
+        );
         assert_eq!(speicher.konten().expect("lesen").len(), 1);
     }
 
@@ -143,7 +193,9 @@ mod tests {
 
         let mut geaendert = zeile("a");
         geaendert.beschriftung = "Umbenannt".to_owned();
-        speicher.konto_schreiben(&geaendert).expect("zweites Schreiben");
+        speicher
+            .konto_schreiben(&geaendert)
+            .expect("zweites Schreiben");
 
         let konten = speicher.konten().expect("lesen");
         assert_eq!(konten.len(), 1, "kein zweiter Eintrag");
@@ -174,6 +226,53 @@ mod tests {
     }
 
     #[test]
+    fn zweites_schreiben_nimmt_die_ordner_nicht_mit() {
+        let speicher = Speicher::fluechtig().expect("Datenbank");
+        speicher.konto_schreiben(&zeile("a")).expect("schreiben");
+        speicher
+            .verbindung()
+            .execute(
+                "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'a', 'INBOX')",
+                [],
+            )
+            .expect("ordner");
+        speicher
+            .konto_schreiben(&zeile("a"))
+            .expect("zweites Schreiben");
+        let ordner: i64 = speicher
+            .verbindung()
+            .query_row("SELECT count(*) FROM ordner", [], |z| z.get(0))
+            .expect("zaehlen");
+        assert_eq!(
+            ordner, 1,
+            "das Ersetzen der Kontozeile hat die Ordner gelöscht"
+        );
+    }
+
+    #[test]
+    fn bestand_leeren_laesst_das_konto_stehen() {
+        let speicher = Speicher::fluechtig().expect("Datenbank");
+        speicher.konto_schreiben(&zeile("a")).expect("schreiben");
+        speicher
+            .verbindung()
+            .execute(
+                "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'a', 'INBOX')",
+                [],
+            )
+            .expect("ordner");
+        speicher.konto_bestand_leeren("a").expect("leeren");
+        let ordner: i64 = speicher
+            .verbindung()
+            .query_row("SELECT count(*) FROM ordner", [], |z| z.get(0))
+            .expect("zaehlen");
+        assert_eq!(ordner, 0);
+        assert!(
+            speicher.konto("a").expect("lesen").is_some(),
+            "das Konto selbst bleibt"
+        );
+    }
+
+    #[test]
     fn ein_geloeschtes_konto_nimmt_seine_nachrichten_mit() {
         let speicher = Speicher::fluechtig().expect("Datenbank");
         speicher.konto_schreiben(&zeile("a")).expect("schreiben");
@@ -200,6 +299,9 @@ mod tests {
             .verbindung()
             .query_row("SELECT count(*) FROM nachrichten", [], |z| z.get(0))
             .expect("zaehlen");
-        assert_eq!(uebrig, 0, "Nachrichten eines gelöschten Kontos bleiben liegen");
+        assert_eq!(
+            uebrig, 0,
+            "Nachrichten eines gelöschten Kontos bleiben liegen"
+        );
     }
 }

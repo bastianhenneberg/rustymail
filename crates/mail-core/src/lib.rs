@@ -32,7 +32,10 @@ pub use ansicht::*;
 pub use ereignis::{Ereignis, EreignisHoerer};
 pub use fehler::{Ergebnis, Fehler};
 pub use kern::{Einrichtung, Kern};
-pub use konto::{Anmeldeart, Kontoentwurf, Protokoll, Verbindungsdaten, Verschluesselung};
+pub use konto::{
+    Anmeldeart, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
+    Verschluesselung,
+};
 pub use schreiben::{Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_lesen};
 pub use tresor::Tresor;
 

@@ -42,8 +42,7 @@ fn buergerliches_datum(tage_seit_1970: i64) -> (i64, i64, i64) {
     let aera = if tage >= 0 { tage } else { tage - 146_096 } / 146_097;
     let tag_der_aera = tage - aera * 146_097;
     let jahr_der_aera =
-        (tag_der_aera - tag_der_aera / 1460 + tag_der_aera / 36_524 - tag_der_aera / 146_096)
-            / 365;
+        (tag_der_aera - tag_der_aera / 1460 + tag_der_aera / 36_524 - tag_der_aera / 146_096) / 365;
     let jahr = jahr_der_aera + aera * 400;
     let tag_des_jahres =
         tag_der_aera - (365 * jahr_der_aera + jahr_der_aera / 4 - jahr_der_aera / 100);
@@ -56,6 +55,19 @@ fn buergerliches_datum(tage_seit_1970: i64) -> (i64, i64, i64) {
     };
 
     (if monat <= 2 { jahr + 1 } else { jahr }, monat, tag)
+}
+
+/// Unix-Millisekunden → `2026-11-12T14:07:33Z`, für JMAP `receivedAt`.
+pub fn als_rfc3339(millisekunden: i64) -> String {
+    let sekunden = millisekunden.div_euclid(1000);
+    let (jahr, monat, tag) = buergerliches_datum(sekunden.div_euclid(86_400));
+    let rest = sekunden.rem_euclid(86_400);
+    format!(
+        "{jahr:04}-{monat:02}-{tag:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        (rest % 3600) / 60,
+        rest % 60
+    )
 }
 
 /// `2026-11-12T14:07:33Z` → Unix-Millisekunden.
@@ -108,8 +120,7 @@ pub fn aus_rfc3339(text: &str) -> Option<i64> {
     }
 
     let tage = tage_seit_1970(jahr, monat, tag);
-    let sekunden =
-        tage * 86_400 + stunde * 3600 + minute * 60 + sekunde as i64 - versatz_sekunden;
+    let sekunden = tage * 86_400 + stunde * 3600 + minute * 60 + sekunde as i64 - versatz_sekunden;
     Some(sekunden * 1000)
 }
 
@@ -206,5 +217,13 @@ mod tests {
         let innen = datum.trim_matches('"');
         assert_eq!(innen.len(), 26, "Länge laut RFC 3501: {innen}");
         assert!(innen.ends_with(" +0000"));
+    }
+
+    #[test]
+    fn rfc3339_hin_und_zurueck() {
+        let zeitpunkt = 1_794_492_453_000;
+        let text = als_rfc3339(zeitpunkt);
+        assert_eq!(aus_rfc3339(&text), Some(zeitpunkt));
+        assert_eq!(als_rfc3339(0), "1970-01-01T00:00:00Z");
     }
 }
