@@ -4,3 +4,6 @@
 /bindings/swift/generated
 /bindings/kotlin/generated
 .DS_Store
+
+# Speicherabbilder abgestürzter Läufe (systemd schreibt sie ins Arbeitsverzeichnis)
+core.[0-9]*

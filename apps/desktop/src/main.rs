@@ -1,52 +1,120 @@
 //! Die Desktop-Oberfläche: Linux, macOS und Windows aus einem Binary.
 //!
-//! Selbst gezeichnet, ohne WebView. Das betrifft auch den Mailtext: Was an
-//! HTML in einer Nachricht steckt, zeichnet diese App selbst — Aufgabe #9869
-//! entscheidet, wie weit. Ein Browser im Fenster kommt hier nicht hinein,
-//! und zwar nicht nur aus Geschmack: Er brächte eine Skript-Laufzeit und
-//! einen eigenen Netzzugang in die Anzeige fremder Post.
+//! Gezeichnet mit GPUI und den Komponenten aus gpui-kit, ohne WebView. Das
+//! betrifft auch den Mailtext: Was an HTML in einer Nachricht steckt, hat der
+//! Kern zu einem flachen Dokumentmodell zerlegt, und diese App zeichnet es
+//! mit eigenen Mitteln. Ein Browser im Fenster kommt hier nicht hinein, und
+//! zwar nicht nur aus Geschmack: Er brächte eine Skript-Laufzeit und einen
+//! eigenen Netzzugang in die Anzeige fremder Post.
 //!
 //! Die Oberfläche hält keinen Zustand, den der Kern nicht kennt. Sie fragt,
 //! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
 //! auf iOS oder Android anders entschieden werden.
 
+use std::future::Future;
+use std::ops::Range;
 use std::sync::Arc;
 
-use iced::font::{Style as Schriftstil, Weight as Schriftstaerke};
-use iced::widget::{
-    button, column, container, rich_text, row, scrollable, span, text, text_editor, text_input,
-};
-use iced::{Font, Padding};
-use iced::{Element, Length, Task, Theme};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Einrichtung, Ereignis, EreignisHoerer, Kern, Kontoentwurf, KontoAnsicht, OrdnerAnsicht,
-    NachrichtAnsicht, Ordnerrolle, Protokoll, ThreadZeile, Tresor, Verbindungsdaten,
-    Verschluesselung,
+    Einrichtung, Ereignis, EreignisHoerer, Kern, KontoAnsicht, Kontoentwurf, NachrichtAnsicht,
+    OrdnerAnsicht, Ordnerrolle, Protokoll, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
 };
 
 const DIENST: &str = "rustymail";
 
-fn main() -> iced::Result {
+fn main() {
     tracing_subscriber::fmt::init();
 
-    iced::application(starten, aktualisieren, ansicht)
-        .window(iced::window::Settings {
-            // Die Fensterkennung muss zum Starter-Eintrag passen
-            // (`StartupWMClass=rustymail`). Ohne sie ordnet der Compositor
-            // das Fenster keinem Programm zu: kein Symbol in der Leiste,
-            // und ein zweiter Start öffnet scheinbar etwas Fremdes.
-            platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: "rustymail".to_owned(),
+    // Der Kern ist tokio-Code: async-imap, reqwest und die Zeitgeber
+    // erwarten eine tokio-Laufzeit. GPUI hat einen eigenen Ausführer und
+    // kennt tokio nicht. Also läuft der Kern auf einer eigenen Laufzeit im
+    // Hintergrund, und die Oberfläche wartet nur auf das Ergebnis — ein
+    // `JoinHandle` lässt sich in jedem Ausführer abwarten.
+    let laufzeit = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("rustymail-kern")
+        .build()
+    {
+        Ok(laufzeit) => laufzeit,
+        Err(fehler) => {
+            eprintln!("Keine tokio-Laufzeit: {fehler}");
+            std::process::exit(1);
+        }
+    };
+    let griff = laufzeit.handle().clone();
+    // `Kern::neu` läuft im Hauptfaden; was es an tokio-Teilen anlegt, soll
+    // die Laufzeit oben finden.
+    let _drin = laufzeit.enter();
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            #[cfg(target_os = "linux")]
+            schrift_mit_fettschnitt_waehlen(cx);
+
+            let optionen = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(
+                    None,
+                    size(px(1280.0), px(800.0)),
+                    cx,
+                )),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("RustyMail".into()),
+                    ..Default::default()
+                }),
+                // Die Fensterkennung muss zum Starter-Eintrag passen
+                // (`StartupWMClass=rustymail`). Ohne sie ordnet der
+                // Compositor das Fenster keinem Programm zu: kein Symbol in
+                // der Leiste, und ein zweiter Start öffnet scheinbar etwas
+                // Fremdes.
+                app_id: Some("rustymail".to_owned()),
                 ..Default::default()
-            },
-            ..Default::default()
-        })
-        .title("RustyMail")
-        .theme(|_zustand: &Postfach| Theme::Dark)
-        .window_size((1280.0, 800.0))
-        .run()
+            };
+
+            gpui_kit::open_window(optionen, cx, move |window, cx| {
+                cx.new(|cx| Postfach::neu(griff, window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
+}
+
+/// Unter Linux eine Schrift wählen, die echte Fett-Schnitte mitbringt.
+///
+/// GPUI wertet unter Linux die Stärke-Achse variabler Schriften nicht aus
+/// (gpui 0.3, gemessen am 13.12.2026). Adwaita Sans, die Vorgabe unter GNOME
+/// und Omarchy, ist eine solche Schrift: Alle Stärken stecken in einer
+/// Datei, und GPUI zeichnet daraus nur die normale. Fett im Mailtext und
+/// ungelesene Zeilen sähen dann aus wie alles andere — und „ungelesen" ist
+/// eine Information, keine Verzierung.
+///
+/// Auf macOS und Windows zeichnet das System die Schrift selbst; dort
+/// besteht das Problem nicht, und die Systemschrift bleibt.
+#[cfg(target_os = "linux")]
+fn schrift_mit_fettschnitt_waehlen(cx: &mut App) {
+    const MIT_FETTSCHNITT: [&str; 3] = ["Noto Sans", "Liberation Sans", "DejaVu Sans"];
+
+    let vorhanden = cx.text_system().all_font_names();
+    match MIT_FETTSCHNITT
+        .iter()
+        .find(|familie| vorhanden.iter().any(|name| name == *familie))
+    {
+        Some(familie) => {
+            tracing::info!(%familie, "Oberflächenschrift mit Fett-Schnitt");
+            Theme::global_mut(cx).font_family = (*familie).into();
+        }
+        None => tracing::warn!(
+            "keine Schrift mit eigenem Fett-Schnitt gefunden — Fettdruck kann fehlen"
+        ),
+    }
 }
 
 /// Zugangsdaten auf dem Desktop: Apple Keychain, Windows Credential Manager,
@@ -91,9 +159,9 @@ fn eintrag(kennung: &str) -> mail_core::Ergebnis<keyring::Entry> {
 }
 
 /// Ereignisse aus dem Kern. Noch nur ins Protokoll: Der Rückruf kommt aus
-/// einem fremden Thread, und Iced will seine Änderungen als Nachricht in der
-/// eigenen Schleife. Beim Anbinden wird hier ein Kanal daraus, den eine
-/// `Subscription` ausliest — nicht ein Zugriff auf den Zustand von aussen.
+/// einem fremden Thread, und GPUI will Änderungen am Zustand im eigenen
+/// Faden. Beim Anbinden wird hier ein Kanal daraus, den eine Aufgabe der
+/// Oberfläche ausliest — nicht ein Zugriff auf den Zustand von aussen.
 struct Protokollhoerer;
 
 impl EreignisHoerer for Protokollhoerer {
@@ -102,46 +170,79 @@ impl EreignisHoerer for Protokollhoerer {
     }
 }
 
-#[derive(Debug, Clone)]
-enum Nachricht {
-    KontenGeladen(Result<Vec<KontoAnsicht>, String>),
-    KontoGewaehlt(String),
-    OrdnerGeladen(Result<Vec<OrdnerAnsicht>, String>),
-    OrdnerGewaehlt(String),
-    Abgeglichen(Result<String, String>),
-    ThreadsGeladen(Result<Vec<ThreadZeile>, String>),
-    GespraechGewaehlt(String),
-    GespraechGeladen(Result<Vec<NachrichtAnsicht>, String>),
-    ZurueckZumKonto,
-    AntwortBearbeitet(text_editor::Action),
-    AntwortSenden,
-    AntwortGesendet(Result<(), String>),
-    GelesenSetzen(bool),
-    VerweisGeklickt(String),
-    Markieren(bool),
-    FlaggeGesetzt(Result<(), String>),
-    Archivieren,
-    InDenPapierkorb,
-    Verschoben(Result<(), String>),
-    Feld(Feld, String),
-    Anlegen,
-    Angelegt(Result<String, String>),
-    Entfernen(String),
-    Entfernt(Result<(), String>),
+/// Die Eingabefelder für ein neues Konto. Jedes ist ein eigener Zustand in
+/// GPUI (Schreibmarke, Auswahl, Rückgängig); gelesen wird erst beim Anlegen.
+struct Felder {
+    beschriftung: Entity<InputState>,
+    adresse: Entity<InputState>,
+    host: Entity<InputState>,
+    port: Entity<InputState>,
+    benutzer: Entity<InputState>,
+    passwort: Entity<InputState>,
+    smtp_host: Entity<InputState>,
+    smtp_port: Entity<InputState>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Feld {
-    Beschriftung,
-    Adresse,
-    Host,
-    Port,
-    Benutzer,
-    Passwort,
-    SmtpHost,
-    SmtpPort,
+impl Felder {
+    fn neu(window: &mut Window, cx: &mut Context<Postfach>) -> Self {
+        let mut feld = |vorgabe: &str, verdeckt: bool| {
+            let vorgabe = vorgabe.to_owned();
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(vorgabe)
+                    .masked(verdeckt)
+            })
+        };
+        Self {
+            beschriftung: feld("", false),
+            adresse: feld("", false),
+            host: feld("", false),
+            port: feld("993", false),
+            benutzer: feld("", false),
+            // Nicht nur Kosmetik: ein Passwort, das im Klartext im Fenster
+            // steht, landet in jedem Screenshot und auf jedem Bildschirm,
+            // über den jemand hinwegsieht.
+            passwort: feld("", true),
+            smtp_host: feld("", false),
+            smtp_port: feld("", false),
+        }
+    }
+
+    fn lesen(&self, cx: &App) -> Formular {
+        let wert = |feld: &Entity<InputState>| feld.read(cx).value().to_string();
+        Formular {
+            beschriftung: wert(&self.beschriftung),
+            adresse: wert(&self.adresse),
+            host: wert(&self.host),
+            port: wert(&self.port),
+            benutzer: wert(&self.benutzer),
+            passwort: wert(&self.passwort),
+            smtp_host: wert(&self.smtp_host),
+            smtp_port: wert(&self.smtp_port),
+        }
+    }
+
+    /// Das Passwort wird aus der Oberfläche genommen, sobald es im Tresor
+    /// liegt. Es im Feld stehen zu lassen, hiesse es für die Laufzeit des
+    /// Fensters im Speicher zu halten, ohne Grund.
+    fn leeren(&self, window: &mut Window, cx: &mut App) {
+        for (feld, wert) in [
+            (&self.beschriftung, ""),
+            (&self.adresse, ""),
+            (&self.host, ""),
+            (&self.port, "993"),
+            (&self.benutzer, ""),
+            (&self.passwort, ""),
+            (&self.smtp_host, ""),
+            (&self.smtp_port, ""),
+        ] {
+            feld.update(cx, |feld, cx| feld.set_value(wert, window, cx));
+        }
+    }
 }
 
+/// Was im Formular steht, als Text. Getrennt von den Feldern, damit die
+/// Prüfung ohne Fenster auskommt.
 #[derive(Default)]
 struct Formular {
     beschriftung: String,
@@ -205,6 +306,7 @@ impl Formular {
 }
 
 struct Postfach {
+    laufzeit: tokio::runtime::Handle,
     kern: Option<Arc<Kern>>,
     konten: Vec<KontoAnsicht>,
     gewaehltes_konto: Option<String>,
@@ -214,822 +316,1104 @@ struct Postfach {
     gewaehltes_gespraech: Option<String>,
     nachrichten: Vec<NachrichtAnsicht>,
     gespraech_laedt: bool,
-    antwort: text_editor::Content,
+    antwort: Entity<TextareaState>,
     antwort_laeuft: bool,
     laedt: bool,
-    formular: Formular,
+    felder: Felder,
     hinweis: Option<String>,
 }
 
-fn starten() -> (Postfach, Task<Nachricht>) {
-    let kern = Kern::neu(
-        Einrichtung { datenverzeichnis: datenverzeichnis() },
-        Arc::new(Schluesselbund),
-        Arc::new(Protokollhoerer),
-    );
+impl Postfach {
+    fn neu(laufzeit: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let kern = Kern::neu(
+            Einrichtung {
+                datenverzeichnis: datenverzeichnis(),
+            },
+            Arc::new(Schluesselbund),
+            Arc::new(Protokollhoerer),
+        );
 
-    match kern {
-        Ok(kern) => {
-            let laden = konten_laden(&kern);
-            (
-                Postfach {
-                    kern: Some(kern),
-                    konten: Vec::new(),
-                    gewaehltes_konto: None,
-                    ordner: Vec::new(),
-                    gewaehlter_ordner: None,
-                    threads: Vec::new(),
-                    gewaehltes_gespraech: None,
-                    nachrichten: Vec::new(),
-                    gespraech_laedt: false,
-                    antwort: text_editor::Content::new(),
-                    antwort_laeuft: false,
-                    laedt: false,
-                    formular: Formular { port: "993".into(), ..Formular::default() },
-                    hinweis: None,
-                },
-                laden,
-            )
-        }
         // Ohne Kern gibt es keine App — aber ein Fenster mit der Begründung
         // ist besser als ein Absturz beim Start, bei dem niemand die Meldung
         // sieht.
-        Err(fehler) => (
-            Postfach {
-                kern: None,
-                konten: Vec::new(),
-                gewaehltes_konto: None,
-                ordner: Vec::new(),
-                gewaehlter_ordner: None,
-                threads: Vec::new(),
-                gewaehltes_gespraech: None,
-                nachrichten: Vec::new(),
-                gespraech_laedt: false,
-                antwort: text_editor::Content::new(),
-                antwort_laeuft: false,
-                laedt: false,
-                formular: Formular::default(),
-                hinweis: Some(fehler.to_string()),
-            },
-            Task::none(),
-        ),
+        let (kern, hinweis) = match kern {
+            Ok(kern) => (Some(kern), None),
+            Err(fehler) => (None, Some(fehler.to_string())),
+        };
+
+        let mut postfach = Self {
+            laufzeit,
+            kern,
+            konten: Vec::new(),
+            gewaehltes_konto: None,
+            ordner: Vec::new(),
+            gewaehlter_ordner: None,
+            threads: Vec::new(),
+            gewaehltes_gespraech: None,
+            nachrichten: Vec::new(),
+            gespraech_laedt: false,
+            antwort: cx.new(|cx| TextareaState::new(window, cx)),
+            antwort_laeuft: false,
+            laedt: false,
+            felder: Felder::neu(window, cx),
+            hinweis,
+        };
+        postfach.konten_laden(window, cx);
+        postfach
     }
-}
 
-fn konten_laden(kern: &Arc<Kern>) -> Task<Nachricht> {
-    let kern = kern.clone();
-    Task::perform(
-        async move { kern.konten().await.map_err(|fehler| fehler.to_string()) },
-        Nachricht::KontenGeladen,
-    )
-}
-
-fn aktualisieren(zustand: &mut Postfach, nachricht: Nachricht) -> Task<Nachricht> {
-    match nachricht {
-        Nachricht::KontenGeladen(Ok(konten)) => {
-            let einziges = (konten.len() == 1 && zustand.gewaehltes_konto.is_none())
-                .then(|| konten[0].id.clone());
-            zustand.konten = konten;
-
-            match einziges {
-                Some(id) => aktualisieren(zustand, Nachricht::KontoGewaehlt(id)),
-                None => Task::none(),
-            }
-        }
-        // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche, die bei
-        // einem Fehlschlag leer bleibt, sieht aus wie ein Postfach ohne Post.
-        Nachricht::KontenGeladen(Err(grund)) => {
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::KontoGewaehlt(id) => {
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
-            zustand.gewaehltes_konto = Some(id.clone());
-            zustand.ordner.clear();
-            // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
-            // langsame Leitung braucht Sekunden, und eine Oberfläche, die
-            // dabei unverändert aussieht, wirkt kaputt.
-            zustand.laedt = true;
-            zustand.hinweis = None;
-            Task::perform(
-                async move { kern.ordner(id).await.map_err(|fehler| fehler.to_string()) },
-                Nachricht::OrdnerGeladen,
-            )
-        }
-        Nachricht::OrdnerGeladen(Ok(ordner)) => {
-            tracing::info!(anzahl = ordner.len(), "Ordnerliste da");
-            // Den Eingang gleich öffnen. Niemand startet ein Mailprogramm,
-            // um danach den Eingang anzuklicken.
-            let eingang = ordner
-                .iter()
-                .find(|o| o.rolle == Ordnerrolle::Eingang)
-                .map(|o| o.id.clone());
-            zustand.ordner = ordner;
-            zustand.laedt = false;
-
-            match eingang {
-                Some(id) => aktualisieren(zustand, Nachricht::OrdnerGewaehlt(id)),
-                None => Task::none(),
-            }
-        }
-        Nachricht::OrdnerGewaehlt(id) => {
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
-            zustand.gewaehlter_ordner = Some(id.clone());
-            zustand.threads.clear();
-            zustand.laedt = true;
-            zustand.hinweis = None;
-
-            // Erst abgleichen, dann lesen. Die Liste liest NUR aus der
-            // Datenbank — damit sie auch ohne Netz etwas zu zeigen hat.
-            Task::perform(
-                async move {
-                    kern.abgleichen(id.clone())
-                        .await
-                        .map(|()| id)
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::Abgeglichen,
-            )
-        }
-        Nachricht::Abgeglichen(Ok(ordner_id)) => {
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
-            Task::perform(
-                async move {
-                    kern.threads(ordner_id, None, 100)
-                        .await
-                        .map(|seite| seite.zeilen)
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::ThreadsGeladen,
-            )
-        }
-        // Der Abgleich ist gescheitert — die Liste trotzdem aus der
-        // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als nichts.
-        Nachricht::Abgeglichen(Err(grund)) => {
-            tracing::warn!(%grund, "Abgleich fehlgeschlagen");
-            zustand.hinweis = Some(grund);
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
-            let Some(ordner_id) = zustand.gewaehlter_ordner.clone() else {
-                zustand.laedt = false;
-                return Task::none();
-            };
-            Task::perform(
-                async move {
-                    kern.threads(ordner_id, None, 100)
-                        .await
-                        .map(|seite| seite.zeilen)
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::ThreadsGeladen,
-            )
-        }
-        Nachricht::ThreadsGeladen(Ok(threads)) => {
-            tracing::info!(anzahl = threads.len(), "Gesprächsliste da");
-            zustand.threads = threads;
-            zustand.laedt = false;
-            Task::none()
-        }
-        Nachricht::GespraechGewaehlt(thread_id) => {
-            let (Some(kern), Some(ordner_id)) =
-                (zustand.kern.clone(), zustand.gewaehlter_ordner.clone())
-            else {
-                return Task::none();
-            };
-            zustand.gewaehltes_gespraech = Some(thread_id.clone());
-            zustand.nachrichten.clear();
-            zustand.gespraech_laedt = true;
-            zustand.hinweis = None;
-            tracing::info!(%thread_id, "Gespräch angefragt");
-            Task::perform(
-                async move {
-                    kern.gespraech(ordner_id, thread_id)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::GespraechGeladen,
-            )
-        }
-        Nachricht::GespraechGeladen(Ok(nachrichten)) => {
-            tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
-            zustand.nachrichten = nachrichten;
-            zustand.gespraech_laedt = false;
-
-            // Geöffnet heisst gelesen — aber nur, wenn es vorher ungelesen
-            // war. Sonst landet bei jedem Öffnen ein überflüssiger Auftrag
-            // in der Warteschlange.
-            let war_ungelesen = zustand
-                .gewaehltes_gespraech
-                .as_deref()
-                .and_then(|id| zustand.threads.iter().find(|zeile| zeile.thread_id == id))
-                .is_some_and(|zeile| zeile.ungelesen);
-
-            if war_ungelesen {
-                aktualisieren(zustand, Nachricht::GelesenSetzen(true))
-            } else {
-                Task::none()
-            }
-        }
-        Nachricht::GespraechGeladen(Err(grund)) => {
-            tracing::warn!(%grund, "Gespräch fehlgeschlagen");
-            zustand.gespraech_laedt = false;
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::ZurueckZumKonto => {
-            zustand.gewaehltes_gespraech = None;
-            zustand.gespraech_laedt = false;
-            zustand.nachrichten.clear();
-            zustand.antwort = text_editor::Content::new();
-            Task::none()
-        }
-        Nachricht::AntwortBearbeitet(aktion) => {
-            zustand.antwort.perform(aktion);
-            Task::none()
-        }
-        Nachricht::AntwortSenden => {
-            let (Some(kern), Some(ordner_id), Some(thread_id)) = (
-                zustand.kern.clone(),
-                zustand.gewaehlter_ordner.clone(),
-                zustand.gewaehltes_gespraech.clone(),
-            ) else {
-                return Task::none();
-            };
-
-            let text = zustand.antwort.text();
-            if text.trim().is_empty() {
-                zustand.hinweis = Some("Die Antwort ist leer.".to_owned());
-                return Task::none();
-            }
-
-            zustand.antwort_laeuft = true;
-            zustand.hinweis = None;
-            Task::perform(
-                async move {
-                    kern.antworten(ordner_id, thread_id, text)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::AntwortGesendet,
-            )
-        }
-        Nachricht::AntwortGesendet(Ok(())) => {
-            tracing::info!("Antwort gesendet");
-            zustand.antwort_laeuft = false;
-            // Das Feld erst NACH dem Erfolg leeren. Wer es vorher leert,
-            // verliert den getippten Text, wenn der Server ablehnt.
-            zustand.antwort = text_editor::Content::new();
-
-            let (Some(kern), Some(ordner_id), Some(thread_id)) = (
-                zustand.kern.clone(),
-                zustand.gewaehlter_ordner.clone(),
-                zustand.gewaehltes_gespraech.clone(),
-            ) else {
-                return Task::none();
-            };
-            Task::perform(
-                async move {
-                    kern.abgleichen(ordner_id.clone()).await.ok();
-                    kern.gespraech(ordner_id, thread_id)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::GespraechGeladen,
-            )
-        }
-        Nachricht::GelesenSetzen(gelesen) => {
-            let (Some(kern), Some(ordner_id), Some(thread_id)) = (
-                zustand.kern.clone(),
-                zustand.gewaehlter_ordner.clone(),
-                zustand.gewaehltes_gespraech.clone(),
-            ) else {
-                return Task::none();
-            };
-            // Die Liste gleich mitziehen, damit der Punkt sofort umspringt —
-            // der Kern hat lokal schon geschrieben.
-            for zeile in &mut zustand.threads {
-                if zeile.thread_id == thread_id {
-                    zeile.ungelesen = !gelesen;
-                }
-            }
-            Task::perform(
-                async move {
-                    kern.gelesen_setzen(ordner_id, thread_id, gelesen)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::FlaggeGesetzt,
-            )
-        }
-        Nachricht::Markieren(markiert) => {
-            let (Some(kern), Some(ordner_id), Some(thread_id)) = (
-                zustand.kern.clone(),
-                zustand.gewaehlter_ordner.clone(),
-                zustand.gewaehltes_gespraech.clone(),
-            ) else {
-                return Task::none();
-            };
-            for zeile in &mut zustand.threads {
-                if zeile.thread_id == thread_id {
-                    zeile.markiert = markiert;
-                }
-            }
-            Task::perform(
-                async move {
-                    kern.markieren(ordner_id, thread_id, markiert)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::FlaggeGesetzt,
-            )
-        }
-        // Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen,
-        // und er gehört ausdrücklich gewollt. Bis dahin wird wenigstens
-        // sichtbar, WOHIN ein Verweis führt — bei Post von Fremden ist das
-        // die wichtigere Hälfte.
-        Nachricht::VerweisGeklickt(ziel) => {
-            zustand.hinweis = Some(format!("Verweis führt zu: {ziel}"));
-            Task::none()
-        }
-        Nachricht::Archivieren | Nachricht::InDenPapierkorb => {
-            let ins_archiv = matches!(nachricht, Nachricht::Archivieren);
-            let (Some(kern), Some(ordner_id), Some(thread_id)) = (
-                zustand.kern.clone(),
-                zustand.gewaehlter_ordner.clone(),
-                zustand.gewaehltes_gespraech.clone(),
-            ) else {
-                return Task::none();
-            };
-
-            // Die Zeile sofort aus der Liste nehmen und zurück zur
-            // Übersicht. Der Kern hat lokal schon gelöscht; ein Gespräch,
-            // das noch offen steht, nachdem man es archiviert hat, wirkt
-            // wie ein nicht angekommener Klick.
-            zustand.threads.retain(|zeile| zeile.thread_id != thread_id);
-            zustand.gewaehltes_gespraech = None;
-            zustand.nachrichten.clear();
-            zustand.hinweis = None;
-
-            Task::perform(
-                async move {
-                    if ins_archiv {
-                        kern.archivieren(ordner_id, thread_id).await
-                    } else {
-                        kern.loeschen(ordner_id, thread_id).await
+    /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
+    /// Oberfläche zurück.
+    ///
+    /// Die Arbeit läuft auf der tokio-Laufzeit, das Abwarten in GPUI. Ist das
+    /// Fenster inzwischen zu, verfällt das Ergebnis still — es gibt niemanden
+    /// mehr, dem man es zeigen könnte.
+    fn im_kern<T, F>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        arbeit: F,
+        fertig: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let auftrag = self.laufzeit.spawn(arbeit);
+        cx.spawn_in(window, async move |dies, cx| {
+            let ergebnis = auftrag.await;
+            dies.update_in(cx, |dies, window, cx| {
+                match ergebnis {
+                    Ok(wert) => fertig(dies, wert, window, cx),
+                    // Eine Panik im Kern bringt nicht das Fenster um — sie
+                    // wird gezeigt wie jeder andere Fehler.
+                    Err(fehler) => {
+                        tracing::error!(%fehler, "Kernaufgabe abgebrochen");
+                        dies.hinweis = Some(format!("Interner Fehler: {fehler}"));
+                        dies.laedt = false;
+                        dies.gespraech_laedt = false;
+                        dies.antwort_laeuft = false;
                     }
-                    .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::Verschoben,
-            )
-        }
-        Nachricht::Verschoben(Ok(())) => Task::none(),
-        Nachricht::Verschoben(Err(grund)) => {
-            tracing::warn!(%grund, "Verschieben fehlgeschlagen");
-            // Hier wird NICHT zurückgerollt: Lokal ist es weg, der Auftrag
-            // liegt in der Warteschlange, und der nächste Abgleich bringt
-            // das Gespräch zurück, falls es wirklich nicht ging.
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::FlaggeGesetzt(Ok(())) => Task::none(),
-        Nachricht::FlaggeGesetzt(Err(grund)) => {
-            tracing::warn!(%grund, "Flagge nicht gesetzt");
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::AntwortGesendet(Err(grund)) => {
-            tracing::warn!(%grund, "Antwort fehlgeschlagen");
-            zustand.antwort_laeuft = false;
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::ThreadsGeladen(Err(grund)) => {
-            tracing::warn!(%grund, "Gesprächsliste fehlgeschlagen");
-            zustand.laedt = false;
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::OrdnerGeladen(Err(grund)) => {
-            tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
-            zustand.laedt = false;
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::Feld(feld, wert) => {
-            match feld {
-                Feld::Beschriftung => zustand.formular.beschriftung = wert,
-                Feld::Adresse => zustand.formular.adresse = wert,
-                Feld::Host => zustand.formular.host = wert,
-                Feld::Port => zustand.formular.port = wert,
-                Feld::Benutzer => zustand.formular.benutzer = wert,
-                Feld::Passwort => zustand.formular.passwort = wert,
-                Feld::SmtpHost => zustand.formular.smtp_host = wert,
-                Feld::SmtpPort => zustand.formular.smtp_port = wert,
-            }
-            Task::none()
-        }
-        Nachricht::Anlegen => {
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
 
-            match zustand.formular.zu_entwurf() {
-                Ok(entwurf) => {
-                    zustand.hinweis = None;
-                    Task::perform(
-                        async move {
-                            kern.konto_anlegen(entwurf)
-                                .await
-                                .map_err(|fehler| fehler.to_string())
-                        },
-                        Nachricht::Angelegt,
-                    )
+    fn konten_laden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.konten().await.map_err(|fehler| fehler.to_string()) },
+            |dies, ergebnis, window, cx| match ergebnis {
+                Ok(konten) => {
+                    let einziges = (konten.len() == 1 && dies.gewaehltes_konto.is_none())
+                        .then(|| konten[0].id.clone());
+                    dies.konten = konten;
+                    if let Some(id) = einziges {
+                        dies.konto_waehlen(id, window, cx);
+                    }
+                }
+                // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
+                // die bei einem Fehlschlag leer bleibt, sieht aus wie ein
+                // Postfach ohne Post.
+                Err(grund) => dies.hinweis = Some(grund),
+            },
+        );
+    }
+
+    fn konto_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.gewaehltes_konto = Some(id.clone());
+        self.ordner.clear();
+        // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
+        // langsame Leitung braucht Sekunden, und eine Oberfläche, die dabei
+        // unverändert aussieht, wirkt kaputt.
+        self.laedt = true;
+        self.hinweis = None;
+        cx.notify();
+
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.ordner(id).await.map_err(|fehler| fehler.to_string()) },
+            |dies, ergebnis, window, cx| match ergebnis {
+                Ok(ordner) => {
+                    tracing::info!(anzahl = ordner.len(), "Ordnerliste da");
+                    // Den Eingang gleich öffnen. Niemand startet ein
+                    // Mailprogramm, um danach den Eingang anzuklicken.
+                    let eingang = ordner
+                        .iter()
+                        .find(|o| o.rolle == Ordnerrolle::Eingang)
+                        .map(|o| o.id.clone());
+                    dies.ordner = ordner;
+                    dies.laedt = false;
+                    if let Some(id) = eingang {
+                        dies.ordner_waehlen(id, window, cx);
+                    }
                 }
                 Err(grund) => {
-                    zustand.hinweis = Some(grund);
-                    Task::none()
+                    tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
+                    dies.laedt = false;
+                    dies.hinweis = Some(grund);
+                }
+            },
+        );
+    }
+
+    fn ordner_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.gewaehlter_ordner = Some(id.clone());
+        self.threads.clear();
+        self.laedt = true;
+        self.hinweis = None;
+        cx.notify();
+
+        // Erst abgleichen, dann lesen. Die Liste liest NUR aus der
+        // Datenbank — damit sie auch ohne Netz etwas zu zeigen hat.
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                let abgleich = kern.abgleichen(id.clone()).await.map_err(|f| f.to_string());
+                // Ist der Abgleich gescheitert, die Liste trotzdem aus der
+                // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
+                // nichts.
+                let liste = kern
+                    .threads(id, None, 100)
+                    .await
+                    .map(|seite| seite.zeilen)
+                    .map_err(|f| f.to_string());
+                (abgleich, liste)
+            },
+            |dies, (abgleich, liste), _window, _cx| {
+                if let Err(grund) = abgleich {
+                    tracing::warn!(%grund, "Abgleich fehlgeschlagen");
+                    dies.hinweis = Some(grund);
+                }
+                dies.laedt = false;
+                match liste {
+                    Ok(threads) => {
+                        tracing::info!(anzahl = threads.len(), "Gesprächsliste da");
+                        dies.threads = threads;
+                    }
+                    Err(grund) => {
+                        tracing::warn!(%grund, "Gesprächsliste fehlgeschlagen");
+                        dies.hinweis = Some(grund);
+                    }
+                }
+            },
+        );
+    }
+
+    fn gespraech_waehlen(
+        &mut self,
+        thread_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(kern), Some(ordner_id)) = (self.kern.clone(), self.gewaehlter_ordner.clone())
+        else {
+            return;
+        };
+        self.gewaehltes_gespraech = Some(thread_id.clone());
+        self.nachrichten.clear();
+        self.gespraech_laedt = true;
+        self.hinweis = None;
+        cx.notify();
+        tracing::info!(%thread_id, "Gespräch angefragt");
+
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.gespraech(ordner_id, thread_id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            Self::gespraech_da,
+        );
+    }
+
+    fn gespraech_da(
+        &mut self,
+        ergebnis: Result<Vec<NachrichtAnsicht>, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.gespraech_laedt = false;
+        match ergebnis {
+            Ok(nachrichten) => {
+                tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
+                self.nachrichten = nachrichten;
+
+                // Geöffnet heisst gelesen — aber nur, wenn es vorher
+                // ungelesen war. Sonst landet bei jedem Öffnen ein
+                // überflüssiger Auftrag in der Warteschlange.
+                if self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen) {
+                    self.gelesen_setzen(true, window, cx);
                 }
             }
-        }
-        Nachricht::Angelegt(Ok(_id)) => {
-            // Das Passwort wird aus dem Zustand genommen, sobald es im Tresor
-            // liegt. Es im Formular stehen zu lassen, hiesse es für die
-            // Laufzeit des Fensters im Speicher zu halten, ohne Grund.
-            zustand.formular = Formular { port: "993".into(), ..Formular::default() };
-            zustand.hinweis = None;
-            match zustand.kern.as_ref() {
-                Some(kern) => konten_laden(kern),
-                None => Task::none(),
+            Err(grund) => {
+                tracing::warn!(%grund, "Gespräch fehlgeschlagen");
+                self.hinweis = Some(grund);
             }
         }
-        Nachricht::Angelegt(Err(grund)) => {
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-        Nachricht::Entfernen(id) => {
-            let Some(kern) = zustand.kern.clone() else {
-                return Task::none();
-            };
-            Task::perform(
-                async move {
-                    kern.konto_entfernen(id)
-                        .await
-                        .map_err(|fehler| fehler.to_string())
-                },
-                Nachricht::Entfernt,
-            )
-        }
-        Nachricht::Entfernt(Ok(())) => {
-            zustand.gewaehltes_konto = None;
-            zustand.ordner.clear();
-            match zustand.kern.as_ref() {
-                Some(kern) => konten_laden(kern),
-                None => Task::none(),
-            }
-        }
-        Nachricht::Entfernt(Err(grund)) => {
-            zustand.hinweis = Some(grund);
-            Task::none()
-        }
-    }
-}
-
-fn ansicht(zustand: &Postfach) -> Element<'_, Nachricht> {
-    row![
-        spalte_konten(zustand),
-        spalte_gespraeche(zustand),
-        spalte_rechts(zustand),
-    ]
-    .into()
-}
-
-fn spalte_konten(zustand: &Postfach) -> Element<'_, Nachricht> {
-    let mut inhalt = column![text("Postfächer").size(13)].spacing(10).padding(16);
-
-    if zustand.konten.is_empty() {
-        inhalt = inhalt.push(text("noch keins").size(12));
     }
 
-    for konto in &zustand.konten {
-        let gewaehlt = zustand.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
+    fn aktuelle_zeile(&self) -> Option<&ThreadZeile> {
+        let id = self.gewaehltes_gespraech.as_deref()?;
+        self.threads.iter().find(|zeile| zeile.thread_id == id)
+    }
 
-        inhalt = inhalt.push(
-            column![
-                button(text(konto.beschriftung.clone()).size(14))
-                    .on_press(Nachricht::KontoGewaehlt(konto.id.clone())),
-                text(konto.adresse.clone()).size(11),
-            ]
-            .spacing(2),
+    /// Kern, Ordner und Gespräch — die drei braucht jede Aktion an einem
+    /// geöffneten Gespräch.
+    fn gespraech_bezug(&self) -> Option<(Arc<Kern>, String, String)> {
+        Some((
+            self.kern.clone()?,
+            self.gewaehlter_ordner.clone()?,
+            self.gewaehltes_gespraech.clone()?,
+        ))
+    }
+
+    fn zurueck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.gewaehltes_gespraech = None;
+        self.gespraech_laedt = false;
+        self.nachrichten.clear();
+        self.antwort
+            .update(cx, |feld, cx| feld.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn antwort_senden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        let text = self.antwort.read(cx).value().to_string();
+        if text.trim().is_empty() {
+            self.hinweis = Some("Die Antwort ist leer.".to_owned());
+            cx.notify();
+            return;
+        }
+
+        self.antwort_laeuft = true;
+        self.hinweis = None;
+        cx.notify();
+
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.antworten(ordner_id.clone(), thread_id.clone(), text)
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
+                // Nach dem Senden den Verlauf neu holen, damit die eigene
+                // Antwort darin steht.
+                kern.abgleichen(ordner_id.clone()).await.ok();
+                kern.gespraech(ordner_id, thread_id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, window, cx| {
+                dies.antwort_laeuft = false;
+                match ergebnis {
+                    Ok(nachrichten) => {
+                        tracing::info!("Antwort gesendet");
+                        // Das Feld erst NACH dem Erfolg leeren. Wer es vorher
+                        // leert, verliert den getippten Text, wenn der Server
+                        // ablehnt.
+                        dies.antwort
+                            .update(cx, |feld, cx| feld.set_value("", window, cx));
+                        dies.gespraech_da(Ok(nachrichten), window, cx);
+                    }
+                    Err(grund) => {
+                        tracing::warn!(%grund, "Antwort fehlgeschlagen");
+                        dies.hinweis = Some(grund);
+                    }
+                }
+            },
         );
+    }
 
-        if gewaehlt {
-            if zustand.laedt {
-                inhalt = inhalt.push(text("  lädt…").size(11));
+    fn gelesen_setzen(&mut self, gelesen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
+        // Kern hat lokal schon geschrieben.
+        for zeile in &mut self.threads {
+            if zeile.thread_id == thread_id {
+                zeile.ungelesen = !gelesen;
             }
-            for ordner in &zustand.ordner {
-                // Systemordner erkennbar machen, ohne auf den Namen zu
-                // schauen — der heisst je Anbieter und Sprache anders.
-                let zeichen = match ordner.rolle {
-                    Ordnerrolle::Eingang => "◆",
-                    Ordnerrolle::Gesendet => "↗",
-                    Ordnerrolle::Entwuerfe => "✎",
-                    Ordnerrolle::Papierkorb => "␡",
-                    Ordnerrolle::Spam => "⚠",
-                    Ordnerrolle::Archiv => "▣",
-                    Ordnerrolle::Sonstiger => "·",
-                };
-                inhalt = inhalt.push(
-                    button(text(format!("{zeichen} {}", ordner.beschriftung)).size(12))
-                        .on_press(Nachricht::OrdnerGewaehlt(ordner.id.clone())),
+        }
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.gelesen_setzen(ordner_id, thread_id, gelesen)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            Self::flagge_gesetzt,
+        );
+    }
+
+    fn markieren(&mut self, markiert: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        for zeile in &mut self.threads {
+            if zeile.thread_id == thread_id {
+                zeile.markiert = markiert;
+            }
+        }
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.markieren(ordner_id, thread_id, markiert)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            Self::flagge_gesetzt,
+        );
+    }
+
+    fn flagge_gesetzt(
+        &mut self,
+        ergebnis: Result<(), String>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if let Err(grund) = ergebnis {
+            tracing::warn!(%grund, "Flagge nicht gesetzt");
+            self.hinweis = Some(grund);
+        }
+    }
+
+    fn verschieben(&mut self, ins_archiv: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+
+        // Die Zeile sofort aus der Liste nehmen und zurück zur Übersicht.
+        // Der Kern hat lokal schon gelöscht; ein Gespräch, das noch offen
+        // steht, nachdem man es archiviert hat, wirkt wie ein nicht
+        // angekommener Klick.
+        self.threads.retain(|zeile| zeile.thread_id != thread_id);
+        self.gewaehltes_gespraech = None;
+        self.nachrichten.clear();
+        self.hinweis = None;
+        cx.notify();
+
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                if ins_archiv {
+                    kern.archivieren(ordner_id, thread_id).await
+                } else {
+                    kern.loeschen(ordner_id, thread_id).await
+                }
+                .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, _window, _cx| {
+                // Hier wird NICHT zurückgerollt: Lokal ist es weg, der
+                // Auftrag liegt in der Warteschlange, und der nächste
+                // Abgleich bringt das Gespräch zurück, falls es wirklich
+                // nicht ging.
+                if let Err(grund) = ergebnis {
+                    tracing::warn!(%grund, "Verschieben fehlgeschlagen");
+                    dies.hinweis = Some(grund);
+                }
+            },
+        );
+    }
+
+    /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
+    /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
+    /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
+    fn verweis_geklickt(&mut self, ziel: String, cx: &mut Context<Self>) {
+        self.hinweis = Some(format!("Verweis führt zu: {ziel}"));
+        cx.notify();
+    }
+
+    fn anlegen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let entwurf = match self.felder.lesen(cx).zu_entwurf() {
+            Ok(entwurf) => entwurf,
+            Err(grund) => {
+                self.hinweis = Some(grund);
+                cx.notify();
+                return;
+            }
+        };
+        self.hinweis = None;
+        cx.notify();
+
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.konto_anlegen(entwurf)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, window, cx| match ergebnis {
+                Ok(_id) => {
+                    dies.felder.leeren(window, cx);
+                    dies.hinweis = None;
+                    dies.konten_laden(window, cx);
+                }
+                Err(grund) => dies.hinweis = Some(grund),
+            },
+        );
+    }
+
+    fn entfernen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.konto_entfernen(id)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            |dies, ergebnis, window, cx| match ergebnis {
+                Ok(()) => {
+                    dies.gewaehltes_konto = None;
+                    dies.gewaehlter_ordner = None;
+                    dies.gewaehltes_gespraech = None;
+                    dies.ordner.clear();
+                    dies.threads.clear();
+                    dies.nachrichten.clear();
+                    dies.konten_laden(window, cx);
+                }
+                Err(grund) => dies.hinweis = Some(grund),
+            },
+        );
+    }
+}
+
+impl Render for Postfach {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        h_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.spalte_konten(cx))
+            .child(self.spalte_gespraeche(cx))
+            .child(if self.gewaehltes_gespraech.is_some() {
+                self.spalte_gespraech(window, cx).into_any_element()
+            } else {
+                self.spalte_einrichtung(cx).into_any_element()
+            })
+    }
+}
+
+impl Postfach {
+    fn spalte_konten(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut inhalt = v_flex().gap_2().p_4().child(ueberschrift("Postfächer", cx));
+
+        if self.konten.is_empty() {
+            inhalt = inhalt.child(leise("noch keins", cx));
+        }
+
+        for (nummer, konto) in self.konten.iter().enumerate() {
+            let gewaehlt = self.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
+            let id = konto.id.clone();
+
+            inhalt = inhalt.child(
+                v_flex()
+                    .gap_0p5()
+                    .child(
+                        Button::new(("konto", nummer))
+                            .ghost()
+                            .small()
+                            .label(konto.beschriftung.clone())
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.konto_waehlen(id.clone(), window, cx)
+                            })),
+                    )
+                    .child(leise(konto.adresse.clone(), cx)),
+            );
+
+            if gewaehlt {
+                if self.laedt && self.ordner.is_empty() {
+                    inhalt = inhalt.child(leise("lädt…", cx));
+                }
+                for (stelle, ordner) in self.ordner.iter().enumerate() {
+                    // Systemordner erkennbar machen, ohne auf den Namen zu
+                    // schauen — der heisst je Anbieter und Sprache anders.
+                    let zeichen = match ordner.rolle {
+                        Ordnerrolle::Eingang => "◆",
+                        Ordnerrolle::Gesendet => "↗",
+                        Ordnerrolle::Entwuerfe => "✎",
+                        Ordnerrolle::Papierkorb => "␡",
+                        Ordnerrolle::Spam => "⚠",
+                        Ordnerrolle::Archiv => "▣",
+                        Ordnerrolle::Sonstiger => "·",
+                    };
+                    let id = ordner.id.clone();
+                    let offen = self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
+                    inhalt = inhalt.child(
+                        Button::new(("ordner", stelle))
+                            .ghost()
+                            .xsmall()
+                            .selected(offen)
+                            .label(format!("{zeichen} {}", ordner.beschriftung))
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.ordner_waehlen(id.clone(), window, cx)
+                            })),
+                    );
+                }
+                let id = konto.id.clone();
+                inhalt = inhalt.child(
+                    Button::new(("entfernen", nummer))
+                        .danger()
+                        .xsmall()
+                        .label("Konto entfernen")
+                        .on_click(cx.listener(move |dies, _, window, cx| {
+                            dies.entfernen(id.clone(), window, cx)
+                        })),
                 );
             }
-            inhalt = inhalt.push(
-                button(text("Konto entfernen").size(11))
-                    .on_press(Nachricht::Entfernen(konto.id.clone())),
-            );
         }
+
+        div()
+            .id("spalte-konten")
+            .w(px(260.0))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .overflow_y_scroll()
+            .child(inhalt)
     }
 
-    container(scrollable(inhalt))
-        .width(Length::Fixed(260.0))
-        .height(Length::Fill)
-        .style(trennlinie_rechts)
-        .into()
-}
+    /// Die Gesprächsliste. Hier entscheidet sich, ob die App schnell ist: Ein
+    /// Ordner mit 40.000 Nachrichten darf keine 40.000 Zeilen bauen, sondern
+    /// nur die sichtbaren. `uniform_list` tut genau das — alle Zeilen sind
+    /// gleich hoch, also rechnet die Liste aus der Bildlaufposition aus,
+    /// welche zu bauen sind.
+    fn spalte_gespraeche(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let kopf = v_flex().gap_2().p_4().child(ueberschrift("Gespräche", cx));
 
-/// Die Gesprächsliste. Hier entscheidet sich später, ob die App schnell ist:
-/// Ein Ordner mit 40.000 Nachrichten darf keine 40.000 Zeilen bauen, sondern
-/// nur die sichtbaren.
-fn spalte_gespraeche(zustand: &Postfach) -> Element<'_, Nachricht> {
-    let mut inhalt = column![text("Gespräche").size(13)].spacing(10).padding(16);
+        let leer = if self.gewaehlter_ordner.is_none() {
+            Some("kein Ordner gewählt")
+        } else if self.laedt {
+            Some("lädt…")
+        } else if self.threads.is_empty() {
+            Some("keine Nachrichten")
+        } else {
+            None
+        };
 
-    if zustand.gewaehlter_ordner.is_none() {
-        inhalt = inhalt.push(text("kein Ordner gewählt").size(12));
-    } else if zustand.laedt {
-        inhalt = inhalt.push(text("lädt…").size(12));
-    } else if zustand.threads.is_empty() {
-        inhalt = inhalt.push(text("keine Nachrichten").size(12));
+        let liste = match leer {
+            Some(text) => div().px_4().child(leise(text, cx)).into_any_element(),
+            None => uniform_list(
+                "gespraeche",
+                self.threads.len(),
+                cx.processor(|dies, bereich: Range<usize>, _window, cx| {
+                    bereich
+                        .map(|stelle| dies.gespraechszeile(stelle, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1()
+            .into_any_element(),
+        };
+
+        v_flex()
+            .w(px(380.0))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(kopf)
+            .child(liste)
     }
 
-    for thread in &zustand.threads {
+    fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let thread = &self.threads[stelle];
+        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str());
         // Ungelesen wird durch ein Zeichen gezeigt, nicht nur durch
         // Fettdruck: Fettdruck allein ist für manche Leute kein Unterschied,
         // und bei Sonnenlicht auf dem Telefon für niemanden.
         let marke = if thread.ungelesen { "●" } else { "○" };
+        let stern = if thread.markiert { " ★" } else { "" };
+        // Anzahl und Stern stehen in der ZWEITEN Zeile: Am Ende eines
+        // langen Betreffs würden sie mit ihm abgeschnitten.
         let anzahl = if thread.anzahl > 1 {
-            format!(" ({})", thread.anzahl)
+            format!("{} Nachrichten · ", thread.anzahl)
         } else {
             String::new()
         };
+        let id = thread.thread_id.clone();
+        let theme = cx.theme();
 
-        inhalt = inhalt.push(
-            button(
-                column![
-                    text(format!("{marke} {}{anzahl}", thread.betreff)).size(13),
-                    text(format!(
-                        "{} · {}",
+        v_flex()
+            .id(("gespraech", stelle))
+            .w_full()
+            .h(px(52.0))
+            .px_4()
+            .py_1()
+            .justify_center()
+            .gap_0p5()
+            .overflow_hidden()
+            .when(offen, |zeile| zeile.bg(theme.list_active))
+            .hover(|stil| stil.bg(theme.list_hover))
+            .cursor_pointer()
+            .child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .when(thread.ungelesen, |text| text.font_weight(FontWeight::BOLD))
+                    .child(format!("{marke} {}", thread.betreff)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .truncate()
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "{anzahl}{} · {}{stern}",
                         thread.beteiligte.join(", "),
                         zeitpunkt(thread.letzte_nachricht_am)
-                    ))
-                    .size(11),
-                ]
-                .spacing(1),
+                    )),
             )
-            .width(Length::Fill)
-            .on_press(Nachricht::GespraechGewaehlt(thread.thread_id.clone())),
-        );
+            .on_click(cx.listener(move |dies, _, window, cx| {
+                dies.gespraech_waehlen(id.clone(), window, cx)
+            }))
     }
 
-    container(scrollable(inhalt))
-        .width(Length::Fixed(380.0))
-        .height(Length::Fill)
-        .style(trennlinie_rechts)
-        .into()
-}
+    /// Die geöffnete Post. Nachrichten untereinander, älteste zuerst — ein
+    /// Verlauf liest sich von oben nach unten.
+    fn spalte_gespraech(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ist_markiert = self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert);
+        let ist_ungelesen = self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen);
 
-/// Die geöffnete Post. Nachrichten untereinander, älteste zuerst — ein
-/// Verlauf liest sich von oben nach unten.
-fn spalte_gespraech(zustand: &Postfach) -> Element<'_, Nachricht> {
-    let aktuelle_zeile = zustand
-        .gewaehltes_gespraech
-        .as_deref()
-        .and_then(|id| zustand.threads.iter().find(|zeile| zeile.thread_id == id));
-    let ist_markiert = aktuelle_zeile.is_some_and(|zeile| zeile.markiert);
-    let ist_ungelesen = aktuelle_zeile.is_some_and(|zeile| zeile.ungelesen);
-
-    let mut inhalt = column![
-        row![
-            button(text("← zurück").size(11)).on_press(Nachricht::ZurueckZumKonto),
-            button(text(if ist_markiert { "★ markiert" } else { "☆ markieren" }).size(11))
-                .on_press(Nachricht::Markieren(!ist_markiert)),
-            button(
-                text(if ist_ungelesen { "als gelesen" } else { "als ungelesen" }).size(11)
+        let leiste = h_flex()
+            .gap_1p5()
+            .flex_wrap()
+            .child(
+                Button::new("zurueck")
+                    .ghost()
+                    .xsmall()
+                    .label("← zurück")
+                    .on_click(cx.listener(|dies, _, window, cx| dies.zurueck(window, cx))),
             )
-            .on_press(Nachricht::GelesenSetzen(ist_ungelesen)),
-            button(text("▣ archivieren").size(11)).on_press(Nachricht::Archivieren),
-            button(text("␡ Papierkorb").size(11)).on_press(Nachricht::InDenPapierkorb),
-        ]
-        .spacing(6)
-    ]
-    .spacing(14)
-    .padding(16);
-
-    if zustand.nachrichten.is_empty() {
-        inhalt = inhalt.push(if zustand.gespraech_laedt {
-            text("lädt…").size(12)
-        } else {
-            // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
-            // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den Benutzer
-            // auf etwas warten, das nie kommt.
-            text("keine Nachrichten in diesem Gespräch").size(12)
-        });
-    }
-
-    for nachricht in &zustand.nachrichten {
-        let mut block = column![
-            text(nachricht.betreff.clone()).size(14),
-            text(format!(
-                "{} · {}",
-                nachricht.von.adresse,
-                zeitpunkt(nachricht.gesendet_am)
-            ))
-            .size(11),
-        ]
-        .spacing(2);
-
-        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
-        // Form vorliegt, hat der Kern entschieden.
-        block = match &nachricht.koerper {
-            mail_core::Koerper::Text { inhalt } => block.push(text(inhalt.clone()).size(12)),
-            mail_core::Koerper::Html { dokument, .. } => block.push(dokument_zeichnen(dokument)),
-        };
-
-        for anhang in &nachricht.anhaenge {
-            block = block.push(
-                text(format!(
-                    "📎 {} · {}",
-                    anhang.dateiname,
-                    groesse_lesbar(anhang.groesse)
-                ))
-                .size(11),
+            .child(
+                Button::new("markieren")
+                    .ghost()
+                    .xsmall()
+                    .label(if ist_markiert {
+                        "★ markiert"
+                    } else {
+                        "☆ markieren"
+                    })
+                    .on_click(cx.listener(move |dies, _, window, cx| {
+                        dies.markieren(!ist_markiert, window, cx)
+                    })),
+            )
+            .child(
+                Button::new("gelesen")
+                    .ghost()
+                    .xsmall()
+                    .label(if ist_ungelesen {
+                        "als gelesen"
+                    } else {
+                        "als ungelesen"
+                    })
+                    .on_click(cx.listener(move |dies, _, window, cx| {
+                        dies.gelesen_setzen(ist_ungelesen, window, cx)
+                    })),
+            )
+            .child(
+                Button::new("archivieren")
+                    .ghost()
+                    .xsmall()
+                    .label("▣ archivieren")
+                    .on_click(
+                        cx.listener(|dies, _, window, cx| dies.verschieben(true, window, cx)),
+                    ),
+            )
+            .child(
+                Button::new("papierkorb")
+                    .ghost()
+                    .xsmall()
+                    .label("␡ Papierkorb")
+                    .on_click(
+                        cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
+                    ),
             );
+
+        let mut inhalt = v_flex().gap_4().p_4().max_w(px(760.0)).child(leiste);
+
+        if self.nachrichten.is_empty() {
+            inhalt = inhalt.child(leise(
+                if self.gespraech_laedt {
+                    "lädt…"
+                } else {
+                    // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
+                    // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
+                    // Benutzer auf etwas warten, das nie kommt.
+                    "keine Nachrichten in diesem Gespräch"
+                },
+                cx,
+            ));
         }
 
-        inhalt = inhalt.push(block);
-    }
-
-    // Das Antwortfeld steht UNTER dem Verlauf, nicht darüber: Man liest
-    // erst, dann schreibt man.
-    inhalt = inhalt.push(
-        column![
-            text("Antwort").size(11),
-            text_editor(&zustand.antwort)
-                .height(Length::Fixed(120.0))
-                .on_action(Nachricht::AntwortBearbeitet),
-            if zustand.antwort_laeuft {
-                button(text("sendet…").size(12))
-            } else {
-                button(text("Antwort senden").size(12)).on_press(Nachricht::AntwortSenden)
-            },
-        ]
-        .spacing(4),
-    );
-
-    if let Some(hinweis) = &zustand.hinweis {
-        inhalt = inhalt.push(text(hinweis.clone()).size(11));
-    }
-
-    container(scrollable(container(inhalt).max_width(760.0)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
-/// Zeichnet ein Dokument mit den Mitteln von Iced.
-///
-/// Die Zuordnung ist bewusst schlicht: Absatz, Überschrift, Listenpunkt,
-/// Zitat, Trennlinie, Bild, Tabellenzeile. Mehr kennt das Dokumentmodell
-/// nicht, und mehr braucht eine Mail nicht. Was ein Newsletter an
-/// Spaltenlayout mitbringt, wird zu einer Folge von Blöcken — lesbar, wenn
-/// auch nicht pixelgleich. Das ist der bewusste Preis dafür, keinen Browser
-/// im Fenster zu haben.
-fn dokument_zeichnen(dokument: &Dokument) -> Element<'_, Nachricht> {
-    let mut spalte = column![].spacing(6);
-
-    for block in &dokument.bloecke {
-        let element: Element<'_, Nachricht> = match block {
-            Block::Absatz { abschnitte, zitatebene } => {
-                let absatz = rich_text(spans(abschnitte))
-                    .size(12)
-                    .on_link_click(Nachricht::VerweisGeklickt);
-
-                if *zitatebene > 0 {
-                    // Zitate werden eingerückt UND mit einem Strich
-                    // versehen: Einrückung allein geht beim Überfliegen
-                    // unter, und bei vierfach gestapelten Verläufen bleibt
-                    // sonst kein Platz mehr.
-                    container(row![text("│").size(12), absatz].spacing(6))
-                        .padding(Padding::default().left(10.0 * (*zitatebene as f32)))
-                        .into()
-                } else {
-                    absatz.into()
-                }
-            }
-            Block::Ueberschrift { stufe, abschnitte } => {
-                let groesse = match stufe {
-                    1 => 18.0,
-                    2 => 16.0,
-                    3 => 14.0,
-                    _ => 13.0,
-                };
-                rich_text(spans(abschnitte))
-                    .size(groesse)
-                    .font(Font { weight: Schriftstaerke::Bold, ..Font::DEFAULT })
-                    .on_link_click(Nachricht::VerweisGeklickt)
-                    .into()
-            }
-            Block::Listenpunkt { abschnitte, ebene, nummer } => {
-                let zeichen = match nummer {
-                    Some(nummer) => format!("{nummer}."),
-                    None => "•".to_owned(),
-                };
-                container(
-                    row![
-                        text(zeichen).size(12),
-                        rich_text(spans(abschnitte))
-                            .size(12)
-                            .on_link_click(Nachricht::VerweisGeklickt),
-                    ]
-                    .spacing(6),
+        for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
+            let mut block = v_flex()
+                .gap_1()
+                .pb_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(nachricht.betreff.clone()),
                 )
-                .padding(Padding::default().left(12.0 * (*ebene as f32)))
-                .into()
-            }
-            Block::Trennlinie => container(text("────────").size(11)).into(),
-            Block::Bild { quelle, alt } => {
-                // Bilder werden NICHT geladen. Ein `cid:`-Bild steckt zwar
-                // in der Mail selbst, aber die Anzeige braucht erst den Weg
-                // vom Anhang in den Zeichner; alles andere zeigt nach
-                // draussen und bliebe auch dann aus.
-                let beschriftung = if alt.trim().is_empty() {
-                    format!("[Bild: {}]", kurz(quelle))
-                } else {
-                    format!("[Bild: {alt}]")
-                };
-                text(beschriftung).size(11).into()
-            }
-            Block::Tabellenzeile { zellen, kopfzeile } => {
-                let mut zeile = row![].spacing(14);
-                for zelle in zellen {
-                    let inhalt = text(zelle.clone()).size(12);
-                    zeile = zeile.push(if *kopfzeile {
-                        inhalt.font(Font { weight: Schriftstaerke::Bold, ..Font::DEFAULT })
-                    } else {
-                        inhalt
-                    });
-                }
-                zeile.into()
-            }
-        };
+                .child(leise(
+                    format!(
+                        "{} · {}",
+                        nachricht.von.adresse,
+                        zeitpunkt(nachricht.gesendet_am)
+                    ),
+                    cx,
+                ));
 
-        spalte = spalte.push(element);
+            // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
+            // Form vorliegt, hat der Kern entschieden.
+            block = match &nachricht.koerper {
+                mail_core::Koerper::Text { inhalt } => {
+                    block.child(div().text_sm().whitespace_normal().child(inhalt.clone()))
+                }
+                mail_core::Koerper::Html { dokument, .. } => {
+                    block.child(self.dokument_zeichnen(stelle, dokument, cx))
+                }
+            };
+
+            for anhang in &nachricht.anhaenge {
+                block = block.child(leise(
+                    format!(
+                        "📎 {} · {}",
+                        anhang.dateiname,
+                        groesse_lesbar(anhang.groesse)
+                    ),
+                    cx,
+                ));
+            }
+
+            inhalt = inhalt.child(block);
+        }
+
+        // Das Antwortfeld steht UNTER dem Verlauf, nicht darüber: Man liest
+        // erst, dann schreibt man.
+        inhalt = inhalt.child(
+            v_flex()
+                .gap_1()
+                .child(leise("Antwort", cx))
+                .child(Textarea::new(&self.antwort).h(px(120.0)))
+                .child(
+                    h_flex().child(
+                        Button::new("senden")
+                            .primary()
+                            .small()
+                            .loading(self.antwort_laeuft)
+                            .label(if self.antwort_laeuft {
+                                "sendet…"
+                            } else {
+                                "Antwort senden"
+                            })
+                            .on_click(cx.listener(|dies, _, window, cx| {
+                                if !dies.antwort_laeuft {
+                                    dies.antwort_senden(window, cx)
+                                }
+                            })),
+                    ),
+                ),
+        );
+
+        if let Some(hinweis) = &self.hinweis {
+            inhalt = inhalt.child(leise(hinweis.clone(), cx));
+        }
+
+        div()
+            .id("spalte-gespraech")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .child(inhalt)
     }
 
-    spalte.into()
+    /// Zeichnet ein Dokument mit den Mitteln von GPUI.
+    ///
+    /// Die Zuordnung ist bewusst schlicht: Absatz, Überschrift, Listenpunkt,
+    /// Zitat, Trennlinie, Bild, Tabellenzeile. Mehr kennt das Dokumentmodell
+    /// nicht, und mehr braucht eine Mail nicht. Was ein Newsletter an
+    /// Spaltenlayout mitbringt, wird zu einer Folge von Blöcken — lesbar,
+    /// wenn auch nicht pixelgleich. Das ist der bewusste Preis dafür, keinen
+    /// Browser im Fenster zu haben.
+    fn dokument_zeichnen(
+        &self,
+        nachricht: usize,
+        dokument: &Dokument,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut spalte = v_flex().gap_1p5().text_sm();
+
+        for (stelle, block) in dokument.bloecke.iter().enumerate() {
+            let id = ElementId::from(SharedString::from(format!("block-{nachricht}-{stelle}")));
+            let element: AnyElement = match block {
+                Block::Absatz {
+                    abschnitte,
+                    zitatebene,
+                } => {
+                    let absatz = self.fliesstext(id, abschnitte, cx);
+                    if *zitatebene > 0 {
+                        // Zitate werden eingerückt UND mit einem Strich
+                        // versehen: Einrückung allein geht beim Überfliegen
+                        // unter, und bei vierfach gestapelten Verläufen
+                        // bleibt sonst kein Platz mehr.
+                        div()
+                            .ml(px(10.0 * (*zitatebene as f32)))
+                            .pl_2()
+                            .border_l_2()
+                            .border_color(cx.theme().border)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(absatz)
+                            .into_any_element()
+                    } else {
+                        absatz.into_any_element()
+                    }
+                }
+                Block::Ueberschrift { stufe, abschnitte } => {
+                    let groesse = match stufe {
+                        1 => px(20.0),
+                        2 => px(17.0),
+                        3 => px(15.0),
+                        _ => px(14.0),
+                    };
+                    div()
+                        .text_size(groesse)
+                        .font_weight(FontWeight::BOLD)
+                        .child(self.fliesstext(id, abschnitte, cx))
+                        .into_any_element()
+                }
+                Block::Listenpunkt {
+                    abschnitte,
+                    ebene,
+                    nummer,
+                } => {
+                    let zeichen = match nummer {
+                        Some(nummer) => format!("{nummer}."),
+                        None => "•".to_owned(),
+                    };
+                    h_flex()
+                        .items_start()
+                        .gap_1p5()
+                        .ml(px(12.0 * (*ebene as f32)))
+                        .child(div().flex_shrink_0().child(zeichen))
+                        .child(self.fliesstext(id, abschnitte, cx))
+                        .into_any_element()
+                }
+                Block::Trennlinie => div()
+                    .my_1()
+                    .h(px(1.0))
+                    .w_full()
+                    .bg(cx.theme().border)
+                    .into_any_element(),
+                Block::Bild { quelle, alt } => {
+                    // Bilder werden NICHT geladen. Ein `cid:`-Bild steckt
+                    // zwar in der Mail selbst, aber die Anzeige braucht erst
+                    // den Weg vom Anhang in den Zeichner; alles andere zeigt
+                    // nach draussen und bliebe auch dann aus.
+                    let beschriftung = if alt.trim().is_empty() {
+                        format!("[Bild: {}]", kurz(quelle))
+                    } else {
+                        format!("[Bild: {alt}]")
+                    };
+                    leise(beschriftung, cx).into_any_element()
+                }
+                Block::Tabellenzeile { zellen, kopfzeile } => {
+                    let mut zeile = h_flex().gap_3();
+                    for zelle in zellen {
+                        zeile = zeile.child(
+                            div()
+                                .when(*kopfzeile, |zelle| zelle.font_weight(FontWeight::BOLD))
+                                .child(zelle.clone()),
+                        );
+                    }
+                    zeile.into_any_element()
+                }
+            };
+
+            spalte = spalte.child(element);
+        }
+
+        spalte
+    }
+
+    /// Ein Absatz mit fett, kursiv und Verweisen. GPUI zeichnet ihn als
+    /// EINEN Text mit Hervorhebungen über Bereiche — das hält Zeilenumbruch
+    /// und Auswahl über die Abschnittsgrenzen hinweg richtig.
+    fn fliesstext(
+        &self,
+        id: ElementId,
+        abschnitte: &[Abschnitt],
+        cx: &mut Context<Self>,
+    ) -> InteractiveText {
+        let (text, hervorhebungen, verweise) = zusammensetzen(abschnitte, cx.theme().link);
+        let (bereiche, ziele): (Vec<_>, Vec<_>) = verweise.into_iter().unzip();
+
+        InteractiveText::new(id, StyledText::new(text).with_highlights(hervorhebungen)).on_click(
+            bereiche,
+            cx.processor(move |dies, stelle: usize, _window, cx| {
+                if let Some(ziel) = ziele.get(stelle) {
+                    dies.verweis_geklickt(ziel.clone(), cx);
+                }
+            }),
+        )
+    }
+
+    fn spalte_einrichtung(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let feld = |beschriftung: &'static str, zustand: &Entity<InputState>, cx: &App| {
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(beschriftung),
+                )
+                .child(Input::new(zustand).small())
+        };
+        let felder = &self.felder;
+
+        let mut inhalt = v_flex()
+            .gap_2()
+            .p_4()
+            .max_w(px(460.0))
+            .child(ueberschrift("Konto hinzufügen", cx))
+            .child(feld("Bezeichnung", &felder.beschriftung, cx))
+            .child(feld("E-Mail-Adresse", &felder.adresse, cx))
+            .child(feld("IMAP-Server", &felder.host, cx))
+            .child(feld("Port", &felder.port, cx))
+            .child(feld("Benutzername (leer = Adresse)", &felder.benutzer, cx))
+            .child(feld("SMTP-Server (leer = wie IMAP)", &felder.smtp_host, cx))
+            .child(feld("SMTP-Port (leer = 465)", &felder.smtp_port, cx))
+            .child(feld("Passwort", &felder.passwort, cx))
+            .child(
+                h_flex().child(
+                    Button::new("anlegen")
+                        .primary()
+                        .small()
+                        .label("Anlegen")
+                        .on_click(cx.listener(|dies, _, window, cx| dies.anlegen(window, cx))),
+                ),
+            );
+
+        if let Some(hinweis) = &self.hinweis {
+            inhalt = inhalt.child(div().text_sm().child(hinweis.clone()));
+        }
+
+        inhalt = inhalt.child(leise(
+            "Verbinden kommt mit Aufgabe #9863 — das Konto wird noch nicht geprüft.",
+            cx,
+        ));
+
+        div()
+            .id("spalte-einrichtung")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .child(inhalt)
+    }
 }
 
-fn spans(abschnitte: &[Abschnitt]) -> Vec<iced::widget::text::Span<'_, String>> {
-    abschnitte
-        .iter()
-        .map(|abschnitt| {
-            let mut stueck = span(abschnitt.text.clone()).font(Font {
-                weight: if abschnitt.fett {
-                    Schriftstaerke::Bold
-                } else {
-                    Schriftstaerke::Normal
-                },
-                style: if abschnitt.kursiv {
-                    Schriftstil::Italic
-                } else {
-                    Schriftstil::Normal
-                },
-                ..Font::DEFAULT
+/// Ein Absatz als ein Text: der Text selbst, seine Hervorhebungen und die
+/// Bereiche, die auf etwas verweisen.
+type Zusammengesetzt = (
+    String,
+    Vec<(Range<usize>, HighlightStyle)>,
+    Vec<(Range<usize>, String)>,
+);
+
+/// Fügt die Abschnitte eines Absatzes zu einem Text zusammen und merkt sich,
+/// welcher Bereich wie hervorgehoben ist und wohin er verweist.
+///
+/// Die Bereiche zählen in BYTES, nicht in Zeichen — so rechnet GPUI. Mit
+/// Umlauten im Text liegt eine Zählung in Zeichen sonst mitten in einem
+/// Zeichen, und der Text lässt sich nicht mehr zeichnen.
+fn zusammensetzen(abschnitte: &[Abschnitt], verweisfarbe: Hsla) -> Zusammengesetzt {
+    let mut text = String::new();
+    let mut hervorhebungen = Vec::new();
+    let mut verweise = Vec::new();
+
+    for abschnitt in abschnitte {
+        let anfang = text.len();
+        text.push_str(&abschnitt.text);
+        let bereich = anfang..text.len();
+        if bereich.is_empty() {
+            continue;
+        }
+
+        let mut stil = HighlightStyle::default();
+        if abschnitt.fett {
+            stil.font_weight = Some(FontWeight::BOLD);
+        }
+        if abschnitt.kursiv {
+            stil.font_style = Some(FontStyle::Italic);
+        }
+        if let Some(ziel) = &abschnitt.verweis {
+            stil.color = Some(verweisfarbe);
+            stil.underline = Some(UnderlineStyle {
+                thickness: px(1.0),
+                color: Some(verweisfarbe),
+                wavy: false,
             });
+            verweise.push((bereich.clone(), ziel.clone()));
+        }
+        if stil != HighlightStyle::default() {
+            hervorhebungen.push((bereich, stil));
+        }
+    }
 
-            if let Some(ziel) = &abschnitt.verweis {
-                stueck = stueck.link(ziel.clone()).underline(true);
-            }
+    (text, hervorhebungen, verweise)
+}
 
-            stueck
-        })
-        .collect()
+fn ueberschrift(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+fn leise(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
 }
 
 /// Lange Adressen kürzen, damit eine Zeile eine Zeile bleibt.
@@ -1047,20 +1431,6 @@ fn groesse_lesbar(bytes: u64) -> String {
         0..=999 => format!("{bytes} B"),
         1_000..=999_999 => format!("{:.1} kB", bytes as f64 / 1_000.0),
         _ => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
-    }
-}
-
-/// Eine Haarlinie am rechten Rand, in der Farbe des Themas — nicht fest
-/// verdrahtet, sonst sieht sie in einem hellen Thema falsch aus.
-fn trennlinie_rechts(thema: &Theme) -> iced::widget::container::Style {
-    let farben = thema.extended_palette();
-    iced::widget::container::Style {
-        border: iced::Border {
-            color: farben.background.strong.color,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
-        ..iced::widget::container::Style::default()
     }
 }
 
@@ -1084,56 +1454,6 @@ fn zeitpunkt(millisekunden: i64) -> String {
     }
 }
 
-fn spalte_rechts(zustand: &Postfach) -> Element<'_, Nachricht> {
-    if zustand.gewaehltes_gespraech.is_some() {
-        return spalte_gespraech(zustand);
-    }
-
-    let mut inhalt = column![text("Konto hinzufügen").size(13)]
-        .spacing(8)
-        .padding(16);
-
-    inhalt = inhalt
-        .push(feld("Bezeichnung", &zustand.formular.beschriftung, Feld::Beschriftung))
-        .push(feld("E-Mail-Adresse", &zustand.formular.adresse, Feld::Adresse))
-        .push(feld("IMAP-Server", &zustand.formular.host, Feld::Host))
-        .push(feld("Port", &zustand.formular.port, Feld::Port))
-        .push(feld("Benutzername (leer = Adresse)", &zustand.formular.benutzer, Feld::Benutzer))
-        .push(feld("SMTP-Server (leer = wie IMAP)", &zustand.formular.smtp_host, Feld::SmtpHost))
-        .push(feld("SMTP-Port (leer = 465)", &zustand.formular.smtp_port, Feld::SmtpPort))
-        .push(
-            text_input("Passwort", &zustand.formular.passwort)
-                .on_input(|wert| Nachricht::Feld(Feld::Passwort, wert))
-                // Nicht nur Kosmetik: ein Passwort, das im Klartext im
-                // Fenster steht, landet in jedem Screenshot und auf jedem
-                // Bildschirm, über den jemand hinwegsieht.
-                .secure(true),
-        )
-        .push(button(text("Anlegen").size(13)).on_press(Nachricht::Anlegen));
-
-    if let Some(hinweis) = &zustand.hinweis {
-        inhalt = inhalt.push(text(hinweis.clone()).size(12));
-    }
-
-    inhalt = inhalt.push(
-        text("Verbinden kommt mit Aufgabe #9863 — das Konto wird noch nicht geprüft.").size(11),
-    );
-
-    container(scrollable(container(inhalt).max_width(460.0)))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
-fn feld<'a>(beschriftung: &'a str, wert: &'a str, feld: Feld) -> Element<'a, Nachricht> {
-    column![
-        text(beschriftung).size(11),
-        text_input("", wert).on_input(move |wert| Nachricht::Feld(feld, wert)),
-    ]
-    .spacing(2)
-    .into()
-}
-
 /// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
 /// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
 /// Kern es als Parameter nimmt und nie selbst bestimmt.
@@ -1149,6 +1469,58 @@ fn datenverzeichnis() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` bringt ein eigenes `test`-Makro mit (für Prüfungen im
+    // Fenster). Über `super::*` überdeckt es hier das gewöhnliche `#[test]`,
+    // und der Bau scheitert an einer Rekursionsgrenze statt an einer
+    // verständlichen Meldung.
+    use core::prelude::v1::test;
+
+    fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> Abschnitt {
+        Abschnitt {
+            text: text.to_owned(),
+            fett,
+            kursiv: false,
+            verweis: verweis.map(str::to_owned),
+        }
+    }
+
+    /// GPUI rechnet Bereiche in Bytes. Mit Umlauten vor einer Hervorhebung
+    /// liegt eine Zählung in Zeichen mitten in einem Zeichen — dann zeichnet
+    /// der Text nicht, oder die Hervorhebung sitzt verschoben.
+    #[test]
+    fn bereiche_zaehlen_in_bytes_auch_hinter_umlauten() {
+        let farbe = Hsla::default();
+        let (text, hervorhebungen, verweise) = zusammensetzen(
+            &[
+                abschnitt("Grüße an ", false, None),
+                abschnitt("Jürgen", true, None),
+                abschnitt(" — hier: ", false, None),
+                abschnitt("Übersicht", false, Some("https://example.org/ü")),
+            ],
+            farbe,
+        );
+
+        assert_eq!(text, "Grüße an Jürgen — hier: Übersicht");
+        assert_eq!(hervorhebungen.len(), 2, "fett und Verweis, sonst nichts");
+        assert_eq!(&text[hervorhebungen[0].0.clone()], "Jürgen");
+        assert_eq!(hervorhebungen[0].1.font_weight, Some(FontWeight::BOLD));
+        assert_eq!(verweise.len(), 1);
+        assert_eq!(&text[verweise[0].0.clone()], "Übersicht");
+        assert_eq!(verweise[0].1, "https://example.org/ü");
+    }
+
+    #[test]
+    fn leere_abschnitte_hinterlassen_keine_leeren_bereiche() {
+        let (_, hervorhebungen, verweise) = zusammensetzen(
+            &[
+                abschnitt("", true, Some("x")),
+                abschnitt("Text", false, None),
+            ],
+            Hsla::default(),
+        );
+        assert!(hervorhebungen.is_empty());
+        assert!(verweise.is_empty());
+    }
 
     /// Legt ein Konto gegen den lokalen GreenMail-Container an — im ECHTEN
     /// Datenverzeichnis und im ECHTEN Schlüsselbund, damit die App beim
@@ -1167,7 +1539,9 @@ mod tests {
     fn demo_konto_gegen_greenmail_anlegen() {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
         let kern = Kern::neu(
-            Einrichtung { datenverzeichnis: datenverzeichnis() },
+            Einrichtung {
+                datenverzeichnis: datenverzeichnis(),
+            },
             Arc::new(Schluesselbund),
             Arc::new(Protokollhoerer),
         )
@@ -1215,7 +1589,9 @@ mod tests {
     fn die_kette_der_oberflaeche_gegen_das_echte_verzeichnis() {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
         let kern = Kern::neu(
-            Einrichtung { datenverzeichnis: datenverzeichnis() },
+            Einrichtung {
+                datenverzeichnis: datenverzeichnis(),
+            },
             Arc::new(Schluesselbund),
             Arc::new(Protokollhoerer),
         )
@@ -1240,7 +1616,10 @@ mod tests {
                 .expect("Gespräche");
             println!("Gespräche: {}", seite.zeilen.len());
             for zeile in &seite.zeilen {
-                println!("  thread_id={:?} betreff={:?}", zeile.thread_id, zeile.betreff);
+                println!(
+                    "  thread_id={:?} betreff={:?}",
+                    zeile.thread_id, zeile.betreff
+                );
             }
 
             let strang = seite.zeilen.first().expect("mindestens ein Gespräch");

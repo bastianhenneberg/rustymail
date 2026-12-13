@@ -28,15 +28,23 @@ tracing.workspace = true
 # Protokoll.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Eigene Oberfläche, selbst gezeichnet — keine WebView, kein HTML, kein
-# Browser im Fenster. `tiny-skia` bleibt bewusst an: Es ist der
-# Software-Zeichner für Rechner ohne brauchbares Vulkan/Metal — virtuelle
-# Maschinen, Fernwartung, alte Grafikkarten. Ohne ihn startet die App dort
-# gar nicht.
 # Zeitformatierung ist Sache der OBERFLAECHE, nicht des Kerns: Der Kern
 # liefert Unix-Millisekunden, und iOS und Android formatieren mit ihren
 # eigenen, lokalisierten Bordmitteln. Eine Datumsformatierung im Kern waere
 # auf zwei von drei Plattformen die falsche.
 chrono = "0.4"
 
-iced = { version = "0.14", features = ["tokio", "tiny-skia"] }
+# Eigene Oberflaeche, selbst gezeichnet — keine WebView, kein HTML, kein
+# Browser im Fenster. GPUI (Zed) mit den Komponenten aus gpui-kit
+# (Longbridge). `gpui-kit` legt die passende GPUI-Fassung selbst fest; eine
+# eigene `gpui`-Zeile hier waere eine zweite Quelle fuer dieselbe Frage.
+#
+# Exakt festgeschrieben, nicht `^0.13`: Vor 1.0 bricht jede Unterversion
+# die API, und gpui-kit erscheint woechentlich. Ein `cargo update` soll die
+# Oberflaeche nicht nebenbei umbauen.
+#
+# Ohne brauchbares Vulkan faellt GPUI unter Linux auf OpenGL zurueck, bis
+# hinunter zu llvmpipe (Mesa, reine Software). Gemessen am 13.12.2026 in
+# einem kopflosen Sway: Vulkan lieferte keine Flaechenformate, das Fenster
+# kam ueber llvmpipe. Langsamer, aber es startet.
+gpui-kit = "=0.13.0"

@@ -18,15 +18,31 @@ crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
-apps/desktop         Iced-Oberfläche (Binary: `rustymail`): Linux, macOS, Windows aus einem Binary
+apps/desktop         GPUI-Oberfläche mit gpui-kit (Binary: `rustymail`): Linux, macOS, Windows aus einem Binary
 ```
 
 Der Desktop linkt `mail-core` direkt — eine FFI-Grenze gibt es nur zu Swift
 und Kotlin.
 
+Die Desktop-Oberfläche ist zugleich der **Pilot für GPUI** (Zed) mit
+gpui-kit (Longbridge): Was sich hier bewährt oder nicht, entscheidet mit,
+ob andere eigene Desktop-Werkzeuge folgen. Bis Dezember 2026 war es Iced;
+der Kern war davon nie berührt, und der Wechsel betraf nur `apps/desktop`.
+Drei Dinge, die man beim Arbeiten daran wissen muss:
+
+- Der Kern ist tokio-Code, GPUI hat einen eigenen Ausführer. Kernaufrufe
+  laufen deshalb auf einer tokio-Laufzeit im Hintergrund (`Postfach::im_kern`),
+  die Oberfläche wartet nur auf das Ergebnis.
+- GPUI wertet unter Linux die Stärke-Achse **variabler Schriften** nicht aus.
+  Mit Adwaita Sans (Vorgabe unter GNOME/Omarchy) gäbe es keinen Fettdruck;
+  die App wählt dort eine Schrift mit eigenem Fett-Schnitt.
+- `gpui-kit` ist exakt festgeschrieben (`=0.13.0`). Vor 1.0 bricht jede
+  Unterversion die API — ein Update ist eine bewusste Änderung, kein
+  `cargo update`.
+
 | Plattform | Oberfläche |
 |---|---|
-| Linux, macOS, Windows | Iced (selbst gezeichnet, keine WebView) |
+| Linux, macOS, Windows | GPUI + gpui-kit (selbst gezeichnet, keine WebView) |
 | iOS | SwiftUI |
 | Android | Compose |
 
