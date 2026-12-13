@@ -37,6 +37,11 @@ pub enum Fehler {
     /// undefiniertes Verhalten und auf dem Gerät ein Absturz ohne Ursache.
     #[error("Noch nicht gebaut: {was}")]
     NochNichtGebaut { was: String },
+
+    /// Die Eingabe taugt nicht — eine Adresse ohne @, eine Mail ohne
+    /// Empfänger. Der Text ist für die Person bestimmt, die sie gemacht hat.
+    #[error("{grund}")]
+    Eingabe { grund: String },
 }
 
 pub type Ergebnis<T> = Result<T, Fehler>;
@@ -50,13 +55,17 @@ impl From<mail_proto::Protokollfehler> for Fehler {
             P::Unerwartet(grund) => Self::NichtErreichbar {
                 grund: format!("unerwartete Antwort: {grund}"),
             },
-            P::NochNichtGebaut(was) => Self::NochNichtGebaut { was: was.to_owned() },
+            P::NochNichtGebaut(was) => Self::NochNichtGebaut {
+                was: was.to_owned(),
+            },
         }
     }
 }
 
 impl Fehler {
     pub(crate) fn offen(was: &str) -> Self {
-        Self::NochNichtGebaut { was: was.to_owned() }
+        Self::NochNichtGebaut {
+            was: was.to_owned(),
+        }
     }
 }

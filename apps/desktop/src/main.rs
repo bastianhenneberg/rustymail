@@ -23,8 +23,9 @@ use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Einrichtung, Ereignis, EreignisHoerer, Kern, KontoAnsicht, Kontoentwurf, NachrichtAnsicht,
-    OrdnerAnsicht, Ordnerrolle, Protokoll, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
+    Adresse, AnhangAnsicht, Einrichtung, Ereignis, EreignisHoerer, Kern, KontoAnsicht,
+    Kontoentwurf, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart,
+    Schreibvorlage, Sendeauftrag, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
 };
 
 const DIENST: &str = "rustymail";
@@ -305,6 +306,164 @@ impl Formular {
     }
 }
 
+/// Was nach dem Senden neu gelesen wird: Liste und offenes Gespräch.
+type Nachgeladen = Result<(Option<Vec<ThreadZeile>>, Option<Vec<NachrichtAnsicht>>), String>;
+
+/// Die offene Schreibmaske: Antwort, Weiterleitung oder neue Mail.
+///
+/// Es gibt höchstens eine. Eine zweite Maske neben der ersten wäre ein
+/// eigenes Fenster — das kommt, wenn jemand es braucht, nicht vorher.
+struct Schreibmaske {
+    konto_id: String,
+    art: Schreibart,
+    bezug: Option<String>,
+    an: Entity<InputState>,
+    kopie: Entity<InputState>,
+    blindkopie: Entity<InputState>,
+    betreff: Entity<InputState>,
+    text: Entity<TextareaState>,
+    /// Was beim Weiterleiten mitgeht. Nur zur Anzeige — angehängt wird im
+    /// Kern, aus der abgelegten Rohfassung.
+    anhaenge: Vec<AnhangAnsicht>,
+    /// Cc und Bcc erst auf Wunsch zeigen. Bei „Allen antworten" mit Kopie
+    /// gleich offen, sonst stünde dort ein Empfänger, den niemand sieht.
+    kopie_zeigen: bool,
+    laeuft: bool,
+}
+
+impl Schreibmaske {
+    fn aus_vorlage(
+        vorlage: Schreibvorlage,
+        window: &mut Window,
+        cx: &mut Context<Postfach>,
+    ) -> Self {
+        let feld = |wert: String,
+                    platzhalter: &'static str,
+                    window: &mut Window,
+                    cx: &mut Context<Postfach>| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(platzhalter)
+                    .default_value(wert)
+            })
+        };
+        let an = feld(
+            adressfeld(&vorlage.an),
+            "Empfänger, durch Komma getrennt",
+            window,
+            cx,
+        );
+        let kopie = feld(adressfeld(&vorlage.kopie), "Kopie an", window, cx);
+        let blindkopie = feld(
+            String::new(),
+            "Blindkopie an — sieht sonst niemand",
+            window,
+            cx,
+        );
+        let betreff = feld(vorlage.betreff.clone(), "Betreff", window, cx);
+
+        let vorbelegt = match &vorlage.zitat {
+            None => String::new(),
+            Some(zitat) => format!("\n\n{}", zitat_einleiten(vorlage.art, zitat)),
+        };
+        let text = cx.new(|cx| TextareaState::new(window, cx).placeholder("Nachricht"));
+        // `set_value` setzt die Schreibmarke an den Anfang — über das Zitat,
+        // wo man zu schreiben anfängt.
+        text.update(cx, |feld, cx| feld.set_value(vorbelegt, window, cx));
+
+        // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
+        // schreibt, muss erst sagen, an wen.
+        match vorlage.art {
+            Schreibart::Antworten | Schreibart::AllenAntworten => {
+                text.update(cx, |feld, cx| feld.focus(window, cx))
+            }
+            Schreibart::Neu | Schreibart::Weiterleiten => {
+                an.update(cx, |feld, cx| feld.focus(window, cx))
+            }
+        }
+
+        Self {
+            konto_id: vorlage.konto_id,
+            art: vorlage.art,
+            bezug: vorlage.bezug_nachricht_id,
+            kopie_zeigen: !vorlage.kopie.is_empty(),
+            an,
+            kopie,
+            blindkopie,
+            betreff,
+            text,
+            anhaenge: vorlage.anhaenge,
+            laeuft: false,
+        }
+    }
+
+    fn auftrag(&self, cx: &App) -> Sendeauftrag {
+        Sendeauftrag {
+            konto_id: self.konto_id.clone(),
+            art: self.art,
+            bezug_nachricht_id: self.bezug.clone(),
+            an: self.an.read(cx).value().to_string(),
+            kopie: self.kopie.read(cx).value().to_string(),
+            blindkopie: self.blindkopie.read(cx).value().to_string(),
+            betreff: self.betreff.read(cx).value().to_string(),
+            text: self.text.read(cx).value().to_string(),
+        }
+    }
+}
+
+/// Adressen so, wie man sie in ein Feld tippen würde.
+fn adressfeld(adressen: &[Adresse]) -> String {
+    adressen
+        .iter()
+        .map(adresse_lesbar)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn adresse_lesbar(adresse: &Adresse) -> String {
+    match &adresse.name {
+        Some(name) if !name.trim().is_empty() && name != &adresse.adresse => {
+            // Ein Komma im Namen bräche das Feld an der falschen Stelle auf.
+            if name.contains(',') {
+                format!("\"{name}\" <{}>", adresse.adresse)
+            } else {
+                format!("{name} <{}>", adresse.adresse)
+            }
+        }
+        _ => adresse.adresse.clone(),
+    }
+}
+
+/// Die Zeile über dem Zitat. Das Datum formatiert die Oberfläche, nicht der
+/// Kern — siehe `mail_core::Zitat`.
+fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
+    use chrono::{Local, TimeZone};
+    let datum = Local
+        .timestamp_millis_opt(zitat.gesendet_am)
+        .single()
+        .map(|zeit| zeit.format("%d.%m.%Y um %H:%M").to_string())
+        .unwrap_or_default();
+    match art {
+        Schreibart::Weiterleiten => {
+            let mut kopf = format!(
+                "---------- Weitergeleitete Nachricht ----------\nVon: {}\nDatum: {datum}\nBetreff: {}\nAn: {}\n",
+                adresse_lesbar(&zitat.von),
+                zitat.betreff,
+                adressfeld(&zitat.an),
+            );
+            if !zitat.kopie.is_empty() {
+                kopf.push_str(&format!("Kopie: {}\n", adressfeld(&zitat.kopie)));
+            }
+            format!("{kopf}\n{}", zitat.text)
+        }
+        _ => format!(
+            "Am {datum} schrieb {}:\n{}",
+            adresse_lesbar(&zitat.von),
+            zitat.text
+        ),
+    }
+}
+
 struct Postfach {
     laufzeit: tokio::runtime::Handle,
     kern: Option<Arc<Kern>>,
@@ -316,8 +475,7 @@ struct Postfach {
     gewaehltes_gespraech: Option<String>,
     nachrichten: Vec<NachrichtAnsicht>,
     gespraech_laedt: bool,
-    antwort: Entity<TextareaState>,
-    antwort_laeuft: bool,
+    schreiben: Option<Schreibmaske>,
     laedt: bool,
     felder: Felder,
     hinweis: Option<String>,
@@ -352,8 +510,7 @@ impl Postfach {
             gewaehltes_gespraech: None,
             nachrichten: Vec::new(),
             gespraech_laedt: false,
-            antwort: cx.new(|cx| TextareaState::new(window, cx)),
-            antwort_laeuft: false,
+            schreiben: None,
             laedt: false,
             felder: Felder::neu(window, cx),
             hinweis,
@@ -391,7 +548,9 @@ impl Postfach {
                         dies.hinweis = Some(format!("Interner Fehler: {fehler}"));
                         dies.laedt = false;
                         dies.gespraech_laedt = false;
-                        dies.antwort_laeuft = false;
+                        if let Some(maske) = dies.schreiben.as_mut() {
+                            maske.laeuft = false;
+                        }
                     }
                 }
                 cx.notify();
@@ -584,60 +743,120 @@ impl Postfach {
         ))
     }
 
-    fn zurueck(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn zurueck(&mut self, cx: &mut Context<Self>) {
         self.gewaehltes_gespraech = None;
         self.gespraech_laedt = false;
         self.nachrichten.clear();
-        self.antwort
-            .update(cx, |feld, cx| feld.set_value("", window, cx));
         cx.notify();
     }
 
-    fn antwort_senden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
-            return;
-        };
-        let text = self.antwort.read(cx).value().to_string();
-        if text.trim().is_empty() {
-            self.hinweis = Some("Die Antwort ist leer.".to_owned());
+    /// Öffnet die Schreibmaske. Ohne Bezug eine neue Mail aus dem gewählten
+    /// Konto, mit Bezug eine Antwort oder Weiterleitung auf diese Nachricht.
+    fn schreiben_oeffnen(
+        &mut self,
+        art: Schreibart,
+        bezug: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(kern), Some(konto_id)) = (self.kern.clone(), self.gewaehltes_konto.clone())
+        else {
+            self.hinweis = Some("Erst ein Postfach wählen.".to_owned());
             cx.notify();
             return;
-        }
-
-        self.antwort_laeuft = true;
+        };
         self.hinweis = None;
-        cx.notify();
-
         self.im_kern(
             window,
             cx,
             async move {
-                kern.antworten(ordner_id.clone(), thread_id.clone(), text)
-                    .await
-                    .map_err(|fehler| fehler.to_string())?;
-                // Nach dem Senden den Verlauf neu holen, damit die eigene
-                // Antwort darin steht.
-                kern.abgleichen(ordner_id.clone()).await.ok();
-                kern.gespraech(ordner_id, thread_id)
+                kern.schreibvorlage(konto_id, art, bezug)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
-            |dies, ergebnis, window, cx| {
-                dies.antwort_laeuft = false;
-                match ergebnis {
-                    Ok(nachrichten) => {
-                        tracing::info!("Antwort gesendet");
-                        // Das Feld erst NACH dem Erfolg leeren. Wer es vorher
-                        // leert, verliert den getippten Text, wenn der Server
-                        // ablehnt.
-                        dies.antwort
-                            .update(cx, |feld, cx| feld.set_value("", window, cx));
+            |dies, ergebnis, window, cx| match ergebnis {
+                Ok(vorlage) => {
+                    dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, window, cx))
+                }
+                Err(grund) => dies.hinweis = Some(grund),
+            },
+        );
+    }
+
+    fn schreiben_verwerfen(&mut self, cx: &mut Context<Self>) {
+        self.schreiben = None;
+        self.hinweis = None;
+        cx.notify();
+    }
+
+    fn schreiben_senden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let Some(maske) = self.schreiben.as_mut() else {
+            return;
+        };
+        if maske.laeuft {
+            return;
+        }
+        let auftrag = maske.auftrag(cx);
+        if auftrag.text.trim().is_empty() && maske.art != Schreibart::Weiterleiten {
+            self.hinweis = Some("Die Nachricht ist leer.".to_owned());
+            cx.notify();
+            return;
+        }
+        maske.laeuft = true;
+        self.hinweis = None;
+        cx.notify();
+
+        // Danach abgleichen und neu lesen: Liste UND offenes Gespräch. Sonst
+        // steht die eigene Antwort zwar im Verlauf, die Liste zählt aber
+        // weiter eine Nachricht zu wenig.
+        let ordner = self.gewaehlter_ordner.clone();
+        let gespraech = self.gewaehltes_gespraech.clone();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.senden(auftrag)
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
+                let Some(ordner_id) = ordner else {
+                    return Ok((None, None));
+                };
+                kern.abgleichen(ordner_id.clone()).await.ok();
+                let liste = kern
+                    .threads(ordner_id.clone(), None, 100)
+                    .await
+                    .ok()
+                    .map(|seite| seite.zeilen);
+                let verlauf = match gespraech {
+                    Some(thread_id) => kern.gespraech(ordner_id, thread_id).await.ok(),
+                    None => None,
+                };
+                Ok((liste, verlauf))
+            },
+            |dies, ergebnis: Nachgeladen, window, cx| match ergebnis {
+                Ok((liste, verlauf)) => {
+                    tracing::info!("Mail gesendet");
+                    // Die Maske erst NACH dem Erfolg schliessen. Wer sie
+                    // vorher schliesst, verliert den Text, wenn der Server
+                    // ablehnt.
+                    dies.schreiben = None;
+                    dies.hinweis = Some("Gesendet.".to_owned());
+                    if let Some(liste) = liste {
+                        dies.threads = liste;
+                    }
+                    if let Some(nachrichten) = verlauf {
                         dies.gespraech_da(Ok(nachrichten), window, cx);
                     }
-                    Err(grund) => {
-                        tracing::warn!(%grund, "Antwort fehlgeschlagen");
-                        dies.hinweis = Some(grund);
+                }
+                Err(grund) => {
+                    tracing::warn!(%grund, "Senden fehlgeschlagen");
+                    if let Some(maske) = dies.schreiben.as_mut() {
+                        maske.laeuft = false;
                     }
+                    dies.hinweis = Some(grund);
                 }
             },
         );
@@ -818,7 +1037,9 @@ impl Render for Postfach {
             .text_color(cx.theme().foreground)
             .child(self.spalte_konten(cx))
             .child(self.spalte_gespraeche(cx))
-            .child(if self.gewaehltes_gespraech.is_some() {
+            .child(if self.schreiben.is_some() {
+                self.spalte_schreiben(cx).into_any_element()
+            } else if self.gewaehltes_gespraech.is_some() {
                 self.spalte_gespraech(window, cx).into_any_element()
             } else {
                 self.spalte_einrichtung(cx).into_any_element()
@@ -913,7 +1134,22 @@ impl Postfach {
     /// gleich hoch, also rechnet die Liste aus der Bildlaufposition aus,
     /// welche zu bauen sind.
     fn spalte_gespraeche(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let kopf = v_flex().gap_2().p_4().child(ueberschrift("Gespräche", cx));
+        let kopf = h_flex()
+            .p_4()
+            .justify_between()
+            .items_center()
+            .child(ueberschrift("Gespräche", cx))
+            .when(self.gewaehltes_konto.is_some(), |kopf| {
+                kopf.child(
+                    Button::new("neue-mail")
+                        .primary()
+                        .xsmall()
+                        .label("✎ Neue E-Mail")
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.schreiben_oeffnen(Schreibart::Neu, None, window, cx)
+                        })),
+                )
+            });
 
         let leer = if self.gewaehlter_ordner.is_none() {
             Some("kein Ordner gewählt")
@@ -1017,7 +1253,7 @@ impl Postfach {
                     .ghost()
                     .xsmall()
                     .label("← zurück")
-                    .on_click(cx.listener(|dies, _, window, cx| dies.zurueck(window, cx))),
+                    .on_click(cx.listener(|dies, _, _window, cx| dies.zurueck(cx))),
             )
             .child(
                 Button::new("markieren")
@@ -1095,11 +1331,18 @@ impl Postfach {
                 .child(leise(
                     format!(
                         "{} · {}",
-                        nachricht.von.adresse,
+                        adresse_lesbar(&nachricht.von),
                         zeitpunkt(nachricht.gesendet_am)
                     ),
                     cx,
-                ));
+                ))
+                .when(!nachricht.an.is_empty(), |block| {
+                    block.child(leise(format!("an {}", adressfeld(&nachricht.an)), cx))
+                })
+                .when(!nachricht.kopie.is_empty(), |block| {
+                    block.child(leise(format!("Kopie {}", adressfeld(&nachricht.kopie)), cx))
+                })
+                .child(self.nachrichtenknoepfe(stelle, nachricht, cx));
 
             // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
             // Form vorliegt, hat der Kern entschieden.
@@ -1126,33 +1369,6 @@ impl Postfach {
             inhalt = inhalt.child(block);
         }
 
-        // Das Antwortfeld steht UNTER dem Verlauf, nicht darüber: Man liest
-        // erst, dann schreibt man.
-        inhalt = inhalt.child(
-            v_flex()
-                .gap_1()
-                .child(leise("Antwort", cx))
-                .child(Textarea::new(&self.antwort).h(px(120.0)))
-                .child(
-                    h_flex().child(
-                        Button::new("senden")
-                            .primary()
-                            .small()
-                            .loading(self.antwort_laeuft)
-                            .label(if self.antwort_laeuft {
-                                "sendet…"
-                            } else {
-                                "Antwort senden"
-                            })
-                            .on_click(cx.listener(|dies, _, window, cx| {
-                                if !dies.antwort_laeuft {
-                                    dies.antwort_senden(window, cx)
-                                }
-                            })),
-                    ),
-                ),
-        );
-
         if let Some(hinweis) = &self.hinweis {
             inhalt = inhalt.child(leise(hinweis.clone(), cx));
         }
@@ -1163,6 +1379,171 @@ impl Postfach {
             .h_full()
             .overflow_y_scroll()
             .child(inhalt)
+    }
+
+    /// Antworten, Allen antworten, Weiterleiten — an JEDER Nachricht, nicht
+    /// nur an der letzten. Wer auf die dritte von fünf antwortet, meint die
+    /// dritte.
+    fn nachrichtenknoepfe(
+        &self,
+        stelle: usize,
+        nachricht: &NachrichtAnsicht,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let knopf = |name: &'static str,
+                     beschriftung: &'static str,
+                     art: Schreibart,
+                     cx: &mut Context<Self>| {
+            let id = nachricht.id.clone();
+            Button::new((name, stelle))
+                .ghost()
+                .xsmall()
+                .label(beschriftung)
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.schreiben_oeffnen(art, Some(id.clone()), window, cx)
+                }))
+        };
+        // „Allen antworten" nur, wenn es mehr als einen gibt, dem man
+        // antworten kann. Sonst ist es derselbe Knopf zweimal.
+        let mehrere = nachricht.an.len() + nachricht.kopie.len() > 1;
+        h_flex()
+            .gap_1()
+            .child(knopf("antworten", "↩ Antworten", Schreibart::Antworten, cx))
+            .when(mehrere, |leiste| {
+                leiste.child(knopf(
+                    "allen",
+                    "↩ Allen antworten",
+                    Schreibart::AllenAntworten,
+                    cx,
+                ))
+            })
+            .child(knopf(
+                "weiterleiten",
+                "→ Weiterleiten",
+                Schreibart::Weiterleiten,
+                cx,
+            ))
+    }
+
+    /// Die Schreibmaske. Steht dort, wo sonst das Gespräch steht: Man
+    /// schreibt eine Mail nach der anderen, nicht drei nebeneinander.
+    fn spalte_schreiben(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(maske) = &self.schreiben else {
+            return div().into_any_element();
+        };
+        let titel = match maske.art {
+            Schreibart::Neu => "Neue E-Mail",
+            Schreibart::Antworten => "Antworten",
+            Schreibart::AllenAntworten => "Allen antworten",
+            Schreibart::Weiterleiten => "Weiterleiten",
+        };
+        let absender = self
+            .konten
+            .iter()
+            .find(|konto| konto.id == maske.konto_id)
+            .map(|konto| format!("von {} <{}>", konto.beschriftung, konto.adresse))
+            .unwrap_or_default();
+
+        let zeile = |beschriftung: &'static str, feld: &Entity<InputState>, cx: &App| {
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().w(px(64.0)).child(leise(beschriftung, cx)))
+                .child(div().flex_1().child(Input::new(feld).small()))
+        };
+
+        let mut inhalt = v_flex()
+            .gap_2()
+            .p_4()
+            .max_w(px(820.0))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(titel),
+                    )
+                    .child(leise(absender, cx)),
+            )
+            .child(zeile("An", &maske.an, cx));
+
+        if maske.kopie_zeigen {
+            inhalt = inhalt.child(zeile("Kopie", &maske.kopie, cx)).child(zeile(
+                "Blindkopie",
+                &maske.blindkopie,
+                cx,
+            ));
+        } else {
+            inhalt = inhalt.child(
+                h_flex().child(
+                    Button::new("kopie-zeigen")
+                        .ghost()
+                        .xsmall()
+                        .label("+ Kopie / Blindkopie")
+                        .on_click(cx.listener(|dies, _, _window, cx| {
+                            if let Some(maske) = dies.schreiben.as_mut() {
+                                maske.kopie_zeigen = true;
+                            }
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
+
+        inhalt = inhalt
+            .child(zeile("Betreff", &maske.betreff, cx))
+            .child(Textarea::new(&maske.text).h(px(360.0)));
+
+        if !maske.anhaenge.is_empty() {
+            inhalt = inhalt.child(leise("Geht mit:", cx));
+            for anhang in &maske.anhaenge {
+                inhalt = inhalt.child(leise(
+                    format!(
+                        "📎 {} · {}",
+                        anhang.dateiname,
+                        groesse_lesbar(anhang.groesse)
+                    ),
+                    cx,
+                ));
+            }
+        }
+
+        inhalt = inhalt.child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("senden")
+                        .primary()
+                        .small()
+                        .loading(maske.laeuft)
+                        .label(if maske.laeuft { "sendet…" } else { "Senden" })
+                        .on_click(
+                            cx.listener(|dies, _, window, cx| dies.schreiben_senden(window, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("verwerfen")
+                        .ghost()
+                        .small()
+                        .label("Verwerfen")
+                        .on_click(cx.listener(|dies, _, _window, cx| dies.schreiben_verwerfen(cx))),
+                ),
+        );
+
+        if let Some(hinweis) = &self.hinweis {
+            inhalt = inhalt.child(leise(hinweis.clone(), cx));
+        }
+
+        div()
+            .id("spalte-schreiben")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .child(inhalt)
+            .into_any_element()
     }
 
     /// Zeichnet ein Dokument mit den Mitteln von GPUI.

@@ -63,7 +63,11 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         // darunter — sonst steht unter jeder Signatur mit Logo ein
         // „1 Anhang", den niemand geschickt hat.
         let content_id = teil.content_id().map(|kennung| {
-            kennung.trim().trim_start_matches('<').trim_end_matches('>').to_owned()
+            kennung
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_owned()
         });
 
         anhaenge.push(AnhangAnsicht {
@@ -91,7 +95,7 @@ fn ist_untertyp(teil: &mail_parser::MessagePart<'_>, untertyp: &str) -> bool {
         .is_some_and(|wert| wert.eq_ignore_ascii_case(untertyp))
 }
 
-fn adressen(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Adresse> {
+pub(crate) fn adressen(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Adresse> {
     let Some(liste) = liste else {
         return Vec::new();
     };
@@ -128,7 +132,9 @@ fn bereinigen(html: &str) -> String {
         rest = &rest[start..];
 
         let mut geschnitten = false;
-        for element in ["script", "iframe", "object", "embed", "link", "meta", "base"] {
+        for element in [
+            "script", "iframe", "object", "embed", "link", "meta", "base",
+        ] {
             if beginnt_mit_element(rest, element) {
                 rest = ueberspringe_element(rest, element);
                 geschnitten = true;
@@ -140,7 +146,10 @@ fn bereinigen(html: &str) -> String {
         }
 
         // Ein einzelnes `<` ohne Element ist Text und darf stehen bleiben.
-        let ende = rest.find('>').map(|stelle| stelle + 1).unwrap_or(rest.len());
+        let ende = rest
+            .find('>')
+            .map(|stelle| stelle + 1)
+            .unwrap_or(rest.len());
         let marke = &rest[..ende];
         sauber.push_str(&ereignisse_entfernen(marke));
         rest = &rest[ende..];
@@ -297,10 +306,15 @@ pub fn als_koerper(text: Option<String>, html: Option<String>) -> Koerper {
             // Sonst zeigen Vorschau und geöffnete Mail zwei verschiedene
             // Inhalte, und niemand weiss, welcher stimmt.
             let text_ersatz = dokument.als_text();
-            Koerper::Html { dokument, text_ersatz }
+            Koerper::Html {
+                dokument,
+                text_ersatz,
+            }
         }
         (Some(text), None) => Koerper::Text { inhalt: text },
-        (None, None) => Koerper::Text { inhalt: String::new() },
+        (None, None) => Koerper::Text {
+            inhalt: String::new(),
+        },
     }
 }
 
@@ -313,7 +327,10 @@ mod tests {
         let roh = r#"<p>Hallo</p><script>alert('x')</script><p>Welt</p>"#;
         let sauber = bereinigen(roh);
         assert!(!sauber.to_lowercase().contains("script"), "{sauber}");
-        assert!(!sauber.contains("alert"), "der Inhalt blieb stehen: {sauber}");
+        assert!(
+            !sauber.contains("alert"),
+            "der Inhalt blieb stehen: {sauber}"
+        );
         assert!(sauber.contains("Hallo") && sauber.contains("Welt"));
     }
 
@@ -352,7 +369,10 @@ mod tests {
         assert!(!sauber.to_lowercase().contains("onerror"), "{sauber}");
         assert!(!sauber.contains("stehlen"), "{sauber}");
         // Der Rest der Marke bleibt — das Bild selbst ist nicht das Problem.
-        assert!(sauber.contains("bild.png") && sauber.contains("alt="), "{sauber}");
+        assert!(
+            sauber.contains("bild.png") && sauber.contains("alt="),
+            "{sauber}"
+        );
     }
 
     #[test]
@@ -379,7 +399,10 @@ mod tests {
 
     #[test]
     fn entitaeten_werden_aufgeloest() {
-        assert_eq!(text_aus_html("<p>M&uuml;ller &amp; S&ouml;hne</p>").contains("&amp;"), false);
+        assert_eq!(
+            text_aus_html("<p>M&uuml;ller &amp; S&ouml;hne</p>").contains("&amp;"),
+            false
+        );
         assert!(text_aus_html("<p>a &lt; b</p>").contains("a < b"));
     }
 
@@ -392,7 +415,10 @@ mod tests {
         let roh = b"From: a@x\r\nTo: b@x\r\nSubject: Test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGuten Tag,\r\n\r\nkoennen Sie das anpassen?\r\n\r\nViele Gruesse\r\n";
         let zerlegung = zerlegen(roh, "n1").expect("zerlegbar");
 
-        assert!(zerlegung.html.is_none(), "erzeugtes HTML als echtes genommen");
+        assert!(
+            zerlegung.html.is_none(),
+            "erzeugtes HTML als echtes genommen"
+        );
         let text = zerlegung.text.expect("Textteil");
         assert!(
             text.contains("\n\n") || text.matches('\n').count() >= 2,

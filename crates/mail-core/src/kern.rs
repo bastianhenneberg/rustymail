@@ -19,16 +19,16 @@ use mail_proto::{Kontobackend, Zugang};
 use mail_store::{KontoZeile, Speicher};
 
 use crate::abgleich;
-use crate::antwort::{self, Antwortentwurf};
 use crate::ansicht::Adresse;
-use crate::koerper;
 use crate::ansicht::{
-    Gesundheit, KontoAnsicht, NachrichtAnsicht, Ordnerrolle, OrdnerAnsicht, ThreadSeite,
+    Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, ThreadSeite,
     ThreadZeile,
 };
 use crate::ereignis::EreignisHoerer;
 use crate::fehler::{Ergebnis, Fehler};
+use crate::koerper;
 use crate::konto::{Kontoentwurf, Protokoll, Verbindungsdaten, tresor_kennung};
+use crate::schreiben::{self, Schreibart, Schreibvorlage, Sendeauftrag};
 use crate::tresor::Tresor;
 
 #[derive(Debug, Clone)]
@@ -60,8 +60,12 @@ impl Kern {
             grund: format!("{} ist nicht anlegbar: {fehler}", verzeichnis.display()),
         })?;
 
-        let speicher = Speicher::oeffnen(&verzeichnis.join("postfach.sqlite3"))
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+        let speicher =
+            Speicher::oeffnen(&verzeichnis.join("postfach.sqlite3")).map_err(|fehler| {
+                Fehler::Speicher {
+                    grund: fehler.to_string(),
+                }
+            })?;
 
         Ok(Arc::new(Self {
             speicher: Mutex::new(speicher),
@@ -74,7 +78,9 @@ impl Kern {
         let zeilen = self
             .speicher()?
             .konten()
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         Ok(zeilen.into_iter().map(als_ansicht).collect())
     }
@@ -90,17 +96,21 @@ impl Kern {
     /// niemand mehr zuordnen kann.
     pub async fn konto_anlegen(&self, entwurf: Kontoentwurf) -> Ergebnis<String> {
         if entwurf.adresse.trim().is_empty() {
-            return Err(Fehler::NichtGefunden { was: "eine Adresse".into() });
+            return Err(Fehler::NichtGefunden {
+                was: "eine Adresse".into(),
+            });
         }
 
         let id = uuid::Uuid::new_v4().to_string();
         let kennung = tresor_kennung(&id);
 
-        self.tresor.schreib(kennung.clone(), entwurf.geheimnis.clone())?;
+        self.tresor
+            .schreib(kennung.clone(), entwurf.geheimnis.clone())?;
 
-        let zugang_json = serde_json::to_string(&entwurf.verbindung).map_err(|fehler| {
-            Fehler::Speicher { grund: format!("Verbindungsdaten nicht schreibbar: {fehler}") }
-        })?;
+        let zugang_json =
+            serde_json::to_string(&entwurf.verbindung).map_err(|fehler| Fehler::Speicher {
+                grund: format!("Verbindungsdaten nicht schreibbar: {fehler}"),
+            })?;
 
         let zeile = KontoZeile {
             id: id.clone(),
@@ -117,13 +127,13 @@ impl Kern {
             gesundheit: None,
         };
 
-        let geschrieben = self
-            .speicher()
-            .and_then(|speicher| {
-                speicher
-                    .konto_schreiben(&zeile)
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })
-            });
+        let geschrieben = self.speicher().and_then(|speicher| {
+            speicher
+                .konto_schreiben(&zeile)
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })
+        });
 
         if let Err(fehler) = geschrieben {
             let _ = self.tresor.loesche(kennung);
@@ -138,17 +148,23 @@ impl Kern {
         let kennung = self
             .speicher()?
             .konto(&konto_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
             .and_then(|zeile| zeile.tresor_kennung)
             .unwrap_or_else(|| tresor_kennung(&konto_id));
 
         let geloescht = self
             .speicher()?
             .konto_loeschen(&konto_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         if !geloescht {
-            return Err(Fehler::NichtGefunden { was: format!("Konto {konto_id}") });
+            return Err(Fehler::NichtGefunden {
+                was: format!("Konto {konto_id}"),
+            });
         }
 
         // Der Tresoreintrag wird NACH der Zeile entfernt und sein Fehlschlag
@@ -203,13 +219,19 @@ impl Kern {
         let zeilen = self
             .speicher()?
             .threads(&ordner_id, vor_zeitpunkt, anzahl.max(1))
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         // Die Marke ist der Zeitpunkt der letzten Zeile. Nur setzen, wenn die
         // Seite voll war — sonst blättert die Oberfläche ins Leere und zeigt
         // einen Mehr-Knopf, hinter dem nichts ist.
         let weitere_marke = (zeilen.len() as u32 >= anzahl.max(1))
-            .then(|| zeilen.last().map(|zeile| zeile.letzte_nachricht_am.to_string()))
+            .then(|| {
+                zeilen
+                    .last()
+                    .map(|zeile| zeile.letzte_nachricht_am.to_string())
+            })
             .flatten();
 
         Ok(ThreadSeite {
@@ -253,7 +275,9 @@ impl Kern {
         let zeilen = self
             .speicher()?
             .nachrichten_im_thread(&ordner_id, &thread_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         // Erst sammeln, WAS fehlt, dann holen. Die Sperre auf dem Speicher
         // darf nicht über einen Netzzugriff gehalten werden — sonst steht
@@ -265,7 +289,10 @@ impl Kern {
             .collect();
 
         if !fehlende.is_empty() {
-            tracing::debug!(anzahl = fehlende.len(), "Körper fehlen, Backend wird gebaut");
+            tracing::debug!(
+                anzahl = fehlende.len(),
+                "Körper fehlen, Backend wird gebaut"
+            );
             let backend = self.backend(&konto_id)?;
             tracing::debug!("Backend steht");
             for (nachricht_id, kennung) in fehlende {
@@ -285,7 +312,9 @@ impl Kern {
                         zerlegung.html.as_deref(),
                         &rohdaten,
                     )
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?;
                 speicher
                     .anhaenge_schreiben(
                         &nachricht_id,
@@ -302,7 +331,9 @@ impl Kern {
                             })
                             .collect::<Vec<_>>(),
                     )
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?;
             }
         }
 
@@ -310,23 +341,42 @@ impl Kern {
         let speicher = self.speicher()?;
         let zeilen = speicher
             .nachrichten_im_thread(&ordner_id, &thread_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         let mut ansichten = Vec::with_capacity(zeilen.len());
         for zeile in zeilen {
             let anhaenge = speicher
                 .anhaenge(&zeile.id)
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
+
+            // Empfänger stehen nicht in eigenen Spalten, aber in der
+            // Rohfassung, die mit dem Körper abgelegt wurde. Fehlt sie, bleibt
+            // es beim Absender aus den Kopfzeilen des Abgleichs.
+            let (von, an, kopie) = speicher
+                .rohfassung(&zeile.id)
+                .ok()
+                .flatten()
+                .and_then(|(_, rohdaten)| rohdaten)
+                .and_then(|rohdaten| schreiben::beteiligte(&rohdaten))
+                .unwrap_or_default();
+            let von = von
+                .filter(|adresse| !adresse.adresse.is_empty())
+                .unwrap_or(Adresse {
+                    name: None,
+                    adresse: zeile.von_adresse,
+                });
 
             ansichten.push(NachrichtAnsicht {
                 id: zeile.id,
                 thread_id: thread_id.clone(),
                 betreff: zeile.betreff,
-                von: Adresse { name: None, adresse: zeile.von_adresse },
-                // Empfänger kommen mit der Rohfassung und werden noch nicht
-                // abgelegt — dafür braucht es eine eigene Spalte.
-                an: Vec::new(),
-                kopie: Vec::new(),
+                von,
+                an,
+                kopie,
                 blindkopie: Vec::new(),
                 gesendet_am: zeile.gesendet_am,
                 koerper: koerper::als_koerper(zeile.text, zeile.html),
@@ -350,63 +400,112 @@ impl Kern {
         Ok(ansichten)
     }
 
-    /// Antwortet auf die neueste Nachricht eines Gesprächs.
+    /// Belegt eine Schreibmaske vor: Empfänger, Betreff, Zitat, Anhänge.
+    ///
+    /// Die Bezugsnachricht muss schon einmal geöffnet worden sein — ihre
+    /// Rohfassung liegt dann lokal. Das ist der Normalfall: Man antwortet
+    /// auf etwas, das man gerade liest.
+    pub async fn schreibvorlage(
+        &self,
+        konto_id: String,
+        art: Schreibart,
+        bezug_nachricht_id: Option<String>,
+    ) -> Ergebnis<Schreibvorlage> {
+        let konto = self.konto_zeile(&konto_id)?;
+        let Some(nachricht_id) = bezug_nachricht_id.filter(|_| art != Schreibart::Neu) else {
+            return Ok(schreiben::vorlage(art, &konto_id, &konto.adresse, None));
+        };
+        let kopf = self.bezug_lesen(&konto_id, &nachricht_id)?;
+        Ok(schreiben::vorlage(
+            art,
+            &konto_id,
+            &konto.adresse,
+            Some((&nachricht_id, &kopf)),
+        ))
+    }
+
+    /// Schickt eine Mail ab und legt die Kopie in „Gesendet".
     ///
     /// Reihenfolge mit Bedacht: **erst senden, dann die Kopie ablegen.**
-    /// Scheitert die Kopie, ist die Antwort trotzdem unterwegs — und genau
-    /// das wird gemeldet, statt den ganzen Vorgang als Fehler auszugeben.
-    /// Ein Client, der einen geglückten Versand als Fehlschlag meldet,
-    /// bringt Leute dazu, ein zweites Mal zu senden.
-    pub async fn antworten(
-        &self,
-        ordner_id: String,
-        thread_id: String,
-        text: String,
-    ) -> Ergebnis<()> {
-        let (konto_id, _pfad) = zerlege(&ordner_id)?;
+    /// Scheitert die Kopie, ist die Mail trotzdem unterwegs — und genau das
+    /// wird gemeldet, statt den ganzen Vorgang als Fehler auszugeben. Ein
+    /// Client, der einen geglückten Versand als Fehlschlag meldet, bringt
+    /// Leute dazu, ein zweites Mal zu senden.
+    pub async fn senden(&self, auftrag: Sendeauftrag) -> Ergebnis<()> {
+        let an = schreiben::adressen_lesen(&auftrag.an)?;
+        let kopie = schreiben::adressen_lesen(&auftrag.kopie)?;
+        let blindkopie = schreiben::adressen_lesen(&auftrag.blindkopie)?;
+        if an.is_empty() && kopie.is_empty() && blindkopie.is_empty() {
+            return Err(Fehler::Eingabe {
+                grund: "Die Mail hat noch keinen Empfänger.".into(),
+            });
+        }
 
-        let (konto, bezug) = {
-            let speicher = self.speicher()?;
-            let konto = speicher
-                .konto(&konto_id)
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
-                .ok_or_else(|| Fehler::NichtGefunden { was: format!("Konto {konto_id}") })?;
-            let bezug = speicher
-                .nachrichten_im_thread(&ordner_id, &thread_id)
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
-                .pop()
-                .ok_or_else(|| Fehler::NichtGefunden {
-                    was: format!("Gespräch {thread_id}"),
-                })?;
-            (konto, bezug)
-        };
+        let konto = self.konto_zeile(&auftrag.konto_id)?;
+
+        // Was vom Bezug gebraucht wird: bei Antworten die Kette, beim
+        // Weiterleiten die Anhänge. Eine neue Mail hat keinen Bezug.
+        let mut bezug_kennung = None;
+        let mut kette = Vec::new();
+        let mut beilagen = Vec::new();
+        if let Some(nachricht_id) = auftrag.bezug_nachricht_id.as_deref() {
+            match auftrag.art {
+                Schreibart::Antworten | Schreibart::AllenAntworten => {
+                    let kopf = self.bezug_lesen(&auftrag.konto_id, nachricht_id)?;
+                    bezug_kennung = kopf.message_id;
+                    kette = kopf.references;
+                }
+                Schreibart::Weiterleiten => {
+                    beilagen = schreiben::beilagen(
+                        &self.rohfassung_lesen(&auftrag.konto_id, nachricht_id)?,
+                    );
+                }
+                Schreibart::Neu => {}
+            }
+        }
 
         let jetzt = jetzt_ms();
-        let (rohdaten, _kennung) = antwort::bauen(&Antwortentwurf {
+        let ausgang = schreiben::Ausgang {
             von_name: Some(&konto.beschriftung),
             von_adresse: &konto.adresse,
-            an: &bezug.von_adresse,
-            betreff: &bezug.betreff,
-            text: &text,
-            bezug: bezug.message_id.as_deref(),
-            references: &[],
+            an: &an,
+            kopie: &kopie,
+            blindkopie: &blindkopie,
+            betreff: &auftrag.betreff,
+            text: &auftrag.text,
+            bezug: bezug_kennung.as_deref(),
+            references: &kette,
+            beilagen: &beilagen,
             gesendet_am: jetzt,
-        });
+        };
+        let (versand, _kennung) = schreiben::bauen(&ausgang, false);
+        let (ablage, _) = schreiben::bauen(&ausgang, true);
 
-        let backend = self.backend(&konto_id)?;
+        // Der Umschlag trägt alle — auch die Blindkopie, die im Kopf fehlt.
+        let empfaenger: Vec<String> = an
+            .iter()
+            .chain(kopie.iter())
+            .chain(blindkopie.iter())
+            .map(|adresse| adresse.adresse.clone())
+            .collect();
+
+        let backend = self.backend(&auftrag.konto_id)?;
         backend
-            .senden(&rohdaten, &konto.adresse, &[bezug.von_adresse.clone()])
+            .senden(&versand, &konto.adresse, &empfaenger)
             .await?;
 
         // Ab hier ist die Mail weg. Was jetzt noch schiefgeht, darf den
         // Versand nicht nachträglich zum Fehler machen.
-        match self.gesendet_ablegen(&backend, &konto_id, &rohdaten, jetzt).await {
+        match self
+            .gesendet_ablegen(&backend, &auftrag.konto_id, &ablage, jetzt)
+            .await
+        {
             Ok(ordner) => tracing::debug!(%ordner, "Kopie abgelegt"),
             Err(fehler) => {
                 tracing::warn!(%fehler, "Kopie in Gesendet fehlgeschlagen");
                 self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
                     text: format!(
-                        "Die Antwort ist unterwegs, aber die Kopie in „Gesendet“ \
+                        "Die Mail ist unterwegs, aber die Kopie in „Gesendet“ \
                          konnte nicht abgelegt werden: {fehler}"
                     ),
                 });
@@ -416,8 +515,53 @@ impl Kern {
         Ok(())
     }
 
+    /// Antwortet dem Absender der neuesten Nachricht eines Gesprächs — die
+    /// kurze Form von `schreibvorlage` + `senden`.
+    pub async fn antworten(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+        text: String,
+    ) -> Ergebnis<()> {
+        let (konto_id, _pfad) = zerlege(&ordner_id)?;
+        let neueste = self
+            .speicher()?
+            .nachrichten_im_thread(&ordner_id, &thread_id)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
+            .pop()
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: format!("Gespräch {thread_id}"),
+            })?;
+
+        let vorlage = self
+            .schreibvorlage(konto_id.clone(), Schreibart::Antworten, Some(neueste.id))
+            .await?;
+        let liste = |adressen: &[Adresse]| {
+            adressen
+                .iter()
+                .map(|adresse| adresse.adresse.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        self.senden(Sendeauftrag {
+            konto_id,
+            art: Schreibart::Antworten,
+            bezug_nachricht_id: vorlage.bezug_nachricht_id,
+            an: liste(&vorlage.an),
+            kopie: String::new(),
+            blindkopie: String::new(),
+            betreff: vorlage.betreff,
+            text,
+        })
+        .await
+    }
+
     pub async fn nachricht(&self, _nachricht_id: String) -> Ergebnis<NachrichtAnsicht> {
-        Err(Fehler::offen("Einzelne Nachricht — die Oberfläche holt das Gespräch"))
+        Err(Fehler::offen(
+            "Einzelne Nachricht — die Oberfläche holt das Gespräch",
+        ))
     }
 
     /// Setzt ein ganzes Gespräch auf gelesen oder ungelesen.
@@ -427,7 +571,8 @@ impl Kern {
         thread_id: String,
         gelesen: bool,
     ) -> Ergebnis<()> {
-        self.flagge_setzen(&ordner_id, &thread_id, "gelesen", gelesen).await
+        self.flagge_setzen(&ordner_id, &thread_id, "gelesen", gelesen)
+            .await
     }
 
     pub async fn markieren(
@@ -436,7 +581,8 @@ impl Kern {
         thread_id: String,
         markiert: bool,
     ) -> Ergebnis<()> {
-        self.flagge_setzen(&ordner_id, &thread_id, "markiert", markiert).await
+        self.flagge_setzen(&ordner_id, &thread_id, "markiert", markiert)
+            .await
     }
 
     /// Wie viele lokale Änderungen noch auf den Server warten.
@@ -448,7 +594,9 @@ impl Kern {
         let offen = self
             .speicher()?
             .auftraege(&konto_id, 1000)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
         Ok(offen.len() as u32)
     }
 
@@ -462,7 +610,9 @@ impl Kern {
         let auftraege = self
             .speicher()?
             .auftraege(&konto_id, 100)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         if auftraege.is_empty() {
             return Ok(0);
@@ -476,14 +626,18 @@ impl Kern {
                 Ok(()) => {
                     self.speicher()?
                         .auftrag_erledigt(auftrag.id)
-                        .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                        .map_err(|fehler| Fehler::Speicher {
+                            grund: fehler.to_string(),
+                        })?;
                     erledigt += 1;
                 }
                 Err(fehler) => {
                     tracing::warn!(auftrag = auftrag.id, %fehler, "Auftrag gescheitert");
                     self.speicher()?
                         .auftrag_gescheitert(auftrag.id, &fehler.to_string())
-                        .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                        .map_err(|fehler| Fehler::Speicher {
+                            grund: fehler.to_string(),
+                        })?;
                 }
             }
         }
@@ -522,10 +676,11 @@ impl Kern {
     pub async fn abgleichen(&self, ordner_id: String) -> Ergebnis<()> {
         let (konto_id, pfad) = zerlege(&ordner_id)?;
 
-        self.hoerer.hoere(crate::ereignis::Ereignis::AbgleichLaeuft {
-            konto_id: konto_id.clone(),
-            ordner_id: ordner_id.clone(),
-        });
+        self.hoerer
+            .hoere(crate::ereignis::Ereignis::AbgleichLaeuft {
+                konto_id: konto_id.clone(),
+                ordner_id: ordner_id.clone(),
+            });
 
         // ZUERST die Warteschlange, DANN lesen. Andersherum überschreibt
         // der Stand vom Server die lokale Änderung, die noch gar nicht dort
@@ -543,7 +698,9 @@ impl Kern {
             let mut speicher = self.speicher()?;
             speicher
                 .ordner_sichern(&ordner_id, &konto_id, &pfad, '/')
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
 
             // Die UIDVALIDITY ZUERST prüfen, vor dem Schreiben.
             //
@@ -554,15 +711,20 @@ impl Kern {
             // 12.11.2026 passiert, nachdem der Testserver neu gestartet
             // wurde.
             if let Some(vom_server) = seite.uidvalidity {
-                let gespeichert = speicher
-                    .uidvalidity(&ordner_id)
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                let gespeichert =
+                    speicher
+                        .uidvalidity(&ordner_id)
+                        .map_err(|fehler| Fehler::Speicher {
+                            grund: fehler.to_string(),
+                        })?;
 
                 match gespeichert {
                     Some(alt) if alt != vom_server => {
                         let geloescht = speicher
                             .ordner_zuruecksetzen(&ordner_id, vom_server)
-                            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                            .map_err(|fehler| Fehler::Speicher {
+                                grund: fehler.to_string(),
+                            })?;
                         tracing::warn!(
                             %ordner_id, alt, neu = vom_server, geloescht,
                             "UIDVALIDITY hat sich geändert — Ordner neu gelesen"
@@ -577,7 +739,9 @@ impl Kern {
                     Some(_) => {}
                     None => speicher
                         .uidvalidity_merken(&ordner_id, vom_server)
-                        .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?,
+                        .map_err(|fehler| Fehler::Speicher {
+                            grund: fehler.to_string(),
+                        })?,
                 }
             }
             abgleich::einordnen(
@@ -587,14 +751,17 @@ impl Kern {
                 seite.kopfzeilen,
                 jetzt_ms(),
             )
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
         }
 
-        self.hoerer.hoere(crate::ereignis::Ereignis::AbgleichFertig {
-            konto_id,
-            ordner_id,
-            neue: anzahl,
-        });
+        self.hoerer
+            .hoere(crate::ereignis::Ereignis::AbgleichFertig {
+                konto_id,
+                ordner_id,
+                neue: anzahl,
+            });
 
         Ok(())
     }
@@ -621,16 +788,26 @@ impl Kern {
             let speicher = self.speicher()?;
             let nachrichten = speicher
                 .nachrichten_im_thread(ordner_id, thread_id)
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
 
             for nachricht in &nachrichten {
                 match flagge {
-                    "gelesen" => speicher
-                        .gelesen_merken(&nachricht.id, gesetzt)
-                        .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?,
-                    "markiert" => speicher
-                        .markiert_merken(&nachricht.id, gesetzt)
-                        .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?,
+                    "gelesen" => {
+                        speicher
+                            .gelesen_merken(&nachricht.id, gesetzt)
+                            .map_err(|fehler| Fehler::Speicher {
+                                grund: fehler.to_string(),
+                            })?
+                    }
+                    "markiert" => {
+                        speicher
+                            .markiert_merken(&nachricht.id, gesetzt)
+                            .map_err(|fehler| Fehler::Speicher {
+                                grund: fehler.to_string(),
+                            })?
+                    }
                     andere => {
                         return Err(Fehler::NichtGefunden {
                             was: format!("Flagge {andere}"),
@@ -643,12 +820,15 @@ impl Kern {
                     flagge: flagge.to_owned(),
                     gesetzt,
                 };
-                let nutzlast = serde_json::to_string(&auftrag).map_err(|fehler| {
-                    Fehler::Speicher { grund: format!("Auftrag nicht schreibbar: {fehler}") }
-                })?;
+                let nutzlast =
+                    serde_json::to_string(&auftrag).map_err(|fehler| Fehler::Speicher {
+                        grund: format!("Auftrag nicht schreibbar: {fehler}"),
+                    })?;
                 speicher
                     .auftrag_anlegen(&konto_id, "flagge", &nutzlast)
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?;
             }
 
             nachrichten
@@ -677,12 +857,7 @@ impl Kern {
     /// eine neue Kennung, und eine selbst ausgedachte wäre beim nächsten
     /// Abgleich eine Nachricht, die es nicht gibt. Der Abgleich des
     /// Zielordners holt sie ordentlich wieder.
-    async fn verschieben(
-        &self,
-        ordner_id: &str,
-        thread_id: &str,
-        rolle: &str,
-    ) -> Ergebnis<()> {
+    async fn verschieben(&self, ordner_id: &str, thread_id: &str, rolle: &str) -> Ergebnis<()> {
         let (konto_id, _pfad) = zerlege(ordner_id)?;
 
         // Das Ziel steht beim Server, nicht in der Datenbank — und es muss
@@ -699,22 +874,29 @@ impl Kern {
             let speicher = self.speicher()?;
             let nachrichten = speicher
                 .nachrichten_im_thread(ordner_id, thread_id)
-                .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
 
             for nachricht in &nachrichten {
                 let auftrag = mail_sync::AusstehendeOperation::Verschieben {
                     nachricht_id: nachricht.id.clone(),
                     nach_ordner_id: ziel_id.clone(),
                 };
-                let nutzlast = serde_json::to_string(&auftrag).map_err(|fehler| {
-                    Fehler::Speicher { grund: format!("Auftrag nicht schreibbar: {fehler}") }
-                })?;
+                let nutzlast =
+                    serde_json::to_string(&auftrag).map_err(|fehler| Fehler::Speicher {
+                        grund: format!("Auftrag nicht schreibbar: {fehler}"),
+                    })?;
                 speicher
                     .auftrag_anlegen(&konto_id, "verschieben", &nutzlast)
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?;
                 speicher
                     .nachricht_vergessen(&nachricht.id)
-                    .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?;
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?;
             }
 
             nachrichten.len()
@@ -738,12 +920,10 @@ impl Kern {
         backend: &Box<dyn Kontobackend>,
         auftrag: &mail_store::Auftrag,
     ) -> Ergebnis<()> {
-        let operation: mail_sync::AusstehendeOperation = serde_json::from_str(
-            &auftrag.nutzlast_json,
-        )
-        .map_err(|fehler| Fehler::Speicher {
-            grund: format!("Auftrag unlesbar: {fehler}"),
-        })?;
+        let operation: mail_sync::AusstehendeOperation =
+            serde_json::from_str(&auftrag.nutzlast_json).map_err(|fehler| Fehler::Speicher {
+                grund: format!("Auftrag unlesbar: {fehler}"),
+            })?;
 
         match operation {
             mail_sync::AusstehendeOperation::FlaggeSetzen {
@@ -759,14 +939,16 @@ impl Kern {
                     andere => mail_proto::Flagge::Eigen(andere.to_owned()),
                 };
 
-                let (setzen, loeschen): (&[mail_proto::Flagge], &[mail_proto::Flagge]) =
-                    if gesetzt {
-                        (std::slice::from_ref(&flagge), &[])
-                    } else {
-                        (&[], std::slice::from_ref(&flagge))
-                    };
+                let (setzen, loeschen): (&[mail_proto::Flagge], &[mail_proto::Flagge]) = if gesetzt
+                {
+                    (std::slice::from_ref(&flagge), &[])
+                } else {
+                    (&[], std::slice::from_ref(&flagge))
+                };
 
-                backend.flaggen_setzen(&pfad, &kennung, setzen, loeschen).await?;
+                backend
+                    .flaggen_setzen(&pfad, &kennung, setzen, loeschen)
+                    .await?;
                 Ok(())
             }
             mail_sync::AusstehendeOperation::Verschieben {
@@ -827,8 +1009,12 @@ impl Kern {
         let zeile = self
             .speicher()?
             .konto(konto_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
-            .ok_or_else(|| Fehler::NichtGefunden { was: format!("Konto {konto_id}") })?;
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: format!("Konto {konto_id}"),
+            })?;
 
         let rohdaten = zeile.zugang_json.ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Verbindungsdaten für {konto_id}"),
@@ -838,10 +1024,15 @@ impl Kern {
                 grund: format!("Verbindungsdaten unlesbar: {fehler}"),
             })?;
 
-        let kennung = zeile.tresor_kennung.unwrap_or_else(|| tresor_kennung(konto_id));
-        let geheimnis = self.tresor.lies(kennung)?.ok_or(Fehler::AnmeldungAbgelehnt {
-            grund: "kein Geheimnis im Tresor — Konto neu anmelden".into(),
-        })?;
+        let kennung = zeile
+            .tresor_kennung
+            .unwrap_or_else(|| tresor_kennung(konto_id));
+        let geheimnis = self
+            .tresor
+            .lies(kennung)?
+            .ok_or(Fehler::AnmeldungAbgelehnt {
+                grund: "kein Geheimnis im Tresor — Konto neu anmelden".into(),
+            })?;
 
         Ok((verbindung, geheimnis))
     }
@@ -855,7 +1046,9 @@ impl Kern {
         let protokoll = self
             .speicher()?
             .konto(konto_id)
-            .map_err(|fehler| Fehler::Speicher { grund: fehler.to_string() })?
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
             .map(|zeile| Protokoll::aus_text(&zeile.protokoll))
             .unwrap_or(Protokoll::Imap);
 
@@ -923,6 +1116,45 @@ impl Kern {
         })
     }
 
+    fn konto_zeile(&self, konto_id: &str) -> Ergebnis<KontoZeile> {
+        self.speicher()?
+            .konto(konto_id)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: format!("Konto {konto_id}"),
+            })
+    }
+
+    /// Die Rohfassung einer Nachricht DIESES Kontos. Eine Nachricht aus
+    /// einem anderen Konto gilt als nicht gefunden: Sonst ginge eine
+    /// Weiterleitung mit fremden Anhängen von der falschen Adresse raus.
+    fn rohfassung_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
+        let nicht_da = || Fehler::NichtGefunden {
+            was: format!("Nachricht {nachricht_id}"),
+        };
+        let (eigentuemer, rohdaten) = self
+            .speicher()?
+            .rohfassung(nachricht_id)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?
+            .ok_or_else(nicht_da)?;
+        if eigentuemer != konto_id {
+            return Err(nicht_da());
+        }
+        rohdaten.ok_or_else(|| Fehler::NichtGefunden {
+            was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
+        })
+    }
+
+    fn bezug_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<schreiben::Kopf> {
+        let rohdaten = self.rohfassung_lesen(konto_id, nachricht_id)?;
+        schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
+            grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
+        })
+    }
 }
 
 fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
@@ -932,7 +1164,9 @@ fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
         adresse: zeile.adresse,
         gesundheit: match zeile.gesundheit.as_deref() {
             Some("gut") => Gesundheit::Gut,
-            Some(grund) => Gesundheit::Kaputt { grund: grund.to_owned() },
+            Some(grund) => Gesundheit::Kaputt {
+                grund: grund.to_owned(),
+            },
             // Noch nie verbunden — das ist kein Fehler, und die Oberfläche
             // soll dafür kein rotes Zeichen setzen.
             None => Gesundheit::Unbekannt,
@@ -1108,7 +1342,9 @@ mod tests {
         }
 
         fn schreib(&self, _kennung: String, _geheimnis: String) -> Ergebnis<()> {
-            Err(Fehler::Speicher { grund: "kein Tresor".into() })
+            Err(Fehler::Speicher {
+                grund: "kein Tresor".into(),
+            })
         }
 
         fn loesche(&self, _kennung: String) -> Ergebnis<()> {
@@ -1268,12 +1504,21 @@ mod gesendet_tests {
             ordner("Gesendet", None),
             ordner("Archiv/Postausgang", Some("sent")),
         ];
-        assert_eq!(gesendet_finden(&liste).as_deref(), Some("Archiv/Postausgang"));
+        assert_eq!(
+            gesendet_finden(&liste).as_deref(),
+            Some("Archiv/Postausgang")
+        );
     }
 
     #[test]
     fn ohne_rolle_hilft_der_name() {
-        for name in ["Sent", "Gesendet", "Sent Items", "Gesendete Elemente", "INBOX.Gesendet"] {
+        for name in [
+            "Sent",
+            "Gesendet",
+            "Sent Items",
+            "Gesendete Elemente",
+            "INBOX.Gesendet",
+        ] {
             let liste = [ordner("INBOX", None), ordner(name, None)];
             assert_eq!(
                 gesendet_finden(&liste).as_deref(),
@@ -1286,7 +1531,10 @@ mod gesendet_tests {
     #[test]
     fn ein_aehnlicher_name_zaehlt_nicht() {
         // Sonst landet die Kopie im Ablageordner eines Kunden.
-        let liste = [ordner("INBOX", None), ordner("Rechnungen gesendet 2024", None)];
+        let liste = [
+            ordner("INBOX", None),
+            ordner("Rechnungen gesendet 2024", None),
+        ];
         assert_eq!(gesendet_finden(&liste), None);
     }
 

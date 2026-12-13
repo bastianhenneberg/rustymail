@@ -51,7 +51,13 @@ impl Speicher {
     /// Nachrichten hängen per Fremdschlüssel am Ordner; ohne diese Zeile
     /// schlägt jedes Einfügen fehl — mit einer Meldung, die auf die
     /// Nachricht zeigt und nicht auf den fehlenden Ordner.
-    pub fn ordner_sichern(&self, id: &str, konto_id: &str, pfad: &str, trenner: char) -> Ergebnis<()> {
+    pub fn ordner_sichern(
+        &self,
+        id: &str,
+        konto_id: &str,
+        pfad: &str,
+        trenner: char,
+    ) -> Ergebnis<()> {
         self.verbindung().execute(
             "INSERT INTO ordner (id, konto_id, pfad, trenner)
              VALUES (?1, ?2, ?3, ?4)
@@ -265,7 +271,9 @@ mod tests {
                 gesundheit: None,
             })
             .expect("Konto");
-        speicher.ordner_sichern("k1/INBOX", "k1", "INBOX", '/').expect("Ordner");
+        speicher
+            .ordner_sichern("k1/INBOX", "k1", "INBOX", '/')
+            .expect("Ordner");
         speicher
     }
 
@@ -303,7 +311,11 @@ mod tests {
 
         let threads = speicher.threads("k1/INBOX", None, 10).expect("lesen");
 
-        assert_eq!(threads.len(), 2, "aus drei Nachrichten werden zwei Gespräche");
+        assert_eq!(
+            threads.len(),
+            2,
+            "aus drei Nachrichten werden zwei Gespräche"
+        );
         // Neueste zuerst.
         assert_eq!(threads[0].thread_schluessel, "t1");
         assert_eq!(threads[0].anzahl, 2);
@@ -324,9 +336,14 @@ mod tests {
         zweite.markiert = true;
         zweite.hat_anhang = true;
 
-        speicher.nachrichten_schreiben(&[gelesen, zweite]).expect("schreiben");
+        speicher
+            .nachrichten_schreiben(&[gelesen, zweite])
+            .expect("schreiben");
         let threads = speicher.threads("k1/INBOX", None, 10).expect("lesen");
-        assert!(!threads[0].ungelesen, "alles gelesen, trotzdem ungelesen gemeldet");
+        assert!(
+            !threads[0].ungelesen,
+            "alles gelesen, trotzdem ungelesen gemeldet"
+        );
         assert!(threads[0].markiert);
         assert!(threads[0].hat_anhang);
 
@@ -334,7 +351,9 @@ mod tests {
         // sucht man es in der Liste auch.
         let mut dritte = zeile("3", "t1", "Re: Angebot", 3_000);
         dritte.gelesen = false;
-        speicher.nachrichten_schreiben(&[dritte]).expect("schreiben");
+        speicher
+            .nachrichten_schreiben(&[dritte])
+            .expect("schreiben");
         let threads = speicher.threads("k1/INBOX", None, 10).expect("lesen");
         assert!(threads[0].ungelesen);
     }
@@ -342,7 +361,9 @@ mod tests {
     #[test]
     fn zweimal_schreiben_legt_nichts_doppelt_an_und_zieht_flaggen_nach() {
         let mut speicher = speicher_mit_ordner();
-        speicher.nachrichten_schreiben(&[zeile("1", "t1", "Angebot", 1_000)]).expect("erst");
+        speicher
+            .nachrichten_schreiben(&[zeile("1", "t1", "Angebot", 1_000)])
+            .expect("erst");
 
         let mut erneut = zeile("1", "t1", "Angebot", 1_000);
         erneut.gelesen = true;
@@ -350,7 +371,10 @@ mod tests {
 
         let threads = speicher.threads("k1/INBOX", None, 10).expect("lesen");
         assert_eq!(threads.len(), 1);
-        assert_eq!(threads[0].anzahl, 1, "die Nachricht liegt doppelt in der Tabelle");
+        assert_eq!(
+            threads[0].anzahl, 1,
+            "die Nachricht liegt doppelt in der Tabelle"
+        );
         assert!(!threads[0].ungelesen, "die Flagge wurde nicht nachgezogen");
     }
 
@@ -372,9 +396,14 @@ mod tests {
 
         let threads = speicher.threads("k1/INBOX", None, 10).expect("lesen");
         assert_eq!(threads.len(), 1, "es darf nur eine Nachricht geben");
-        assert_eq!(threads[0].betreff, "Notiz an mich", "der alte Betreff blieb stehen");
         assert_eq!(
-            speicher.thread_nach_message_id("vierte@beispiel.de").expect("suchen"),
+            threads[0].betreff, "Notiz an mich",
+            "der alte Betreff blieb stehen"
+        );
+        assert_eq!(
+            speicher
+                .thread_nach_message_id("vierte@beispiel.de")
+                .expect("suchen"),
             Some("t-neu".to_owned()),
             "die Kennung wurde nicht nachgezogen"
         );
@@ -389,13 +418,22 @@ mod tests {
                 zeile("2", "t2", "Rechnung", 2_000),
             ])
             .expect("schreiben");
-        speicher.uidvalidity_merken("k1/INBOX", 111).expect("merken");
+        speicher
+            .uidvalidity_merken("k1/INBOX", 111)
+            .expect("merken");
         assert_eq!(speicher.uidvalidity("k1/INBOX").expect("lesen"), Some(111));
 
-        let geloescht = speicher.ordner_zuruecksetzen("k1/INBOX", 222).expect("zurücksetzen");
+        let geloescht = speicher
+            .ordner_zuruecksetzen("k1/INBOX", 222)
+            .expect("zurücksetzen");
 
         assert_eq!(geloescht, 2);
-        assert!(speicher.threads("k1/INBOX", None, 10).expect("lesen").is_empty());
+        assert!(
+            speicher
+                .threads("k1/INBOX", None, 10)
+                .expect("lesen")
+                .is_empty()
+        );
         assert_eq!(speicher.uidvalidity("k1/INBOX").expect("lesen"), Some(222));
     }
 
@@ -418,7 +456,9 @@ mod tests {
         assert_eq!(erste.len(), 2);
         let marke = erste.last().expect("letzte").letzte_nachricht_am;
 
-        let zweite = speicher.threads("k1/INBOX", Some(marke), 2).expect("Seite 2");
+        let zweite = speicher
+            .threads("k1/INBOX", Some(marke), 2)
+            .expect("Seite 2");
         assert_eq!(zweite.len(), 2);
 
         let erste_schluessel: Vec<&str> =
@@ -441,7 +481,10 @@ mod tests {
                 zeile("2", "t2", "Rechnung", 2_000),
             ])
             .expect("schreiben");
-        assert_eq!(speicher.threads("k1/INBOX", None, 10).expect("lesen").len(), 2);
+        assert_eq!(
+            speicher.threads("k1/INBOX", None, 10).expect("lesen").len(),
+            2
+        );
 
         let betroffen = speicher
             .threads_zusammenlegen(&["t2".to_owned()], "t1")
@@ -462,12 +505,19 @@ mod tests {
 
         // Innerhalb des Fensters: gefunden.
         assert_eq!(
-            speicher.thread_nach_betreff("angebot", 500).expect("suchen"),
+            speicher
+                .thread_nach_betreff("angebot", 500)
+                .expect("suchen"),
             Some("t1".to_owned())
         );
         // Ausserhalb: nicht gefunden. Ohne diese Grenze hängt eine Antwort
         // von heute am gleichnamigen Vorgang von vorletztem Jahr.
-        assert_eq!(speicher.thread_nach_betreff("angebot", 2_000).expect("suchen"), None);
+        assert_eq!(
+            speicher
+                .thread_nach_betreff("angebot", 2_000)
+                .expect("suchen"),
+            None
+        );
     }
 
     #[test]
@@ -478,10 +528,17 @@ mod tests {
             .expect("schreiben");
 
         assert_eq!(
-            speicher.thread_nach_message_id("1@beispiel.de").expect("suchen"),
+            speicher
+                .thread_nach_message_id("1@beispiel.de")
+                .expect("suchen"),
             Some("t1".to_owned())
         );
-        assert_eq!(speicher.thread_nach_message_id("gibtesnicht").expect("suchen"), None);
+        assert_eq!(
+            speicher
+                .thread_nach_message_id("gibtesnicht")
+                .expect("suchen"),
+            None
+        );
     }
 }
 
@@ -567,12 +624,39 @@ impl Speicher {
         Ok(())
     }
 
+    /// Die abgelegte Rohfassung einer Nachricht samt ihrem Konto.
+    ///
+    /// `None`, wenn es die Nachricht nicht gibt; `Some((konto, None))`, wenn
+    /// sie da ist, ihr Körper aber noch nicht geholt wurde. Die beiden Fälle
+    /// heissen für den Aufrufer Verschiedenes: „gibt es nicht" gegen „erst
+    /// öffnen".
+    pub fn rohfassung(&self, nachricht_id: &str) -> Ergebnis<Option<(String, Option<Vec<u8>>)>> {
+        Ok(self
+            .verbindung()
+            .query_row(
+                "SELECT n.konto_id, k.roh
+                 FROM nachrichten n
+                 LEFT JOIN koerper k ON k.nachricht_id = n.id
+                 WHERE n.id = ?1",
+                [nachricht_id],
+                |zeile| Ok((zeile.get(0)?, zeile.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Anhänge einer Nachricht ablegen. Ersetzt, was vorher da war — eine
     /// Nachricht ändert sich nicht, aber ein wiederholtes Zerlegen soll nicht
     /// doppelte Zeilen hinterlassen.
-    pub fn anhaenge_schreiben(&mut self, nachricht_id: &str, anhaenge: &[Anhangzeile]) -> Ergebnis<()> {
+    pub fn anhaenge_schreiben(
+        &mut self,
+        nachricht_id: &str,
+        anhaenge: &[Anhangzeile],
+    ) -> Ergebnis<()> {
         let zweig = self.verbindung.transaction()?;
-        zweig.execute("DELETE FROM anhaenge WHERE nachricht_id = ?1", [nachricht_id])?;
+        zweig.execute(
+            "DELETE FROM anhaenge WHERE nachricht_id = ?1",
+            [nachricht_id],
+        )?;
         {
             let mut befehl = zweig.prepare(
                 "INSERT INTO anhaenge
