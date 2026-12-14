@@ -19,6 +19,15 @@ pub mod sasl;
 pub mod tls;
 pub mod zeitpunkt;
 
+// async-imap meldet auf `trace` jede gesendete Zeile, auch die Anmeldung mit
+// Passwort oder Token. Das Merkmal `max_level_debug` (Cargo.toml des
+// Arbeitsbereichs) nimmt diese Aufrufe beim Bauen heraus; fiele es weg, soll
+// der Bau scheitern und nicht erst jemand sein Passwort im Log finden.
+const _: () = assert!(
+    log::STATIC_MAX_LEVEL as usize <= log::LevelFilter::Debug as usize,
+    "`log` muss mit `max_level_debug` gebaut werden"
+);
+
 #[derive(Debug, Clone)]
 pub struct Zugang {
     pub host: String,

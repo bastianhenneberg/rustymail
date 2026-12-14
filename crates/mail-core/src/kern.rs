@@ -650,9 +650,9 @@ impl Kern {
 
     /// Belegt eine Schreibmaske vor: Empfänger, Betreff, Zitat, Anhänge.
     ///
-    /// Die Bezugsnachricht muss schon einmal geöffnet worden sein — ihre
-    /// Rohfassung liegt dann lokal. Das ist der Normalfall: Man antwortet
-    /// auf etwas, das man gerade liest.
+    /// Meist antwortet man auf etwas, das man gerade liest; dann liegt die
+    /// Rohfassung lokal und es geht nichts ins Netz. Wurde die Nachricht nie
+    /// geöffnet, holt der Kern sie hier.
     pub async fn schreibvorlage(
         &self,
         konto_id: String,
@@ -663,7 +663,7 @@ impl Kern {
         let Some(nachricht_id) = bezug_nachricht_id.filter(|_| art != Schreibart::Neu) else {
             return Ok(schreiben::vorlage(art, &konto_id, &konto.adresse, None));
         };
-        let kopf = self.bezug_lesen(&konto_id, &nachricht_id)?;
+        let kopf = self.bezug_lesen(&konto_id, &nachricht_id).await?;
         Ok(schreiben::vorlage(
             art,
             &konto_id,
@@ -699,13 +699,15 @@ impl Kern {
         if let Some(nachricht_id) = auftrag.bezug_nachricht_id.as_deref() {
             match auftrag.art {
                 Schreibart::Antworten | Schreibart::AllenAntworten => {
-                    let kopf = self.bezug_lesen(&auftrag.konto_id, nachricht_id)?;
+                    let kopf = self.bezug_lesen(&auftrag.konto_id, nachricht_id).await?;
                     bezug_kennung = kopf.message_id;
                     kette = kopf.references;
                 }
                 Schreibart::Weiterleiten => {
                     beilagen = schreiben::beilagen(
-                        &self.rohfassung_lesen(&auftrag.konto_id, nachricht_id)?,
+                        &self
+                            .rohfassung_lesen(&auftrag.konto_id, nachricht_id)
+                            .await?,
                     );
                 }
                 Schreibart::Neu => {}
@@ -824,7 +826,7 @@ impl Kern {
             was: format!("Anhang {anhang_id}"),
         };
         let (nachricht_id, stelle) = anhang::kennung_zerlegen(&anhang_id).ok_or_else(nicht_da)?;
-        let rohdaten = self.rohfassung_ohne_konto(nachricht_id)?;
+        let rohdaten = self.rohfassung_ohne_konto(nachricht_id).await?;
         anhang::an_stelle(&rohdaten, stelle).ok_or_else(nicht_da)
     }
 
@@ -835,7 +837,7 @@ impl Kern {
         nachricht_id: String,
         content_id: String,
     ) -> Ergebnis<Anhanginhalt> {
-        let rohdaten = self.rohfassung_ohne_konto(&nachricht_id)?;
+        let rohdaten = self.rohfassung_ohne_konto(&nachricht_id).await?;
         anhang::nach_content_id(&rohdaten, &content_id).ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Bild {content_id}"),
         })
@@ -1689,44 +1691,65 @@ impl Kern {
     /// Die Rohfassung einer Nachricht DIESES Kontos. Eine Nachricht aus
     /// einem anderen Konto gilt als nicht gefunden: Sonst ginge eine
     /// Weiterleitung mit fremden Anhängen von der falschen Adresse raus.
-    fn rohfassung_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
-        let nicht_da = || Fehler::NichtGefunden {
-            was: format!("Nachricht {nachricht_id}"),
-        };
-        let (eigentuemer, rohdaten) = self
-            .speicher()?
-            .rohfassung(nachricht_id)
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?
-            .ok_or_else(nicht_da)?;
-        if eigentuemer != konto_id {
-            return Err(nicht_da());
-        }
-        rohdaten.ok_or_else(|| Fehler::NichtGefunden {
-            was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
-        })
+    async fn rohfassung_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
+        self.rohfassung_sichern(Some(konto_id), nachricht_id).await
     }
 
     /// Die Rohfassung einer Nachricht, gleich aus welchem Konto. Nur zum
     /// Lesen — beim Senden gilt `rohfassung_lesen` mit Kontoprüfung.
-    fn rohfassung_ohne_konto(&self, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
-        let (_, rohdaten) = self
-            .speicher()?
+    async fn rohfassung_ohne_konto(&self, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
+        self.rohfassung_sichern(None, nachricht_id).await
+    }
+
+    /// Aus dem Bestand, und wenn sie dort fehlt, vom Server — samt Ablage,
+    /// wie beim Öffnen. Wer aus der Liste heraus antwortet, hat die Mail
+    /// nie geöffnet; das ist kein Fehler der Person.
+    async fn rohfassung_sichern(
+        &self,
+        nur_konto: Option<&str>,
+        nachricht_id: &str,
+    ) -> Ergebnis<Vec<u8>> {
+        let (eigentuemer, rohdaten) = self.rohfassung_im_bestand(nachricht_id)?;
+        // Vor dem Holen prüfen: Für eine fremde Nachricht geht nichts ins Netz.
+        if nur_konto.is_some_and(|konto_id| konto_id != eigentuemer) {
+            return Err(Fehler::NichtGefunden {
+                was: format!("Nachricht {nachricht_id}"),
+            });
+        }
+        if let Some(rohdaten) = rohdaten {
+            return Ok(rohdaten);
+        }
+
+        let (ordner_id, kennung) = kennung_zerlegen(nachricht_id)?;
+        let (_, pfad) = zerlege(&ordner_id)?;
+        let backend = self.backend(&eigentuemer)?;
+        self.koerper_holen(
+            backend.as_ref(),
+            &pfad,
+            vec![(nachricht_id.to_owned(), kennung)],
+        )
+        .await?;
+        self.rohfassung_im_bestand(nachricht_id)?
+            .1
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: format!("Inhalt von {nachricht_id}"),
+            })
+    }
+
+    /// Konto und, falls schon geholt, Rohfassung einer Nachricht.
+    fn rohfassung_im_bestand(&self, nachricht_id: &str) -> Ergebnis<(String, Option<Vec<u8>>)> {
+        self.speicher()?
             .rohfassung(nachricht_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
             .ok_or_else(|| Fehler::NichtGefunden {
                 was: format!("Nachricht {nachricht_id}"),
-            })?;
-        rohdaten.ok_or_else(|| Fehler::NichtGefunden {
-            was: format!("Inhalt von {nachricht_id} — das Gespräch einmal öffnen"),
-        })
+            })
     }
 
-    fn bezug_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<schreiben::Kopf> {
-        let rohdaten = self.rohfassung_lesen(konto_id, nachricht_id)?;
+    async fn bezug_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<schreiben::Kopf> {
+        let rohdaten = self.rohfassung_lesen(konto_id, nachricht_id).await?;
         schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
             grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
         })
@@ -2440,6 +2463,185 @@ mod tests {
             setzen("9").await.is_err(),
             "die gibt es in dem Gespräch nicht"
         );
+    }
+
+    /// Ein Postfach mit genau einer Mail. Zählt, wie oft sie geholt wurde,
+    /// und merkt sich, was verschickt wurde.
+    #[derive(Default)]
+    struct Einmailserver {
+        geholt: StdMutex<Vec<(String, String)>>,
+        gesendet: StdMutex<Vec<Vec<u8>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Kontobackend for Einmailserver {
+        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+            Ok(Vec::new())
+        }
+        async fn kopfzeilen(
+            &self,
+            _pfad: &str,
+            _marke: Option<&str>,
+            _anzahl: u32,
+        ) -> mail_proto::Ergebnis<mail_proto::Seite> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+        async fn rohfassung(&self, pfad: &str, kennung: &str) -> mail_proto::Ergebnis<Vec<u8>> {
+            self.geholt
+                .lock()
+                .unwrap()
+                .push((pfad.to_owned(), kennung.to_owned()));
+            Ok(
+                b"From: Kunde <kunde@beispiel.de>\r\nTo: post@beispiel.de\r\n\
+                Subject: Ziegel\r\nMessage-ID: <ziegel@beispiel.de>\r\nMIME-Version: 1.0\r\n\
+                Content-Type: multipart/mixed; boundary=g\r\n\r\n\
+                --g\r\nContent-Type: text/plain\r\n\r\nWann kommen sie?\r\n\
+                --g\r\nContent-Type: application/pdf; name=plan.pdf\r\n\
+                Content-Disposition: attachment; filename=plan.pdf\r\n\r\nPLAN\r\n--g--\r\n"
+                    .to_vec(),
+            )
+        }
+        async fn flaggen_setzen(
+            &self,
+            _pfad: &str,
+            _kennung: &str,
+            _setzen: &[mail_proto::Flagge],
+            _loeschen: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn anhaengen(
+            &self,
+            _pfad: &str,
+            _roh: &[u8],
+            _empfangen_am: i64,
+            _flaggen: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn senden(
+            &self,
+            roh: &[u8],
+            _absender: &str,
+            _empfaenger: &[String],
+        ) -> mail_proto::Ergebnis<()> {
+            self.gesendet.lock().unwrap().push(roh.to_vec());
+            Ok(())
+        }
+    }
+
+    /// Ein Kern, der eine Mail nur aus den Kopfzeilen kennt — abgeglichen,
+    /// nie geöffnet. Der Ordnerpfad trägt absichtlich einen Schrägstrich.
+    async fn ungeoeffnet() -> (Arc<Kern>, Arc<Einmailserver>, String, tempfile::TempDir) {
+        let (kern, verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let konto = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let ordner = format!("{konto}/Kunden/Nord");
+        {
+            let mut speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&ordner, &konto, "Kunden/Nord", '/')
+                .expect("Ordner");
+            speicher
+                .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+                    id: format!("{ordner}/7"),
+                    konto_id: konto.clone(),
+                    ordner_id: ordner,
+                    server_kennung: "7".into(),
+                    message_id: Some("ziegel@beispiel.de".into()),
+                    thread_schluessel: "t".into(),
+                    betreff: "Ziegel".into(),
+                    betreff_normalisiert: "ziegel".into(),
+                    von_name: None,
+                    von_adresse: "kunde@beispiel.de".into(),
+                    gesendet_am: 1,
+                    groesse: 1,
+                    flaggen: String::new(),
+                    gelesen: false,
+                    markiert: false,
+                    hat_anhang: true,
+                }])
+                .expect("schreiben");
+        }
+        let server = Arc::new(Einmailserver::default());
+        kern.gemerkte_backends()
+            .expect("Verbindungen")
+            .insert(konto.clone(), server.clone());
+        (kern, server, konto, verzeichnis)
+    }
+
+    #[tokio::test]
+    async fn antworten_holt_den_koerper_selbst() {
+        let (kern, server, konto, _verzeichnis) = ungeoeffnet().await;
+
+        kern.antworten(
+            format!("{konto}/Kunden/Nord"),
+            "t".into(),
+            "Am Montag.".into(),
+        )
+        .await
+        .expect("antworten, ohne vorher zu öffnen");
+
+        assert_eq!(
+            *server.geholt.lock().unwrap(),
+            [("Kunden/Nord".to_owned(), "7".to_owned())],
+            "genau einmal geholt — danach liegt sie im Bestand"
+        );
+        let mail = String::from_utf8_lossy(&server.gesendet.lock().unwrap()[0]).into_owned();
+        assert!(mail.contains("In-Reply-To: <ziegel@beispiel.de>"), "{mail}");
+        // Antworten ist nicht Öffnen: Gelesen setzt der Kern dabei nichts.
+        let seite = kern
+            .threads(format!("{konto}/Kunden/Nord"), None, 10)
+            .await
+            .expect("Liste");
+        assert!(seite.zeilen[0].ungelesen);
+    }
+
+    #[tokio::test]
+    async fn weiterleiten_und_anhang_holen_den_koerper_selbst() {
+        let (kern, server, konto, _verzeichnis) = ungeoeffnet().await;
+        kern.senden(Sendeauftrag {
+            konto_id: konto.clone(),
+            art: Schreibart::Weiterleiten,
+            bezug_nachricht_id: Some(format!("{konto}/Kunden/Nord/7")),
+            an: "bau@beispiel.de".into(),
+            kopie: String::new(),
+            blindkopie: String::new(),
+            betreff: "Fwd: Ziegel".into(),
+            text: "Zur Kenntnis".into(),
+            dateien: Vec::new(),
+        })
+        .await
+        .expect("weiterleiten");
+        let mail = String::from_utf8_lossy(&server.gesendet.lock().unwrap()[0]).into_owned();
+        assert!(mail.contains("plan.pdf"), "der Anhang fehlt: {mail}");
+
+        let (kern, _server, konto, _verzeichnis) = ungeoeffnet().await;
+        let anhang = kern
+            .anhang(format!("{konto}/Kunden/Nord/7/anhang/0"))
+            .await
+            .expect("Anhang");
+        assert_eq!(anhang.inhalt, b"PLAN");
+    }
+
+    #[tokio::test]
+    async fn eine_fremde_nachricht_wird_auch_jetzt_nicht_geholt() {
+        let (kern, server, konto, _verzeichnis) = ungeoeffnet().await;
+        let anderes = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let ergebnis = kern
+            .schreibvorlage(
+                anderes,
+                Schreibart::Weiterleiten,
+                Some(format!("{konto}/Kunden/Nord/7")),
+            )
+            .await;
+        assert!(
+            matches!(ergebnis, Err(Fehler::NichtGefunden { .. })),
+            "{ergebnis:?}"
+        );
+        assert!(server.geholt.lock().unwrap().is_empty());
     }
 
     /// Der Nachbau auf einem Gerät mit Bestand von vor dem Index: in
