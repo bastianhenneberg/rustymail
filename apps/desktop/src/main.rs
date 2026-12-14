@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
@@ -30,8 +30,8 @@ use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
     Adresse, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Ereignis, EreignisHoerer, Gesundheit,
     Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, NachrichtAnsicht,
-    OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage, Sendeauftrag, ThreadZeile,
-    Tresor, Verbindungsdaten, Verschluesselung,
+    OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage, Sendeauftrag, Suchergebnis,
+    Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
 };
 
 const DIENST: &str = "rustymail";
@@ -45,6 +45,15 @@ const KOPFHOEHE: f32 = 52.0;
 /// anklickt; nicht so viel, dass ein grosser Ordner minutenlang lädt.
 const VORLADEN: u32 = 25;
 
+/// So viele Treffer zeigt die Suche. Wer mehr braucht, tippt ein Wort mehr.
+const SUCHTREFFER: u32 = 100;
+
+/// So viele Nachrichten trägt ein Durchgang des Suchindex-Nachbaus ein.
+/// Klein genug, dass die Datenbank zwischendurch frei ist; jeder Durchgang
+/// ist für sich festgeschrieben.
+const NACHBAU_STAPEL: u32 = 200;
+
+actions!(rustymail, [SucheOeffnen]);
 
 /// Größe des Absenderbilds im Lesebereich.
 const AVATAR: f32 = 36.0;
@@ -75,6 +84,7 @@ gpui_kit::assets::icon_assets!(
         Settings,
         TriangleAlert,
         ExternalLink,
+        Search,
         X
     ]
 );
@@ -126,6 +136,14 @@ fn main() {
 
     gpui_kit::application().with_assets(Bestand).run(move |cx| {
         gpui_kit::init(cx);
+        // „/“ nur, wo nicht getippt wird — sonst stünde in keiner Mail mehr
+        // ein Schrägstrich. Esc ausserhalb eines Feldes schliesst die Suche
+        // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
+        cx.bind_keys([
+            KeyBinding::new("ctrl-f", SucheOeffnen, Some("Postfach")),
+            KeyBinding::new("/", SucheOeffnen, Some("Postfach && !Input")),
+            KeyBinding::new("escape", Escape, Some("Postfach && !Input")),
+        ]);
         // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
         // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
         // System“ fragt hier die Plattform; sobald das Fenster steht,
@@ -937,6 +955,18 @@ struct Postfach {
     /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
     /// „Wie das System“.
     _erscheinungsbild: Subscription,
+    /// Das Suchfeld über der Gesprächsliste.
+    suchfeld: Entity<InputState>,
+    /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
+    /// Treffer statt des Ordners.
+    suchergebnis: Option<Suchergebnis>,
+    /// Der Ordner, aus dem das offene Gespräch stammt. Meist der gewählte;
+    /// ein Suchtreffer kann aus jedem Ordner des Kontos kommen.
+    gespraech_ordner: Option<String>,
+    /// Der Fokus des Fensters selbst, damit Strg+F, „/“ und Esc auch
+    /// ankommen, wenn kein Feld den Fokus hat.
+    fokus: FocusHandle,
+    _suche: Subscription,
 }
 
 impl Postfach {
@@ -956,6 +986,16 @@ impl Postfach {
             Ok(kern) => (Some(kern), None),
             Err(fehler) => (None, Some(fehler.to_string())),
         };
+
+        let suchfeld =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Suchen  (Strg+F oder /)"));
+        let suche = cx.subscribe_in(&suchfeld, window, |dies, _feld, ereignis, window, cx| {
+            if let InputEvent::Change = ereignis {
+                dies.suchen(window, cx);
+            }
+        });
+        let fokus = cx.focus_handle();
+        window.focus(&fokus, cx);
 
         let mut postfach = Self {
             laufzeit,
@@ -991,6 +1031,11 @@ impl Postfach {
                     farben_anwenden(modus, cx);
                 }
             }),
+            suchfeld,
+            suchergebnis: None,
+            gespraech_ordner: None,
+            fokus,
+            _suche: suche,
         };
         // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
         // unter Linux das verlässlichere (gpui-kit #104).
@@ -998,7 +1043,106 @@ impl Postfach {
             farben_anwenden(postfach.farbmodus.aufgeloest(window.appearance()), cx);
         }
         postfach.konten_laden(window, cx);
+        postfach.suche_nachbauen();
         postfach
+    }
+
+    /// Trägt im Hintergrund in den Suchindex nach, was dort fehlt — auf
+    /// Geräten mit Bestand von vor dem Index einmal alles, sonst nichts.
+    ///
+    /// Stapelweise, jeder Stapel für sich festgeschrieben: Wird die App
+    /// mittendrin beendet, macht der nächste Start beim Rest weiter. Die
+    /// Oberfläche wartet nicht darauf; was noch fehlt, findet die Suche bis
+    /// dahin nur über Betreff und Absender.
+    fn suche_nachbauen(&self) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.laufzeit.spawn(async move {
+            let beginn = Instant::now();
+            let mut gesamt = 0u64;
+            loop {
+                match kern.suche_nachtragen(NACHBAU_STAPEL).await {
+                    Ok(0) => break,
+                    Ok(anzahl) => gesamt += u64::from(anzahl),
+                    Err(fehler) => {
+                        tracing::warn!(%fehler, "Suchindex: Nachbau abgebrochen");
+                        return;
+                    }
+                }
+                // Zwischen zwei Stapeln die Datenbank freigeben — Liste und
+                // Lesen sollen nicht hinter dem Nachbau anstehen.
+                tokio::task::yield_now().await;
+            }
+            if gesamt > 0 {
+                tracing::info!(
+                    anzahl = gesamt,
+                    ms = beginn.elapsed().as_millis() as u64,
+                    "Suchindex nachgetragen"
+                );
+            }
+        });
+    }
+
+    /// Sucht, was im Suchfeld steht, im gewählten Konto. Bei jedem
+    /// Tastendruck — die Suche im eigenen Bestand braucht Millisekunden.
+    /// Antworten kommen in beliebiger Reihenfolge zurück; es zählt nur die,
+    /// die zur jetzigen Eingabe passt.
+    fn suchen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let eingabe = self.suchfeld.read(cx).value().to_string();
+        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+            return;
+        };
+        if eingabe.trim().is_empty() {
+            self.suchergebnis = None;
+            cx.notify();
+            return;
+        }
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.suchen(konto, eingabe, SUCHTREFFER).await },
+            |dies, ergebnis, _window, cx| match ergebnis {
+                Ok(ergebnis) => {
+                    if dies.suchfeld.read(cx).value().as_ref() == ergebnis.abfrage.as_str() {
+                        dies.suchergebnis = Some(ergebnis);
+                        cx.notify();
+                    }
+                }
+                Err(fehler) => {
+                    tracing::warn!(%fehler, "Suche fehlgeschlagen");
+                    dies.hinweis = Some(fehler.to_string());
+                }
+            },
+        );
+    }
+
+    /// Strg+F oder „/“: ins Suchfeld, vorhandenen Text markiert.
+    fn suche_oeffnen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.einstellungen.is_some() || self.schreiben.is_some() {
+            return;
+        }
+        self.suchfeld.update(cx, |feld, cx| {
+            feld.focus(window, cx);
+            feld.select_all(window, cx);
+        });
+    }
+
+    /// Esc: Suchfeld leeren, zurück zur Liste des gewählten Ordners. Ein
+    /// Gespräch aus einem anderen Ordner schliesst mit — es gehört nicht zu
+    /// der Liste, die jetzt wieder dasteht.
+    fn suche_beenden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suchergebnis.is_none() && self.suchfeld.read(cx).value().is_empty() {
+            return;
+        }
+        self.suchfeld
+            .update(cx, |feld, cx| feld.set_value("", window, cx));
+        self.suchergebnis = None;
+        if self.gespraech_ordner.is_some() && self.gespraech_ordner != self.gewaehlter_ordner {
+            self.zurueck(cx);
+        }
+        window.focus(&self.fokus, cx);
+        cx.notify();
     }
 
     /// Die Wahl aus den Einstellungen: sofort anwenden, dann merken. Kann
@@ -1093,6 +1237,8 @@ impl Postfach {
         };
         self.gewaehltes_konto = Some(id.clone());
         self.ordner.clear();
+        // Treffer aus dem vorigen Konto gehören nicht zum neuen.
+        self.suche_beenden(window, cx);
         // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
         // langsame Leitung braucht Sekunden, und eine Oberfläche, die dabei
         // unverändert aussieht, wirkt kaputt.
@@ -1134,6 +1280,8 @@ impl Postfach {
         };
         self.gewaehlter_ordner = Some(id.clone());
         self.threads.clear();
+        // Wer einen Ordner anklickt, will ihn sehen, nicht die Suche.
+        self.suche_beenden(window, cx);
         self.laedt = true;
         self.hinweis = None;
         cx.notify();
@@ -1253,10 +1401,25 @@ impl Postfach {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(kern), Some(ordner_id)) = (self.kern.clone(), self.gewaehlter_ordner.clone())
-        else {
+        let Some(ordner_id) = self.gewaehlter_ordner.clone() else {
             return;
         };
+        self.gespraech_oeffnen(ordner_id, thread_id, window, cx);
+    }
+
+    /// Öffnet ein Gespräch aus einem bestimmten Ordner — für Suchtreffer,
+    /// die aus jedem Ordner des Kontos kommen können.
+    fn gespraech_oeffnen(
+        &mut self,
+        ordner_id: String,
+        thread_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.gespraech_ordner = Some(ordner_id.clone());
         self.gewaehltes_gespraech = Some(thread_id.clone());
         self.nachrichten.clear();
         self.aufgeklappt.clear();
@@ -1330,7 +1493,51 @@ impl Postfach {
 
     fn aktuelle_zeile(&self) -> Option<&ThreadZeile> {
         let id = self.gewaehltes_gespraech.as_deref()?;
-        self.threads.iter().find(|zeile| zeile.thread_id == id)
+        // Aus der Liste, wenn es aus dem gewählten Ordner stammt und dort
+        // steht; sonst aus den Suchtreffern — die Liste zeigt nur die
+        // neuesten Gespräche, ein Treffer kann älter sein.
+        let in_liste = (self.gespraech_ordner.is_none()
+            || self.gespraech_ordner == self.gewaehlter_ordner)
+            .then(|| self.threads.iter().find(|zeile| zeile.thread_id == id))
+            .flatten();
+        in_liste.or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.zeile))
+    }
+
+    /// Der Suchtreffer, dessen Gespräch offen ist.
+    fn suchtreffer_offen(&self) -> Option<&Suchtreffer> {
+        let id = self.gewaehltes_gespraech.as_deref()?;
+        let ordner = self.gespraech_ordner.as_deref()?;
+        self.suchergebnis
+            .as_ref()?
+            .treffer
+            .iter()
+            .find(|treffer| treffer.zeile.thread_id == id && treffer.ordner_id == ordner)
+    }
+
+    /// Die Zeilen eines Gesprächs in Liste UND Suchtreffern — eine Flagge,
+    /// die man setzt, soll an beiden Stellen sofort stimmen.
+    fn zeilen_von(&mut self, ordner_id: &str, thread_id: &str) -> Vec<&mut ThreadZeile> {
+        let in_liste = self.gewaehlter_ordner.as_deref() == Some(ordner_id);
+        let mut zeilen: Vec<&mut ThreadZeile> = Vec::new();
+        if in_liste {
+            zeilen.extend(
+                self.threads
+                    .iter_mut()
+                    .filter(|zeile| zeile.thread_id == thread_id),
+            );
+        }
+        if let Some(ergebnis) = self.suchergebnis.as_mut() {
+            zeilen.extend(
+                ergebnis
+                    .treffer
+                    .iter_mut()
+                    .filter(|treffer| {
+                        treffer.ordner_id == ordner_id && treffer.zeile.thread_id == thread_id
+                    })
+                    .map(|treffer| &mut treffer.zeile),
+            );
+        }
+        zeilen
     }
 
     /// Kern, Ordner und Gespräch — die drei braucht jede Aktion an einem
@@ -1338,13 +1545,16 @@ impl Postfach {
     fn gespraech_bezug(&self) -> Option<(Arc<Kern>, String, String)> {
         Some((
             self.kern.clone()?,
-            self.gewaehlter_ordner.clone()?,
+            self.gespraech_ordner
+                .clone()
+                .or_else(|| self.gewaehlter_ordner.clone())?,
             self.gewaehltes_gespraech.clone()?,
         ))
     }
 
     fn zurueck(&mut self, cx: &mut Context<Self>) {
         self.gewaehltes_gespraech = None;
+        self.gespraech_ordner = None;
         self.gespraech_laedt = false;
         self.nachrichten.clear();
         cx.notify();
@@ -1552,10 +1762,8 @@ impl Postfach {
         };
         // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
         // Kern hat lokal schon geschrieben.
-        for zeile in &mut self.threads {
-            if zeile.thread_id == thread_id {
-                zeile.ungelesen = !gelesen;
-            }
+        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
+            zeile.ungelesen = !gelesen;
         }
         cx.notify();
         self.im_kern(
@@ -1574,10 +1782,8 @@ impl Postfach {
         let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
             return;
         };
-        for zeile in &mut self.threads {
-            if zeile.thread_id == thread_id {
-                zeile.markiert = markiert;
-            }
+        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
+            zeile.markiert = markiert;
         }
         cx.notify();
         self.im_kern(
@@ -1638,7 +1844,14 @@ impl Postfach {
         // Der Kern hat lokal schon gelöscht; ein Gespräch, das noch offen
         // steht, nachdem man es archiviert hat, wirkt wie ein nicht
         // angekommener Klick.
-        self.threads.retain(|zeile| zeile.thread_id != thread_id);
+        if self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str()) {
+            self.threads.retain(|zeile| zeile.thread_id != thread_id);
+        }
+        if let Some(ergebnis) = self.suchergebnis.as_mut() {
+            ergebnis.treffer.retain(|treffer| {
+                !(treffer.ordner_id == ordner_id && treffer.zeile.thread_id == thread_id)
+            });
+        }
         self.gewaehltes_gespraech = None;
         self.nachrichten.clear();
         self.hinweis = None;
@@ -2274,6 +2487,12 @@ impl Render for Postfach {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .size_full()
+            .track_focus(&self.fokus)
+            .key_context("Postfach")
+            .on_action(
+                cx.listener(|dies, _: &SucheOeffnen, window, cx| dies.suche_oeffnen(window, cx)),
+            )
+            .on_action(cx.listener(|dies, _: &Escape, window, cx| dies.suche_beenden(window, cx)))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.spalte_konten(cx))
@@ -2536,6 +2755,82 @@ impl Postfach {
                 kopf.child(leise(format!("{ungelesen} ungelesen"), cx))
             });
 
+        let suchzeile = div()
+            .flex_shrink_0()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Input::new(&self.suchfeld)
+                    .small()
+                    .prefix(Icon::new(Symbol::Search).xsmall())
+                    .cleanable(true),
+            );
+
+        if let Some(ergebnis) = &self.suchergebnis {
+            let anzahl = ergebnis.treffer.len();
+            let liste = if anzahl == 0 {
+                div()
+                    .p_4()
+                    .child(leise(
+                        "Keine Treffer in diesem Konto. Gesucht wird in den Mails, die schon \
+                         abgeglichen sind.",
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                uniform_list(
+                    "suchtreffer",
+                    anzahl,
+                    cx.processor(|dies, bereich: Range<usize>, _window, cx| {
+                        bereich
+                            .map(|stelle| dies.trefferzeile(stelle, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1()
+                .into_any_element()
+            };
+            let kopf = h_flex()
+                .h(px(KOPFHOEHE))
+                .flex_shrink_0()
+                .px_4()
+                .gap_2()
+                .items_center()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Suche"),
+                )
+                .child(leise(
+                    match anzahl as u32 {
+                        0 => "keine Treffer".to_owned(),
+                        1 => "1 Treffer".to_owned(),
+                        SUCHTREFFER => format!("die neuesten {SUCHTREFFER}"),
+                        n => format!("{n} Treffer"),
+                    },
+                    cx,
+                ));
+            return v_flex()
+                .w(relative(0.26))
+                .min_w(px(340.0))
+                .max_w(px(540.0))
+                .h_full()
+                .flex_shrink_0()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
+                .child(kopf)
+                .child(suchzeile)
+                .child(liste);
+        }
+
         let leer = if self.gewaehlter_ordner.is_none() {
             Some("Kein Ordner gewählt.")
         } else if self.laedt {
@@ -2574,7 +2869,146 @@ impl Postfach {
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
             .child(kopf)
+            .child(suchzeile)
             .child(liste)
+    }
+
+    /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
+    /// Ordner, in dem das Gespräch liegt, und ein Ausschnitt um den ersten
+    /// Treffer im Text.
+    fn trefferzeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let Some(treffer) = self
+            .suchergebnis
+            .as_ref()
+            .and_then(|ergebnis| ergebnis.treffer.get(stelle))
+        else {
+            return div().id(("suchtreffer", stelle));
+        };
+        let thread = &treffer.zeile;
+        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
+            && self.gespraech_ordner.as_deref() == Some(treffer.ordner_id.as_str());
+        let (ordner_id, thread_id) = (treffer.ordner_id.clone(), thread.thread_id.clone());
+        let ordnername = self
+            .ordner
+            .iter()
+            .find(|ordner| ordner.id == treffer.ordner_id)
+            .map(ordner_anzeigename)
+            .unwrap_or_else(|| treffer.ordner_pfad.clone());
+        let theme = cx.theme();
+        let hervorhebung = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            background_color: Some(theme.warning.opacity(0.28)),
+            ..Default::default()
+        };
+
+        let punkt = div()
+            .w(px(8.0))
+            .flex_shrink_0()
+            .when(thread.ungelesen, |punkt| {
+                punkt.h(px(8.0)).rounded_full().bg(theme.primary)
+            });
+
+        let ausschnitt = if treffer.ausschnitt.is_empty() {
+            div()
+                .truncate()
+                .child(thread.beteiligte.join(", "))
+                .into_any_element()
+        } else {
+            div()
+                .truncate()
+                .child(hervorgehoben(&treffer.ausschnitt, hervorhebung))
+                .into_any_element()
+        };
+
+        h_flex()
+            .id(("suchtreffer", stelle))
+            .w_full()
+            .h(px(78.0))
+            .pl_2()
+            .pr_4()
+            .gap_2()
+            .items_center()
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(theme.border.opacity(0.5))
+            .when(offen, |zeile| zeile.bg(theme.list_active))
+            .when(!offen, |zeile| {
+                zeile.hover(|stil| stil.bg(theme.list_hover))
+            })
+            .cursor_pointer()
+            .child(punkt)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .when(thread.ungelesen, |text| {
+                                        text.font_weight(FontWeight::BOLD)
+                                    })
+                                    .child(hervorgehoben(&treffer.betreff, hervorhebung)),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(zeitpunkt(thread.letzte_nachricht_am)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .gap_1()
+                                    .px_1p5()
+                                    .rounded_md()
+                                    .bg(theme.secondary)
+                                    .child(Icon::new(Symbol::Folder).xsmall())
+                                    .child(ordnername),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(thread.beteiligte.join(", ")),
+                            )
+                            .when(thread.anzahl > 1, |zeile| {
+                                zeile.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1p5()
+                                        .rounded_md()
+                                        .bg(theme.secondary)
+                                        .child(thread.anzahl.to_string()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .min_w_0()
+                            .child(ausschnitt),
+                    ),
+            )
+            .on_click(cx.listener(move |dies, _, window, cx| {
+                dies.gespraech_oeffnen(ordner_id.clone(), thread_id.clone(), window, cx)
+            }))
     }
 
     fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -4545,6 +4979,22 @@ fn ueberschrift(text: impl Into<SharedString>, cx: &App) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
+}
+
+/// Textstücke aus der Suche als ein Text mit Hervorhebungen. Die Bereiche
+/// rechnet erst die Oberfläche aus — in Bytes, wie GPUI sie will; über die
+/// Grenze zum Kern gehen nur Stücke.
+fn hervorgehoben(stuecke: &[Textstueck], stil: HighlightStyle) -> StyledText {
+    let mut text = String::new();
+    let mut bereiche = Vec::new();
+    for stueck in stuecke {
+        let anfang = text.len();
+        text.push_str(&stueck.text);
+        if stueck.hervorgehoben {
+            bereiche.push((anfang..text.len(), stil));
+        }
+    }
+    StyledText::new(text).with_highlights(bereiche)
 }
 
 fn leise(text: impl Into<SharedString>, cx: &App) -> Div {

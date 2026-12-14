@@ -94,6 +94,14 @@ impl Speicher {
                     gelesen = excluded.gelesen,
                     markiert = excluded.markiert",
             )?;
+            // Die Suchzeile hängt an der Kennung, die in der Tabelle steht —
+            // bei einem Konflikt ist das die alte, nicht die übergebene.
+            let mut suche = zweig.prepare(
+                "INSERT INTO suchtext (nachricht_id, betreff, von)
+                 SELECT id, ?3, ?4 FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2
+                 ON CONFLICT (nachricht_id) DO UPDATE SET
+                    betreff = excluded.betreff, von = excluded.von",
+            )?;
 
             for zeile in zeilen {
                 befehl.execute(params![
@@ -113,6 +121,12 @@ impl Speicher {
                     zeile.gelesen as i32,
                     zeile.markiert as i32,
                     zeile.hat_anhang as i32,
+                ])?;
+                suche.execute(params![
+                    zeile.ordner_id,
+                    zeile.server_kennung,
+                    crate::suche::suchform(&zeile.betreff),
+                    crate::suche::suchform_von(zeile.von_name.as_deref(), &zeile.von_adresse),
                 ])?;
             }
         }
