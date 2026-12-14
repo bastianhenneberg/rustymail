@@ -2,7 +2,8 @@
 name = "rustymail-desktop"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# Blitz (mail-html) verlangt 1.96; der Kern bleibt bei der Workspace-Fassung.
+rust-version = "1.96"
 license.workspace = true
 
 [[bin]]
@@ -16,6 +17,12 @@ default = []
 test-support = ["mail-core/test-support"]
 
 [dependencies]
+# Die Originalansicht für HTML-Mails (Blitz, ohne Netz). Eigene Crate, damit
+# iOS und Android später selbst entscheiden können, ob sie sie wollen.
+mail-html = { path = "../../crates/mail-html" }
+# Nur für die Kacheln der Originalansicht als GPUI-Bild (`image::Frame`);
+# dieselbe Fassung, die GPUI ohnehin mitbringt.
+image = { version = "0.25", default-features = false }
 # Ohne `features = ["ffi"]`: Der Desktop linkt den Kern direkt, es gibt keine
 # Grenze zu überbrücken.
 mail-core.workspace = true
