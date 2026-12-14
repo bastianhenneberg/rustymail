@@ -26,6 +26,7 @@ pub mod kern;
 pub mod koerper;
 pub mod konto;
 pub mod schreiben;
+pub mod suche;
 pub mod tresor;
 
 pub use anhang::Anhanginhalt;

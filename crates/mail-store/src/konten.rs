@@ -112,11 +112,8 @@ impl Speicher {
     pub fn konto_bestand_leeren(&self, id: &str) -> Ergebnis<()> {
         let verbindung = self.verbindung();
         verbindung.execute("DELETE FROM ausstehend WHERE konto_id = ?1", [id])?;
-        verbindung.execute(
-            "DELETE FROM suche WHERE nachricht_id IN
-                (SELECT id FROM nachrichten WHERE konto_id = ?1)",
-            [id],
-        )?;
+        // Die Suche geht über die Kaskade mit: ordner → nachrichten →
+        // suchtext, und deren Auslöser nimmt den Index mit (Fassung 5).
         verbindung.execute("DELETE FROM ordner WHERE konto_id = ?1", [id])?;
         Ok(())
     }
