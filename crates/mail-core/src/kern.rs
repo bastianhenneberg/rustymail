@@ -2159,6 +2159,110 @@ mod tests {
         let konten = kern.konten().await.expect("auflisten");
         assert_eq!(konten[0].beschriftung, "post@beispiel.de");
     }
+
+    /// Der Nachbau auf einem Gerät mit Bestand von vor dem Index: in
+    /// Stapeln, und ein abgebrochener Lauf (App beendet) setzt beim Rest an,
+    /// statt von vorn zu beginnen oder etwas doppelt zu machen.
+    #[tokio::test]
+    async fn suche_wird_stapelweise_und_fortsetzbar_nachgetragen() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let konto = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let ordner = format!("{konto}/INBOX");
+        {
+            let mut speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .expect("Ordner");
+            let zeilen: Vec<_> = (0..3)
+                .map(|stelle| mail_store::Nachrichtenzeile {
+                    id: format!("{ordner}/{stelle}"),
+                    konto_id: konto.clone(),
+                    ordner_id: ordner.clone(),
+                    server_kennung: stelle.to_string(),
+                    message_id: None,
+                    thread_schluessel: format!("t{stelle}"),
+                    betreff: format!("Mail {stelle}"),
+                    betreff_normalisiert: format!("mail {stelle}"),
+                    von_name: None,
+                    von_adresse: "a@beispiel.de".into(),
+                    gesendet_am: stelle,
+                    groesse: 1,
+                    flaggen: String::new(),
+                    gelesen: false,
+                    markiert: false,
+                    hat_anhang: false,
+                })
+                .collect();
+            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            for stelle in 0..3 {
+                let roh = format!(
+                    "From: a@beispiel.de\r\nTo: Bauleitung <bau@firma.de>\r\n\
+                     Subject: Mail {stelle}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDie Ziegel kommen am Montag.\r\n"
+                );
+                speicher
+                    .koerper_schreiben(
+                        &format!("{ordner}/{stelle}"),
+                        Some("Die Ziegel kommen am Montag."),
+                        None,
+                        roh.as_bytes(),
+                    )
+                    .expect("Körper");
+            }
+            // So steht es auf einem Gerät, das Fassung 5 gerade bekommt.
+            speicher
+                .verbindung()
+                .execute("DELETE FROM suchtext", [])
+                .expect("leeren");
+        }
+        let treffer = |wort: &str| {
+            let kern = kern.clone();
+            let konto = konto.clone();
+            let wort = wort.to_owned();
+            async move {
+                kern.suchen(konto, wort, 10)
+                    .await
+                    .expect("suchen")
+                    .treffer
+                    .len()
+            }
+        };
+        assert_eq!(treffer("mail").await, 0);
+
+        // Zwei Stapel à 2: erst Kopfzeilen …
+        assert_eq!(kern.suche_nachtragen(2).await.expect("nachtragen"), 2);
+        // … hier „beendet" die App. Der nächste Start macht weiter:
+        assert_eq!(kern.suche_nachtragen(2).await.expect("nachtragen"), 1);
+        assert_eq!(treffer("mail").await, 3, "alle Kopfzeilen da");
+        assert_eq!(treffer("ziegel").await, 0, "Texte noch nicht");
+
+        assert_eq!(kern.suche_nachtragen(2).await.expect("nachtragen"), 2);
+        assert_eq!(treffer("ziegel").await, 2);
+        assert_eq!(kern.suche_nachtragen(2).await.expect("nachtragen"), 1);
+        assert_eq!(
+            kern.suche_nachtragen(2).await.expect("nachtragen"),
+            0,
+            "fertig"
+        );
+        assert_eq!(treffer("ziegel").await, 3);
+        assert_eq!(
+            treffer("bauleitung").await,
+            3,
+            "Empfänger aus der Rohfassung"
+        );
+
+        let ergebnis = kern
+            .suchen(konto.clone(), "ziegel".into(), 10)
+            .await
+            .expect("suchen");
+        assert!(ergebnis.nur_lokal);
+        assert_eq!(ergebnis.abfrage, "ziegel");
+        assert!(
+            ergebnis.treffer[0]
+                .ausschnitt
+                .iter()
+                .any(|stueck| stueck.hervorgehoben && stueck.text == "Ziegel")
+        );
+    }
 }
 
 #[cfg(test)]
