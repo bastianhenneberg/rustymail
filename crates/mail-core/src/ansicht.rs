@@ -89,6 +89,9 @@ pub struct NachrichtAnsicht {
     pub kopie: Vec<Adresse>,
     pub blindkopie: Vec<Adresse>,
     pub gesendet_am: i64,
+    /// Noch nicht gelesen — je Nachricht, nicht je Gespräch: Kommt in ein
+    /// offenes Gespräch eine neue, ist nur sie es.
+    pub ungelesen: bool,
     /// Der Textkörper, bereits aufbereitet: Inline-Bilder sind durch
     /// `cid:`-Ersetzung auf lokale Kennungen umgeschrieben, nicht auf
     /// Fremdadressen. Was nach aussen zeigt, zeigt nach aussen erst, wenn

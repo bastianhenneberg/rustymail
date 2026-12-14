@@ -449,3 +449,120 @@ async fn verschoben_auf_dem_server_kommt_an() {
         "die verschobene Mail fehlt in der Ablage"
     );
 }
+
+/// Ein Gespräch mit zwei ungelesenen Nachrichten, von denen eine aufgeklappt
+/// wird: Nur sie ist danach gelesen — hier UND auf dem Server, sonst stünde
+/// sie auf dem Telefon weiter als ungelesen da. Die andere bleibt es.
+#[tokio::test]
+#[ignore = "braucht den GreenMail-Container"]
+async fn eine_gelesene_nachricht_kommt_einzeln_auf_dem_server_an() {
+    eingang_auffuellen(3).await;
+    let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+    let kern = kern_bauen(&verzeichnis, Arc::new(Zaehler::default()));
+    let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+    let eingang = kern
+        .ordner(id.clone())
+        .await
+        .expect("Ordner")
+        .into_iter()
+        .find(|o| o.pfad.eq_ignore_ascii_case("INBOX"))
+        .expect("INBOX")
+        .id;
+    let geraet = fremdes_geraet();
+
+    let kennzeichen = format!(
+        "einzeln-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
+    );
+    let betreff = format!("Einzel-Probe {kennzeichen}");
+    let erste = rohnachricht(&kennzeichen, &betreff);
+    let zweite = rohnachricht(&format!("{kennzeichen}-b"), &format!("Re: {betreff}")).replacen(
+        "Date: Mon, 14 Dec 2026 10:00:00",
+        &format!("In-Reply-To: <{kennzeichen}@beispiel.de>\r\nDate: Mon, 14 Dec 2026 10:05:00"),
+        1,
+    );
+    for roh in [&erste, &zweite] {
+        geraet
+            .anhaengen("INBOX", roh.as_bytes(), 1_765_710_000_000, &[])
+            .await
+            .expect("einliefern");
+    }
+
+    kern.abgleichen(eingang.clone()).await.expect("Abgleich");
+    let strang = kern
+        .threads(eingang.clone(), None, 1000)
+        .await
+        .expect("Liste")
+        .zeilen
+        .into_iter()
+        .find(|zeile| zeile.betreff.contains(&betreff))
+        .expect("die Probe fehlt in der Liste")
+        .thread_id;
+    let gespraech = kern
+        .gespraech(eingang.clone(), strang.clone())
+        .await
+        .expect("Gespräch");
+    assert_eq!(gespraech.len(), 2);
+    assert!(
+        gespraech.iter().all(|nachricht| nachricht.ungelesen),
+        "das Holen der Texte hat etwas als gelesen gesetzt"
+    );
+
+    kern.nachrichten_gelesen_setzen(
+        eingang.clone(),
+        strang.clone(),
+        vec![gespraech[1].id.clone()],
+        true,
+    )
+    .await
+    .expect("gelesen setzen");
+    assert_eq!(kern.offene_auftraege(id).await.expect("offen"), 0);
+
+    let gelesen_auf_dem_server = || async {
+        let mut seite = geraet
+            .kopfzeilen("INBOX", None, 2)
+            .await
+            .expect("Kopfzeilen")
+            .kopfzeilen;
+        seite.sort_by_key(|kopf| kopf.betreff.starts_with("Re:"));
+        assert!(seite.iter().all(|kopf| kopf.betreff.contains(&betreff)));
+        seite
+            .iter()
+            .map(|kopf| kopf.flaggen.contains(&mail_proto::Flagge::Gelesen))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gelesen_auf_dem_server().await, [false, true]);
+
+    // Und nach dem nächsten Abgleich steht es hier noch genauso.
+    kern.abgleichen(eingang.clone()).await.expect("Abgleich");
+    let danach: Vec<bool> = kern
+        .gespraech(eingang, strang)
+        .await
+        .expect("Gespräch")
+        .iter()
+        .map(|nachricht| nachricht.ungelesen)
+        .collect();
+    assert_eq!(danach, [true, false]);
+
+    // Aufräumen, damit der nächste Lauf nicht mehr Post vorfindet.
+    for kopf in geraet
+        .kopfzeilen("INBOX", None, 2)
+        .await
+        .expect("Kopfzeilen")
+        .kopfzeilen
+    {
+        geraet
+            .flaggen_setzen(
+                "INBOX",
+                &kopf.kennung,
+                &[mail_proto::Flagge::Geloescht],
+                &[],
+            )
+            .await
+            .expect("als gelöscht markieren");
+    }
+    geraet.ausfegen("INBOX").await.expect("EXPUNGE");
+}
