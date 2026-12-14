@@ -63,6 +63,16 @@ fn umgebung() -> (String, String, String) {
     )
 }
 
+/// JMAP ist HTTPS. Mit dem IMAP-Port spräche der Test HTTP auf 993 und
+/// scheiterte schon bei „Verbindung prüfen".
+fn protokoll_und_port() -> (Protokoll, u16) {
+    if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
+        (Protokoll::Jmap, 443)
+    } else {
+        (Protokoll::Imap, 993)
+    }
+}
+
 /// Legt eine Nachricht per IMAP APPEND im Eingang ab.
 ///
 /// Der Test versorgt sich selbst. Ein Test, der vorhandene Post voraussetzt,
@@ -123,19 +133,16 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
     )
     .expect("Kern");
 
+    let (protokoll, port) = protokoll_und_port();
     let konto = kern
         .konto_anlegen(Kontoentwurf {
             absendername: None,
             beschriftung: "Rundlauf".into(),
             adresse: benutzer.clone(),
-            protokoll: if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
-                Protokoll::Jmap
-            } else {
-                Protokoll::Imap
-            },
+            protokoll,
             verbindung: Verbindungsdaten {
                 host: host.clone(),
-                port: 993,
+                port,
                 benutzer: benutzer.clone(),
                 verschluesselung: Verschluesselung::Tls,
                 anmeldeart: Anmeldeart::Passwort,
