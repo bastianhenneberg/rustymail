@@ -402,15 +402,17 @@ fn eintrag(kennung: &str) -> mail_core::Ergebnis<keyring::Entry> {
     })
 }
 
-/// Ereignisse aus dem Kern. Noch nur ins Protokoll: Der Rückruf kommt aus
-/// einem fremden Thread, und GPUI will Änderungen am Zustand im eigenen
-/// Faden. Beim Anbinden wird hier ein Kanal daraus, den eine Aufgabe der
-/// Oberfläche ausliest — nicht ein Zugriff auf den Zustand von aussen.
-struct Protokollhoerer;
+/// Ereignisse aus dem Kern. Der Rückruf kommt aus einem fremden Thread, und
+/// GPUI will Änderungen am Zustand im eigenen Faden — also ein Kanal, den
+/// eine Aufgabe der Oberfläche ausliest (`Postfach::kern_meldet`), statt
+/// eines Zugriffs auf den Zustand von aussen.
+struct Kanalhoerer(tokio::sync::mpsc::UnboundedSender<Ereignis>);
 
-impl EreignisHoerer for Protokollhoerer {
+impl EreignisHoerer for Kanalhoerer {
     fn hoere(&self, ereignis: Ereignis) {
         tracing::debug!(?ereignis, "Kern meldet");
+        // Ist das Fenster zu, hört niemand mehr zu — kein Fehler.
+        let _ = self.0.send(ereignis);
     }
 }
 
@@ -937,16 +939,27 @@ struct Postfach {
     /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
     /// „Wie das System“.
     _erscheinungsbild: Subscription,
+    /// Hält das gewählte Konto frisch, ohne Klick (Klingel und Takt im
+    /// Kern). Wird ersetzt, wenn ein anderes Konto gewählt wird; die alte
+    /// endet dabei von selbst.
+    beobachtung: Option<Arc<mail_core::Beobachtung>>,
+    /// Bildlauf der Gesprächsliste. Gemerkt, damit neue Post oben die
+    /// Zeilen, die man gerade ansieht, nicht wegschiebt.
+    liste_bildlauf: UniformListScrollHandle,
+    /// Kommt das Fenster wieder nach vorn, wird sofort abgeglichen statt
+    /// auf den nächsten Takt zu warten.
+    _fensteraktiv: Subscription,
 }
 
 impl Postfach {
     fn neu(laufzeit: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (meldungen_rein, meldungen) = tokio::sync::mpsc::unbounded_channel();
         let kern = Kern::neu(
             Einrichtung {
                 datenverzeichnis: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
-            Arc::new(Protokollhoerer),
+            Arc::new(Kanalhoerer(meldungen_rein)),
         );
 
         // Ohne Kern gibt es keine App — aber ein Fenster mit der Begründung
@@ -991,7 +1004,17 @@ impl Postfach {
                     farben_anwenden(modus, cx);
                 }
             }),
+            beobachtung: None,
+            liste_bildlauf: UniformListScrollHandle::new(),
+            _fensteraktiv: cx.observe_window_activation(window, |dies, window, _cx| {
+                if window.is_window_active()
+                    && let Some(beobachtung) = &dies.beobachtung
+                {
+                    beobachtung.anstossen();
+                }
+            }),
         };
+        postfach.meldungen_hoeren(meldungen, window, cx);
         // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
         // unter Linux das verlässlichere (gpui-kit #104).
         if postfach.farbmodus == Farbmodus::System {
@@ -1014,6 +1037,127 @@ impl Postfach {
             ));
         }
         cx.notify();
+    }
+
+    /// Liest die Ereignisse des Kerns im Faden der Oberfläche. Kommen mehrere
+    /// auf einmal (der Beobachter gleicht oft mehrere Ordner hintereinander
+    /// ab), werden sie zusammen behandelt — eine Liste liest man einmal neu,
+    /// nicht fünfmal.
+    fn meldungen_hoeren(
+        &mut self,
+        mut meldungen: tokio::sync::mpsc::UnboundedReceiver<Ereignis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |dies, cx| {
+            while let Some(erste) = meldungen.recv().await {
+                let mut alle = vec![erste];
+                while let Ok(weitere) = meldungen.try_recv() {
+                    alle.push(weitere);
+                }
+                if dies
+                    .update_in(cx, |dies, window, cx| dies.kern_meldet(alle, window, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Hat ein Abgleich etwas verändert — gleich ob vom Beobachter oder vom
+    /// eigenen Ordnerwechsel —, ziehen Zähler und Liste nach. Ohne Änderung
+    /// passiert nichts: Der Takt läuft jede Minute, und eine Liste, die jede
+    /// Minute neu gesetzt wird, flackert.
+    fn kern_meldet(
+        &mut self,
+        ereignisse: Vec<Ereignis>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut zaehler = false;
+        let mut liste = false;
+        for ereignis in ereignisse {
+            if let Ereignis::AbgleichFertig {
+                konto_id,
+                ordner_id,
+                geaendert: true,
+                ..
+            } = ereignis
+            {
+                zaehler |= self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
+                liste |= self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str());
+            }
+        }
+        if zaehler {
+            self.ordner_auffrischen(window, cx);
+        }
+        if liste {
+            self.liste_nachladen(window, cx);
+        }
+    }
+
+    /// Die Gesprächsliste still aus dem Bestand neu lesen: kein „lädt…",
+    /// keine geleerte Liste. Die Zeilen werden getauscht, die Liste bleibt
+    /// dieselbe — Auswahl (über die Kennung) und Bildlaufstelle bleiben.
+    fn liste_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(ordner)) = (self.kern.clone(), self.gewaehlter_ordner.clone()) else {
+            return;
+        };
+        // Läuft gerade ein Ordnerwechsel, liest der die Liste ohnehin.
+        if self.laedt {
+            return;
+        }
+        let angefragt = ordner.clone();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.threads(ordner, None, 100)
+                    .await
+                    .map(|seite| seite.zeilen)
+            },
+            move |dies, liste, _window, cx| {
+                if dies.gewaehlter_ordner.as_deref() != Some(angefragt.as_str()) || dies.laedt {
+                    return;
+                }
+                match liste {
+                    Ok(threads) => {
+                        tracing::info!(anzahl = threads.len(), "Gesprächsliste nachgezogen");
+                        dies.oben_einfuegen_ohne_wegrutschen(&threads);
+                        dies.threads = threads;
+                        cx.notify();
+                    }
+                    Err(fehler) => tracing::warn!(%fehler, "Liste nicht nachgezogen"),
+                }
+            },
+        );
+    }
+
+    /// Kommen oben Zeilen dazu, während weiter unten gelesen wird, rückt der
+    /// Bildlauf um genau diese Zeilen nach: Was man ansah, bleibt stehen.
+    /// Ganz oben bleibt es oben — dort will man die neue Post sehen.
+    fn oben_einfuegen_ohne_wegrutschen(&self, neu: &[ThreadZeile]) {
+        let Some(erste_alte) = self.threads.first() else {
+            return;
+        };
+        let dazu = neu
+            .iter()
+            .position(|zeile| zeile.thread_id == erste_alte.thread_id)
+            .unwrap_or(0);
+        let zustand = self.liste_bildlauf.0.borrow();
+        let versatz = zustand.base_handle.offset();
+        if dazu == 0 || versatz.y >= px(0.0) || self.threads.is_empty() {
+            return;
+        }
+        let Some(groesse) = zustand.last_item_size else {
+            return;
+        };
+        let zeilenhoehe = groesse.contents.height / self.threads.len() as f32;
+        zustand
+            .base_handle
+            .set_offset(point(versatz.x, versatz.y - zeilenhoehe * dazu as f32));
     }
 
     /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
@@ -1118,6 +1262,7 @@ impl Postfach {
                     if let Some(id) = eingang {
                         dies.ordner_waehlen(id, window, cx);
                     }
+                    dies.beobachten(window, cx);
                 }
                 Err(grund) => {
                     tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
@@ -1128,10 +1273,45 @@ impl Postfach {
         );
     }
 
+    /// Den Beobachter für das gewählte Konto starten. Der alte (anderes
+    /// Konto) endet, sobald er ersetzt ist.
+    fn beobachten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+            return;
+        };
+        self.beobachtung = None;
+        let angefragt = konto.clone();
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.beobachten(konto).await },
+            move |dies, ergebnis, _window, _cx| match ergebnis {
+                Ok(beobachtung) => {
+                    // Inzwischen ein anderes Konto? Dann fällt diese gleich.
+                    if dies.gewaehltes_konto.as_deref() == Some(angefragt.as_str()) {
+                        beobachtung.ordner_zeigen(dies.gewaehlter_ordner.clone());
+                        dies.beobachtung = Some(beobachtung);
+                    }
+                }
+                Err(fehler) => tracing::warn!(%fehler, "Beobachter nicht gestartet"),
+            },
+        );
+    }
+
     fn ordner_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kern) = self.kern.clone() else {
             return;
         };
+        if let Some(beobachtung) = &self.beobachtung {
+            beobachtung.ordner_zeigen(Some(id.clone()));
+        }
+        // Ein anderer Ordner beginnt oben; der Bildlauf ist jetzt gemerkt
+        // und fiele sonst nicht mehr mit der geleerten Liste weg.
+        self.liste_bildlauf
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.0), px(0.0)));
         self.gewaehlter_ordner = Some(id.clone());
         self.threads.clear();
         self.laedt = true;
@@ -2557,6 +2737,7 @@ impl Postfach {
                         .collect::<Vec<_>>()
                 }),
             )
+            .track_scroll(&self.liste_bildlauf)
             .flex_1()
             .into_any_element(),
         };
@@ -4796,7 +4977,7 @@ mod tests {
                 datenverzeichnis: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
-            Arc::new(Protokollhoerer),
+            Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
         )
         .expect("Kern");
 
@@ -4806,16 +4987,20 @@ mod tests {
                 kern.konto_entfernen(konto.id).await.expect("entfernen");
             }
 
+            // Jede Biene hat ihren eigenen GreenMail-Benutzer; ohne Angabe
+            // der gemeinsame `test`.
+            let benutzer =
+                std::env::var("RUSTYMAIL_DEMO_BENUTZER").unwrap_or_else(|_| "test".to_owned());
             let id = kern
                 .konto_anlegen(Kontoentwurf {
                     beschriftung: "GreenMail (lokal)".into(),
                     absendername: Some("Test Benutzer".into()),
-                    adresse: "test@localhost".into(),
+                    adresse: format!("{benutzer}@localhost"),
                     protokoll: Protokoll::Imap,
                     verbindung: Verbindungsdaten {
                         host: "localhost".into(),
                         port: 3993,
-                        benutzer: "test".into(),
+                        benutzer: benutzer.clone(),
                         verschluesselung: Verschluesselung::Tls,
                         anmeldeart: mail_core::Anmeldeart::Passwort,
                         jmap_sitzung: None,
@@ -4847,7 +5032,7 @@ mod tests {
                 datenverzeichnis: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
-            Arc::new(Protokollhoerer),
+            Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
         )
         .expect("Kern");
 
