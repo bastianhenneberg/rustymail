@@ -58,6 +58,11 @@ pub struct Auftrag {
     /// Bilder, die gezeigt werden DÜRFEN, nach ihrer Adresse im HTML
     /// (`cid:logo@x` oder `https://…`). Alles andere bleibt leer.
     pub bilder: HashMap<String, Arc<Vec<u8>>>,
+    /// Die Oberfläche ist dunkel. Gezeichnet wird trotzdem nur dann dunkel,
+    /// wenn die Mail selbst eine dunkle Fassung mitbringt
+    /// ([`kuendigt_dunkel_an`]); sonst bleibt sie hell, auf ihrem eigenen
+    /// weissen Papier — so, wie sie geschrieben wurde.
+    pub dunkel: bool,
 }
 
 /// Ein Streifen fertiger Pixel.
@@ -67,7 +72,8 @@ pub struct Kachel {
     pub oben: u32,
     pub breite: u32,
     pub hoehe: u32,
-    /// RGBA, 8 Bit je Kanal, deckend (der Grund ist weiss gefüllt).
+    /// RGBA, 8 Bit je Kanal, deckend (der Grund ist gefüllt: weiss, oder
+    /// [`DUNKLER_GRUND`] in der dunklen Fassung).
     pub rgba: Vec<u8>,
 }
 
@@ -86,6 +92,47 @@ pub struct Darstellung {
     pub fehlende: Vec<String>,
     /// Wie lange Zerlegen (falls nötig), Layout und Rastern gedauert haben.
     pub dauer: Duration,
+    /// In der dunklen Fassung der Mail gezeichnet. Falsch heisst: hell, auf
+    /// weissem Grund — auch wenn `Auftrag::dunkel` gesetzt war.
+    pub dunkel: bool,
+}
+
+/// Der Grund der dunklen Fassung: der Hintergrund der dunklen Lesespalte.
+/// Eine Mail mit eigenen Dunkel-Regeln setzt meist eigene Flächen darüber;
+/// wo sie es nicht tut, soll sie nahtlos in der Spalte stehen.
+pub const DUNKLER_GRUND: [u8; 3] = [0x1b, 0x1c, 0x1f];
+
+/// Ob eine Mail selbst sagt, wie sie im Dunkeln aussieht: eine Regel
+/// `@media (prefers-color-scheme: dark)` oder eine Angabe `color-scheme`
+/// (CSS oder `<meta name="color-scheme">`), die `dark` enthält.
+///
+/// Nur solche Mails werden dunkel gezeichnet. Alle anderen sind für Weiss
+/// geschrieben: Ihre Farben umzudrehen (Thunderbird, Outlook) macht aus
+/// dunkler Schrift auf eigener heller Fläche schnell dunkle Schrift auf
+/// dunkler Fläche, und Logos mit weissem Rand stehen als helle Kästen da.
+/// Sie bleiben deshalb hell, wie Apple Mail es tut.
+///
+/// Gesucht wird im rohen HTML, ohne Leerraum und klein geschrieben: Ein
+/// Fund in einem Kommentar zählt mit. Das ist gewollt einfach — das
+/// Schlimmste, was er anrichtet, ist eine Mail, die im Dunkeln mit Blitz'
+/// Vorgaben statt auf Papier steht.
+pub fn kuendigt_dunkel_an(html: &str) -> bool {
+    let flach: String = html
+        .chars()
+        .filter(|zeichen| !zeichen.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    flach
+        .match_indices("color-scheme")
+        .any(|(stelle, treffer)| {
+            // Bis zum Ende der Angabe: `;`, `}`, `)` oder `>`. `)` beendet die
+            // Media-Query, `"` NICHT — bei `<meta … content="light dark">`
+            // steht der Wert erst nach dem nächsten Anführungszeichen.
+            flach[stelle + treffer.len()..]
+                .split([';', '}', ')', '>'])
+                .next()
+                .is_some_and(|wert| wert.len() <= 80 && wert.contains("dark"))
+        })
 }
 
 /// Der Zeichner läuft auf einem **eigenen Faden** und behält die Dokumente.
@@ -246,6 +293,11 @@ struct Seite {
     bilder: HashMap<String, Arc<Vec<u8>>>,
     breite_px: u32,
     skala: f32,
+    /// In der dunklen Fassung gebaut (Wunsch der Oberfläche UND Angebot
+    /// der Mail).
+    dunkel: bool,
+    /// Was die Oberfläche wollte — ändert es sich, wird neu gebaut.
+    dunkel_gewuenscht: bool,
     fehlende: Vec<String>,
     zuletzt: u64,
     /// Was `tabellen_pruefen` hat markieren lassen. Ein markiertes Dokument
@@ -262,6 +314,7 @@ impl Seite {
             auftrag.bilder.clone(),
             breite_px(auftrag.breite, skala),
             skala,
+            auftrag.dunkel,
             Vec::new(),
         );
         seite.retten();
@@ -277,17 +330,17 @@ impl Seite {
         bilder: HashMap<String, Arc<Vec<u8>>>,
         breite_px: u32,
         skala: f32,
+        dunkel_gewuenscht: bool,
         markiert: Vec<(NodeId, &'static str)>,
     ) -> Self {
+        let dunkel = dunkel_gewuenscht && kuendigt_dunkel_an(&html);
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
         let konfiguration = DocumentConfig {
             viewport: Some(Viewport::new(
                 breite_px,
                 KACHELHOEHE,
                 skala,
-                // Der Dunkelmodus der Mails ist ein eigener Auftrag (#11387).
-                // Bis dahin: hell, wie die Mail gemeint ist.
-                ColorScheme::Light,
+                farbschema(dunkel),
             )),
             // Relative Adressen dürfen nirgendwohin auflösen, was es gibt.
             base_url: Some("about:blank".to_owned()),
@@ -296,6 +349,7 @@ impl Seite {
             ua_stylesheets: vec![
                 UserAgentStylesheet::default_sheet(),
                 tabellenhilfe().clone(),
+                dunkle_vorgaben().clone(),
             ],
             ..DocumentConfig::default()
         };
@@ -316,6 +370,8 @@ impl Seite {
             bilder,
             breite_px,
             skala,
+            dunkel,
+            dunkel_gewuenscht,
             fehlende: anbieter.fehlende(),
             zuletzt: 0,
             markiert,
@@ -326,6 +382,7 @@ impl Seite {
     fn passt(&self, auftrag: &Auftrag) -> bool {
         (Arc::ptr_eq(&self.html, &auftrag.html) || *self.html == *auftrag.html)
             && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
+            && self.dunkel_gewuenscht == auftrag.dunkel
     }
 
     /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
@@ -347,6 +404,7 @@ impl Seite {
             self.bilder.clone(),
             self.breite_px,
             self.skala,
+            self.dunkel_gewuenscht,
             markieren.clone(),
         );
         let gleich = markieren
@@ -369,7 +427,7 @@ impl Seite {
                     breite_px,
                     KACHELHOEHE,
                     skala,
-                    ColorScheme::Light,
+                    farbschema(self.dunkel),
                 ));
                 self.breite_px = breite_px;
                 self.skala = skala;
@@ -385,6 +443,7 @@ impl Seite {
                     self.bilder.clone(),
                     breite_px,
                     skala,
+                    self.dunkel_gewuenscht,
                     Vec::new(),
                 );
                 self.zuletzt = zuletzt;
@@ -410,7 +469,14 @@ impl Seite {
         let mut oben = 0;
         while oben < hoehe_px {
             let hoehe = KACHELHOEHE.min(hoehe_px - oben);
-            kacheln.push(kachel(&mut self.dokument, breite_px, oben, hoehe, skala));
+            kacheln.push(kachel(
+                &mut self.dokument,
+                breite_px,
+                oben,
+                hoehe,
+                skala,
+                self.dunkel,
+            ));
             oben += hoehe;
         }
         self.dokument
@@ -423,6 +489,7 @@ impl Seite {
             kacheln,
             fehlende: self.fehlende.clone(),
             dauer: beginn.elapsed(),
+            dunkel: self.dunkel,
         }
     }
 }
@@ -517,6 +584,32 @@ fn tabellenhilfe() -> &'static UserAgentStylesheet {
     &BLATT
 }
 
+fn farbschema(dunkel: bool) -> ColorScheme {
+    if dunkel {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    }
+}
+
+/// Was ein Browser im Dunkeln von selbst ändert und Blitz nicht: die
+/// Vorgabe für Schrift und Verweise. Eine Mail mit Dunkel-Regeln setzt
+/// oft nur ihre Flächen und verlässt sich für den Rest auf den Browser —
+/// ohne diese Zeilen stünde ihr Fliesstext schwarz auf [`DUNKLER_GRUND`].
+/// Ohne `!important`: Was die Mail selbst sagt, gilt. Wirkt nur, wenn
+/// dunkel gezeichnet wird; hell ändert sich nichts.
+fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+        UserAgentStylesheet::parse(
+            "@media (prefers-color-scheme: dark) {\n\
+             html { color: #e6e7ea; }\n\
+             a:link, a:visited { color: #6ea4ff; }\n\
+             }",
+        )
+    });
+    &BLATT
+}
+
 fn merkmalname(name: &str) -> QualName {
     QualName::new(None, ns!(), LocalName::from(name))
 }
@@ -579,7 +672,14 @@ fn verweis_bei(dokument: &BaseDocument, x: f32, y: f32) -> Option<String> {
     None
 }
 
-fn kachel(dokument: &mut BaseDocument, breite: u32, oben: u32, hoehe: u32, skala: f32) -> Kachel {
+fn kachel(
+    dokument: &mut BaseDocument,
+    breite: u32,
+    oben: u32,
+    hoehe: u32,
+    skala: f32,
+    dunkel: bool,
+) -> Kachel {
     dokument.set_viewport_scroll(blitz_dom::Point {
         x: 0.0,
         y: f64::from(oben) / f64::from(skala),
@@ -590,11 +690,17 @@ fn kachel(dokument: &mut BaseDocument, breite: u32, oben: u32, hoehe: u32, skala
         |szene| {
             // Weisser Grund: Mails ohne eigene Hintergrundfarbe sind für
             // Weiss geschrieben, und deckende Pixel braucht die Oberfläche
-            // ohnehin (vello liefert vormultipliziertes Alpha).
+            // ohnehin (vello liefert vormultipliziertes Alpha). Die dunkle
+            // Fassung einer Mail ist für einen dunklen Grund geschrieben.
+            let [rot, gruen, blau] = DUNKLER_GRUND;
             szene.fill(
                 peniko::Fill::NonZero,
                 kurbo::Affine::IDENTITY,
-                peniko::Color::WHITE,
+                if dunkel {
+                    peniko::Color::from_rgb8(rot, gruen, blau)
+                } else {
+                    peniko::Color::WHITE
+                },
                 None,
                 &kurbo::Rect::new(0.0, 0.0, f64::from(breite), f64::from(hoehe)),
                 anyrender::AntiAliasing::default(),
@@ -679,6 +785,7 @@ mod tests {
             breite,
             skala: 1.0,
             bilder,
+            dunkel: false,
         };
         let mut seite = Seite::neu(&auftrag);
         let darstellung = seite.darstellen(&auftrag);
@@ -733,6 +840,7 @@ mod tests {
             breite,
             skala: 1.0,
             bilder: HashMap::new(),
+            dunkel: false,
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         // Dieselbe Seite, nur neu ausgelegt — wie beim Ziehen am Fenster.
@@ -775,6 +883,7 @@ mod tests {
             breite,
             skala: 1.0,
             bilder: HashMap::new(),
+            dunkel: false,
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         let schmal = seite.darstellen(&auftrag(300.0));
@@ -882,6 +991,106 @@ mod tests {
         assert_eq!(treffer.as_deref(), Some("https://example.org/unten"));
     }
 
+    fn darstellen_dunkel(html: &str, dunkel: bool) -> Darstellung {
+        let auftrag = Auftrag {
+            html: Arc::from(html),
+            breite: 300.0,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel,
+        };
+        Seite::neu(&auftrag).darstellen(&auftrag)
+    }
+
+    #[test]
+    fn dunkel_angekuendigt_wird_erkannt() {
+        for ja in [
+            "<style>@media (prefers-color-scheme: dark) { body { background:#000 } }</style>",
+            "<style>@media (PREFERS-COLOR-SCHEME:Dark){.a{color:#fff}}</style>",
+            r#"<meta name="color-scheme" content="light dark">"#,
+            r#"<meta name="supported-color-schemes" content="light dark">"#,
+            "<style>:root { color-scheme: light dark; }</style>",
+        ] {
+            assert!(kuendigt_dunkel_an(ja), "{ja}");
+        }
+        for nein in [
+            "<p>Ganz normale Mail über dark chocolate</p>",
+            "<style>@media (prefers-color-scheme: light) { .a { color: red } } .dark { color: #000 }</style>",
+            "<style>:root { color-scheme: light only; } .darkmode {}</style>",
+            r#"<meta name="color-scheme" content="light"><p>dark</p>"#,
+        ] {
+            assert!(!kuendigt_dunkel_an(nein), "{nein}");
+        }
+    }
+
+    #[test]
+    fn mail_mit_dunkel_regeln_wird_im_dunkeln_dunkel_gezeichnet() {
+        let html = r#"<html><head><style>
+            .kasten { background:#00ff00; height:40px; }
+            @media (prefers-color-scheme: dark) { .kasten { background:#0000ff; } }
+            </style></head><body style="margin:0"><div class="kasten"></div>
+            <div style="height:40px"></div></body></html>"#;
+        let dunkel = darstellen_dunkel(html, true);
+        assert!(dunkel.dunkel);
+        assert_eq!(pixel(&dunkel, 10, 20), [0, 0, 255, 255]);
+        // Wo die Mail nichts sagt: der dunkle Grund.
+        let [r, g, b] = DUNKLER_GRUND;
+        assert_eq!(pixel(&dunkel, 10, 60), [r, g, b, 255]);
+
+        // Dieselbe Mail in heller Oberfläche: ihre helle Fassung.
+        let hell = darstellen_dunkel(html, false);
+        assert!(!hell.dunkel);
+        assert_eq!(pixel(&hell, 10, 20), [0, 255, 0, 255]);
+        assert_eq!(pixel(&hell, 10, 60), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn mail_ohne_dunkel_regeln_bleibt_im_dunkeln_hell() {
+        let html = r#"<body style="margin:0"><div style="background:#ff0000;height:40px"></div>
+            <div style="height:40px"></div></body>"#;
+        let darstellung = darstellen_dunkel(html, true);
+        assert!(!darstellung.dunkel);
+        assert_eq!(pixel(&darstellung, 10, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 10, 60), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn im_dunkeln_ist_ungefaerbter_text_hell() {
+        // Nur die Fläche ist für Dunkel umgestellt, die Schrift nicht: Der
+        // Browser nähme dafür seine helle Vorgabe, also auch hier.
+        let html = r#"<html><head><meta name="color-scheme" content="light dark"></head>
+            <body style="margin:0;font-size:40px;line-height:60px">██████</body></html>"#;
+        let darstellung = darstellen_dunkel(html, true);
+        assert!(darstellung.dunkel);
+        let hellster = darstellung.kacheln[0]
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
+            .max()
+            .unwrap();
+        assert!(hellster > 600, "keine helle Schrift gefunden: {hellster}");
+    }
+
+    #[test]
+    fn umschalten_baut_die_seite_neu() {
+        let html = r#"<html><head><style>
+            .kasten { background:#00ff00; height:40px; }
+            @media (prefers-color-scheme: dark) { .kasten { background:#0000ff; } }
+            </style></head><body style="margin:0"><div class="kasten"></div></body></html>"#;
+        let auftrag = |dunkel| Auftrag {
+            html: Arc::from(html),
+            breite: 200.0,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel,
+        };
+        let seite = Seite::neu(&auftrag(false));
+        assert!(seite.passt(&auftrag(false)));
+        assert!(!seite.passt(&auftrag(true)));
+    }
+
     #[test]
     fn der_faden_zeichnet_und_findet_verweise() {
         let zeichner = Zeichner::starten();
@@ -892,6 +1101,7 @@ mod tests {
             breite: 300.0,
             skala: 2.0,
             bilder: HashMap::new(),
+            dunkel: false,
         };
         let darstellung =
             futures_executor::block_on(zeichner.zeichnen("n1".to_owned(), auftrag)).unwrap();
