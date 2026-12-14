@@ -12,11 +12,13 @@ use rusqlite::Connection;
 
 mod konten;
 mod nachrichten;
+mod suche;
 mod warteschlange;
 pub use konten::KontoZeile;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
 };
+pub use suche::{Suchzeile, ausdruck, suchform, suchwoerter};
 pub use warteschlange::{Auftrag, VERSUCHE_MAX};
 
 /// Die Wanderungen, in Reihenfolge. Nach vorne wird angehängt, Bestehendes
@@ -28,6 +30,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("002_flaggen_spalten", include_str!("schema/002_flaggen_spalten.sql")),
     ("003_absendername", include_str!("schema/003_absendername.sql")),
     ("004_abgleich_stand", include_str!("schema/004_abgleich_stand.sql")),
+    ("005_suche", include_str!("schema/005_suche.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
