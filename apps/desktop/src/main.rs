@@ -126,8 +126,12 @@ fn main() {
 
     gpui_kit::application().with_assets(Bestand).run(move |cx| {
         gpui_kit::init(cx);
-        Theme::change(ThemeMode::Dark, None, cx);
-        farben_setzen(cx);
+        // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
+        // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
+        // System“ fragt hier die Plattform; sobald das Fenster steht,
+        // übernimmt dessen eigenes Erscheinungsbild (`Postfach::neu`).
+        let modus = Farbmodus::gespeichert();
+        farben_anwenden(modus.aufgeloest(cx.window_appearance()), cx);
         #[cfg(target_os = "linux")]
         schrift_mit_fettschnitt_waehlen(cx);
 
@@ -157,45 +161,174 @@ fn main() {
     });
 }
 
+/// Hell, Dunkel oder wie das System — die Wahl in den Einstellungen.
+///
+/// Sie ist Sache des Geräts, nicht des Kontos, und Sache der Oberfläche,
+/// nicht des Kerns: iOS und Android haben dafür ihre eigenen Wege. Deshalb
+/// steht sie nicht in der Datenbank, sondern als ein Wort in einer Datei
+/// neben ihr ([`Farbmodus::datei`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Farbmodus {
+    Hell,
+    Dunkel,
+    /// Folgt dem Erscheinungsbild des Systems, auch wenn es sich ändert.
+    /// Vorgabe: Wer nichts gewählt hat, bekommt, was sein System zeigt.
+    #[default]
+    System,
+}
+
+impl Farbmodus {
+    const ALLE: [(Farbmodus, &'static str); 3] = [
+        (Farbmodus::Hell, "Hell"),
+        (Farbmodus::Dunkel, "Dunkel"),
+        (Farbmodus::System, "Wie das System"),
+    ];
+
+    fn wort(self) -> &'static str {
+        match self {
+            Farbmodus::Hell => "hell",
+            Farbmodus::Dunkel => "dunkel",
+            Farbmodus::System => "system",
+        }
+    }
+
+    /// Unbekanntes oder Kaputtes ist „Wie das System“ — eine Datei, die
+    /// jemand von Hand bearbeitet hat, soll die App nicht aufhalten.
+    fn aus_wort(wort: &str) -> Self {
+        match wort.trim() {
+            "hell" => Farbmodus::Hell,
+            "dunkel" => Farbmodus::Dunkel,
+            _ => Farbmodus::System,
+        }
+    }
+
+    fn datei() -> PathBuf {
+        Path::new(&datenverzeichnis()).join("darstellung")
+    }
+
+    fn gespeichert() -> Self {
+        Self::lesen_aus(&Self::datei())
+    }
+
+    fn speichern(self) -> std::io::Result<()> {
+        self.speichern_in(&Self::datei())
+    }
+
+    /// Keine Datei (erster Start) heisst: „Wie das System“.
+    fn lesen_aus(ziel: &Path) -> Self {
+        std::fs::read_to_string(ziel)
+            .map(|inhalt| Self::aus_wort(&inhalt))
+            .unwrap_or_default()
+    }
+
+    /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt
+    /// die alte Wahl stehen statt einer halben.
+    fn speichern_in(self, ziel: &Path) -> std::io::Result<()> {
+        if let Some(ordner) = ziel.parent() {
+            std::fs::create_dir_all(ordner)?;
+        }
+        let zwischen = ziel.with_extension("neu");
+        std::fs::write(&zwischen, format!("{}\n", self.wort()))?;
+        std::fs::rename(zwischen, ziel)
+    }
+
+    /// Hell oder dunkel, für dieses Erscheinungsbild des Systems.
+    fn aufgeloest(self, system: WindowAppearance) -> ThemeMode {
+        match self {
+            Farbmodus::Hell => ThemeMode::Light,
+            Farbmodus::Dunkel => ThemeMode::Dark,
+            Farbmodus::System => system.into(),
+        }
+    }
+}
+
+/// Schaltet die ganze App um, ohne Neustart. `Theme::change` lädt die
+/// Vorgabe von gpui-kit für den Modus, `farben_setzen` legt die eigene
+/// Palette darüber — in dieser Reihenfolge, und in zwei Schritten: Ein
+/// Moduswechsel lädt die Vorgabe und überschriebe Farben aus demselben
+/// Schritt.
+fn farben_anwenden(modus: ThemeMode, cx: &mut App) {
+    Theme::change(modus, None, cx);
+    farben_setzen(modus, cx);
+}
+
 /// Die Farben eines Mail-Programms statt der Vorgabe von gpui-kit.
 ///
 /// Die Vorgabe ist fast schwarz mit weißen Hauptknöpfen — gebaut für
 /// Werkzeuge, nicht für ein Fenster, in dem man stundenlang liest. Hier:
-/// drei Grautöne, die die Spalten voneinander abheben (Seitenleiste am
-/// dunkelsten, Lesebereich am hellsten), und EIN Blau für alles, was
-/// handelt oder gewählt ist. Nichts sonst ist farbig.
-fn farben_setzen(cx: &mut App) {
+/// drei Grautöne, die die Spalten voneinander abheben, und EIN Blau für
+/// alles, was handelt oder gewählt ist. Nichts sonst ist farbig.
+///
+/// Dunkel: Seitenleiste am dunkelsten, Lesebereich am hellsten. Hell
+/// spiegelt das: Seitenleiste am deutlichsten getönt, Lesebereich weiss —
+/// dort, wo gelesen wird, steht der grösste Abstand zur Schrift. Das Blau
+/// ist im Hellen eine Stufe tiefer (#2563eb statt #3b82f6): Weiss auf dem
+/// helleren Blau erreicht nur 3,7:1, auf dem tieferen 5,2:1.
+fn farben_setzen(modus: ThemeMode, cx: &mut App) {
     let farbe = |rgb: u32| -> Hsla { gpui_kit::rgb(rgb).into() };
-    let blau = farbe(0x3b82f6);
     // Über `update`, nicht `global_mut`: Nur so zieht gpui-kit die
     // Farbmarken nach, aus denen die Knöpfe gezeichnet werden.
-    Theme::update(cx, |theme| {
-        theme.background = farbe(0x1b1c1f);
-        theme.foreground = farbe(0xe6e7ea);
-        theme.sidebar = farbe(0x141517);
-        theme.sidebar_foreground = farbe(0xd4d6db);
-        theme.sidebar_border = farbe(0x26282c);
-        theme.border = farbe(0x2a2c31);
-        theme.muted = farbe(0x24262a);
-        theme.muted_foreground = farbe(0x959aa4);
-        theme.list_hover = farbe(0x222429);
-        theme.list_active = farbe(0x1f3354);
-        theme.list_active_border = blau;
-        theme.secondary = farbe(0x25272c);
-        theme.secondary_hover = farbe(0x2d3035);
-        theme.secondary_active = farbe(0x33363c);
-        theme.primary = blau;
-        theme.primary_hover = farbe(0x4f8ff7);
-        theme.primary_active = farbe(0x2f6fdc);
-        theme.primary_foreground = farbe(0xffffff);
-        theme.button_primary = blau;
-        theme.button_primary_hover = farbe(0x4f8ff7);
-        theme.button_primary_active = farbe(0x2f6fdc);
-        theme.button_primary_foreground = farbe(0xffffff);
-        theme.link = farbe(0x6ea4ff);
-        theme.link_hover = farbe(0x8cb8ff);
-        theme.ring = blau;
-    });
+    match modus {
+        ThemeMode::Dark => Theme::update(cx, |theme| {
+            let blau = farbe(0x3b82f6);
+            theme.background = farbe(0x1b1c1f);
+            theme.foreground = farbe(0xe6e7ea);
+            theme.sidebar = farbe(0x141517);
+            theme.sidebar_foreground = farbe(0xd4d6db);
+            theme.sidebar_border = farbe(0x26282c);
+            theme.border = farbe(0x2a2c31);
+            theme.muted = farbe(0x24262a);
+            theme.muted_foreground = farbe(0x959aa4);
+            theme.list_hover = farbe(0x222429);
+            theme.list_active = farbe(0x1f3354);
+            theme.list_active_border = blau;
+            theme.secondary = farbe(0x25272c);
+            theme.secondary_hover = farbe(0x2d3035);
+            theme.secondary_active = farbe(0x33363c);
+            theme.primary = blau;
+            theme.primary_hover = farbe(0x4f8ff7);
+            theme.primary_active = farbe(0x2f6fdc);
+            theme.primary_foreground = farbe(0xffffff);
+            theme.button_primary = blau;
+            theme.button_primary_hover = farbe(0x4f8ff7);
+            theme.button_primary_active = farbe(0x2f6fdc);
+            theme.button_primary_foreground = farbe(0xffffff);
+            theme.link = farbe(0x6ea4ff);
+            theme.link_hover = farbe(0x8cb8ff);
+            theme.ring = blau;
+        }),
+        ThemeMode::Light => Theme::update(cx, |theme| {
+            let blau = farbe(0x2563eb);
+            theme.background = farbe(0xffffff);
+            theme.foreground = farbe(0x1d1f23);
+            theme.sidebar = farbe(0xeef0f3);
+            theme.sidebar_foreground = farbe(0x2b2e34);
+            theme.sidebar_border = farbe(0xdcdfe4);
+            theme.border = farbe(0xe2e4e8);
+            theme.muted = farbe(0xf1f2f4);
+            theme.muted_foreground = farbe(0x5c626c);
+            theme.list_hover = farbe(0xe9ebef);
+            theme.list_active = farbe(0xdde8fc);
+            theme.list_active_border = blau;
+            theme.secondary = farbe(0xf1f2f4);
+            theme.secondary_hover = farbe(0xe7e9ec);
+            theme.secondary_active = farbe(0xdee1e5);
+            theme.primary = blau;
+            theme.primary_hover = farbe(0x1d4ed8);
+            theme.primary_active = farbe(0x1e40af);
+            theme.primary_foreground = farbe(0xffffff);
+            theme.button_primary = blau;
+            theme.button_primary_hover = farbe(0x1d4ed8);
+            theme.button_primary_active = farbe(0x1e40af);
+            theme.button_primary_foreground = farbe(0xffffff);
+            theme.link = farbe(0x1d5fd6);
+            theme.link_hover = farbe(0x1e40af);
+            theme.ring = blau;
+            // „Konto entfernen“: Die Vorgabe (Rot-600 auf Rosa) liegt unter
+            // 4,5:1. Eine Stufe tiefer liest es sich, ohne lauter zu werden.
+            theme.button_danger_foreground = farbe(0xb91c1c);
+        }),
+    }
 }
 
 /// Unter Linux eine Schrift wählen, die echte Fett-Schnitte mitbringt.
@@ -736,9 +869,9 @@ fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
 
 /// Die Originalansicht einer Nachricht: angefordert, gezeichnet, verortet.
 struct Original {
-    /// Wofür zuletzt angefordert: Breite, Skalierung, Zahl der Bilder.
-    /// Ändert sich eins davon, wird neu gezeichnet.
-    angefordert: (f32, f32, usize),
+    /// Wofür zuletzt angefordert: Breite, Skalierung, Zahl der Bilder,
+    /// dunkle Oberfläche. Ändert sich eins davon, wird neu gezeichnet.
+    angefordert: (f32, f32, usize, bool),
     /// Wann zum ersten Mal angefordert — für die Messung „bis sichtbar“.
     seit: Instant,
     gezeichnet: Option<Gezeichnet>,
@@ -758,6 +891,8 @@ struct Gezeichnet {
     kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
     /// Was das HTML laden wollte und nicht bekam.
     fehlende: Vec<String>,
+    /// In der eigenen dunklen Fassung der Mail gezeichnet.
+    dunkel: bool,
 }
 
 struct Postfach {
@@ -797,6 +932,11 @@ struct Postfach {
     /// Gesprächsliste und Lesespalte.
     einstellungen: Option<Einstellungen>,
     hinweis: Option<String>,
+    /// Hell, Dunkel oder wie das System.
+    farbmodus: Farbmodus,
+    /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
+    /// „Wie das System“.
+    _erscheinungsbild: Subscription,
 }
 
 impl Postfach {
@@ -841,9 +981,39 @@ impl Postfach {
             felder: Felder::neu(window, cx),
             einstellungen: None,
             hinweis,
+            farbmodus: Farbmodus::gespeichert(),
+            _erscheinungsbild: cx.observe_window_appearance(window, |dies, window, cx| {
+                // Das Fenster meldet sich auch ohne echten Wechsel (beim
+                // Start mehrmals). Neu gefärbt wird nur, wenn sich etwas ändert.
+                let modus = dies.farbmodus.aufgeloest(window.appearance());
+                if dies.farbmodus == Farbmodus::System && cx.theme().mode != modus {
+                    tracing::info!(?modus, "System wechselt die Darstellung");
+                    farben_anwenden(modus, cx);
+                }
+            }),
         };
+        // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
+        // unter Linux das verlässlichere (gpui-kit #104).
+        if postfach.farbmodus == Farbmodus::System {
+            farben_anwenden(postfach.farbmodus.aufgeloest(window.appearance()), cx);
+        }
         postfach.konten_laden(window, cx);
         postfach
+    }
+
+    /// Die Wahl aus den Einstellungen: sofort anwenden, dann merken. Kann
+    /// sie nicht gespeichert werden, gilt sie trotzdem bis zum Beenden —
+    /// und der Hinweis sagt, dass sie danach weg ist.
+    fn farbmodus_waehlen(&mut self, modus: Farbmodus, window: &mut Window, cx: &mut Context<Self>) {
+        self.farbmodus = modus;
+        farben_anwenden(modus.aufgeloest(window.appearance()), cx);
+        if let Err(fehler) = modus.speichern() {
+            tracing::warn!(%fehler, "Darstellung nicht gespeichert");
+            self.hinweis = Some(format!(
+                "Darstellung gilt bis zum Beenden — speichern ging nicht: {fehler}"
+            ));
+        }
+        cx.notify();
     }
 
     /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
@@ -1640,12 +1810,13 @@ impl Postfach {
             .filter(|((id, _), _)| *id == nachricht_id)
             .map(|((_, quelle), bild)| (quelle.clone(), Arc::new(bild.bytes.clone())))
             .collect();
-        let schluessel = (breite, skala, bilder.len());
+        let dunkel = cx.theme().is_dark();
+        let schluessel = (breite, skala, bilder.len(), dunkel);
         let original = self
             .originale
             .entry(nachricht_id.clone())
             .or_insert_with(|| Original {
-                angefordert: (0.0, 0.0, 0),
+                angefordert: (0.0, 0.0, 0, false),
                 seit: Instant::now(),
                 gezeichnet: None,
                 flaeche: Default::default(),
@@ -1664,6 +1835,7 @@ impl Postfach {
                 breite,
                 skala,
                 bilder,
+                dunkel,
             },
         );
         cx.spawn_in(window, async move |dies, cx| {
@@ -1673,6 +1845,7 @@ impl Postfach {
             };
             let dauer = darstellung.dauer;
             let skala = darstellung.skala;
+            let dunkel = darstellung.dunkel;
             let kacheln = cx
                 .background_spawn(async move {
                     darstellung
@@ -1694,6 +1867,7 @@ impl Postfach {
                 hoehe: darstellung.hoehe,
                 kacheln,
                 fehlende: darstellung.fehlende,
+                dunkel,
             };
             dies.update_in(cx, |dies, window, cx| {
                 dies.original_fertig(nachricht_id, gezeichnet, dauer, seit, window, cx)
@@ -2755,7 +2929,11 @@ impl Postfach {
             .border_color(theme.border)
             .hover(|stil| stil.bg(theme.list_hover))
             .cursor_pointer()
-            .child(absenderbild(&name_oder_adresse(&nachricht.von), AVATAR))
+            .child(absenderbild(
+                &name_oder_adresse(&nachricht.von),
+                AVATAR,
+                cx.theme().is_dark(),
+            ))
             .child(
                 div()
                     .flex_shrink_0()
@@ -2805,7 +2983,11 @@ impl Postfach {
         let kopf = h_flex()
             .gap_3()
             .items_start()
-            .child(absenderbild(&name_oder_adresse(&nachricht.von), AVATAR))
+            .child(absenderbild(
+                &name_oder_adresse(&nachricht.von),
+                AVATAR,
+                cx.theme().is_dark(),
+            ))
             .child(
                 v_flex()
                     .id(("kopf", stelle))
@@ -3399,7 +3581,10 @@ impl Postfach {
                 flaeche.set(grenzen);
                 let breite = f32::from(grenzen.size.width).floor();
                 let skala = window.scale_factor();
-                if breite >= 1.0 && angefordert != Some((breite, skala, bilder)) {
+                // Nach einem Wechsel Hell/Dunkel neu zeichnen: Eine Mail mit
+                // eigener dunkler Fassung sieht dann anders aus.
+                let dunkel = app.theme().is_dark();
+                if breite >= 1.0 && angefordert != Some((breite, skala, bilder, dunkel)) {
                     window.defer(app, move |window, app| {
                         dies.update(app, |dies, cx| {
                             dies.original_anfordern(id, breite, skala, window, cx)
@@ -3426,6 +3611,13 @@ impl Postfach {
             .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
                 dies.original_geklickt(id.clone(), ereignis.position(), window, cx)
             }));
+        // Im Dunkeln steht eine helle Mail auf einem eigenen Blatt: weiss,
+        // mit Rand und Rundung, damit sie als Mail liest und nicht als
+        // greller Block, der die Spalte sprengt. Solange nichts gezeichnet
+        // ist, gilt die Annahme „hell“ — fast keine Mail hat eine dunkle
+        // Fassung, und so springt die Breite nur bei den wenigen.
+        let papier =
+            cx.theme().is_dark() && !gezeichnet.is_some_and(|gezeichnet| gezeichnet.dunkel);
         flaeche = match gezeichnet {
             Some(gezeichnet) => {
                 let mut flaeche = flaeche.h(px(gezeichnet.hoehe));
@@ -3441,11 +3633,25 @@ impl Postfach {
                 }
                 flaeche
             }
-            None => flaeche
-                .h(px(120.0))
-                .child(leise("Wird gezeichnet …".to_owned(), cx)),
+            // Auf dem weissen Blatt das gedämpfte Grau der hellen Palette:
+            // Das der dunklen stünde dort bei gut 2,6:1.
+            None => flaeche.h(px(120.0)).child(
+                leise("Wird gezeichnet …".to_owned(), cx)
+                    .when(papier, |text| text.text_color(gpui_kit::rgb(0x5c626c))),
+            ),
         };
-        flaeche.into_any_element()
+        if papier {
+            div()
+                .w_full()
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::white())
+                .shadow_md()
+                .child(flaeche)
+                .into_any_element()
+        } else {
+            flaeche.into_any_element()
+        }
     }
 
     fn dokument_zeichnen(
@@ -3680,6 +3886,41 @@ impl Postfach {
                     })),
             ),
         );
+
+        // Darstellung: gilt für das ganze Programm und dieses Gerät, nicht
+        // für ein Konto — deshalb hier und nicht im Formular rechts.
+        let mut darstellung = v_flex()
+            .gap_1()
+            .mt_4()
+            .pt_4()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(ueberschrift("Darstellung", cx));
+        for (nummer, (modus, beschriftung)) in Farbmodus::ALLE.into_iter().enumerate() {
+            darstellung = darstellung.child(
+                h_flex().child(
+                    Button::new(("darstellung", nummer))
+                        .ghost()
+                        .small()
+                        .selected(self.farbmodus == modus)
+                        .label(beschriftung)
+                        .on_click(cx.listener(move |dies, _, window, cx| {
+                            dies.farbmodus_waehlen(modus, window, cx)
+                        })),
+                ),
+            );
+        }
+        if self.farbmodus == Farbmodus::System {
+            darstellung = darstellung.child(leise(
+                if cx.theme().is_dark() {
+                    "Das System zeigt gerade: dunkel"
+                } else {
+                    "Das System zeigt gerade: hell"
+                },
+                cx,
+            ));
+        }
+        liste = liste.child(darstellung);
 
         // Das Formular
         let feld = |beschriftung: String, zustand: &Entity<InputState>, cx: &App| {
@@ -4260,7 +4501,7 @@ fn werkzeug(id: impl Into<ElementId>, symbol: Symbol, hinweis: &'static str) -> 
 /// Das Absenderbild: Initialen im Kreis. Die Farbe folgt aus dem Namen, damit
 /// derselbe Absender im ganzen Verlauf dieselbe hat und zwei verschiedene
 /// sich auf einen Blick unterscheiden.
-fn absenderbild(name: &str, groesse: f32) -> Div {
+fn absenderbild(name: &str, groesse: f32, dunkel: bool) -> Div {
     let initialen: String = name
         .split(|zeichen: char| zeichen.is_whitespace() || zeichen == '.' || zeichen == '@')
         .filter_map(|teil| teil.chars().find(|zeichen| zeichen.is_alphanumeric()))
@@ -4278,8 +4519,16 @@ fn absenderbild(name: &str, groesse: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(hsla(ton, 0.38, 0.30, 1.0))
-        .text_color(hsla(ton, 0.70, 0.86, 1.0))
+        // Dunkel: tiefer Kreis, helle Schrift. Hell umgekehrt — ein
+        // blasser Kreis mit kräftiger Schrift im selben Ton.
+        .when(dunkel, |bild| {
+            bild.bg(hsla(ton, 0.38, 0.30, 1.0))
+                .text_color(hsla(ton, 0.70, 0.86, 1.0))
+        })
+        .when(!dunkel, |bild| {
+            bild.bg(hsla(ton, 0.55, 0.88, 1.0))
+                .text_color(hsla(ton, 0.60, 0.25, 1.0))
+        })
         .text_size(px(groesse * 0.38))
         .font_weight(FontWeight::SEMIBOLD)
         .child(initialen)
@@ -4363,6 +4612,32 @@ mod tests {
     // und der Bau scheitert an einer Rekursionsgrenze statt an einer
     // verständlichen Meldung.
     use core::prelude::v1::test;
+
+    #[test]
+    fn farbmodus_uebersteht_speichern_und_lesen() {
+        let ordner =
+            std::env::temp_dir().join(format!("rustymail-farbmodus-{}", std::process::id()));
+        let datei = ordner.join("tief").join("darstellung");
+        // Erster Start: nichts gespeichert.
+        assert_eq!(Farbmodus::lesen_aus(&datei), Farbmodus::System);
+        for (modus, _) in Farbmodus::ALLE {
+            modus.speichern_in(&datei).unwrap();
+            assert_eq!(Farbmodus::lesen_aus(&datei), modus);
+        }
+        assert!(!datei.with_extension("neu").exists());
+        std::fs::write(&datei, "lila").unwrap();
+        assert_eq!(Farbmodus::lesen_aus(&datei), Farbmodus::System);
+        std::fs::remove_dir_all(&ordner).unwrap();
+    }
+
+    #[test]
+    fn farbmodus_folgt_dem_system_nur_wenn_gewaehlt() {
+        use WindowAppearance::{Dark, Light};
+        assert_eq!(Farbmodus::Hell.aufgeloest(Dark), ThemeMode::Light);
+        assert_eq!(Farbmodus::Dunkel.aufgeloest(Light), ThemeMode::Dark);
+        assert_eq!(Farbmodus::System.aufgeloest(Light), ThemeMode::Light);
+        assert_eq!(Farbmodus::System.aufgeloest(Dark), ThemeMode::Dark);
+    }
 
     fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> Abschnitt {
         Abschnitt {
