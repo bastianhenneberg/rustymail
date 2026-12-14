@@ -11,6 +11,9 @@
 //! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
 //! auf iOS oder Android anders entschieden werden.
 
+mod browseranmeldung;
+mod lauscher;
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::ops::Range;
@@ -28,10 +31,11 @@ use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Adresse, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Ereignis, EreignisHoerer, Gesundheit,
-    Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, NachrichtAnsicht,
-    OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage, Sendeauftrag, Suchergebnis,
-    Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
+    Adresse, Anbieter, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Ereignis, EreignisHoerer,
+    Gesundheit, Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf,
+    NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage,
+    Sendeauftrag, Suchergebnis, Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten,
+    Verschluesselung,
 };
 
 const DIENST: &str = "rustymail";
@@ -624,9 +628,10 @@ impl Formular {
             protokoll: self.protokoll,
             verbindung: Verbindungsdaten {
                 // Im Formular Passwort, ausser das Konto hatte schon XOAUTH2:
-                // Den Browser-Teil dieser Anmeldung gibt es noch nicht, aber
-                // ein Bearbeiten soll sie auch nicht still umstellen.
+                // Ein Bearbeiten soll die Anmeldung nicht still umstellen.
                 anmeldeart,
+                // Setzt `einstellungen_entwurf`, wenn das Konto einen hat.
+                anbieter: None,
                 host: self.host.trim().to_owned(),
                 // Der Benutzername ist meistens die Adresse — aber nicht
                 // immer, deshalb ein eigenes Feld mit Vorbelegung.
@@ -662,6 +667,11 @@ struct Einstellungen {
     konto_id: Option<String>,
     protokoll: Protokoll,
     anmeldeart: Anmeldeart,
+    /// Gesetzt bei einem Konto, das sich im Browser anmeldet. Server und
+    /// Passwort zeigt das Formular dann nicht.
+    anbieter: Option<Anbieter>,
+    browser: Option<browseranmeldung::Browserlauf>,
+    browser_hinweis: Option<String>,
     /// Lädt gerade die gespeicherten Werte — dann ist das Formular noch
     /// nicht das des Kontos und darf nicht gespeichert werden.
     laedt: bool,
@@ -680,6 +690,9 @@ impl Einstellungen {
             konto_id,
             protokoll: Protokoll::Imap,
             anmeldeart: Anmeldeart::Passwort,
+            anbieter: None,
+            browser: None,
+            browser_hinweis: None,
             laeuft: false,
             pruefung_laeuft: false,
             pruefung: None,
@@ -918,6 +931,8 @@ struct Gezeichnet {
 struct Postfach {
     laufzeit: tokio::runtime::Handle,
     kern: Option<Arc<Kern>>,
+    /// Zählt die begonnenen Browser-Anmeldungen (`Browserlauf::nummer`).
+    browserlaeufe: u64,
     konten: Vec<KontoAnsicht>,
     gewaehltes_konto: Option<String>,
     ordner: Vec<OrdnerAnsicht>,
@@ -1006,7 +1021,11 @@ impl Postfach {
         // ist besser als ein Absturz beim Start, bei dem niemand die Meldung
         // sieht.
         let (kern, hinweis) = match kern {
-            Ok(kern) => (Some(kern), None),
+            Ok(kern) => {
+                #[cfg(feature = "test-support")]
+                browseranmeldung::testanbieter(&kern);
+                (Some(kern), None)
+            }
             Err(fehler) => (None, Some(fehler.to_string())),
         };
 
@@ -1023,6 +1042,7 @@ impl Postfach {
         let mut postfach = Self {
             laufzeit,
             kern,
+            browserlaeufe: 0,
             konten: Vec::new(),
             gewaehltes_konto: None,
             ordner: Vec::new(),
@@ -1310,7 +1330,16 @@ impl Postfach {
         let mut gespraech = false;
         let mut geaenderte_ordner: Vec<String> = Vec::new();
         for ereignis in ereignisse {
-            if let Ereignis::AbgleichFertig {
+            if let Ereignis::KontoZustand {
+                konto_id,
+                gesundheit,
+            } = ereignis
+            {
+                if let Some(konto) = self.konten.iter_mut().find(|konto| konto.id == konto_id) {
+                    konto.gesundheit = gesundheit;
+                    cx.notify();
+                }
+            } else if let Ereignis::AbgleichFertig {
                 konto_id,
                 ordner_id,
                 geaendert: true,
@@ -2725,6 +2754,7 @@ impl Postfach {
                         }
                         einstellungen.protokoll = konto.protokoll;
                         einstellungen.anmeldeart = konto.verbindung.anmeldeart;
+                        einstellungen.anbieter = konto.verbindung.anbieter;
                         dies.felder.fuellen(&konto, window, cx);
                     }
                     Err(grund) => einstellungen.hinweis = Some(grund),
@@ -2776,7 +2806,10 @@ impl Postfach {
             .lesen(einstellungen.protokoll, cx)
             .zu_entwurf(einstellungen.anmeldeart)
         {
-            Ok(entwurf) => Some((entwurf, einstellungen.konto_id.clone())),
+            Ok(mut entwurf) => {
+                entwurf.verbindung.anbieter = einstellungen.anbieter;
+                Some((entwurf, einstellungen.konto_id.clone()))
+            }
             Err(grund) => {
                 einstellungen.hinweis = Some(grund);
                 cx.notify();
@@ -2986,7 +3019,8 @@ impl Postfach {
         for (nummer, konto) in self.konten.iter().enumerate() {
             let gewaehlt = self.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
             let id = konto.id.clone();
-            let kaputt = matches!(konto.gesundheit, Gesundheit::Kaputt { .. });
+            let anmelden = matches!(konto.gesundheit, Gesundheit::AnmeldungNoetig { .. });
+            let kaputt = anmelden || matches!(konto.gesundheit, Gesundheit::Kaputt { .. });
             let theme = cx.theme();
 
             let kopf = h_flex()
@@ -3022,6 +3056,22 @@ impl Postfach {
                 }));
 
             let mut gruppe = v_flex().gap_px().child(kopf);
+            if anmelden {
+                // Das Konto steht still, bis jemand etwas tut — das gehört
+                // dorthin, wo man hinsieht, nicht nur in die Einstellungen.
+                let id = konto.id.clone();
+                gruppe = gruppe.child(
+                    h_flex().px_2().pb_1().child(
+                        Button::new(("neu-anmelden", nummer))
+                            .outline()
+                            .xsmall()
+                            .label("Neu anmelden")
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.einstellungen_oeffnen(Some(id.clone()), window, cx)
+                            })),
+                    ),
+                );
+            }
 
             if gewaehlt {
                 if self.laedt && self.ordner.is_empty() {
@@ -4754,6 +4804,7 @@ impl Postfach {
         let Some(einstellungen) = &self.einstellungen else {
             return div().into_any_element();
         };
+        let browser_block = self.browser_block(einstellungen, cx);
         let theme = cx.theme();
 
         // Die Kontenliste der Einstellungen
@@ -4771,6 +4822,7 @@ impl Postfach {
                 Gesundheit::Gut => "● verbunden",
                 Gesundheit::Wacklig { .. } => "● wacklig",
                 Gesundheit::Kaputt { .. } => "● gestört",
+                Gesundheit::AnmeldungNoetig { .. } => "● Anmeldung nötig",
                 Gesundheit::Unbekannt => "○ nicht geprüft",
             };
             liste = liste.child(
@@ -4877,6 +4929,7 @@ impl Postfach {
                 },
                 cx,
             ))
+            .children(browser_block)
             .child(feld(
                 "Bezeichnung (nur für dich)".into(),
                 &felder.beschriftung,
@@ -4887,76 +4940,82 @@ impl Postfach {
                 &felder.absendername,
                 cx,
             ))
-            .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx))
-            .child(
-                v_flex().gap_0p5().child(leise("Protokoll", cx)).child(
-                    h_flex()
-                        .gap_1()
-                        .child(protokollknopf("prot-imap", "IMAP + SMTP", Protokoll::Imap))
-                        .child(protokollknopf("prot-jmap", "JMAP", Protokoll::Jmap)),
-                ),
-            )
-            .child(feld(
-                if jmap {
-                    "JMAP-Server".into()
-                } else {
-                    "IMAP-Server".into()
-                },
-                &felder.host,
-                cx,
-            ))
-            .child(feld(
-                format!(
-                    "Port (leer = {})",
-                    Formular::vorgabeport(einstellungen.protokoll)
-                ),
-                &felder.port,
-                cx,
-            ))
-            .child(feld(
-                "Benutzername (leer = Adresse)".into(),
-                &felder.benutzer,
-                cx,
-            ));
-        formular = if jmap {
-            formular.child(feld(
-                "Sitzungsadresse (leer = https://Server)".into(),
-                &felder.jmap_sitzung,
-                cx,
-            ))
-        } else {
-            formular
+            .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx));
+
+        // Bei einem im Browser angemeldeten Konto gehören Server und Zugang
+        // dem Anbieter; hier gäbe es nur etwas kaputtzumachen.
+        if einstellungen.anbieter.is_none() {
+            formular = formular
+                .child(
+                    v_flex().gap_0p5().child(leise("Protokoll", cx)).child(
+                        h_flex()
+                            .gap_1()
+                            .child(protokollknopf("prot-imap", "IMAP + SMTP", Protokoll::Imap))
+                            .child(protokollknopf("prot-jmap", "JMAP", Protokoll::Jmap)),
+                    ),
+                )
                 .child(feld(
-                    "SMTP-Server (leer = wie IMAP)".into(),
-                    &felder.smtp_host,
+                    if jmap {
+                        "JMAP-Server".into()
+                    } else {
+                        "IMAP-Server".into()
+                    },
+                    &felder.host,
                     cx,
                 ))
-                .child(feld("SMTP-Port (leer = 465)".into(), &felder.smtp_port, cx))
-        };
-        formular = formular
-            .child(leise(
-                if jmap {
-                    "Verschlüsselung: HTTPS."
-                } else {
-                    "Verschlüsselung: TLS (993 / 465). STARTTLS kommt noch."
-                },
-                cx,
-            ))
-            .child(feld(
-                if neu {
-                    "Passwort".into()
-                } else {
-                    "Neues Passwort (leer = unverändert)".into()
-                },
-                &felder.passwort,
-                cx,
-            ));
+                .child(feld(
+                    format!(
+                        "Port (leer = {})",
+                        Formular::vorgabeport(einstellungen.protokoll)
+                    ),
+                    &felder.port,
+                    cx,
+                ))
+                .child(feld(
+                    "Benutzername (leer = Adresse)".into(),
+                    &felder.benutzer,
+                    cx,
+                ));
+            formular = if jmap {
+                formular.child(feld(
+                    "Sitzungsadresse (leer = https://Server)".into(),
+                    &felder.jmap_sitzung,
+                    cx,
+                ))
+            } else {
+                formular
+                    .child(feld(
+                        "SMTP-Server (leer = wie IMAP)".into(),
+                        &felder.smtp_host,
+                        cx,
+                    ))
+                    .child(feld("SMTP-Port (leer = 465)".into(), &felder.smtp_port, cx))
+            };
+            formular = formular
+                .child(leise(
+                    if jmap {
+                        "Verschlüsselung: HTTPS."
+                    } else {
+                        "Verschlüsselung: TLS (993 / 465), beim Senden auch STARTTLS (587)."
+                    },
+                    cx,
+                ))
+                .child(feld(
+                    if neu {
+                        "Passwort".into()
+                    } else {
+                        "Neues Passwort (leer = unverändert)".into()
+                    },
+                    &felder.passwort,
+                    cx,
+                ));
 
-        if einstellungen.anmeldeart == Anmeldeart::XOauth2 {
-            formular = formular.child(leise(
+            if einstellungen.anmeldeart == Anmeldeart::XOauth2 {
+                formular = formular.child(leise(
                 "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein Zugriffstoken.",
                 cx,
             ));
+            }
         }
 
         formular = formular.child(
@@ -5005,7 +5064,11 @@ impl Postfach {
                         "✓ Anmeldung klappt — Posteingang und Postausgang."
                     }));
             }
-            Some(Gesundheit::Kaputt { grund }) | Some(Gesundheit::Wacklig { grund }) => {
+            Some(
+                Gesundheit::Kaputt { grund }
+                | Gesundheit::Wacklig { grund }
+                | Gesundheit::AnmeldungNoetig { grund },
+            ) => {
                 formular = formular.child(
                     div()
                         .text_sm()
@@ -5996,6 +6059,7 @@ mod tests {
                         benutzer: benutzer.clone(),
                         verschluesselung: Verschluesselung::Tls,
                         anmeldeart: mail_core::Anmeldeart::Passwort,
+                        anbieter: None,
                         jmap_sitzung: None,
                         smtp_host: Some("localhost".into()),
                         smtp_port: Some(3465),
