@@ -116,6 +116,12 @@ pub enum Koerper {
         dokument: crate::dokument::Dokument,
         /// Reiner Text derselben Nachricht, für Vorschau und Suche.
         text_ersatz: String,
+        /// Das **bereinigte** HTML für die Originalansicht (so, wie der
+        /// Absender die Mail gemeint hat). Ohne Skripte, Ereignis-Attribute,
+        /// Formulare und eingebettete Rahmen; fremde Adressen stehen noch
+        /// darin, geladen werden sie erst, wenn die Person es erlaubt — das
+        /// entscheidet die Oberfläche, nicht dieses Feld.
+        html: String,
     },
 }
 

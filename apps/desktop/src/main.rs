@@ -16,6 +16,7 @@ use std::future::Future;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
@@ -733,6 +734,32 @@ fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
     }
 }
 
+/// Die Originalansicht einer Nachricht: angefordert, gezeichnet, verortet.
+struct Original {
+    /// Wofür zuletzt angefordert: Breite, Skalierung, Zahl der Bilder.
+    /// Ändert sich eins davon, wird neu gezeichnet.
+    angefordert: (f32, f32, usize),
+    /// Wann zum ersten Mal angefordert — für die Messung „bis sichtbar“.
+    seit: Instant,
+    gezeichnet: Option<Gezeichnet>,
+    /// Wo die Darstellung zuletzt auf dem Schirm stand. Ein Klick kommt in
+    /// Fensterkoordinaten; der Treffertest braucht sie relativ zur Mail.
+    flaeche: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Was schon einmal geholt werden sollte. Ein Bild, das nicht kommt
+    /// (404, kaputt), fehlt nach jedem Neuzeichnen wieder — ohne diese
+    /// Liste würde es dann jedes Mal neu angefragt, und bei einem
+    /// Zählpixel hiesse das: jedes Mal eine neue Lesebestätigung.
+    versucht: HashSet<String>,
+}
+
+struct Gezeichnet {
+    hoehe: f32,
+    /// Oberkante, Breite, Höhe (logisch) und das Bild jeder Kachel.
+    kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
+    /// Was das HTML laden wollte und nicht bekam.
+    fehlende: Vec<String>,
+}
+
 struct Postfach {
     laufzeit: tokio::runtime::Handle,
     kern: Option<Arc<Kern>>,
@@ -757,6 +784,13 @@ struct Postfach {
     fremdbilder: HashSet<String>,
     /// Ein angeklickter Verweis, der auf Bestätigung wartet.
     verweis_frage: Option<String>,
+    /// HTML-Mails in der Originalansicht (Blitz, so wie der Absender sie
+    /// gemeint hat). Aus: die schlichte Ansicht aus dem flachen Dokument.
+    originalansicht: bool,
+    /// Zeichnet die Originalansicht auf einem eigenen Faden.
+    zeichner: mail_html::Zeichner,
+    /// Gezeichnete Originalansichten, je Nachricht.
+    originale: HashMap<String, Original>,
     laedt: bool,
     felder: Felder,
     /// Offen, wenn die Einstellungen gezeigt werden. Sie ersetzen dann
@@ -800,6 +834,9 @@ impl Postfach {
             bilder: HashMap::new(),
             fremdbilder: HashSet::new(),
             verweis_frage: None,
+            originalansicht: true,
+            zeichner: mail_html::Zeichner::starten(),
+            originale: HashMap::new(),
             laedt: false,
             felder: Felder::neu(window, cx),
             einstellungen: None,
@@ -1535,6 +1572,209 @@ impl Postfach {
         );
     }
 
+    /// Fremde Bildadressen einer Nachricht: die aus dem flachen Dokument
+    /// und die, nach denen die Originalansicht gefragt hat (dort kommen
+    /// Hintergrundbilder aus CSS dazu, die das Dokument nicht kennt).
+    fn fremde_bildquellen(&self, nachricht: &NachrichtAnsicht) -> Vec<String> {
+        let mut quellen: Vec<String> = bildquellen(nachricht)
+            .into_iter()
+            .filter(|quelle| !quelle.starts_with("cid:"))
+            .collect();
+        if let Some(gezeichnet) = self
+            .originale
+            .get(&nachricht.id)
+            .and_then(|original| original.gezeichnet.as_ref())
+        {
+            for quelle in &gezeichnet.fehlende {
+                let klein = quelle.to_ascii_lowercase();
+                if (klein.starts_with("https://") || klein.starts_with("http://"))
+                    && !quellen.contains(quelle)
+                {
+                    quellen.push(quelle.clone());
+                }
+            }
+        }
+        quellen
+    }
+
+    /// Die Originalansicht für eine Breite anfordern — aus dem Messen der
+    /// Fläche heraus, also bei jeder Breitenänderung des Fensters.
+    fn original_anfordern(
+        &mut self,
+        nachricht_id: String,
+        breite: f32,
+        skala: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(html) = self.nachrichten.iter().find_map(|nachricht| {
+            match (&nachricht.koerper, nachricht.id == nachricht_id) {
+                (mail_core::Koerper::Html { html, .. }, true) => Some(html.clone()),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+
+        // Originale von Nachrichten, die nicht mehr offen sind, freigeben —
+        // ein Newsletter belegt schnell zweistellige Megabyte an Pixeln.
+        let offen: HashSet<&str> = self.nachrichten.iter().map(|n| n.id.as_str()).collect();
+        let weg: Vec<String> = self
+            .originale
+            .keys()
+            .filter(|id| !offen.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in weg {
+            if let Some(original) = self.originale.remove(&id) {
+                bilder_freigeben(original.gezeichnet, window, cx);
+            }
+            self.zeichner.vergessen(id);
+        }
+
+        // Nur Bilder, die schon geladen sind: `cid:` immer, fremde nur nach
+        // Zustimmung — ins `bilder`-Fach kommen sie ohnehin nur dann.
+        let bilder: HashMap<String, Arc<Vec<u8>>> = self
+            .bilder
+            .iter()
+            .filter(|((id, _), _)| *id == nachricht_id)
+            .map(|((_, quelle), bild)| (quelle.clone(), Arc::new(bild.bytes.clone())))
+            .collect();
+        let schluessel = (breite, skala, bilder.len());
+        let original = self
+            .originale
+            .entry(nachricht_id.clone())
+            .or_insert_with(|| Original {
+                angefordert: (0.0, 0.0, 0),
+                seit: Instant::now(),
+                gezeichnet: None,
+                flaeche: Default::default(),
+                versucht: HashSet::new(),
+            });
+        if original.angefordert == schluessel {
+            return;
+        }
+        original.angefordert = schluessel;
+        let seit = original.seit;
+
+        let empfang = self.zeichner.zeichnen(
+            nachricht_id.clone(),
+            mail_html::Auftrag {
+                html: Arc::from(html),
+                breite,
+                skala,
+                bilder,
+            },
+        );
+        cx.spawn_in(window, async move |dies, cx| {
+            // Abgebrochen heisst: ein neuerer Auftrag hat diesen überholt.
+            let Ok(darstellung) = empfang.await else {
+                return;
+            };
+            let dauer = darstellung.dauer;
+            let skala = darstellung.skala;
+            let kacheln = cx
+                .background_spawn(async move {
+                    darstellung
+                        .kacheln
+                        .into_iter()
+                        .map(|kachel| {
+                            let bild = kachelbild(&kachel);
+                            (
+                                kachel.oben as f32 / skala,
+                                kachel.breite as f32 / skala,
+                                kachel.hoehe as f32 / skala,
+                                bild,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let gezeichnet = Gezeichnet {
+                hoehe: darstellung.hoehe,
+                kacheln,
+                fehlende: darstellung.fehlende,
+            };
+            dies.update_in(cx, |dies, window, cx| {
+                dies.original_fertig(nachricht_id, gezeichnet, dauer, seit, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn original_fertig(
+        &mut self,
+        nachricht_id: String,
+        gezeichnet: Gezeichnet,
+        dauer: std::time::Duration,
+        seit: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(original) = self.originale.get_mut(&nachricht_id) else {
+            bilder_freigeben(Some(gezeichnet), window, cx);
+            return;
+        };
+        let erstes_mal = original.gezeichnet.is_none();
+        let fehlende = gezeichnet.fehlende.clone();
+        let alt = original.gezeichnet.replace(gezeichnet);
+        bilder_freigeben(alt, window, cx);
+        tracing::info!(
+            target: "rustymail::original",
+            nachricht = %nachricht_id,
+            zeichnen_ms = dauer.as_millis() as u64,
+            seit_anforderung_ms = seit.elapsed().as_millis() as u64,
+            erstes_mal,
+            "Originalansicht gezeichnet"
+        );
+
+        // Was das HTML wollte und wir haben dürfen: `cid:` aus der Mail,
+        // fremde nur, wenn sie für diese Nachricht erlaubt wurden.
+        let erlaubt = self.fremdbilder.contains(&nachricht_id);
+        let mut holen = Vec::new();
+        for quelle in fehlende {
+            let fremd = !quelle.starts_with("cid:");
+            if (!fremd || erlaubt) && original.versucht.insert(quelle.clone()) {
+                holen.push(quelle);
+            }
+        }
+        for quelle in holen {
+            self.bild_laden(nachricht_id.clone(), quelle, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ein Klick in die Originalansicht: Liegt dort ein Verweis, geht er
+    /// denselben Weg wie in der schlichten Ansicht — mit Rückfrage.
+    fn original_geklickt(
+        &mut self,
+        nachricht_id: String,
+        stelle: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(original) = self.originale.get(&nachricht_id) else {
+            return;
+        };
+        let flaeche = original.flaeche.get();
+        if !flaeche.contains(&stelle) {
+            return;
+        }
+        let x = f32::from(stelle.x - flaeche.origin.x);
+        let y = f32::from(stelle.y - flaeche.origin.y);
+        let empfang = self.zeichner.verweis_bei(nachricht_id, x, y);
+        cx.spawn_in(window, async move |dies, cx| {
+            if let Ok(Some(ziel)) = empfang.await {
+                dies.update_in(cx, |dies, window, cx| {
+                    dies.verweis_geklickt(ziel, window, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     fn fremdbilder_erlauben(
         &mut self,
         nachricht_id: String,
@@ -1546,11 +1786,11 @@ impl Postfach {
             .nachrichten
             .iter()
             .find(|nachricht| nachricht.id == nachricht_id)
-            .map(bildquellen)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|quelle| !quelle.starts_with("cid:"))
-            .collect();
+            .map(|nachricht| self.fremde_bildquellen(nachricht))
+            .unwrap_or_default();
+        if let Some(original) = self.originale.get_mut(&nachricht_id) {
+            original.versucht.extend(quellen.iter().cloned());
+        }
         for quelle in quellen {
             self.bild_laden(nachricht_id.clone(), quelle, window, cx);
         }
@@ -2640,10 +2880,7 @@ impl Postfach {
         }
 
         // Externe Bilder: erst auf Wunsch. Inline-Bilder zählen nicht.
-        let fremde = bildquellen(nachricht)
-            .iter()
-            .filter(|quelle| !quelle.starts_with("cid:"))
-            .count();
+        let fremde = self.fremde_bildquellen(nachricht).len();
         if fremde > 0 && !self.fremdbilder.contains(&nachricht.id) {
             let id = nachricht.id.clone();
             koerper = koerper.child(
@@ -2678,9 +2915,30 @@ impl Postfach {
 
         // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
         // Form vorliegt, hat der Kern entschieden.
+        if matches!(nachricht.koerper, mail_core::Koerper::Html { .. }) {
+            koerper = koerper.child(
+                h_flex().justify_end().child(
+                    Button::new(("ansicht", stelle))
+                        .ghost()
+                        .xsmall()
+                        .label(if self.originalansicht {
+                            "Schlichte Ansicht"
+                        } else {
+                            "Originalansicht"
+                        })
+                        .on_click(cx.listener(|dies, _, _window, cx| {
+                            dies.originalansicht = !dies.originalansicht;
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
         koerper = match &nachricht.koerper {
             mail_core::Koerper::Text { inhalt } => {
                 koerper.child(self.text_zeichnen(stelle, &nachricht.id, inhalt, zitate_zeigen, cx))
+            }
+            mail_core::Koerper::Html { .. } if self.originalansicht => {
+                koerper.child(self.original_zeichnen(stelle, &nachricht.id, cx))
             }
             mail_core::Koerper::Html { dokument, .. } => koerper.child(self.dokument_zeichnen(
                 stelle,
@@ -3113,6 +3371,83 @@ impl Postfach {
     /// Spaltenlayout mitbringt, wird zu einer Folge von Blöcken — lesbar,
     /// wenn auch nicht pixelgleich. Das ist der bewusste Preis dafür, keinen
     /// Browser im Fenster zu haben.
+    /// Die Originalansicht: gerasterte Kacheln untereinander, darüber eine
+    /// unsichtbare Messfläche. Ändert sich die Breite der Spalte, fordert
+    /// die Messung neu an; bis das neue Bild da ist, steht das alte.
+    fn original_zeichnen(
+        &self,
+        stelle: usize,
+        nachricht_id: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let original = self.originale.get(nachricht_id);
+        let angefordert = original.map(|original| original.angefordert);
+        let flaeche = original
+            .map(|original| original.flaeche.clone())
+            .unwrap_or_default();
+        let gezeichnet = original.and_then(|original| original.gezeichnet.as_ref());
+        let bilder = self
+            .bilder
+            .keys()
+            .filter(|(id, _)| id == nachricht_id)
+            .count();
+
+        let dies = cx.entity().downgrade();
+        let id = nachricht_id.to_owned();
+        let messung = canvas(
+            move |grenzen, window, app| {
+                flaeche.set(grenzen);
+                let breite = f32::from(grenzen.size.width).floor();
+                let skala = window.scale_factor();
+                if breite >= 1.0 && angefordert != Some((breite, skala, bilder)) {
+                    window.defer(app, move |window, app| {
+                        dies.update(app, |dies, cx| {
+                            dies.original_anfordern(id, breite, skala, window, cx)
+                        })
+                        .ok();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+
+        let id = nachricht_id.to_owned();
+        let mut flaeche = div()
+            .id(("original", stelle))
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .rounded_md()
+            .child(messung)
+            .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
+                dies.original_geklickt(id.clone(), ereignis.position(), window, cx)
+            }));
+        flaeche = match gezeichnet {
+            Some(gezeichnet) => {
+                let mut flaeche = flaeche.h(px(gezeichnet.hoehe));
+                for (oben, breite, hoehe, bild) in &gezeichnet.kacheln {
+                    flaeche = flaeche.child(
+                        img(ImageSource::Render(bild.clone()))
+                            .absolute()
+                            .top(px(*oben))
+                            .left_0()
+                            .w(px(*breite))
+                            .h(px(*hoehe)),
+                    );
+                }
+                flaeche
+            }
+            None => flaeche
+                .h(px(120.0))
+                .child(leise("Wird gezeichnet …".to_owned(), cx)),
+        };
+        flaeche.into_any_element()
+    }
+
     fn dokument_zeichnen(
         &self,
         nachricht: usize,
@@ -3668,6 +4003,31 @@ fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
             })
             .collect(),
         mail_core::Koerper::Text { .. } => Vec::new(),
+    }
+}
+
+/// Eine Kachel aus der Originalansicht als Bild für GPUI. GPUI will BGRA,
+/// vello liefert RGBA — also die Kanäle tauschen. Die Pixel sind deckend,
+/// vormultipliziert oder nicht macht damit keinen Unterschied.
+fn kachelbild(kachel: &mail_html::Kachel) -> Arc<RenderImage> {
+    let mut bgra = kachel.rgba.clone();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let puffer = image::RgbaImage::from_raw(kachel.breite, kachel.hoehe, bgra)
+        .unwrap_or_else(|| image::RgbaImage::new(kachel.breite.max(1), kachel.hoehe.max(1)));
+    Arc::new(RenderImage::new(vec![image::Frame::new(puffer)]))
+}
+
+/// Die Bilder einer alten Darstellung aus dem Grafikspeicher nehmen. GPUI
+/// hält jedes `RenderImage` im Atlas, bis man es ausdrücklich freigibt —
+/// sonst wächst er bei jedem Ziehen am Fenster um eine ganze Mail.
+fn bilder_freigeben(gezeichnet: Option<Gezeichnet>, window: &mut Window, cx: &mut App) {
+    for (_, _, _, bild) in gezeichnet
+        .into_iter()
+        .flat_map(|gezeichnet| gezeichnet.kacheln)
+    {
+        cx.drop_image(bild, Some(window));
     }
 }
 

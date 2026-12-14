@@ -17,6 +17,8 @@ crates/mail-proto    IMAP/SMTP und JMAP hinter EINEM Vertrag
 crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
+crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
+                     CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
 apps/desktop         GPUI-Oberfläche mit gpui-kit (Binary: `rustymail`): Linux, macOS, Windows aus einem Binary
 ```
@@ -174,6 +176,13 @@ nachträglich einbaut, schreibt die Abgleich-Maschine neu.
 **Kein Browser im Fenster.** Der Mailtext wird selbst gezeichnet. Eine WebView
 brächte eine Skript-Laufzeit und einen eigenen Netzzugang in die Anzeige
 fremder Post.
+
+Die **Originalansicht** (seit Dezember 2026, `crates/mail-html`) zeichnet
+HTML-Mails so, wie der Absender sie gemeint hat — mit Blitz, also ohne
+Skript-Laufzeit und **ohne Netz**: Blitz' `NetProvider` antwortet nur aus
+mitgegebenen Bytes (`cid:`-Bilder aus der Mail, fremde Bilder erst nach
+„Bilder laden“). Sie bekommt nur das HTML, das der Kern bereinigt hat. Die
+schlichte Ansicht aus dem flachen Dokument bleibt als Umschalter.
 
 ## AI Brain
 
