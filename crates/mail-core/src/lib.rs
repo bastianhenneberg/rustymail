@@ -18,6 +18,7 @@
 mod abgleich;
 pub mod anhang;
 pub mod ansicht;
+mod beobachter;
 pub mod dokument;
 pub mod ereignis;
 pub mod fehler;
@@ -30,6 +31,7 @@ pub mod tresor;
 
 pub use anhang::Anhanginhalt;
 pub use ansicht::*;
+pub use beobachter::Beobachtung;
 pub use ereignis::{Ereignis, EreignisHoerer};
 pub use fehler::{Ergebnis, Fehler};
 pub use kern::{Einrichtung, Kern};

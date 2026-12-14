@@ -26,6 +26,7 @@ use crate::ansicht::{
     Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Suchergebnis,
     Suchtreffer, ThreadSeite, ThreadZeile,
 };
+use crate::beobachter::{self, Beobachtung};
 use crate::ereignis::EreignisHoerer;
 use crate::fehler::{Ergebnis, Fehler};
 use crate::koerper;
@@ -56,8 +57,11 @@ pub struct Kern {
     /// Anfragen, die selbst nur einen Bruchteil davon brauchen.
     backends: Mutex<HashMap<String, Arc<dyn Kontobackend>>>,
     tresor: Arc<dyn Tresor>,
-    #[allow(dead_code)]
     hoerer: Arc<dyn EreignisHoerer>,
+    /// Eine Sperre je Ordner für `abgleichen`. Der Beobachter gleicht im
+    /// Hintergrund ab, die Oberfläche beim Ordnerwechsel — gleichzeitig auf
+    /// demselben Ordner rechneten beide vom selben alten Stand aus.
+    abgleich_sperren: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -85,6 +89,7 @@ impl Kern {
             backends: Mutex::new(HashMap::new()),
             tresor,
             hoerer,
+            abgleich_sperren: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -1028,6 +1033,22 @@ impl Kern {
         Ok(fertig.len() as u32)
     }
 
+    /// Hält das Konto frisch, ohne dass jemand klickt: hört auf die Klingel
+    /// des Servers (IMAP IDLE, JMAP-Push) und fragt im Takt nach, wo keine
+    /// läutet. Was ankommt, meldet `AbgleichFertig`. Läuft, bis die
+    /// `Beobachtung` beendet wird oder fällt — die Plattform entscheidet,
+    /// wann (siehe `beobachter`).
+    pub async fn beobachten(self: Arc<Self>, konto_id: String) -> Ergebnis<Arc<Beobachtung>> {
+        self.konto_zeile(&konto_id)?;
+        Ok(Arc::new(beobachter::starten(
+            Arc::new(Kernpostamt {
+                kern: Arc::downgrade(&self),
+                konto_id,
+            }),
+            beobachter::Takte::default(),
+        )))
+    }
+
     /// Holt die neuesten Kopfzeilen eines Ordners und schreibt sie.
     ///
     /// Noch ohne CONDSTORE und ohne Warteschlange — das ist Aufgabe #9864.
@@ -1035,6 +1056,8 @@ impl Kern {
     /// einmal geschrieben, und die Oberfläche erfährt es über ein Ereignis.
     pub async fn abgleichen(&self, ordner_id: String) -> Ergebnis<()> {
         let (konto_id, pfad) = zerlege(&ordner_id)?;
+        let sperre = self.abgleich_sperre(&ordner_id)?;
+        let _gesperrt = sperre.lock().await;
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichLaeuft {
@@ -1092,12 +1115,15 @@ impl Kern {
         };
         tracing::debug!(%ordner_id, ?angeglichen, "abgeglichen");
         let anzahl = angeglichen.kopfzeilen as u32;
+        let geaendert =
+            angeglichen.kopfzeilen > 0 || angeglichen.flaggen > 0 || angeglichen.entfernt > 0;
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichFertig {
                 konto_id,
                 ordner_id,
                 neue: anzahl,
+                geaendert,
             });
 
         Ok(())
@@ -1540,6 +1566,13 @@ impl Kern {
         }
     }
 
+    fn abgleich_sperre(&self, ordner_id: &str) -> Ergebnis<Arc<tokio::sync::Mutex<()>>> {
+        let mut sperren = self.abgleich_sperren.lock().map_err(|_| Fehler::Speicher {
+            grund: "Sperre der Abgleiche vergiftet".into(),
+        })?;
+        Ok(sperren.entry(ordner_id.to_owned()).or_default().clone())
+    }
+
     fn gemerkte_backends(
         &self,
     ) -> Ergebnis<MutexGuard<'_, HashMap<String, Arc<dyn Kontobackend>>>> {
@@ -1840,6 +1873,82 @@ fn rolle(ordner: &mail_proto::Ordner) -> Ordnerrolle {
         Some("junk") => Ordnerrolle::Spam,
         Some("archive") => Ordnerrolle::Archiv,
         _ => Ordnerrolle::Sonstiger,
+    }
+}
+
+/// Der Weg des Beobachters in den Kern. Hält den Kern nur schwach: Ist er
+/// weg, endet der Beobachter, statt ihn am Leben zu halten.
+struct Kernpostamt {
+    kern: std::sync::Weak<Kern>,
+    konto_id: String,
+}
+
+impl Kernpostamt {
+    fn kern(&self) -> Ergebnis<Arc<Kern>> {
+        self.kern
+            .upgrade()
+            .ok_or_else(|| Fehler::NichtGefunden { was: "Kern".into() })
+    }
+}
+
+#[async_trait::async_trait]
+impl beobachter::Postamt for Kernpostamt {
+    fn lebt(&self) -> bool {
+        self.kern.strong_count() > 0
+    }
+
+    async fn eingang(&self) -> Ergebnis<(String, String)> {
+        let ordner = self.kern()?.ordner(self.konto_id.clone()).await?;
+        ordner
+            .iter()
+            .find(|o| o.rolle == Ordnerrolle::Eingang)
+            .or_else(|| ordner.iter().find(|o| o.pfad.eq_ignore_ascii_case("INBOX")))
+            .map(|o| (o.id.clone(), o.pfad.clone()))
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: "Eingang".into(),
+            })
+    }
+
+    async fn klingel(&self, pfad: &str) -> Ergebnis<Option<Box<dyn mail_proto::Klingel>>> {
+        let backend = self.kern()?.backend(&self.konto_id)?;
+        Ok(backend.klingel(pfad).await?)
+    }
+
+    async fn abgleichen(&self, ordner_id: &str) -> Ergebnis<()> {
+        self.kern()?.abgleichen(ordner_id.to_owned()).await
+    }
+
+    fn abgeglichene_ordner(&self) -> Ergebnis<Vec<String>> {
+        self.kern()?
+            .speicher()?
+            .abgeglichene_ordner(&self.konto_id)
+            .map_err(speicherfehler)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Kern {
+    /// Wie `beobachten`, mit eigenen Takten — für Tests, die nicht Minuten
+    /// warten wollen oder den Weg ohne Klingel prüfen.
+    pub async fn beobachten_mit(
+        self: Arc<Self>,
+        konto_id: String,
+        takt: std::time::Duration,
+        push: bool,
+    ) -> Ergebnis<Arc<Beobachtung>> {
+        self.konto_zeile(&konto_id)?;
+        Ok(Arc::new(beobachter::starten(
+            Arc::new(Kernpostamt {
+                kern: Arc::downgrade(&self),
+                konto_id,
+            }),
+            beobachter::Takte {
+                gezeigt: takt,
+                uebrige: takt * 5,
+                push,
+                ..beobachter::Takte::default()
+            },
+        )))
     }
 }
 

@@ -193,6 +193,20 @@ anderen bleiben hell auf einem eigenen Blatt: Ihre Farben umzudrehen macht
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 
+**Neue Post kommt von selbst.** Ein Beobachter je Konto (`Kern::beobachten`,
+`crates/mail-core/src/beobachter.rs`) hört auf die Klingel des Servers — IMAP
+IDLE auf einer **eigenen** Verbindung (die gemerkte arbeitet Befehle
+nacheinander ab), JMAP-Push über `eventSourceUrl` (Server-Sent Events, von
+Hand über reqwest gelesen). Wo keine Klingel läutet, fragt er im Takt: 60 s
+für den gezeigten Ordner, 5 min für die übrigen schon abgeglichenen. Der
+gezeigte Eingang behält den Minutentakt auch mit Klingel, weil nicht jeder
+Server im IDLE meldet, was ein anderes Gerät an Flaggen ändert (GreenMail
+nicht). Nach Schlaf (Sprung der Wanduhr) und wenn das Fenster nach vorn
+kommt, gleicht er sofort ab. Die Plattform startet und beendet die
+`Beobachtung` — auf Mobil, bevor die App in den Hintergrund geht. Die
+Oberfläche liest die Liste nur neu, wenn `AbgleichFertig` eine Änderung
+meldet (`geaendert`), und hält dabei Auswahl und Bildlauf.
+
 **Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
 FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
 Text, alle Ordner eines Kontos. Index und Eingabe gehen durch dieselbe
