@@ -21,6 +21,7 @@ pub mod anmeldung;
 pub mod ansicht;
 mod beobachter;
 pub mod dokument;
+pub mod entwurf;
 pub mod ereignis;
 pub mod fehler;
 pub mod kern;
@@ -35,6 +36,7 @@ pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
 pub use beobachter::Beobachtung;
+pub use entwurf::{Entwurf, Entwurfsinhalt};
 pub use ereignis::{Ereignis, EreignisHoerer};
 pub use fehler::{Ergebnis, Fehler};
 pub use kern::{Einrichtung, Kern};
@@ -44,7 +46,8 @@ pub use konto::{
 };
 pub use registrierung::Anbieter;
 pub use schreiben::{
-    ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_lesen,
+    ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_als_feld,
+    adressen_lesen,
     medientyp_raten,
 };
 pub use tresor::Tresor;

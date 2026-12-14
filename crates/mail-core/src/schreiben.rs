@@ -39,6 +39,12 @@ pub enum Schreibart {
 pub struct Schreibvorlage {
     pub konto_id: String,
     pub art: Schreibart,
+    /// Unter dieser Kennung speichert die Maske ihren Entwurf
+    /// (`Kern::entwurf_speichern`). Es gibt ihn erst, wenn sie das tut.
+    pub entwurf_id: String,
+    /// Die Signatur des Kontos samt Trenner („-- "), fertig zum Einsetzen:
+    /// unter den eigenen Text, bei Antworten über das Zitat.
+    pub signatur: Option<String>,
     /// Die Nachricht, auf die sich die Mail bezieht. Geht unverändert in den
     /// Sendeauftrag zurück.
     pub bezug_nachricht_id: Option<String>,
@@ -187,6 +193,9 @@ pub(crate) fn vorlage(
     let leer = Schreibvorlage {
         konto_id: konto_id.to_owned(),
         art,
+        entwurf_id: uuid::Uuid::new_v4().to_string(),
+        // Setzt der Kern ein, der das Konto kennt.
+        signatur: None,
         bezug_nachricht_id: None,
         an: Vec::new(),
         kopie: Vec::new(),
@@ -334,6 +343,49 @@ fn einruecken(text: &str) -> String {
 /// keine Adresse ist, wird gemeldet und nicht still übergangen — sonst geht
 /// eine Mail an zwei von drei Leuten, und niemand merkt es.
 pub fn adressen_lesen(feld: &str) -> Ergebnis<Vec<Adresse>> {
+    adressen_trennen(feld)
+        .iter()
+        .map(|stueck| {
+            adresse_lesen(stueck).ok_or_else(|| Fehler::Eingabe {
+                grund: format!("„{stueck}“ ist keine E-Mail-Adresse."),
+            })
+        })
+        .collect()
+}
+
+/// Wie `adressen_lesen`, für einen Entwurf: Was noch keine Adresse ist, wird
+/// übergangen. Der Entwurf auf diesem Gerät behält das Feld, wie es ist; nur
+/// seine Kopie beim Server muss mit gültigen Kopfzeilen auskommen.
+pub(crate) fn adressen_soweit_gueltig(feld: &str) -> Vec<Adresse> {
+    adressen_trennen(feld)
+        .iter()
+        .filter_map(|stueck| adresse_lesen(stueck))
+        .collect()
+}
+
+/// Adressen so, wie man sie in ein Feld tippen würde — das Gegenstück zu
+/// `adressen_lesen`.
+pub fn adressen_als_feld(adressen: &[Adresse]) -> String {
+    adressen
+        .iter()
+        .map(|adresse| match &adresse.name {
+            Some(name) if !name.trim().is_empty() && name != &adresse.adresse => {
+                // Diese Zeichen im Namen brächen das Feld an der falschen
+                // Stelle auf. Ein Anführungszeichen darin geht verloren.
+                let name = name.replace('"', "");
+                if name.contains([',', ';', '<', '>']) {
+                    format!("\"{name}\" <{}>", adresse.adresse)
+                } else {
+                    format!("{name} <{}>", adresse.adresse)
+                }
+            }
+            _ => adresse.adresse.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn adressen_trennen(feld: &str) -> Vec<String> {
     let mut stuecke = Vec::new();
     let mut aktuell = String::new();
     let mut in_anfuehrung = false;
@@ -352,32 +404,40 @@ pub fn adressen_lesen(feld: &str) -> Ergebnis<Vec<Adresse>> {
         aktuell.push(zeichen);
     }
     stuecke.push(aktuell);
+    stuecke
+        .iter()
+        .map(|stueck| stueck.trim().to_owned())
+        .filter(|stueck| !stueck.is_empty())
+        .collect()
+}
 
-    let mut adressen = Vec::new();
-    for stueck in stuecke {
-        let stueck = stueck.trim();
-        if stueck.is_empty() {
-            continue;
+fn adresse_lesen(stueck: &str) -> Option<Adresse> {
+    let (name, adresse) = match (stueck.rfind('<'), stueck.ends_with('>')) {
+        (Some(anfang), true) => {
+            let name = stueck[..anfang].trim().trim_matches('"').trim();
+            let adresse = stueck[anfang + 1..stueck.len() - 1].trim();
+            ((!name.is_empty()).then(|| name.to_owned()), adresse)
         }
-        let (name, adresse) = match (stueck.rfind('<'), stueck.ends_with('>')) {
-            (Some(anfang), true) => {
-                let name = stueck[..anfang].trim().trim_matches('"').trim();
-                let adresse = stueck[anfang + 1..stueck.len() - 1].trim();
-                ((!name.is_empty()).then(|| name.to_owned()), adresse)
-            }
-            _ => (None, stueck),
-        };
-        if !ist_adresse(adresse) {
-            return Err(Fehler::Eingabe {
-                grund: format!("„{stueck}“ ist keine E-Mail-Adresse."),
-            });
-        }
-        adressen.push(Adresse {
-            name,
-            adresse: adresse.to_owned(),
-        });
-    }
-    Ok(adressen)
+        _ => (None, stueck),
+    };
+    ist_adresse(adresse).then(|| Adresse {
+        name,
+        adresse: adresse.to_owned(),
+    })
+}
+
+/// Die Signatur mit ihrem Trenner. „-- " mit Leerzeichen am Ende ist die
+/// Marke (RFC 3676 §4.3), an der andere Programme sie erkennen und beim
+/// Antworten weglassen. Wer sie schon mit eingetippt hat, bekommt sie nicht
+/// doppelt.
+pub(crate) fn signaturblock(signatur: &str) -> Option<String> {
+    let text = signatur.trim_matches(['\n', '\r']).trim_end();
+    let text = match text.split_once('\n') {
+        Some((erste, rest)) if erste.trim_end() == "--" => rest,
+        None if text == "--" => "",
+        _ => text,
+    };
+    (!text.trim().is_empty()).then(|| format!("-- \n{text}"))
 }
 
 fn ist_adresse(text: &str) -> bool {
@@ -495,13 +555,27 @@ pub(crate) fn groesse_pruefen(beilagen: &[Beilage]) -> Ergebnis<()> {
 /// Die echten Anhänge einer Nachricht, ohne Inline-Bilder: Die gehören zur
 /// Signatur oder zum Layout des Originals und nicht in die Weiterleitung.
 pub(crate) fn beilagen(rohdaten: &[u8]) -> Vec<Beilage> {
+    beilagen_wenn(rohdaten, |teil| {
+        !(teil.is_inline() || teil.content_id().is_some())
+    })
+}
+
+/// Alle Anhänge, auch die eingebetteten Bilder.
+pub(crate) fn alle_beilagen(rohdaten: &[u8]) -> Vec<Beilage> {
+    beilagen_wenn(rohdaten, |_| true)
+}
+
+fn beilagen_wenn(
+    rohdaten: &[u8],
+    nimm: impl Fn(&mail_parser::MessagePart<'_>) -> bool,
+) -> Vec<Beilage> {
     let Some(nachricht) = MessageParser::default().parse(rohdaten) else {
         return Vec::new();
     };
     nachricht
         .attachments()
         .enumerate()
-        .filter(|(_, teil)| !(teil.is_inline() || teil.content_id().is_some()))
+        .filter(|(_, teil)| nimm(teil))
         .map(|(stelle, teil)| Beilage {
             dateiname: teil
                 .attachment_name()
@@ -552,7 +626,17 @@ pub(crate) fn bauen(ausgang: &Ausgang<'_>, mit_blindkopie: bool) -> (Vec<u8>, St
         // andere Kennung als die versandte Mail.
         ausgang.von_adresse.replace(['@', '.'], "-")
     );
+    let roh = bauen_mit_kennung(ausgang, mit_blindkopie, &eigene_kennung);
+    (roh, eigene_kennung)
+}
 
+/// Wie `bauen`, mit vorgegebener Message-Id (ohne spitze Klammern). Für die
+/// Kopie eines Entwurfs, die darüber wiedergefunden wird.
+pub(crate) fn bauen_mit_kennung(
+    ausgang: &Ausgang<'_>,
+    mit_blindkopie: bool,
+    eigene_kennung: &str,
+) -> Vec<u8> {
     let mut kette: Vec<String> = ausgang
         .references
         .iter()
@@ -579,7 +663,7 @@ pub(crate) fn bauen(ausgang: &Ausgang<'_>, mit_blindkopie: bool) -> (Vec<u8>, St
     let mut bauer = MessageBuilder::new()
         .from(von)
         .subject(ausgang.betreff)
-        .message_id(eigene_kennung.clone())
+        .message_id(eigene_kennung.to_owned())
         .date(ausgang.gesendet_am / 1000)
         .text_body(ausgang.text);
 
@@ -606,7 +690,7 @@ pub(crate) fn bauen(ausgang: &Ausgang<'_>, mit_blindkopie: bool) -> (Vec<u8>, St
         );
     }
 
-    (bauer.write_to_vec().unwrap_or_default(), eigene_kennung)
+    bauer.write_to_vec().unwrap_or_default()
 }
 
 fn liste(adressen: &[Adresse]) -> Kopfadresse<'_> {

@@ -89,6 +89,12 @@ impl Kern {
                 }
             })?;
 
+        if let Err(fehler) =
+            speicher.entwuerfe_aufraeumen(jetzt_ms() - crate::entwurf::RIEGEL_BLEIBT_MS)
+        {
+            tracing::warn!(%fehler, "Alte Entwürfe nicht aufgeräumt");
+        }
+
         Ok(Arc::new_cyclic(|selbst| Self {
             speicher: Mutex::new(speicher),
             backends: Mutex::new(HashMap::new()),
@@ -181,6 +187,10 @@ impl Kern {
             absendername: zeile.absendername,
             protokoll: Protokoll::aus_text(&zeile.protokoll),
             verbindung,
+            signatur: self
+                .speicher()?
+                .signatur(&konto_id)
+                .map_err(speicherfehler)?,
         })
     }
 
@@ -412,6 +422,9 @@ impl Kern {
     pub async fn ordner(&self, konto_id: String) -> Ergebnis<Vec<OrdnerAnsicht>> {
         let backend = self.backend(&konto_id)?;
         let ordner = backend.ordner().await?;
+        // Nennt der Server keinen Entwürfe-Ordner, gilt der mit dem üblichen
+        // Namen — derselbe, in den der Kern die Entwürfe legt.
+        let entwuerfe = ordner_mit_rolle(&ordner, "drafts");
         let lokal = self
             .speicher()?
             .ungelesen_je_ordner(&konto_id)
@@ -440,7 +453,11 @@ impl Kern {
                 // in der Hand.
                 id,
                 beschriftung: ordner.name.clone(),
-                rolle: rolle(&ordner),
+                rolle: if entwuerfe.as_ref() == Some(&ordner.pfad) {
+                    Ordnerrolle::Entwuerfe
+                } else {
+                    rolle(&ordner)
+                },
                 pfad: ordner.pfad,
                 gesamt: ordner.gesamt,
                 ungelesen,
@@ -660,16 +677,22 @@ impl Kern {
         bezug_nachricht_id: Option<String>,
     ) -> Ergebnis<Schreibvorlage> {
         let konto = self.konto_zeile(&konto_id)?;
+        let signatur = self
+            .speicher()?
+            .signatur(&konto_id)
+            .map_err(speicherfehler)?
+            .and_then(|text| schreiben::signaturblock(&text));
         let Some(nachricht_id) = bezug_nachricht_id.filter(|_| art != Schreibart::Neu) else {
-            return Ok(schreiben::vorlage(art, &konto_id, &konto.adresse, None));
+            return Ok(Schreibvorlage {
+                signatur,
+                ..schreiben::vorlage(art, &konto_id, &konto.adresse, None)
+            });
         };
         let kopf = self.bezug_lesen(&konto_id, &nachricht_id)?;
-        Ok(schreiben::vorlage(
-            art,
-            &konto_id,
-            &konto.adresse,
-            Some((&nachricht_id, &kopf)),
-        ))
+        Ok(Schreibvorlage {
+            signatur,
+            ..schreiben::vorlage(art, &konto_id, &konto.adresse, Some((&nachricht_id, &kopf)))
+        })
     }
 
     /// Schickt eine Mail ab und legt die Kopie in „Gesendet".
@@ -717,7 +740,6 @@ impl Kern {
         beilagen.extend(schreiben::beilagen_aus_dateien(auftrag.dateien));
         schreiben::groesse_pruefen(&beilagen)?;
 
-        let jetzt = jetzt_ms();
         let ausgang = schreiben::Ausgang {
             von_name: konto.absendername.as_deref(),
             von_adresse: &konto.adresse,
@@ -729,34 +751,48 @@ impl Kern {
             bezug: bezug_kennung.as_deref(),
             references: &kette,
             beilagen: &beilagen,
-            gesendet_am: jetzt,
+            gesendet_am: jetzt_ms(),
         };
-        let (versand, _kennung) = schreiben::bauen(&ausgang, false);
-        let (ablage, _) = schreiben::bauen(&ausgang, true);
+        self.einliefern(&konto, &ausgang).await
+    }
+}
+
+impl Kern {
+    /// Der zweite Teil von `senden`: die fertige Mail abschicken und die
+    /// Kopie ablegen. Auch `entwurf_senden` geht hier durch.
+    pub(crate) async fn einliefern(
+        &self,
+        konto: &KontoZeile,
+        ausgang: &schreiben::Ausgang<'_>,
+    ) -> Ergebnis<()> {
+        let jetzt = ausgang.gesendet_am;
+        let (versand, _kennung) = schreiben::bauen(ausgang, false);
+        let (ablage, _) = schreiben::bauen(ausgang, true);
 
         // Der Umschlag trägt alle — auch die Blindkopie, die im Kopf fehlt.
-        let empfaenger: Vec<String> = an
+        let empfaenger: Vec<String> = ausgang
+            .an
             .iter()
-            .chain(kopie.iter())
-            .chain(blindkopie.iter())
+            .chain(ausgang.kopie.iter())
+            .chain(ausgang.blindkopie.iter())
             .map(|adresse| adresse.adresse.clone())
             .collect();
 
-        let backend = self.backend(&auftrag.konto_id)?;
+        let backend = self.backend(&konto.id)?;
         backend
             .senden(&versand, &konto.adresse, &empfaenger)
             .await?;
 
         // Gmail und Microsoft legen selbst ab, was über ihren Postausgang
         // geht. Eine zweite Kopie stünde doppelt in „Gesendet".
-        if verbindungsdaten_lesen(&konto)?.anbieter.is_some() {
+        if verbindungsdaten_lesen(konto)?.anbieter.is_some() {
             return Ok(());
         }
 
         // Ab hier ist die Mail weg. Was jetzt noch schiefgeht, darf den
         // Versand nicht nachträglich zum Fehler machen.
         match self
-            .gesendet_ablegen(backend.as_ref(), &auftrag.konto_id, &ablage, jetzt)
+            .gesendet_ablegen(backend.as_ref(), &konto.id, &ablage, jetzt)
             .await
         {
             Ok(ordner) => tracing::debug!(%ordner, "Kopie abgelegt"),
@@ -773,7 +809,10 @@ impl Kern {
 
         Ok(())
     }
+}
 
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+impl Kern {
     /// Antwortet dem Absender der neuesten Nachricht eines Gesprächs — die
     /// kurze Form von `schreibvorlage` + `senden`.
     pub async fn antworten(
@@ -1137,6 +1176,9 @@ impl Kern {
         if let Err(fehler) = self.warteschlange_abarbeiten(konto_id.clone()).await {
             tracing::warn!(%fehler, "Warteschlange vor dem Abgleich nicht leer");
         }
+        if let Err(fehler) = self.entwuerfe_uebertragen(&konto_id, false).await {
+            tracing::warn!(%fehler, "Entwürfe vor dem Abgleich nicht übertragen");
+        }
 
         let backend = self.backend(&konto_id)?;
 
@@ -1179,9 +1221,15 @@ impl Kern {
             }
         };
         tracing::debug!(%ordner_id, ?angeglichen, "abgeglichen");
+        let verschwunden = self
+            .speicher()?
+            .entwuerfe_nachziehen(&ordner_id)
+            .map_err(speicherfehler)?;
         let anzahl = angeglichen.kopfzeilen as u32;
-        let geaendert =
-            angeglichen.kopfzeilen > 0 || angeglichen.flaggen > 0 || angeglichen.entfernt > 0;
+        let geaendert = angeglichen.kopfzeilen > 0
+            || angeglichen.flaggen > 0
+            || angeglichen.entfernt > 0
+            || verschwunden > 0;
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichFertig {
@@ -1548,7 +1596,7 @@ impl Kern {
     /// einen Netzzugriff gehalten — sonst steht die ganze Oberfläche, solange
     /// ein Server trödelt. Zweimal dieselbe Nachricht zu holen (Öffnen und
     /// Vorladen gleichzeitig) schadet nicht: Beide Schreibvorgänge ersetzen.
-    async fn koerper_holen(
+    pub(crate) async fn koerper_holen(
         &self,
         backend: &dyn Kontobackend,
         pfad: &str,
@@ -1605,7 +1653,7 @@ impl Kern {
     }
 
     /// Das gemerkte Backend des Kontos, beim ersten Mal gebaut.
-    fn backend(&self, konto_id: &str) -> Ergebnis<Arc<dyn Kontobackend>> {
+    pub(crate) fn backend(&self, konto_id: &str) -> Ergebnis<Arc<dyn Kontobackend>> {
         if let Some(backend) = self.gemerkte_backends()?.get(konto_id) {
             return Ok(backend.clone());
         }
@@ -1624,7 +1672,7 @@ impl Kern {
     /// Prüfungen und für lange Arbeit im Hintergrund, die das gemerkte nicht
     /// blockieren soll (IMAP arbeitet auf einer Verbindung eins nach dem
     /// anderen ab).
-    fn backend_neu(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
+    pub(crate) fn backend_neu(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
         let zeile = self.konto_zeile(konto_id)?;
         let protokoll = Protokoll::aus_text(&zeile.protokoll);
         let verbindung = verbindungsdaten_lesen(&zeile)?;
@@ -1651,7 +1699,7 @@ impl Kern {
         }
     }
 
-    fn abgleich_sperre(&self, ordner_id: &str) -> Ergebnis<Arc<tokio::sync::Mutex<()>>> {
+    pub(crate) fn abgleich_sperre(&self, ordner_id: &str) -> Ergebnis<Arc<tokio::sync::Mutex<()>>> {
         let mut sperren = self.abgleich_sperren.lock().map_err(|_| Fehler::Speicher {
             grund: "Sperre der Abgleiche vergiftet".into(),
         })?;
@@ -1689,7 +1737,7 @@ impl Kern {
     /// Die Rohfassung einer Nachricht DIESES Kontos. Eine Nachricht aus
     /// einem anderen Konto gilt als nicht gefunden: Sonst ginge eine
     /// Weiterleitung mit fremden Anhängen von der falschen Adresse raus.
-    fn rohfassung_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
+    pub(crate) fn rohfassung_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<Vec<u8>> {
         let nicht_da = || Fehler::NichtGefunden {
             was: format!("Nachricht {nachricht_id}"),
         };
@@ -1725,7 +1773,7 @@ impl Kern {
         })
     }
 
-    fn bezug_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<schreiben::Kopf> {
+    pub(crate) fn bezug_lesen(&self, konto_id: &str, nachricht_id: &str) -> Ergebnis<schreiben::Kopf> {
         let rohdaten = self.rohfassung_lesen(konto_id, nachricht_id)?;
         schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
             grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
@@ -1857,7 +1905,7 @@ fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
 /// Die Kontokennung ist eine UUID und enthält keinen Schrägstrich; ein
 /// Ordnerpfad darf einen enthalten. Deshalb wird beim ERSTEN getrennt und
 /// nicht beim letzten.
-fn zerlege(ordner_id: &str) -> Ergebnis<(String, String)> {
+pub(crate) fn zerlege(ordner_id: &str) -> Ergebnis<(String, String)> {
     ordner_id
         .split_once('/')
         .map(|(konto, pfad)| (konto.to_owned(), pfad.to_owned()))
@@ -1870,7 +1918,7 @@ fn zerlege(ordner_id: &str) -> Ergebnis<(String, String)> {
 ///
 /// Von RECHTS trennen: Der Ordnerpfad darf Schrägstriche enthalten, die
 /// Serverkennung nicht — weder eine IMAP-UID noch eine JMAP-Id.
-fn kennung_zerlegen(nachricht_id: &str) -> Ergebnis<(String, String)> {
+pub(crate) fn kennung_zerlegen(nachricht_id: &str) -> Ergebnis<(String, String)> {
     nachricht_id
         .rsplit_once('/')
         .map(|(ordner_id, kennung)| (ordner_id.to_owned(), kennung.to_owned()))
@@ -1919,7 +1967,7 @@ fn namen_fuer(rolle: &str) -> &'static [&'static str] {
 
 /// Sucht einen Ordner mit dieser Rolle — erst über die Rolle, dann über den
 /// Namen.
-fn ordner_mit_rolle(ordner: &[mail_proto::Ordner], rolle: &str) -> Option<String> {
+pub(crate) fn ordner_mit_rolle(ordner: &[mail_proto::Ordner], rolle: &str) -> Option<String> {
     if let Some(ueber_rolle) = ordner
         .iter()
         .find(|eintrag| eintrag.rolle.as_deref() == Some(rolle))

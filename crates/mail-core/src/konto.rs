@@ -114,6 +114,8 @@ pub struct Kontoeinstellungen {
     pub absendername: Option<String>,
     pub protokoll: Protokoll,
     pub verbindung: Verbindungsdaten,
+    /// Klartext, ohne Trenner. Geändert wird sie mit `Kern::signatur_setzen`.
+    pub signatur: Option<String>,
 }
 
 /// Eine Änderung an einem bestehenden Konto. `geheimnis: None` lässt das
