@@ -5017,6 +5017,7 @@ dependencies = [
  "kurbo",
  "peniko",
  "png",
+ "stylo",
 ]
 
 [[package]]
@@ -7327,8 +7328,10 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "image",
  "keyring",
  "mail-core",
+ "mail-html",
  "tokio",
  "tracing",
  "tracing-subscriber",

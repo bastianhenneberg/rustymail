@@ -21,17 +21,21 @@
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
 
 use anyrender::{ImageRenderer, PaintScene};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{BaseDocument, DocumentConfig, FontContext};
+use blitz_dom::CopyStyleGetters;
+use blitz_dom::{
+    BaseDocument, DocumentConfig, FontContext, LocalName, NodeId, QualName, UserAgentStylesheet, ns,
+};
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use style::values::computed::Display;
 
 /// Höhe einer Kachel in Bildpunkten. Ein langer Newsletter ist schnell
 /// 10 000 Punkte hoch; als EIN Bild sprengte er die Texturgrenze der
@@ -239,18 +243,43 @@ fn arbeiten(eingang: mpsc::Receiver<Befehl>) {
 struct Seite {
     dokument: BaseDocument,
     html: Arc<str>,
-    bilder: Vec<String>,
+    bilder: HashMap<String, Arc<Vec<u8>>>,
     breite_px: u32,
     skala: f32,
     fehlende: Vec<String>,
     zuletzt: u64,
+    /// Was `tabellen_pruefen` hat markieren lassen. Ein markiertes Dokument
+    /// taugt nicht zum Prüfen (die Markierung überdeckt, was die Mail
+    /// will), deshalb wird es bei neuer Breite frisch gebaut.
+    markiert: Vec<(NodeId, &'static str)>,
 }
 
 impl Seite {
     fn neu(auftrag: &Auftrag) -> Self {
         let skala = skala(auftrag.skala);
-        let breite_px = breite_px(auftrag.breite, skala);
-        let anbieter = Arc::new(OhneNetz::neu(&auftrag.bilder));
+        let mut seite = Self::bauen(
+            auftrag.html.clone(),
+            auftrag.bilder.clone(),
+            breite_px(auftrag.breite, skala),
+            skala,
+            Vec::new(),
+        );
+        seite.retten();
+        seite
+    }
+
+    /// Ein frisches Dokument, auf Wunsch schon VOR dem ersten Layout
+    /// markiert. Vorher, weil Blitz eine Tabelle, die einmal als Tabelle
+    /// ausgelegt ist, nicht sauber in Blöcke umbaut (im Debug-Bau prüft es
+    /// das selbst: „layout_parent … does not point at its layout container“).
+    fn bauen(
+        html: Arc<str>,
+        bilder: HashMap<String, Arc<Vec<u8>>>,
+        breite_px: u32,
+        skala: f32,
+        markiert: Vec<(NodeId, &'static str)>,
+    ) -> Self {
+        let anbieter = Arc::new(OhneNetz::neu(&bilder));
         let konfiguration = DocumentConfig {
             viewport: Some(Viewport::new(
                 breite_px,
@@ -264,28 +293,70 @@ impl Seite {
             base_url: Some("about:blank".to_owned()),
             net_provider: Some(anbieter.clone() as Arc<dyn NetProvider>),
             font_ctx: Some(schriften()),
+            ua_stylesheets: vec![
+                UserAgentStylesheet::default_sheet(),
+                tabellenhilfe().clone(),
+            ],
             ..DocumentConfig::default()
         };
 
-        let mut dokument = HtmlDocument::from_html(&auftrag.html, konfiguration).into_inner();
+        let mut dokument = HtmlDocument::from_html(&html, konfiguration).into_inner();
+        if !markiert.is_empty() {
+            let mut aenderung = dokument.mutate();
+            for (knoten, merkmal) in &markiert {
+                aenderung.set_attribute(*knoten, merkmalname(merkmal), "");
+            }
+        }
         // Der Anbieter antwortet sofort; die Antworten liegen danach in der
         // Warteschlange des Dokuments, und `resolve` arbeitet sie ab.
         dokument.resolve_at_time_origin();
         Self {
             dokument,
-            html: auftrag.html.clone(),
-            bilder: bildschluessel(&auftrag.bilder),
+            html,
+            bilder,
             breite_px,
             skala,
             fehlende: anbieter.fehlende(),
             zuletzt: 0,
+            markiert,
         }
     }
 
     /// Dasselbe HTML mit denselben Bildern: dann reicht neu auslegen.
     fn passt(&self, auftrag: &Auftrag) -> bool {
         (Arc::ptr_eq(&self.html, &auftrag.html) || *self.html == *auftrag.html)
-            && self.bilder == bildschluessel(&auftrag.bilder)
+            && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
+    }
+
+    /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
+    /// neu. Dieselbe HTML-Zerlegung ergibt dieselben Knotennummern; das
+    /// wird trotzdem am Namen jedes markierten Knotens nachgeprüft.
+    fn retten(&mut self) {
+        debug_assert!(self.markiert.is_empty());
+        let markieren = tabellen_pruefen(&self.dokument);
+        if markieren.is_empty() {
+            return;
+        }
+        let namen: Vec<Option<String>> = markieren
+            .iter()
+            .map(|(knoten, _)| tagname(&self.dokument, *knoten))
+            .collect();
+        let zuletzt = self.zuletzt;
+        let neu = Self::bauen(
+            self.html.clone(),
+            self.bilder.clone(),
+            self.breite_px,
+            self.skala,
+            markieren.clone(),
+        );
+        let gleich = markieren
+            .iter()
+            .zip(&namen)
+            .all(|((knoten, _), name)| tagname(&neu.dokument, *knoten) == *name);
+        if gleich {
+            *self = neu;
+            self.zuletzt = zuletzt;
+        }
     }
 
     fn darstellen(&mut self, auftrag: &Auftrag) -> Darstellung {
@@ -293,14 +364,34 @@ impl Seite {
         let skala = skala(auftrag.skala);
         let breite_px = breite_px(auftrag.breite, skala);
         if breite_px != self.breite_px || skala != self.skala {
-            self.dokument.set_viewport(Viewport::new(
-                breite_px,
-                KACHELHOEHE,
-                skala,
-                ColorScheme::Light,
-            ));
-            self.breite_px = breite_px;
-            self.skala = skala;
+            if self.markiert.is_empty() {
+                self.dokument.set_viewport(Viewport::new(
+                    breite_px,
+                    KACHELHOEHE,
+                    skala,
+                    ColorScheme::Light,
+                ));
+                self.breite_px = breite_px;
+                self.skala = skala;
+                self.dokument
+                    .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
+                self.dokument.resolve_at_frame_time();
+            } else {
+                // Mit der Breite wechseln die Media-Queries — was eben zu
+                // retten war, ist es vielleicht nicht mehr. Frisch prüfen.
+                let zuletzt = self.zuletzt;
+                *self = Self::bauen(
+                    self.html.clone(),
+                    self.bilder.clone(),
+                    breite_px,
+                    skala,
+                    Vec::new(),
+                );
+                self.zuletzt = zuletzt;
+            }
+            if self.markiert.is_empty() {
+                self.retten();
+            }
         }
         self.dokument
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
@@ -336,8 +427,124 @@ impl Seite {
     }
 }
 
-fn bildschluessel(bilder: &HashMap<String, Arc<Vec<u8>>>) -> Vec<String> {
-    let mut schluessel: Vec<String> = bilder.keys().cloned().collect();
+/// Blitz verliert Tabellenzellen, deren `display` nicht `table-cell` ist,
+/// solange ihre Zeile eine Tabellenzeile bleibt — ein Browser wickelte sie
+/// in eine anonyme Zelle. Genau das tun responsive Newsletter in schmalen
+/// Fenstern (`td { display:block !important }` in einer Media-Query), und
+/// dann fehlte ihr Inhalt ganz.
+///
+/// Gibt zurück, was zu markieren ist; die Markierung greift über ein
+/// UA-Stylesheet mit `!important`, das jede Regel der Mail schlägt:
+/// - Sind in einer Tabelle ALLE sichtbaren Zellen so umgestellt, werden
+///   Tabelle, Zeilengruppen und Zeilen zum Block — die Spalten stapeln sich
+///   wie im Browser.
+/// - Sonst bleibt die umgestellte Zelle eine Zelle: Der Inhalt ist da, nur
+///   nicht gestapelt.
+fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<(NodeId, &'static str)> {
+    let kinder = |knoten: NodeId| {
+        dokument
+            .get_node(knoten)
+            .map(|knoten| knoten.children.to_vec())
+            .unwrap_or_default()
+    };
+    let mut tabellen = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
+    let mut markieren = Vec::new();
+    for tabelle in tabellen {
+        let mut gruppen = Vec::new();
+        let mut zeilen = Vec::new();
+        for kind in kinder(tabelle) {
+            match tagname(dokument, kind).as_deref() {
+                Some("tr") => zeilen.push(kind),
+                Some("thead" | "tbody" | "tfoot") => {
+                    gruppen.push(kind);
+                    zeilen.extend(
+                        kinder(kind)
+                            .into_iter()
+                            .filter(|enkel| tagname(dokument, *enkel).as_deref() == Some("tr")),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let mut sichtbar = 0;
+        let mut verloren = Vec::new();
+        for &zeile in &zeilen {
+            for zelle in kinder(zeile) {
+                if !matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")) {
+                    continue;
+                }
+                let Some(anzeige) = dokument
+                    .get_node(zelle)
+                    .and_then(|knoten| knoten.primary_styles().map(|stil| stil.clone_display()))
+                else {
+                    continue;
+                };
+                if anzeige == Display::None {
+                    continue;
+                }
+                sichtbar += 1;
+                if anzeige != Display::TableCell {
+                    verloren.push(zelle);
+                }
+            }
+        }
+        if verloren.is_empty() {
+            continue;
+        }
+        if verloren.len() == sichtbar {
+            markieren.push((tabelle, STAPEL));
+            markieren.extend(gruppen.iter().map(|&gruppe| (gruppe, STAPEL)));
+            markieren.extend(zeilen.iter().map(|&zeile| (zeile, STAPEL)));
+        } else {
+            markieren.extend(verloren.iter().map(|&zelle| (zelle, ZELLE)));
+        }
+    }
+    markieren
+}
+
+const STAPEL: &str = "data-rustymail-stapel";
+const ZELLE: &str = "data-rustymail-zelle";
+
+/// Das UA-Stylesheet zu `tabellen_retten`. UA-Regeln mit `!important`
+/// stehen in der Kaskade über allem, was die Mail selbst sagt.
+fn tabellenhilfe() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+        UserAgentStylesheet::parse(&format!(
+            "[{STAPEL}] {{ display: block !important; }}\n[{ZELLE}] {{ display: table-cell !important; }}"
+        ))
+    });
+    &BLATT
+}
+
+fn merkmalname(name: &str) -> QualName {
+    QualName::new(None, ns!(), LocalName::from(name))
+}
+
+fn tagname(dokument: &BaseDocument, knoten: NodeId) -> Option<String> {
+    dokument
+        .get_node(knoten)?
+        .element_data()
+        .map(|element| element.name.local.to_string())
+}
+
+fn elemente_mit(dokument: &BaseDocument, knoten: NodeId, name: &str, funde: &mut Vec<NodeId>) {
+    let Some(aktuell) = dokument.get_node(knoten) else {
+        return;
+    };
+    if aktuell
+        .element_data()
+        .is_some_and(|element| &*element.name.local == name)
+    {
+        funde.push(knoten);
+    }
+    for &kind in &aktuell.children {
+        elemente_mit(dokument, kind, name, funde);
+    }
+}
+
+fn bildschluessel(bilder: &HashMap<String, Arc<Vec<u8>>>) -> Vec<&String> {
+    let mut schluessel: Vec<&String> = bilder.keys().collect();
     schluessel.sort();
     schluessel
 }
@@ -540,6 +747,63 @@ mod tests {
                 "{breite}"
             );
         }
+    }
+
+    fn rot_und_blau(darstellung: &Darstellung) -> (bool, bool) {
+        let hat = |farbe: [u8; 4]| {
+            darstellung
+                .kacheln
+                .iter()
+                .any(|kachel| kachel.rgba.chunks_exact(4).any(|p| p == farbe))
+        };
+        (hat([255, 0, 0, 255]), hat([0, 0, 255, 255]))
+    }
+
+    #[test]
+    fn responsive_spalten_stapeln_sich_statt_zu_verschwinden() {
+        // Das Muster aus fast jedem Newsletter: zwei Spalten, die in
+        // schmalen Fenstern per Media-Query untereinander rutschen.
+        let html = r#"<html><head><style>
+            .spalte { width: 50%; }
+            @media (max-width: 500px) { .spalte { display: block !important; width: 100% !important; } }
+            </style></head><body style="margin:0"><table width="100%" cellpadding="0" cellspacing="0"><tr>
+            <td class="spalte"><div style="background:#ff0000;height:40px">a</div></td>
+            <td class="spalte"><div style="background:#0000ff;height:40px">b</div></td>
+            </tr></table></body></html>"#;
+        let auftrag = |breite| Auftrag {
+            html: Arc::from(html),
+            breite,
+            skala: 1.0,
+            bilder: HashMap::new(),
+        };
+        let mut seite = Seite::neu(&auftrag(300.0));
+        let schmal = seite.darstellen(&auftrag(300.0));
+        assert_eq!(
+            rot_und_blau(&schmal),
+            (true, true),
+            "schmal fehlt eine Spalte"
+        );
+        // Untereinander: Rot oben, Blau darunter, beide über die volle Breite.
+        assert_eq!(pixel(&schmal, 250, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&schmal, 50, 60), [0, 0, 255, 255]);
+
+        // Wieder breit: nebeneinander, die Rettung von eben darf nicht
+        // kleben bleiben.
+        let breit = seite.darstellen(&auftrag(800.0));
+        assert_eq!(pixel(&breit, 100, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&breit, 700, 20), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn eine_einzelne_umgestellte_zelle_behaelt_ihren_inhalt() {
+        let (_, darstellung) = darstellen_mit(
+            r#"<body style="margin:0"><table width="100%"><tr>
+               <td style="display:inline-block"><div style="background:#ff0000;height:40px;width:40px">a</div></td>
+               <td><div style="background:#0000ff;height:40px">b</div></td></tr></table></body>"#,
+            400.0,
+            HashMap::new(),
+        );
+        assert_eq!(rot_und_blau(&darstellung), (true, true));
     }
 
     #[test]
