@@ -84,7 +84,35 @@ pub struct Sendeauftrag {
     pub blindkopie: String,
     pub betreff: String,
     pub text: String,
+    /// Eigene Dateien, die mitgehen — zusätzlich zu dem, was beim
+    /// Weiterleiten ohnehin mitgeht.
+    pub dateien: Vec<Datei>,
 }
+
+/// Eine Datei, die die Person anhängt.
+///
+/// Sie kommt als Bytes über die Grenze, nicht als Pfad: iOS und Android
+/// geben einer App keinen frei lesbaren Pfad, sondern einen Inhalt, den sie
+/// selbst lesen muss. Den Medientyp darf die Oberfläche mitgeben, wenn ihr
+/// System ihn kennt; sonst rät ihn der Kern aus der Endung.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Datei {
+    pub dateiname: String,
+    pub medientyp: Option<String>,
+    pub inhalt: Vec<u8>,
+}
+
+/// Wie viel an Anhängen eine Mail höchstens mitnimmt: 25 MiB, gezählt als
+/// Rohbytes aller Anhänge zusammen.
+///
+/// 25 MB ist die Grenze, die Gmail und Outlook nennen und die die meisten
+/// anderen übernommen haben. Mit der Base64-Kodierung wird die Mail rund ein
+/// Drittel größer; die Server zählen meist die kodierte Mail und lassen
+/// dafür Luft (Gmail nimmt rund 35 MB an). Wer an einen kleineren Server
+/// schickt, bekommt die Ablehnung vom Server — aber niemand wartet
+/// minutenlang auf den Versand einer Mail, die keiner annimmt.
+pub const ANHAENGE_HOECHSTENS: u64 = 25 * 1024 * 1024;
 
 /// Was aus der Rohfassung einer Nachricht zum Schreiben gebraucht wird.
 pub(crate) struct Kopf {
@@ -368,11 +396,100 @@ fn ist_adresse(text: &str) -> bool {
         })
 }
 
-/// Ein Anhang, der mitgeht — beim Weiterleiten aus der Rohfassung.
+/// Ein Anhang, der mitgeht — beim Weiterleiten aus der Rohfassung, sonst
+/// aus den Dateien, die die Person angehängt hat.
 pub(crate) struct Beilage {
     pub dateiname: String,
     pub medientyp: String,
     pub inhalt: Vec<u8>,
+}
+
+/// Die eigenen Dateien als Beilagen. Der Dateiname wird bereinigt — er geht
+/// in den Kopf der Mail, und ein „../" oder ein Zeilenumbruch hat dort
+/// nichts zu suchen.
+pub(crate) fn beilagen_aus_dateien(dateien: Vec<Datei>) -> Vec<Beilage> {
+    dateien
+        .into_iter()
+        .map(|datei| {
+            let dateiname = crate::anhang::dateiname_sicher(&datei.dateiname);
+            let medientyp = datei
+                .medientyp
+                .map(|typ| typ.trim().to_owned())
+                .filter(|typ| typ.contains('/') && !typ.contains(['\r', '\n']))
+                .unwrap_or_else(|| medientyp_raten(&dateiname).to_owned());
+            Beilage {
+                dateiname,
+                medientyp,
+                inhalt: datei.inhalt,
+            }
+        })
+        .collect()
+}
+
+/// Der Medientyp aus der Endung. Eine kleine Tabelle der Typen, die man
+/// tatsächlich anhängt; alles andere ist `application/octet-stream`. Damit
+/// kann jeder Empfänger umgehen — er bietet die Datei zum Speichern an,
+/// statt sie falsch zu öffnen.
+pub fn medientyp_raten(dateiname: &str) -> &'static str {
+    let endung = dateiname
+        .rsplit_once('.')
+        .map(|(_, endung)| endung.to_ascii_lowercase())
+        .unwrap_or_default();
+    match endung.as_str() {
+        "pdf" => "application/pdf",
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "md" => "text/markdown",
+        "htm" | "html" => "text/html",
+        "ics" => "text/calendar",
+        "vcf" => "text/vcard",
+        "xml" => "application/xml",
+        "json" => "application/json",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "heic" => "image/heic",
+        "tif" | "tiff" => "image/tiff",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "7z" => "application/x-7z-compressed",
+        "eml" => "message/rfc822",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Prüft, ob die Anhänge zusammen unter der Grenze bleiben. Vor dem Senden,
+/// damit eine zu große Mail gar nicht erst ins Netz geht.
+pub(crate) fn groesse_pruefen(beilagen: &[Beilage]) -> Ergebnis<()> {
+    let gesamt: u64 = beilagen.iter().map(|b| b.inhalt.len() as u64).sum();
+    if gesamt <= ANHAENGE_HOECHSTENS {
+        return Ok(());
+    }
+    let mb = |bytes: u64| format!("{:.1}", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",");
+    Err(Fehler::Eingabe {
+        grund: format!(
+            "Die Anhänge sind zusammen {} MB groß. Mehr als {} MB nehmen viele \
+             Mailserver nicht an — bitte eine Datei weglassen oder als Link schicken.",
+            mb(gesamt),
+            ANHAENGE_HOECHSTENS / (1024 * 1024)
+        ),
+    })
 }
 
 /// Die echten Anhänge einer Nachricht, ohne Inline-Bilder: Die gehören zur
@@ -785,6 +902,125 @@ mod tests {
             .into_iter()
             .map(|b| (b.dateiname, b.inhalt))
             .collect()
+    }
+
+    fn datei(name: &str, typ: Option<&str>, inhalt: Vec<u8>) -> Datei {
+        Datei {
+            dateiname: name.to_owned(),
+            medientyp: typ.map(str::to_owned),
+            inhalt,
+        }
+    }
+
+    #[test]
+    fn eine_eigene_datei_kommt_byte_gleich_heraus() {
+        let an = [adr("kunde@beispiel.de")];
+        // Jeder Bytewert einmal, dazu CR und LF mitten drin: Was die
+        // Kodierung verbiegt, fällt hier auf.
+        let inhalt: Vec<u8> = (0..=255u8).chain(*b"\r\n\r\n.\r\n").collect();
+        let eigene = beilagen_aus_dateien(vec![datei("Bericht.pdf", None, inhalt.clone())]);
+        let mut a = ausgang(&an, &[], None, &[]);
+        a.beilagen = &eigene;
+        let (roh, _) = bauen(&a, false);
+
+        let wieder = beilagen(&roh);
+        assert_eq!(wieder.len(), 1);
+        assert_eq!(wieder[0].dateiname, "Bericht.pdf");
+        assert_eq!(wieder[0].medientyp, "application/pdf");
+        assert_eq!(wieder[0].inhalt, inhalt);
+    }
+
+    #[test]
+    fn der_medientyp_der_oberflaeche_gilt_sonst_die_endung() {
+        let beilagen = beilagen_aus_dateien(vec![
+            datei("bild.PNG", None, vec![1]),
+            datei("notiz", Some("text/plain"), vec![2]),
+            datei("unbekannt.xyz", None, vec![3]),
+            // Ein Zeilenumbruch im Typ wäre eine eingeschmuggelte Kopfzeile.
+            datei("a.csv", Some("text/plain\r\nBcc: x@y.de"), vec![4]),
+            datei("../../.bashrc", None, vec![5]),
+        ]);
+        let typen: Vec<&str> = beilagen.iter().map(|b| b.medientyp.as_str()).collect();
+        assert_eq!(
+            typen,
+            [
+                "image/png",
+                "text/plain",
+                "application/octet-stream",
+                "text/csv",
+                "application/octet-stream"
+            ]
+        );
+        assert_eq!(beilagen[4].dateiname, "bashrc");
+    }
+
+    #[test]
+    fn die_grenze_zaehlt_alle_anhaenge_zusammen() {
+        let mib = 1024 * 1024;
+        let genau = beilagen_aus_dateien(vec![datei(
+            "a.bin",
+            None,
+            vec![0; ANHAENGE_HOECHSTENS as usize],
+        )]);
+        assert!(groesse_pruefen(&genau).is_ok(), "genau 25 MiB passen noch");
+
+        // Einzeln jede unter der Grenze, zusammen darüber.
+        let mut beilagen = beilagen_aus_dateien(vec![datei("a.bin", None, vec![0; 20 * mib])]);
+        beilagen.extend(beilagen_aus_dateien(vec![datei(
+            "b.bin",
+            None,
+            vec![0; 6 * mib],
+        )]));
+        let fehler = groesse_pruefen(&beilagen).expect_err("26 MiB sind zu viel");
+        assert!(matches!(fehler, Fehler::Eingabe { .. }), "{fehler:?}");
+        let text = fehler.to_string();
+        assert!(text.contains("26,0 MB") && text.contains("25 MB"), "{text}");
+    }
+
+    #[test]
+    fn weitergeleitete_und_eigene_anhaenge_gehen_zusammen_mit() {
+        // Die weitergeleitete Mail, wie sie im Postfach liegt.
+        let an = [adr("kunde@beispiel.de")];
+        let original = [Beilage {
+            dateiname: "zahlen.csv".into(),
+            medientyp: "text/csv".into(),
+            inhalt: b"a;b\n1;2\n".to_vec(),
+        }];
+        let mut a = ausgang(&an, &[], None, &[]);
+        a.beilagen = &original;
+        let (roh_original, _) = bauen(&a, false);
+
+        // So setzt `Kern::senden` die Beilagen zusammen.
+        let mut beilagen_neu = beilagen(&roh_original);
+        beilagen_neu.extend(beilagen_aus_dateien(vec![datei(
+            "foto.jpg",
+            None,
+            vec![0xFF, 0xD8, 0xFF, 0x00, 0x42],
+        )]));
+        groesse_pruefen(&beilagen_neu).expect("klein genug");
+        let mut a = ausgang(&an, &[], None, &[]);
+        a.beilagen = &beilagen_neu;
+        let (roh, _) = bauen(&a, true);
+
+        let wieder: Vec<(String, String, Vec<u8>)> = beilagen(&roh)
+            .into_iter()
+            .map(|b| (b.dateiname, b.medientyp, b.inhalt))
+            .collect();
+        assert_eq!(
+            wieder,
+            [
+                (
+                    "zahlen.csv".into(),
+                    "text/csv".into(),
+                    b"a;b\n1;2\n".to_vec()
+                ),
+                (
+                    "foto.jpg".into(),
+                    "image/jpeg".into(),
+                    vec![0xFF, 0xD8, 0xFF, 0x00, 0x42]
+                ),
+            ]
+        );
     }
 
     #[test]

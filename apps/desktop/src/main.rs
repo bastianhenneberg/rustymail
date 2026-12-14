@@ -636,6 +636,7 @@ impl Schreibmaske {
             blindkopie: self.blindkopie.read(cx).value().to_string(),
             betreff: self.betreff.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            dateien: Vec::new(),
         }
     }
 }
