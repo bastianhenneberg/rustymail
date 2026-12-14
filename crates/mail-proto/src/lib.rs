@@ -14,6 +14,7 @@ use async_trait::async_trait;
 pub mod bild;
 pub mod imap;
 pub mod jmap;
+pub mod oauth;
 pub mod sasl;
 pub mod tls;
 pub mod zeitpunkt;
@@ -43,13 +44,30 @@ pub struct Sendeziel {
     pub verschluesselung: Verschluesselung,
 }
 
+/// Woher ein Backend sein Zugriffstoken bekommt, wenn `Anmeldeart::XOauth2`
+/// gilt.
+///
+/// Ein festes Token im `Zugang` reicht nicht: Es läuft nach rund einer Stunde
+/// ab, das Backend lebt aber so lange wie die App und meldet sich dabei immer
+/// wieder neu an (Leerlauf, IDLE, Senden). Es fragt deshalb vor JEDER
+/// Anmeldung hier nach; wer antwortet, erneuert bei Bedarf.
+#[async_trait]
+pub trait Tokenquelle: Send + Sync {
+    /// Ein Token, das noch eine Weile gilt.
+    async fn token(&self) -> Ergebnis<String>;
+
+    /// Der Server hat `abgelehnt` nicht angenommen. Ein neues Token — oder
+    /// `None`, wenn ein weiteres nichts ändern würde. Dann gilt die Ablehnung.
+    async fn nach_ablehnung(&self, abgelehnt: &str) -> Ergebnis<Option<String>>;
+}
+
 /// Wie sich der Client ausweist.
 ///
 /// Der Unterschied ist nicht bloss ein anderer Befehl: Bei `Passwort` steht
-/// im Tresor ein Passwort, das jahrelang gilt. Bei `XOauth2` steht dort ein
-/// **Zugriffstoken**, das nach einer Stunde abläuft und erneuert werden muss
-/// — wer das übersieht, baut einen Client, der nach einer Stunde stumm
-/// aufhört zu arbeiten.
+/// im Tresor ein Passwort, das jahrelang gilt. Bei `XOauth2` wird ein
+/// **Zugriffstoken** gebraucht, das nach einer Stunde abläuft und erneuert
+/// werden muss (siehe `Tokenquelle`) — wer das übersieht, baut einen Client,
+/// der nach einer Stunde stumm aufhört zu arbeiten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anmeldeart {
     #[default]

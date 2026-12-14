@@ -46,6 +46,10 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "htt
 # Krypto-Anbieter, sondern nimmt den des Prozesses — also unser `ring`.
 # Mit dem gewoehnlichen `rustls`-Feature kaeme aws-lc-rs mit, und rustls
 # haette zwei zur Auswahl.
+# PKCE und Zufall fuer die Browser-Anmeldung (OAuth 2.0). Beide stecken ohnehin
+# im Baum — `ring` als Krypto-Anbieter von rustls, `base64` unter async-imap.
+ring = "0.17"
+base64 = "0.22"
 mail-builder = "2.0.1"
 mail-parser = "1.0.1"
 

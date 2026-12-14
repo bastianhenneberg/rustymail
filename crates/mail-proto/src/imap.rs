@@ -2,8 +2,10 @@
 //!
 //! Was hier bewusst NICHT passiert:
 //!
-//! - **Kein STARTTLS.** Noch nicht gebaut; implizites TLS (993) deckt alle
-//!   grossen Anbieter. Ein Klartext-Modus existiert gar nicht — auch nicht
+//! - **Kein STARTTLS beim Lesen.** Noch nicht gebaut; implizites TLS (993)
+//!   deckt alle grossen Anbieter. Beim Senden gibt es ihn (587), und zwar
+//!   ohne Rückfall auf Klartext: Bietet der Server ihn nicht an, ist das ein
+//!   Fehler. Ein Klartext-Modus existiert gar nicht — auch nicht
 //!   für „nur lokal", weil genau der Schalter später in der Oberfläche
 //!   landet und dann jemand anhakt.
 //! - **Kein `\Seen` durch Lesen.** Geholt wird mit `EXAMINE` und
@@ -25,11 +27,12 @@ use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
     Aenderungen, Anmeldeart, Ergebnis, Flagge, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
-    Protokollfehler, Seite, Stand, Verschluesselung, Zugang,
+    Protokollfehler, Seite, Stand, Tokenquelle, Verschluesselung, Zugang,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
 type Sitzung = Session<Strom>;
+type Postausgang = mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>;
 
 /// Der Strom unter der IMAP-Sitzung — mit einem Auge darauf, ob er noch lebt.
 ///
@@ -185,6 +188,9 @@ const KOPFFELDER: &str =
 
 pub struct ImapBackend {
     zugang: Zugang,
+    /// Bei XOAUTH2: woher das Token kommt. Ohne Quelle gilt das feste
+    /// Geheimnis aus dem `Zugang`.
+    quelle: Option<std::sync::Arc<dyn Tokenquelle>>,
     vertrauen: Vertrauen,
     /// Eine Verbindung, wiederverwendet. IMAP-Anmeldungen sind teuer, und
     /// manche Anbieter zählen gleichzeitige Verbindungen scharf mit
@@ -205,6 +211,7 @@ impl ImapBackend {
     pub fn neu(zugang: Zugang) -> Self {
         Self {
             zugang,
+            quelle: None,
             vertrauen: Vertrauen::Plattform,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
@@ -217,13 +224,53 @@ impl ImapBackend {
     pub fn neu_ungeprueft(zugang: Zugang) -> Self {
         Self {
             zugang,
+            quelle: None,
             vertrauen: Vertrauen::Ungeprueft,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
         }
     }
 
+    /// Holt das Zugriffstoken vor jeder Anmeldung hier, statt das feste
+    /// Geheimnis aus dem `Zugang` zu nehmen.
+    pub fn mit_tokenquelle(mut self, quelle: std::sync::Arc<dyn Tokenquelle>) -> Self {
+        self.quelle = Some(quelle);
+        self
+    }
+
+    /// Passwort oder Token für die nächste Anmeldung.
+    async fn geheimnis(&self) -> Ergebnis<String> {
+        match &self.quelle {
+            Some(quelle) => quelle.token().await,
+            None => Ok(self.zugang.geheimnis.clone()),
+        }
+    }
+
+    /// Nach einer gescheiterten Anmeldung: ein Geheimnis, mit dem EIN
+    /// weiterer Versuch lohnt — oder der Fehler, wenn keiner lohnt. Ein
+    /// Anbieter darf ein Token vor seinem Ablauf ungültig machen; ein
+    /// Passwort wird dagegen beim zweiten Mal nicht richtiger.
+    async fn zweites_geheimnis(&self, erstes: &str, fehler: Protokollfehler) -> Ergebnis<String> {
+        match (&self.quelle, &fehler) {
+            (Some(quelle), Protokollfehler::AnmeldungAbgelehnt(_)) => {
+                quelle.nach_ablehnung(erstes).await?.ok_or(fehler)
+            }
+            _ => Err(fehler),
+        }
+    }
+
     async fn anmelden(&self) -> Ergebnis<Sitzung> {
+        let geheimnis = self.geheimnis().await?;
+        match self.anmelden_mit(&geheimnis).await {
+            Ok(sitzung) => Ok(sitzung),
+            Err(fehler) => {
+                let geheimnis = self.zweites_geheimnis(&geheimnis, fehler).await?;
+                self.anmelden_mit(&geheimnis).await
+            }
+        }
+    }
+
+    async fn anmelden_mit(&self, geheimnis: &str) -> Ergebnis<Sitzung> {
         if self.zugang.verschluesselung == Verschluesselung::Starttls {
             return Err(Protokollfehler::NochNichtGebaut("STARTTLS"));
         }
@@ -267,24 +314,35 @@ impl ImapBackend {
         // ein abgelaufenes Token muss erneuert und nicht wiederholt werden.
         let sitzung = match self.zugang.anmeldeart {
             Anmeldeart::Passwort => klient
-                .login(&self.zugang.benutzer, &self.zugang.geheimnis)
+                .login(&self.zugang.benutzer, geheimnis)
                 .await
                 .map_err(|(fehler, _klient)| {
                     Protokollfehler::AnmeldungAbgelehnt(fehler.to_string())
                 })?,
-            Anmeldeart::XOauth2 => klient
-                .authenticate(
-                    "XOAUTH2",
-                    XOauth2::neu(&self.zugang.benutzer, &self.zugang.geheimnis),
-                )
-                .await
-                .map_err(|(fehler, _klient)| {
-                    // Gmail und Outlook antworten bei abgelaufenem Token mit
-                    // derselben Ablehnung wie bei falschem — die Oberfläche
-                    // muss daraus „neu anmelden" machen, nicht „Passwort
-                    // falsch".
-                    Protokollfehler::AnmeldungAbgelehnt(format!("XOAUTH2: {fehler}"))
-                })?,
+            Anmeldeart::XOauth2 => {
+                let anmeldung = XOauth2::neu(&self.zugang.benutzer, geheimnis);
+                let verfahren = anmeldung.verfahren();
+                match klient.authenticate(verfahren, anmeldung).await {
+                    Ok(sitzung) => sitzung,
+                    Err((fehler, _klient)) => {
+                        // Eine abgerissene Leitung ist keine Ablehnung — sonst
+                        // hiesse ein Netzaussetzer „neu anmelden".
+                        let uebersetzt = uebersetze(fehler);
+                        if matches!(uebersetzt, Protokollfehler::NichtErreichbar(_)) {
+                            return Err(uebersetzt);
+                        }
+                        // Gmail und Outlook antworten bei abgelaufenem Token
+                        // mit derselben Ablehnung wie bei falschem.
+                        let grund = match uebersetzt {
+                            Protokollfehler::Unerwartet(grund) => grund,
+                            sonstige => sonstige.to_string(),
+                        };
+                        return Err(Protokollfehler::AnmeldungAbgelehnt(
+                            XOauth2::neu(&self.zugang.benutzer, geheimnis).bereinigt(&grund),
+                        ));
+                    }
+                }
+            }
         };
 
         tracing::debug!(host = %self.zugang.host, "IMAP angemeldet");
@@ -377,9 +435,18 @@ impl ImapBackend {
     }
 
     /// Eine angemeldete SMTP-Verbindung zum Postausgang.
-    async fn postausgang(
-        &self,
-    ) -> Ergebnis<mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>> {
+    async fn postausgang(&self) -> Ergebnis<Postausgang> {
+        let geheimnis = self.geheimnis().await?;
+        match self.postausgang_mit(&geheimnis).await {
+            Ok(klient) => Ok(klient),
+            Err(fehler) => {
+                let geheimnis = self.zweites_geheimnis(&geheimnis, fehler).await?;
+                self.postausgang_mit(&geheimnis).await
+            }
+        }
+    }
+
+    async fn postausgang_mit(&self, geheimnis: &str) -> Ergebnis<Postausgang> {
         let Some(ziel) = &self.zugang.senden else {
             return Err(Protokollfehler::Unerwartet(
                 "für dieses Konto ist kein Postausgang eingerichtet".to_owned(),
@@ -391,11 +458,11 @@ impl ImapBackend {
         let anmeldung = match self.zugang.anmeldeart {
             Anmeldeart::Passwort => mail_send::Credentials::Plain {
                 username: self.zugang.benutzer.clone(),
-                secret: self.zugang.geheimnis.clone(),
+                secret: geheimnis.to_owned(),
             },
             Anmeldeart::XOauth2 => mail_send::Credentials::XOauth2 {
                 username: self.zugang.benutzer.clone(),
-                secret: self.zugang.geheimnis.clone(),
+                secret: geheimnis.to_owned(),
             },
         };
 

@@ -11,9 +11,14 @@
 //! Trennzeichen am Ende gehören dazu — mit nur einem lehnt Google ab, und
 //! die Fehlermeldung nennt den Grund nicht.
 //!
-//! Der Client schickt diese Zeichenkette base64-kodiert als Antwort auf die
-//! leere Aufforderung des Servers. `async-imap` kodiert selbst; hier werden
-//! also rohe Bytes zurückgegeben.
+//! Der Client schickt diese Zeichenkette base64-kodiert gleich in der Zeile
+//! des Befehls (SASL-IR, RFC 4959) — so zeigen es beide Anbieter in ihrer
+//! Dokumentation, und beide kündigen `SASL-IR` an (gemessen am 14.12.2026).
+//! Will ein Server sie lieber erst auf seine leere Aufforderung hin, bekommt
+//! er sie auch so. `async-imap` kodiert die Antworten auf Aufforderungen
+//! selbst; dort werden also rohe Bytes zurückgegeben.
+
+use base64::Engine;
 
 /// Die Antwort auf die XOAUTH2-Aufforderung.
 pub struct XOauth2 {
@@ -30,17 +35,41 @@ impl XOauth2 {
     pub fn antwort(&self) -> Vec<u8> {
         format!("user={}\x01auth=Bearer {}\x01\x01", self.benutzer, self.token).into_bytes()
     }
+
+    /// Das Argument für `AUTHENTICATE` mit der Anmeldung in derselben Zeile.
+    pub fn verfahren(&self) -> String {
+        format!("XOAUTH2 {}", self.kodiert())
+    }
+
+    fn kodiert(&self) -> String {
+        base64::engine::general_purpose::STANDARD.encode(self.antwort())
+    }
+
+    /// Nimmt das Token aus einer Fehlermeldung. Manche Server schicken die
+    /// abgelehnte Anmeldung im Klartext zurück (Stalwart, 12.11.2026), und
+    /// Fehlermeldungen landen im Protokoll und auf dem Schirm.
+    pub fn bereinigt(&self, text: &str) -> String {
+        let mut text = text.replace(&self.kodiert(), "…");
+        if !self.token.is_empty() {
+            text = text.replace(&self.token, "…");
+        }
+        text
+    }
 }
 
 impl async_imap::Authenticator for XOauth2 {
     type Response = Vec<u8>;
 
-    fn process(&mut self, _aufforderung: &[u8]) -> Self::Response {
-        // Die Aufforderung ist bei XOAUTH2 leer. Bei einem FEHLER schickt
-        // der Server stattdessen einen JSON-Block mit dem Grund und erwartet
-        // eine leere Antwort — darum wird der Inhalt hier nicht geprüft,
-        // sondern schlicht die Anmeldung geschickt; der Server entscheidet.
-        self.antwort()
+    fn process(&mut self, aufforderung: &[u8]) -> Self::Response {
+        // Eine leere Aufforderung heisst: Der Server hat die Kurzform nicht
+        // genommen und will die Anmeldung jetzt. Eine mit Inhalt ist die
+        // ABLEHNUNG (ein JSON-Block mit dem Grund); darauf gehört eine leere
+        // Antwort, erst danach kommt das getaggte NO.
+        if aufforderung.is_empty() {
+            self.antwort()
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -77,5 +106,32 @@ mod tests {
         // einem Protokollfehler.
         let text = String::from_utf8(XOauth2::neu("a@b.de", "").antwort()).expect("UTF-8");
         assert_eq!(text, "user=a@b.de\u{1}auth=Bearer \u{1}\u{1}");
+    }
+
+    #[test]
+    fn auf_die_ablehnung_folgt_eine_leere_antwort() {
+        use async_imap::Authenticator;
+        let mut anmeldung = XOauth2::neu("a@b.de", "T");
+        assert_eq!(anmeldung.process(b""), anmeldung.antwort());
+        assert!(anmeldung.process(br#"{"status":"400"}"#).is_empty());
+    }
+
+    #[test]
+    fn die_kurzform_traegt_dieselbe_anmeldung() {
+        let anmeldung = XOauth2::neu("a@b.de", "T");
+        let verfahren = anmeldung.verfahren();
+        let kodiert = verfahren.strip_prefix("XOAUTH2 ").expect("Verfahren");
+        let roh = base64::engine::general_purpose::STANDARD
+            .decode(kodiert)
+            .expect("Base64");
+        assert_eq!(roh, anmeldung.antwort());
+    }
+
+    #[test]
+    fn das_token_steht_in_keiner_fehlermeldung() {
+        let anmeldung = XOauth2::neu("a@b.de", "ya29.GEHEIM");
+        let text = format!("NO ya29.GEHEIM / {}", anmeldung.verfahren());
+        let sauber = anmeldung.bereinigt(&text);
+        assert_eq!(sauber, "NO … / XOAUTH2 …");
     }
 }
