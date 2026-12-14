@@ -193,6 +193,18 @@ anderen bleiben hell auf einem eigenen Blatt: Ihre Farben umzudrehen macht
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 
+**Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
+FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
+Text, alle Ordner eines Kontos. Index und Eingabe gehen durch dieselbe
+Suchform (`mail_store::suchform`): „Grüße", „Gruesse" und „Grusse" finden
+einander. Die Eingabe erreicht `MATCH` nie roh, sondern als Wortliste mit
+Präfix. Der Index hängt per Fremdschlüssel an der Nachricht — wer eine
+Nachricht löscht, löscht ihren Eintrag mit. Bestand von vor dem Index trägt
+`Kern::suche_nachtragen` stapelweise nach (Desktop: beim Start im
+Hintergrund). Mails, die nie abgeglichen wurden, findet die Suche nicht;
+eine Suche auf dem Server ist noch nicht gebaut. Messung:
+`cargo test --release -p mail-core --test suche_messung -- --ignored --nocapture`.
+
 ## AI Brain
 
 Projekt-Slug: `rustymail`
