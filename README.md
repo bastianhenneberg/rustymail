@@ -207,6 +207,14 @@ kommt, gleicht er sofort ab. Die Plattform startet und beendet die
 Oberfläche liest die Liste nur neu, wenn `AbgleichFertig` eine Änderung
 meldet (`geaendert`), und hält dabei Auswahl und Bildlauf.
 
+Dasselbe gilt für das **offene Gespräch** und die **offene Suche**: Eine neue
+Nachricht hängt sich zugeklappt und ungelesen an, und gelesen ist sie erst,
+wenn jemand sie aufklappt — Nachladen setzt nie eine Flagge
+(`Kern::nachrichten_gelesen_setzen` nimmt deshalb einzelne Nachrichten).
+„Antworten“ in der Leiste meint die letzte aufgeklappte Nachricht. Neue
+Treffer reihen sich nach Datum ein, die schon gezeigten behalten ihre
+Reihenfolge.
+
 **Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
 FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
 Text, alle Ordner eines Kontos. Index und Eingabe gehen durch dieselbe

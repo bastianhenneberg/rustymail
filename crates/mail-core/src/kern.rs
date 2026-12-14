@@ -432,7 +432,8 @@ impl Kern {
         // Eigene Verbindung: Bei IMAP liefe sonst das Öffnen einer Mail
         // hinter 25 vorzuladenden an.
         let backend = self.backend_neu(&konto_id)?;
-        self.koerper_holen(backend.as_ref(), &pfad, fehlende).await?;
+        self.koerper_holen(backend.as_ref(), &pfad, fehlende)
+            .await?;
         Ok(anzahl)
     }
 
@@ -544,7 +545,8 @@ impl Kern {
 
         if !fehlende.is_empty() {
             let backend = self.backend(&konto_id)?;
-            self.koerper_holen(backend.as_ref(), &pfad, fehlende).await?;
+            self.koerper_holen(backend.as_ref(), &pfad, fehlende)
+                .await?;
         }
 
         // Noch einmal lesen — jetzt mit Körpern.
@@ -589,6 +591,7 @@ impl Kern {
                 kopie,
                 blindkopie: Vec::new(),
                 gesendet_am: zeile.gesendet_am,
+                ungelesen: !zeile.gelesen,
                 koerper: koerper::als_koerper(zeile.text, zeile.html),
                 anhaenge: anhaenge
                     .into_iter()
@@ -823,8 +826,29 @@ impl Kern {
         thread_id: String,
         gelesen: bool,
     ) -> Ergebnis<()> {
-        self.flagge_setzen(&ordner_id, &thread_id, "gelesen", gelesen)
+        self.flagge_setzen(&ordner_id, &thread_id, None, "gelesen", gelesen)
             .await
+    }
+
+    /// Setzt einzelne Nachrichten eines Gesprächs auf gelesen oder
+    /// ungelesen; die übrigen bleiben, wie sie sind. Für ein offenes
+    /// Gespräch, in das gerade Post kommt: Gelesen ist, was auf dem Schirm
+    /// stand — nicht, was inzwischen dazukam.
+    pub async fn nachrichten_gelesen_setzen(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+        nachricht_ids: Vec<String>,
+        gelesen: bool,
+    ) -> Ergebnis<()> {
+        self.flagge_setzen(
+            &ordner_id,
+            &thread_id,
+            Some(&nachricht_ids),
+            "gelesen",
+            gelesen,
+        )
+        .await
     }
 
     pub async fn markieren(
@@ -833,7 +857,7 @@ impl Kern {
         thread_id: String,
         markiert: bool,
     ) -> Ergebnis<()> {
-        self.flagge_setzen(&ordner_id, &thread_id, "markiert", markiert)
+        self.flagge_setzen(&ordner_id, &thread_id, None, "markiert", markiert)
             .await
     }
 
@@ -1204,10 +1228,14 @@ impl Kern {
     /// sofort, und ob der Server gerade erreichbar ist, spielt keine Rolle.
     /// Umgekehrt — erst zum Server, dann lokal — hängt jede Änderung an der
     /// Netzverbindung, und im Zug tut sich nichts.
+    ///
+    /// `nur`: auf diese Nachrichten des Gesprächs beschränkt; `None` meint
+    /// das ganze.
     async fn flagge_setzen(
         &self,
         ordner_id: &str,
         thread_id: &str,
+        nur: Option<&[String]>,
         flagge: &str,
         gesetzt: bool,
     ) -> Ergebnis<()> {
@@ -1215,11 +1243,14 @@ impl Kern {
 
         let nachrichten = {
             let speicher = self.speicher()?;
-            let nachrichten = speicher
+            let mut nachrichten = speicher
                 .nachrichten_im_thread(ordner_id, thread_id)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
+            if let Some(nur) = nur {
+                nachrichten.retain(|nachricht| nur.contains(&nachricht.id));
+            }
 
             for nachricht in &nachrichten {
                 match flagge {
@@ -2267,6 +2298,77 @@ mod tests {
 
         let konten = kern.konten().await.expect("auflisten");
         assert_eq!(konten[0].beschriftung, "post@beispiel.de");
+    }
+
+    /// Ohne Netz: Nur die genannte Nachricht wird gelesen, und genau ein
+    /// Auftrag wartet auf den Server.
+    #[tokio::test]
+    async fn einzelne_nachricht_gelesen_laesst_die_uebrigen_ungelesen() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let mut ohne_netz = entwurf();
+        ohne_netz.verbindung.host = "127.0.0.1".into();
+        ohne_netz.verbindung.port = 1;
+        let konto = kern.konto_anlegen(ohne_netz).await.expect("anlegen");
+        let ordner = format!("{konto}/INBOX");
+        {
+            let mut speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .expect("Ordner");
+            let zeilen: Vec<_> = (0..3)
+                .map(|stelle| mail_store::Nachrichtenzeile {
+                    id: format!("{ordner}/{stelle}"),
+                    konto_id: konto.clone(),
+                    ordner_id: ordner.clone(),
+                    server_kennung: stelle.to_string(),
+                    message_id: None,
+                    thread_schluessel: "t".into(),
+                    betreff: "Angebot".into(),
+                    betreff_normalisiert: "angebot".into(),
+                    von_name: None,
+                    von_adresse: "a@beispiel.de".into(),
+                    gesendet_am: stelle,
+                    groesse: 1,
+                    flaggen: String::new(),
+                    gelesen: false,
+                    markiert: false,
+                    hat_anhang: false,
+                })
+                .collect();
+            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            for zeile in &zeilen {
+                speicher
+                    .koerper_schreiben(&zeile.id, Some("Text"), None, b"")
+                    .expect("Körper");
+            }
+        }
+
+        let setzen = |nummer: &str| {
+            kern.nachrichten_gelesen_setzen(
+                ordner.clone(),
+                "t".into(),
+                vec![format!("{ordner}/{nummer}")],
+                true,
+            )
+        };
+        setzen("1").await.expect("lokal gilt es auch ohne Netz");
+
+        let ungelesen: Vec<bool> = kern
+            .gespraech(ordner.clone(), "t".into())
+            .await
+            .expect("Gespräch")
+            .iter()
+            .map(|nachricht| nachricht.ungelesen)
+            .collect();
+        assert_eq!(ungelesen, [true, false, true]);
+        assert_eq!(
+            kern.offene_auftraege(konto.clone()).await.expect("offen"),
+            1
+        );
+        assert!(
+            setzen("9").await.is_err(),
+            "die gibt es in dem Gespräch nicht"
+        );
     }
 
     /// Der Nachbau auf einem Gerät mit Bestand von vor dem Index: in
