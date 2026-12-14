@@ -133,7 +133,8 @@ fn bereinigen(html: &str) -> String {
 
         let mut geschnitten = false;
         for element in [
-            "script", "iframe", "object", "embed", "link", "meta", "base",
+            "script", "iframe", "object", "embed", "link", "meta", "base", "frameset", "frame",
+            "select", "textarea",
         ] {
             if beginnt_mit_element(rest, element) {
                 rest = ueberspringe_element(rest, element);
@@ -142,6 +143,21 @@ fn bereinigen(html: &str) -> String {
             }
         }
         if geschnitten {
+            continue;
+        }
+
+        // Formulare: Nur die Marken fallen weg, ihr Inhalt bleibt. Manche
+        // Vorlagen schliessen die ganze Mail in ein `<form>` ein; mit dem
+        // Element verschwände der Text. Ein Feld oder Knopf in einer Mail
+        // dient nur einem Zweck — etwas an einen Fremden zu schicken.
+        if ["form", "input", "button"].iter().any(|element| {
+            beginnt_mit_element(rest, element) || beginnt_mit_element(rest, &format!("/{element}"))
+        }) {
+            let ende = rest
+                .find('>')
+                .map(|stelle| stelle + 1)
+                .unwrap_or(rest.len());
+            rest = &rest[ende..];
             continue;
         }
 
@@ -162,13 +178,19 @@ fn finde_ohne_gross(text: &str, zeichen: char) -> Option<usize> {
     text.find(zeichen)
 }
 
+/// Nur den Anfang vergleichen, nicht `rest.to_lowercase()`: Das wandelte
+/// bei JEDER Marke den ganzen Rest des Dokuments um — bei einem Newsletter
+/// mit 100 kB und tausenden Marken quadratisch viel Arbeit, und das bei
+/// jedem Öffnen, seit der Kern beim Lesen noch einmal bereinigt.
 fn beginnt_mit_element(rest: &str, element: &str) -> bool {
-    let klein = rest.to_lowercase();
-    klein.starts_with(&format!("<{element}"))
-        && klein[element.len() + 1..]
-            .chars()
-            .next()
-            .is_none_or(|zeichen| zeichen.is_whitespace() || zeichen == '>' || zeichen == '/')
+    let bytes = rest.as_bytes();
+    let laenge = element.len();
+    bytes.len() > laenge
+        && bytes[0] == b'<'
+        && bytes[1..=laenge].eq_ignore_ascii_case(element.as_bytes())
+        && bytes.get(laenge + 1).is_none_or(|zeichen| {
+            zeichen.is_ascii_whitespace() || *zeichen == b'>' || *zeichen == b'/'
+        })
 }
 
 fn ueberspringe_element<'a>(rest: &'a str, element: &str) -> &'a str {
@@ -301,6 +323,11 @@ pub fn als_koerper(text: Option<String>, html: Option<String>) -> Koerper {
         // wird trotzdem aus dem HTML gewonnen und nicht aus dem Textteil —
         // sonst zeigen zwei Oberflächen zwei verschiedene Inhalte.
         (_, Some(html)) => {
+            // Noch einmal bereinigen, obwohl es beim Zerlegen schon geschah:
+            // Was vor einer Verschärfung des Bereinigers in die Datenbank
+            // kam, liegt dort in der alten Fassung. Doppelt bereinigen
+            // ändert sauberes HTML nicht.
+            let html = bereinigen(&html);
             let dokument = crate::dokument::aus_html(&html);
             // Der Ersatztext kommt aus dem DOKUMENT, nicht aus dem HTML:
             // Sonst zeigen Vorschau und geöffnete Mail zwei verschiedene
@@ -309,6 +336,7 @@ pub fn als_koerper(text: Option<String>, html: Option<String>) -> Koerper {
             Koerper::Html {
                 dokument,
                 text_ersatz,
+                html,
             }
         }
         (Some(text), None) => Koerper::Text { inhalt: text },
@@ -360,6 +388,51 @@ mod tests {
                 "blieb stehen: {boese} → {sauber}"
             );
             assert!(sauber.contains("Text"));
+        }
+    }
+
+    #[test]
+    fn formulare_verlieren_ihre_marken_aber_nicht_den_text() {
+        let sauber = bereinigen(
+            r#"<form action="https://fremd.de/abschicken" method="post"><p>Ihre Meinung</p><input type="text" name="x"><textarea>vorbelegt</textarea><select><option>a</option></select><button type="submit">Senden</button></form>"#,
+        );
+        let klein = sauber.to_lowercase();
+        for weg in [
+            "<form",
+            "</form",
+            "<input",
+            "<textarea",
+            "<select",
+            "<button",
+            "fremd.de",
+            "vorbelegt",
+        ] {
+            assert!(!klein.contains(weg), "{weg} blieb stehen: {sauber}");
+        }
+        assert!(
+            sauber.contains("Ihre Meinung") && sauber.contains("Senden"),
+            "{sauber}"
+        );
+        // Bereinigen ist idempotent: Der Kern bereinigt beim Lesen noch
+        // einmal, und sauberes HTML darf sich dabei nicht ändern.
+        assert_eq!(bereinigen(&sauber), sauber);
+    }
+
+    #[test]
+    fn das_html_im_koerper_ist_bereinigt() {
+        // Auch HTML, das vor einer Verschärfung in die Datenbank kam.
+        let koerper = als_koerper(
+            None,
+            Some(r#"<p>Hallo</p><form action="https://fremd.de"><input name="a"></form><script>x()</script>"#.to_owned()),
+        );
+        match koerper {
+            Koerper::Html { html, .. } => {
+                assert!(html.contains("Hallo"));
+                for weg in ["<form", "<input", "<script", "fremd.de"] {
+                    assert!(!html.contains(weg), "{weg}: {html}");
+                }
+            }
+            andere => panic!("falscher Körper: {andere:?}"),
         }
     }
 
