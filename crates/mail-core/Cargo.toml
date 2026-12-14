@@ -42,4 +42,4 @@ mail-core = { path = ".", features = ["test-support"] }
 # zu verbrauchen.
 mail-proto = { workspace = true, features = ["test-support"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }

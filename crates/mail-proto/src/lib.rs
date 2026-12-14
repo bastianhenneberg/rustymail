@@ -188,6 +188,36 @@ pub enum Protokollfehler {
 
 pub type Ergebnis<T> = Result<T, Protokollfehler>;
 
+/// Was eine `Klingel` nach dem Warten zu sagen hat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Meldung {
+    /// Der Server hat etwas gemeldet: neue Post, geänderte Flaggen,
+    /// Verschwundenes. Was genau, sagt der nächste Abgleich — die Klingel
+    /// läutet nur.
+    Geaendert,
+    /// Die Wartezeit ist um, ohne dass etwas kam. Die Verbindung steht noch;
+    /// wer weiter warten will, ruft `warten` noch einmal (und erneuert damit
+    /// bei IMAP das IDLE, bevor der Server es nach 30 Minuten verwirft).
+    Still,
+}
+
+/// Ein Weg, auf dem der Server von sich aus meldet, dass sich etwas getan
+/// hat — IMAP IDLE (RFC 2177) oder JMAP-Push über Server-Sent Events
+/// (RFC 8620 §7.3).
+///
+/// Sie hat eine **eigene** Verbindung. Auf der gemerkten Verbindung des
+/// Backends liefe sonst jeder Befehl hinter dem IDLE an, das nie von selbst
+/// endet.
+///
+/// Ein Fehler heisst: Die Verbindung ist weg. Die Klingel ist danach nicht
+/// mehr zu gebrauchen; wer weiter hören will, holt eine neue. Ebenso, wenn
+/// ein `warten` abgebrochen (fallengelassen) wird — mitten im IDLE weiss
+/// niemand, in welchem Zustand die Verbindung steht.
+#[async_trait]
+pub trait Klingel: Send {
+    async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung>;
+}
+
 /// Was der Kern von einem Postfach braucht — und nicht mehr.
 #[async_trait]
 pub trait Kontobackend: Send + Sync {
@@ -213,6 +243,15 @@ pub trait Kontobackend: Send + Sync {
         _stand: &Stand,
         _bekannte: &[String],
     ) -> Ergebnis<Option<Aenderungen>> {
+        Ok(None)
+    }
+
+    /// Eine Klingel für den Ordner `pfad` — oder `None`, wenn der Server
+    /// nichts von sich aus meldet (kein IDLE, keine `eventSourceUrl`). Dann
+    /// bleibt dem Aufrufer nur, im Takt zu fragen; die Vorgabe sagt genau
+    /// das. Bei JMAP gilt sie für das ganze Konto, `pfad` ist dort ohne
+    /// Belang.
+    async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
         Ok(None)
     }
 

@@ -881,6 +881,19 @@ impl Speicher {
         Ok(())
     }
 
+    /// Die Ordner eines Kontos, die schon einmal abgeglichen wurden — nur an
+    /// ihnen lässt sich im Hintergrund billig nachfragen. Einen Ordner, den
+    /// nie jemand geöffnet hat, lädt der Hintergrund nicht ungefragt voll.
+    pub fn abgeglichene_ordner(&self, konto_id: &str) -> Ergebnis<Vec<String>> {
+        let mut befehl = self.verbindung().prepare(
+            "SELECT id FROM ordner WHERE konto_id = ?1 AND abgeglichen_am IS NOT NULL ORDER BY id",
+        )?;
+        let ordner = befehl
+            .query_map([konto_id], |zeile| zeile.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ordner)
+    }
+
     /// Die Serverkennungen aller Nachrichten, die lokal in einem Ordner liegen.
     pub fn server_kennungen(&self, ordner_id: &str) -> Ergebnis<Vec<String>> {
         let mut befehl = self

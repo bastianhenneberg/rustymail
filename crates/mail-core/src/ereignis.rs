@@ -13,7 +13,16 @@ use crate::ansicht::{Gesundheit, ThreadZeile};
 pub enum Ereignis {
     /// Ein Abgleich läuft. Die Oberfläche zeigt einen Streifen, keine Sperre.
     AbgleichLaeuft { konto_id: String, ordner_id: String },
-    AbgleichFertig { konto_id: String, ordner_id: String, neue: u32 },
+    /// `neue`: wie viele Kopfzeilen der Server geliefert hat. `geaendert`:
+    /// ob sich im Bestand etwas getan hat (neu, Flaggen, entfernt) — nur dann
+    /// muss eine Liste neu gelesen werden. Der Beobachter gleicht im Takt ab,
+    /// und meistens ist nichts passiert.
+    AbgleichFertig {
+        konto_id: String,
+        ordner_id: String,
+        neue: u32,
+        geaendert: bool,
+    },
     /// Zeilen haben sich geändert — neue Mail, gelesen, markiert, verschoben.
     /// Die Oberfläche tauscht genau diese Zeilen, nicht die Liste.
     ZeilenGeaendert { ordner_id: String, zeilen: Vec<ThreadZeile> },

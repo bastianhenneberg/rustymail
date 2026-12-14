@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 
 use crate::zeitpunkt;
 use crate::{
-    Aenderungen, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite, Stand,
+    Aenderungen, Ergebnis, Flagge, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
+    Protokollfehler, Seite, Stand,
 };
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
@@ -36,6 +37,9 @@ struct Sitzung {
     /// Ob der Server Senden über JMAP anbietet. Nicht jeder tut es —
     /// manche lesen nur und erwarten SMTP für den Versand.
     kann_senden: bool,
+    /// `eventSourceUrl` (RFC 8620 §7.3): die Vorlage für den Push-Strom.
+    /// Ohne sie bleibt nur der Takt.
+    ereignis_vorlage: Option<String>,
 }
 
 /// Was eine Zeile der Gesprächsliste von einer Email braucht.
@@ -150,6 +154,11 @@ impl JmapBackend {
                 let kann_senden = dokument
                     .pointer("/capabilities/urn:ietf:params:jmap:submission")
                     .is_some();
+                let ereignis_vorlage = dokument
+                    .get("eventSourceUrl")
+                    .and_then(Value::as_str)
+                    .filter(|vorlage| !vorlage.is_empty())
+                    .map(|vorlage| self.vervollstaendigen(vorlage));
 
                 Ok(Sitzung {
                     api_adresse,
@@ -157,6 +166,7 @@ impl JmapBackend {
                     upload_vorlage,
                     konto_id,
                     kann_senden,
+                    ereignis_vorlage,
                 })
             })
             .await
@@ -836,6 +846,46 @@ impl Kontobackend for JmapBackend {
         }
     }
 
+    async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
+        let Some(vorlage) = self.sitzung().await?.ereignis_vorlage.clone() else {
+            tracing::info!(basis = %self.basis, "JMAP-Server ohne eventSourceUrl — es bleibt der Takt");
+            return Ok(None);
+        };
+        // Nur Email und Mailbox: Das sind die Typen, nach denen ein Abgleich
+        // fragt. `closeafter=no` hält den Strom offen; `ping` lässt den
+        // Server ein Lebenszeichen schicken, an dessen Ausbleiben eine tote
+        // Verbindung zu erkennen ist.
+        let adresse = vorlage
+            .replace("{types}", "Email,Mailbox")
+            .replace("{closeafter}", "no")
+            .replace("{ping}", &PING.as_secs().to_string());
+        let antwort = self
+            .klient
+            .get(&adresse)
+            .basic_auth(&self.benutzer, Some(&self.geheimnis))
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .send()
+            .await
+            .map_err(|fehler| Protokollfehler::NichtErreichbar(format!("Push: {fehler}")))?;
+        if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(Protokollfehler::AnmeldungAbgelehnt(
+                "JMAP-Push abgelehnt".to_owned(),
+            ));
+        }
+        if !antwort.status().is_success() {
+            return Err(Protokollfehler::NichtErreichbar(format!(
+                "Push: HTTP {}",
+                antwort.status()
+            )));
+        }
+        tracing::debug!(basis = %self.basis, "JMAP-Klingel steht");
+        Ok(Some(Box::new(JmapKlingel {
+            antwort,
+            puffer: Vec::new(),
+            lebenszeichen: tokio::time::Instant::now(),
+        })))
+    }
+
     async fn pruefen(&self) -> Ergebnis<()> {
         self.ordner().await?;
         // Kein Fehler, wenn der Server JMAP-Senden nicht anbietet: Dann
@@ -845,6 +895,104 @@ impl Kontobackend for JmapBackend {
             tracing::warn!("JMAP-Server bietet kein Senden an");
         }
         Ok(())
+    }
+}
+
+/// Wie oft der Server ein Lebenszeichen in den Push-Strom schreiben soll.
+const PING: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Kommt so lange gar nichts — nicht einmal ein Ping —, gilt der Strom als
+/// tot. Zwei Pings und etwas Luft: Ein einzelner verspäteter soll nicht
+/// gleich eine neue Verbindung kosten.
+const STILLE_TOT: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// JMAP-Push über Server-Sent Events, von Hand gelesen: Das Format sind
+/// Zeilen `event:` und `data:`, getrennt durch eine Leerzeile — dafür keine
+/// eigene Abhängigkeit.
+pub struct JmapKlingel {
+    antwort: reqwest::Response,
+    /// Was vom Strom gelesen, aber noch keine vollständige Nachricht ist.
+    puffer: Vec<u8>,
+    /// Wann zuletzt irgendetwas kam.
+    lebenszeichen: tokio::time::Instant,
+}
+
+/// Eine vollständige SSE-Nachricht vorn aus dem Puffer, falls schon da.
+/// Gibt den Ereignisnamen zurück (`message`, wenn keiner angegeben ist).
+fn sse_nachricht(puffer: &mut Vec<u8>) -> Option<String> {
+    let ende = puffer
+        .windows(2)
+        .position(|zwei| zwei == b"\n\n")
+        .map(|stelle| (stelle, 2))
+        .into_iter()
+        .chain(
+            puffer
+                .windows(4)
+                .position(|vier| vier == b"\r\n\r\n")
+                .map(|stelle| (stelle, 4)),
+        )
+        .min_by_key(|(stelle, _)| *stelle)?;
+    let nachricht: Vec<u8> = puffer.drain(..ende.0 + ende.1).collect();
+    let text = String::from_utf8_lossy(&nachricht);
+    let mut name = None;
+    let mut daten = false;
+    for zeile in text.lines() {
+        if let Some(wert) = zeile.strip_prefix("event:") {
+            name = Some(wert.trim().to_owned());
+        } else if zeile.starts_with("data:") {
+            daten = true;
+        }
+    }
+    // Nur Kommentare (`: …`) oder leer: keine Nachricht, aber verbraucht.
+    if name.is_none() && !daten {
+        return Some(String::new());
+    }
+    Some(name.unwrap_or_else(|| "message".to_owned()))
+}
+
+#[async_trait]
+impl Klingel for JmapKlingel {
+    async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung> {
+        let ende = tokio::time::Instant::now() + hoechstens;
+        loop {
+            // Erst, was schon im Puffer liegt. Kamen mehrere Änderungen
+            // auf einmal, läutet es EINMAL — ein Abgleich holt sie alle.
+            let mut geaendert = false;
+            while let Some(name) = sse_nachricht(&mut self.puffer) {
+                // `state` ist die Zustandsänderung (RFC 8620 §7.3); ein
+                // Server, der den Namen weglässt, schickt sie als `message`.
+                // `ping` und Kommentare sind nur Lebenszeichen.
+                if name == "state" || name == "message" {
+                    geaendert = true;
+                }
+            }
+            if geaendert {
+                return Ok(Meldung::Geaendert);
+            }
+
+            let tot_ab = self.lebenszeichen + STILLE_TOT;
+            let bis = ende.min(tot_ab);
+            match tokio::time::timeout_at(bis, self.antwort.chunk()).await {
+                Ok(Ok(Some(stueck))) => {
+                    self.lebenszeichen = tokio::time::Instant::now();
+                    self.puffer.extend_from_slice(&stueck);
+                }
+                Ok(Ok(None)) => {
+                    return Err(Protokollfehler::NichtErreichbar(
+                        "der Server hat den Push-Strom beendet".to_owned(),
+                    ));
+                }
+                Ok(Err(fehler)) => {
+                    return Err(Protokollfehler::NichtErreichbar(format!("Push: {fehler}")));
+                }
+                Err(_) if tokio::time::Instant::now() >= tot_ab => {
+                    return Err(Protokollfehler::NichtErreichbar(
+                        "Push-Strom ohne Lebenszeichen".to_owned(),
+                    ));
+                }
+                Err(_) => return Ok(Meldung::Still),
+            }
+        }
     }
 }
 
@@ -1207,6 +1355,163 @@ mod tests {
         assert!(
             weitere.stand.is_none(),
             "nur die erste Seite trägt einen Stand"
+        );
+    }
+
+    /// Ein Server mit Push-Strom: `/.well-known/jmap` nennt eine
+    /// `eventSourceUrl`, und was der Test in den Kanal legt, geht wörtlich in
+    /// den offenen Strom. Fällt der Kanal, legt der Server auf.
+    async fn push_nachahmer() -> (
+        String,
+        tokio::sync::mpsc::UnboundedSender<&'static str>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let horcher = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binden");
+        let basis = format!("http://{}", horcher.local_addr().expect("Adresse"));
+        let (sender, empfaenger) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
+        let empfaenger = Arc::new(tokio::sync::Mutex::new(empfaenger));
+        let anfragen = Arc::new(Mutex::new(Vec::new()));
+        let mitschrift = anfragen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut strom, _)) = horcher.accept().await else {
+                    return;
+                };
+                let mut puffer = Vec::new();
+                let mut stueck = [0u8; 4096];
+                while !puffer.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    puffer.extend_from_slice(&stueck[..n]);
+                }
+                let zeile = String::from_utf8_lossy(&puffer)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
+                mitschrift.lock().unwrap().push(zeile.clone());
+                if zeile.contains("/.well-known/jmap") {
+                    let text = json!({
+                        "apiUrl": "/api",
+                        "eventSourceUrl": "/ereignisse?types={types}&closeafter={closeafter}&ping={ping}",
+                        "primaryAccounts": { "urn:ietf:params:jmap:mail": "konto1" }
+                    })
+                    .to_string();
+                    let _ = strom
+                        .write_all(
+                            format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                                 Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                                text.len()
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
+                    continue;
+                }
+                let empfaenger = empfaenger.clone();
+                tokio::spawn(async move {
+                    let _ = strom
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                              Connection: close\r\n\r\n",
+                        )
+                        .await;
+                    let mut empfaenger = empfaenger.lock().await;
+                    while let Some(teil) = empfaenger.recv().await {
+                        if strom.write_all(teil.as_bytes()).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        (basis, sender, anfragen)
+    }
+
+    #[tokio::test]
+    async fn push_laeutet_bei_zustandsaenderung_und_nicht_beim_ping() {
+        let (basis, strom, anfragen) = push_nachahmer().await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let mut klingel = backend
+            .klingel("egal")
+            .await
+            .expect("Klingel")
+            .expect("Server kann Push");
+
+        strom
+            .send("event: ping\ndata: {\"interval\":30}\n\n")
+            .unwrap();
+        let meldung = klingel
+            .warten(std::time::Duration::from_millis(300))
+            .await
+            .expect("warten");
+        assert_eq!(meldung, Meldung::Still, "ein Ping ist keine Änderung");
+
+        // Zwei Änderungen in einem Stück, eine davon mit CRLF: läutet
+        // einmal, nicht zweimal.
+        strom
+            .send(
+                "event: state\ndata: {\"@type\":\"StateChange\",\"changed\":{\"konto1\":{\"Email\":\"s2\"}}}\n\n\
+                 event: state\r\ndata: {\"@type\":\"StateChange\"}\r\n\r\n",
+            )
+            .unwrap();
+        let start = std::time::Instant::now();
+        let meldung = klingel
+            .warten(std::time::Duration::from_secs(5))
+            .await
+            .expect("warten");
+        assert_eq!(meldung, Meldung::Geaendert);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        let meldung = klingel
+            .warten(std::time::Duration::from_millis(200))
+            .await
+            .expect("warten");
+        assert_eq!(meldung, Meldung::Still, "beide Änderungen in einem Läuten");
+
+        let ereignisse = anfragen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|z| z.contains("/ereignisse"))
+            .cloned()
+            .expect("Push-Strom angefragt");
+        assert!(
+            ereignisse.contains("types=Email,Mailbox&closeafter=no&ping=30"),
+            "{ereignisse}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ein_beendeter_push_strom_ist_ein_verbindungsfehler() {
+        let (basis, strom, _) = push_nachahmer().await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let mut klingel = backend.klingel("egal").await.unwrap().unwrap();
+        drop(strom);
+        let fehler = klingel
+            .warten(std::time::Duration::from_secs(5))
+            .await
+            .expect_err("Ende des Stroms");
+        assert!(
+            matches!(fehler, Protokollfehler::NichtErreichbar(_)),
+            "{fehler:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ohne_event_source_keine_klingel() {
+        let (basis, _) = nachahmer(Arc::new(|_, _| json!({}))).await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        assert!(
+            backend
+                .klingel("egal")
+                .await
+                .expect("kein Fehler")
+                .is_none()
         );
     }
 }

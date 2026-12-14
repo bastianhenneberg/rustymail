@@ -24,8 +24,8 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler,
-    Seite, Stand, Verschluesselung, Zugang,
+    Aenderungen, Anmeldeart, Ergebnis, Flagge, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
+    Protokollfehler, Seite, Stand, Verschluesselung, Zugang,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -462,6 +462,107 @@ impl ImapBackend {
     }
 }
 
+impl ImapBackend {
+    /// Wie `Kontobackend::klingel`, aber mit dem eigenen Typ — für Tests,
+    /// die die Verbindung der Klingel kappen wollen.
+    pub async fn klingel_imap(&self, pfad: &str) -> Ergebnis<Option<ImapKlingel>> {
+        // Eigene Anmeldung, NICHT die gemerkte Sitzung: Während des IDLE
+        // nimmt die Verbindung keinen anderen Befehl an.
+        let mut sitzung = self.anmelden().await?;
+        let faehigkeiten = sitzung.capabilities().await.map_err(uebersetze)?;
+        if sitzung.get_ref().zu {
+            return Err(verbindung_weg());
+        }
+        if !faehigkeiten.has_str("IDLE") {
+            tracing::info!(host = %self.zugang.host, "Server kann kein IDLE — es bleibt der Takt");
+            let _ = sitzung.logout().await;
+            return Ok(None);
+        }
+        // EXAMINE und nicht SELECT: Die Klingel liest nie, und ein
+        // schreibgeschützt geöffneter Ordner kann auch kein `\Recent`
+        // verbrauchen, das ein anderes Gerät noch sehen will.
+        sitzung.examine(pfad).await.map_err(uebersetze)?;
+        if sitzung.get_ref().zu {
+            return Err(verbindung_weg());
+        }
+        tracing::debug!(host = %self.zugang.host, %pfad, "IMAP-Klingel steht");
+        Ok(Some(ImapKlingel {
+            sitzung: Some(sitzung),
+        }))
+    }
+}
+
+/// So lange darf das Beenden eines IDLE (DONE und die getaggte Antwort)
+/// höchstens dauern. Eine Verbindung, die im Schlaf des Rechners gestorben
+/// ist, nimmt DONE klaglos in den Sendepuffer — und die Antwort käme erst,
+/// wenn TCP nach einer Viertelstunde aufgibt.
+const IDLE_BEENDEN_FRIST: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn verbindung_weg() -> Protokollfehler {
+    Protokollfehler::NichtErreichbar("der Server hat die Verbindung geschlossen".to_owned())
+}
+
+/// IMAP IDLE auf einer eigenen Verbindung.
+pub struct ImapKlingel {
+    /// `None`, nachdem ein `warten` abgebrochen wurde oder gescheitert ist:
+    /// Die Sitzung steckte da im IDLE-Griff und ist mit ihm gegangen.
+    sitzung: Option<Sitzung>,
+}
+
+impl ImapKlingel {
+    /// Nur für Tests: lässt die Verbindung so sterben, wie ein Server sie
+    /// still schliesst.
+    #[cfg(feature = "test-support")]
+    pub fn kappen(&mut self) {
+        if let Some(sitzung) = self.sitzung.as_mut() {
+            sitzung.get_mut().gekappt = true;
+        }
+    }
+}
+
+#[async_trait]
+impl Klingel for ImapKlingel {
+    async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung> {
+        let sitzung = self.sitzung.take().ok_or_else(|| {
+            Protokollfehler::NichtErreichbar("die Klingel wurde unterbrochen".to_owned())
+        })?;
+        let mut griff = sitzung.idle();
+        griff.init().await.map_err(uebersetze)?;
+        if griff.as_mut().zu {
+            return Err(verbindung_weg());
+        }
+        let antwort = {
+            // Den Stopp-Knopf festhalten: Fällt er, endet das Warten sofort
+            // mit „unterbrochen".
+            let (warten, _stopp) = griff.wait_with_timeout(hoechstens);
+            warten.await
+        };
+        // async-imap meldet das Ende des Stroms als „von Hand unterbrochen" —
+        // dieselbe Stille wie bei jedem anderen Befehl. Die Wache weiss es.
+        if griff.as_mut().zu {
+            return Err(verbindung_weg());
+        }
+        let meldung = match antwort.map_err(uebersetze)? {
+            async_imap::extensions::idle::IdleResponse::NewData(_) => Meldung::Geaendert,
+            async_imap::extensions::idle::IdleResponse::Timeout => Meldung::Still,
+            async_imap::extensions::idle::IdleResponse::ManualInterrupt => {
+                return Err(verbindung_weg());
+            }
+        };
+        let sitzung = tokio::time::timeout(IDLE_BEENDEN_FRIST, griff.done())
+            .await
+            .map_err(|_| {
+                Protokollfehler::NichtErreichbar("IDLE endet nicht — Verbindung tot".to_owned())
+            })?
+            .map_err(uebersetze)?;
+        if sitzung.get_ref().zu {
+            return Err(verbindung_weg());
+        }
+        self.sitzung = Some(sitzung);
+        Ok(meldung)
+    }
+}
+
 /// Mehr Neues als das holt der Änderungsweg nicht einzeln nach — dann ist
 /// der volle Abgleich (die neuesten 200) ohnehin das Richtige.
 const NEU_HOECHSTENS: u32 = 200;
@@ -881,6 +982,13 @@ impl Kontobackend for ImapBackend {
             .map_err(uebersetze_smtp)?;
 
         Ok(())
+    }
+
+    async fn klingel(&self, pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
+        Ok(self
+            .klingel_imap(pfad)
+            .await?
+            .map(|klingel| Box::new(klingel) as Box<dyn Klingel>))
     }
 
     async fn pruefen(&self) -> Ergebnis<()> {
