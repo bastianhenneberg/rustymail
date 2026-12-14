@@ -27,7 +27,9 @@ image = { version = "0.25", default-features = false }
 # Grenze zu überbrücken.
 mail-core.workspace = true
 keyring.workspace = true
-tokio = { workspace = true }
+# `net` und `io-util` für den Lauscher, zu dem der Browser nach der Anmeldung
+# bei Google oder Microsoft zurückkehrt.
+tokio = { workspace = true, features = ["net", "io-util"] }
 tracing.workspace = true
 # `env-filter` ist KEIN Vorgabe-Feature. Ohne es wertet `fmt::init()` die
 # Ziel-Angaben in RUST_LOG nicht aus — `RUST_LOG=mail_core=debug` bleibt

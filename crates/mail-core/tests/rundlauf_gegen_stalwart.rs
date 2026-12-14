@@ -139,6 +139,7 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
                 benutzer: benutzer.clone(),
                 verschluesselung: Verschluesselung::Tls,
                 anmeldeart: Anmeldeart::Passwort,
+                anbieter: None,
                 jmap_sitzung: None,
                 // Einlieferung über 465 mit direktem TLS. 587 lauscht auf
                 // dieser Maschine nicht, und 25 bietet kein AUTH.

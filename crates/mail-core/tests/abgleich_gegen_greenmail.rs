@@ -78,6 +78,7 @@ fn entwurf() -> Kontoentwurf {
             benutzer: BENUTZER.into(),
             verschluesselung: Verschluesselung::Tls,
             anmeldeart: mail_core::Anmeldeart::Passwort,
+            anbieter: None,
             jmap_sitzung: None,
             smtp_host: None,
             smtp_port: None,

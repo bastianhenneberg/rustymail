@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::registrierung::Anbieter;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Protokoll {
@@ -39,8 +41,9 @@ impl Protokoll {
 pub enum Anmeldeart {
     #[default]
     Passwort,
-    /// SASL XOAUTH2 — das, was Gmail und Outlook verlangen. Im Tresor steht
-    /// dann ein Zugriffstoken, das nach rund einer Stunde abläuft.
+    /// SASL XOAUTH2 — das, was Gmail und Outlook verlangen. Steht auch ein
+    /// `anbieter` dabei, liegt im Tresor das Refresh-Token, und der Kern holt
+    /// sich damit Zugriffstoken; ohne gilt der Tresorinhalt als Token selbst.
     XOauth2,
 }
 
@@ -75,6 +78,10 @@ pub struct Verbindungsdaten {
     /// gelesen wird — und ob er ablaufen kann.
     #[serde(default)]
     pub anmeldeart: Anmeldeart,
+    /// Bei wem sich das Konto im Browser anmeldet. Gesetzt nur von
+    /// `Kern::anmeldung_abschliessen`.
+    #[serde(default)]
+    pub anbieter: Option<Anbieter>,
     #[serde(default)]
     pub smtp_host: Option<String>,
     #[serde(default)]

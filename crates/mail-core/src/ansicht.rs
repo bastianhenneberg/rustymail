@@ -32,6 +32,11 @@ pub enum Gesundheit {
     Kaputt {
         grund: String,
     },
+    /// Der Zugriff ist widerrufen oder verfallen (nur bei Anmeldung im
+    /// Browser). Warten hilft nicht: Die Oberfläche bietet „Neu anmelden" an.
+    AnmeldungNoetig {
+        grund: String,
+    },
     /// Noch nie verbunden.
     Unbekannt,
 }

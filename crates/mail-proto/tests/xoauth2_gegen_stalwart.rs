@@ -1,9 +1,9 @@
 //! XOAUTH2 gegen den echten Stalwart.
 //!
-//! Warum nicht gegen GreenMail: Der verlangt die Anmeldedaten in derselben
-//! Zeile (SASL-IR), `async-imap` schickt sie erst nach der Aufforderung.
-//! Stalwart beherrscht beide Formen — gemessen am 12.11.2026: Auf
-//! `AUTHENTICATE XOAUTH2` ohne Daten antwortet er mit `+ `.
+//! Die gelungene Anmeldung prüft inzwischen `oauth_gegen_greenmail` in
+//! mail-core: Seit die Anmeldedaten in derselben Zeile stehen (SASL-IR),
+//! nimmt GreenMail sie an. Stalwart beherrscht beide Formen (gemessen am
+//! 12.11.2026); hier bleibt das echte Zertifikat und die echte Ablehnung.
 //!
 //! Warum nicht gegen eine Attrappe: Ein selbstgebauter IMAP-Server prüft am
 //! Ende das eigene Verständnis des Protokolls, nicht das des Servers. Die

@@ -14,13 +14,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use mail_proto::{Kontobackend, Zugang};
 use mail_store::{KontoZeile, Speicher};
 
 use crate::abgleich;
 use crate::anhang::{self, Anhanginhalt};
+use crate::anmeldung::{ANMELDUNG_NOETIG, ANMELDUNG_NOETIG_TEXT, Anmeldungen};
 use crate::ansicht::Adresse;
 use crate::ansicht::{
     Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Suchergebnis,
@@ -56,8 +57,12 @@ pub struct Kern {
     /// Anmeldung — gemessen am 14.12.2026 rund 100 ms je Schritt, auch für
     /// Anfragen, die selbst nur einen Bruchteil davon brauchen.
     backends: Mutex<HashMap<String, Arc<dyn Kontobackend>>>,
-    tresor: Arc<dyn Tresor>,
-    hoerer: Arc<dyn EreignisHoerer>,
+    pub(crate) tresor: Arc<dyn Tresor>,
+    pub(crate) hoerer: Arc<dyn EreignisHoerer>,
+    /// Laufende Browser-Anmeldungen und die Zugriffstoken danach.
+    pub(crate) anmeldungen: Anmeldungen,
+    /// Für die Tokenquelle in den Backends, die zum Kern zurück muss.
+    pub(crate) selbst: Weak<Kern>,
     /// Eine Sperre je Ordner für `abgleichen`. Der Beobachter gleicht im
     /// Hintergrund ab, die Oberfläche beim Ordnerwechsel — gleichzeitig auf
     /// demselben Ordner rechneten beide vom selben alten Stand aus.
@@ -84,11 +89,13 @@ impl Kern {
                 }
             })?;
 
-        Ok(Arc::new(Self {
+        Ok(Arc::new_cyclic(|selbst| Self {
             speicher: Mutex::new(speicher),
             backends: Mutex::new(HashMap::new()),
             tresor,
             hoerer,
+            anmeldungen: Anmeldungen::default(),
+            selbst: selbst.clone(),
             abgleich_sperren: Mutex::new(HashMap::new()),
         }))
     }
@@ -190,7 +197,7 @@ impl Kern {
     pub async fn konto_bearbeiten(
         &self,
         konto_id: String,
-        aenderung: Kontoaenderung,
+        mut aenderung: Kontoaenderung,
     ) -> Ergebnis<()> {
         self.backend_vergessen(&konto_id);
         let adresse = aenderung.adresse.trim().to_owned();
@@ -207,6 +214,13 @@ impl Kern {
 
         let alt = self.konto_zeile(&konto_id)?;
         let alte_verbindung = verbindungsdaten_lesen(&alt).ok();
+        // Server und Zugang eines im Browser angemeldeten Kontos gehören der
+        // Anmeldung. Ein hier eingetipptes Passwort überschriebe das
+        // Refresh-Token, und das Konto wäre ausgesperrt.
+        if let Some(vorher) = alte_verbindung.as_ref().filter(|v| v.anbieter.is_some()) {
+            aenderung.verbindung = vorher.clone();
+            aenderung.geheimnis = None;
+        }
         let neues_protokoll = aenderung.protokoll.als_text();
         let server_gewechselt = alt.protokoll != neues_protokoll
             || alte_verbindung.as_ref().is_none_or(|vorher| {
@@ -299,6 +313,12 @@ impl Kern {
         };
         let (gesundheit, merken) = match ergebnis {
             Ok(()) => (Gesundheit::Gut, "gut".to_owned()),
+            Err(_) if self.abgewiesen(&konto_id).await => (
+                Gesundheit::AnmeldungNoetig {
+                    grund: ANMELDUNG_NOETIG_TEXT.to_owned(),
+                },
+                ANMELDUNG_NOETIG.to_owned(),
+            ),
             Err(fehler) => {
                 let grund = fehler.to_string();
                 (
@@ -325,11 +345,25 @@ impl Kern {
         entwurf: Kontoentwurf,
         konto_id: Option<String>,
     ) -> Ergebnis<Gesundheit> {
-        let geheimnis = match (entwurf.geheimnis.is_empty(), konto_id) {
-            (true, Some(konto_id)) => self.zugang(&konto_id)?.1,
-            _ => entwurf.geheimnis.clone(),
+        let backend = match (entwurf.geheimnis.is_empty(), konto_id) {
+            // Im Browser angemeldet: Geprüft wird der gespeicherte Zugang,
+            // denn einen anderen kann das Formular nicht eingeben.
+            (_, Some(konto_id)) if entwurf.verbindung.anbieter.is_some() => {
+                self.backend_neu(&konto_id)?
+            }
+            (true, Some(konto_id)) => backend_bauen(
+                entwurf.protokoll,
+                &entwurf.verbindung,
+                self.zugang(&konto_id)?.1,
+                None,
+            ),
+            _ => backend_bauen(
+                entwurf.protokoll,
+                &entwurf.verbindung,
+                entwurf.geheimnis.clone(),
+                None,
+            ),
         };
-        let backend = backend_bauen(entwurf.protokoll, &entwurf.verbindung, geheimnis);
         Ok(match backend.pruefen().await {
             Ok(()) => Gesundheit::Gut,
             Err(fehler) => Gesundheit::Kaputt {
@@ -362,6 +396,7 @@ impl Kern {
                 was: format!("Konto {konto_id}"),
             });
         }
+        self.token_vergessen(&konto_id);
 
         // Der Tresoreintrag wird NACH der Zeile entfernt und sein Fehlschlag
         // nicht weitergegeben: Das Konto ist weg, und ein Geheimnis ohne
@@ -711,6 +746,12 @@ impl Kern {
         backend
             .senden(&versand, &konto.adresse, &empfaenger)
             .await?;
+
+        // Gmail und Microsoft legen selbst ab, was über ihren Postausgang
+        // geht. Eine zweite Kopie stünde doppelt in „Gesendet".
+        if verbindungsdaten_lesen(&konto)?.anbieter.is_some() {
+            return Ok(());
+        }
 
         // Ab hier ist die Mail weg. Was jetzt noch schiefgeht, darf den
         // Versand nicht nachträglich zum Fehler machen.
@@ -1584,14 +1625,27 @@ impl Kern {
     /// blockieren soll (IMAP arbeitet auf einer Verbindung eins nach dem
     /// anderen ab).
     fn backend_neu(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
+        let zeile = self.konto_zeile(konto_id)?;
+        let protokoll = Protokoll::aus_text(&zeile.protokoll);
+        let verbindung = verbindungsdaten_lesen(&zeile)?;
+        if verbindung.anbieter.is_some() {
+            // Kein Geheimnis mitgeben: Im Tresor steht das Refresh-Token, und
+            // das hat beim Mailserver nichts verloren.
+            let quelle = self.tokenquelle(konto_id);
+            return Ok(backend_bauen(
+                protokoll,
+                &verbindung,
+                String::new(),
+                Some(quelle),
+            ));
+        }
         let (verbindung, geheimnis) = self.zugang(konto_id)?;
-        let protokoll = Protokoll::aus_text(&self.konto_zeile(konto_id)?.protokoll);
-        Ok(backend_bauen(protokoll, &verbindung, geheimnis))
+        Ok(backend_bauen(protokoll, &verbindung, geheimnis, None))
     }
 
     /// Das gemerkte Backend verwerfen — nach jeder Änderung an Server,
     /// Anmeldung oder Passwort, sonst arbeitet es mit dem alten Zugang weiter.
-    fn backend_vergessen(&self, konto_id: &str) {
+    pub(crate) fn backend_vergessen(&self, konto_id: &str) {
         if let Ok(mut backends) = self.gemerkte_backends() {
             backends.remove(konto_id);
         }
@@ -1612,7 +1666,7 @@ impl Kern {
         })
     }
 
-    fn speicher(&self) -> Ergebnis<MutexGuard<'_, Speicher>> {
+    pub(crate) fn speicher(&self) -> Ergebnis<MutexGuard<'_, Speicher>> {
         // Eine vergiftete Sperre heisst: ein anderer Thread ist WÄHREND eines
         // Schreibvorgangs gestorben. Weiterarbeiten wäre Arbeiten auf einem
         // Stand, von dem niemand weiss, wie halb er ist.
@@ -1621,7 +1675,7 @@ impl Kern {
         })
     }
 
-    fn konto_zeile(&self, konto_id: &str) -> Ergebnis<KontoZeile> {
+    pub(crate) fn konto_zeile(&self, konto_id: &str) -> Ergebnis<KontoZeile> {
         self.speicher()?
             .konto(konto_id)
             .map_err(|fehler| Fehler::Speicher {
@@ -1679,7 +1733,7 @@ impl Kern {
     }
 }
 
-fn speicherfehler(fehler: mail_store::Speicherfehler) -> Fehler {
+pub(crate) fn speicherfehler(fehler: mail_store::Speicherfehler) -> Fehler {
     Fehler::Speicher {
         grund: fehler.to_string(),
     }
@@ -1692,12 +1746,14 @@ fn backend_bauen(
     protokoll: Protokoll,
     verbindung: &Verbindungsdaten,
     geheimnis: String,
+    quelle: Option<Arc<dyn mail_proto::Tokenquelle>>,
 ) -> Box<dyn Kontobackend> {
     let verschluesselung = match verbindung.verschluesselung {
         crate::konto::Verschluesselung::Tls => mail_proto::Verschluesselung::Tls,
         crate::konto::Verschluesselung::Starttls => mail_proto::Verschluesselung::Starttls,
     };
 
+    let smtp_port = verbindung.smtp_port.unwrap_or(465);
     let zugang = Zugang {
         host: verbindung.host.clone(),
         port: verbindung.port,
@@ -1713,11 +1769,15 @@ fn backend_bauen(
                 .smtp_host
                 .clone()
                 .unwrap_or_else(|| verbindung.host.clone()),
-            // 465 ist implizites TLS. 587 wäre STARTTLS — das kann der
-            // Client noch nicht, und ein stiller Rückfall darauf wäre
-            // eine Klartextverbindung.
-            port: verbindung.smtp_port.unwrap_or(465),
-            verschluesselung: mail_proto::Verschluesselung::Tls,
+            port: smtp_port,
+            // 465 ist implizites TLS, 587 STARTTLS (RFC 8314). Bietet der
+            // Server auf 587 kein STARTTLS an, ist das ein Fehler — einen
+            // Rückfall auf Klartext gibt es nicht.
+            verschluesselung: if smtp_port == 587 {
+                mail_proto::Verschluesselung::Starttls
+            } else {
+                mail_proto::Verschluesselung::Tls
+            },
         }),
     };
 
@@ -1727,13 +1787,13 @@ fn backend_bauen(
             // steht deshalb hier als cfg, nicht als Feld am Konto: Ein
             // Feld landete irgendwann als Haken in der Oberfläche.
             #[cfg(feature = "test-support")]
-            {
-                Box::new(mail_proto::imap::ImapBackend::neu_ungeprueft(zugang))
-            }
+            let backend = mail_proto::imap::ImapBackend::neu_ungeprueft(zugang);
             #[cfg(not(feature = "test-support"))]
-            {
-                Box::new(mail_proto::imap::ImapBackend::neu(zugang))
-            }
+            let backend = mail_proto::imap::ImapBackend::neu(zugang);
+            Box::new(match quelle {
+                Some(quelle) => backend.mit_tokenquelle(quelle),
+                None => backend,
+            })
         }
         Protokoll::Jmap => Box::new(mail_proto::jmap::JmapBackend::neu(
             // Ohne eigene Sitzungsadresse der Host selbst — JMAP findet
@@ -1757,7 +1817,7 @@ fn jmap_basis(host: &str, port: u16) -> String {
     }
 }
 
-fn verbindungsdaten_lesen(zeile: &KontoZeile) -> Ergebnis<Verbindungsdaten> {
+pub(crate) fn verbindungsdaten_lesen(zeile: &KontoZeile) -> Ergebnis<Verbindungsdaten> {
     let rohdaten = zeile
         .zugang_json
         .as_deref()
@@ -1777,6 +1837,9 @@ fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
         absendername: zeile.absendername,
         gesundheit: match zeile.gesundheit.as_deref() {
             Some("gut") => Gesundheit::Gut,
+            Some(ANMELDUNG_NOETIG) => Gesundheit::AnmeldungNoetig {
+                grund: ANMELDUNG_NOETIG_TEXT.to_owned(),
+            },
             Some(grund) => Gesundheit::Kaputt {
                 grund: grund.to_owned(),
             },
@@ -1816,7 +1879,7 @@ fn kennung_zerlegen(nachricht_id: &str) -> Ergebnis<(String, String)> {
         })
 }
 
-fn jetzt_ms() -> i64 {
+pub(crate) fn jetzt_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|dauer| dauer.as_millis() as i64)
@@ -1879,6 +1942,13 @@ fn ordner_mit_rolle(ordner: &[mail_proto::Ordner], rolle: &str) -> Option<String
             namen.contains(&voll.as_str())
                 || namen.contains(&letzter.as_str())
                 || namen.contains(&eintrag.name.to_lowercase().as_str())
+        })
+        // Gmail hat kein Archiv: Archivieren heisst dort, dass die Mail nur
+        // noch unter „Alle Nachrichten" (\All) steht.
+        .or_else(|| {
+            ordner
+                .iter()
+                .find(|eintrag| rolle == "archive" && eintrag.rolle.as_deref() == Some("all"))
         })
         .map(|eintrag| eintrag.pfad.clone())
 }
@@ -2062,6 +2132,7 @@ mod tests {
                 benutzer: "post@beispiel.de".into(),
                 verschluesselung: Verschluesselung::Tls,
                 anmeldeart: crate::konto::Anmeldeart::Passwort,
+                anbieter: None,
                 jmap_sitzung: None,
                 smtp_host: Some("localhost".into()),
                 smtp_port: Some(3465),
@@ -2575,6 +2646,34 @@ mod gesendet_tests {
                 "{name} nicht als {rolle} erkannt"
             );
         }
+    }
+
+    #[test]
+    fn archivieren_bei_gmail_heisst_alle_nachrichten() {
+        let gmail = [
+            ordner("INBOX", None),
+            ordner("[Gmail]/Alle Nachrichten", Some("all")),
+            ordner("[Gmail]/Papierkorb", Some("trash")),
+        ];
+        assert_eq!(
+            ordner_mit_rolle(&gmail, "archive").as_deref(),
+            Some("[Gmail]/Alle Nachrichten")
+        );
+        // Ein echtes Archiv geht vor, und für andere Rollen gilt das nicht.
+        let mit_archiv = [ordner("Alles", Some("all")), ordner("Archiv", None)];
+        assert_eq!(
+            ordner_mit_rolle(&mit_archiv, "archive").as_deref(),
+            Some("Archiv")
+        );
+        assert_eq!(ordner_mit_rolle(&gmail, "sent"), None);
+    }
+
+    #[test]
+    fn verbindungsdaten_von_vor_der_browser_anmeldung_bleiben_lesbar() {
+        let alt = r#"{"host":"h","port":993,"benutzer":"b","verschluesselung":"Tls",
+            "jmap_sitzung":null,"anmeldeart":"Passwort","smtp_host":null,"smtp_port":null}"#;
+        let daten: crate::Verbindungsdaten = serde_json::from_str(alt).expect("lesbar");
+        assert_eq!(daten.anbieter, None);
     }
 
     #[test]
