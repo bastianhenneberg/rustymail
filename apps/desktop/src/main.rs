@@ -967,6 +967,16 @@ struct Postfach {
     /// Kommt das Fenster wieder nach vorn, wird sofort abgeglichen statt
     /// auf den nächsten Takt zu warten.
     _fensteraktiv: Subscription,
+    /// Zählt, wie oft das offene Gespräch gelesen oder eine Gelesen-Flagge
+    /// gesetzt wurde. Eine Antwort des Kerns, die zu einem älteren Stand
+    /// gehört, darf den neueren nicht überschreiben.
+    gespraech_stand: u64,
+    /// Während das Gespräch noch lud, kam Post in seinen Ordner: danach
+    /// einmal nachladen.
+    gespraech_nochmal: bool,
+    /// Bildlauf der Trefferliste, aus demselben Grund gemerkt wie
+    /// `liste_bildlauf`.
+    treffer_bildlauf: UniformListScrollHandle,
     /// Das Suchfeld über der Gesprächsliste.
     suchfeld: Entity<InputState>,
     /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
@@ -1053,6 +1063,9 @@ impl Postfach {
                     beobachtung.anstossen();
                 }
             }),
+            gespraech_stand: 0,
+            gespraech_nochmal: false,
+            treffer_bildlauf: UniformListScrollHandle::new(),
             suchfeld,
             suchergebnis: None,
             gespraech_ordner: None,
@@ -1128,6 +1141,12 @@ impl Postfach {
             |dies, ergebnis, _window, cx| match ergebnis {
                 Ok(ergebnis) => {
                     if dies.suchfeld.read(cx).value().as_ref() == ergebnis.abfrage.as_str() {
+                        // Eine andere Eingabe ist eine andere Liste: von oben.
+                        dies.treffer_bildlauf
+                            .0
+                            .borrow()
+                            .base_handle
+                            .set_offset(point(px(0.0), px(0.0)));
                         dies.suchergebnis = Some(ergebnis);
                         cx.notify();
                     }
@@ -1138,6 +1157,71 @@ impl Postfach {
                 }
             },
         );
+    }
+
+    /// Dieselbe Suche still noch einmal, weil sich der Bestand geändert hat.
+    /// Neue Treffer kommen nach ihrem Datum dazu, verschwundene fallen raus,
+    /// die übrigen bleiben, wo sie stehen — und was man gerade ansieht,
+    /// rutscht nicht weg.
+    fn suche_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(konto), Some(abfrage)) = (
+            self.kern.clone(),
+            self.gewaehltes_konto.clone(),
+            self.suchergebnis
+                .as_ref()
+                .map(|ergebnis| ergebnis.abfrage.clone()),
+        ) else {
+            return;
+        };
+        let angefragt = konto.clone();
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.suchen(konto, abfrage, SUCHTREFFER).await },
+            move |dies, ergebnis, _window, cx| {
+                let mut neu = match ergebnis {
+                    Ok(neu) => neu,
+                    Err(fehler) => {
+                        tracing::warn!(%fehler, "Suche nicht nachgezogen");
+                        return;
+                    }
+                };
+                // Inzwischen weitergetippt, Suche zu oder anderes Konto?
+                if dies.gewaehltes_konto.as_deref() != Some(angefragt.as_str())
+                    || dies.suchfeld.read(cx).value().as_ref() != neu.abfrage.as_str()
+                {
+                    return;
+                }
+                let Some(alt) = dies.suchergebnis.take() else {
+                    return;
+                };
+                neu.treffer = treffer_zusammenfuehren(&alt.treffer, neu.treffer);
+                tracing::info!(anzahl = neu.treffer.len(), "Suche nachgezogen");
+                dies.treffer_ohne_wegrutschen(&alt.treffer, &neu.treffer);
+                dies.suchergebnis = Some(neu);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Hält den obersten sichtbaren Treffer an seiner Stelle auf dem Schirm.
+    /// Ganz oben bleibt es oben, wie in der Gesprächsliste.
+    fn treffer_ohne_wegrutschen(&self, alt: &[Suchtreffer], neu: &[Suchtreffer]) {
+        let zustand = self.treffer_bildlauf.0.borrow();
+        let versatz = zustand.base_handle.offset();
+        if alt.is_empty() || versatz.y >= px(0.0) {
+            return;
+        }
+        let Some(groesse) = zustand.last_item_size else {
+            return;
+        };
+        let zeilenhoehe = groesse.contents.height / alt.len() as f32;
+        let oberster = (-versatz.y / zeilenhoehe) as usize;
+        let verschoben = zeilen_verschoben(alt, neu, oberster);
+        if verschoben != 0 {
+            let y = (versatz.y - zeilenhoehe * verschoben as f32).min(px(0.0));
+            zustand.base_handle.set_offset(point(versatz.x, y));
+        }
     }
 
     /// Strg+F oder „/“: ins Suchfeld, vorhandenen Text markiert.
@@ -1211,7 +1295,8 @@ impl Postfach {
     }
 
     /// Hat ein Abgleich etwas verändert — gleich ob vom Beobachter oder vom
-    /// eigenen Ordnerwechsel —, ziehen Zähler und Liste nach. Ohne Änderung
+    /// eigenen Ordnerwechsel —, ziehen Zähler, Liste, das offene Gespräch
+    /// und eine offene Suche nach. Ohne Änderung
     /// passiert nichts: Der Takt läuft jede Minute, und eine Liste, die jede
     /// Minute neu gesetzt wird, flackert.
     fn kern_meldet(
@@ -1222,6 +1307,8 @@ impl Postfach {
     ) {
         let mut zaehler = false;
         let mut liste = false;
+        let mut gespraech = false;
+        let mut geaenderte_ordner: Vec<String> = Vec::new();
         for ereignis in ereignisse {
             if let Ereignis::AbgleichFertig {
                 konto_id,
@@ -1230,8 +1317,13 @@ impl Postfach {
                 ..
             } = ereignis
             {
-                zaehler |= self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
+                let eigenes = self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
+                zaehler |= eigenes;
                 liste |= self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str());
+                gespraech |= self.gespraech_ordner.as_deref() == Some(ordner_id.as_str());
+                if eigenes && !geaenderte_ordner.contains(&ordner_id) {
+                    geaenderte_ordner.push(ordner_id);
+                }
             }
         }
         if zaehler {
@@ -1239,6 +1331,117 @@ impl Postfach {
         }
         if liste {
             self.liste_nachladen(window, cx);
+        }
+        if gespraech {
+            self.gespraech_nachladen(window, cx);
+        }
+        if self.suchergebnis.is_some() && !geaenderte_ordner.is_empty() {
+            self.suche_nachladen(window, cx);
+            self.texte_fuer_suche_holen(geaenderte_ordner, window, cx);
+        }
+    }
+
+    /// Ein Abgleich bringt nur Kopfzeilen. Passt eine neue Mail allein über
+    /// ihren Text zur offenen Suche, findet sie sich erst, wenn der Text da
+    /// ist — also holen und dann noch einmal suchen.
+    fn texte_fuer_suche_holen(
+        &mut self,
+        ordner: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                let mut geholt = 0;
+                for ordner_id in ordner {
+                    match kern.vorladen(ordner_id, VORLADEN).await {
+                        Ok(anzahl) => geholt += anzahl,
+                        Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
+                    }
+                }
+                geholt
+            },
+            |dies, geholt, window, cx| {
+                if geholt > 0 {
+                    dies.suche_nachladen(window, cx);
+                }
+            },
+        );
+    }
+
+    /// Das offene Gespräch still nachziehen. Neue Nachrichten kommen
+    /// zugeklappt und ungelesen dazu; nichts wird dabei als gelesen gesetzt.
+    /// Was schon dasteht, bleibt unangetastet — aufgeklappte Karten,
+    /// Zitate, Bilder, Originalansicht, Bildlauf.
+    fn gespraech_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Lädt es noch, war dessen Anfrage vielleicht schon vor der neuen
+        // Post durch: danach noch einmal.
+        if self.gespraech_laedt {
+            self.gespraech_nochmal = true;
+            return;
+        }
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        self.gespraech_stand += 1;
+        let stand = self.gespraech_stand;
+        let angefragt = (ordner_id.clone(), thread_id.clone());
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.gespraech(ordner_id, thread_id).await },
+            move |dies, ergebnis, window, cx| {
+                // Inzwischen geschlossen, ein anderes Gespräch, eine neuere Anfrage oder
+                // eine gesetzte Flagge (die fragt selbst noch einmal).
+                let offen = dies
+                    .gespraech_bezug()
+                    .map(|(_, ordner_id, thread_id)| (ordner_id, thread_id));
+                if dies.gespraech_stand != stand || offen != Some(angefragt) {
+                    return;
+                }
+                let frisch = match ergebnis {
+                    Ok(frisch) => frisch,
+                    Err(fehler) => {
+                        tracing::warn!(%fehler, "Gespräch nicht nachgezogen");
+                        return;
+                    }
+                };
+                let neue = nachrichten_nachziehen(&mut dies.nachrichten, frisch);
+                if !neue.is_empty() {
+                    tracing::info!(anzahl = neue.len(), "Gespräch nachgezogen");
+                }
+                dies.inline_bilder_laden(&neue, window, cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Inline-Bilder stecken in der Mail selbst und verraten niemandem
+    /// etwas: Die werden gleich geholt.
+    fn inline_bilder_laden(
+        &mut self,
+        nachricht_ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inline: Vec<(String, String)> = self
+            .nachrichten
+            .iter()
+            .filter(|nachricht| nachricht_ids.contains(&nachricht.id))
+            .flat_map(|nachricht| {
+                bildquellen(nachricht)
+                    .into_iter()
+                    .filter(|quelle| quelle.starts_with("cid:"))
+                    .map(|quelle| (nachricht.id.clone(), quelle))
+            })
+            .collect();
+        for (nachricht_id, quelle) in inline {
+            self.bild_laden(nachricht_id, quelle, window, cx);
         }
     }
 
@@ -1608,6 +1811,9 @@ impl Postfach {
         self.fremdbilder.clear();
         self.verweis_frage = None;
         self.gespraech_laedt = true;
+        // Was noch unterwegs ist, gehört zum vorigen Stand.
+        self.gespraech_stand += 1;
+        self.gespraech_nochmal = false;
         self.hinweis = None;
         cx.notify();
         tracing::info!(%thread_id, "Gespräch angefragt");
@@ -1641,27 +1847,23 @@ impl Postfach {
                 if let Some(neueste) = nachrichten.last() {
                     self.aufgeklappt.insert(neueste.id.clone());
                 }
-                // Inline-Bilder stecken in der Mail selbst und verraten
-                // niemandem etwas: Die werden gleich geholt.
-                let inline: Vec<(String, String)> = nachrichten
+                let alle: Vec<String> = nachrichten.iter().map(|n| n.id.clone()).collect();
+                let ungelesene: Vec<String> = nachrichten
                     .iter()
-                    .flat_map(|nachricht| {
-                        bildquellen(nachricht)
-                            .into_iter()
-                            .filter(|quelle| quelle.starts_with("cid:"))
-                            .map(|quelle| (nachricht.id.clone(), quelle))
-                    })
+                    .filter(|nachricht| nachricht.ungelesen)
+                    .map(|nachricht| nachricht.id.clone())
                     .collect();
                 self.nachrichten = nachrichten;
-                for (nachricht_id, quelle) in inline {
-                    self.bild_laden(nachricht_id, quelle, window, cx);
-                }
+                self.inline_bilder_laden(&alle, window, cx);
 
-                // Geöffnet heisst gelesen — aber nur, wenn es vorher
-                // ungelesen war. Sonst landet bei jedem Öffnen ein
-                // überflüssiger Auftrag in der Warteschlange.
-                if self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen) {
-                    self.gelesen_setzen(true, window, cx);
+                // Geöffnet heisst gelesen — aber nur, was vorher ungelesen
+                // war. Sonst landet bei jedem Öffnen ein überflüssiger
+                // Auftrag in der Warteschlange. Und nur, was hier ankam:
+                // Kam seit der Anfrage noch etwas dazu, hat es niemand
+                // gesehen.
+                self.nachrichten_gelesen(ungelesene, window, cx);
+                if std::mem::take(&mut self.gespraech_nochmal) {
+                    self.gespraech_nachladen(window, cx);
                 }
             }
             Err(grund) => {
@@ -1936,10 +2138,63 @@ impl Postfach {
         );
     }
 
+    /// Einzelne Nachrichten des offenen Gesprächs als gelesen merken. Das
+    /// Gespräch selbst bleibt ungelesen, solange noch eine es ist.
+    fn nachrichten_gelesen(
+        &mut self,
+        nachricht_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if nachricht_ids.is_empty() {
+            return;
+        }
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        for nachricht in &mut self.nachrichten {
+            if nachricht_ids.contains(&nachricht.id) {
+                nachricht.ungelesen = false;
+            }
+        }
+        let noch_ungelesen = self.nachrichten.iter().any(|n| n.ungelesen);
+        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
+            zeile.ungelesen = noch_ungelesen;
+        }
+        self.gespraech_stand += 1;
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.nachrichten_gelesen_setzen(ordner_id, thread_id, nachricht_ids, true)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            Self::gelesen_gesetzt,
+        );
+    }
+
+    /// Wie `flagge_gesetzt` — und das offene Gespräch noch einmal lesen:
+    /// Ein Nachladen, das sich mit der Flagge überschnitt, wurde verworfen.
+    fn gelesen_gesetzt(
+        &mut self,
+        ergebnis: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flagge_gesetzt(ergebnis, window, cx);
+        self.gespraech_nachladen(window, cx);
+    }
+
     fn gelesen_setzen(&mut self, gelesen: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
             return;
         };
+        for nachricht in &mut self.nachrichten {
+            nachricht.ungelesen = !gelesen;
+        }
+        self.gespraech_stand += 1;
         // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
         // Kern hat lokal schon geschrieben.
         for zeile in self.zeilen_von(&ordner_id, &thread_id) {
@@ -1954,7 +2209,7 @@ impl Postfach {
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
-            Self::flagge_gesetzt,
+            Self::gelesen_gesetzt,
         );
     }
 
@@ -2080,9 +2335,18 @@ impl Postfach {
         cx.notify();
     }
 
-    fn aufklappen(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
+    /// Eine Karte auf- oder zuklappen. Aufgeklappt heisst gelesen — nur
+    /// diese Nachricht, nicht die anderen neuen daneben.
+    fn aufklappen(&mut self, nachricht_id: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.aufgeklappt.remove(&nachricht_id) {
-            self.aufgeklappt.insert(nachricht_id);
+            self.aufgeklappt.insert(nachricht_id.clone());
+            let ungelesen = self
+                .nachrichten
+                .iter()
+                .any(|nachricht| nachricht.id == nachricht_id && nachricht.ungelesen);
+            if ungelesen {
+                self.nachrichten_gelesen(vec![nachricht_id], window, cx);
+            }
         }
         cx.notify();
     }
@@ -2969,6 +3233,7 @@ impl Postfach {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .track_scroll(&self.treffer_bildlauf)
                 .flex_1()
                 .into_any_element()
             };
@@ -3310,9 +3575,12 @@ impl Postfach {
             .map(|zeile| zeile.betreff.clone())
             .unwrap_or_default();
 
-        // Antworten in der Leiste meint die letzte Nachricht — wer auf eine
-        // frühere antworten will, nimmt die Knöpfe an ihr.
-        let letzte = self.nachrichten.last();
+        // Antworten in der Leiste meint die letzte aufgeklappte Nachricht —
+        // wer auf eine andere antworten will, nimmt die Knöpfe an ihr. Nicht
+        // einfach die letzte: Die kann gerade erst gekommen sein, und dann
+        // ginge die Antwort an jemanden, dessen Mail niemand gelesen hat.
+        let letzte = antwortziel(&self.nachrichten, &self.aufgeklappt);
+        let letzte_id = letzte.map(|nachricht| nachricht.id.clone());
         let mehrere =
             letzte.is_some_and(|nachricht| nachricht.an.len() + nachricht.kopie.len() > 1);
         let antwort = |name: &'static str,
@@ -3489,11 +3757,15 @@ impl Postfach {
             );
         }
 
-        let anzahl = self.nachrichten.len();
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
             let karte = if self.aufgeklappt.contains(&nachricht.id) {
-                self.karte_offen(stelle, nachricht, stelle + 1 == anzahl, cx)
-                    .into_any_element()
+                self.karte_offen(
+                    stelle,
+                    nachricht,
+                    letzte_id.as_ref() == Some(&nachricht.id),
+                    cx,
+                )
+                .into_any_element()
             } else {
                 self.karte_zu(stelle, nachricht, cx).into_any_element()
             };
@@ -3532,8 +3804,19 @@ impl Postfach {
             .take(160)
             .collect();
         let theme = cx.theme();
+        // Ungelesen wie in der Liste: ein Punkt, nicht nur Fettdruck. Er
+        // steht am Rand, damit die Absender untereinander bleiben.
+        let punkt = h_flex()
+            .absolute()
+            .left(px(-8.0))
+            .top_0()
+            .bottom_0()
+            .items_center()
+            .child(div().size(px(8.0)).rounded_full().bg(theme.primary));
         h_flex()
             .id(("zu", stelle))
+            .relative()
+            .when(nachricht.ungelesen, |karte| karte.child(punkt))
             .gap_3()
             .py_3()
             .px_2()
@@ -3553,7 +3836,11 @@ impl Postfach {
                 div()
                     .flex_shrink_0()
                     .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(if nachricht.ungelesen {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
                     .child(name_oder_adresse(&nachricht.von)),
             )
             .child(
@@ -3562,7 +3849,12 @@ impl Postfach {
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    .text_color(theme.muted_foreground)
+                    .when(nachricht.ungelesen, |text| {
+                        text.font_weight(FontWeight::BOLD)
+                    })
+                    .when(!nachricht.ungelesen, |text| {
+                        text.text_color(theme.muted_foreground)
+                    })
                     .child(vorschau),
             )
             .child(
@@ -3572,7 +3864,9 @@ impl Postfach {
                     .text_color(theme.muted_foreground)
                     .child(zeitpunkt(nachricht.gesendet_am)),
             )
-            .on_click(cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)))
+            .on_click(
+                cx.listener(move |dies, _, window, cx| dies.aufklappen(id.clone(), window, cx)),
+            )
     }
 
     /// Eine ausgeklappte Nachricht. Ein Klick auf den Kopf klappt sie zu.
@@ -3641,9 +3935,9 @@ impl Postfach {
                                 .child(empfaenger.join(" · ")),
                         )
                     })
-                    .on_click(
-                        cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)),
-                    ),
+                    .on_click(cx.listener(move |dies, _, window, cx| {
+                        dies.aufklappen(id.clone(), window, cx)
+                    })),
             )
             .child(
                 h_flex()
@@ -4979,6 +5273,100 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
     abschnitte
 }
 
+/// Zieht ein offenes Gespräch auf den Stand des Kerns nach und nennt die
+/// Nachrichten, die dazukamen.
+///
+/// Neue kommen ans Ende, auch wenn ihr Datum älter ist: Dazwischen
+/// geschoben würden sie den Text, der gerade gelesen wird, verrücken. Beim
+/// nächsten Öffnen stehen sie nach Datum. Von vorhandenen ändert sich nur
+/// die Flagge — der Körper einer Mail ändert sich nicht.
+///
+/// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert
+/// oder gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen,
+/// den er gerade liest.
+fn nachrichten_nachziehen(
+    offen: &mut Vec<NachrichtAnsicht>,
+    frisch: Vec<NachrichtAnsicht>,
+) -> Vec<String> {
+    let bleibt = |id: &str| frisch.iter().any(|nachricht| nachricht.id == id);
+    if !offen.is_empty() && !offen.iter().any(|nachricht| bleibt(&nachricht.id)) {
+        return Vec::new();
+    }
+    offen.retain(|nachricht| bleibt(&nachricht.id));
+    let mut neue = Vec::new();
+    for nachricht in frisch {
+        match offen.iter_mut().find(|alte| alte.id == nachricht.id) {
+            Some(alte) => alte.ungelesen = nachricht.ungelesen,
+            None => {
+                neue.push(nachricht.id.clone());
+                offen.push(nachricht);
+            }
+        }
+    }
+    neue
+}
+
+/// Worauf „Antworten“ sich bezieht: die letzte aufgeklappte Nachricht; sind
+/// alle zu, die letzte.
+fn antwortziel<'a>(
+    nachrichten: &'a [NachrichtAnsicht],
+    aufgeklappt: &HashSet<String>,
+) -> Option<&'a NachrichtAnsicht> {
+    nachrichten
+        .iter()
+        .rev()
+        .find(|nachricht| aufgeklappt.contains(&nachricht.id))
+        .or_else(|| nachrichten.last())
+}
+
+/// Derselbe Treffer: dasselbe Gespräch im selben Ordner.
+fn selber_treffer(a: &Suchtreffer, b: &Suchtreffer) -> bool {
+    a.ordner_id == b.ordner_id && a.zeile.thread_id == b.zeile.thread_id
+}
+
+/// Führt eine offene Trefferliste mit einer neuen Suche zusammen: Inhalt
+/// aus der neuen, Reihenfolge der schon gezeigten aus der alten. Neue
+/// Treffer kommen nach Datum dazu — frische Post also oben.
+fn treffer_zusammenfuehren(alt: &[Suchtreffer], neu: Vec<Suchtreffer>) -> Vec<Suchtreffer> {
+    let (mut bekannte, dazu): (Vec<_>, Vec<_>) = neu
+        .into_iter()
+        .partition(|treffer| alt.iter().any(|alter| selber_treffer(alter, treffer)));
+
+    // Das Datum, unter dem ein Treffer dort steht, wo er steht. Kam in sein
+    // Gespräch gerade Post, ist sein eigenes jünger als sein Platz.
+    let mut liste: Vec<(i64, Suchtreffer)> = Vec::with_capacity(bekannte.len() + dazu.len());
+    for alter in alt {
+        if let Some(stelle) = bekannte.iter().position(|t| selber_treffer(alter, t)) {
+            liste.push((
+                alter.zeile.letzte_nachricht_am,
+                bekannte.swap_remove(stelle),
+            ));
+        }
+    }
+    for treffer in dazu {
+        let datum = treffer.zeile.letzte_nachricht_am;
+        let stelle = liste
+            .iter()
+            .position(|(platz, _)| *platz < datum)
+            .unwrap_or(liste.len());
+        liste.insert(stelle, (datum, treffer));
+    }
+    liste.into_iter().map(|(_, treffer)| treffer).collect()
+}
+
+/// Um wie viele Zeilen der Treffer an der Stelle `oberster` gewandert ist.
+/// Gibt es ihn nicht mehr, zählt der nächste darunter, der noch da ist.
+fn zeilen_verschoben(alt: &[Suchtreffer], neu: &[Suchtreffer], oberster: usize) -> isize {
+    (oberster..alt.len())
+        .find_map(|stelle| {
+            neu.iter()
+                .position(|treffer| selber_treffer(treffer, &alt[stelle]))
+                // Der nächste rückt an die Stelle des verschwundenen.
+                .map(|jetzt| jetzt as isize - oberster as isize)
+        })
+        .unwrap_or(0)
+}
+
 fn name_oder_adresse(adresse: &Adresse) -> String {
     adresse
         .name
@@ -5268,6 +5656,156 @@ mod tests {
         assert_eq!(Farbmodus::Dunkel.aufgeloest(Light), ThemeMode::Dark);
         assert_eq!(Farbmodus::System.aufgeloest(Light), ThemeMode::Light);
         assert_eq!(Farbmodus::System.aufgeloest(Dark), ThemeMode::Dark);
+    }
+
+    fn nachricht(id: &str, ungelesen: bool) -> NachrichtAnsicht {
+        NachrichtAnsicht {
+            id: id.to_owned(),
+            thread_id: "t".into(),
+            betreff: "Angebot".into(),
+            von: Adresse {
+                name: None,
+                adresse: "a@beispiel.de".into(),
+            },
+            an: Vec::new(),
+            kopie: Vec::new(),
+            blindkopie: Vec::new(),
+            gesendet_am: 0,
+            ungelesen,
+            koerper: mail_core::Koerper::Text {
+                inhalt: format!("Text {id}"),
+            },
+            anhaenge: Vec::new(),
+        }
+    }
+
+    fn kennungen(nachrichten: &[NachrichtAnsicht]) -> Vec<&str> {
+        nachrichten.iter().map(|n| n.id.as_str()).collect()
+    }
+
+    #[test]
+    fn neue_nachricht_kommt_ungelesen_ans_ende_des_offenen_gespraechs() {
+        let mut offen = vec![nachricht("1", false), nachricht("3", false)];
+        // Der Kern sortiert nach Datum: „2“ trägt ein älteres als „3“.
+        let neue = nachrichten_nachziehen(
+            &mut offen,
+            vec![
+                nachricht("1", false),
+                nachricht("2", true),
+                nachricht("3", false),
+            ],
+        );
+        assert_eq!(neue, ["2"]);
+        assert_eq!(kennungen(&offen), ["1", "3", "2"]);
+        assert!(offen[2].ungelesen);
+        assert!(!offen[0].ungelesen && !offen[1].ungelesen);
+
+        // Ein zweites Mal dasselbe: nichts Neues, nichts verrückt.
+        let frisch = offen.clone();
+        assert!(nachrichten_nachziehen(&mut offen, frisch).is_empty());
+        assert_eq!(kennungen(&offen), ["1", "3", "2"]);
+    }
+
+    #[test]
+    fn flaggen_ziehen_nach_und_verschwundene_fallen_raus() {
+        let mut offen = vec![nachricht("1", false), nachricht("2", true)];
+        nachrichten_nachziehen(&mut offen, vec![nachricht("2", false)]);
+        assert_eq!(kennungen(&offen), ["2"]);
+        assert!(!offen[0].ungelesen);
+
+        // Das ganze Gespräch ist weg: Der Text unter dem Blick bleibt.
+        assert!(nachrichten_nachziehen(&mut offen, Vec::new()).is_empty());
+        assert_eq!(kennungen(&offen), ["2"]);
+    }
+
+    #[test]
+    fn antworten_meint_die_letzte_aufgeklappte_nicht_die_ungesehene() {
+        let nachrichten = [
+            nachricht("1", false),
+            nachricht("2", false),
+            nachricht("3", true),
+        ];
+        let ziel = |offen: &[&str]| {
+            let offen: HashSet<String> = offen.iter().map(|id| id.to_string()).collect();
+            antwortziel(&nachrichten, &offen).map(|n| n.id.clone())
+        };
+        assert_eq!(ziel(&["1", "2"]).as_deref(), Some("2"));
+        assert_eq!(ziel(&["2", "3"]).as_deref(), Some("3"));
+        assert_eq!(ziel(&[]).as_deref(), Some("3"));
+    }
+
+    fn treffer(thread: &str, datum: i64) -> Suchtreffer {
+        Suchtreffer {
+            ordner_id: "k/INBOX".into(),
+            ordner_pfad: "INBOX".into(),
+            betreff: Vec::new(),
+            zeile: ThreadZeile {
+                thread_id: thread.to_owned(),
+                betreff: String::new(),
+                beteiligte: Vec::new(),
+                vorschau: String::new(),
+                letzte_nachricht_am: datum,
+                anzahl: 1,
+                ungelesen: false,
+                markiert: false,
+                hat_anhang: false,
+                schlummert_bis: None,
+            },
+            ausschnitt: Vec::new(),
+        }
+    }
+
+    fn gespraeche(treffer: &[Suchtreffer]) -> Vec<&str> {
+        treffer.iter().map(|t| t.zeile.thread_id.as_str()).collect()
+    }
+
+    #[test]
+    fn neue_treffer_nach_datum_bestehende_bleiben_stehen() {
+        let alt = [treffer("a", 50), treffer("b", 40), treffer("c", 30)];
+        // „c“ bekam eine Antwort und stünde jetzt vorn, „neu“ ist frisch,
+        // „alt“ wurde nachträglich gefunden, „b“ ist gelöscht.
+        let liste = treffer_zusammenfuehren(
+            &alt,
+            vec![
+                treffer("neu", 70),
+                treffer("c", 60),
+                treffer("a", 50),
+                treffer("alt", 35),
+            ],
+        );
+        assert_eq!(gespraeche(&liste), ["neu", "a", "alt", "c"]);
+        assert_eq!(
+            liste[3].zeile.letzte_nachricht_am, 60,
+            "Inhalt ist der neue"
+        );
+    }
+
+    #[test]
+    fn dasselbe_gespraech_in_zwei_ordnern_bleiben_zwei_treffer() {
+        let mut archiv = treffer("a", 50);
+        archiv.ordner_id = "k/Archiv".into();
+        let liste =
+            treffer_zusammenfuehren(&[treffer("a", 50)], vec![archiv.clone(), treffer("a", 50)]);
+        assert_eq!(liste.len(), 2);
+        assert_eq!(liste[0].ordner_id, "k/INBOX");
+    }
+
+    #[test]
+    fn bildlauf_folgt_dem_obersten_sichtbaren_treffer() {
+        let alt = [treffer("a", 50), treffer("b", 40), treffer("c", 30)];
+        let oben_dazu = [
+            treffer("n", 60),
+            treffer("a", 50),
+            treffer("b", 40),
+            treffer("c", 30),
+        ];
+        assert_eq!(zeilen_verschoben(&alt, &oben_dazu, 1), 1);
+        let a_weg = [treffer("b", 40), treffer("c", 30)];
+        assert_eq!(zeilen_verschoben(&alt, &a_weg, 1), -1);
+        // Der oberste selbst ist weg: „c“ rückt an seine Stelle.
+        let b_weg = [treffer("a", 50), treffer("c", 30)];
+        assert_eq!(zeilen_verschoben(&alt, &b_weg, 1), 0);
+        assert_eq!(zeilen_verschoben(&alt, &[], 1), 0);
     }
 
     fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> Abschnitt {
