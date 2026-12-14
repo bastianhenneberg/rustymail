@@ -23,8 +23,8 @@ use crate::abgleich;
 use crate::anhang::{self, Anhanginhalt};
 use crate::ansicht::Adresse;
 use crate::ansicht::{
-    Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, ThreadSeite,
-    ThreadZeile,
+    Gesundheit, KontoAnsicht, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Suchergebnis,
+    Suchtreffer, ThreadSeite, ThreadZeile,
 };
 use crate::ereignis::EreignisHoerer;
 use crate::fehler::{Ergebnis, Fehler};
@@ -34,6 +34,7 @@ use crate::konto::{
     name_oder_nichts, tresor_kennung,
 };
 use crate::schreiben::{self, Schreibart, Schreibvorlage, Sendeauftrag};
+use crate::suche;
 use crate::tresor::Tresor;
 
 #[derive(Debug, Clone)]
@@ -910,8 +911,121 @@ impl Kern {
         Err(Fehler::offen("Schlummern — Aufgabe #9864"))
     }
 
-    pub async fn suchen(&self, _abfrage: String, _anzahl: u32) -> Ergebnis<ThreadSeite> {
-        Err(Fehler::offen("Suche über FTS5 — Aufgabe #9864"))
+    /// Sucht im eigenen Bestand eines Kontos — Betreff, Absender,
+    /// Empfänger, Text —, über alle Ordner. Neueste Treffer zuerst, je
+    /// Ordner und Gespräch eine Zeile.
+    ///
+    /// Ohne Netz und schnell genug für jeden Tastendruck. Was nie
+    /// abgeglichen wurde, findet sie nicht (`Suchergebnis::nur_lokal`).
+    /// Eine leere Eingabe ist kein Fehler, sondern kein Treffer.
+    pub async fn suchen(
+        &self,
+        konto_id: String,
+        abfrage: String,
+        anzahl: u32,
+    ) -> Ergebnis<Suchergebnis> {
+        let zeilen = self
+            .speicher()?
+            .suchen(&konto_id, &abfrage, anzahl.max(1))
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
+
+        // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
+        // Gesprächsliste soll derweil lesen können.
+        let woerter = suche::woerter(&abfrage);
+        let treffer = zeilen
+            .into_iter()
+            .map(|zeile| {
+                let text = match (zeile.text, zeile.html) {
+                    (Some(text), _) if !text.trim().is_empty() => Some(text),
+                    (_, Some(html)) => Some(koerper::text_aus_html(&html)),
+                    (text, None) => text,
+                };
+                let ausschnitt = text
+                    .map(|text| suche::ausschnitt(&text, &woerter))
+                    .unwrap_or_default();
+                let betreff = if zeile.betreff.trim().is_empty() {
+                    "(ohne Betreff)".to_owned()
+                } else {
+                    zeile.betreff
+                };
+                Suchtreffer {
+                    ordner_id: zeile.ordner_id,
+                    ordner_pfad: zeile.ordner_pfad,
+                    betreff: suche::stuecke(&betreff, &woerter),
+                    zeile: ThreadZeile {
+                        thread_id: zeile.thread_schluessel,
+                        betreff,
+                        beteiligte: zeile.beteiligte,
+                        vorschau: ausschnitt
+                            .iter()
+                            .map(|stueck| stueck.text.as_str())
+                            .collect(),
+                        letzte_nachricht_am: zeile.letzte_nachricht_am,
+                        anzahl: zeile.anzahl,
+                        ungelesen: zeile.ungelesen,
+                        markiert: zeile.markiert,
+                        hat_anhang: zeile.hat_anhang,
+                        schlummert_bis: None,
+                    },
+                    ausschnitt,
+                }
+            })
+            .collect();
+
+        Ok(Suchergebnis {
+            abfrage,
+            treffer,
+            nur_lokal: true,
+        })
+    }
+
+    /// Trägt höchstens `anzahl` Nachrichten in den Suchindex nach, die dort
+    /// fehlen, und sagt, wie viele es waren — 0 heisst: fertig.
+    ///
+    /// Für Bestand von vor dem Index: erst Kopfzeilen, dann Empfänger und
+    /// Text schon geholter Körper, aus der abgelegten Rohfassung, ohne Netz.
+    /// Gedacht für den Hintergrund, in einer Schleife bis 0. Jeder Aufruf
+    /// schreibt fest, was er geschafft hat; wird die App mittendrin beendet,
+    /// macht der nächste Start beim Rest weiter. Die Sperre auf dem Speicher
+    /// wird nur zum Lesen und Schreiben genommen, nicht fürs Zerlegen.
+    pub async fn suche_nachtragen(&self, anzahl: u32) -> Ergebnis<u32> {
+        let anzahl = anzahl.max(1);
+        let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
+            grund: fehler.to_string(),
+        };
+
+        let kopfzeilen = self
+            .speicher()?
+            .suche_kopfzeilen_nachtragen(anzahl)
+            .map_err(speicherfehler)?;
+        if kopfzeilen > 0 {
+            return Ok(kopfzeilen as u32);
+        }
+
+        let offen = self
+            .speicher()?
+            .suche_offene_koerper(anzahl)
+            .map_err(speicherfehler)?;
+        let mut fertig = Vec::with_capacity(offen.len());
+        for (nachricht_id, rohdaten) in &offen {
+            fertig.push((
+                nachricht_id,
+                koerper::zerlegen(rohdaten, nachricht_id)
+                    .map(|zerlegung| suche::indextext(&zerlegung)),
+            ));
+        }
+
+        let speicher = self.speicher()?;
+        for (nachricht_id, indextext) in &fertig {
+            match indextext {
+                Some((an, text)) => speicher.suchtext_koerper(nachricht_id, an, text),
+                None => speicher.suchtext_ohne_koerper(nachricht_id),
+            }
+            .map_err(speicherfehler)?;
+        }
+        Ok(fertig.len() as u32)
     }
 
     /// Holt die neuesten Kopfzeilen eines Ordners und schreibt sie.
@@ -1360,6 +1474,12 @@ impl Kern {
                     zerlegung.html.as_deref(),
                     &rohdaten,
                 )
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
+            let (an, text) = suche::indextext(&zerlegung);
+            speicher
+                .suchtext_koerper(&nachricht_id, &an, &text)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;

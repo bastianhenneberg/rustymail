@@ -161,3 +161,47 @@ pub struct ThreadSeite {
     pub zeilen: Vec<ThreadZeile>,
     pub weitere_marke: Option<String>,
 }
+
+/// Ein Stück Text, hervorgehoben oder nicht. Eine Zeile mit Treffern ist
+/// eine Folge solcher Stücke — keine Zeichenpositionen, weil Rust, Swift und
+/// Kotlin Zeichen verschieden zählen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Textstueck {
+    pub text: String,
+    pub hervorgehoben: bool,
+}
+
+/// Ein Gespräch, das die Suche gefunden hat, in dem Ordner, in dem es liegt.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Suchtreffer {
+    /// Damit wird das Gespräch geöffnet (`Kern::gespraech`).
+    pub ordner_id: String,
+    /// Für den Ordner-Hinweis an der Zeile. Die Beschriftung kennt die
+    /// Oberfläche aus ihrer Ordnerliste.
+    pub ordner_pfad: String,
+    /// Die Zeile wie in der Gesprächsliste; `betreff` ist der Betreff der
+    /// neuesten PASSENDEN Nachricht, `vorschau` der Ausschnitt als Text.
+    pub zeile: ThreadZeile,
+    /// Derselbe Betreff mit Hervorhebung.
+    pub betreff: Vec<Textstueck>,
+    /// Ein Ausschnitt des Textes um den ersten Treffer, mit Hervorhebung.
+    /// Leer, solange der Körper der Nachricht nicht geholt ist.
+    pub ausschnitt: Vec<Textstueck>,
+}
+
+/// Das Ergebnis einer Suche.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Suchergebnis {
+    /// Die Eingabe, auf die das hier antwortet. Eine Oberfläche, die bei
+    /// jedem Tastendruck sucht, bekommt Antworten in beliebiger Reihenfolge
+    /// zurück und verwirft die, die nicht mehr zur Eingabe passen.
+    pub abfrage: String,
+    pub treffer: Vec<Suchtreffer>,
+    /// Nur der eigene Bestand ist durchsucht. Mails, die nie abgeglichen
+    /// wurden, fehlen; eine Suche auf dem Server ist ein eigener Schritt
+    /// (IMAP SEARCH / JMAP `Email/query`), der noch nicht gebaut ist.
+    pub nur_lokal: bool,
+}
