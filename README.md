@@ -147,6 +147,65 @@ cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
 installiert: Eine Fassung, die nicht zur `uniffi`-Abhängigkeit passt, erzeugt
 Bindings, die kompilieren und zur Laufzeit falsch liegen.
 
+## Browser-Anmeldung (Google und Microsoft)
+
+Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die
+Kontoeinrichtung bietet dafür „Mit Google anmelden" und „Mit Microsoft
+anmelden": Browser auf, zustimmen, fertig — ohne App-Passwort und ohne
+Serverangaben. Dahinter steckt OAuth 2.0 mit PKCE und Rückkehr auf den eigenen
+Rechner (RFC 8252).
+
+**Wo die Kennungen eingetragen werden:** in den drei Konstanten am Anfang von
+`crates/mail-core/src/registrierung.rs`, und nur dort. Eine Umgebungsvariable
+gleichen Namens **beim Bauen** geht vor:
+
+| Konstante / Variable | Woher |
+|---|---|
+| `GOOGLE_KENNUNG` / `RUSTYMAIL_GOOGLE_KENNUNG` | Client-ID |
+| `GOOGLE_GEHEIMNIS` / `RUSTYMAIL_GOOGLE_GEHEIMNIS` | „Client-Secret" der Desktop-App |
+| `MICROSOFT_KENNUNG` / `RUSTYMAIL_MICROSOFT_KENNUNG` | Anwendungs-ID (Client) |
+
+Geheim ist davon nichts: Die Werte stecken in jedem ausgelieferten Programm.
+Fehlt eine Kennung, sagt der Knopf das, und alles andere geht weiter.
+
+**Registrieren bei Google** (Google Cloud Console, „Google Auth Platform"):
+Client vom Typ **Desktop-App**; Bereich `https://mail.google.com/`, dazu
+`openid` und `email`. Eine Umleitungsadresse wird dort nicht eingetragen. Zwei
+Dinge entscheiden, ob es bei fremden Leuten funktioniert: Solange die App auf
+„Testing" steht, verfällt jede Anmeldung nach 7 Tagen, und es kommen höchstens
+100 Nutzer hinein. Und `https://mail.google.com/` ist ein „restricted scope" —
+für alle gibt ihn Google erst nach einer Prüfung frei, zu der eine jährliche
+Sicherheitsprüfung (CASA) gehören kann.
+
+**Registrieren bei Microsoft** (Entra → App-Registrierungen): Kontotypen
+„beliebiges Organisationsverzeichnis **und persönliche Microsoft-Konten**";
+Plattform „Mobile- und Desktopanwendungen" mit der Umleitung
+`http://localhost` (ohne Port — den übergeht Microsoft beim Vergleich).
+**Kein** Clientgeheimnis anlegen.
+Berechtigungen: `IMAP.AccessAsUser.All`, `SMTP.Send`, `offline_access`,
+`openid`, `email`, `profile`. Firmen können IMAP, SMTP AUTH oder fremde Apps
+für ihre Leute sperren; dann hilft nur deren Verwaltung.
+
+**Wo die Token liegen.** Im Tresor das Refresh-Token, das Zugriffstoken nur im
+Speicher, in der Datenbank keines. Der Kern erneuert fünf Minuten vor Ablauf
+und einmal, wenn der Server ein Token ablehnt. Sagt der Anbieter, der Zugriff
+sei widerrufen, steht das Konto auf `Gesundheit::AnmeldungNoetig`, und die
+Oberfläche zeigt „Neu anmelden".
+
+**Mobil:** Der Kern liefert die Anmelde-Adresse (`Kern::anmeldung_beginnen`)
+und nimmt die Rückkehr-Adresse entgegen (`Kern::anmeldung_abschliessen`). Der
+Lauscher (`apps/desktop/src/lauscher.rs`) gehört dem Desktop; iOS und Android
+geben stattdessen ihre eigene Umleitung mit (Schema oder App-Link) und
+brauchen bei beiden Anbietern einen eigenen Client.
+
+**Ohne Registrierung durchspielen:** `docs/oauth_testanbieter.py` ahmt den
+Anbieter nach, das Postfach ist GreenMail. Nur mit `--features test-support`.
+GreenMail nimmt als XOAUTH2-Token das Passwort des Nutzers:
+
+```sh
+cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads=1
+```
+
 ## Regeln, die nicht verhandelbar sind
 
 **An der FFI-Grenze.** Keine Panik nach draußen — eine Panik über `extern "C"`
