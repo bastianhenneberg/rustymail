@@ -184,6 +184,15 @@ mitgegebenen Bytes (`cid:`-Bilder aus der Mail, fremde Bilder erst nach
 „Bilder laden“). Sie bekommt nur das HTML, das der Kern bereinigt hat. Die
 schlichte Ansicht aus dem flachen Dokument bleibt als Umschalter.
 
+**Hell und dunkel** (Einstellungen → Darstellung: Hell / Dunkel / Wie das
+System) gilt sofort und für das Gerät, nicht das Konto; gespeichert als ein
+Wort in `<Datenverzeichnis>/darstellung`, nicht in der Datenbank. Im Dunkeln
+erscheint eine HTML-Mail nur dann dunkel, wenn sie selbst eine dunkle Fassung
+mitbringt (`prefers-color-scheme: dark` oder `color-scheme` mit `dark`). Alle
+anderen bleiben hell auf einem eigenen Blatt: Ihre Farben umzudrehen macht
+Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
+Markenfarben mit.
+
 ## AI Brain
 
 Projekt-Slug: `rustymail`
