@@ -12,6 +12,7 @@
 //!    Laufzeitumgebung um — auf dem Gerät sieht beides aus wie ein Absturz
 //!    ohne Ursache.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -46,6 +47,13 @@ pub struct Einrichtung {
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct Kern {
     speicher: Mutex<Speicher>,
+    /// Ein Backend je Konto, wiederverwendet. Beide Protokolle sind darauf
+    /// gebaut: IMAP hält seine angemeldete Verbindung, JMAP seine Sitzung
+    /// und seine offenen HTTPS-Verbindungen. Wer für jede Anfrage ein neues
+    /// baut, bezahlt jedes Mal Verbindungsaufbau, Verschlüsselung und
+    /// Anmeldung — gemessen am 14.12.2026 rund 100 ms je Schritt, auch für
+    /// Anfragen, die selbst nur einen Bruchteil davon brauchen.
+    backends: Mutex<HashMap<String, Arc<dyn Kontobackend>>>,
     tresor: Arc<dyn Tresor>,
     #[allow(dead_code)]
     hoerer: Arc<dyn EreignisHoerer>,
@@ -73,6 +81,7 @@ impl Kern {
 
         Ok(Arc::new(Self {
             speicher: Mutex::new(speicher),
+            backends: Mutex::new(HashMap::new()),
             tresor,
             hoerer,
         }))
@@ -177,6 +186,7 @@ impl Kern {
         konto_id: String,
         aenderung: Kontoaenderung,
     ) -> Ergebnis<()> {
+        self.backend_vergessen(&konto_id);
         let adresse = aenderung.adresse.trim().to_owned();
         if adresse.is_empty() {
             return Err(Fehler::Eingabe {
@@ -274,7 +284,10 @@ impl Kern {
     /// und merkt sich das Ergebnis. Ein Fehlschlag ist hier kein Fehler,
     /// sondern das Ergebnis: `Gesundheit::Kaputt` mit dem Grund.
     pub async fn verbindung_pruefen(&self, konto_id: String) -> Ergebnis<Gesundheit> {
-        let ergebnis = match self.backend(&konto_id) {
+        // Ein eigenes Backend, nicht das gemerkte: Eine Prüfung soll sich
+        // wirklich anmelden, nicht eine Verbindung von vor einer Stunde
+        // bestätigen.
+        let ergebnis = match self.backend_neu(&konto_id) {
             Ok(backend) => backend.pruefen().await.map_err(Fehler::from),
             Err(fehler) => Err(fehler),
         };
@@ -321,6 +334,7 @@ impl Kern {
 
     /// Entfernt das Konto, alles daran Hängende und den Tresoreintrag.
     pub async fn konto_entfernen(&self, konto_id: String) -> Ergebnis<()> {
+        self.backend_vergessen(&konto_id);
         let kennung = self
             .speicher()?
             .konto(&konto_id)
@@ -357,21 +371,79 @@ impl Kern {
     pub async fn ordner(&self, konto_id: String) -> Ergebnis<Vec<OrdnerAnsicht>> {
         let backend = self.backend(&konto_id)?;
         let ordner = backend.ordner().await?;
+        let lokal = self
+            .speicher()?
+            .ungelesen_je_ordner(&konto_id)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
 
         Ok(ordner
             .into_iter()
-            .map(|ordner| OrdnerAnsicht {
+            .map(|ordner| {
+                let id = format!("{konto_id}/{}", ordner.pfad);
+                // Was der Server zählt, gilt (JMAP liefert es mit, und es
+                // umfasst auch, was hier noch nicht abgeglichen ist). Meldet
+                // er nichts — IMAP fragt nicht eigens nach —, zählt der
+                // eigene Bestand.
+                let ungelesen = if ordner.ungelesen > 0 {
+                    ordner.ungelesen
+                } else {
+                    lokal.get(&id).copied().unwrap_or(0)
+                };
+                (id, ordner, ungelesen)
+            })
+            .map(|(id, ordner, ungelesen)| OrdnerAnsicht {
                 // Die Kennung trägt das Konto mit: Zwei Konten haben beide
                 // eine INBOX, und die Oberfläche hält nur diese Zeichenkette
                 // in der Hand.
-                id: format!("{konto_id}/{}", ordner.pfad),
+                id,
                 beschriftung: ordner.name.clone(),
                 rolle: rolle(&ordner),
                 pfad: ordner.pfad,
                 gesamt: ordner.gesamt,
-                ungelesen: ordner.ungelesen,
+                ungelesen,
             })
             .collect())
+    }
+
+    /// Lädt die Körper der neuesten Nachrichten eines Ordners vor, damit
+    /// das Öffnen nicht auf den Server wartet. Gibt zurück, wie viele geholt
+    /// wurden. Gedacht für den Hintergrund nach einem Abgleich: Ein Fehler
+    /// hier ist kein Fehler fürs Lesen — beim Öffnen wird ohnehin nachgeholt.
+    pub async fn vorladen(&self, ordner_id: String, anzahl: u32) -> Ergebnis<u32> {
+        let (konto_id, pfad) = zerlege(&ordner_id)?;
+        let fehlende = self
+            .speicher()?
+            .ohne_koerper(&ordner_id, anzahl)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })?;
+        if fehlende.is_empty() {
+            return Ok(0);
+        }
+        let anzahl = fehlende.len() as u32;
+        // Eigene Verbindung: Bei IMAP liefe sonst das Öffnen einer Mail
+        // hinter 25 vorzuladenden an.
+        let backend = self.backend_neu(&konto_id)?;
+        self.koerper_holen(backend.as_ref(), &pfad, fehlende).await?;
+        Ok(anzahl)
+    }
+
+    /// Ungelesene Nachrichten je Ordner, nur aus dem eigenen Bestand — ohne
+    /// Netz. Für die Zahlen an den Ordnern, nachdem etwas gelesen oder
+    /// abgeglichen wurde: Dafür die Ordnerliste neu vom Server zu holen,
+    /// hiesse jedes Mal eine neue Anmeldung, und die bremst alles, was
+    /// gleichzeitig läuft.
+    pub async fn ungelesen_zaehlen(
+        &self,
+        konto_id: String,
+    ) -> Ergebnis<std::collections::HashMap<String, u32>> {
+        self.speicher()?
+            .ungelesen_je_ordner(&konto_id)
+            .map_err(|fehler| Fehler::Speicher {
+                grund: fehler.to_string(),
+            })
     }
 
     /// Eine Seite Gesprächszeilen. `marke` ist `None` für die erste Seite und
@@ -465,52 +537,8 @@ impl Kern {
             .collect();
 
         if !fehlende.is_empty() {
-            tracing::debug!(
-                anzahl = fehlende.len(),
-                "Körper fehlen, Backend wird gebaut"
-            );
             let backend = self.backend(&konto_id)?;
-            tracing::debug!("Backend steht");
-            for (nachricht_id, kennung) in fehlende {
-                tracing::debug!(%kennung, "Rohfassung wird geholt");
-                let rohdaten = backend.rohfassung(&pfad, &kennung).await?;
-                tracing::debug!(%kennung, bytes = rohdaten.len(), "Rohfassung da");
-                let Some(zerlegung) = koerper::zerlegen(&rohdaten, &nachricht_id) else {
-                    tracing::warn!(%nachricht_id, "Rohfassung nicht zerlegbar");
-                    continue;
-                };
-
-                let mut speicher = self.speicher()?;
-                speicher
-                    .koerper_schreiben(
-                        &nachricht_id,
-                        zerlegung.text.as_deref(),
-                        zerlegung.html.as_deref(),
-                        &rohdaten,
-                    )
-                    .map_err(|fehler| Fehler::Speicher {
-                        grund: fehler.to_string(),
-                    })?;
-                speicher
-                    .anhaenge_schreiben(
-                        &nachricht_id,
-                        &zerlegung
-                            .anhaenge
-                            .iter()
-                            .map(|anhang| mail_store::Anhangzeile {
-                                id: anhang.id.clone(),
-                                dateiname: anhang.dateiname.clone(),
-                                medientyp: anhang.medientyp.clone(),
-                                groesse: anhang.groesse as u32,
-                                content_id: anhang.content_id.clone(),
-                                inline: anhang.inline,
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                    .map_err(|fehler| Fehler::Speicher {
-                        grund: fehler.to_string(),
-                    })?;
-            }
+            self.koerper_holen(backend.as_ref(), &pfad, fehlende).await?;
         }
 
         // Noch einmal lesen — jetzt mit Körpern.
@@ -673,7 +701,7 @@ impl Kern {
         // Ab hier ist die Mail weg. Was jetzt noch schiefgeht, darf den
         // Versand nicht nachträglich zum Fehler machen.
         match self
-            .gesendet_ablegen(&backend, &auftrag.konto_id, &ablage, jetzt)
+            .gesendet_ablegen(backend.as_ref(), &auftrag.konto_id, &ablage, jetzt)
             .await
         {
             Ok(ordner) => tracing::debug!(%ordner, "Kopie abgelegt"),
@@ -834,7 +862,7 @@ impl Kern {
         let mut erledigt = 0;
 
         for auftrag in auftraege {
-            match self.auftrag_ausfuehren(&backend, &auftrag).await {
+            match self.auftrag_ausfuehren(backend.as_ref(), &auftrag).await {
                 Ok(()) => {
                     self.speicher()?
                         .auftrag_erledigt(auftrag.id)
@@ -1129,7 +1157,7 @@ impl Kern {
 
     async fn auftrag_ausfuehren(
         &self,
-        backend: &Box<dyn Kontobackend>,
+        backend: &dyn Kontobackend,
         auftrag: &mail_store::Auftrag,
     ) -> Ergebnis<()> {
         let operation: mail_sync::AusstehendeOperation =
@@ -1186,7 +1214,7 @@ impl Kern {
     /// „Sent Items" oder „[Gmail]/Gesendet".
     async fn gesendet_ablegen(
         &self,
-        backend: &Box<dyn Kontobackend>,
+        backend: &dyn Kontobackend,
         konto_id: &str,
         rohdaten: &[u8],
         jetzt: i64,
@@ -1253,10 +1281,102 @@ impl Kern {
     /// neues — die Wiederverwendung der Verbindung steckt im Backend selbst,
     /// und eine Verbindungsverwaltung über Kontogrenzen hinweg gehört in den
     /// Abgleich (#9864), nicht hierher.
-    fn backend(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
+    /// Holt Rohfassungen vom Server und legt Körper und Anhänge ab.
+    ///
+    /// Die Sperre auf dem Speicher wird nur fürs Schreiben genommen, nie über
+    /// einen Netzzugriff gehalten — sonst steht die ganze Oberfläche, solange
+    /// ein Server trödelt. Zweimal dieselbe Nachricht zu holen (Öffnen und
+    /// Vorladen gleichzeitig) schadet nicht: Beide Schreibvorgänge ersetzen.
+    async fn koerper_holen(
+        &self,
+        backend: &dyn Kontobackend,
+        pfad: &str,
+        fehlende: Vec<(String, String)>,
+    ) -> Ergebnis<()> {
+        tracing::debug!(anzahl = fehlende.len(), "Körper fehlen");
+        for (nachricht_id, kennung) in fehlende {
+            tracing::debug!(%kennung, "Rohfassung wird geholt");
+            let rohdaten = backend.rohfassung(pfad, &kennung).await?;
+            tracing::debug!(%kennung, bytes = rohdaten.len(), "Rohfassung da");
+            let Some(zerlegung) = koerper::zerlegen(&rohdaten, &nachricht_id) else {
+                tracing::warn!(%nachricht_id, "Rohfassung nicht zerlegbar");
+                continue;
+            };
+
+            let mut speicher = self.speicher()?;
+            speicher
+                .koerper_schreiben(
+                    &nachricht_id,
+                    zerlegung.text.as_deref(),
+                    zerlegung.html.as_deref(),
+                    &rohdaten,
+                )
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
+            speicher
+                .anhaenge_schreiben(
+                    &nachricht_id,
+                    &zerlegung
+                        .anhaenge
+                        .iter()
+                        .map(|anhang| mail_store::Anhangzeile {
+                            id: anhang.id.clone(),
+                            dateiname: anhang.dateiname.clone(),
+                            medientyp: anhang.medientyp.clone(),
+                            groesse: anhang.groesse as u32,
+                            content_id: anhang.content_id.clone(),
+                            inline: anhang.inline,
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
+        }
+        Ok(())
+    }
+
+    /// Das gemerkte Backend des Kontos, beim ersten Mal gebaut.
+    fn backend(&self, konto_id: &str) -> Ergebnis<Arc<dyn Kontobackend>> {
+        if let Some(backend) = self.gemerkte_backends()?.get(konto_id) {
+            return Ok(backend.clone());
+        }
+        // Außerhalb der Sperre bauen: Das liest den Tresor, und der kann
+        // dauern. Bauen zwei gleichzeitig, gewinnt das erste; das zweite ist
+        // nur eine überzählige Verbindung, kein Fehler.
+        let neu: Arc<dyn Kontobackend> = Arc::from(self.backend_neu(konto_id)?);
+        Ok(self
+            .gemerkte_backends()?
+            .entry(konto_id.to_owned())
+            .or_insert(neu)
+            .clone())
+    }
+
+    /// Ein frisches Backend mit eigener Verbindung, nicht gemerkt. Für
+    /// Prüfungen und für lange Arbeit im Hintergrund, die das gemerkte nicht
+    /// blockieren soll (IMAP arbeitet auf einer Verbindung eins nach dem
+    /// anderen ab).
+    fn backend_neu(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
         let (verbindung, geheimnis) = self.zugang(konto_id)?;
         let protokoll = Protokoll::aus_text(&self.konto_zeile(konto_id)?.protokoll);
         Ok(backend_bauen(protokoll, &verbindung, geheimnis))
+    }
+
+    /// Das gemerkte Backend verwerfen — nach jeder Änderung an Server,
+    /// Anmeldung oder Passwort, sonst arbeitet es mit dem alten Zugang weiter.
+    fn backend_vergessen(&self, konto_id: &str) {
+        if let Ok(mut backends) = self.gemerkte_backends() {
+            backends.remove(konto_id);
+        }
+    }
+
+    fn gemerkte_backends(
+        &self,
+    ) -> Ergebnis<MutexGuard<'_, HashMap<String, Arc<dyn Kontobackend>>>> {
+        self.backends.lock().map_err(|_| Fehler::Speicher {
+            grund: "Sperre der Verbindungen vergiftet".into(),
+        })
     }
 
     fn speicher(&self) -> Ergebnis<MutexGuard<'_, Speicher>> {

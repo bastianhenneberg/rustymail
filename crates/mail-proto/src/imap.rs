@@ -44,7 +44,16 @@ pub struct ImapBackend {
     /// manche Anbieter zählen gleichzeitige Verbindungen scharf mit
     /// (Gmail: 15, dann „Too many simultaneous connections").
     sitzung: Mutex<Option<Sitzung>>,
+    /// Wann die Verbindung zuletzt benutzt wurde. Server schliessen stille
+    /// Verbindungen (RFC 9051 erlaubt das nach 30 Minuten, manche früher),
+    /// und das merkt man erst am nächsten Befehl — als Fehler.
+    zuletzt: std::sync::Mutex<std::time::Instant>,
 }
+
+/// Nach so langer Stille wird die Verbindung vor dem nächsten Befehl mit
+/// NOOP geprüft. Kürzer kostet bei jedem Klick eine Rundreise, länger lässt
+/// mehr Verbindungen unbemerkt sterben.
+const STILLE_PRUEFEN_NACH: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl ImapBackend {
     pub fn neu(zugang: Zugang) -> Self {
@@ -52,6 +61,7 @@ impl ImapBackend {
             zugang,
             vertrauen: Vertrauen::Plattform,
             sitzung: Mutex::new(None),
+            zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
         }
     }
 
@@ -63,6 +73,7 @@ impl ImapBackend {
             zugang,
             vertrauen: Vertrauen::Ungeprueft,
             sitzung: Mutex::new(None),
+            zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
         }
     }
 
@@ -127,8 +138,29 @@ impl ImapBackend {
 
     async fn sitzung(&self) -> Ergebnis<MutexGuard<'_, Option<Sitzung>>> {
         let mut sperre = self.sitzung.lock().await;
+
+        // Lange still gewesen? Dann erst fragen, ob die Verbindung noch
+        // steht. Antwortet sie nicht, neu anmelden statt mit einem Fehler
+        // zurückzukommen, den der Benutzer nicht verursacht hat.
+        let still = self
+            .zuletzt
+            .lock()
+            .map(|zuletzt| zuletzt.elapsed() > STILLE_PRUEFEN_NACH)
+            .unwrap_or(true);
+        if still {
+            if let Some(sitzung) = sperre.as_mut() {
+                if sitzung.noop().await.is_err() {
+                    tracing::debug!(host = %self.zugang.host, "IMAP-Verbindung war weg, neu anmelden");
+                    *sperre = None;
+                }
+            }
+        }
+
         if sperre.is_none() {
             *sperre = Some(self.anmelden().await?);
+        }
+        if let Ok(mut zuletzt) = self.zuletzt.lock() {
+            *zuletzt = std::time::Instant::now();
         }
         Ok(sperre)
     }

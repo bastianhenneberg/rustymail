@@ -20,7 +20,7 @@ use std::sync::Arc;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -34,6 +34,70 @@ use mail_core::{
 };
 
 const DIENST: &str = "rustymail";
+
+/// Höhe der Kopfleisten über Liste und Lesebereich. Gleich hoch, damit
+/// ihre Unterkanten eine Linie bilden.
+const KOPFHOEHE: f32 = 52.0;
+
+/// Wie viele der neuesten Mails eines Ordners nach dem Abgleich schon ihren
+/// Text bekommen. Genug für das, was man nach dem Öffnen eines Ordners
+/// anklickt; nicht so viel, dass ein grosser Ordner minutenlang lädt.
+const VORLADEN: u32 = 25;
+
+
+/// Größe des Absenderbilds im Lesebereich.
+const AVATAR: f32 = 36.0;
+
+// Symbole, die gpui-kit nicht von sich aus mitbringt. Ausgewählt, nicht
+// der ganze Katalog: Jedes Symbol landet im Binary.
+gpui_kit::assets::icon_assets!(
+    MailSymbole,
+    [
+        Archive,
+        File,
+        FilePen,
+        Forward,
+        Inbox,
+        Mail,
+        MailOpen,
+        OctagonAlert,
+        Paperclip,
+        Download,
+        Reply,
+        ReplyAll,
+        Send,
+        SquarePen,
+        Trash,
+        Folder,
+        Star,
+        StarFill,
+        Settings,
+        TriangleAlert,
+        ExternalLink,
+        X
+    ]
+);
+
+/// Erst die eigenen Symbole, dann alles, was gpui-kit selbst braucht.
+struct Bestand;
+
+impl AssetSource for Bestand {
+    fn load(&self, pfad: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        match MailSymbole.load(pfad)? {
+            Some(inhalt) => Ok(Some(inhalt)),
+            None => gpui_kit::assets::Assets.load(pfad),
+        }
+    }
+
+    fn list(&self, pfad: &str) -> Result<Vec<SharedString>> {
+        let mut alle = MailSymbole.list(pfad)?;
+        alle.extend(gpui_kit::assets::Assets.list(pfad)?);
+        Ok(alle)
+    }
+}
+
+/// Ein Symbol aus dem Lucide-Satz.
+type Symbol = gpui_kit::assets::IconName;
 
 fn main() {
     tracing_subscriber::fmt::init();
@@ -59,38 +123,78 @@ fn main() {
     // die Laufzeit oben finden.
     let _drin = laufzeit.enter();
 
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
-            #[cfg(target_os = "linux")]
-            schrift_mit_fettschnitt_waehlen(cx);
+    gpui_kit::application().with_assets(Bestand).run(move |cx| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        farben_setzen(cx);
+        #[cfg(target_os = "linux")]
+        schrift_mit_fettschnitt_waehlen(cx);
 
-            let optionen = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(
-                    None,
-                    size(px(1280.0), px(800.0)),
-                    cx,
-                )),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("RustyMail".into()),
-                    ..Default::default()
-                }),
-                // Die Fensterkennung muss zum Starter-Eintrag passen
-                // (`StartupWMClass=rustymail`). Ohne sie ordnet der
-                // Compositor das Fenster keinem Programm zu: kein Symbol in
-                // der Leiste, und ein zweiter Start öffnet scheinbar etwas
-                // Fremdes.
-                app_id: Some("rustymail".to_owned()),
+        let optionen = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(
+                None,
+                size(px(1280.0), px(800.0)),
+                cx,
+            )),
+            titlebar: Some(TitlebarOptions {
+                title: Some("RustyMail".into()),
                 ..Default::default()
-            };
+            }),
+            // Die Fensterkennung muss zum Starter-Eintrag passen
+            // (`StartupWMClass=rustymail`). Ohne sie ordnet der
+            // Compositor das Fenster keinem Programm zu: kein Symbol in
+            // der Leiste, und ein zweiter Start öffnet scheinbar etwas
+            // Fremdes.
+            app_id: Some("rustymail".to_owned()),
+            ..Default::default()
+        };
 
-            gpui_kit::open_window(optionen, cx, move |window, cx| {
-                cx.new(|cx| Postfach::neu(griff, window, cx))
-            })
-            .detach_and_log_err(cx);
-        });
+        gpui_kit::open_window(optionen, cx, move |window, cx| {
+            cx.new(|cx| Postfach::neu(griff, window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
+}
+
+/// Die Farben eines Mail-Programms statt der Vorgabe von gpui-kit.
+///
+/// Die Vorgabe ist fast schwarz mit weißen Hauptknöpfen — gebaut für
+/// Werkzeuge, nicht für ein Fenster, in dem man stundenlang liest. Hier:
+/// drei Grautöne, die die Spalten voneinander abheben (Seitenleiste am
+/// dunkelsten, Lesebereich am hellsten), und EIN Blau für alles, was
+/// handelt oder gewählt ist. Nichts sonst ist farbig.
+fn farben_setzen(cx: &mut App) {
+    let farbe = |rgb: u32| -> Hsla { gpui_kit::rgb(rgb).into() };
+    let blau = farbe(0x3b82f6);
+    // Über `update`, nicht `global_mut`: Nur so zieht gpui-kit die
+    // Farbmarken nach, aus denen die Knöpfe gezeichnet werden.
+    Theme::update(cx, |theme| {
+        theme.background = farbe(0x1b1c1f);
+        theme.foreground = farbe(0xe6e7ea);
+        theme.sidebar = farbe(0x141517);
+        theme.sidebar_foreground = farbe(0xd4d6db);
+        theme.sidebar_border = farbe(0x26282c);
+        theme.border = farbe(0x2a2c31);
+        theme.muted = farbe(0x24262a);
+        theme.muted_foreground = farbe(0x959aa4);
+        theme.list_hover = farbe(0x222429);
+        theme.list_active = farbe(0x1f3354);
+        theme.list_active_border = blau;
+        theme.secondary = farbe(0x25272c);
+        theme.secondary_hover = farbe(0x2d3035);
+        theme.secondary_active = farbe(0x33363c);
+        theme.primary = blau;
+        theme.primary_hover = farbe(0x4f8ff7);
+        theme.primary_active = farbe(0x2f6fdc);
+        theme.primary_foreground = farbe(0xffffff);
+        theme.button_primary = blau;
+        theme.button_primary_hover = farbe(0x4f8ff7);
+        theme.button_primary_active = farbe(0x2f6fdc);
+        theme.button_primary_foreground = farbe(0xffffff);
+        theme.link = farbe(0x6ea4ff);
+        theme.link_hover = farbe(0x8cb8ff);
+        theme.ring = blau;
+    });
 }
 
 /// Unter Linux eine Schrift wählen, die echte Fett-Schnitte mitbringt.
@@ -787,27 +891,79 @@ impl Postfach {
         self.hinweis = None;
         cx.notify();
 
-        // Erst abgleichen, dann lesen. Die Liste liest NUR aus der
-        // Datenbank — damit sie auch ohne Netz etwas zu zeigen hat.
+        // Zuerst, was schon da ist: Die Liste aus der Datenbank braucht eine
+        // Millisekunde, der Abgleich mit dem Server eine Zehntelsekunde bis
+        // Sekunden. Wer auf den Server wartet, bevor er etwas zeigt, macht
+        // jeden Ordnerwechsel so langsam wie die Leitung.
+        let aus_bestand = kern.clone();
+        let ordner = id.clone();
         self.im_kern(
             window,
             cx,
             async move {
-                let abgleich = kern.abgleichen(id.clone()).await.map_err(|f| f.to_string());
+                aus_bestand
+                    .threads(ordner, None, 100)
+                    .await
+                    .map(|seite| seite.zeilen)
+                    .map_err(|f| f.to_string())
+            },
+            {
+                let id = id.clone();
+                move |dies, liste, _window, cx| {
+                    // Inzwischen ein anderer Ordner gewählt? Dann gehört
+                    // diese Liste nicht mehr auf den Schirm.
+                    if dies.gewaehlter_ordner.as_deref() != Some(id.as_str()) {
+                        return;
+                    }
+                    if let Ok(threads) = liste {
+                        tracing::info!(anzahl = threads.len(), "Gesprächsliste da (Bestand)");
+                        // Leer heisst hier nicht „keine Post", sondern „noch
+                        // nie abgeglichen" — dann bleibt „lädt…" stehen.
+                        dies.laedt = threads.is_empty();
+                        dies.threads = threads;
+                        cx.notify();
+                    }
+                }
+            },
+        );
+
+        // Dann abgleichen, im Hintergrund, und die Liste ein zweites Mal aus
+        // der Datenbank lesen. Neue Post taucht so einfach auf.
+        let abgleich_ordner = id.clone();
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                let abgleich = kern
+                    .abgleichen(abgleich_ordner.clone())
+                    .await
+                    .map_err(|f| f.to_string());
                 // Ist der Abgleich gescheitert, die Liste trotzdem aus der
                 // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
                 // nichts.
                 let liste = kern
-                    .threads(id, None, 100)
+                    .threads(abgleich_ordner.clone(), None, 100)
                     .await
                     .map(|seite| seite.zeilen)
                     .map_err(|f| f.to_string());
                 (abgleich, liste)
             },
-            |dies, (abgleich, liste), _window, _cx| {
-                if let Err(grund) = abgleich {
-                    tracing::warn!(%grund, "Abgleich fehlgeschlagen");
-                    dies.hinweis = Some(grund);
+            move |dies, (abgleich, liste), window, cx| {
+                if dies.gewaehlter_ordner.as_deref() != Some(id.as_str()) {
+                    return;
+                }
+                match abgleich {
+                    // Der Abgleich hat neue Post gebracht oder alte als
+                    // gelesen gemeldet — die Zahlen an den Ordnern ziehen nach,
+                    // und die Texte der neuesten Mails werden vorgeladen.
+                    Ok(_) => {
+                        dies.ordner_auffrischen(window, cx);
+                        dies.vorladen(id.clone(), window, cx);
+                    }
+                    Err(grund) => {
+                        tracing::warn!(%grund, "Abgleich fehlgeschlagen");
+                        dies.hinweis = Some(grund);
+                    }
                 }
                 dies.laedt = false;
                 match liste {
@@ -820,6 +976,26 @@ impl Postfach {
                         dies.hinweis = Some(grund);
                     }
                 }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Die Texte der neuesten Mails eines Ordners im Hintergrund holen.
+    /// Wer dann eine öffnet, wartet nicht auf den Server. Scheitert das, ist
+    /// nichts verloren: Beim Öffnen wird ohnehin nachgeholt.
+    fn vorladen(&mut self, ordner_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.vorladen(ordner_id, VORLADEN).await },
+            |_dies, ergebnis, _window, _cx| match ergebnis {
+                Ok(0) => {}
+                Ok(anzahl) => tracing::info!(anzahl, "Texte vorgeladen"),
+                Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
             },
         );
     }
@@ -1095,13 +1271,38 @@ impl Postfach {
     fn flagge_gesetzt(
         &mut self,
         ergebnis: Result<(), String>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
-        if let Err(grund) = ergebnis {
-            tracing::warn!(%grund, "Flagge nicht gesetzt");
-            self.hinweis = Some(grund);
+        match ergebnis {
+            // Gelesen oder nicht ändert die Zahl an den Ordnern.
+            Ok(()) => self.ordner_auffrischen(window, cx),
+            Err(grund) => {
+                tracing::warn!(%grund, "Flagge nicht gesetzt");
+                self.hinweis = Some(grund);
+            }
         }
+    }
+
+    /// Die Zahlen an den Ordnern nachziehen — aus der eigenen Datenbank,
+    /// nicht vom Server. Die Ordnerliste selbst bleibt, wie sie ist.
+    fn ordner_auffrischen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.ungelesen_zaehlen(konto).await },
+            |dies, ergebnis, _window, cx| {
+                if let Ok(je_ordner) = ergebnis {
+                    for ordner in &mut dies.ordner {
+                        ordner.ungelesen = je_ordner.get(&ordner.id).copied().unwrap_or(0);
+                    }
+                    cx.notify();
+                }
+            },
+        );
     }
 
     fn verschieben(&mut self, ins_archiv: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1563,104 +1764,212 @@ impl Render for Postfach {
 }
 
 impl Postfach {
+    /// Die Seitenleiste: oben „Neue E-Mail", darunter je Konto seine
+    /// Ordner, unten die Einstellungen. Systemordner zuerst und in fester
+    /// Reihenfolge — ein Posteingang, der je nach Anbieter mal oben und mal
+    /// zwischen „Junk" und „Archiv" steht, muss man jedes Mal suchen.
     fn spalte_konten(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let offen = self.einstellungen.is_some();
-        let mut inhalt = v_flex().gap_2().p_4().child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .child(ueberschrift("Postfächer", cx))
-                .child(
-                    Button::new("einstellungen")
-                        .ghost()
-                        .xsmall()
-                        .selected(offen)
-                        .label("⚙ Einstellungen")
-                        .on_click(cx.listener(move |dies, _, window, cx| {
-                            if offen {
-                                dies.einstellungen_schliessen(cx);
-                            } else {
-                                let konto = dies.gewaehltes_konto.clone();
-                                dies.einstellungen_oeffnen(konto, window, cx);
-                            }
-                        })),
-                ),
-        );
+        let mut liste = v_flex().gap_4().px_2().pb_3();
 
         if self.konten.is_empty() {
-            inhalt = inhalt.child(leise("noch keins", cx));
+            liste = liste.child(
+                div()
+                    .px_2()
+                    .child(leise("Noch kein Konto eingerichtet.", cx)),
+            );
         }
 
         for (nummer, konto) in self.konten.iter().enumerate() {
             let gewaehlt = self.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
             let id = konto.id.clone();
+            let kaputt = matches!(konto.gesundheit, Gesundheit::Kaputt { .. });
+            let theme = cx.theme();
 
-            inhalt = inhalt.child(
-                v_flex()
-                    .gap_0p5()
-                    .child(
-                        Button::new(("konto", nummer))
-                            .ghost()
-                            .small()
-                            .label(konto.beschriftung.clone())
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                if dies.einstellungen.is_some() {
-                                    dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
-                                }
-                                dies.konto_waehlen(id.clone(), window, cx)
-                            })),
+            let kopf = h_flex()
+                .id(("konto", nummer))
+                .h(px(26.0))
+                .px_2()
+                .gap_1p5()
+                .items_center()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|stil| stil.bg(theme.list_hover))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child(konto.beschriftung.clone()),
+                )
+                .when(kaputt, |kopf| {
+                    kopf.child(
+                        Icon::new(Symbol::TriangleAlert)
+                            .xsmall()
+                            .text_color(theme.warning),
                     )
-                    .child(leise(
-                        match &konto.gesundheit {
-                            Gesundheit::Kaputt { .. } => format!("⚠ {}", konto.adresse),
-                            _ => konto.adresse.clone(),
-                        },
-                        cx,
-                    )),
-            );
+                })
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    if dies.einstellungen.is_some() {
+                        dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
+                    }
+                    dies.konto_waehlen(id.clone(), window, cx)
+                }));
+
+            let mut gruppe = v_flex().gap_px().child(kopf);
 
             if gewaehlt {
                 if self.laedt && self.ordner.is_empty() {
-                    inhalt = inhalt.child(leise("lädt…", cx));
+                    gruppe = gruppe.child(div().px_2().py_1().child(leise("lädt…", cx)));
                 }
-                for (stelle, ordner) in self.ordner.iter().enumerate() {
-                    // Systemordner erkennbar machen, ohne auf den Namen zu
-                    // schauen — der heisst je Anbieter und Sprache anders.
-                    let zeichen = match ordner.rolle {
-                        Ordnerrolle::Eingang => "◆",
-                        Ordnerrolle::Gesendet => "↗",
-                        Ordnerrolle::Entwuerfe => "✎",
-                        Ordnerrolle::Papierkorb => "␡",
-                        Ordnerrolle::Spam => "⚠",
-                        Ordnerrolle::Archiv => "▣",
-                        Ordnerrolle::Sonstiger => "·",
+                let mut reihe: Vec<(usize, &OrdnerAnsicht)> =
+                    self.ordner.iter().enumerate().collect();
+                reihe.sort_by(|(_, a), (_, b)| {
+                    ordner_rang(&a.rolle)
+                        .cmp(&ordner_rang(&b.rolle))
+                        .then_with(|| {
+                            a.beschriftung
+                                .to_lowercase()
+                                .cmp(&b.beschriftung.to_lowercase())
+                        })
+                });
+                for (stelle, ordner) in reihe {
+                    let ordner_offen =
+                        !offen && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
+                    // Entwürfe zählt man, gelesen oder nicht; überall sonst
+                    // zählt, was noch keiner angesehen hat.
+                    let zahl = match ordner.rolle {
+                        Ordnerrolle::Entwuerfe => ordner.gesamt,
+                        Ordnerrolle::Gesendet | Ordnerrolle::Papierkorb => 0,
+                        _ => ordner.ungelesen,
                     };
                     let id = ordner.id.clone();
-                    let offen = self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
-                    inhalt = inhalt.child(
-                        Button::new(("ordner", stelle))
-                            .ghost()
-                            .xsmall()
-                            .selected(offen)
-                            .label(format!("{zeichen} {}", ordner.beschriftung))
-                            .on_click(cx.listener(move |dies, _, window, cx| {
+                    gruppe = gruppe.child(
+                        self.seitenzeile(
+                            ElementId::from(("ordner", stelle)),
+                            ordner_symbol(&ordner.rolle),
+                            ordner_anzeigename(ordner),
+                            zahl,
+                            ordner_offen,
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |dies, _, window, cx| {
+                                if dies.einstellungen.is_some() {
+                                    dies.einstellungen_schliessen(cx);
+                                }
                                 dies.ordner_waehlen(id.clone(), window, cx)
-                            })),
+                            },
+                        )),
                     );
                 }
             }
+            liste = liste.child(gruppe);
         }
 
-        div()
-            .id("spalte-konten")
-            .w(px(260.0))
+        let einstellungen = self
+            .seitenzeile(
+                ElementId::from("einstellungen"),
+                Symbol::Settings,
+                "Einstellungen".to_owned(),
+                0,
+                offen,
+                cx,
+            )
+            .on_click(cx.listener(move |dies, _, window, cx| {
+                if offen {
+                    dies.einstellungen_schliessen(cx);
+                } else {
+                    let konto = dies.gewaehltes_konto.clone();
+                    dies.einstellungen_oeffnen(konto, window, cx);
+                }
+            }));
+
+        let neu = Button::new("neue-mail")
+            .primary()
+            .w_full()
+            .icon(Symbol::SquarePen)
+            .label("Neue E-Mail")
+            .disabled(self.gewaehltes_konto.is_none())
+            .on_click(cx.listener(|dies, _, window, cx| {
+                if dies.einstellungen.is_some() {
+                    dies.einstellungen_schliessen(cx);
+                }
+                dies.schreiben_oeffnen(Schreibart::Neu, None, None, window, cx)
+            }));
+
+        v_flex()
+            .w(px(232.0))
             .h_full()
             .flex_shrink_0()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().sidebar_border)
             .bg(cx.theme().sidebar)
-            .overflow_y_scroll()
-            .child(inhalt)
+            .text_color(cx.theme().sidebar_foreground)
+            .child(div().p_3().child(neu))
+            .child(
+                div()
+                    .id("spalte-konten")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(liste),
+            )
+            .child(
+                div()
+                    .p_2()
+                    .border_t_1()
+                    .border_color(cx.theme().sidebar_border)
+                    .child(einstellungen),
+            )
+    }
+
+    /// Eine Zeile der Seitenleiste: Symbol, Name, rechts die Zahl.
+    fn seitenzeile(
+        &self,
+        id: ElementId,
+        symbol: Symbol,
+        name: String,
+        zahl: u32,
+        gewaehlt: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = cx.theme();
+        h_flex()
+            .id(id)
+            .h(px(30.0))
+            .px_2()
+            .gap_2p5()
+            .items_center()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .when(gewaehlt, |zeile| {
+                zeile.bg(theme.list_active).text_color(theme.foreground)
+            })
+            .when(!gewaehlt, |zeile| {
+                zeile.hover(|stil| stil.bg(theme.list_hover))
+            })
+            .child(Icon::new(symbol).small().text_color(if gewaehlt {
+                theme.link
+            } else {
+                theme.muted_foreground
+            }))
+            .child(div().flex_1().truncate().child(name))
+            .when(zahl > 0, |zeile| {
+                zeile.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if gewaehlt {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        })
+                        .child(zahl.to_string()),
+                )
+            })
     }
 
     /// Die Gesprächsliste. Hier entscheidet sich, ob die App schnell ist: Ein
@@ -1669,35 +1978,45 @@ impl Postfach {
     /// gleich hoch, also rechnet die Liste aus der Bildlaufposition aus,
     /// welche zu bauen sind.
     fn spalte_gespraeche(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let ordner = self
+            .gewaehlter_ordner
+            .as_deref()
+            .and_then(|id| self.ordner.iter().find(|ordner| ordner.id == id));
+        let titel = ordner.map(ordner_anzeigename).unwrap_or_default();
+        let ungelesen = ordner.map(|ordner| ordner.ungelesen).unwrap_or(0);
+
         let kopf = h_flex()
-            .p_4()
-            .justify_between()
+            .h(px(KOPFHOEHE))
+            .flex_shrink_0()
+            .px_4()
+            .gap_2()
             .items_center()
-            .child(ueberschrift("Gespräche", cx))
-            .when(self.gewaehltes_konto.is_some(), |kopf| {
-                kopf.child(
-                    Button::new("neue-mail")
-                        .primary()
-                        .xsmall()
-                        .label("✎ Neue E-Mail")
-                        .on_click(cx.listener(|dies, _, window, cx| {
-                            dies.schreiben_oeffnen(Schreibart::Neu, None, None, window, cx)
-                        })),
-                )
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(titel),
+            )
+            .when(ungelesen > 0, |kopf| {
+                kopf.child(leise(format!("{ungelesen} ungelesen"), cx))
             });
 
         let leer = if self.gewaehlter_ordner.is_none() {
-            Some("kein Ordner gewählt")
+            Some("Kein Ordner gewählt.")
         } else if self.laedt {
             Some("lädt…")
         } else if self.threads.is_empty() {
-            Some("keine Nachrichten")
+            Some("Keine Nachrichten in diesem Ordner.")
         } else {
             None
         };
 
         let liste = match leer {
-            Some(text) => div().px_4().child(leise(text, cx)).into_any_element(),
+            Some(text) => div().p_4().child(leise(text, cx)).into_any_element(),
             None => uniform_list(
                 "gespraeche",
                 self.threads.len(),
@@ -1711,12 +2030,18 @@ impl Postfach {
             .into_any_element(),
         };
 
+        // Die Liste wächst mit dem Fenster, in Grenzen: Auf einem breiten
+        // Schirm passen längere Betreffs, auf einem schmalen bleibt dem
+        // Lesen genug Platz.
         v_flex()
-            .w(px(380.0))
+            .w(relative(0.26))
+            .min_w(px(340.0))
+            .max_w(px(540.0))
             .h_full()
             .flex_shrink_0()
             .border_r_1()
             .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
             .child(kopf)
             .child(liste)
     }
@@ -1724,118 +2049,236 @@ impl Postfach {
     fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let thread = &self.threads[stelle];
         let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str());
-        // Ungelesen wird durch ein Zeichen gezeigt, nicht nur durch
-        // Fettdruck: Fettdruck allein ist für manche Leute kein Unterschied,
-        // und bei Sonnenlicht auf dem Telefon für niemanden.
-        let marke = if thread.ungelesen { "●" } else { "○" };
-        let stern = if thread.markiert { " ★" } else { "" };
-        // Anzahl und Stern stehen in der ZWEITEN Zeile: Am Ende eines
-        // langen Betreffs würden sie mit ihm abgeschnitten.
-        let anzahl = if thread.anzahl > 1 {
-            format!("{} Nachrichten · ", thread.anzahl)
-        } else {
-            String::new()
-        };
         let id = thread.thread_id.clone();
         let theme = cx.theme();
 
-        v_flex()
+        // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
+        // Fettdruck allein ist für manche Leute kein Unterschied. Die Spalte
+        // bleibt auch ohne Punkt frei, damit die Betreffs untereinander
+        // anfangen.
+        let punkt = div()
+            .w(px(8.0))
+            .flex_shrink_0()
+            .when(thread.ungelesen, |punkt| {
+                punkt.h(px(8.0)).rounded_full().bg(theme.primary)
+            });
+
+        h_flex()
             .id(("gespraech", stelle))
             .w_full()
-            .h(px(52.0))
-            .px_4()
-            .py_1()
-            .justify_center()
-            .gap_0p5()
+            .h(px(60.0))
+            .pl_2()
+            .pr_4()
+            .gap_2()
+            .items_center()
             .overflow_hidden()
+            .border_b_1()
+            .border_color(theme.border.opacity(0.5))
             .when(offen, |zeile| zeile.bg(theme.list_active))
-            .hover(|stil| stil.bg(theme.list_hover))
+            .when(!offen, |zeile| {
+                zeile.hover(|stil| stil.bg(theme.list_hover))
+            })
             .cursor_pointer()
+            .child(punkt)
             .child(
-                div()
-                    .text_sm()
-                    .truncate()
-                    .when(thread.ungelesen, |text| text.font_weight(FontWeight::BOLD))
-                    .child(format!("{marke} {}", thread.betreff)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .truncate()
-                    .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "{anzahl}{} · {}{stern}",
-                        thread.beteiligte.join(", "),
-                        zeitpunkt(thread.letzte_nachricht_am)
-                    )),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .when(thread.ungelesen, |text| {
+                                        text.font_weight(FontWeight::BOLD)
+                                    })
+                                    .child(thread.betreff.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(if thread.ungelesen {
+                                        theme.link
+                                    } else {
+                                        theme.muted_foreground
+                                    })
+                                    .child(zeitpunkt(thread.letzte_nachricht_am)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(thread.beteiligte.join(", ")),
+                            )
+                            .when(thread.anzahl > 1, |zeile| {
+                                zeile.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1p5()
+                                        .rounded_md()
+                                        .bg(theme.secondary)
+                                        .child(thread.anzahl.to_string()),
+                                )
+                            })
+                            .when(thread.markiert, |zeile| {
+                                zeile.child(
+                                    Icon::new(Symbol::StarFill)
+                                        .xsmall()
+                                        .text_color(theme.warning),
+                                )
+                            }),
+                    ),
             )
             .on_click(cx.listener(move |dies, _, window, cx| {
                 dies.gespraech_waehlen(id.clone(), window, cx)
             }))
     }
 
-    /// Die geöffnete Post. Nachrichten untereinander, älteste zuerst — ein
-    /// Verlauf liest sich von oben nach unten.
+    /// Die geöffnete Post: oben die Werkzeugleiste, darunter der Betreff
+    /// und die Nachrichten, älteste zuerst — ein Verlauf liest sich von oben
+    /// nach unten.
+    ///
+    /// Die Spalte füllt, was neben der Liste frei ist, und wächst mit dem
+    /// Fenster — so wie in Outlook oder Thunderbird. Eine feste Höchstbreite
+    /// liess sie auf einem breiten Schirm schmal stehen, während daneben
+    /// Platz lag (Bastian, 14.12.2026).
     fn spalte_gespraech(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ist_markiert = self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert);
         let ist_ungelesen = self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen);
+        let betreff = self
+            .aktuelle_zeile()
+            .map(|zeile| zeile.betreff.clone())
+            .unwrap_or_default();
+
+        // Antworten in der Leiste meint die letzte Nachricht — wer auf eine
+        // frühere antworten will, nimmt die Knöpfe an ihr.
+        let letzte = self.nachrichten.last();
+        let mehrere =
+            letzte.is_some_and(|nachricht| nachricht.an.len() + nachricht.kopie.len() > 1);
+        let antwort = |name: &'static str,
+                       symbol: Symbol,
+                       hinweis: &'static str,
+                       art: Schreibart,
+                       cx: &mut Context<Self>| {
+            let id = letzte.map(|nachricht| nachricht.id.clone());
+            werkzeug(name, symbol, hinweis)
+                .disabled(id.is_none())
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.schreiben_oeffnen(art, id.clone(), None, window, cx)
+                }))
+        };
 
         let leiste = h_flex()
-            .gap_1p5()
-            .flex_wrap()
+            .h(px(KOPFHOEHE))
+            .flex_shrink_0()
+            .px_3()
+            .gap_1()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(antwort(
+                "antworten",
+                Symbol::Reply,
+                "Antworten",
+                Schreibart::Antworten,
+                cx,
+            ))
+            .when(mehrere, |leiste| {
+                leiste.child(antwort(
+                    "allen",
+                    Symbol::ReplyAll,
+                    "Allen antworten",
+                    Schreibart::AllenAntworten,
+                    cx,
+                ))
+            })
+            .child(antwort(
+                "weiterleiten",
+                Symbol::Forward,
+                "Weiterleiten",
+                Schreibart::Weiterleiten,
+                cx,
+            ))
+            .child(trennstrich(cx))
             .child(
-                Button::new("zurueck")
-                    .ghost()
-                    .xsmall()
-                    .label("← zurück")
-                    .on_click(cx.listener(|dies, _, _window, cx| dies.zurueck(cx))),
+                werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(
+                    cx.listener(|dies, _, window, cx| dies.verschieben(true, window, cx)),
+                ),
+            )
+            .child(
+                werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(
+                    cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
+                ),
+            )
+            .child(trennstrich(cx))
+            .child(
+                werkzeug(
+                    "gelesen",
+                    if ist_ungelesen {
+                        Symbol::MailOpen
+                    } else {
+                        Symbol::Mail
+                    },
+                    if ist_ungelesen {
+                        "Als gelesen markieren"
+                    } else {
+                        "Als ungelesen markieren"
+                    },
+                )
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.gelesen_setzen(ist_ungelesen, window, cx)
+                })),
             )
             .child(
                 Button::new("markieren")
                     .ghost()
-                    .xsmall()
-                    .label(if ist_markiert {
-                        "★ markiert"
+                    .small()
+                    .when(ist_markiert, |knopf| {
+                        knopf.icon(Icon::new(Symbol::StarFill).text_color(cx.theme().warning))
+                    })
+                    .when(!ist_markiert, |knopf| knopf.icon(Symbol::Star))
+                    .tooltip(if ist_markiert {
+                        "Markierung entfernen"
                     } else {
-                        "☆ markieren"
+                        "Markieren"
                     })
                     .on_click(cx.listener(move |dies, _, window, cx| {
                         dies.markieren(!ist_markiert, window, cx)
                     })),
             )
+            .child(div().flex_1())
             .child(
-                Button::new("gelesen")
-                    .ghost()
-                    .xsmall()
-                    .label(if ist_ungelesen {
-                        "als gelesen"
-                    } else {
-                        "als ungelesen"
-                    })
-                    .on_click(cx.listener(move |dies, _, window, cx| {
-                        dies.gelesen_setzen(ist_ungelesen, window, cx)
-                    })),
-            )
-            .child(
-                Button::new("archivieren")
-                    .ghost()
-                    .xsmall()
-                    .label("▣ archivieren")
-                    .on_click(
-                        cx.listener(|dies, _, window, cx| dies.verschieben(true, window, cx)),
-                    ),
-            )
-            .child(
-                Button::new("papierkorb")
-                    .ghost()
-                    .xsmall()
-                    .label("␡ Papierkorb")
-                    .on_click(
-                        cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
-                    ),
+                werkzeug("schliessen", Symbol::X, "Schließen")
+                    .on_click(cx.listener(|dies, _, _window, cx| dies.zurueck(cx))),
             );
 
-        let mut inhalt = v_flex().gap_4().p_4().max_w(px(760.0)).child(leiste);
+        let mut inhalt = v_flex()
+            .w_full()
+            .px_8()
+            .pt_6()
+            .pb_10()
+            .child(
+                div()
+                    .pb_4()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_normal()
+                    .child(betreff),
+            );
 
         if self.nachrichten.is_empty() {
             inhalt = inhalt.child(leise(
@@ -1845,7 +2288,7 @@ impl Postfach {
                     // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
                     // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
                     // Benutzer auf etwas warten, das nie kommt.
-                    "keine Nachrichten in diesem Gespräch"
+                    "Keine Nachrichten in diesem Gespräch."
                 },
                 cx,
             ));
@@ -1854,46 +2297,57 @@ impl Postfach {
         if let Some(ziel) = &self.verweis_frage {
             let ziel_offen = ziel.clone();
             inhalt = inhalt.child(
-                v_flex()
-                    .gap_1()
-                    .p_2()
-                    .rounded_md()
+                h_flex()
+                    .mb_4()
+                    .gap_3()
+                    .p_3()
+                    .items_center()
+                    .rounded_lg()
                     .border_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().secondary)
-                    .child(leise("Dieser Verweis führt zu:", cx))
-                    .child(div().text_sm().whitespace_normal().child(ziel.clone()))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("verweis-oeffnen")
-                                    .primary()
-                                    .xsmall()
-                                    .label("Im Browser öffnen")
-                                    .on_click(cx.listener(move |dies, _, _window, cx| {
-                                        cx.open_url(&ziel_offen);
-                                        dies.verweis_frage = None;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("verweis-abbrechen")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Abbrechen")
-                                    .on_click(cx.listener(|dies, _, _window, cx| {
-                                        dies.verweis_frage = None;
-                                        cx.notify();
-                                    })),
-                            ),
+                        Icon::new(Symbol::ExternalLink)
+                            .small()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(leise("Dieser Verweis führt zu:", cx))
+                            .child(div().text_sm().whitespace_normal().child(ziel.clone())),
+                    )
+                    .child(
+                        Button::new("verweis-oeffnen")
+                            .primary()
+                            .small()
+                            .label("Im Browser öffnen")
+                            .on_click(cx.listener(move |dies, _, _window, cx| {
+                                cx.open_url(&ziel_offen);
+                                dies.verweis_frage = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("verweis-abbrechen")
+                            .ghost()
+                            .small()
+                            .label("Abbrechen")
+                            .on_click(cx.listener(|dies, _, _window, cx| {
+                                dies.verweis_frage = None;
+                                cx.notify();
+                            })),
                     ),
             );
         }
 
+        let anzahl = self.nachrichten.len();
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
             let karte = if self.aufgeklappt.contains(&nachricht.id) {
-                self.karte_offen(stelle, nachricht, cx).into_any_element()
+                self.karte_offen(stelle, nachricht, stelle + 1 == anzahl, cx)
+                    .into_any_element()
             } else {
                 self.karte_zu(stelle, nachricht, cx).into_any_element()
             };
@@ -1901,18 +2355,19 @@ impl Postfach {
         }
 
         if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(leise(hinweis.clone(), cx));
+            inhalt = inhalt.child(div().pt_3().child(leise(hinweis.clone(), cx)));
         }
 
-        div()
-            .id("spalte-gespraech")
-            .flex_1()
-            .h_full()
-            .overflow_y_scroll()
-            .child(inhalt)
+        v_flex().flex_1().min_w_0().h_full().child(leiste).child(
+            div()
+                .id("spalte-gespraech")
+                .flex_1()
+                .overflow_y_scroll()
+                .child(inhalt),
+        )
     }
 
-    /// Eine zugeklappte Nachricht: eine Zeile mit Absender, Anfang und Zeit.
+    /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
     fn karte_zu(
         &self,
         stelle: usize,
@@ -1928,19 +2383,22 @@ impl Postfach {
             .collect::<Vec<_>>()
             .join(" ")
             .chars()
-            .take(140)
+            .take(160)
             .collect();
         let theme = cx.theme();
         h_flex()
             .id(("zu", stelle))
             .gap_3()
-            .py_2()
+            .py_3()
             .px_2()
+            .mx_neg_2()
+            .items_center()
             .rounded_md()
-            .border_b_1()
+            .border_t_1()
             .border_color(theme.border)
             .hover(|stil| stil.bg(theme.list_hover))
             .cursor_pointer()
+            .child(absenderbild(&name_oder_adresse(&nachricht.von), AVATAR))
             .child(
                 div()
                     .flex_shrink_0()
@@ -1951,6 +2409,7 @@ impl Postfach {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .text_sm()
                     .truncate()
                     .text_color(theme.muted_foreground)
@@ -1971,55 +2430,91 @@ impl Postfach {
         &self,
         stelle: usize,
         nachricht: &NachrichtAnsicht,
+        ist_letzte: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let id = nachricht.id.clone();
         let zitate_zeigen = self.zitate_offen.contains(&nachricht.id);
-        let theme = cx.theme();
+        let theme = cx.theme().colors;
 
-        let kopf = v_flex()
-            .id(("kopf", stelle))
-            .gap_0p5()
-            .cursor_pointer()
+        let mut empfaenger = Vec::new();
+        if !nachricht.an.is_empty() {
+            empfaenger.push(format!("an {}", adressfeld(&nachricht.an)));
+        }
+        if !nachricht.kopie.is_empty() {
+            empfaenger.push(format!("Kopie {}", adressfeld(&nachricht.kopie)));
+        }
+
+        let kopf = h_flex()
+            .gap_3()
+            .items_start()
+            .child(absenderbild(&name_oder_adresse(&nachricht.von), AVATAR))
+            .child(
+                v_flex()
+                    .id(("kopf", stelle))
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .cursor_pointer()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name_oder_adresse(&nachricht.von)),
+                            )
+                            .when(nachricht.von.name.is_some(), |zeile| {
+                                zeile.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format!("<{}>", nachricht.von.adresse)),
+                                )
+                            }),
+                    )
+                    .when(!empfaenger.is_empty(), |kopf| {
+                        kopf.child(
+                            div()
+                                .text_xs()
+                                .truncate()
+                                .text_color(theme.muted_foreground)
+                                .child(empfaenger.join(" · ")),
+                        )
+                    })
+                    .on_click(
+                        cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)),
+                    ),
+            )
             .child(
                 h_flex()
-                    .justify_between()
-                    .gap_3()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .items_center()
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(adresse_lesbar(&nachricht.von)),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
+                            .pr_1()
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .child(zeitpunkt_lang(nachricht.gesendet_am)),
-                    ),
-            )
-            .when(!nachricht.an.is_empty(), |kopf| {
-                kopf.child(leise(format!("an {}", adressfeld(&nachricht.an)), cx))
-            })
-            .when(!nachricht.kopie.is_empty(), |kopf| {
-                kopf.child(leise(format!("Kopie {}", adressfeld(&nachricht.kopie)), cx))
-            })
-            .on_click(cx.listener(move |dies, _, _window, cx| dies.aufklappen(id.clone(), cx)));
+                    )
+                    .child(self.nachrichtenknoepfe(stelle, nachricht, cx)),
+            );
 
-        let mut karte = v_flex()
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(theme.border)
-            .child(kopf);
+        // Der Text steht unter dem Namen, nicht unter dem Bild — so bildet
+        // die linke Kante des Textes eine Linie über alle Nachrichten.
+        let mut koerper = v_flex().gap_3().pl(px(AVATAR + 12.0));
 
         // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
         // sonst steht zwölfmal dasselbe untereinander.
         let gespraechsbetreff = self.aktuelle_zeile().map(|zeile| zeile.betreff.as_str());
         if gespraechsbetreff != Some(nachricht.betreff.as_str()) {
-            karte = karte.child(
+            koerper = koerper.child(
                 div()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -2034,21 +2529,27 @@ impl Postfach {
             .count();
         if fremde > 0 && !self.fremdbilder.contains(&nachricht.id) {
             let id = nachricht.id.clone();
-            karte = karte.child(
+            koerper = koerper.child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
                     .items_center()
-                    .child(leise(
-                        if fremde == 1 {
-                            "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
-                        } else {
-                            format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
-                        },
-                        cx,
-                    ))
+                    .rounded_md()
+                    .bg(theme.secondary)
+                    .child(
+                        div().flex_1().whitespace_normal().child(leise(
+                            if fremde == 1 {
+                                "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
+                            } else {
+                                format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
+                            },
+                            cx,
+                        )),
+                    )
                     .child(
                         Button::new(("bilder", stelle))
-                            .ghost()
+                            .outline()
                             .xsmall()
                             .label("Bilder laden")
                             .on_click(cx.listener(move |dies, _, window, cx| {
@@ -2060,11 +2561,11 @@ impl Postfach {
 
         // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
         // Form vorliegt, hat der Kern entschieden.
-        karte = match &nachricht.koerper {
+        koerper = match &nachricht.koerper {
             mail_core::Koerper::Text { inhalt } => {
-                karte.child(self.text_zeichnen(stelle, &nachricht.id, inhalt, zitate_zeigen, cx))
+                koerper.child(self.text_zeichnen(stelle, &nachricht.id, inhalt, zitate_zeigen, cx))
             }
-            mail_core::Koerper::Html { dokument, .. } => karte.child(self.dokument_zeichnen(
+            mail_core::Koerper::Html { dokument, .. } => koerper.child(self.dokument_zeichnen(
                 stelle,
                 &nachricht.id,
                 dokument,
@@ -2073,43 +2574,77 @@ impl Postfach {
             )),
         };
 
-        for (nummer, anhang) in nachricht.anhaenge.iter().enumerate() {
-            let zum_oeffnen = anhang.clone();
-            let zum_speichern = anhang.clone();
-            karte = karte.child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(leise(
-                        format!(
-                            "📎 {} · {}",
-                            anhang.dateiname,
-                            groesse_lesbar(anhang.groesse)
+        if !nachricht.anhaenge.is_empty() {
+            let mut ablage = h_flex().gap_2().flex_wrap().pt_1();
+            for (nummer, anhang) in nachricht.anhaenge.iter().enumerate() {
+                let zum_oeffnen = anhang.clone();
+                let zum_speichern = anhang.clone();
+                ablage = ablage.child(
+                    h_flex()
+                        .gap_2()
+                        .pl_3()
+                        .pr_1()
+                        .py_1()
+                        .items_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.secondary)
+                        .child(
+                            Icon::new(Symbol::Paperclip)
+                                .small()
+                                .text_color(theme.muted_foreground),
+                        )
+                        .child(
+                            v_flex()
+                                .max_w(px(240.0))
+                                .child(div().text_sm().truncate().child(anhang.dateiname.clone()))
+                                .child(leise(groesse_lesbar(anhang.groesse), cx)),
+                        )
+                        .child(
+                            werkzeug(
+                                SharedString::from(format!("oeffnen-{stelle}-{nummer}")),
+                                Symbol::ExternalLink,
+                                "Öffnen",
+                            )
+                            .xsmall()
+                            .on_click(cx.listener(
+                                move |dies, _, window, cx| {
+                                    dies.anhang_holen(zum_oeffnen.clone(), false, window, cx)
+                                },
+                            )),
+                        )
+                        .child(
+                            werkzeug(
+                                SharedString::from(format!("speichern-{stelle}-{nummer}")),
+                                Symbol::Download,
+                                "In Downloads speichern",
+                            )
+                            .xsmall()
+                            .on_click(cx.listener(
+                                move |dies, _, window, cx| {
+                                    dies.anhang_holen(zum_speichern.clone(), true, window, cx)
+                                },
+                            )),
                         ),
-                        cx,
-                    ))
-                    .child(
-                        Button::new(SharedString::from(format!("oeffnen-{stelle}-{nummer}")))
-                            .ghost()
-                            .xsmall()
-                            .label("Öffnen")
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                dies.anhang_holen(zum_oeffnen.clone(), false, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("speichern-{stelle}-{nummer}")))
-                            .ghost()
-                            .xsmall()
-                            .label("Speichern")
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                dies.anhang_holen(zum_speichern.clone(), true, window, cx)
-                            })),
-                    ),
-            );
+                );
+            }
+            koerper = koerper.child(ablage);
         }
 
-        karte.child(self.nachrichtenknoepfe(stelle, nachricht, cx))
+        // Unter der letzten Nachricht die Antwort als Knöpfe mit Text: Dort
+        // endet das Lesen, und dort fängt das Antworten an.
+        if ist_letzte {
+            koerper = koerper.child(self.antwortknoepfe(stelle, nachricht, cx));
+        }
+
+        v_flex()
+            .gap_3()
+            .py_4()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(kopf)
+            .child(koerper)
     }
 
     /// Ein Klappknopf für zitierte Zeilen.
@@ -2126,12 +2661,17 @@ impl Postfach {
         let knopf = Button::new(SharedString::from(format!("zitat-{nachricht}-{gruppe}")))
             .ghost()
             .xsmall()
+            .icon(if offen {
+                Symbol::ChevronUp
+            } else {
+                Symbol::ChevronDown
+            })
             .label(if offen {
                 "Zitat ausblenden".to_owned()
             } else if zeilen == 1 {
-                "··· Zitat einblenden (1 Zeile)".to_owned()
+                "Zitat einblenden (1 Zeile)".to_owned()
             } else {
-                format!("··· Zitat einblenden ({zeilen} Zeilen)")
+                format!("Zitat einblenden ({zeilen} Zeilen)")
             })
             .on_click(
                 cx.listener(move |dies, _, _window, cx| dies.zitate_umschalten(id.clone(), cx)),
@@ -2187,9 +2727,9 @@ impl Postfach {
         spalte
     }
 
-    /// Antworten, Allen antworten, Weiterleiten — an JEDER Nachricht, nicht
-    /// nur an der letzten. Wer auf die dritte von fünf antwortet, meint die
-    /// dritte.
+    /// Antworten, Allen antworten, Weiterleiten als Symbole im Kopf JEDER
+    /// Nachricht, nicht nur der letzten. Wer auf die dritte von fünf
+    /// antwortet, meint die dritte.
     fn nachrichtenknoepfe(
         &self,
         stelle: usize,
@@ -2197,14 +2737,13 @@ impl Postfach {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let knopf = |name: &'static str,
-                     beschriftung: &'static str,
+                     symbol: Symbol,
+                     hinweis: &'static str,
                      art: Schreibart,
                      cx: &mut Context<Self>| {
             let id = nachricht.id.clone();
-            Button::new((name, stelle))
-                .ghost()
+            werkzeug((name, stelle), symbol, hinweis)
                 .xsmall()
-                .label(beschriftung)
                 .on_click(cx.listener(move |dies, _, window, cx| {
                     dies.schreiben_oeffnen(art, Some(id.clone()), None, window, cx)
                 }))
@@ -2213,19 +2752,77 @@ impl Postfach {
         // antworten kann. Sonst ist es derselbe Knopf zweimal.
         let mehrere = nachricht.an.len() + nachricht.kopie.len() > 1;
         h_flex()
-            .gap_1()
-            .child(knopf("antworten", "↩ Antworten", Schreibart::Antworten, cx))
+            .child(knopf(
+                "antworten-an",
+                Symbol::Reply,
+                "Antworten",
+                Schreibart::Antworten,
+                cx,
+            ))
             .when(mehrere, |leiste| {
                 leiste.child(knopf(
-                    "allen",
-                    "↩ Allen antworten",
+                    "allen-an",
+                    Symbol::ReplyAll,
+                    "Allen antworten",
                     Schreibart::AllenAntworten,
                     cx,
                 ))
             })
             .child(knopf(
-                "weiterleiten",
-                "→ Weiterleiten",
+                "weiterleiten-an",
+                Symbol::Forward,
+                "Weiterleiten",
+                Schreibart::Weiterleiten,
+                cx,
+            ))
+    }
+
+    /// Dieselben drei als beschriftete Knöpfe, unter der letzten Nachricht.
+    fn antwortknoepfe(
+        &self,
+        stelle: usize,
+        nachricht: &NachrichtAnsicht,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let knopf = |name: &'static str,
+                     symbol: Symbol,
+                     beschriftung: &'static str,
+                     art: Schreibart,
+                     cx: &mut Context<Self>| {
+            let id = nachricht.id.clone();
+            Button::new((name, stelle))
+                .outline()
+                .small()
+                .icon(symbol)
+                .label(beschriftung)
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.schreiben_oeffnen(art, Some(id.clone()), None, window, cx)
+                }))
+        };
+        let mehrere = nachricht.an.len() + nachricht.kopie.len() > 1;
+        h_flex()
+            .pt_3()
+            .gap_2()
+            .child(knopf(
+                "antworten-unten",
+                Symbol::Reply,
+                "Antworten",
+                Schreibart::Antworten,
+                cx,
+            ))
+            .when(mehrere, |leiste| {
+                leiste.child(knopf(
+                    "allen-unten",
+                    Symbol::ReplyAll,
+                    "Allen antworten",
+                    Schreibart::AllenAntworten,
+                    cx,
+                ))
+            })
+            .child(knopf(
+                "weiterleiten-unten",
+                Symbol::Forward,
+                "Weiterleiten",
                 Schreibart::Weiterleiten,
                 cx,
             ))
@@ -2257,26 +2854,45 @@ impl Postfach {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().w(px(64.0)).child(leise(beschriftung, cx)))
+                .child(div().w(px(72.0)).child(leise(beschriftung, cx)))
                 .child(div().flex_1().child(Input::new(feld).small()))
         };
 
+        let leiste = h_flex()
+            .h(px(KOPFHOEHE))
+            .flex_shrink_0()
+            .px_4()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .text_base()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(titel),
+            )
+            .child(
+                werkzeug("verwerfen", Symbol::Trash, "Verwerfen")
+                    .on_click(cx.listener(|dies, _, _window, cx| dies.schreiben_verwerfen(cx))),
+            )
+            .child(
+                Button::new("senden")
+                    .primary()
+                    .small()
+                    .icon(Symbol::Send)
+                    .loading(maske.laeuft)
+                    .label(if maske.laeuft { "sendet…" } else { "Senden" })
+                    .on_click(cx.listener(|dies, _, window, cx| dies.schreiben_senden(window, cx))),
+            );
+
         let mut inhalt = v_flex()
             .gap_2()
-            .p_4()
-            .max_w(px(820.0))
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(titel),
-                    )
-                    .child(leise(absender, cx)),
-            )
+            .w_full()
+            .px_8()
+            .py_6()
+            .child(leise(absender, cx))
             .child(zeile("An", &maske.an, cx));
 
         if maske.kopie_zeigen {
@@ -2307,51 +2923,46 @@ impl Postfach {
             .child(Textarea::new(&maske.text).h(px(360.0)));
 
         if !maske.anhaenge.is_empty() {
-            inhalt = inhalt.child(leise("Geht mit:", cx));
+            let mut ablage = h_flex().gap_2().flex_wrap();
             for anhang in &maske.anhaenge {
-                inhalt = inhalt.child(leise(
-                    format!(
-                        "📎 {} · {}",
-                        anhang.dateiname,
-                        groesse_lesbar(anhang.groesse)
-                    ),
-                    cx,
-                ));
+                ablage = ablage.child(
+                    h_flex()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .items_center()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().secondary)
+                        .child(
+                            Icon::new(Symbol::Paperclip)
+                                .small()
+                                .text_color(cx.theme().muted_foreground),
+                        )
+                        .child(div().text_sm().child(anhang.dateiname.clone()))
+                        .child(leise(groesse_lesbar(anhang.groesse), cx)),
+                );
             }
+            inhalt = inhalt.child(leise("Geht mit:", cx)).child(ablage);
         }
-
-        inhalt = inhalt.child(
-            h_flex()
-                .gap_2()
-                .child(
-                    Button::new("senden")
-                        .primary()
-                        .small()
-                        .loading(maske.laeuft)
-                        .label(if maske.laeuft { "sendet…" } else { "Senden" })
-                        .on_click(
-                            cx.listener(|dies, _, window, cx| dies.schreiben_senden(window, cx)),
-                        ),
-                )
-                .child(
-                    Button::new("verwerfen")
-                        .ghost()
-                        .small()
-                        .label("Verwerfen")
-                        .on_click(cx.listener(|dies, _, _window, cx| dies.schreiben_verwerfen(cx))),
-                ),
-        );
 
         if let Some(hinweis) = &self.hinweis {
             inhalt = inhalt.child(leise(hinweis.clone(), cx));
         }
 
-        div()
-            .id("spalte-schreiben")
+        v_flex()
             .flex_1()
+            .min_w_0()
             .h_full()
-            .overflow_y_scroll()
-            .child(inhalt)
+            .child(leiste)
+            .child(
+                div()
+                    .id("spalte-schreiben")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(inhalt),
+            )
             .into_any_element()
     }
 
@@ -2521,15 +3132,27 @@ impl Postfach {
 
     /// Rechts, wenn nichts geöffnet ist.
     fn spalte_leer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut inhalt = v_flex().gap_2().p_4();
-        if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(div().text_sm().child(hinweis.clone()));
-        }
-        div()
+        v_flex()
             .id("spalte-leer")
             .flex_1()
             .h_full()
-            .child(inhalt.child(leise("Kein Gespräch geöffnet.", cx)))
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                Icon::new(Symbol::Mail)
+                    .with_size(px(40.0))
+                    .text_color(cx.theme().border),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Kein Gespräch ausgewählt"),
+            )
+            .when_some(self.hinweis.clone(), |spalte, hinweis| {
+                spalte.child(div().max_w(px(480.0)).text_sm().child(hinweis))
+            })
     }
 
     /// Die Einstellungen: links die Konten, rechts das gewählte.
@@ -3083,6 +3706,89 @@ fn freier_name(ordner: &Path, dateiname: &str) -> PathBuf {
         .map(|nummer| ordner.join(format!("{stamm} ({nummer}){endung}")))
         .find(|pfad| !pfad.exists())
         .unwrap_or(erster)
+}
+
+/// Systemordner heißen bei jedem Anbieter anders („Sent Items", „Gesendete
+/// Objekte", „[Gmail]/Sent Mail"). Die App nennt sie einheitlich; nur
+/// eigene Ordner behalten ihren Namen.
+fn ordner_anzeigename(ordner: &OrdnerAnsicht) -> String {
+    match ordner.rolle {
+        Ordnerrolle::Eingang => "Posteingang",
+        Ordnerrolle::Entwuerfe => "Entwürfe",
+        Ordnerrolle::Gesendet => "Gesendet",
+        Ordnerrolle::Archiv => "Archiv",
+        Ordnerrolle::Spam => "Spam",
+        Ordnerrolle::Papierkorb => "Papierkorb",
+        Ordnerrolle::Sonstiger => return ordner.beschriftung.clone(),
+    }
+    .to_owned()
+}
+
+fn ordner_symbol(rolle: &Ordnerrolle) -> Symbol {
+    match rolle {
+        Ordnerrolle::Eingang => Symbol::Inbox,
+        Ordnerrolle::Entwuerfe => Symbol::FilePen,
+        Ordnerrolle::Gesendet => Symbol::Send,
+        Ordnerrolle::Archiv => Symbol::Archive,
+        Ordnerrolle::Spam => Symbol::OctagonAlert,
+        Ordnerrolle::Papierkorb => Symbol::Trash,
+        Ordnerrolle::Sonstiger => Symbol::Folder,
+    }
+}
+
+fn ordner_rang(rolle: &Ordnerrolle) -> u8 {
+    match rolle {
+        Ordnerrolle::Eingang => 0,
+        Ordnerrolle::Entwuerfe => 1,
+        Ordnerrolle::Gesendet => 2,
+        Ordnerrolle::Archiv => 3,
+        Ordnerrolle::Spam => 4,
+        Ordnerrolle::Papierkorb => 5,
+        Ordnerrolle::Sonstiger => 6,
+    }
+}
+
+/// Ein Knopf nur mit Symbol, für Werkzeugleisten. Die Beschriftung steht im
+/// Hinweis, der beim Darüberfahren erscheint.
+fn werkzeug(id: impl Into<ElementId>, symbol: Symbol, hinweis: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(symbol)
+        .tooltip(hinweis)
+}
+
+/// Das Absenderbild: Initialen im Kreis. Die Farbe folgt aus dem Namen, damit
+/// derselbe Absender im ganzen Verlauf dieselbe hat und zwei verschiedene
+/// sich auf einen Blick unterscheiden.
+fn absenderbild(name: &str, groesse: f32) -> Div {
+    let initialen: String = name
+        .split(|zeichen: char| zeichen.is_whitespace() || zeichen == '.' || zeichen == '@')
+        .filter_map(|teil| teil.chars().find(|zeichen| zeichen.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    let ton = name.bytes().fold(0u32, |summe, byte| {
+        summe.wrapping_mul(31).wrapping_add(byte as u32)
+    }) % 360;
+    let ton = ton as f32 / 360.0;
+    div()
+        .size(px(groesse))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(hsla(ton, 0.38, 0.30, 1.0))
+        .text_color(hsla(ton, 0.70, 0.86, 1.0))
+        .text_size(px(groesse * 0.38))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initialen)
+}
+
+/// Ein senkrechter Strich zwischen Gruppen einer Werkzeugleiste.
+fn trennstrich(cx: &App) -> Div {
+    div().mx_1().w(px(1.0)).h(px(18.0)).bg(cx.theme().border)
 }
 
 fn ueberschrift(text: impl Into<SharedString>, cx: &App) -> Div {

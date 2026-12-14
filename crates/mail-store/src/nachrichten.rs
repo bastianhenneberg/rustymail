@@ -120,6 +120,51 @@ impl Speicher {
         Ok(())
     }
 
+    /// Die neuesten Nachrichten eines Ordners, deren Körper noch nicht
+    /// geholt ist — Kennung und Server-Kennung, neueste zuerst. Für das
+    /// Vorladen: Wer eine Mail öffnet, soll nicht auf den Server warten.
+    pub fn ohne_koerper(&self, ordner_id: &str, anzahl: u32) -> Ergebnis<Vec<(String, String)>> {
+        let mut abfrage = self.verbindung().prepare(
+            "SELECT id, server_kennung FROM nachrichten
+             WHERE ordner_id = ?1 AND koerper_geholt = 0
+             ORDER BY gesendet_am DESC
+             LIMIT ?2",
+        )?;
+        let zeilen = abfrage.query_map(params![ordner_id, anzahl], |zeile| {
+            Ok((zeile.get::<_, String>(0)?, zeile.get::<_, String>(1)?))
+        })?;
+        let mut fehlende = Vec::new();
+        for zeile in zeilen {
+            fehlende.push(zeile?);
+        }
+        Ok(fehlende)
+    }
+
+    /// Ungelesene Nachrichten je Ordner eines Kontos, aus dem eigenen
+    /// Bestand gezählt. IMAP liefert die Zahl nur auf eigene Nachfrage
+    /// (STATUS je Ordner), und eine lokale Zählung stimmt sofort, wenn etwas
+    /// als gelesen markiert wird — ohne erneute Rückfrage beim Server.
+    /// Ordner ohne Ungelesenes fehlen in der Antwort.
+    pub fn ungelesen_je_ordner(
+        &self,
+        konto_id: &str,
+    ) -> Ergebnis<std::collections::HashMap<String, u32>> {
+        let mut abfrage = self.verbindung().prepare(
+            "SELECT ordner_id, count(*) FROM nachrichten
+             WHERE konto_id = ?1 AND gelesen = 0
+             GROUP BY ordner_id",
+        )?;
+        let zeilen = abfrage.query_map([konto_id], |zeile| {
+            Ok((zeile.get::<_, String>(0)?, zeile.get::<_, u32>(1)?))
+        })?;
+        let mut je_ordner = std::collections::HashMap::new();
+        for zeile in zeilen {
+            let (ordner, anzahl) = zeile?;
+            je_ordner.insert(ordner, anzahl);
+        }
+        Ok(je_ordner)
+    }
+
     /// Der Gesprächsschlüssel einer bekannten Message-Id.
     pub fn thread_nach_message_id(&self, message_id: &str) -> Ergebnis<Option<String>> {
         let treffer = self
@@ -325,6 +370,53 @@ mod tests {
         assert_eq!(threads[0].betreff, "Re: Angebot");
         // Beide Absender erscheinen.
         assert_eq!(threads[0].beteiligte.len(), 2);
+    }
+
+    #[test]
+    fn ohne_koerper_nennt_die_neuesten_zuerst_und_laesst_geholte_aus() {
+        let mut speicher = speicher_mit_ordner();
+        speicher
+            .nachrichten_schreiben(&[
+                zeile("1", "t1", "Alt", 1_000),
+                zeile("2", "t2", "Mitte", 2_000),
+                zeile("3", "t3", "Neu", 3_000),
+            ])
+            .expect("schreiben");
+        speicher
+            .koerper_schreiben("k1/INBOX/3", Some("Text"), None, b"roh")
+            .expect("Körper");
+
+        let fehlende = speicher.ohne_koerper("k1/INBOX", 10).expect("lesen");
+        let kennungen: Vec<&str> = fehlende.iter().map(|(_, k)| k.as_str()).collect();
+        assert_eq!(kennungen, ["2", "1"], "geholte fehlen, neueste zuerst");
+
+        let eine = speicher.ohne_koerper("k1/INBOX", 1).expect("lesen");
+        assert_eq!(eine.len(), 1);
+    }
+
+    #[test]
+    fn ungelesen_zaehlt_nachrichten_nicht_gespraeche() {
+        let mut speicher = speicher_mit_ordner();
+        let mut gelesen = zeile("1", "t1", "Angebot", 1_000);
+        gelesen.gelesen = true;
+        let mut zweite = zeile("2", "t1", "Re: Angebot", 2_000);
+        zweite.gelesen = false;
+        let mut dritte = zeile("3", "t2", "Rechnung", 3_000);
+        dritte.gelesen = false;
+        speicher
+            .nachrichten_schreiben(&[gelesen, zweite, dritte])
+            .expect("schreiben");
+
+        let je_ordner = speicher.ungelesen_je_ordner("k1").expect("zählen");
+        assert_eq!(je_ordner.get("k1/INBOX"), Some(&2));
+
+        speicher.gelesen_merken("k1/INBOX/3", true).expect("merken");
+        let je_ordner = speicher.ungelesen_je_ordner("k1").expect("zählen");
+        assert_eq!(
+            je_ordner.get("k1/INBOX"),
+            Some(&1),
+            "Markieren zählt sofort"
+        );
     }
 
     #[test]
