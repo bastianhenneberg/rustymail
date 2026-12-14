@@ -22,7 +22,9 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::zeitpunkt;
-use crate::{Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite};
+use crate::{
+    Aenderungen, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite, Stand,
+};
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
 #[derive(Debug, Clone)]
@@ -35,6 +37,29 @@ struct Sitzung {
     /// manche lesen nur und erwarten SMTP für den Versand.
     kann_senden: bool,
 }
+
+/// Was eine Zeile der Gesprächsliste von einer Email braucht.
+const KOPF_EIGENSCHAFTEN: &[&str] = &[
+    "id",
+    "blobId",
+    "subject",
+    "from",
+    "receivedAt",
+    "sentAt",
+    "size",
+    "keywords",
+    "messageId",
+    "inReplyTo",
+    "references",
+];
+
+/// Höchstens so viele Runden `Email/changes` (je bis zu 500 Änderungen) —
+/// danach ist der volle Abgleich billiger als das Nachlaufen.
+const AENDERUNGEN_RUNDEN: usize = 4;
+
+/// Mehr geänderte Emails als das holt der Änderungsweg nicht einzeln: Viele
+/// Server begrenzen `Email/get` (`maxObjectsInGet`, oft 500).
+const AENDERUNGEN_HOECHSTENS: usize = 500;
 
 const LESEN: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 const SENDEN: &[&str] = &[
@@ -403,6 +428,22 @@ impl Kontobackend for JmapBackend {
         let konto = self.konto_id().await?;
         let beginn: u64 = marke.and_then(|wert| wert.parse().ok()).unwrap_or(0);
 
+        // Den `state` VOR dem Lesen nehmen. Was zwischen ihm und der Abfrage
+        // geschieht, meldet `Email/changes` beim nächsten Mal noch einmal —
+        // doppelt eingeordnet schadet nicht, verschluckt schon.
+        let stand = match marke {
+            Some(_) => None,
+            None => {
+                let leer = self
+                    .aufrufen("Email/get", json!({ "accountId": konto, "ids": [] }))
+                    .await?;
+                Some(Stand {
+                    zustand: leer.get("state").and_then(Value::as_str).map(str::to_owned),
+                    ..Stand::default()
+                })
+            }
+        };
+
         let gefunden = self
             .aufrufen(
                 "Email/query",
@@ -428,6 +469,7 @@ impl Kontobackend for JmapBackend {
                 kopfzeilen: Vec::new(),
                 weiter_ab: None,
                 uidvalidity: None,
+                stand,
             });
         }
 
@@ -441,10 +483,7 @@ impl Kontobackend for JmapBackend {
                 json!({
                     "accountId": konto,
                     "ids": ids,
-                    "properties": [
-                        "id", "blobId", "subject", "from", "receivedAt", "sentAt",
-                        "size", "keywords", "messageId", "inReplyTo", "references"
-                    ]
+                    "properties": KOPF_EIGENSCHAFTEN
                 }),
             )
             .await?;
@@ -459,7 +498,146 @@ impl Kontobackend for JmapBackend {
             kopfzeilen: liste.iter().filter_map(als_kopfzeilen).collect(),
             weiter_ab,
             uidvalidity: None,
+            stand,
         })
+    }
+
+    /// Der Änderungsweg für JMAP: `Email/changes` seit dem gemerkten `state`.
+    ///
+    /// `Email/changes` gilt für das ganze Konto, nicht für eine Mailbox.
+    /// Deshalb holt `Email/get` die geänderten Emails mit `mailboxIds`: Liegt
+    /// eine noch in diesem Ordner, wird sie (mit ihren Flaggen) neu
+    /// eingeordnet; liegt sie nicht mehr darin, ist sie hier entfernt.
+    /// `Email/queryChanges` wäre ordnerbezogen, meldet aber keine
+    /// Flaggenänderungen — `keywords` ist weder Filter noch Sortierung.
+    async fn aenderungen(
+        &self,
+        pfad: &str,
+        stand: &Stand,
+        _bekannte: &[String],
+    ) -> Ergebnis<Option<Aenderungen>> {
+        let Some(mut seit) = stand.zustand.clone() else {
+            return Ok(None);
+        };
+        let konto = self.konto_id().await?;
+
+        let mut geaendert: Vec<String> = Vec::new();
+        let mut entfernt: Vec<String> = Vec::new();
+        let mut runde = 0;
+        loop {
+            if runde == AENDERUNGEN_RUNDEN {
+                return Ok(None);
+            }
+            runde += 1;
+
+            let antwort = match self
+                .aufrufen(
+                    "Email/changes",
+                    json!({ "accountId": konto, "sinceState": seit, "maxChanges": 500 }),
+                )
+                .await
+            {
+                Ok(antwort) => antwort,
+                // Der Server führt das Protokoll nicht so weit zurück (oder
+                // gar nicht). Kein Fehler — nur kein Abkürzungsweg.
+                Err(Protokollfehler::Unerwartet(text))
+                    if text.ends_with("cannotCalculateChanges") =>
+                {
+                    return Ok(None);
+                }
+                Err(fehler) => return Err(fehler),
+            };
+
+            let kennungen = |feld: &str| -> Vec<String> {
+                antwort
+                    .get(feld)
+                    .and_then(Value::as_array)
+                    .map(|liste| {
+                        liste
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            geaendert.extend(kennungen("created"));
+            geaendert.extend(kennungen("updated"));
+            entfernt.extend(kennungen("destroyed"));
+
+            seit = antwort
+                .get("newState")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Protokollfehler::Unerwartet("Email/changes ohne newState".into()))?
+                .to_owned();
+
+            let mehr = antwort
+                .get("hasMoreChanges")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if !mehr {
+                break;
+            }
+        }
+
+        geaendert.sort();
+        geaendert.dedup();
+        if geaendert.len() > AENDERUNGEN_HOECHSTENS {
+            return Ok(None);
+        }
+
+        let mut kopfzeilen = Vec::new();
+        if !geaendert.is_empty() {
+            let mut eigenschaften = KOPF_EIGENSCHAFTEN.to_vec();
+            eigenschaften.push("mailboxIds");
+            let nachrichten = self
+                .aufrufen(
+                    "Email/get",
+                    json!({
+                        "accountId": konto,
+                        "ids": geaendert,
+                        "properties": eigenschaften
+                    }),
+                )
+                .await?;
+
+            for eintrag in nachrichten
+                .get("list")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let im_ordner = eintrag
+                    .pointer(&format!("/mailboxIds/{}", json_zeiger(pfad)))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if im_ordner {
+                    kopfzeilen.extend(als_kopfzeilen(eintrag));
+                } else if let Some(id) = eintrag.get("id").and_then(Value::as_str) {
+                    entfernt.push(id.to_owned());
+                }
+            }
+            // Zwischen `changes` und `get` gelöscht.
+            for id in nachrichten
+                .get("notFound")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                entfernt.push(id.to_owned());
+            }
+        }
+
+        Ok(Some(Aenderungen {
+            kopfzeilen,
+            flaggen: Vec::new(),
+            entfernt,
+            stand: Stand {
+                zustand: Some(seit),
+                ..Stand::default()
+            },
+        }))
     }
 
     async fn rohfassung(&self, _pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>> {
@@ -671,6 +849,13 @@ impl Kontobackend for JmapBackend {
 }
 
 /// `Email/set` meldet Fehlschläge je Kennung in `notUpdated` — mit HTTP 200.
+/// Ein Schlüssel als Teil eines JSON-Zeigers (RFC 6901): `~` und `/`
+/// müssen maskiert werden. Mailbox-Ids sind meist harmlos, aber nicht
+/// zugesichert.
+fn json_zeiger(schluessel: &str) -> String {
+    schluessel.replace('~', "~0").replace('/', "~1")
+}
+
 fn pruefe_nicht_geaendert(antwort: &Value, kennung: &str) -> Ergebnis<()> {
     if let Some(fehler) = antwort.pointer(&format!("/notUpdated/{kennung}")) {
         let art = fehler
@@ -759,4 +944,269 @@ fn als_kopfzeilen(eintrag: &Value) -> Option<Kopfzeilen> {
             .map(|wörter| wörter.keys().map(|wort| aus_schluesselwort(wort)).collect())
             .unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    type Drehbuch = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
+
+    /// Ein JMAP-Server zum Anfassen: beantwortet jeden Methodenaufruf mit dem,
+    /// was das Drehbuch sagt, und schreibt mit, was gefragt wurde. Kein
+    /// Stalwart nötig, und die Grenzfälle (`cannotCalculateChanges`,
+    /// `hasMoreChanges`) lassen sich gezielt auslösen — was ein echter Server
+    /// nur selten tut.
+    async fn nachahmer(drehbuch: Drehbuch) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let horcher = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binden");
+        let basis = format!("http://{}", horcher.local_addr().expect("Adresse"));
+        let mitschrift = Arc::new(Mutex::new(Vec::new()));
+        let protokoll = mitschrift.clone();
+        let api = basis.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut strom, _)) = horcher.accept().await else {
+                    return;
+                };
+                let mut puffer = Vec::new();
+                let mut stueck = [0u8; 4096];
+                // Kopf lesen, dann so viel Rumpf, wie Content-Length sagt.
+                let (kopf_ende, laenge) = loop {
+                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                    if n == 0 {
+                        break (None, 0);
+                    }
+                    puffer.extend_from_slice(&stueck[..n]);
+                    if let Some(stelle) = puffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let kopf = String::from_utf8_lossy(&puffer[..stelle]).to_lowercase();
+                        let laenge = kopf
+                            .lines()
+                            .find_map(|z| z.strip_prefix("content-length:"))
+                            .and_then(|w| w.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        break (Some(stelle + 4), laenge);
+                    }
+                };
+                let Some(kopf_ende) = kopf_ende else { continue };
+                while puffer.len() < kopf_ende + laenge {
+                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    puffer.extend_from_slice(&stueck[..n]);
+                }
+
+                let antwort = if puffer.starts_with(b"GET") {
+                    json!({
+                        "apiUrl": format!("{api}/api"),
+                        "primaryAccounts": { "urn:ietf:params:jmap:mail": "konto1" }
+                    })
+                } else {
+                    let rumpf: Value =
+                        serde_json::from_slice(&puffer[kopf_ende..]).expect("JSON-Rumpf");
+                    let methode = rumpf.pointer("/methodCalls/0/0").and_then(Value::as_str);
+                    let argumente = rumpf.pointer("/methodCalls/0/1").cloned();
+                    let (methode, argumente) = (
+                        methode.unwrap_or_default().to_owned(),
+                        argumente.unwrap_or_default(),
+                    );
+                    protokoll
+                        .lock()
+                        .unwrap()
+                        .push((methode.clone(), argumente.clone()));
+                    let ergebnis = drehbuch(&methode, &argumente);
+                    let name = if ergebnis.get("type").is_some() {
+                        "error".into()
+                    } else {
+                        methode
+                    };
+                    json!({ "methodResponses": [[name, ergebnis, "0"]] })
+                };
+                let text = antwort.to_string();
+                let _ = strom
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                            text.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        (basis, mitschrift)
+    }
+
+    fn email(id: &str, mailbox: &str) -> Value {
+        json!({
+            "id": id, "subject": format!("Betreff {id}"), "from": [{ "email": "a@b.de" }],
+            "receivedAt": "2026-12-14T10:00:00Z", "size": 10,
+            "keywords": { "$seen": true }, "mailboxIds": { mailbox: true }
+        })
+    }
+
+    fn stand(zustand: &str) -> Stand {
+        Stand {
+            zustand: Some(zustand.into()),
+            ..Stand::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn ohne_zustand_kein_aenderungsweg_und_keine_anfrage() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| json!({}))).await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let ergebnis = backend
+            .aenderungen("m1", &Stand::default(), &[])
+            .await
+            .expect("Ergebnis");
+        assert!(ergebnis.is_none());
+        assert!(mitschrift.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cannot_calculate_changes_heisst_voller_abgleich() {
+        let (basis, _) = nachahmer(Arc::new(|methode, _| match methode {
+            "Email/changes" => json!({ "type": "cannotCalculateChanges" }),
+            _ => json!({}),
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let ergebnis = backend
+            .aenderungen("m1", &stand("s1"), &[])
+            .await
+            .expect("kein Fehler");
+        assert!(ergebnis.is_none(), "muss auf den vollen Weg zurückfallen");
+    }
+
+    #[tokio::test]
+    async fn ein_anderer_fehler_bleibt_ein_fehler() {
+        let (basis, _) = nachahmer(Arc::new(|_, _| json!({ "type": "serverFail" }))).await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        assert!(backend.aenderungen("m1", &stand("s1"), &[]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn keine_aenderung_kostet_genau_einen_aufruf() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| {
+            json!({ "newState": "s1", "hasMoreChanges": false,
+                    "created": [], "updated": [], "destroyed": [] })
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let ergebnis = backend
+            .aenderungen("m1", &stand("s1"), &[])
+            .await
+            .expect("Ergebnis")
+            .expect("Änderungsweg");
+        assert!(ergebnis.kopfzeilen.is_empty() && ergebnis.entfernt.is_empty());
+        assert_eq!(ergebnis.stand.zustand.as_deref(), Some("s1"));
+        let aufrufe: Vec<String> = mitschrift
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .collect();
+        assert_eq!(aufrufe, vec!["Email/changes"]);
+    }
+
+    #[tokio::test]
+    async fn aenderungen_ueber_mehrere_runden_nach_ordner_sortiert() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|methode, argumente| {
+            match (methode, argumente.get("sinceState").and_then(Value::as_str)) {
+                ("Email/changes", Some("s1")) => json!({
+                    "newState": "s2", "hasMoreChanges": true,
+                    "created": ["neu"], "updated": [], "destroyed": ["weg"]
+                }),
+                ("Email/changes", Some("s2")) => json!({
+                    "newState": "s3", "hasMoreChanges": false,
+                    "created": [], "updated": ["gelesen", "verschoben", "verschwunden"],
+                    "destroyed": []
+                }),
+                ("Email/get", _) => json!({
+                    "state": "s3",
+                    "list": [email("neu", "m1"), email("gelesen", "m1"), email("verschoben", "m2")],
+                    "notFound": ["verschwunden"]
+                }),
+                _ => json!({ "type": "unknownMethod" }),
+            }
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let ergebnis = backend
+            .aenderungen("m1", &stand("s1"), &[])
+            .await
+            .expect("Ergebnis")
+            .expect("Änderungsweg");
+
+        let mut im_ordner: Vec<_> = ergebnis
+            .kopfzeilen
+            .iter()
+            .map(|k| k.kennung.as_str())
+            .collect();
+        im_ordner.sort();
+        assert_eq!(im_ordner, vec!["gelesen", "neu"]);
+        assert!(
+            ergebnis
+                .kopfzeilen
+                .iter()
+                .all(|k| k.flaggen.contains(&Flagge::Gelesen))
+        );
+        let mut entfernt = ergebnis.entfernt.clone();
+        entfernt.sort();
+        assert_eq!(entfernt, vec!["verschoben", "verschwunden", "weg"]);
+        assert_eq!(ergebnis.stand.zustand.as_deref(), Some("s3"));
+
+        // Email/get fragt nur nach den Geänderten — und nach `mailboxIds`.
+        let mitschrift = mitschrift.lock().unwrap();
+        let (_, get) = mitschrift
+            .iter()
+            .find(|(m, _)| m == "Email/get")
+            .expect("Email/get");
+        assert_eq!(get["ids"].as_array().map(Vec::len), Some(4));
+        assert!(
+            get["properties"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "mailboxIds")
+        );
+    }
+
+    #[tokio::test]
+    async fn die_erste_seite_bringt_den_zustand_mit() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|methode, _| match methode {
+            "Email/query" => json!({ "ids": ["e1"], "total": 1 }),
+            "Email/get" => json!({ "state": "s9", "list": [email("e1", "m1")] }),
+            _ => json!({ "type": "unknownMethod" }),
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+        let seite = backend.kopfzeilen("m1", None, 50).await.expect("Seite");
+        assert_eq!(seite.stand.and_then(|s| s.zustand).as_deref(), Some("s9"));
+
+        // Der Zustand kommt VOR der Abfrage — sonst ginge verloren, was
+        // dazwischen ankommt.
+        let reihenfolge: Vec<String> = mitschrift
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .collect();
+        assert_eq!(reihenfolge, vec!["Email/get", "Email/query", "Email/get"]);
+
+        let weitere = backend
+            .kopfzeilen("m1", Some("1"), 50)
+            .await
+            .expect("Seite 2");
+        assert!(
+            weitere.stand.is_none(),
+            "nur die erste Seite trägt einen Stand"
+        );
+    }
 }

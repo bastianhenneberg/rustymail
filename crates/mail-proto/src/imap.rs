@@ -24,12 +24,158 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite,
-    Verschluesselung, Zugang,
+    Aenderungen, Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler,
+    Seite, Stand, Verschluesselung, Zugang,
 };
 
-type Strom = Compat<tokio_rustls::client::TlsStream<TcpStream>>;
+type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
 type Sitzung = Session<Strom>;
+
+/// Der Strom unter der IMAP-Sitzung — mit einem Auge darauf, ob er noch lebt.
+///
+/// async-imap liest jede Antwort bis zur getaggten Schlusszeile. Legt der
+/// Server vorher auf, endet der Strom **still**: LIST liefert eine leere
+/// Liste, EXAMINE einen Ordner ohne UIDVALIDITY, NOOP ein Ok. Nichts davon
+/// ist ein Fehler, und doch ist alles falsch — „keine Ordner", „Gesendet
+/// nicht gefunden", und für den Abgleich „alle bekannten Mails gelöscht".
+/// Gefunden am 14.12.2026: GreenMail schliesst eine wiederverwendete
+/// Sitzung nach ein, zwei Minuten Leerlauf.
+///
+/// Die Wache merkt sich, wenn ein Lesen das Ende (0 Byte) oder einen Fehler
+/// liefert. `mit_sitzung` macht daraus einen Verbindungsfehler, auch wenn
+/// async-imap ein Ok meldet.
+#[derive(Debug)]
+struct Wache<S> {
+    innen: S,
+    zu: bool,
+    /// Nur für Tests: tut so, als hätte der Server aufgelegt — Lesen liefert
+    /// das Ende, Schreiben verschwindet. Genau das stille Ende von oben.
+    #[cfg(feature = "test-support")]
+    gekappt: bool,
+}
+
+impl<S> Wache<S> {
+    fn neu(innen: S) -> Self {
+        Self {
+            innen,
+            zu: false,
+            #[cfg(feature = "test-support")]
+            gekappt: false,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn ist_gekappt(&self) -> bool {
+        self.gekappt
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    fn ist_gekappt(&self) -> bool {
+        false
+    }
+}
+
+impl<S: futures::io::AsyncRead + Unpin> futures::io::AsyncRead for Wache<S> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        puffer: &mut [u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let wache = self.get_mut();
+        if wache.ist_gekappt() {
+            wache.zu = true;
+            return std::task::Poll::Ready(Ok(0));
+        }
+        let ergebnis =
+            std::task::ready!(std::pin::Pin::new(&mut wache.innen).poll_read(cx, puffer));
+        match &ergebnis {
+            Ok(0) if !puffer.is_empty() => wache.zu = true,
+            Err(_) => wache.zu = true,
+            _ => {}
+        }
+        std::task::Poll::Ready(ergebnis)
+    }
+}
+
+impl<S: futures::io::AsyncWrite + Unpin> futures::io::AsyncWrite for Wache<S> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        daten: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let wache = self.get_mut();
+        if wache.ist_gekappt() {
+            return std::task::Poll::Ready(Ok(daten.len()));
+        }
+        let ergebnis =
+            std::task::ready!(std::pin::Pin::new(&mut wache.innen).poll_write(cx, daten));
+        if ergebnis.is_err() {
+            wache.zu = true;
+        }
+        std::task::Poll::Ready(ergebnis)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let wache = self.get_mut();
+        if wache.ist_gekappt() {
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut wache.innen).poll_flush(cx)
+    }
+
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().innen).poll_close(cx)
+    }
+}
+
+/// Ob ein Befehl nach einem Verbindungsfehler noch einmal geschickt werden
+/// darf. Lesen ja — doppelt gelesen schadet nicht. Einlegen und Verschieben
+/// nein: Ob der Server sie vor dem Abbruch ausgeführt hat, weiss niemand,
+/// und doppelt ausgeführt liegt die Mail zweimal da oder im falschen Ordner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wiederholen {
+    Ja,
+    Nein,
+}
+
+enum Weiter<T> {
+    Fertig(Ergebnis<T>),
+    Nochmal,
+}
+
+/// Führt einen Block auf der gemerkten Sitzung aus; Regeln in
+/// `ImapBackend::nach_befehl`.
+///
+/// Ein Makro und keine Funktion mit Closure: Eine async-Closure, die eine
+/// `&mut Sitzung` leiht, ist für `async_trait` nicht nachweislich `Send`
+/// („higher-ranked lifetime error"). Als Block im aufrufenden `async fn`
+/// gibt es diese Frage nicht. `return` im Block verlässt nur den Block.
+macro_rules! mit_sitzung {
+    ($backend:expr, $wiederholen:expr, |$sitzung:ident| $arbeit:block) => {{
+        let backend = $backend;
+        let mut sperre = backend.sitzung().await?;
+        let mut erster_versuch = true;
+        loop {
+            if sperre.is_none() {
+                *sperre = Some(backend.anmelden().await?);
+            }
+            let ergebnis = {
+                let $sitzung: &mut Sitzung = sperre.as_mut().expect("eben gesetzt");
+                async $arbeit.await
+            };
+            match backend.nach_befehl(&mut sperre, ergebnis, $wiederholen, erster_versuch) {
+                Weiter::Fertig(ergebnis) => break ergebnis,
+                Weiter::Nochmal => erster_versuch = false,
+            }
+        }
+    }};
+}
 
 /// Die Kopfzeilen, die für eine Gesprächsliste gebraucht werden — und nur
 /// die. Eine Liste, die `BODY[]` holt, zieht für 50 Zeilen ein paar Megabyte
@@ -90,6 +236,15 @@ impl ImapBackend {
                     self.zugang.host, self.zugang.port
                 ))
             })?;
+        // Ohne NODELAY hält der Kernel kleine Schreibvorgänge zurück, bis
+        // das ACK der vorigen kommt — und der Server verzögert sein ACK um
+        // bis zu 40 ms. IMAP ist Frage-Antwort mit kleinen Paketen; gemessen
+        // gegen GreenMail (14.12.2026) kostete das ~40 ms je Befehl, ein
+        // Abgleich mit Flaggenabruf fiel von 170 auf 88 ms. Scheitert das
+        // Setzen, geht es langsamer, aber richtig weiter.
+        if let Err(fehler) = tcp.set_nodelay(true) {
+            tracing::debug!(%fehler, "TCP_NODELAY nicht gesetzt");
+        }
 
         let name = ServerName::try_from(self.zugang.host.clone()).map_err(|_| {
             Protokollfehler::NichtErreichbar(format!("„{}“ ist kein Hostname", self.zugang.host))
@@ -104,7 +259,7 @@ impl ImapBackend {
             .await
             .map_err(|fehler| Protokollfehler::NichtErreichbar(format!("TLS: {fehler}")))?;
 
-        let klient = async_imap::Client::new(tls.compat());
+        let klient = async_imap::Client::new(Wache::neu(tls.compat()));
 
         // Der Fehler kommt jeweils als Tupel zurück, mit dem Klienten darin,
         // damit man es erneut versuchen könnte. Den brauchen wir nicht: Ein
@@ -149,7 +304,9 @@ impl ImapBackend {
             .unwrap_or(true);
         if still {
             if let Some(sitzung) = sperre.as_mut() {
-                if sitzung.noop().await.is_err() {
+                // `noop()` meldet Ok, auch wenn der Server längst aufgelegt
+                // hat (siehe `Wache`). Erst die Wache weiss es.
+                if sitzung.noop().await.is_err() || sitzung.get_ref().zu {
                     tracing::debug!(host = %self.zugang.host, "IMAP-Verbindung war weg, neu anmelden");
                     *sperre = None;
                 }
@@ -163,6 +320,60 @@ impl ImapBackend {
             *zuletzt = std::time::Instant::now();
         }
         Ok(sperre)
+    }
+
+    /// Entscheidet nach einem Befehl, was mit der Sitzung geschieht — der
+    /// Kern von `mit_sitzung!`.
+    ///
+    /// Ohne das bleibt eine tote Sitzung gemerkt, und jeder weitere Befehl
+    /// scheitert an ihr („Broken pipe"), bis die App neu startet. Hat die
+    /// Wache das Ende des Stroms gesehen, ist das Ergebnis ein Fehler, auch
+    /// wenn async-imap Ok sagt: Die Antwort ist dann unvollständig.
+    ///
+    /// `Weiter::Nochmal` heisst: Verbindungsfehler bei einem wiederholbaren
+    /// Befehl im ersten Versuch — einmal mit frischer Anmeldung wiederholen.
+    /// Der Benutzer hat den Abbruch nicht verursacht und soll ihn nicht sehen.
+    fn nach_befehl<T>(
+        &self,
+        sperre: &mut Option<Sitzung>,
+        ergebnis: Ergebnis<T>,
+        wiederholen: Wiederholen,
+        erster_versuch: bool,
+    ) -> Weiter<T> {
+        let geschlossen = sperre.as_ref().is_some_and(|sitzung| sitzung.get_ref().zu);
+        let ergebnis = if geschlossen {
+            Err(Protokollfehler::NichtErreichbar(
+                "der Server hat die Verbindung geschlossen".to_owned(),
+            ))
+        } else {
+            ergebnis
+        };
+        match ergebnis {
+            Ok(wert) => Weiter::Fertig(Ok(wert)),
+            Err(fehler) => {
+                // Verwerfen, egal welcher Fehler: Auch nach einem NO kann
+                // ein halb gelesener Strom im Puffer stehen. Eine Anmeldung
+                // mehr ist billiger als ein Befehl, der die Antwort des
+                // vorigen liest.
+                *sperre = None;
+                let verbindung = matches!(fehler, Protokollfehler::NichtErreichbar(_));
+                if verbindung && erster_versuch && wiederholen == Wiederholen::Ja {
+                    tracing::debug!(host = %self.zugang.host, %fehler, "IMAP neu anmelden und wiederholen");
+                    Weiter::Nochmal
+                } else {
+                    Weiter::Fertig(Err(fehler))
+                }
+            }
+        }
+    }
+
+    /// Nur für Tests: lässt die gemerkte Sitzung so sterben, wie GreenMail
+    /// sie nach Leerlauf sterben lässt — still.
+    #[cfg(feature = "test-support")]
+    pub async fn sitzung_kappen(&self) {
+        if let Some(sitzung) = self.sitzung.lock().await.as_mut() {
+            sitzung.get_mut().gekappt = true;
+        }
     }
 
     /// Eine angemeldete SMTP-Verbindung zum Postausgang.
@@ -210,170 +421,370 @@ impl ImapBackend {
     /// sich, sobald jemand etwas löscht. Sobald der Abgleich (#9864) die UIDs
     /// lokal führt, fragt diese Stelle den Server gar nicht mehr; bis dahin
     /// ist eine Zahlenliste das kleinere Übel gegenüber geratenen Fenstern.
-    async fn uids_absteigend(
-        sitzung: &mut Sitzung,
-        pfad: &str,
-    ) -> Ergebnis<(Vec<u32>, Option<u32>)> {
+    async fn uids_absteigend(sitzung: &mut Sitzung, pfad: &str) -> Ergebnis<(Vec<u32>, Stand)> {
         let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
-        let uidvalidity = postfach.uid_validity;
+        let stand = stand_aus(&postfach);
         let treffer = sitzung.uid_search("ALL").await.map_err(uebersetze)?;
         let mut uids: Vec<u32> = treffer.into_iter().collect();
         uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
-        Ok((uids, uidvalidity))
+        Ok((uids, stand))
+    }
+
+    #[cfg(feature = "test-support")]
+    /// Entfernt endgültig, was im Ordner als `\Deleted` markiert ist
+    /// (EXPUNGE). Nur für Tests, die „auf einem anderen Gerät gelöscht"
+    /// nachstellen — die App selbst verschiebt in den Papierkorb.
+    pub async fn ausfegen(&self, pfad: &str) -> Ergebnis<()> {
+        mit_sitzung!(self, Wiederholen::Nein, |sitzung| {
+            sitzung.select(pfad).await.map_err(uebersetze)?;
+            let strom = sitzung.expunge().await.map_err(uebersetze)?;
+            let mut strom = std::pin::pin!(strom);
+            while let Some(antwort) = strom.next().await {
+                antwort.map_err(uebersetze)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl ImapBackend {
+    /// Legt einen Ordner an (CREATE); gibt es ihn schon, ist das kein
+    /// Fehler. Nur für Tests, die „auf einem anderen Gerät verschoben"
+    /// nachstellen und dafür ein Ziel brauchen.
+    pub async fn ordner_anlegen(&self, pfad: &str) -> Ergebnis<()> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            match sitzung.create(pfad).await {
+                Ok(()) | Err(async_imap::error::Error::No(_)) => Ok(()),
+                Err(fehler) => Err(uebersetze(fehler)),
+            }
+        })
+    }
+}
+
+/// Mehr Neues als das holt der Änderungsweg nicht einzeln nach — dann ist
+/// der volle Abgleich (die neuesten 200) ohnehin das Richtige.
+const NEU_HOECHSTENS: u32 = 200;
+
+/// Der Stand aus der Antwort auf EXAMINE/SELECT.
+fn stand_aus(postfach: &async_imap::types::Mailbox) -> Stand {
+    Stand {
+        uidvalidity: postfach.uid_validity,
+        uidnext: postfach.uid_next,
+        anzahl: Some(postfach.exists),
+        highestmodseq: postfach.highest_modseq,
+        zustand: None,
+    }
+}
+
+/// Eine UID-Menge in der knappen IMAP-Schreibweise: `3:7,9,12:14`.
+///
+/// Die bekannten UIDs eines Ordners liegen fast immer am Stück, und 200
+/// einzelne Zahlen wären eine Befehlszeile von über einem Kilobyte.
+/// Erwartet aufsteigend sortierte UIDs ohne Doppelte.
+fn uid_menge(uids: &[u32]) -> String {
+    let mut teile: Vec<String> = Vec::new();
+    let mut lauf: Option<(u32, u32)> = None;
+    for &uid in uids {
+        lauf = match lauf {
+            Some((anfang, ende)) if uid == ende + 1 => Some((anfang, uid)),
+            Some(fertig) => {
+                teile.push(menge_teil(fertig));
+                Some((uid, uid))
+            }
+            None => Some((uid, uid)),
+        };
+    }
+    if let Some(fertig) = lauf {
+        teile.push(menge_teil(fertig));
+    }
+    teile.join(",")
+}
+
+fn menge_teil((anfang, ende): (u32, u32)) -> String {
+    if anfang == ende {
+        anfang.to_string()
+    } else {
+        format!("{anfang}:{ende}")
     }
 }
 
 #[async_trait]
 impl Kontobackend for ImapBackend {
     async fn ordner(&self) -> Ergebnis<Vec<Ordner>> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let mut strom = sitzung
+                .list(Some(""), Some("*"))
+                .await
+                .map_err(uebersetze)?;
+            let mut ordner = Vec::new();
+            while let Some(eintrag) = strom.next().await {
+                let eintrag = eintrag.map_err(uebersetze)?;
 
-        let mut strom = sitzung
-            .list(Some(""), Some("*"))
-            .await
-            .map_err(uebersetze)?;
-        let mut ordner = Vec::new();
-        while let Some(eintrag) = strom.next().await {
-            let eintrag = eintrag.map_err(uebersetze)?;
+                // Ein Ordner, in dem nichts liegen kann, ist für eine
+                // Ordnerliste trotzdem interessant — er trägt Kinder. Einer, den
+                // man nicht auswählen kann, darf aber nicht anklickbar sein.
+                let auswaehlbar = !eintrag
+                    .attributes()
+                    .iter()
+                    .any(|merkmal| matches!(merkmal, NameAttribute::NoSelect));
+                if !auswaehlbar {
+                    continue;
+                }
 
-            // Ein Ordner, in dem nichts liegen kann, ist für eine
-            // Ordnerliste trotzdem interessant — er trägt Kinder. Einer, den
-            // man nicht auswählen kann, darf aber nicht anklickbar sein.
-            let auswaehlbar = !eintrag
-                .attributes()
-                .iter()
-                .any(|merkmal| matches!(merkmal, NameAttribute::NoSelect));
-            if !auswaehlbar {
-                continue;
+                let voller_pfad = eintrag.name().to_owned();
+                let trenner = eintrag
+                    .delimiter()
+                    .and_then(|d| d.chars().next())
+                    .unwrap_or('/');
+                ordner.push(Ordner {
+                    name: voller_pfad
+                        .rsplit(trenner)
+                        .next()
+                        .unwrap_or(&voller_pfad)
+                        .to_owned(),
+                    pfad: voller_pfad,
+                    trenner,
+                    gesamt: 0,
+                    ungelesen: 0,
+                    rolle: rolle_aus_merkmalen(eintrag.attributes()),
+                    uidvalidity: None,
+                    highestmodseq: None,
+                });
             }
 
-            let voller_pfad = eintrag.name().to_owned();
-            let trenner = eintrag
-                .delimiter()
-                .and_then(|d| d.chars().next())
-                .unwrap_or('/');
-            ordner.push(Ordner {
-                name: voller_pfad
-                    .rsplit(trenner)
-                    .next()
-                    .unwrap_or(&voller_pfad)
-                    .to_owned(),
-                pfad: voller_pfad,
-                trenner,
-                gesamt: 0,
-                ungelesen: 0,
-                rolle: rolle_aus_merkmalen(eintrag.attributes()),
-                uidvalidity: None,
-                highestmodseq: None,
-            });
-        }
-
-        Ok(ordner)
+            Ok(ordner)
+        })
     }
 
     async fn kopfzeilen(&self, pfad: &str, marke: Option<&str>, anzahl: u32) -> Ergebnis<Seite> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
-
-        let (uids, uidvalidity) = Self::uids_absteigend(sitzung, pfad).await?;
-        // Die Marke ist bei IMAP die zuletzt gelieferte UID.
-        let beginn = match marke.and_then(|wert| wert.parse::<u32>().ok()) {
-            Some(grenze) => uids
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let (uids, stand) = Self::uids_absteigend(sitzung, pfad).await?;
+            let uidvalidity = stand.uidvalidity;
+            // Der Stand gilt nur für die erste Seite: Nur von dort aus beginnt
+            // der nächste Abgleich.
+            let stand = marke.is_none().then_some(stand);
+            // Die Marke ist bei IMAP die zuletzt gelieferte UID.
+            let beginn = match marke.and_then(|wert| wert.parse::<u32>().ok()) {
+                Some(grenze) => uids
+                    .iter()
+                    .position(|&uid| uid < grenze)
+                    .unwrap_or(uids.len()),
+                None => 0,
+            };
+            let fenster: Vec<u32> = uids
                 .iter()
-                .position(|&uid| uid < grenze)
-                .unwrap_or(uids.len()),
-            None => 0,
-        };
-        let fenster: Vec<u32> = uids
-            .iter()
-            .skip(beginn)
-            .take(anzahl as usize)
-            .copied()
-            .collect();
+                .skip(beginn)
+                .take(anzahl as usize)
+                .copied()
+                .collect();
 
-        if fenster.is_empty() {
-            return Ok(Seite {
-                kopfzeilen: Vec::new(),
-                weiter_ab: None,
-                uidvalidity,
-            });
-        }
-
-        let menge = fenster
-            .iter()
-            .map(|uid| uid.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        let abfrage = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})");
-
-        let mut strom = sitzung
-            .uid_fetch(menge, abfrage)
-            .await
-            .map_err(uebersetze)?;
-        let mut kopfzeilen = Vec::new();
-        while let Some(antwort) = strom.next().await {
-            let antwort = antwort.map_err(uebersetze)?;
-            if let Some(zeile) = aus_antwort(&antwort) {
-                kopfzeilen.push(zeile);
+            if fenster.is_empty() {
+                return Ok(Seite {
+                    kopfzeilen: Vec::new(),
+                    weiter_ab: None,
+                    uidvalidity,
+                    stand,
+                });
             }
+
+            let menge = fenster
+                .iter()
+                .map(|uid| uid.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let abfrage = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})");
+
+            let mut strom = sitzung
+                .uid_fetch(menge, abfrage)
+                .await
+                .map_err(uebersetze)?;
+            let mut kopfzeilen = Vec::new();
+            while let Some(antwort) = strom.next().await {
+                let antwort = antwort.map_err(uebersetze)?;
+                if let Some(zeile) = aus_antwort(&antwort) {
+                    kopfzeilen.push(zeile);
+                }
+            }
+
+            // Der Server liefert in beliebiger Reihenfolge; die Oberfläche will
+            // neueste zuerst.
+            //
+            // Sortiert wird nach der REIHENFOLGE IM FENSTER, nicht nach der
+            // Kennung: Die ist seit der Umstellung auf JMAP eine Zeichenkette,
+            // und dort steht „10" vor „9". Das Fenster ist bereits absteigend
+            // nach UID gebaut — es ist die richtige Ordnung, und es kostet
+            // nichts, sie zu behalten.
+            let reihenfolge: std::collections::HashMap<String, usize> = fenster
+                .iter()
+                .enumerate()
+                .map(|(stelle, uid)| (uid.to_string(), stelle))
+                .collect();
+            kopfzeilen.sort_by_key(|zeile| {
+                reihenfolge
+                    .get(&zeile.kennung)
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
+
+            let weiter_ab = uids.get(beginn + fenster.len()).map(|_| {
+                fenster
+                    .last()
+                    .copied()
+                    .expect("Fenster ist nicht leer")
+                    .to_string()
+            });
+
+            Ok(Seite {
+                kopfzeilen,
+                weiter_ab,
+                uidvalidity,
+                stand,
+            })
+        })
+    }
+
+    /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
+    ///
+    /// - **Neu** ist, was ab dem gemerkten UIDNEXT liegt: `UID FETCH n:*`.
+    /// - **Flaggen und Verschwundenes** über die bekannten UIDs:
+    ///   `UID FETCH <bekannte> (UID FLAGS)`. Was der Server dabei nicht
+    ///   zurückgibt, gibt es nicht mehr. Das sind ein paar Byte je Nachricht
+    ///   statt der Kopfzeilen.
+    /// - **Mit CONDSTORE** und unverändertem HIGHESTMODSEQ hat sich an keiner
+    ///   Flagge etwas getan; dann entfällt der Flaggenabruf. Nur wenn die
+    ///   Anzahl nicht aufgeht, fragt `UID SEARCH`, was fehlt.
+    ///
+    /// Bewusst NICHT: `CHANGEDSINCE` und `VANISHED` (QRESYNC). Beides spart
+    /// bei grossen Fenstern noch etwas, aber der Testserver kann keines davon,
+    /// und ein Weg, der nur gegen fremde Server läuft, ist ein ungeprüfter.
+    async fn aenderungen(
+        &self,
+        pfad: &str,
+        stand: &Stand,
+        bekannte: &[String],
+    ) -> Ergebnis<Option<Aenderungen>> {
+        let (Some(alt_uidnext), Some(alt_anzahl), Some(alt_validity)) =
+            (stand.uidnext, stand.anzahl, stand.uidvalidity)
+        else {
+            return Ok(None);
+        };
+        let mut bekannt: Vec<u32> = bekannte
+            .iter()
+            .filter_map(|kennung| kennung.parse().ok())
+            .collect();
+        bekannt.sort_unstable();
+        bekannt.dedup();
+        if bekannt.is_empty() {
+            return Ok(None);
         }
 
-        // Der Server liefert in beliebiger Reihenfolge; die Oberfläche will
-        // neueste zuerst.
-        //
-        // Sortiert wird nach der REIHENFOLGE IM FENSTER, nicht nach der
-        // Kennung: Die ist seit der Umstellung auf JMAP eine Zeichenkette,
-        // und dort steht „10" vor „9". Das Fenster ist bereits absteigend
-        // nach UID gebaut — es ist die richtige Ordnung, und es kostet
-        // nichts, sie zu behalten.
-        let reihenfolge: std::collections::HashMap<String, usize> = fenster
-            .iter()
-            .enumerate()
-            .map(|(stelle, uid)| (uid.to_string(), stelle))
-            .collect();
-        kopfzeilen.sort_by_key(|zeile| {
-            reihenfolge
-                .get(&zeile.kennung)
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            let jetzt = stand_aus(&postfach);
+            // Ein anderer Ordner unter demselben Namen: Jede bekannte UID kann
+            // auf eine fremde Nachricht zeigen. Das entscheidet der volle Weg,
+            // der auch aufräumt.
+            if jetzt.uidvalidity != Some(alt_validity) {
+                return Ok(None);
+            }
+            let Some(uidnext) = jetzt.uidnext else {
+                return Ok(None);
+            };
 
-        let weiter_ab = uids.get(beginn + fenster.len()).map(|_| {
-            fenster
-                .last()
-                .copied()
-                .expect("Fenster ist nicht leer")
-                .to_string()
-        });
+            let mut kopfzeilen = Vec::new();
+            if uidnext > alt_uidnext {
+                if uidnext - alt_uidnext > NEU_HOECHSTENS {
+                    return Ok(None);
+                }
+                let abfrage = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})");
+                let mut strom = sitzung
+                    .uid_fetch(format!("{alt_uidnext}:*"), abfrage)
+                    .await
+                    .map_err(uebersetze)?;
+                while let Some(antwort) = strom.next().await {
+                    let antwort = antwort.map_err(uebersetze)?;
+                    // `n:*` liefert die höchste Nachricht auch dann, wenn sie
+                    // UNTER n liegt — so will es RFC 9051 (`*` ist die höchste
+                    // UID, und `n:*` ist dasselbe wie `*:n`).
+                    if antwort.uid.is_some_and(|uid| uid >= alt_uidnext)
+                        && let Some(zeile) = aus_antwort(&antwort)
+                    {
+                        kopfzeilen.push(zeile);
+                    }
+                }
+                drop(strom);
+                kopfzeilen.sort_by_key(|zeile| {
+                    std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
+                });
+            }
 
-        Ok(Seite {
-            kopfzeilen,
-            weiter_ab,
-            uidvalidity,
+            let menge = uid_menge(&bekannt);
+            let ruhig = matches!(
+                (stand.highestmodseq, jetzt.highestmodseq),
+                (Some(alt), Some(neu)) if alt == neu
+            );
+            let mut flaggen = Vec::new();
+            let vorhanden: std::collections::HashSet<u32> = if !ruhig {
+                let mut vorhanden = std::collections::HashSet::new();
+                let mut strom = sitzung
+                    .uid_fetch(menge, "(UID FLAGS)")
+                    .await
+                    .map_err(uebersetze)?;
+                while let Some(antwort) = strom.next().await {
+                    let antwort = antwort.map_err(uebersetze)?;
+                    if let Some(uid) = antwort.uid {
+                        vorhanden.insert(uid);
+                        flaggen.push((
+                            uid.to_string(),
+                            antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
+                        ));
+                    }
+                }
+                vorhanden
+            } else if jetzt.anzahl != Some(alt_anzahl + kopfzeilen.len() as u32) {
+                sitzung
+                    .uid_search(format!("UID {menge}"))
+                    .await
+                    .map_err(uebersetze)?
+            } else {
+                bekannt.iter().copied().collect()
+            };
+
+            let entfernt = bekannt
+                .iter()
+                .filter(|uid| !vorhanden.contains(uid))
+                .map(u32::to_string)
+                .collect();
+
+            Ok(Some(Aenderungen {
+                kopfzeilen,
+                flaggen,
+                entfernt,
+                stand: jetzt,
+            }))
         })
     }
 
     async fn rohfassung(&self, pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            sitzung.examine(pfad).await.map_err(uebersetze)?;
+            let mut strom = sitzung
+                .uid_fetch(kennung.to_owned(), "BODY.PEEK[]")
+                .await
+                .map_err(uebersetze)?;
 
-        sitzung.examine(pfad).await.map_err(uebersetze)?;
-        let mut strom = sitzung
-            .uid_fetch(kennung.to_owned(), "BODY.PEEK[]")
-            .await
-            .map_err(uebersetze)?;
-
-        while let Some(antwort) = strom.next().await {
-            let antwort = antwort.map_err(uebersetze)?;
-            if let Some(rohdaten) = antwort.body() {
-                return Ok(rohdaten.to_vec());
+            while let Some(antwort) = strom.next().await {
+                let antwort = antwort.map_err(uebersetze)?;
+                if let Some(rohdaten) = antwort.body() {
+                    return Ok(rohdaten.to_vec());
+                }
             }
-        }
 
-        Err(Protokollfehler::Unerwartet(format!(
-            "Nachricht {kennung} in {pfad} liefert keinen Inhalt"
-        )))
+            Err(Protokollfehler::Unerwartet(format!(
+                "Nachricht {kennung} in {pfad} liefert keinen Inhalt"
+            )))
+        })
     }
 
     async fn flaggen_setzen(
@@ -383,48 +794,46 @@ impl Kontobackend for ImapBackend {
         setzen: &[Flagge],
         loeschen: &[Flagge],
     ) -> Ergebnis<()> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            // SELECT, nicht EXAMINE: Schreiben braucht einen beschreibbaren
+            // Ordner.
+            sitzung.select(pfad).await.map_err(uebersetze)?;
 
-        // SELECT, nicht EXAMINE: Schreiben braucht einen beschreibbaren
-        // Ordner.
-        sitzung.select(pfad).await.map_err(uebersetze)?;
-
-        for (zeichen, flaggen) in [('+', setzen), ('-', loeschen)] {
-            if flaggen.is_empty() {
-                continue;
+            for (zeichen, flaggen) in [('+', setzen), ('-', loeschen)] {
+                if flaggen.is_empty() {
+                    continue;
+                }
+                let liste = flaggen
+                    .iter()
+                    .map(als_imap_flagge)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let mut strom = sitzung
+                    .uid_store(
+                        kennung.to_owned(),
+                        format!("{zeichen}FLAGS.SILENT ({liste})"),
+                    )
+                    .await
+                    .map_err(uebersetze)?;
+                // Der Strom MUSS geleert werden, sonst bleibt die Antwort des
+                // Servers im Puffer und landet als Müll vor der nächsten Antwort.
+                while let Some(antwort) = strom.next().await {
+                    antwort.map_err(uebersetze)?;
+                }
             }
-            let liste = flaggen
-                .iter()
-                .map(als_imap_flagge)
-                .collect::<Vec<_>>()
-                .join(" ");
-            let mut strom = sitzung
-                .uid_store(
-                    kennung.to_owned(),
-                    format!("{zeichen}FLAGS.SILENT ({liste})"),
-                )
-                .await
-                .map_err(uebersetze)?;
-            // Der Strom MUSS geleert werden, sonst bleibt die Antwort des
-            // Servers im Puffer und landet als Müll vor der nächsten Antwort.
-            while let Some(antwort) = strom.next().await {
-                antwort.map_err(uebersetze)?;
-            }
-        }
 
-        Ok(())
+            Ok(())
+        })
     }
 
     async fn verschieben(&self, von: &str, kennung: &str, nach: &str) -> Ergebnis<()> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
-
-        sitzung.select(von).await.map_err(uebersetze)?;
-        sitzung
-            .uid_mv(kennung.to_owned(), nach)
-            .await
-            .map_err(uebersetze)
+        mit_sitzung!(self, Wiederholen::Nein, |sitzung| {
+            sitzung.select(von).await.map_err(uebersetze)?;
+            sitzung
+                .uid_mv(kennung.to_owned(), nach)
+                .await
+                .map_err(uebersetze)
+        })
     }
 
     async fn anhaengen(
@@ -434,30 +843,29 @@ impl Kontobackend for ImapBackend {
         empfangen_am: i64,
         flaggen: &[Flagge],
     ) -> Ergebnis<()> {
-        let mut sperre = self.sitzung().await?;
-        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        mit_sitzung!(self, Wiederholen::Nein, |sitzung| {
+            let flaggenliste = (!flaggen.is_empty()).then(|| {
+                format!(
+                    "({})",
+                    flaggen
+                        .iter()
+                        .map(als_imap_flagge)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            });
 
-        let flaggenliste = (!flaggen.is_empty()).then(|| {
-            format!(
-                "({})",
-                flaggen
-                    .iter()
-                    .map(als_imap_flagge)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            )
-        });
+            // Das Datum MUSS mit. Ohne es setzt der Server den Zeitpunkt des
+            // Einlegens, und eine kopierte Nachricht trägt das Datum des
+            // Umzugstags — in einer nach Datum sortierten Liste rutscht sie
+            // damit nach oben und wirkt wie neu.
+            let datum = crate::zeitpunkt::als_imap_datum(empfangen_am);
 
-        // Das Datum MUSS mit. Ohne es setzt der Server den Zeitpunkt des
-        // Einlegens, und eine kopierte Nachricht trägt das Datum des
-        // Umzugstags — in einer nach Datum sortierten Liste rutscht sie
-        // damit nach oben und wirkt wie neu.
-        let datum = crate::zeitpunkt::als_imap_datum(empfangen_am);
-
-        sitzung
-            .append(pfad, flaggenliste.as_deref(), Some(&datum), roh)
-            .await
-            .map_err(uebersetze)
+            sitzung
+                .append(pfad, flaggenliste.as_deref(), Some(&datum), roh)
+                .await
+                .map_err(uebersetze)
+        })
     }
 
     async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()> {
@@ -525,6 +933,13 @@ fn rolle_aus_merkmalen(merkmale: &[NameAttribute<'_>]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uid_mengen_werden_zu_bereichen() {
+        assert_eq!(uid_menge(&[1, 2, 3, 5, 7, 8]), "1:3,5,7:8");
+        assert_eq!(uid_menge(&[42]), "42");
+        assert_eq!(uid_menge(&[]), "");
+    }
 
     #[test]
     fn die_typisierten_merkmale_werden_erkannt() {

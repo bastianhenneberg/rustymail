@@ -820,10 +820,128 @@ impl Speicher {
             .verbindung()
             .execute("DELETE FROM nachrichten WHERE ordner_id = ?1", [ordner_id])?;
         self.verbindung().execute(
-            "UPDATE ordner SET uidvalidity = ?2, highestmodseq = NULL WHERE id = ?1",
+            // Der Abgleichstand gehört zur alten UIDVALIDITY und geht mit:
+            // Ein UIDNEXT aus dem alten Ordner liesse den neuen Abgleich
+            // Nachrichten überspringen.
+            "UPDATE ordner SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
+                    server_anzahl = NULL, zustand = NULL
+             WHERE id = ?1",
             params![ordner_id, uidvalidity],
         )?;
         Ok(geloescht)
+    }
+
+    /// Der gemerkte Abgleichstand eines Ordners — `None`, wenn es den Ordner
+    /// lokal noch nicht gibt.
+    pub fn ordnerstand(&self, ordner_id: &str) -> Ergebnis<Option<Ordnerstand>> {
+        let stand = self
+            .verbindung()
+            .query_row(
+                "SELECT uidvalidity, uidnext, server_anzahl, highestmodseq, zustand
+                 FROM ordner WHERE id = ?1",
+                [ordner_id],
+                |zeile| {
+                    Ok(Ordnerstand {
+                        uidvalidity: zeile.get(0)?,
+                        uidnext: zeile.get(1)?,
+                        anzahl: zeile.get(2)?,
+                        highestmodseq: zeile.get::<_, Option<i64>>(3)?.map(|wert| wert as u64),
+                        zustand: zeile.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(stand)
+    }
+
+    /// Merkt sich den Stand nach einem gelungenen Abgleich.
+    ///
+    /// Die UIDVALIDITY bleibt aussen vor: Über die entscheidet allein der
+    /// Abgleich mit `uidvalidity_merken` und `ordner_zuruecksetzen`, damit
+    /// es nur eine Stelle gibt, die einen Ordner für „neu" erklären kann.
+    pub fn ordnerstand_merken(
+        &self,
+        ordner_id: &str,
+        stand: &Ordnerstand,
+        jetzt_ms: i64,
+    ) -> Ergebnis<()> {
+        self.verbindung().execute(
+            "UPDATE ordner SET uidnext = ?2, server_anzahl = ?3, highestmodseq = ?4,
+                    zustand = ?5, abgeglichen_am = ?6
+             WHERE id = ?1",
+            params![
+                ordner_id,
+                stand.uidnext,
+                stand.anzahl,
+                stand.highestmodseq.map(|wert| wert as i64),
+                stand.zustand,
+                jetzt_ms,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Die Serverkennungen aller Nachrichten, die lokal in einem Ordner liegen.
+    pub fn server_kennungen(&self, ordner_id: &str) -> Ergebnis<Vec<String>> {
+        let mut befehl = self
+            .verbindung()
+            .prepare("SELECT server_kennung FROM nachrichten WHERE ordner_id = ?1")?;
+        let kennungen = befehl
+            .query_map([ordner_id], |zeile| zeile.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(kennungen)
+    }
+
+    /// Entfernt Nachrichten, die der Server in diesem Ordner nicht mehr hat.
+    /// Kennungen, die lokal gar nicht vorkommen, werden still übergangen.
+    /// Körper und Anhänge gehen über die Fremdschlüssel mit.
+    pub fn nachrichten_entfernen(
+        &mut self,
+        ordner_id: &str,
+        server_kennungen: &[String],
+    ) -> Ergebnis<usize> {
+        let zweig = self.verbindung.transaction()?;
+        let mut entfernt = 0;
+        {
+            let mut befehl = zweig
+                .prepare("DELETE FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2")?;
+            for kennung in server_kennungen {
+                entfernt += befehl.execute(params![ordner_id, kennung])?;
+            }
+        }
+        zweig.commit()?;
+        Ok(entfernt)
+    }
+
+    /// Schreibt den Flaggenstand bekannter Nachrichten — und nur den. Betreff,
+    /// Gespräch und Körper bleiben, wie sie sind.
+    pub fn flaggen_angleichen(
+        &mut self,
+        ordner_id: &str,
+        staende: &[Flaggenstand],
+    ) -> Ergebnis<usize> {
+        let zweig = self.verbindung.transaction()?;
+        let mut geaendert = 0;
+        {
+            // Nur schreiben, was sich unterscheidet: Eine Zeile, die sich
+            // nicht ändert, soll auch nicht als geändert zählen.
+            let mut befehl = zweig.prepare(
+                "UPDATE nachrichten SET flaggen = ?3, gelesen = ?4, markiert = ?5
+                 WHERE ordner_id = ?1 AND server_kennung = ?2
+                   AND (flaggen IS NOT ?3 OR gelesen IS NOT ?4 OR markiert IS NOT ?5)",
+            )?;
+            for stand in staende {
+                geaendert += befehl.execute(params![
+                    ordner_id,
+                    stand.server_kennung,
+                    stand.flaggen,
+                    stand.gelesen as i32,
+                    stand.markiert as i32,
+                ])?;
+            }
+        }
+        zweig.commit()?;
+        Ok(geaendert)
     }
 
     pub fn uidvalidity_merken(&self, ordner_id: &str, uidvalidity: u32) -> Ergebnis<()> {
@@ -862,6 +980,26 @@ impl Speicher {
         )?;
         Ok(())
     }
+}
+
+/// Der Abgleichstand eines Ordners, wie er in `ordner` steht.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ordnerstand {
+    pub uidvalidity: Option<u32>,
+    pub uidnext: Option<u32>,
+    pub anzahl: Option<u32>,
+    pub highestmodseq: Option<u64>,
+    pub zustand: Option<String>,
+}
+
+/// Der jetzige Flaggenstand einer bekannten Nachricht.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flaggenstand {
+    pub server_kennung: String,
+    /// Alle Flaggen als Textliste, wie in `nachrichten.flaggen`.
+    pub flaggen: String,
+    pub gelesen: bool,
+    pub markiert: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

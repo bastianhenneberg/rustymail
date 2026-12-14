@@ -937,70 +937,47 @@ impl Kern {
         }
 
         let backend = self.backend(&konto_id)?;
-        let seite = backend.kopfzeilen(&pfad, None, 200).await?;
-        let anzahl = seite.kopfzeilen.len() as u32;
 
-        {
-            let mut speicher = self.speicher()?;
-            speicher
-                .ordner_sichern(&ordner_id, &konto_id, &pfad, '/')
-                .map_err(|fehler| Fehler::Speicher {
-                    grund: fehler.to_string(),
-                })?;
-
-            // Die UIDVALIDITY ZUERST prüfen, vor dem Schreiben.
-            //
-            // Ändert sie sich, zeigt jede gespeicherte UID auf eine andere
-            // Nachricht. Wer dann einfach weiterschreibt, behält alte
-            // Betreffs unter neuen Kennungen — die Liste zeigt Nachrichten,
-            // die es so nie gab, und die echten fehlen. Genau das ist am
-            // 12.11.2026 passiert, nachdem der Testserver neu gestartet
-            // wurde.
-            if let Some(vom_server) = seite.uidvalidity {
-                let gespeichert =
-                    speicher
-                        .uidvalidity(&ordner_id)
-                        .map_err(|fehler| Fehler::Speicher {
-                            grund: fehler.to_string(),
-                        })?;
-
-                match gespeichert {
-                    Some(alt) if alt != vom_server => {
-                        let geloescht = speicher
-                            .ordner_zuruecksetzen(&ordner_id, vom_server)
-                            .map_err(|fehler| Fehler::Speicher {
-                                grund: fehler.to_string(),
-                            })?;
-                        tracing::warn!(
-                            %ordner_id, alt, neu = vom_server, geloescht,
-                            "UIDVALIDITY hat sich geändert — Ordner neu gelesen"
-                        );
-                        self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
-                            text: format!(
-                                "Der Ordner {pfad} wurde auf dem Server neu aufgebaut und \
-                                 deshalb vollständig neu geladen."
-                            ),
-                        });
-                    }
-                    Some(_) => {}
-                    None => speicher
-                        .uidvalidity_merken(&ordner_id, vom_server)
-                        .map_err(|fehler| Fehler::Speicher {
-                            grund: fehler.to_string(),
-                        })?,
-                }
+        // Erst fragen, was sich geändert hat. Das kostet bei einem ruhigen
+        // Ordner eine kleine Anfrage statt 200 Kopfzeilen. Geht das nicht —
+        // kein Stand, anderer Ordner, Server kann es nicht —, dann wie
+        // bisher vollständig.
+        let (stand, bekannte) = {
+            let speicher = self.speicher()?;
+            let stand = speicher.ordnerstand(&ordner_id).map_err(speicherfehler)?;
+            let bekannte = speicher
+                .server_kennungen(&ordner_id)
+                .map_err(speicherfehler)?;
+            (stand, bekannte)
+        };
+        let aenderungen = match stand.filter(abgleich::stand_traegt) {
+            Some(stand) if !bekannte.is_empty() => {
+                backend
+                    .aenderungen(&pfad, &abgleich::als_stand(&stand), &bekannte)
+                    .await?
             }
-            abgleich::einordnen(
-                &mut speicher,
-                &konto_id,
-                &ordner_id,
-                seite.kopfzeilen,
-                jetzt_ms(),
-            )
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?;
-        }
+            _ => None,
+        };
+
+        let angeglichen = match aenderungen {
+            Some(aenderungen) => {
+                let mut speicher = self.speicher()?;
+                abgleich::aenderungen_anwenden(
+                    &mut speicher,
+                    &konto_id,
+                    &ordner_id,
+                    aenderungen,
+                    jetzt_ms(),
+                )
+                .map_err(speicherfehler)?
+            }
+            None => {
+                self.voll_abgleichen(&*backend, &konto_id, &ordner_id, &pfad)
+                    .await?
+            }
+        };
+        tracing::debug!(%ordner_id, ?angeglichen, "abgeglichen");
+        let anzahl = angeglichen.kopfzeilen as u32;
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichFertig {
@@ -1010,6 +987,72 @@ impl Kern {
             });
 
         Ok(())
+    }
+}
+
+impl Kern {
+    /// Der volle Abgleich: die neuesten 200 Kopfzeilen holen und einordnen.
+    ///
+    /// Läuft beim ersten Mal, nach einer geänderten UIDVALIDITY und wenn der
+    /// Server keine Änderungen nennen kann. Er merkt sich danach den Stand,
+    /// damit der nächste Abgleich den kurzen Weg nehmen kann.
+    async fn voll_abgleichen(
+        &self,
+        backend: &dyn mail_proto::Kontobackend,
+        konto_id: &str,
+        ordner_id: &str,
+        pfad: &str,
+    ) -> Ergebnis<abgleich::Angeglichen> {
+        let seite = backend.kopfzeilen(pfad, None, 200).await?;
+
+        let mut speicher = self.speicher()?;
+        speicher
+            .ordner_sichern(ordner_id, konto_id, pfad, '/')
+            .map_err(speicherfehler)?;
+
+        // Die UIDVALIDITY ZUERST prüfen, vor dem Schreiben.
+        //
+        // Ändert sie sich, zeigt jede gespeicherte UID auf eine andere
+        // Nachricht. Wer dann einfach weiterschreibt, behält alte Betreffs
+        // unter neuen Kennungen — die Liste zeigt Nachrichten, die es so nie
+        // gab, und die echten fehlen. Genau das ist am 12.11.2026 passiert,
+        // nachdem der Testserver neu gestartet wurde.
+        if let Some(vom_server) = seite.uidvalidity
+            && let Some((alt, geloescht)) =
+                abgleich::uidvalidity_pruefen(&speicher, ordner_id, vom_server)
+                    .map_err(speicherfehler)?
+        {
+            tracing::warn!(
+                %ordner_id, alt, neu = vom_server, geloescht,
+                "UIDVALIDITY hat sich geändert — Ordner neu gelesen"
+            );
+            self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
+                text: format!(
+                    "Der Ordner {pfad} wurde auf dem Server neu aufgebaut und \
+                     deshalb vollständig neu geladen."
+                ),
+            });
+        }
+
+        // Aufgeräumt wird nur bei einer Seite, die beweisbar vom Server kommt:
+        // mit UIDVALIDITY (IMAP) oder `state` (JMAP). Eine leere Antwort aus
+        // einer stillschweigend geschlossenen Verbindung hat keines von
+        // beiden — und würde sonst den ganzen Ordner lokal leeren.
+        let echt = seite
+            .stand
+            .as_ref()
+            .is_some_and(|stand| stand.uidvalidity.is_some() || stand.zustand.is_some());
+        let vollstaendig = seite.weiter_ab.is_none() && echt;
+        abgleich::seite_anwenden(
+            &mut speicher,
+            konto_id,
+            ordner_id,
+            seite.kopfzeilen,
+            vollstaendig,
+            seite.stand.as_ref(),
+            jetzt_ms(),
+        )
+        .map_err(speicherfehler)
     }
 }
 
@@ -1449,6 +1492,12 @@ impl Kern {
         schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
             grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
         })
+    }
+}
+
+fn speicherfehler(fehler: mail_store::Speicherfehler) -> Fehler {
+    Fehler::Speicher {
+        grund: fehler.to_string(),
     }
 }
 
