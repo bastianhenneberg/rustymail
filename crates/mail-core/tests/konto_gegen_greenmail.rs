@@ -68,6 +68,7 @@ fn entwurf(geheimnis: &str) -> Kontoentwurf {
             benutzer: "test".into(),
             verschluesselung: Verschluesselung::Tls,
             anmeldeart: mail_core::Anmeldeart::Passwort,
+            anbieter: None,
             jmap_sitzung: None,
             smtp_host: Some("localhost".into()),
             smtp_port: Some(3465),
