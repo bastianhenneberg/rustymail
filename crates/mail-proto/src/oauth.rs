@@ -200,8 +200,7 @@ pub async fn code_tauschen(
     .await?;
 
     // Fehlt `scope`, gilt laut RFC 6749 §5.1, was angefragt wurde.
-    if let (Some(pflicht), Some(erteilt)) =
-        (&anbieter.pflichtbereich, antwort["scope"].as_str())
+    if let (Some(pflicht), Some(erteilt)) = (&anbieter.pflichtbereich, antwort["scope"].as_str())
         && !erteilt.split(' ').any(|bereich| bereich == pflicht)
     {
         return Err(Protokollfehler::AnmeldungAbgelehnt(
@@ -486,7 +485,9 @@ mod tests {
             "aud": "kennung-1", "email": "a@outlook.com", "preferred_username": "+49170"
         }));
         assert_eq!(
-            person_lesen(&telefon, "kennung-1").expect("lesbar").benutzer,
+            person_lesen(&telefon, "kennung-1")
+                .expect("lesbar")
+                .benutzer,
             "a@outlook.com"
         );
     }
@@ -499,9 +500,8 @@ mod tests {
 
     #[test]
     fn nur_ein_widerruf_heisst_neu_anmelden() {
-        let fehler = |status, art: &str| {
-            token_fehler(status, Some(&serde_json::json!({ "error": art })))
-        };
+        let fehler =
+            |status, art: &str| token_fehler(status, Some(&serde_json::json!({ "error": art })));
         assert!(matches!(
             fehler(400, "invalid_grant"),
             Protokollfehler::AnmeldungAbgelehnt(_)

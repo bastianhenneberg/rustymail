@@ -306,7 +306,21 @@ impl ImapBackend {
             .await
             .map_err(|fehler| Protokollfehler::NichtErreichbar(format!("TLS: {fehler}")))?;
 
-        let klient = async_imap::Client::new(Wache::neu(tls.compat()));
+        let mut klient = async_imap::Client::new(Wache::neu(tls.compat()));
+
+        // Die Begrüssung gehört VOR die Anmeldung gelesen. Sonst hält
+        // `authenticate` sie für den Anfang der Antwort und überliest danach
+        // jede Aufforderung des Servers — und weil Gmail ein abgelaufenes
+        // Token mit einer Aufforderung ablehnt, warteten beide Seiten ewig
+        // aufeinander (gefunden am 14.12.2026).
+        if klient
+            .read_response()
+            .await
+            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+            .is_none()
+        {
+            return Err(verbindung_weg());
+        }
 
         // Der Fehler kommt jeweils als Tupel zurück, mit dem Klienten darin,
         // damit man es erneut versuchen könnte. Den brauchen wir nicht: Ein
