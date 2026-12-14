@@ -231,28 +231,21 @@ impl Speicher {
         // Die Verbindung mit `nachrichten` ist zugleich der Riegel gegen
         // Geistertreffer: Was dort fehlt, erscheint nicht.
         let mut abfrage = self.verbindung().prepare(
-            "WITH treffer AS (
-                SELECT n.id, n.ordner_id, n.thread_schluessel, n.gesendet_am
-                FROM suche
-                JOIN suchtext s ON s.zeile = suche.rowid
-                JOIN nachrichten n ON n.id = s.nachricht_id
-                WHERE suche MATCH ?1 AND n.konto_id = ?2
-             ),
-             gruppen AS (
-                SELECT ordner_id, thread_schluessel, max(gesendet_am) AS juengster
-                FROM treffer
-                GROUP BY ordner_id, thread_schluessel
-                ORDER BY juengster DESC
-                LIMIT ?3
-             )
-             SELECT g.ordner_id, o.pfad, g.thread_schluessel,
-                    (SELECT t.id FROM treffer t
-                      WHERE t.ordner_id = g.ordner_id
-                        AND t.thread_schluessel = g.thread_schluessel
-                      ORDER BY t.gesendet_am DESC LIMIT 1)
-             FROM gruppen g
-             JOIN ordner o ON o.id = g.ordner_id
-             ORDER BY g.juengster DESC",
+            // `id` neben `max(gesendet_am)`: SQLite nimmt eine nackte Spalte
+            // aus der Zeile, die das max() liefert — die neueste passende
+            // Nachricht, ohne die Treffer je Gruppe ein zweites Mal zu
+            // suchen. (Eine Unterabfrage auf die CTE an dieser Stelle hat
+            // den FTS-Lauf je Gruppe wiederholt: 400 ms statt 10.)
+            "WITH passend AS MATERIALIZED (SELECT rowid AS zeile FROM suche WHERE suche MATCH ?1)
+             SELECT n.ordner_id, o.pfad, n.thread_schluessel, n.id, max(n.gesendet_am) AS juengster
+             FROM passend p
+             JOIN suchtext s INDEXED BY suchtext_zur_nachricht ON s.zeile = p.zeile
+             JOIN nachrichten n ON n.id = s.nachricht_id
+             JOIN ordner o ON o.id = n.ordner_id
+             WHERE n.konto_id = ?2
+             GROUP BY n.ordner_id, n.thread_schluessel
+             ORDER BY juengster DESC
+             LIMIT ?3",
         )?;
         let gruppen = abfrage
             .query_map(params![ausdruck, konto_id, anzahl.max(1)], |zeile| {
@@ -265,6 +258,9 @@ impl Speicher {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
+        // `+ordner_id`: Ohne das wählt SQLite den Index über Ordner und Zeit
+        // und läuft den ganzen Ordner ab — bei 50 Treffern 50-mal. Über das
+        // Gespräch sind es eine Handvoll Zeilen.
         let mut kennzahlen = self.verbindung().prepare_cached(
             "SELECT max(gesendet_am),
                     count(*),
@@ -273,7 +269,7 @@ impl Speicher {
                     max(hat_anhang),
                     group_concat(DISTINCT von_adresse)
              FROM nachrichten
-             WHERE ordner_id = ?1 AND thread_schluessel = ?2",
+             WHERE +ordner_id = ?1 AND thread_schluessel = ?2",
         )?;
         let mut nachricht = self.verbindung().prepare_cached(
             "SELECT n.betreff, k.text, k.html FROM nachrichten n

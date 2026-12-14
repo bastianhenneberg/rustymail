@@ -53,6 +53,12 @@ CREATE TABLE suchtext (
     text            TEXT
 ) STRICT;
 
+-- Von der Indexzeile zur Nachricht, ohne die Zeile selbst zu lesen: Sie
+-- trägt den ganzen Text, und eine Suche nach einem häufigen Wort schlägt
+-- tausende Zeilen nach. Gemessen bei 5000 Mails: ohne diesen Index 27 ms je
+-- Tastendruck, fast alles im Lesen der Texte.
+CREATE INDEX suchtext_zur_nachricht ON suchtext (zeile, nachricht_id);
+
 -- Präfix-Indizes für ein bis drei Zeichen: Gesucht wird bei jedem
 -- Tastendruck, und die ersten Buchstaben eines Wortes sind genau die
 -- Präfixe, die ohne eigenen Index die ganze Wortliste ablaufen.
