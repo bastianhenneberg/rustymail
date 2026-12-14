@@ -355,6 +355,7 @@ impl Seite {
         };
 
         let mut dokument = HtmlDocument::from_html(&html, konfiguration).into_inner();
+        grundfarben_ausschreiben(&mut dokument);
         if !markiert.is_empty() {
             let mut aenderung = dokument.mutate();
             for (knoten, merkmal) in &markiert {
@@ -582,6 +583,106 @@ fn tabellenhilfe() -> &'static UserAgentStylesheet {
         ))
     });
     &BLATT
+}
+
+/// Schreibt jedes `bgcolor` als `#rrggbb` aus, bevor Blitz es liest.
+///
+/// Blitz (blitz-dom 0.3.0-beta.7, `parse_color_attr`) kennt nur die lange
+/// Form richtig: Bei `#eef` nimmt es 0x0e statt 0xee und zeichnet fast
+/// schwarz, Farbnamen und Werte ohne `#` übergeht es ganz.
+fn grundfarben_ausschreiben(dokument: &mut BaseDocument) {
+    let name = merkmalname("bgcolor");
+    let mut offen = vec![dokument.root_node().id];
+    let mut funde = Vec::new();
+    while let Some(knoten) = offen.pop() {
+        let Some(aktuell) = dokument.get_node(knoten) else {
+            continue;
+        };
+        offen.extend(&aktuell.children);
+        if let Some(farbe) = aktuell
+            .element_data()
+            .and_then(|element| element.attr(name.local.clone()))
+            .and_then(alte_farbe)
+        {
+            funde.push((knoten, farbe));
+        }
+    }
+    if funde.is_empty() {
+        return;
+    }
+    let mut aenderung = dokument.mutate();
+    for (knoten, [rot, gruen, blau]) in funde {
+        aenderung.set_attribute(
+            knoten,
+            name.clone(),
+            &format!("#{rot:02x}{gruen:02x}{blau:02x}"),
+        );
+    }
+}
+
+/// Eine Farbe nach den alten HTML-Regeln („rules for parsing a legacy colour
+/// value"). Sie nehmen fast alles an: Was keine Hexziffer ist, zählt als 0.
+/// <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-legacy-colour-value>
+fn alte_farbe(wert: &str) -> Option<[u8; 3]> {
+    if wert.is_empty() {
+        return None;
+    }
+    let wert = wert.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
+    if wert.eq_ignore_ascii_case("transparent") {
+        return None;
+    }
+    // Nur reine Buchstaben sind ein Name — `parse_color` läse sonst auch
+    // `rgb(…)`, was ein Browser hier nicht tut.
+    if !wert.is_empty()
+        && wert.bytes().all(|zeichen| zeichen.is_ascii_alphabetic())
+        && let Ok(farbe) = peniko::color::parse_color(&wert.to_ascii_lowercase())
+    {
+        let farbe = farbe.to_alpha_color::<peniko::color::Srgb>().to_rgba8();
+        return Some([farbe.r, farbe.g, farbe.b]);
+    }
+    let ziffer = |zeichen: char| zeichen.to_digit(16).unwrap_or(0) as u8;
+    if let Some(kurz) = wert.strip_prefix('#')
+        && kurz.len() == 3
+        && kurz.bytes().all(|zeichen| zeichen.is_ascii_hexdigit())
+    {
+        let mut stellen = kurz.chars().map(|zeichen| ziffer(zeichen) * 17);
+        return Some([stellen.next()?, stellen.next()?, stellen.next()?]);
+    }
+
+    let mut ziffern: Vec<u8> = Vec::new();
+    for zeichen in wert.chars() {
+        // Zeichen jenseits von U+FFFF zählen doppelt (zwei UTF-16-Einheiten).
+        ziffern.extend(std::iter::repeat_n(ziffer(zeichen), zeichen.len_utf16()));
+    }
+    ziffern.truncate(128);
+    if wert.starts_with('#') {
+        ziffern.remove(0);
+    }
+    while ziffern.is_empty() || !ziffern.len().is_multiple_of(3) {
+        ziffern.push(0);
+    }
+    let mut laenge = ziffern.len() / 3;
+    let mut anteile: Vec<&[u8]> = ziffern.chunks(laenge).collect();
+    if laenge > 8 {
+        anteile
+            .iter_mut()
+            .for_each(|teil| *teil = &teil[laenge - 8..]);
+        laenge = 8;
+    }
+    while laenge > 2 && anteile.iter().all(|teil| teil[0] == 0) {
+        anteile.iter_mut().for_each(|teil| *teil = &teil[1..]);
+        laenge -= 1;
+    }
+    let wert_von = |teil: &[u8]| {
+        teil.iter()
+            .take(2)
+            .fold(0, |summe, stelle| summe * 16 + stelle)
+    };
+    Some([
+        wert_von(anteile[0]),
+        wert_von(anteile[1]),
+        wert_von(anteile[2]),
+    ])
 }
 
 fn farbschema(dunkel: bool) -> ColorScheme {
@@ -817,6 +918,43 @@ mod tests {
         assert_eq!(pixel(&darstellung, 50, 150), [255, 0, 0, 255]);
         // Daneben der weisse Grund.
         assert_eq!(pixel(&darstellung, 300, 150), [255, 255, 255, 255]);
+    }
+
+    /// `bgcolor` folgt den alten HTML-Regeln, nicht CSS: drei Stellen
+    /// werden verdoppelt, das `#` darf fehlen, Namen gelten.
+    #[test]
+    fn bgcolor_wird_gelesen_wie_im_browser() {
+        for (wert, farbe) in [
+            ("#eef", [0xee, 0xee, 0xff]),
+            ("#EEF", [0xee, 0xee, 0xff]),
+            ("eef", [0x0e, 0x0e, 0x0f]),
+            ("#eeeeff", [0xee, 0xee, 0xff]),
+            ("eeeeff", [0xee, 0xee, 0xff]),
+            (" #eef ", [0xee, 0xee, 0xff]),
+            ("yellow", [0xff, 0xff, 0x00]),
+            ("LightBlue", [0xad, 0xd8, 0xe6]),
+            // Kein Wert: Es bleibt der weisse Grund.
+            ("", [0xff, 0xff, 0xff]),
+            ("transparent", [0xff, 0xff, 0xff]),
+        ] {
+            let darstellung = darstellen(
+                &format!(
+                    r#"<body style="margin:0"><table width="100%" height="80" bgcolor="{wert}"><tr><td>&nbsp;</td></tr></table></body>"#
+                ),
+                400.0,
+            );
+            let [rot, gruen, blau, _] = pixel(&darstellung, 300, 10);
+            assert_eq!([rot, gruen, blau], farbe, "bgcolor={wert:?}");
+        }
+    }
+
+    #[test]
+    fn eine_farbe_im_stil_schlaegt_bgcolor() {
+        let darstellung = darstellen(
+            r##"<body style="margin:0"><table width="100%" height="80" bgcolor="#eef" style="background:#ff0000"><tr><td>&nbsp;</td></tr></table></body>"##,
+            400.0,
+        );
+        assert_eq!(pixel(&darstellung, 300, 10), [255, 0, 0, 255]);
     }
 
     #[test]
