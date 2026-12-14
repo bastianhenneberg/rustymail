@@ -36,7 +36,10 @@ pub use konto::{
     Anmeldeart, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
     Verschluesselung,
 };
-pub use schreiben::{Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_lesen};
+pub use schreiben::{
+    ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_lesen,
+    medientyp_raten,
+};
 pub use tresor::Tresor;
 
 #[cfg(feature = "ffi")]

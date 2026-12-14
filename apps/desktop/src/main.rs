@@ -27,8 +27,8 @@ use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Adresse, AnhangAnsicht, Anmeldeart, Einrichtung, Ereignis, EreignisHoerer, Gesundheit, Kern,
-    KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, NachrichtAnsicht,
+    Adresse, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Ereignis, EreignisHoerer, Gesundheit,
+    Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, NachrichtAnsicht,
     OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage, Sendeauftrag, ThreadZeile,
     Tresor, Verbindungsdaten, Verschluesselung,
 };
@@ -554,6 +554,10 @@ struct Schreibmaske {
     /// Was beim Weiterleiten mitgeht. Nur zur Anzeige — angehängt wird im
     /// Kern, aus der abgelegten Rohfassung.
     anhaenge: Vec<AnhangAnsicht>,
+    /// Eigene Dateien, schon gelesen. Gelesen wird beim Anhängen und nicht
+    /// beim Senden: Wer die Datei danach verschiebt, schickt trotzdem die,
+    /// die er gesehen hat.
+    dateien: Vec<Datei>,
     /// Cc und Bcc erst auf Wunsch zeigen. Bei „Allen antworten" mit Kopie
     /// gleich offen, sonst stünde dort ein Empfänger, den niemand sieht.
     kopie_zeigen: bool,
@@ -622,6 +626,7 @@ impl Schreibmaske {
             betreff,
             text,
             anhaenge: vorlage.anhaenge,
+            dateien: Vec::new(),
             laeuft: false,
         }
     }
@@ -636,8 +641,43 @@ impl Schreibmaske {
             blindkopie: self.blindkopie.read(cx).value().to_string(),
             betreff: self.betreff.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            dateien: self.dateien.clone(),
         }
     }
+}
+
+/// Liest die gewählten Dateien. Was zu groß ist, wird gar nicht erst
+/// gelesen — eine 4-GB-Datei soll nicht im Speicher landen, nur um dann
+/// abgelehnt zu werden.
+fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<Datei>, Vec<String>) {
+    let mut dateien = Vec::new();
+    let mut fehler = Vec::new();
+    for pfad in pfade {
+        let name = pfad
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Anhang".to_owned());
+        let groesse = std::fs::metadata(pfad).map(|m| m.len()).unwrap_or(0);
+        if groesse > mail_core::ANHAENGE_HOECHSTENS {
+            fehler.push(format!(
+                "„{name}“ ist {} groß — mehr als {} MB nimmt der Versand nicht an.",
+                groesse_lesbar(groesse),
+                mail_core::ANHAENGE_HOECHSTENS / (1024 * 1024)
+            ));
+            continue;
+        }
+        match std::fs::read(pfad) {
+            Ok(inhalt) => dateien.push(Datei {
+                dateiname: name,
+                // Den Typ rät der Kern aus der Endung — eine Stelle für alle
+                // drei Oberflächen.
+                medientyp: None,
+                inhalt,
+            }),
+            Err(grund) => fehler.push(format!("„{name}“ ließ sich nicht lesen: {grund}")),
+        }
+    }
+    (dateien, fehler)
 }
 
 /// Adressen so, wie man sie in ein Feld tippen würde.
@@ -1141,6 +1181,83 @@ impl Postfach {
                 Err(grund) => dies.hinweis = Some(grund),
             },
         );
+    }
+
+    /// Die Dateiauswahl des Systems, mehrere auf einmal. Gelesen wird auf
+    /// der Kern-Laufzeit, nicht im Fenster: Eine große Datei von einem
+    /// Netzlaufwerk soll die Oberfläche nicht einfrieren.
+    fn dateien_waehlen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let auswahl = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Anhängen".into()),
+        });
+        let laufzeit = self.laufzeit.clone();
+        cx.spawn_in(window, async move |dies, cx| {
+            let pfade = match auswahl.await {
+                Ok(Ok(Some(pfade))) => pfade,
+                // Abgebrochen.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(fehler)) => {
+                    tracing::warn!(%fehler, "Dateiauswahl");
+                    dies.update(cx, |dies, cx| {
+                        dies.hinweis = Some(format!("Die Dateiauswahl ging nicht auf: {fehler}"));
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+            };
+            let gelesen = laufzeit
+                .spawn_blocking(move || dateien_lesen(&pfade))
+                .await
+                .unwrap_or_else(|fehler| (Vec::new(), vec![fehler.to_string()]));
+            dies.update(cx, |dies, cx| dies.dateien_dazu(gelesen, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn dateien_dazu(
+        &mut self,
+        (dateien, fehler): (Vec<Datei>, Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(maske) = self.schreiben.as_mut() else {
+            return;
+        };
+        maske.dateien.extend(dateien);
+        // Die Grenze prüft der Kern beim Senden. Hier nur die Vorwarnung,
+        // damit niemand erst nach dem Klick auf „Senden" davon erfährt.
+        let gesamt: u64 = maske.anhaenge.iter().map(|a| a.groesse).sum::<u64>()
+            + maske
+                .dateien
+                .iter()
+                .map(|d| d.inhalt.len() as u64)
+                .sum::<u64>();
+        self.hinweis = if !fehler.is_empty() {
+            Some(fehler.join(" "))
+        } else if gesamt > mail_core::ANHAENGE_HOECHSTENS {
+            Some(format!(
+                "Die Anhänge sind zusammen {} groß — mehr als {} MB nimmt der Versand nicht an.",
+                groesse_lesbar(gesamt),
+                mail_core::ANHAENGE_HOECHSTENS / (1024 * 1024)
+            ))
+        } else {
+            None
+        };
+        cx.notify();
+    }
+
+    fn datei_entfernen(&mut self, stelle: usize, cx: &mut Context<Self>) {
+        if let Some(maske) = self.schreiben.as_mut()
+            && stelle < maske.dateien.len()
+        {
+            maske.dateien.remove(stelle);
+            self.hinweis = None;
+            cx.notify();
+        }
     }
 
     fn schreiben_verwerfen(&mut self, cx: &mut Context<Self>) {
@@ -2874,6 +2991,10 @@ impl Postfach {
                     .child(titel),
             )
             .child(
+                werkzeug("anhaengen", Symbol::Paperclip, "Dateien anhängen")
+                    .on_click(cx.listener(|dies, _, window, cx| dies.dateien_waehlen(window, cx))),
+            )
+            .child(
                 werkzeug("verwerfen", Symbol::Trash, "Verwerfen")
                     .on_click(cx.listener(|dies, _, _window, cx| dies.schreiben_verwerfen(cx))),
             )
@@ -2922,26 +3043,44 @@ impl Postfach {
             .child(zeile("Betreff", &maske.betreff, cx))
             .child(Textarea::new(&maske.text).h(px(360.0)));
 
-        if !maske.anhaenge.is_empty() {
+        if !maske.anhaenge.is_empty() || !maske.dateien.is_empty() {
+            let chip = |name: String, groesse: u64, cx: &App| {
+                h_flex()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .items_center()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().secondary)
+                    .child(
+                        Icon::new(Symbol::Paperclip)
+                            .small()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(div().text_sm().child(name))
+                    .child(leise(groesse_lesbar(groesse), cx))
+            };
             let mut ablage = h_flex().gap_2().flex_wrap();
             for anhang in &maske.anhaenge {
+                ablage = ablage.child(chip(anhang.dateiname.clone(), anhang.groesse, cx));
+            }
+            // Die eigenen tragen ein X. Die weitergeleiteten nicht: Die
+            // nimmt der Kern aus dem Original, eine Auswahl darunter gibt es
+            // (noch) nicht.
+            for (stelle, datei) in maske.dateien.iter().enumerate() {
                 ablage = ablage.child(
-                    h_flex()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .items_center()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().secondary)
-                        .child(
-                            Icon::new(Symbol::Paperclip)
-                                .small()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(div().text_sm().child(anhang.dateiname.clone()))
-                        .child(leise(groesse_lesbar(anhang.groesse), cx)),
+                    chip(datei.dateiname.clone(), datei.inhalt.len() as u64, cx).child(
+                        Button::new(("datei-weg", stelle))
+                            .ghost()
+                            .xsmall()
+                            .icon(Symbol::X)
+                            .tooltip("Entfernen")
+                            .on_click(cx.listener(move |dies, _, _window, cx| {
+                                dies.datei_entfernen(stelle, cx)
+                            })),
+                    ),
                 );
             }
             inhalt = inhalt.child(leise("Geht mit:", cx)).child(ablage);

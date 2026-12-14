@@ -667,6 +667,11 @@ impl Kern {
                 Schreibart::Neu => {}
             }
         }
+        // Die eigenen Dateien hinter die weitergeleiteten, und die Grenze
+        // über alle zusammen: Der Server zählt die ganze Mail, nicht die
+        // Herkunft ihrer Anhänge.
+        beilagen.extend(schreiben::beilagen_aus_dateien(auftrag.dateien));
+        schreiben::groesse_pruefen(&beilagen)?;
 
         let jetzt = jetzt_ms();
         let ausgang = schreiben::Ausgang {
@@ -758,6 +763,7 @@ impl Kern {
             blindkopie: String::new(),
             betreff: vorlage.betreff,
             text,
+            dateien: Vec::new(),
         })
         .await
     }
@@ -1892,6 +1898,36 @@ mod tests {
             kern.konto_bearbeiten(id, aenderung).await,
             Err(Fehler::Eingabe { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn zu_grosse_anhaenge_gehen_gar_nicht_erst_ins_netz() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let id = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        // Kein Server antwortet für dieses Konto. Käme die Prüfung erst
+        // nach dem Verbinden, wäre der Fehler einer des Netzes oder der
+        // Anmeldung — nicht der Eingabe.
+        let ergebnis = kern
+            .senden(Sendeauftrag {
+                konto_id: id,
+                art: Schreibart::Neu,
+                bezug_nachricht_id: None,
+                an: "kunde@beispiel.de".into(),
+                kopie: String::new(),
+                blindkopie: String::new(),
+                betreff: "Zu groß".into(),
+                text: "Anbei".into(),
+                dateien: vec![crate::schreiben::Datei {
+                    dateiname: "gross.bin".into(),
+                    medientyp: None,
+                    inhalt: vec![0; crate::schreiben::ANHAENGE_HOECHSTENS as usize + 1],
+                }],
+            })
+            .await;
+        assert!(
+            matches!(ergebnis, Err(Fehler::Eingabe { .. })),
+            "{ergebnis:?}"
+        );
     }
 
     #[tokio::test]
