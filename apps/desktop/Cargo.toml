@@ -41,8 +41,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # auf zwei von drei Plattformen die falsche.
 chrono = "0.4"
 
-# Eigene Oberflaeche, selbst gezeichnet — keine WebView, kein HTML, kein
-# Browser im Fenster. GPUI (Zed) mit den Komponenten aus gpui-kit
+# Eigene Oberflaeche, selbst gezeichnet — keine WebView, kein Browser im
+# Fenster (HTML-Mails zeichnet mail-html mit Blitz, ohne Skript und ohne
+# Netz, als Bild). GPUI (Zed) mit den Komponenten aus gpui-kit
 # (Longbridge). `gpui-kit` legt die passende GPUI-Fassung selbst fest; eine
 # eigene `gpui`-Zeile hier waere eine zweite Quelle fuer dieselbe Frage.
 #
