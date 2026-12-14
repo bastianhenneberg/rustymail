@@ -12,6 +12,7 @@
 //! auf iOS oder Android anders entschieden werden.
 
 mod browseranmeldung;
+mod entwuerfe;
 mod lauscher;
 
 use std::collections::{HashMap, HashSet};
@@ -31,10 +32,10 @@ use gpui_kit::*;
 
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
-    Adresse, Anbieter, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Ereignis, EreignisHoerer,
-    Gesundheit, Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen, Kontoentwurf,
-    NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart, Schreibvorlage,
-    Sendeauftrag, Suchergebnis, Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten,
+    Adresse, Anbieter, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Entwurfsinhalt, Ereignis,
+    EreignisHoerer, Gesundheit, Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen,
+    Kontoentwurf, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart,
+    Schreibvorlage, Suchergebnis, Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten,
     Verschluesselung,
 };
 
@@ -452,6 +453,8 @@ struct Felder {
     smtp_host: Entity<InputState>,
     smtp_port: Entity<InputState>,
     jmap_sitzung: Entity<InputState>,
+    /// Mehrzeilig, deshalb ein anderer Feldtyp als die übrigen.
+    signatur: Entity<TextareaState>,
 }
 
 impl Felder {
@@ -478,6 +481,9 @@ impl Felder {
             smtp_host: feld("", false),
             smtp_port: feld("", false),
             jmap_sitzung: feld("", false),
+            signatur: cx.new(|cx| {
+                TextareaState::new(window, cx).placeholder("Viele Grüße\nVorname Nachname")
+            }),
         }
     }
 
@@ -529,6 +535,8 @@ impl Felder {
             window,
             cx,
         );
+        self.signatur
+            .update(cx, |feld, cx| feld.set_value("", window, cx));
     }
 
     /// Mit dem gespeicherten Stand eines Kontos füllen. Das Passwort bleibt
@@ -567,6 +575,9 @@ impl Felder {
             window,
             cx,
         );
+        let signatur = konto.signatur.clone().unwrap_or_default();
+        self.signatur
+            .update(cx, |feld, cx| feld.set_value(signatur, window, cx));
     }
 }
 
@@ -718,13 +729,12 @@ struct Schreibmaske {
     blindkopie: Entity<InputState>,
     betreff: Entity<InputState>,
     text: Entity<TextareaState>,
-    /// Was beim Weiterleiten mitgeht. Nur zur Anzeige — angehängt wird im
-    /// Kern, aus der abgelegten Rohfassung.
+    /// Was mitgeht. Nur zur Anzeige — die Dateien selbst liegen beim Entwurf
+    /// im Kern, sobald es ihn gibt. Gelesen werden sie beim Anhängen und
+    /// nicht beim Senden: Wer die Datei danach verschiebt, schickt trotzdem
+    /// die, die er gesehen hat.
     anhaenge: Vec<AnhangAnsicht>,
-    /// Eigene Dateien, schon gelesen. Gelesen wird beim Anhängen und nicht
-    /// beim Senden: Wer die Datei danach verschiebt, schickt trotzdem die,
-    /// die er gesehen hat.
-    dateien: Vec<Datei>,
+    entwurf: entwuerfe::Entwurfsstand,
     /// Cc und Bcc erst auf Wunsch zeigen. Bei „Allen antworten" mit Kopie
     /// gleich offen, sonst stünde dort ein Empfänger, den niemand sieht.
     kopie_zeigen: bool,
@@ -734,6 +744,64 @@ struct Schreibmaske {
 impl Schreibmaske {
     fn aus_vorlage(
         vorlage: Schreibvorlage,
+        an: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Postfach>,
+    ) -> Self {
+        let zitat = vorlage
+            .zitat
+            .as_ref()
+            .map(|zitat| zitat_einleiten(vorlage.art, zitat));
+        let inhalt = Entwurfsinhalt {
+            konto_id: vorlage.konto_id,
+            art: vorlage.art,
+            bezug_nachricht_id: vorlage.bezug_nachricht_id,
+            an: an.unwrap_or_else(|| adressfeld(&vorlage.an)),
+            kopie: adressfeld(&vorlage.kopie),
+            blindkopie: String::new(),
+            betreff: vorlage.betreff,
+            text: entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat.as_deref()),
+        };
+        // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
+        // schreibt, muss erst sagen, an wen.
+        let text_zuerst = matches!(
+            vorlage.art,
+            Schreibart::Antworten | Schreibart::AllenAntworten
+        );
+        Self::bauen(
+            inhalt,
+            vorlage.anhaenge,
+            entwuerfe::Entwurfsstand::neu(vorlage.entwurf_id),
+            text_zuerst,
+            window,
+            cx,
+        )
+    }
+
+    /// Einen Entwurf weiterschreiben. Steht schon ein Empfänger da, geht es
+    /// im Text weiter.
+    fn aus_entwurf(
+        entwurf: mail_core::Entwurf,
+        window: &mut Window,
+        cx: &mut Context<Postfach>,
+    ) -> Self {
+        let stand = entwuerfe::Entwurfsstand::aus(&entwurf);
+        let text_zuerst = !entwurf.inhalt.an.trim().is_empty();
+        Self::bauen(
+            entwurf.inhalt,
+            entwurf.anhaenge,
+            stand,
+            text_zuerst,
+            window,
+            cx,
+        )
+    }
+
+    fn bauen(
+        inhalt: Entwurfsinhalt,
+        anhaenge: Vec<AnhangAnsicht>,
+        entwurf: entwuerfe::Entwurfsstand,
+        text_zuerst: bool,
         window: &mut Window,
         cx: &mut Context<Postfach>,
     ) -> Self {
@@ -747,69 +815,42 @@ impl Schreibmaske {
                     .default_value(wert)
             })
         };
-        let an = feld(
-            adressfeld(&vorlage.an),
-            "Empfänger, durch Komma getrennt",
-            window,
-            cx,
-        );
-        let kopie = feld(adressfeld(&vorlage.kopie), "Kopie an", window, cx);
+        let kopie_zeigen = !inhalt.kopie.is_empty() || !inhalt.blindkopie.is_empty();
+        let an = feld(inhalt.an, "Empfänger, durch Komma getrennt", window, cx);
+        let kopie = feld(inhalt.kopie, "Kopie an", window, cx);
         let blindkopie = feld(
-            String::new(),
+            inhalt.blindkopie,
             "Blindkopie an — sieht sonst niemand",
             window,
             cx,
         );
-        let betreff = feld(vorlage.betreff.clone(), "Betreff", window, cx);
-
-        let vorbelegt = match &vorlage.zitat {
-            None => String::new(),
-            Some(zitat) => format!("\n\n{}", zitat_einleiten(vorlage.art, zitat)),
-        };
+        let betreff = feld(inhalt.betreff, "Betreff", window, cx);
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder("Nachricht"));
-        // `set_value` setzt die Schreibmarke an den Anfang — über das Zitat,
-        // wo man zu schreiben anfängt.
-        text.update(cx, |feld, cx| feld.set_value(vorbelegt, window, cx));
-
-        // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
-        // schreibt, muss erst sagen, an wen.
-        match vorlage.art {
-            Schreibart::Antworten | Schreibart::AllenAntworten => {
-                text.update(cx, |feld, cx| feld.focus(window, cx))
-            }
-            Schreibart::Neu | Schreibart::Weiterleiten => {
-                an.update(cx, |feld, cx| feld.focus(window, cx))
-            }
+        // `set_value` setzt die Schreibmarke an den Anfang — über Signatur
+        // und Zitat, wo man zu schreiben anfängt.
+        text.update(cx, |feld, cx| feld.set_value(inhalt.text, window, cx));
+        if text_zuerst {
+            text.update(cx, |feld, cx| feld.focus(window, cx));
+        } else {
+            an.update(cx, |feld, cx| feld.focus(window, cx));
         }
 
-        Self {
-            konto_id: vorlage.konto_id,
-            art: vorlage.art,
-            bezug: vorlage.bezug_nachricht_id,
-            kopie_zeigen: !vorlage.kopie.is_empty(),
+        let mut maske = Self {
+            konto_id: inhalt.konto_id,
+            art: inhalt.art,
+            bezug: inhalt.bezug_nachricht_id,
+            kopie_zeigen,
             an,
             kopie,
             blindkopie,
             betreff,
             text,
-            anhaenge: vorlage.anhaenge,
-            dateien: Vec::new(),
+            anhaenge,
+            entwurf,
             laeuft: false,
-        }
-    }
-
-    fn auftrag(&self, cx: &App) -> Sendeauftrag {
-        Sendeauftrag {
-            konto_id: self.konto_id.clone(),
-            art: self.art,
-            bezug_nachricht_id: self.bezug.clone(),
-            an: self.an.read(cx).value().to_string(),
-            kopie: self.kopie.read(cx).value().to_string(),
-            blindkopie: self.blindkopie.read(cx).value().to_string(),
-            betreff: self.betreff.read(cx).value().to_string(),
-            text: self.text.read(cx).value().to_string(),
-            dateien: self.dateien.clone(),
-        }
+        };
+        maske.beobachten(window, cx);
+        maske
     }
 }
 
@@ -1092,6 +1133,12 @@ impl Postfach {
             fokus,
             _suche: suche,
         };
+        let selbst = cx.weak_entity();
+        window.on_window_should_close(cx, move |_window, cx| {
+            selbst
+                .update(cx, |dies, cx| dies.fenster_schliessen(cx))
+                .unwrap_or(true)
+        });
         postfach.meldungen_hoeren(meldungen, window, cx);
         // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
         // unter Linux das verlässlichere (gpui-kit #104).
@@ -1486,14 +1533,11 @@ impl Postfach {
             return;
         }
         let angefragt = ordner.clone();
+        let entwuerfe = self.ist_entwuerfe(&ordner);
         self.im_kern(
             window,
             cx,
-            async move {
-                kern.threads(ordner, None, 100)
-                    .await
-                    .map(|seite| seite.zeilen)
-            },
+            async move { entwuerfe::zeilen_lesen(&kern, ordner, entwuerfe).await },
             move |dies, liste, _window, cx| {
                 if dies.gewaehlter_ordner.as_deref() != Some(angefragt.as_str()) || dies.laedt {
                     return;
@@ -1567,6 +1611,7 @@ impl Postfach {
                         dies.gespraech_laedt = false;
                         if let Some(maske) = dies.schreiben.as_mut() {
                             maske.laeuft = false;
+                            maske.entwurf.haengt_an = false;
                         }
                     }
                 }
@@ -1704,14 +1749,13 @@ impl Postfach {
         // jeden Ordnerwechsel so langsam wie die Leitung.
         let aus_bestand = kern.clone();
         let ordner = id.clone();
+        let entwuerfe = self.ist_entwuerfe(&id);
         self.im_kern(
             window,
             cx,
             async move {
-                aus_bestand
-                    .threads(ordner, None, 100)
+                entwuerfe::zeilen_lesen(&aus_bestand, ordner, entwuerfe)
                     .await
-                    .map(|seite| seite.zeilen)
                     .map_err(|f| f.to_string())
             },
             {
@@ -1748,10 +1792,8 @@ impl Postfach {
                 // Ist der Abgleich gescheitert, die Liste trotzdem aus der
                 // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
                 // nichts.
-                let liste = kern
-                    .threads(abgleich_ordner.clone(), None, 100)
+                let liste = entwuerfe::zeilen_lesen(&kern, abgleich_ordner, entwuerfe)
                     .await
-                    .map(|seite| seite.zeilen)
                     .map_err(|f| f.to_string());
                 (abgleich, liste)
             },
@@ -1799,9 +1841,16 @@ impl Postfach {
             window,
             cx,
             async move { kern.vorladen(ordner_id, VORLADEN).await },
-            |_dies, ergebnis, _window, _cx| match ergebnis {
+            |dies, ergebnis, window, cx| match ergebnis {
                 Ok(0) => {}
-                Ok(anzahl) => tracing::info!(anzahl, "Texte vorgeladen"),
+                Ok(anzahl) => {
+                    tracing::info!(anzahl, "Texte vorgeladen");
+                    // An wen ein Entwurf von anderswo geht, steht erst in
+                    // seinem Text.
+                    if dies.entwuerfe_gewaehlt() {
+                        dies.liste_nachladen(window, cx);
+                    }
+                }
                 Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
             },
         );
@@ -1831,6 +1880,14 @@ impl Postfach {
         let Some(kern) = self.kern.clone() else {
             return;
         };
+        // Eine offene Maske steht, wo das Gespräch erscheinen soll. Sie geht
+        // in die Entwürfe; nur während des Sendens bleibt sie.
+        if self.zeile_ist_maske(&thread_id) || !self.schreiben_schliessen(window, cx) {
+            return;
+        }
+        if self.ist_entwuerfe(&ordner_id) {
+            return self.entwurf_oeffnen(kern, ordner_id, thread_id, window, cx);
+        }
         self.gespraech_ordner = Some(ordner_id.clone());
         self.gewaehltes_gespraech = Some(thread_id.clone());
         self.nachrichten.clear();
@@ -1996,6 +2053,9 @@ impl Postfach {
             cx.notify();
             return;
         };
+        if !self.schreiben_schliessen(window, cx) {
+            return;
+        }
         self.hinweis = None;
         self.im_kern(
             window,
@@ -2007,13 +2067,10 @@ impl Postfach {
             },
             |dies, ergebnis, window, cx| match ergebnis {
                 Ok(vorlage) => {
-                    let maske = Schreibmaske::aus_vorlage(vorlage, window, cx);
-                    if let Some(an) = an {
-                        maske
-                            .an
-                            .update(cx, |feld, cx| feld.set_value(an, window, cx));
+                    // Ein zweiter Klick, während die Vorlage unterwegs war.
+                    if dies.schreiben_schliessen(window, cx) {
+                        dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, an, window, cx));
                     }
-                    dies.schreiben = Some(maske);
                 }
                 Err(grund) => dies.hinweis = Some(grund),
             },
@@ -2030,7 +2087,11 @@ impl Postfach {
             multiple: true,
             prompt: Some("Anhängen".into()),
         });
-        let laufzeit = self.laufzeit.clone();
+        // Das Fenster der Auswahl gehört zu dieser Maske, nicht zur nächsten.
+        let gemeint = self
+            .schreiben
+            .as_ref()
+            .map(|maske| maske.entwurf.id.clone());
         cx.spawn_in(window, async move |dies, cx| {
             let pfade = match auswahl.await {
                 Ok(Ok(Some(pfade))) => pfade,
@@ -2046,61 +2107,15 @@ impl Postfach {
                     return;
                 }
             };
-            let gelesen = laufzeit
-                .spawn_blocking(move || dateien_lesen(&pfade))
-                .await
-                .unwrap_or_else(|fehler| (Vec::new(), vec![fehler.to_string()]));
-            dies.update(cx, |dies, cx| dies.dateien_dazu(gelesen, cx))
-                .ok();
+            dies.update_in(cx, |dies, window, cx| {
+                let offen = dies.schreiben.as_ref().map(|maske| &maske.entwurf.id);
+                if offen == gemeint.as_ref() {
+                    dies.dateien_anhaengen(pfade, window, cx);
+                }
+            })
+            .ok();
         })
         .detach();
-    }
-
-    fn dateien_dazu(
-        &mut self,
-        (dateien, fehler): (Vec<Datei>, Vec<String>),
-        cx: &mut Context<Self>,
-    ) {
-        let Some(maske) = self.schreiben.as_mut() else {
-            return;
-        };
-        maske.dateien.extend(dateien);
-        // Die Grenze prüft der Kern beim Senden. Hier nur die Vorwarnung,
-        // damit niemand erst nach dem Klick auf „Senden" davon erfährt.
-        let gesamt: u64 = maske.anhaenge.iter().map(|a| a.groesse).sum::<u64>()
-            + maske
-                .dateien
-                .iter()
-                .map(|d| d.inhalt.len() as u64)
-                .sum::<u64>();
-        self.hinweis = if !fehler.is_empty() {
-            Some(fehler.join(" "))
-        } else if gesamt > mail_core::ANHAENGE_HOECHSTENS {
-            Some(format!(
-                "Die Anhänge sind zusammen {} groß — mehr als {} MB nimmt der Versand nicht an.",
-                groesse_lesbar(gesamt),
-                mail_core::ANHAENGE_HOECHSTENS / (1024 * 1024)
-            ))
-        } else {
-            None
-        };
-        cx.notify();
-    }
-
-    fn datei_entfernen(&mut self, stelle: usize, cx: &mut Context<Self>) {
-        if let Some(maske) = self.schreiben.as_mut()
-            && stelle < maske.dateien.len()
-        {
-            maske.dateien.remove(stelle);
-            self.hinweis = None;
-            cx.notify();
-        }
-    }
-
-    fn schreiben_verwerfen(&mut self, cx: &mut Context<Self>) {
-        self.schreiben = None;
-        self.hinweis = None;
-        cx.notify();
     }
 
     fn schreiben_senden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2113,14 +2128,27 @@ impl Postfach {
         if maske.laeuft {
             return;
         }
-        let auftrag = maske.auftrag(cx);
-        if auftrag.text.trim().is_empty() && maske.art != Schreibart::Weiterleiten {
+        if maske.entwurf.haengt_an {
+            self.hinweis = Some("Die Anhänge werden noch gelesen.".to_owned());
+            cx.notify();
+            return;
+        }
+        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).value())
+            && maske.art != Schreibart::Weiterleiten
+        {
             self.hinweis = Some("Die Nachricht ist leer.".to_owned());
             cx.notify();
             return;
         }
-        maske.laeuft = true;
+        let konto_id = maske.konto_id.clone();
         self.hinweis = None;
+        // Gesendet wird der Entwurf. Stürzt die App dabei ab, ist er noch da.
+        let Some(entwurf_id) = self.entwurf_zum_senden(cx) else {
+            return;
+        };
+        if let Some(maske) = self.schreiben.as_mut() {
+            maske.laeuft = true;
+        }
         cx.notify();
 
         // Danach abgleichen und neu lesen: Liste UND offenes Gespräch. Sonst
@@ -2128,29 +2156,28 @@ impl Postfach {
         // weiter eine Nachricht zu wenig.
         let ordner = self.gewaehlter_ordner.clone();
         let gespraech = self.gewaehltes_gespraech.clone();
+        let entwuerfe = self.entwuerfe_gewaehlt();
         self.im_kern(
             window,
             cx,
             async move {
-                kern.senden(auftrag)
+                kern.entwurf_senden(entwurf_id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 let Some(ordner_id) = ordner else {
                     return Ok((None, None));
                 };
                 kern.abgleichen(ordner_id.clone()).await.ok();
-                let liste = kern
-                    .threads(ordner_id.clone(), None, 100)
+                let liste = entwuerfe::zeilen_lesen(&kern, ordner_id.clone(), entwuerfe)
                     .await
-                    .ok()
-                    .map(|seite| seite.zeilen);
+                    .ok();
                 let verlauf = match gespraech {
                     Some(thread_id) => kern.gespraech(ordner_id, thread_id).await.ok(),
                     None => None,
                 };
                 Ok((liste, verlauf))
             },
-            |dies, ergebnis: Nachgeladen, window, cx| match ergebnis {
+            move |dies, ergebnis: Nachgeladen, window, cx| match ergebnis {
                 Ok((liste, verlauf)) => {
                     tracing::info!("Mail gesendet");
                     // Die Maske erst NACH dem Erfolg schliessen. Wer sie
@@ -2164,12 +2191,16 @@ impl Postfach {
                     if let Some(nachrichten) = verlauf {
                         dies.gespraech_da(Ok(nachrichten), window, cx);
                     }
+                    // Die Kopie des Entwurfs beim Server ist überholt.
+                    dies.entwuerfe_zum_server(konto_id, window, cx);
                 }
                 Err(grund) => {
                     tracing::warn!(%grund, "Senden fehlgeschlagen");
                     if let Some(maske) = dies.schreiben.as_mut() {
                         maske.laeuft = false;
                     }
+                    // Was währenddessen getippt wurde, ist noch ungesichert.
+                    dies.entwurf_geaendert(window, cx);
                     dies.hinweis = Some(grund);
                 }
             },
@@ -2721,7 +2752,8 @@ impl Postfach {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.schreiben = None;
+        // Wird gerade gesendet, bleibt die Maske dahinter stehen.
+        self.schreiben_schliessen(window, cx);
         self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
         let Some(konto_id) = konto_id else {
             self.felder.leeren(window, cx);
@@ -2873,6 +2905,7 @@ impl Postfach {
             einstellungen.hinweis = None;
         }
         cx.notify();
+        let signatur = self.felder.signatur.read(cx).value().to_string();
 
         self.im_kern(
             window,
@@ -2895,6 +2928,9 @@ impl Postfach {
                     }
                 }
                 .map_err(|fehler| fehler.to_string())?;
+                kern.signatur_setzen(id.clone(), Some(signatur))
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
                 // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
                 // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
                 let gesundheit = kern
@@ -3518,7 +3554,8 @@ impl Postfach {
 
     fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let thread = &self.threads[stelle];
-        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str());
+        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
+            || self.zeile_ist_maske(&thread.thread_id);
         let id = thread.thread_id.clone();
         let theme = cx.theme();
 
@@ -4394,13 +4431,25 @@ impl Postfach {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(titel),
             )
+            .children(maske.entwurf.anzeige().map(|text| leise(text, cx)))
             .child(
                 werkzeug("anhaengen", Symbol::Paperclip, "Dateien anhängen")
                     .on_click(cx.listener(|dies, _, window, cx| dies.dateien_waehlen(window, cx))),
             )
             .child(
-                werkzeug("verwerfen", Symbol::Trash, "Verwerfen")
-                    .on_click(cx.listener(|dies, _, _window, cx| dies.schreiben_verwerfen(cx))),
+                werkzeug("verwerfen", Symbol::Trash, "Verwerfen").on_click(
+                    cx.listener(|dies, _, window, cx| dies.schreiben_verwerfen(window, cx)),
+                ),
+            )
+            .child(
+                werkzeug(
+                    "maske-schliessen",
+                    Symbol::X,
+                    "Schließen — bleibt in „Entwürfe“",
+                )
+                .on_click(cx.listener(|dies, _, window, cx| {
+                    dies.schreiben_schliessen(window, cx);
+                })),
             )
             .child(
                 Button::new("senden")
@@ -4447,7 +4496,7 @@ impl Postfach {
             .child(zeile("Betreff", &maske.betreff, cx))
             .child(Textarea::new(&maske.text).h(px(360.0)));
 
-        if !maske.anhaenge.is_empty() || !maske.dateien.is_empty() {
+        if !maske.anhaenge.is_empty() {
             let chip = |name: String, groesse: u64, cx: &App| {
                 h_flex()
                     .gap_2()
@@ -4467,22 +4516,16 @@ impl Postfach {
                     .child(leise(groesse_lesbar(groesse), cx))
             };
             let mut ablage = h_flex().gap_2().flex_wrap();
-            for anhang in &maske.anhaenge {
-                ablage = ablage.child(chip(anhang.dateiname.clone(), anhang.groesse, cx));
-            }
-            // Die eigenen tragen ein X. Die weitergeleiteten nicht: Die
-            // nimmt der Kern aus dem Original, eine Auswahl darunter gibt es
-            // (noch) nicht.
-            for (stelle, datei) in maske.dateien.iter().enumerate() {
+            for (stelle, anhang) in maske.anhaenge.iter().enumerate() {
                 ablage = ablage.child(
-                    chip(datei.dateiname.clone(), datei.inhalt.len() as u64, cx).child(
+                    chip(anhang.dateiname.clone(), anhang.groesse, cx).child(
                         Button::new(("datei-weg", stelle))
                             .ghost()
                             .xsmall()
                             .icon(Symbol::X)
                             .tooltip("Entfernen")
-                            .on_click(cx.listener(move |dies, _, _window, cx| {
-                                dies.datei_entfernen(stelle, cx)
+                            .on_click(cx.listener(move |dies, _, window, cx| {
+                                dies.anhang_entfernen(stelle, window, cx)
                             })),
                     ),
                 );
@@ -4940,7 +4983,13 @@ impl Postfach {
                 &felder.absendername,
                 cx,
             ))
-            .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx));
+            .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx))
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(leise("Signatur (steht unter jeder neuen Mail)", cx))
+                    .child(Textarea::new(&felder.signatur).h(px(88.0))),
+            );
 
         // Bei einem im Browser angemeldeten Konto gehören Server und Zugang
         // dem Anbieter; hier gäbe es nur etwas kaputtzumachen.
