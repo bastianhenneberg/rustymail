@@ -24,8 +24,8 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler, Seite,
-    Verschluesselung, Zugang,
+    Aenderungen, Anmeldeart, Ergebnis, Flagge, Kontobackend, Kopfzeilen, Ordner, Protokollfehler,
+    Seite, Stand, Verschluesselung, Zugang,
 };
 
 type Strom = Compat<tokio_rustls::client::TlsStream<TcpStream>>;
@@ -90,6 +90,15 @@ impl ImapBackend {
                     self.zugang.host, self.zugang.port
                 ))
             })?;
+        // Ohne NODELAY hält der Kernel kleine Schreibvorgänge zurück, bis
+        // das ACK der vorigen kommt — und der Server verzögert sein ACK um
+        // bis zu 40 ms. IMAP ist Frage-Antwort mit kleinen Paketen; gemessen
+        // gegen GreenMail (14.12.2026) kostete das ~40 ms je Befehl, ein
+        // Abgleich mit Flaggenabruf fiel von 170 auf 88 ms. Scheitert das
+        // Setzen, geht es langsamer, aber richtig weiter.
+        if let Err(fehler) = tcp.set_nodelay(true) {
+            tracing::debug!(%fehler, "TCP_NODELAY nicht gesetzt");
+        }
 
         let name = ServerName::try_from(self.zugang.host.clone()).map_err(|_| {
             Protokollfehler::NichtErreichbar(format!("„{}“ ist kein Hostname", self.zugang.host))
@@ -210,16 +219,91 @@ impl ImapBackend {
     /// sich, sobald jemand etwas löscht. Sobald der Abgleich (#9864) die UIDs
     /// lokal führt, fragt diese Stelle den Server gar nicht mehr; bis dahin
     /// ist eine Zahlenliste das kleinere Übel gegenüber geratenen Fenstern.
-    async fn uids_absteigend(
-        sitzung: &mut Sitzung,
-        pfad: &str,
-    ) -> Ergebnis<(Vec<u32>, Option<u32>)> {
+    async fn uids_absteigend(sitzung: &mut Sitzung, pfad: &str) -> Ergebnis<(Vec<u32>, Stand)> {
         let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
-        let uidvalidity = postfach.uid_validity;
+        let stand = stand_aus(&postfach);
         let treffer = sitzung.uid_search("ALL").await.map_err(uebersetze)?;
         let mut uids: Vec<u32> = treffer.into_iter().collect();
         uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
-        Ok((uids, uidvalidity))
+        Ok((uids, stand))
+    }
+
+    #[cfg(feature = "test-support")]
+    /// Entfernt endgültig, was im Ordner als `\Deleted` markiert ist
+    /// (EXPUNGE). Nur für Tests, die „auf einem anderen Gerät gelöscht"
+    /// nachstellen — die App selbst verschiebt in den Papierkorb.
+    pub async fn ausfegen(&self, pfad: &str) -> Ergebnis<()> {
+        let mut sperre = self.sitzung().await?;
+        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        sitzung.select(pfad).await.map_err(uebersetze)?;
+        let strom = sitzung.expunge().await.map_err(uebersetze)?;
+        let mut strom = std::pin::pin!(strom);
+        while let Some(antwort) = strom.next().await {
+            antwort.map_err(uebersetze)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl ImapBackend {
+    /// Legt einen Ordner an (CREATE); gibt es ihn schon, ist das kein
+    /// Fehler. Nur für Tests, die „auf einem anderen Gerät verschoben"
+    /// nachstellen und dafür ein Ziel brauchen.
+    pub async fn ordner_anlegen(&self, pfad: &str) -> Ergebnis<()> {
+        let mut sperre = self.sitzung().await?;
+        let sitzung = sperre.as_mut().expect("eben gesetzt");
+        match sitzung.create(pfad).await {
+            Ok(()) | Err(async_imap::error::Error::No(_)) => Ok(()),
+            Err(fehler) => Err(uebersetze(fehler)),
+        }
+    }
+}
+
+/// Mehr Neues als das holt der Änderungsweg nicht einzeln nach — dann ist
+/// der volle Abgleich (die neuesten 200) ohnehin das Richtige.
+const NEU_HOECHSTENS: u32 = 200;
+
+/// Der Stand aus der Antwort auf EXAMINE/SELECT.
+fn stand_aus(postfach: &async_imap::types::Mailbox) -> Stand {
+    Stand {
+        uidvalidity: postfach.uid_validity,
+        uidnext: postfach.uid_next,
+        anzahl: Some(postfach.exists),
+        highestmodseq: postfach.highest_modseq,
+        zustand: None,
+    }
+}
+
+/// Eine UID-Menge in der knappen IMAP-Schreibweise: `3:7,9,12:14`.
+///
+/// Die bekannten UIDs eines Ordners liegen fast immer am Stück, und 200
+/// einzelne Zahlen wären eine Befehlszeile von über einem Kilobyte.
+/// Erwartet aufsteigend sortierte UIDs ohne Doppelte.
+fn uid_menge(uids: &[u32]) -> String {
+    let mut teile: Vec<String> = Vec::new();
+    let mut lauf: Option<(u32, u32)> = None;
+    for &uid in uids {
+        lauf = match lauf {
+            Some((anfang, ende)) if uid == ende + 1 => Some((anfang, uid)),
+            Some(fertig) => {
+                teile.push(menge_teil(fertig));
+                Some((uid, uid))
+            }
+            None => Some((uid, uid)),
+        };
+    }
+    if let Some(fertig) = lauf {
+        teile.push(menge_teil(fertig));
+    }
+    teile.join(",")
+}
+
+fn menge_teil((anfang, ende): (u32, u32)) -> String {
+    if anfang == ende {
+        anfang.to_string()
+    } else {
+        format!("{anfang}:{ende}")
     }
 }
 
@@ -276,7 +360,11 @@ impl Kontobackend for ImapBackend {
         let mut sperre = self.sitzung().await?;
         let sitzung = sperre.as_mut().expect("eben gesetzt");
 
-        let (uids, uidvalidity) = Self::uids_absteigend(sitzung, pfad).await?;
+        let (uids, stand) = Self::uids_absteigend(sitzung, pfad).await?;
+        let uidvalidity = stand.uidvalidity;
+        // Der Stand gilt nur für die erste Seite: Nur von dort aus beginnt
+        // der nächste Abgleich.
+        let stand = marke.is_none().then_some(stand);
         // Die Marke ist bei IMAP die zuletzt gelieferte UID.
         let beginn = match marke.and_then(|wert| wert.parse::<u32>().ok()) {
             Some(grenze) => uids
@@ -297,6 +385,7 @@ impl Kontobackend for ImapBackend {
                 kopfzeilen: Vec::new(),
                 weiter_ab: None,
                 uidvalidity,
+                stand,
             });
         }
 
@@ -351,7 +440,130 @@ impl Kontobackend for ImapBackend {
             kopfzeilen,
             weiter_ab,
             uidvalidity,
+            stand,
         })
+    }
+
+    /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
+    ///
+    /// - **Neu** ist, was ab dem gemerkten UIDNEXT liegt: `UID FETCH n:*`.
+    /// - **Flaggen und Verschwundenes** über die bekannten UIDs:
+    ///   `UID FETCH <bekannte> (UID FLAGS)`. Was der Server dabei nicht
+    ///   zurückgibt, gibt es nicht mehr. Das sind ein paar Byte je Nachricht
+    ///   statt der Kopfzeilen.
+    /// - **Mit CONDSTORE** und unverändertem HIGHESTMODSEQ hat sich an keiner
+    ///   Flagge etwas getan; dann entfällt der Flaggenabruf. Nur wenn die
+    ///   Anzahl nicht aufgeht, fragt `UID SEARCH`, was fehlt.
+    ///
+    /// Bewusst NICHT: `CHANGEDSINCE` und `VANISHED` (QRESYNC). Beides spart
+    /// bei grossen Fenstern noch etwas, aber der Testserver kann keines davon,
+    /// und ein Weg, der nur gegen fremde Server läuft, ist ein ungeprüfter.
+    async fn aenderungen(
+        &self,
+        pfad: &str,
+        stand: &Stand,
+        bekannte: &[String],
+    ) -> Ergebnis<Option<Aenderungen>> {
+        let (Some(alt_uidnext), Some(alt_anzahl), Some(alt_validity)) =
+            (stand.uidnext, stand.anzahl, stand.uidvalidity)
+        else {
+            return Ok(None);
+        };
+        let mut bekannt: Vec<u32> = bekannte
+            .iter()
+            .filter_map(|kennung| kennung.parse().ok())
+            .collect();
+        bekannt.sort_unstable();
+        bekannt.dedup();
+        if bekannt.is_empty() {
+            return Ok(None);
+        }
+
+        let mut sperre = self.sitzung().await?;
+        let sitzung = sperre.as_mut().expect("eben gesetzt");
+
+        let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+        let jetzt = stand_aus(&postfach);
+        // Ein anderer Ordner unter demselben Namen: Jede bekannte UID kann
+        // auf eine fremde Nachricht zeigen. Das entscheidet der volle Weg,
+        // der auch aufräumt.
+        if jetzt.uidvalidity != Some(alt_validity) {
+            return Ok(None);
+        }
+        let Some(uidnext) = jetzt.uidnext else {
+            return Ok(None);
+        };
+
+        let mut kopfzeilen = Vec::new();
+        if uidnext > alt_uidnext {
+            if uidnext - alt_uidnext > NEU_HOECHSTENS {
+                return Ok(None);
+            }
+            let abfrage = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})");
+            let mut strom = sitzung
+                .uid_fetch(format!("{alt_uidnext}:*"), abfrage)
+                .await
+                .map_err(uebersetze)?;
+            while let Some(antwort) = strom.next().await {
+                let antwort = antwort.map_err(uebersetze)?;
+                // `n:*` liefert die höchste Nachricht auch dann, wenn sie
+                // UNTER n liegt — so will es RFC 9051 (`*` ist die höchste
+                // UID, und `n:*` ist dasselbe wie `*:n`).
+                if antwort.uid.is_some_and(|uid| uid >= alt_uidnext)
+                    && let Some(zeile) = aus_antwort(&antwort)
+                {
+                    kopfzeilen.push(zeile);
+                }
+            }
+            drop(strom);
+            kopfzeilen
+                .sort_by_key(|zeile| std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0)));
+        }
+
+        let menge = uid_menge(&bekannt);
+        let ruhig = matches!(
+            (stand.highestmodseq, jetzt.highestmodseq),
+            (Some(alt), Some(neu)) if alt == neu
+        );
+        let mut flaggen = Vec::new();
+        let vorhanden: std::collections::HashSet<u32> = if !ruhig {
+            let mut vorhanden = std::collections::HashSet::new();
+            let mut strom = sitzung
+                .uid_fetch(menge, "(UID FLAGS)")
+                .await
+                .map_err(uebersetze)?;
+            while let Some(antwort) = strom.next().await {
+                let antwort = antwort.map_err(uebersetze)?;
+                if let Some(uid) = antwort.uid {
+                    vorhanden.insert(uid);
+                    flaggen.push((
+                        uid.to_string(),
+                        antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
+                    ));
+                }
+            }
+            vorhanden
+        } else if jetzt.anzahl != Some(alt_anzahl + kopfzeilen.len() as u32) {
+            sitzung
+                .uid_search(format!("UID {menge}"))
+                .await
+                .map_err(uebersetze)?
+        } else {
+            bekannt.iter().copied().collect()
+        };
+
+        let entfernt = bekannt
+            .iter()
+            .filter(|uid| !vorhanden.contains(uid))
+            .map(u32::to_string)
+            .collect();
+
+        Ok(Some(Aenderungen {
+            kopfzeilen,
+            flaggen,
+            entfernt,
+            stand: jetzt,
+        }))
     }
 
     async fn rohfassung(&self, pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>> {
@@ -525,6 +737,13 @@ fn rolle_aus_merkmalen(merkmale: &[NameAttribute<'_>]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uid_mengen_werden_zu_bereichen() {
+        assert_eq!(uid_menge(&[1, 2, 3, 5, 7, 8]), "1:3,5,7:8");
+        assert_eq!(uid_menge(&[42]), "42");
+        assert_eq!(uid_menge(&[]), "");
+    }
 
     #[test]
     fn die_typisierten_merkmale_werden_erkannt() {

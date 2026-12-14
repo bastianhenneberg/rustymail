@@ -131,6 +131,47 @@ pub struct Seite {
     /// dann beschreiben die gelieferten UIDs einen anderen Bestand als den,
     /// den der Aufrufer gespeichert hat.
     pub uidvalidity: Option<u32>,
+    /// Der Stand des Ordners, der zu diesen Kopfzeilen gehört — nur auf der
+    /// ersten Seite (ohne `marke`), denn nur von dort aus beginnt der nächste
+    /// Abgleich. Genommen VOR dem Lesen: Was dazwischen geschieht, liefert
+    /// der nächste Abgleich noch einmal, statt es zu verschlucken.
+    pub stand: Option<Stand>,
+}
+
+/// Woran ein Ordner sich beim nächsten Abgleich messen lässt.
+///
+/// Ohne ihn ist jeder Abgleich ein vollständiger Durchlauf — 200 Kopfzeilen,
+/// auch wenn sich nichts getan hat. Jedes Feld ist optional, weil jedes
+/// Protokoll nur einen Teil liefert: IMAP die Zähler, JMAP den `state`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stand {
+    /// IMAP-UIDVALIDITY. Weicht sie ab, ist der ganze Stand wertlos.
+    pub uidvalidity: Option<u32>,
+    /// IMAP-UIDNEXT: Alles ab hier ist neu.
+    pub uidnext: Option<u32>,
+    /// IMAP-EXISTS: Wie viele Nachrichten der Ordner beim Server hatte.
+    pub anzahl: Option<u32>,
+    /// IMAP-HIGHESTMODSEQ (CONDSTORE). Nur Server mit CONDSTORE liefern ihn.
+    pub highestmodseq: Option<u64>,
+    /// JMAP-`state` der Email-Objekte.
+    pub zustand: Option<String>,
+}
+
+/// Was sich in einem Ordner seit einem `Stand` getan hat.
+#[derive(Debug, Clone, Default)]
+pub struct Aenderungen {
+    /// Nachrichten, die neu im Ordner sind — oder deren Kopfzeilen der
+    /// Server ohnehin mitliefert (JMAP). Sie werden eingeordnet wie beim
+    /// vollen Abgleich.
+    pub kopfzeilen: Vec<Kopfzeilen>,
+    /// Bekannte Nachrichten mit ihrem JETZIGEN Flaggenstand — vollständig,
+    /// nicht als Unterschied. Ein Unterschied liesse sich nur gegen einen
+    /// Stand rechnen, den die Warteschlange gerade verändert.
+    pub flaggen: Vec<(String, Vec<Flagge>)>,
+    /// Kennungen, die der Ordner nicht mehr hat: gelöscht oder verschoben.
+    pub entfernt: Vec<String>,
+    /// Der Stand nach diesen Änderungen.
+    pub stand: Stand,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -155,6 +196,25 @@ pub trait Kontobackend: Send + Sync {
     /// Kopfzeilen ab `ab_uid` absteigend, höchstens `anzahl`. Absteigend,
     /// weil jede Oberfläche mit der neuesten Nachricht anfängt.
     async fn kopfzeilen(&self, pfad: &str, marke: Option<&str>, anzahl: u32) -> Ergebnis<Seite>;
+
+    /// Was sich seit `stand` geändert hat — statt alles neu zu holen.
+    ///
+    /// `bekannte` sind die Kennungen, die der Aufrufer in diesem Ordner
+    /// gespeichert hat. Nur über sie kann ein Server ohne Änderungsprotokoll
+    /// (IMAP ohne CONDSTORE/QRESYNC) sagen, was verschwunden ist.
+    ///
+    /// `None` heisst: Das lässt sich nicht sagen — kein Stand, ein anderer
+    /// Ordner (UIDVALIDITY), zu viel Neues, oder der Server kann es nicht
+    /// berechnen. Dann gleicht der Aufrufer vollständig ab. Die Vorgabe tut
+    /// genau das, damit eine Erfüllung ohne Änderungsweg richtig bleibt.
+    async fn aenderungen(
+        &self,
+        _pfad: &str,
+        _stand: &Stand,
+        _bekannte: &[String],
+    ) -> Ergebnis<Option<Aenderungen>> {
+        Ok(None)
+    }
 
     /// Die vollständige Nachricht als RFC-5322-Rohfassung. Geparst wird
     /// einmal, im Kern, mit `mail-parser` — nicht zweimal verschieden.
