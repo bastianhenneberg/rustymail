@@ -2589,8 +2589,7 @@ mod tests {
             [("Kunden/Nord".to_owned(), "7".to_owned())],
             "genau einmal geholt — danach liegt sie im Bestand"
         );
-        let gesendet = server.gesendet.lock().unwrap();
-        let mail = String::from_utf8_lossy(&gesendet[0]).into_owned();
+        let mail = String::from_utf8_lossy(&server.gesendet.lock().unwrap()[0]).into_owned();
         assert!(mail.contains("In-Reply-To: <ziegel@beispiel.de>"), "{mail}");
         // Antworten ist nicht Öffnen: Gelesen setzt der Kern dabei nichts.
         let seite = kern
