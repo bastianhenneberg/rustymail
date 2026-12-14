@@ -1885,6 +1885,15 @@ impl Postfach {
         in_liste.or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.zeile))
     }
 
+    /// Der Betreff des offenen Gesprächs. Fällt seine Zeile aus Liste und
+    /// Treffern (anderswo gelöscht oder verschoben), bleibt der Text stehen
+    /// — dann auch mit Überschrift.
+    fn gespraechsbetreff(&self) -> Option<&str> {
+        self.aktuelle_zeile()
+            .map(|zeile| zeile.betreff.as_str())
+            .or_else(|| self.nachrichten.last().map(|n| n.betreff.as_str()))
+    }
+
     /// Der Suchtreffer, dessen Gespräch offen ist.
     fn suchtreffer_offen(&self) -> Option<&Suchtreffer> {
         let id = self.gewaehltes_gespraech.as_deref()?;
@@ -3570,10 +3579,7 @@ impl Postfach {
     fn spalte_gespraech(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ist_markiert = self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert);
         let ist_ungelesen = self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen);
-        let betreff = self
-            .aktuelle_zeile()
-            .map(|zeile| zeile.betreff.clone())
-            .unwrap_or_default();
+        let betreff = self.gespraechsbetreff().unwrap_or_default().to_owned();
 
         // Antworten in der Leiste meint die letzte aufgeklappte Nachricht —
         // wer auf eine andere antworten will, nimmt die Knöpfe an ihr. Nicht
@@ -3960,8 +3966,7 @@ impl Postfach {
 
         // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
         // sonst steht zwölfmal dasselbe untereinander.
-        let gespraechsbetreff = self.aktuelle_zeile().map(|zeile| zeile.betreff.as_str());
-        if gespraechsbetreff != Some(nachricht.betreff.as_str()) {
+        if self.gespraechsbetreff() != Some(nachricht.betreff.as_str()) {
             koerper = koerper.child(
                 div()
                     .text_base()
