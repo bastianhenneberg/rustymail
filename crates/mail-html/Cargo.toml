@@ -1,0 +1,24 @@
+[package]
+name = "mail-html"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.96"
+
+[dependencies]
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts", "svg", "woff"] }
+blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
+anyrender_vello_cpu = { version = "0.20", default-features = false }
+anyrender = "0.16"
+kurbo = "0.13.1"
+peniko = "0.6"
+futures-channel = "0.3"
+# blitz-dom zieht `image` ohne Formate. Welche es dekodieren kann, legt
+# erst diese Zeile fest — alle in reinem Rust, ohne C-Bibliothek.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+
+[dev-dependencies]
+png = "0.18"
+futures-executor = "0.3"
