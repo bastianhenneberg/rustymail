@@ -295,6 +295,38 @@ async fn neue_post_kommt_ueber_idle_und_nach_dem_kappen_wieder() {
         "nicht über die Klingel"
     );
 
+    // 1b. Zwei Mails kurz hintereinander. Die zweite kommt, während die
+    // Klingel nach der ersten DONE sagt oder der Abgleich läuft — ihr
+    // EXISTS trifft dann außerhalb eines IDLE ein und darf nicht verloren
+    // gehen (gefunden am 14.12.2026 in der Oberfläche).
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    aufbau.leeren();
+    let erste = format!("Schub eins {}", kennzeichen());
+    let zweite = format!("Schub zwei {}", kennzeichen());
+    let start = Instant::now();
+    einliefern(&erste).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    einliefern(&zweite).await;
+    let mut beide = None;
+    while start.elapsed() < takt - Duration::from_secs(1) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let zeilen = aufbau
+            .kern
+            .threads(aufbau.eingang.clone(), None, 5000)
+            .await
+            .unwrap()
+            .zeilen;
+        if zeilen.iter().any(|z| z.betreff == erste) && zeilen.iter().any(|z| z.betreff == zweite) {
+            beide = Some(start.elapsed());
+            break;
+        }
+    }
+    let beide = beide.expect("beide Mails eines Schubs über die Klingel, nicht erst im Takt");
+    println!(
+        "MESSUNG Schub: beide sichtbar nach {} ms",
+        beide.as_millis()
+    );
+
     // 2. Auf einem anderen Gerät gelesen.
     let kennung = fremdes_geraet()
         .kopfzeilen("INBOX", None, 5)

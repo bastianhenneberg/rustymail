@@ -526,10 +526,25 @@ impl Klingel for ImapKlingel {
         let sitzung = self.sitzung.take().ok_or_else(|| {
             Protokollfehler::NichtErreichbar("die Klingel wurde unterbrochen".to_owned())
         })?;
+        // Was der Server zwischen zwei IDLE meldet — während DONE oder bevor
+        // das nächste IDLE sein „+" bekommt —, legt async-imap nicht als
+        // Antwort ab, sondern in `unsolicited_responses`. Wer dort nicht
+        // nachsieht, verliert die zweite von zwei kurz hintereinander
+        // eingelieferten Mails (gefunden am 14.12.2026).
+        let unaufgefordert = sitzung.unsolicited_responses.clone();
+        if verpasst(|| unaufgefordert.try_recv().is_ok()) {
+            self.sitzung = Some(sitzung);
+            return Ok(Meldung::Geaendert);
+        }
         let mut griff = sitzung.idle();
         griff.init().await.map_err(uebersetze)?;
         if griff.as_mut().zu {
             return Err(verbindung_weg());
+        }
+        if verpasst(|| unaufgefordert.try_recv().is_ok()) {
+            let sitzung = idle_beenden(griff).await?;
+            self.sitzung = Some(sitzung);
+            return Ok(Meldung::Geaendert);
         }
         let antwort = {
             // Den Stopp-Knopf festhalten: Fällt er, endet das Warten sofort
@@ -549,18 +564,47 @@ impl Klingel for ImapKlingel {
                 return Err(verbindung_weg());
             }
         };
-        let sitzung = tokio::time::timeout(IDLE_BEENDEN_FRIST, griff.done())
-            .await
-            .map_err(|_| {
-                Protokollfehler::NichtErreichbar("IDLE endet nicht — Verbindung tot".to_owned())
-            })?
-            .map_err(uebersetze)?;
-        if sitzung.get_ref().zu {
-            return Err(verbindung_weg());
-        }
+        let sitzung = idle_beenden(griff).await?;
+        // Was bis zum Ende des DONE kam, gehört zu diesem Läuten: Der
+        // Abgleich danach sieht es ohnehin. So läutet das „RECENT“, das
+        // GreenMail dem „EXISTS“ nachschickt, nicht ein zweites Mal.
+        let nachgereicht = verpasst(|| unaufgefordert.try_recv().is_ok());
         self.sitzung = Some(sitzung);
-        Ok(meldung)
+        Ok(if nachgereicht {
+            Meldung::Geaendert
+        } else {
+            meldung
+        })
     }
+}
+
+/// Leert den Kanal der unaufgeforderten Antworten. `true`, wenn darin etwas
+/// lag — dann hat sich im Ordner etwas getan, das kein IDLE gemeldet hat.
+/// Lieber einmal zu viel abgleichen als eine Mail verlieren.
+///
+/// Nimmt das Abholen als Funktion: Der Kanal ist ein `async_channel`, und
+/// dafür eine eigene Abhängigkeit zu ziehen, nur um den Typ zu nennen, lohnt
+/// nicht.
+fn verpasst(mut abholen: impl FnMut() -> bool) -> bool {
+    let mut etwas = false;
+    while abholen() {
+        etwas = true;
+    }
+    etwas
+}
+
+/// DONE senden und auf die getaggte Antwort warten — mit Frist.
+async fn idle_beenden(griff: async_imap::extensions::idle::Handle<Strom>) -> Ergebnis<Sitzung> {
+    let sitzung = tokio::time::timeout(IDLE_BEENDEN_FRIST, griff.done())
+        .await
+        .map_err(|_| {
+            Protokollfehler::NichtErreichbar("IDLE endet nicht — Verbindung tot".to_owned())
+        })?
+        .map_err(uebersetze)?;
+    if sitzung.get_ref().zu {
+        return Err(verbindung_weg());
+    }
+    Ok(sitzung)
 }
 
 /// Mehr Neues als das holt der Änderungsweg nicht einzeln nach — dann ist
