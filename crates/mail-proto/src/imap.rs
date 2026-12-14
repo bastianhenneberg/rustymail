@@ -26,8 +26,8 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Ergebnis, Flagge, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
-    Protokollfehler, Seite, Stand, Tokenquelle, Verschluesselung, Zugang,
+    Aenderungen, Anmeldeart, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
+    Ordner, Protokollfehler, Seite, Stand, Tokenquelle, Verschluesselung, Zugang,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -1091,6 +1091,94 @@ impl Kontobackend for ImapBackend {
                 .append(pfad, flaggenliste.as_deref(), Some(&datum), roh)
                 .await
                 .map_err(uebersetze)
+        })
+    }
+
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
+        // Steht in Anführungszeichen im Befehl; was sie verlassen könnte,
+        // kommt gar nicht erst hinein.
+        if message_id.is_empty()
+            || !message_id
+                .chars()
+                .all(|zeichen| zeichen.is_ascii_graphic() && !matches!(zeichen, '"' | '\\'))
+        {
+            return Ok(Vec::new());
+        }
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            let treffer = sitzung
+                .uid_search(format!("HEADER Message-ID \"{message_id}\""))
+                .await
+                .map_err(uebersetze)?;
+            Ok(treffer
+                .into_iter()
+                .map(|uid| Fundort {
+                    kennung: uid.to_string(),
+                    uidvalidity: postfach.uid_validity,
+                })
+                .collect())
+        })
+    }
+
+    async fn endgueltig_loeschen(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<bool> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.select(pfad).await.map_err(uebersetze)?;
+            if postfach.uid_validity != fundort.uidvalidity {
+                return Ok(false);
+            }
+            let uid = &fundort.kennung;
+            {
+                let mut strom = sitzung
+                    .uid_store(uid, "+FLAGS.SILENT (\\Deleted)")
+                    .await
+                    .map_err(uebersetze)?;
+                while let Some(antwort) = strom.next().await {
+                    antwort.map_err(uebersetze)?;
+                }
+            }
+            let gezielt = sitzung
+                .capabilities()
+                .await
+                .map_err(uebersetze)?
+                .has_str("UIDPLUS");
+            if gezielt {
+                let strom = sitzung.uid_expunge(uid).await.map_err(uebersetze)?;
+                let mut strom = std::pin::pin!(strom);
+                while let Some(antwort) = strom.next().await {
+                    antwort.map_err(uebersetze)?;
+                }
+                return Ok(true);
+            }
+            // Ohne UIDPLUS räumt EXPUNGE ALLES weg, was als gelöscht
+            // markiert ist — auch, was ein anderes Programm nur vorgemerkt
+            // hat. Also nur, wenn unsere die einzige ist; sonst bleibt sie
+            // markiert liegen, und die Liste zeigt Markierte nicht.
+            let markierte = sitzung.uid_search("DELETED").await.map_err(uebersetze)?;
+            if markierte.iter().all(|andere| &andere.to_string() == uid) {
+                let strom = sitzung.expunge().await.map_err(uebersetze)?;
+                let mut strom = std::pin::pin!(strom);
+                while let Some(antwort) = strom.next().await {
+                    antwort.map_err(uebersetze)?;
+                }
+            }
+            Ok(true)
+        })
+    }
+
+    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            // „Drafts", nicht „Entwürfe": Den Namen erkennt jedes Programm
+            // auch ohne SPECIAL-USE, und er braucht kein modifiziertes UTF-7.
+            match sitzung.create("Drafts").await {
+                Ok(()) => Ok("Drafts".to_owned()),
+                // Manche Server (Courier, ältere Cyrus) erlauben Ordner nur
+                // unterhalb des Eingangs.
+                Err(async_imap::error::Error::No(_)) => {
+                    sitzung.create("INBOX.Drafts").await.map_err(uebersetze)?;
+                    Ok("INBOX.Drafts".to_owned())
+                }
+                Err(fehler) => Err(uebersetze(fehler)),
+            }
         })
     }
 
