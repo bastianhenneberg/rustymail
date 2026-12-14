@@ -3872,7 +3872,7 @@ fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
 /// vormultipliziert oder nicht macht damit keinen Unterschied.
 fn kachelbild(kachel: &mail_html::Kachel) -> Arc<RenderImage> {
     let mut bgra = kachel.rgba.clone();
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let puffer = image::RgbaImage::from_raw(kachel.breite, kachel.hoehe, bgra)

@@ -754,7 +754,7 @@ mod tests {
             darstellung
                 .kacheln
                 .iter()
-                .any(|kachel| kachel.rgba.chunks_exact(4).any(|p| p == farbe))
+                .any(|kachel| kachel.rgba.as_chunks::<4>().0.contains(&farbe))
         };
         (hat([255, 0, 0, 255]), hat([0, 0, 255, 255]))
     }
