@@ -66,6 +66,16 @@ Vier Dinge, die sonst reissen — alle aus dem Wiki-Artikel
    Laufzeitumgebung um; auf dem Gerät sieht das aus wie ein Absturz ohne Ursache.
    Der Kern gibt deshalb Fehler zurück und hat kein `todo!()`.
 
+### Release signieren
+
+`apps/android/build.sh` baut das Release signiert, wenn es den Upload-Schlüssel
+findet: `~/.local/share/rustymail-signing/signing.properties` (oder der Pfad in
+`RUSTYMAIL_SIGNING`) mit `storeFile`, `storePassword`, `keyAlias`, `keyPassword`;
+ein relativer `storeFile` liegt neben der Datei. Fehlt sie, entsteht
+`app-release-unsigned.apk` wie bisher. Schlüssel und Passwort gehören nie ins
+Repo — das Passwort steht im AI Brain (Projekt rustymail). Ohne diesen Schlüssel
+lässt sich eine installierte App nicht mehr aktualisieren.
+
 ## iOS, wenn ein Mac da ist
 
 ```sh
