@@ -52,7 +52,12 @@ final class SchreibenModell {
                     kopie: adressfeld(vorlage.kopie),
                     blindkopie: "",
                     betreff: vorlage.betreff,
-                    text: vorbelegung(signatur: vorlage.signatur, zitat: vorlage.zitat.map { zitatEinleiten(vorlage.art, $0) })
+                    text: vorbelegung(signatur: vorlage.signatur, zitat: vorlage.zitat.map { zitatEinleiten(vorlage.art, $0) }),
+                    // Eine HTML-Signatur des Kontos geht mit (#11448). Die
+                    // Oberfläche dafür hat iOS noch nicht — kein Schalter, also
+                    // gilt die Vorgabe des Kerns. Eine Klartext-Signatur steht
+                    // im Text und hängt nicht an diesem Feld.
+                    mitSignatur: vorlage.htmlSignatur
                 )
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
