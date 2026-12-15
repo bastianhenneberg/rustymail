@@ -97,3 +97,11 @@ Der Kern lässt bewusst offen, was plattformeigen ist:
 Der letzte Punkt ist kein Detail: iOS erlaubt keine dauerhafte
 IMAP-Verbindung im Hintergrund. Ohne einen Dienst, der IDLE hält und per APNs
 weckt, gibt es keine Benachrichtigungen — nur Nachsehen beim Öffnen.
+
+Android ist kaum weiter: Seit #11431 meldet die App neue Post, solange ihr
+Prozess im Hintergrund noch läuft (`Postmelder`, `Wache`). Ab Android 15 sperrt
+das System einer App im Hintergrund aber nach wenigen Sekunden das Netz und
+friert sie nach etwa einer Minute ein (gemessen 15.12.2026 auf API 36:
+`dumpsys netpolicy` zeigt `blocked=APP_BACKGROUND`, danach `freezing` im
+Logcat). Was danach ankommt, sieht man erst beim Öffnen. FCM oder ein
+Vordergrunddienst bleiben ein eigener Auftrag.

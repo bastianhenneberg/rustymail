@@ -10,7 +10,9 @@
 //! das Fenster offen ist. iOS und Android lassen eine App im Hintergrund
 //! keine Verbindung offen halten; dort beendet die Hülle die `Beobachtung`,
 //! wenn die App in den Hintergrund geht, und startet sie beim Zurückkommen
-//! neu (Push über APNs/FCM ist ein eigener Auftrag). Deshalb trägt der
+//! neu (Push über APNs/FCM ist ein eigener Auftrag). Android lässt sie
+//! weiterlaufen, solange Benachrichtigungen an sind — bis das System dem
+//! Prozess das Netz sperrt (ab Android 15 nach Sekunden, `docs/MOBIL.md`). Deshalb trägt der
 //! Beobachter keinen Zustand, der ein Beenden überdauern müsste: Neu
 //! gestartet, gleicht er einmal ab und hört dann wieder zu.
 //!

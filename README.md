@@ -314,9 +314,36 @@ gezeigte Eingang behält den Minutentakt auch mit Klingel, weil nicht jeder
 Server im IDLE meldet, was ein anderes Gerät an Flaggen ändert (GreenMail
 nicht). Nach Schlaf (Sprung der Wanduhr) und wenn das Fenster nach vorn
 kommt, gleicht er sofort ab. Die Plattform startet und beendet die
-`Beobachtung` — auf Mobil, bevor die App in den Hintergrund geht. Die
+`Beobachtung` — auf Mobil, bevor die App in den Hintergrund geht (Android:
+außer Benachrichtigungen sind an und erlaubt, siehe unten). Die
 Oberfläche liest die Liste nur neu, wenn `AbgleichFertig` eine Änderung
 meldet (`geaendert`), und hält dabei Auswahl und Bildlauf.
+
+**Benachrichtigungen** (#11431). Der Kern meldet `Ereignis::NeuePost` nur für
+wirklich neue, ungelesene Post im Eingang (`crates/mail-core/src/neue_post.rs`):
+nicht beim ersten Abgleich eines Ordners nach dem Start (Altbestand, neues
+Konto), nicht bei neuer UIDVALIDITY, nicht für Gelesenes, Entwürfe, hier selbst
+in den Eingang Verschobenes oder was schon in einem anderen Ordner des Kontos
+liegt; Flaggen von anderswo ändern nichts. Ob es klingelt, entscheidet die
+Plattform: nur wenn das Fenster bzw. die App **nicht vorn** ist und der
+Schalter in den Einstellungen an ist (Vorgabe: an; Desktop
+`<Datenverzeichnis>/benachrichtigungen`, Android `filesDir/benachrichtigungen`).
+Eine Nachricht zeigt Absender und Betreff, mehrere „N neue Nachrichten“; der
+Druck darauf öffnet das Gespräch bzw. den Eingang.
+- *Desktop:* GPUIs `show_system_notification` (Linux: freedesktop über D-Bus,
+  notify-rust aus GPUI — keine eigene Abhängigkeit). GPUI ersetzt unter Linux
+  keine Meldung gleicher Kennung; deshalb sammelt der Desktop 1,5 s, ein Schub
+  wird eine Meldung. Den Fokus holt der Klick unter Wayland nur, wenn der
+  Compositor es ohne Aktivierungsmarke erlaubt (sway nicht). macOS/Windows
+  laufen über dieselbe GPUI-Schnittstelle, sind aber ungeprüft.
+- *Android:* Kanal „Neue Post“, je Konto eine Meldung, die sich ersetzt;
+  `POST_NOTIFICATIONS` fragt die App ab Android 13 einmal, wenn das Postfach
+  zum ersten Mal steht. Die `Wache` beobachtet im Hintergrund weiter, solange
+  der Prozess lebt — **ab Android 15 sperrt das System einer App im
+  Hintergrund aber nach wenigen Sekunden das Netz** (`dumpsys netpolicy`:
+  `blocked=APP_BACKGROUND`) und friert sie nach etwa einer Minute ein
+  (gemessen 15.12.2026, API 36). Verlässlich im Hintergrund geht es nur mit
+  Push oder einem Vordergrunddienst — ein eigener Auftrag.
 
 Dasselbe gilt für das **offene Gespräch** und die **offene Suche**: Eine neue
 Nachricht hängt sich zugeklappt und ungelesen an, und gelesen ist sie erst,
