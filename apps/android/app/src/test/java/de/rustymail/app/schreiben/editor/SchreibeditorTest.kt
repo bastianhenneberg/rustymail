@@ -1,9 +1,12 @@
 package de.rustymail.app.schreiben.editor
 
+import android.content.ClipboardManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
@@ -20,6 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 /**
  * Der Editor mit echtem Compose-Textfeld: getippt über die Semantik wie von
@@ -170,6 +174,38 @@ class SchreibeditorTest {
             "rückgängig gemacht, zeigt nichts mehr darauf",
             emptyList<de.rustymail.kern.Bild>(),
             editor.neueBilder(),
+        )
+    }
+
+    @Test
+    fun kopiert_wird_schlichter_text_ohne_unsichtbare_zeichen() {
+        val editor =
+            Schreibeditor(
+                Schreibdokument(
+                    listOf(
+                        absatz("Hallo"),
+                        absatz("eins").copy(art = Blockart.Aufzaehlung(0u)),
+                        absatz("zwei").copy(art = Blockart.Nummeriert(0u)),
+                        // Selbst getippt, keine Marke: bleibt.
+                        absatz("1. Mai"),
+                    ),
+                ),
+            )
+        zeigen(editor)
+        val feld = compose.onNodeWithContentDescription("Nachricht")
+        feld.performTextInputSelection(TextRange(0, 22))
+        feld.performSemanticsAction(SemanticsActions.CopyText)
+        compose.waitForIdle()
+        val ablage =
+            RuntimeEnvironment
+                .getApplication()
+                .getSystemService(ClipboardManager::class.java)
+        assertEquals(
+            listOf("Hallo", "eins", "zwei", "1. Mai").joinToString("\n"),
+            ablage.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                .toString(),
         )
     }
 }

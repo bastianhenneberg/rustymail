@@ -1,5 +1,7 @@
 package de.rustymail.app.schreiben.editor
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,6 +60,13 @@ fun Editorflaeche(
     modifier: Modifier = Modifier,
     beschriftung: String = "Nachricht",
 ) {
+    val kontext = LocalContext.current
+    DisposableEffect(editor, kontext) {
+        val ablage = kontext.getSystemService(ClipboardManager::class.java)
+        val horcher = ClipboardManager.OnPrimaryClipChangedListener { ablageBereinigen(ablage, editor) }
+        ablage?.addPrimaryClipChangedListener(horcher)
+        onDispose { ablage?.removePrimaryClipChangedListener(horcher) }
+    }
     Column(modifier) {
         for (teil in editor.teile) {
             when (teil) {
@@ -64,6 +75,35 @@ fun Editorflaeche(
             }
         }
     }
+}
+
+/**
+ * Kopieren und Ausschneiden legen den dargestellten Text in die
+ * Zwischenablage — mit Listenmarken und unsichtbaren Absatzumbrüchen.
+ * Stammt der neue Inhalt aus einem Feld des Editors, wird er dort durch
+ * schlichten Text ersetzt ([Formatfeld.ablagetext]). Compose erlaubt keine
+ * eigene `LocalClipboard`: sein Kontextmenü verlangt die der Plattform.
+ */
+private fun ablageBereinigen(
+    ablage: ClipboardManager?,
+    editor: Schreibeditor,
+) {
+    val clip = ablage?.primaryClip?.takeIf { it.itemCount == 1 }
+    val text =
+        clip
+            ?.getItemAt(0)
+            ?.text
+            ?.toString()
+            .orEmpty()
+    val feld =
+        editor.teile
+            .filterIsInstance<Editorteil.Feld>()
+            .map { it.feld }
+            .firstOrNull { text.isNotEmpty() && it.ausgabe.sichtbar.contains(text) }
+    if (clip == null || feld == null) return
+    val schlicht = feld.ablagetext(text)
+    // Danach meldet sich die Ablage wieder; dann ist nichts mehr zu tun.
+    if (schlicht != text) ablage.setPrimaryClip(ClipData.newPlainText(clip.description.label, schlicht))
 }
 
 // contentReceiver ist der Weg, eingefügtes HTML zu sehen, bevor das Textfeld

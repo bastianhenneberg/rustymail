@@ -79,6 +79,7 @@ internal fun darstellen(
         IntArray(zeilen) { orte[it].ausEnde },
         IntArray(zeilen) { formtext.bloecke[it].zitat.toInt() },
         bilder,
+        IntArray(zeilen) { orte[it].markenlaenge },
     )
 }
 

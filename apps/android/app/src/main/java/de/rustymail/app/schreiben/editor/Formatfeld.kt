@@ -81,8 +81,34 @@ class Formatfeld(
             gezeichnet = fassung
             val stil = stil ?: return@OutputTransformation
             if (!formtext.text.contentEquals(asCharSequence())) return@OutputTransformation
-            ausgabe = darstellen(this, formtext, stil)
+            ausgabe = darstellen(this, formtext, stil).copy(sichtbar = asCharSequence().toString())
         }
+
+    /**
+     * Was beim Kopieren in die Zwischenablage geht. [kopiert] ist ein Stück
+     * der Darstellung; deren Listenmarken fallen weg, und aus den
+     * unsichtbaren Absatzumbrüchen werden wieder Zeilen ([alsAblagetext]).
+     */
+    fun ablagetext(kopiert: CharSequence): String {
+        val text = kopiert.toString()
+        val sichtbar = ausgabe.sichtbar
+        val ab = if (text.isEmpty()) -1 else sichtbar.indexOf(text)
+        if (ab < 0) return alsAblagetext(text)
+        val bis = ab + text.length
+        val ohneMarken =
+            buildString {
+                var i = ab
+                for (z in ausgabe.zeilenanfaenge.indices) {
+                    val von = maxOf(ausgabe.zeilenanfaenge[z], i)
+                    val nach = minOf(ausgabe.zeilenanfaenge[z] + ausgabe.marken[z], bis)
+                    if (von >= nach) continue
+                    append(sichtbar, i, von)
+                    i = nach
+                }
+                append(sichtbar, i, bis)
+            }
+        return alsAblagetext(ohneMarken)
+    }
 
     /**
      * Was nicht über die Eingabe kam (Rückgängig der Plattform, Tastenkürzel
@@ -158,6 +184,10 @@ internal data class Ausgabe(
     val zeilenenden: IntArray,
     val zitat: IntArray,
     val bilder: List<Pair<Int, de.rustymail.kern.Inlinebild>>,
+    /** Länge der Listenmarke am Anfang jeder Zeile (0 ohne Marke). */
+    val marken: IntArray = IntArray(zeilenanfaenge.size),
+    /** Der dargestellte Text selbst. */
+    val sichtbar: String = "",
 ) {
     companion object {
         val LEER = Ausgabe(IntArray(0), IntArray(0), IntArray(0), emptyList())
@@ -167,3 +197,13 @@ internal data class Ausgabe(
 
     override fun hashCode(): Int = System.identityHashCode(this)
 }
+
+/**
+ * Dargestellter Text als schlichter Text: die unsichtbaren Absatzumbrüche
+ * wieder als `\n`, ohne Platzhalter für Bilder.
+ */
+private fun alsAblagetext(dargestellt: CharSequence): String =
+    dargestellt
+        .toString()
+        .replace(UNSICHTBAR, "\n")
+        .replace(BILDZEICHEN.toString(), "")
