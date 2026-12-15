@@ -350,6 +350,7 @@ impl Seite {
                 UserAgentStylesheet::default_sheet(),
                 tabellenhilfe().clone(),
                 dunkle_vorgaben().clone(),
+                umbruch().clone(),
             ],
             ..DocumentConfig::default()
         };
@@ -708,6 +709,21 @@ fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
              }",
         )
     });
+    &BLATT
+}
+
+/// Wie ein Mailprogramm, nicht wie ein Browser: Eine Zeichenkette ohne
+/// Umbruchstelle (lange Adresse, „YYYY…“) wird umbrochen. Ein Browser liesse
+/// sie hinauslaufen und böte einen waagrechten Bildlauf an; den hat die
+/// Lesespalte nicht, und Blitz schnitte am Rand ab (#1849).
+///
+/// `anywhere` statt `break-word`: Nur `anywhere` zählt beim Bemessen mit.
+/// Sonst dehnte eine Tabellenzelle mit langer Adresse die Tabelle über die
+/// Spalte hinaus, und abgeschnitten würde trotzdem. Ohne `!important`:
+/// Was die Mail selbst sagt, gilt.
+fn umbruch() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> =
+        LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
     &BLATT
 }
 
@@ -1127,6 +1143,65 @@ mod tests {
             .step_by(5)
             .find_map(|x| verweis_bei(&seite.dokument, x as f32, 3080.0));
         assert_eq!(treffer.as_deref(), Some("https://example.org/unten"));
+    }
+
+    /// #1849: Eine Zeichenkette ohne Umbruchstelle wird umbrochen, statt
+    /// am rechten Rand abgeschnitten — im Absatz, im Verweis und in der
+    /// Tabellenzelle, die sonst die Tabelle über die Spalte hinaus dehnt.
+    #[test]
+    fn wuermer_werden_umbrochen_statt_abgeschnitten() {
+        let wurm = "Y".repeat(400);
+        let adresse = format!("https://example.org/{}", "a".repeat(380));
+        for (fall, html) in [
+            (
+                "Absatz",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><p style="margin:0">{wurm}</p></body>"#
+                ),
+            ),
+            (
+                "Verweis",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><a href="{adresse}">{adresse}</a></body>"#
+                ),
+            ),
+            (
+                "Zelle",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><table><tr><td>{adresse}</td></tr></table></body>"#
+                ),
+            ),
+        ] {
+            let darstellung = darstellen(&html, 300.0);
+            // Vierhundert Zeichen zu je rund zehn Punkten sind auf 300
+            // Punkten mehr als zehn Zeilen.
+            assert!(
+                darstellung.hoehe > 150.0,
+                "{fall}: nur {} hoch",
+                darstellung.hoehe
+            );
+            // Die ganze Breite ist beschrieben, nichts liegt dahinter.
+            let tinte = |x: u32| {
+                (0..darstellung.hoehe as u32).any(|y| {
+                    let [r, g, b, _] = pixel(&darstellung, x, y);
+                    u32::from(r) + u32::from(g) + u32::from(b) < 600
+                })
+            };
+            assert!(tinte(20) && tinte(250), "{fall}: Zeilen nicht voll");
+        }
+    }
+
+    #[test]
+    fn eigene_umbruchregel_der_mail_gilt() {
+        // Ohne `!important`: Wer `overflow-wrap: normal` schreibt, bekommt es.
+        let wurm = "Y".repeat(400);
+        let darstellung = darstellen(
+            &format!(
+                r#"<body style="margin:0;font-size:16px;overflow-wrap:normal"><p style="margin:0">{wurm}</p></body>"#
+            ),
+            300.0,
+        );
+        assert!(darstellung.hoehe < 60.0, "{}", darstellung.hoehe);
     }
 
     fn darstellen_dunkel(html: &str, dunkel: bool) -> Darstellung {
