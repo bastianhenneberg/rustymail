@@ -866,6 +866,16 @@ fn cid_verweise(html: &str) -> HashSet<String> {
 /// `data:image/…;base64,…` in `<img>` wird zu einem Bild der Signatur.
 /// Was kein taugliches Bild ist, fällt mit einem Hinweis weg.
 fn data_bilder_herausloesen(html: &str, hinweise: &mut Vec<String>) -> (String, Vec<Signaturbild>) {
+    data_bilder_herausloesen_mit(html, hinweise, CID_PRAEFIX)
+}
+
+/// Wie `data_bilder_herausloesen`, mit eigenem Anfang der Content-IDs
+/// (Bilder im Text einer Mail statt in der Signatur).
+pub(crate) fn data_bilder_herausloesen_mit(
+    html: &str,
+    hinweise: &mut Vec<String>,
+    praefix: &str,
+) -> (String, Vec<Signaturbild>) {
     let mut bilder = Vec::new();
     let neu = img_quellen_ersetzen(html, |quelle| {
         let quelle = quelle.trim();
@@ -898,7 +908,8 @@ fn data_bilder_herausloesen(html: &str, hinweise: &mut Vec<String>) -> (String, 
         let dateiname = format!("bild-{stelle}.{endung}");
         match bild_pruefen(&dateiname, &inhalt) {
             Ok(geprueft) => {
-                let content_id = neue_content_id();
+                let content_id =
+                    format!("{praefix}{}@rustymail", uuid::Uuid::new_v4().simple());
                 bilder.push(Signaturbild {
                     content_id: content_id.clone(),
                     dateiname,
@@ -1083,7 +1094,7 @@ pub(crate) fn bild_pruefen(dateiname: &str, inhalt: &[u8]) -> Ergebnis<Geprueft>
 
 /// Format und Pixelgröße aus dem Dateikopf — PNG, GIF, JPEG. Ohne
 /// Bildbibliothek: Der Kern braucht nur diese drei Zahlen.
-fn bildmasse(inhalt: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub(crate) fn bildmasse(inhalt: &[u8]) -> Option<(&'static str, u32, u32)> {
     let be32 = |stelle: usize| -> Option<u32> {
         Some(u32::from_be_bytes(
             inhalt.get(stelle..stelle + 4)?.try_into().ok()?,
@@ -1708,4 +1719,9 @@ mod tests {
         let html = html_aus_text("> a\n>> b\n> c");
         assert_eq!(html.matches("<blockquote").count(), 2, "{html}");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn tests_png(breite: u32, hoehe: u32) -> Vec<u8> {
+    tests::png(breite, hoehe)
 }
