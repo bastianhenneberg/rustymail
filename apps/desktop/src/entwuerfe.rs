@@ -9,12 +9,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart, ThreadZeile};
 
+use crate::editor::Schreibereignis;
 use crate::{Postfach, Schreibmaske, dateien_lesen, zeitpunkt_lang};
 
 /// So lange ruht die Tastatur, bevor gesichert wird.
@@ -91,16 +92,23 @@ impl Schreibmaske {
                 })
                 .collect();
         felder.push(
-            cx.subscribe_in(&self.text, window, |dies, _, ereignis, window, cx| {
-                if let InputEvent::Change = ereignis {
-                    dies.entwurf_geaendert(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &self.text,
+                window,
+                |dies, _, ereignis, window, cx| match ereignis {
+                    Schreibereignis::Geaendert => dies.entwurf_geaendert(window, cx),
+                    Schreibereignis::Hinweis(hinweis) => {
+                        dies.hinweis = Some(hinweis.clone());
+                        cx.notify();
+                    }
+                },
+            ),
         );
         self.entwurf._felder = felder;
     }
 
     pub(crate) fn inhalt(&self, cx: &App) -> Entwurfsinhalt {
+        let feld = self.text.read(cx);
         Entwurfsinhalt {
             konto_id: self.konto_id.clone(),
             art: self.art,
@@ -109,9 +117,9 @@ impl Schreibmaske {
             kopie: self.kopie.read(cx).value().to_string(),
             blindkopie: self.blindkopie.read(cx).value().to_string(),
             betreff: self.betreff.read(cx).value().to_string(),
-            text: self.text.read(cx).value().to_string(),
+            text: feld.dokument().als_text(),
             mit_signatur: self.mit_signatur,
-            dokument: None,
+            dokument: (!feld.ist_nur_text()).then(|| feld.dokument().clone()),
         }
     }
 
@@ -127,6 +135,52 @@ impl Schreibmaske {
             .iter()
             .all(|feld| feld.trim().is_empty())
             && ohne_eigenen_text(inhalt.art, &inhalt.text)
+    }
+}
+
+impl Postfach {
+    /// Das Textfeld der Maske mit dem Schalter „Formatiert / Nur Text“.
+    pub(crate) fn schreibfeld_in_maske(
+        &self,
+        maske: &Schreibmaske,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let nur_text = maske.text.read(cx).ist_nur_text();
+        let feld = maske.text.clone();
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex().justify_end().child(
+                    Button::new("schreibweise")
+                        .ghost()
+                        .xsmall()
+                        .label(if nur_text {
+                            "Formatiert schreiben"
+                        } else {
+                            "Nur Text"
+                        })
+                        .tooltip(if nur_text {
+                            "Mit Formatierung, Listen, Verweisen und Bildern"
+                        } else {
+                            "Ohne Formatierung — die Mail geht als reiner Text"
+                        })
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            feld.update(cx, |feld, cx| feld.nur_text_setzen(!nur_text, cx));
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .h(px(420.0))
+                    .w_full()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .bg(cx.theme().background)
+                    .overflow_hidden()
+                    .child(maske.text.clone()),
+            )
+            .into_any_element()
     }
 }
 
@@ -220,6 +274,10 @@ impl Postfach {
             cx.notify();
             return;
         }
+        // Bilder im Text liegen beim Entwurf, nicht im Dokument.
+        let bilder = maske.text.update(cx, |feld, _| feld.neue_bilder_nehmen());
+        let zurueck = bilder.clone();
+        let feld = maske.text.clone();
         maske.entwurf.stand += 1;
         maske.entwurf.gesichert = Some(inhalt.clone());
         let (id, stand) = (maske.entwurf.id.clone(), maske.entwurf.stand);
@@ -233,8 +291,17 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.entwurf_speichern(id, stand, inhalt).await },
+            async move {
+                let anhaenge = kern.entwurf_speichern(id.clone(), stand, inhalt).await?;
+                if !bilder.is_empty() {
+                    kern.entwurf_bilder_ablegen(id, bilder).await?;
+                }
+                Ok::<_, mail_core::Fehler>(anhaenge)
+            },
             move |dies, ergebnis, window, cx| {
+                if ergebnis.is_err() {
+                    feld.update(cx, |feld, _| feld.bilder_zurueckgeben(&zurueck));
+                }
                 tracing::debug!(
                     entwurf = %angefragt,
                     stand,
@@ -281,16 +348,30 @@ impl Postfach {
         let inhalt = maske.inhalt(cx);
         maske.entwurf._pause = None;
         maske.entwurf.ungesichert_seit = None;
-        let unveraendert = maske.entwurf.gesichert.as_ref() == Some(&inhalt);
+        let bilder = maske.text.update(cx, |feld, _| feld.neue_bilder_nehmen());
+        let unveraendert = maske.entwurf.gesichert.as_ref() == Some(&inhalt) && bilder.is_empty();
         if unveraendert && (maske.entwurf.angelegt || !anlegen) && maske.entwurf.stand_liegt() {
             return true;
         }
         maske.entwurf.stand += 1;
-        let gesichert = self.laufzeit.block_on(kern.entwurf_speichern(
-            maske.entwurf.id.clone(),
-            maske.entwurf.stand,
-            inhalt.clone(),
-        ));
+        let id = maske.entwurf.id.clone();
+        let stand = maske.entwurf.stand;
+        let zurueck = bilder.clone();
+        let gesichert = self.laufzeit.block_on({
+            let inhalt = inhalt.clone();
+            async move {
+                let anhaenge = kern.entwurf_speichern(id.clone(), stand, inhalt).await?;
+                if !bilder.is_empty() {
+                    kern.entwurf_bilder_ablegen(id, bilder).await?;
+                }
+                Ok::<_, mail_core::Fehler>(anhaenge)
+            }
+        });
+        if gesichert.is_err() {
+            maske
+                .text
+                .update(cx, |feld, _| feld.bilder_zurueckgeben(&zurueck));
+        }
         match gesichert {
             Ok(anhaenge) => {
                 maske.entwurf.gesichert = Some(inhalt);
