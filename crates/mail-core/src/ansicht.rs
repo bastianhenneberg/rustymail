@@ -232,10 +232,14 @@ pub struct Suchergebnis {
     /// zurück und verwirft die, die nicht mehr zur Eingabe passen.
     pub abfrage: String,
     pub treffer: Vec<Suchtreffer>,
-    /// Nur der eigene Bestand ist durchsucht. Mails, die nie abgeglichen
-    /// wurden, fehlen; eine Suche auf dem Server ist ein eigener Schritt
-    /// (IMAP SEARCH / JMAP `Email/query`), der noch nicht gebaut ist.
+    /// Nur der eigene Bestand ist durchsucht (`Kern::suchen`). Mails, die
+    /// nie abgeglichen wurden, fehlen; die findet `Kern::suchen_auf_server`,
+    /// und dessen Ergebnis trägt hier `false`.
     pub nur_lokal: bool,
+    /// Ordner (Kennungen wie in der Ordnerliste), in denen die Suche beim
+    /// Server nicht ging — der Server hat abgelehnt, oder der Ordner muss
+    /// erst abgeglichen werden. Leer bei der lokalen Suche.
+    pub nicht_durchsucht: Vec<String>,
 }
 
 #[cfg(test)]

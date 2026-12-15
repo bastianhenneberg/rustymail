@@ -1067,52 +1067,49 @@ impl Kern {
 
         // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
         // Gesprächsliste soll derweil lesen können.
-        let woerter = suche::woerter(&abfrage);
-        let treffer = zeilen
-            .into_iter()
-            .map(|zeile| {
-                let text = match (zeile.text, zeile.html) {
-                    (Some(text), _) if !text.trim().is_empty() => Some(text),
-                    (_, Some(html)) => Some(koerper::text_aus_html(&html)),
-                    (text, None) => text,
-                };
-                let ausschnitt = text
-                    .map(|text| suche::ausschnitt(&text, &woerter))
-                    .unwrap_or_default();
-                let betreff = if zeile.betreff.trim().is_empty() {
-                    "(ohne Betreff)".to_owned()
-                } else {
-                    zeile.betreff
-                };
-                Suchtreffer {
-                    ordner_id: zeile.ordner_id,
-                    ordner_pfad: zeile.ordner_pfad,
-                    betreff: suche::stuecke(&betreff, &woerter),
-                    zeile: ThreadZeile {
-                        thread_id: zeile.thread_schluessel,
-                        betreff,
-                        beteiligte: zeile.beteiligte,
-                        vorschau: ausschnitt
-                            .iter()
-                            .map(|stueck| stueck.text.as_str())
-                            .collect(),
-                        letzte_nachricht_am: zeile.letzte_nachricht_am,
-                        anzahl: zeile.anzahl,
-                        ungelesen: zeile.ungelesen,
-                        markiert: zeile.markiert,
-                        hat_anhang: zeile.hat_anhang,
-                        schlummert_bis: None,
-                    },
-                    ausschnitt,
-                }
-            })
-            .collect();
-
         Ok(Suchergebnis {
+            treffer: suchtreffer(zeilen, &abfrage),
             abfrage,
-            treffer,
             nur_lokal: true,
+            nicht_durchsucht: Vec::new(),
         })
+    }
+
+    /// Sucht auch beim Server — für Mails, die hier nicht liegen: ältere als
+    /// der Abgleich holt, und Ordner, die nie geöffnet wurden. Gedacht für
+    /// einen ausdrücklichen Griff („Auch auf dem Server suchen“, Enter), nicht
+    /// für jeden Tastendruck: Bei IMAP ist das ein Befehl je Ordner.
+    ///
+    /// Was der Server findet und hier fehlt, wird als Kopfzeilen abgelegt
+    /// (wie beim Abgleich, ins Gespräch eingeordnet) und von den ersten zehn
+    /// auch der Körper geholt, damit Ausschnitt und Hervorhebung stimmen.
+    /// Gezeigt wird alles über die lokale Suche — EINE Trefferliste, in der
+    /// die Funde vom Server stehen, auch wo der eigene Index sie nicht trifft.
+    ///
+    /// `nur_lokal` ist danach `false`. Ordner, die den Suchbefehl abgelehnt
+    /// haben (oder deren Bestand sich beim Server geändert hat), stehen in
+    /// `nicht_durchsucht`; die übrigen sind trotzdem durchsucht.
+    pub async fn suchen_auf_server(
+        &self,
+        konto_id: String,
+        abfrage: String,
+        anzahl: u32,
+    ) -> Ergebnis<Suchergebnis> {
+        let anzahl = anzahl.max(1);
+        if abfrage.trim().is_empty() {
+            return Ok(Suchergebnis {
+                abfrage,
+                treffer: Vec::new(),
+                nur_lokal: false,
+                nicht_durchsucht: Vec::new(),
+            });
+        }
+
+        // Eigene Verbindung: Eine Suche über alle Ordner dauert, und das
+        // Öffnen einer Mail soll nicht hinter ihr anstehen.
+        let backend = self.backend_neu(&konto_id)?;
+        self.suchen_bei(backend.as_ref(), konto_id, abfrage, anzahl)
+            .await
     }
 
     /// Trägt höchstens `anzahl` Nachrichten in den Suchindex nach, die dort
@@ -1266,6 +1263,128 @@ impl Kern {
         self.neue_post_melden(&konto_id, &ordner_id, angeglichen.neu_ungelesen);
 
         Ok(())
+    }
+}
+
+impl Kern {
+    /// Der Weg von `suchen_auf_server` mit einem gegebenen Backend.
+    async fn suchen_bei(
+        &self,
+        backend: &dyn Kontobackend,
+        konto_id: String,
+        abfrage: String,
+        anzahl: u32,
+    ) -> Ergebnis<Suchergebnis> {
+        let ordner = backend.ordner().await?;
+        let pfade: Vec<String> = ordner.iter().map(|ordner| ordner.pfad.clone()).collect();
+        let gesucht = backend.suchen(&pfade, &abfrage, anzahl).await?;
+        tracing::debug!(
+            funde = gesucht.funde.len(),
+            abgelehnt = gesucht.abgelehnt.len(),
+            "Suche beim Server"
+        );
+
+        let mut nicht_durchsucht: Vec<String> = gesucht
+            .abgelehnt
+            .iter()
+            .map(|pfad| format!("{konto_id}/{pfad}"))
+            .collect();
+        let mut je_ordner: std::collections::BTreeMap<String, Vec<mail_proto::Serverfund>> =
+            std::collections::BTreeMap::new();
+        for fund in gesucht.funde {
+            je_ordner.entry(fund.pfad.clone()).or_default().push(fund);
+        }
+
+        let mut gefunden: Vec<String> = Vec::new();
+        let mut ohne_koerper: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for (pfad, funde) in je_ordner {
+            let ordner_id = format!("{konto_id}/{pfad}");
+            let trenner = ordner
+                .iter()
+                .find(|ordner| ordner.pfad == pfad)
+                .map_or('/', |ordner| ordner.trenner);
+            // Nicht gleichzeitig mit einem Abgleich desselben Ordners
+            // schreiben: Beide ordnen ins Gespräch ein.
+            let sperre = self.abgleich_sperre(&ordner_id)?;
+            let _gesperrt = sperre.lock().await;
+            let mut speicher = self.speicher()?;
+            speicher
+                .ordner_sichern(&ordner_id, &konto_id, &pfad, trenner)
+                .map_err(speicherfehler)?;
+
+            // Eine UID gilt nur zu ihrer UIDVALIDITY. Weicht die gemerkte ab,
+            // zeigt jede gespeicherte UID auf etwas anderes — das räumt der
+            // nächste Abgleich auf, nicht die Suche. Bis dahin bleibt der
+            // Ordner aussen vor.
+            if let Some(vom_server) = funde.first().and_then(|fund| fund.uidvalidity) {
+                match speicher.uidvalidity(&ordner_id).map_err(speicherfehler)? {
+                    Some(gemerkt) if gemerkt != vom_server => {
+                        tracing::warn!(%ordner_id, gemerkt, vom_server, "Suche: Ordner erst abgleichen");
+                        nicht_durchsucht.push(ordner_id);
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => speicher
+                        .uidvalidity_merken(&ordner_id, vom_server)
+                        .map_err(speicherfehler)?,
+                }
+            }
+
+            let bekannt: std::collections::HashSet<String> = speicher
+                .server_kennungen(&ordner_id)
+                .map_err(speicherfehler)?
+                .into_iter()
+                .collect();
+            let mut neu = Vec::new();
+            for fund in funde {
+                let kennung = fund.kopfzeilen.kennung.clone();
+                gefunden.push(format!("{ordner_id}/{kennung}"));
+                if !bekannt.contains(&kennung) {
+                    neu.push(fund.kopfzeilen);
+                }
+            }
+            if neu.is_empty() {
+                continue;
+            }
+            let neue_kennungen: Vec<(String, String)> = neu
+                .iter()
+                .map(|kopf| {
+                    (
+                        format!("{ordner_id}/{}", kopf.kennung),
+                        kopf.kennung.clone(),
+                    )
+                })
+                .collect();
+            abgleich::einordnen(&mut speicher, &konto_id, &ordner_id, neu, jetzt_ms())
+                .map_err(speicherfehler)?;
+            ohne_koerper.push((pfad, neue_kennungen));
+        }
+
+        // Körper der ersten zehn neuen Funde: ohne ihn kein Ausschnitt, und
+        // die Mail stünde ohne Grund in der Liste. Ein Fehler hier kostet
+        // nur den Ausschnitt.
+        let mut rest = SERVERFUNDE_MIT_KOERPER;
+        for (pfad, kennungen) in ohne_koerper {
+            if rest == 0 {
+                break;
+            }
+            let kennungen: Vec<(String, String)> = kennungen.into_iter().take(rest).collect();
+            rest -= kennungen.len();
+            if let Err(fehler) = self.koerper_holen(backend, &pfad, kennungen).await {
+                tracing::warn!(%pfad, %fehler, "Suche: Körper der Funde nicht geholt");
+            }
+        }
+
+        let zeilen = self
+            .speicher()?
+            .suchen_mit(&konto_id, &abfrage, anzahl, &gefunden)
+            .map_err(speicherfehler)?;
+        Ok(Suchergebnis {
+            treffer: suchtreffer(zeilen, &abfrage),
+            abfrage,
+            nur_lokal: false,
+            nicht_durchsucht,
+        })
     }
 }
 
@@ -1871,6 +1990,54 @@ impl Kern {
             grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
         })
     }
+}
+
+/// So viele neue Funde der Serversuche bekommen ihren Körper gleich mit.
+const SERVERFUNDE_MIT_KOERPER: usize = 10;
+
+/// Suchzeilen des Speichers als Treffer der Oberfläche: Betreff und
+/// Ausschnitt mit Hervorhebung der gesuchten Wörter.
+fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtreffer> {
+    let woerter = suche::woerter(abfrage);
+    zeilen
+        .into_iter()
+        .map(|zeile| {
+            let text = match (zeile.text, zeile.html) {
+                (Some(text), _) if !text.trim().is_empty() => Some(text),
+                (_, Some(html)) => Some(koerper::text_aus_html(&html)),
+                (text, None) => text,
+            };
+            let ausschnitt = text
+                .map(|text| suche::ausschnitt(&text, &woerter))
+                .unwrap_or_default();
+            let betreff = if zeile.betreff.trim().is_empty() {
+                "(ohne Betreff)".to_owned()
+            } else {
+                zeile.betreff
+            };
+            Suchtreffer {
+                ordner_id: zeile.ordner_id,
+                ordner_pfad: zeile.ordner_pfad,
+                betreff: suche::stuecke(&betreff, &woerter),
+                zeile: ThreadZeile {
+                    thread_id: zeile.thread_schluessel,
+                    betreff,
+                    beteiligte: zeile.beteiligte,
+                    vorschau: ausschnitt
+                        .iter()
+                        .map(|stueck| stueck.text.as_str())
+                        .collect(),
+                    letzte_nachricht_am: zeile.letzte_nachricht_am,
+                    anzahl: zeile.anzahl,
+                    ungelesen: zeile.ungelesen,
+                    markiert: zeile.markiert,
+                    hat_anhang: zeile.hat_anhang,
+                    schlummert_bis: None,
+                },
+                ausschnitt,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn speicherfehler(fehler: mail_store::Speicherfehler) -> Fehler {
@@ -2886,6 +3053,163 @@ mod tests {
                 .iter()
                 .any(|stueck| stueck.hervorgehoben && stueck.text == "Ziegel")
         );
+    }
+
+    /// Ein Server, dessen Suche in drei Ordnern dreierlei ergibt: INBOX hat
+    /// inzwischen eine andere UIDVALIDITY, „Archiv" liefert einen Fund,
+    /// „Kaputt" lehnt ab.
+    struct Suchserver;
+
+    #[async_trait::async_trait]
+    impl Kontobackend for Suchserver {
+        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+            Ok(["INBOX", "Archiv", "Kaputt"]
+                .into_iter()
+                .map(|pfad| mail_proto::Ordner {
+                    pfad: pfad.into(),
+                    name: pfad.into(),
+                    trenner: '/',
+                    gesamt: 0,
+                    ungelesen: 0,
+                    rolle: None,
+                    uidvalidity: None,
+                    highestmodseq: None,
+                })
+                .collect())
+        }
+        async fn suchen(
+            &self,
+            pfade: &[String],
+            abfrage: &str,
+            _anzahl: u32,
+        ) -> mail_proto::Ergebnis<mail_proto::Serversuche> {
+            assert_eq!(pfade, ["INBOX", "Archiv", "Kaputt"]);
+            assert_eq!(abfrage, "Kellerfund");
+            let fund = |pfad: &str, kennung: &str, uidvalidity| mail_proto::Serverfund {
+                pfad: pfad.into(),
+                kopfzeilen: mail_proto::Kopfzeilen {
+                    kennung: kennung.into(),
+                    message_id: Some(format!("{kennung}@beispiel.de")),
+                    in_reply_to: None,
+                    references: Vec::new(),
+                    betreff: "Alte Unterlagen".into(),
+                    von: "archiv@beispiel.de".into(),
+                    gesendet_am: 1_551_686_400_000,
+                    groesse: 1,
+                    flaggen: vec![mail_proto::Flagge::Gelesen],
+                },
+                uidvalidity: Some(uidvalidity),
+            };
+            Ok(mail_proto::Serversuche {
+                funde: vec![fund("INBOX", "3", 5), fund("Archiv", "8", 9)],
+                abgelehnt: vec!["Kaputt".into()],
+            })
+        }
+        async fn kopfzeilen(
+            &self,
+            _pfad: &str,
+            _marke: Option<&str>,
+            _anzahl: u32,
+        ) -> mail_proto::Ergebnis<mail_proto::Seite> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+        async fn rohfassung(&self, pfad: &str, kennung: &str) -> mail_proto::Ergebnis<Vec<u8>> {
+            assert_eq!((pfad, kennung), ("Archiv", "8"), "nur der neue Fund");
+            Ok(b"From: archiv@beispiel.de\r\nSubject: Alte Unterlagen\r\n\
+                 Message-ID: <8@beispiel.de>\r\n\r\nIm Keller lag ein Kellerfund.\r\n"
+                .to_vec())
+        }
+        async fn flaggen_setzen(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[mail_proto::Flagge],
+            _: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn anhaengen(
+            &self,
+            _: &str,
+            _: &[u8],
+            _: i64,
+            _: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn nach_message_id(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
+            Ok(Vec::new())
+        }
+        async fn endgueltig_loeschen(
+            &self,
+            _: &str,
+            _: &mail_proto::Fundort,
+        ) -> mail_proto::Ergebnis<bool> {
+            Ok(true)
+        }
+        async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+    }
+
+    #[tokio::test]
+    async fn serverfunde_landen_in_der_lokalen_suche_ausser_bei_fremdem_bestand() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let konto = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let eingang = format!("{konto}/INBOX");
+        let archiv = format!("{konto}/Archiv");
+        {
+            // Die INBOX kennt dieses Gerät mit einer anderen UIDVALIDITY:
+            // UID 3 dort ist eine andere Nachricht als die beim Server.
+            let speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&eingang, &konto, "INBOX", '/')
+                .expect("Ordner");
+            speicher.uidvalidity_merken(&eingang, 4).expect("merken");
+        }
+
+        let ergebnis = kern
+            .suchen_bei(&Suchserver, konto.clone(), "Kellerfund".into(), 50)
+            .await
+            .expect("suchen");
+
+        assert!(!ergebnis.nur_lokal);
+        assert_eq!(ergebnis.treffer.len(), 1);
+        assert_eq!(ergebnis.treffer[0].ordner_id, archiv);
+        assert!(
+            ergebnis.treffer[0]
+                .ausschnitt
+                .iter()
+                .any(|stueck| stueck.hervorgehoben && stueck.text == "Kellerfund"),
+            "Körper geholt: {:?}",
+            ergebnis.treffer[0].ausschnitt
+        );
+        let mut nicht = ergebnis.nicht_durchsucht.clone();
+        nicht.sort();
+        assert_eq!(nicht, [eingang.clone(), format!("{konto}/Kaputt")]);
+
+        let speicher = kern.speicher().expect("Speicher");
+        // Nichts in die INBOX geschrieben, ihre UIDVALIDITY nicht angetastet;
+        // die des Archivs gemerkt, damit der nächste Abgleich sie prüft.
+        assert!(
+            speicher
+                .server_kennungen(&eingang)
+                .expect("INBOX")
+                .is_empty()
+        );
+        assert_eq!(speicher.uidvalidity(&eingang).expect("INBOX"), Some(4));
+        assert_eq!(speicher.uidvalidity(&archiv).expect("Archiv"), Some(9));
+        assert_eq!(speicher.server_kennungen(&archiv).expect("Archiv"), ["8"]);
     }
 }
 

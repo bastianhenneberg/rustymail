@@ -27,7 +27,8 @@ use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
     Aenderungen, Anmeldeart, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Ordner, Protokollfehler, Seite, Stand, Tokenquelle, Verschluesselung, Zugang,
+    Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Zugang,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -1187,6 +1188,59 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    /// Je Ordner `EXAMINE` und `UID SEARCH`, dann die Kopfzeilen der
+    /// neuesten `anzahl` Treffer. Ohne ESEARCH/MULTISEARCH geht es nicht
+    /// anders als Ordner für Ordner; alles auf EINER Verbindung.
+    async fn suchen(&self, pfade: &[String], abfrage: &str, anzahl: u32) -> Ergebnis<Serversuche> {
+        let teile = suchteile(abfrage);
+        if teile.is_empty() || pfade.is_empty() {
+            return Ok(Serversuche::default());
+        }
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let mut ergebnis = Serversuche::default();
+            for pfad in pfade {
+                // Ein NO/BAD liest async-imap bis zur getaggten Schlusszeile:
+                // Die Verbindung ist danach sauber, der nächste Ordner kann
+                // auf ihr weitermachen.
+                let postfach = match sitzung.examine(pfad).await {
+                    Ok(postfach) => postfach,
+                    Err(
+                        async_imap::error::Error::No(grund) | async_imap::error::Error::Bad(grund),
+                    ) => {
+                        tracing::info!(%pfad, %grund, "Ordner lässt sich zum Suchen nicht öffnen");
+                        ergebnis.abgelehnt.push(pfad.clone());
+                        continue;
+                    }
+                    Err(fehler) => return Err(uebersetze(fehler)),
+                };
+                if sitzung.get_ref().zu {
+                    return Err(verbindung_weg());
+                }
+                let mut uids = match uid_suchen(sitzung, &teile).await? {
+                    Ok(uids) => uids,
+                    Err(grund) => {
+                        tracing::info!(%pfad, %grund, "Ordner lehnt die Suche ab");
+                        ergebnis.abgelehnt.push(pfad.clone());
+                        continue;
+                    }
+                };
+                uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
+                uids.truncate(anzahl.max(1) as usize);
+                if uids.is_empty() {
+                    continue;
+                }
+                for kopfzeilen in kopfzeilen_holen(sitzung, &uids).await? {
+                    ergebnis.funde.push(Serverfund {
+                        pfad: pfad.clone(),
+                        kopfzeilen,
+                        uidvalidity: postfach.uid_validity,
+                    });
+                }
+            }
+            Ok(ergebnis)
+        })
+    }
+
     async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
         // Steht in Anführungszeichen im Befehl; was sie verlassen könnte,
         // kommt gar nicht erst hinein.
@@ -1220,6 +1274,19 @@ impl Kontobackend for ImapBackend {
                 return Ok(false);
             }
             let uid = &fundort.kennung;
+            let faehigkeiten = sitzung.capabilities().await.map_err(uebersetze)?;
+            // Bei Gmail ist ein Ordner ein Label: EXPUNGE in „Entwürfe"
+            // nimmt nur das Label weg, und die Fassung bleibt (bei der
+            // Vorgabe „archivieren") in „Alle Nachrichten" liegen. Endgültig
+            // löscht Gmail nur, was im Papierkorb gelöscht wird.
+            if faehigkeiten.has_str("X-GM-EXT-1")
+                && let Some(papierkorb) = papierkorb_finden(sitzung).await?
+                && papierkorb != pfad
+            {
+                let verschieben = faehigkeiten.has_str("MOVE");
+                gmail_ueber_papierkorb_loeschen(sitzung, uid, &papierkorb, verschieben).await?;
+                return Ok(true);
+            }
             {
                 let mut strom = sitzung
                     .uid_store(uid, "+FLAGS.SILENT (\\Deleted)")
@@ -1229,12 +1296,7 @@ impl Kontobackend for ImapBackend {
                     antwort.map_err(uebersetze)?;
                 }
             }
-            let gezielt = sitzung
-                .capabilities()
-                .await
-                .map_err(uebersetze)?
-                .has_str("UIDPLUS");
-            if gezielt {
+            if faehigkeiten.has_str("UIDPLUS") {
                 let strom = sitzung.uid_expunge(uid).await.map_err(uebersetze)?;
                 let mut strom = std::pin::pin!(strom);
                 while let Some(antwort) = strom.next().await {
@@ -1381,6 +1443,121 @@ impl Kontobackend for ImapBackend {
 /// nachsieht, wirft jede Rolle stillschweigend weg und merkt es nicht:
 /// Ein Server ohne SPECIAL-USE (GreenMail etwa) verhält sich genauso.
 /// Gefunden am 12.11.2026 gegen den echten Stalwart, der alle vier schickt.
+/// Der Ordner mit SPECIAL-USE `\Trash` — bei Gmail je nach Sprache
+/// „[Gmail]/Trash", „[Gmail]/Papierkorb" … Der Name verrät es nicht.
+async fn papierkorb_finden(sitzung: &mut Sitzung) -> Ergebnis<Option<String>> {
+    let mut strom = sitzung
+        .list(Some(""), Some("*"))
+        .await
+        .map_err(uebersetze)?;
+    let mut gefunden = None;
+    while let Some(eintrag) = strom.next().await {
+        let eintrag = eintrag.map_err(uebersetze)?;
+        if gefunden.is_none()
+            && eintrag
+                .attributes()
+                .iter()
+                .any(|merkmal| matches!(merkmal, NameAttribute::Trash))
+        {
+            gefunden = Some(eintrag.name().to_owned());
+        }
+    }
+    Ok(gefunden)
+}
+
+/// Löscht eine Nachricht bei Gmail so, dass sie auch aus „Alle
+/// Nachrichten" verschwindet: in den Papierkorb verschieben, dort löschen.
+/// Der gewählte Ordner ist der, in dem `uid` liegt.
+///
+/// Quellen (Google for Developers): Die IMAP-Einstellungen eines
+/// Gmail-Kontos kennen für „als gelöscht markiert und aus dem letzten
+/// sichtbaren Ordner entfernt" nur `archive`, `trash` und `deleteForever`
+/// (`expungeBehavior`), dazu `autoExpunge`
+/// (developers.google.com/workspace/gmail/api/reference/rest/v1/ImapSettings).
+/// Wie das Konto eingestellt ist, sieht IMAP nicht — der Weg über den
+/// Papierkorb gilt für jede Einstellung. Im Papierkorb wird die Nachricht
+/// über X-GM-MSGID wiedergefunden, die sich beim Verschieben nicht ändert
+/// (developers.google.com/workspace/gmail/imap/imap-extensions).
+///
+/// Wichtig ist die Reihenfolge: Erst `\Deleted` im Entwürfe-Ordner zu
+/// setzen hiesse bei Gmails „Auto-Expunge" (Vorgabe), dass die Nachricht
+/// sofort nur noch archiviert ist — und nicht mehr im Ordner liegt, aus dem
+/// sie verschoben werden sollte.
+async fn gmail_ueber_papierkorb_loeschen(
+    sitzung: &mut Sitzung,
+    uid: &str,
+    papierkorb: &str,
+    verschieben: bool,
+) -> Ergebnis<()> {
+    let mut kennung = None;
+    {
+        let strom = sitzung
+            .uid_fetch(uid, "(UID X-GM-MSGID)")
+            .await
+            .map_err(uebersetze)?;
+        let mut strom = std::pin::pin!(strom);
+        while let Some(antwort) = strom.next().await {
+            let antwort = antwort.map_err(uebersetze)?;
+            if let Some(id) = antwort.gmail_msg_id() {
+                kennung = Some(*id);
+            }
+        }
+    }
+    // Liegt nicht mehr da: schon gelöscht, auf welchem Weg auch immer.
+    let Some(kennung) = kennung else {
+        return Ok(());
+    };
+
+    if verschieben {
+        sitzung.uid_mv(uid, papierkorb).await.map_err(uebersetze)?;
+    } else {
+        // Ohne MOVE: kopieren und hier wegnehmen. Bei Gmail entfernt das
+        // nur das Label „Entwürfe" — die Kopie im Papierkorb trägt sie.
+        sitzung
+            .uid_copy(uid, papierkorb)
+            .await
+            .map_err(uebersetze)?;
+        markieren_und_entfernen(sitzung, uid).await?;
+    }
+
+    sitzung.select(papierkorb).await.map_err(uebersetze)?;
+    let treffer = sitzung
+        .uid_search(format!("X-GM-MSGID {kennung}"))
+        .await
+        .map_err(uebersetze)?;
+    let mut treffer: Vec<u32> = treffer.into_iter().collect();
+    treffer.sort_unstable();
+    if treffer.is_empty() {
+        return Ok(());
+    }
+    let menge = treffer
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    markieren_und_entfernen(sitzung, &menge).await
+}
+
+/// `\Deleted` setzen und genau diese UIDs entfernen (UID EXPUNGE, UIDPLUS —
+/// Gmail kann das).
+async fn markieren_und_entfernen(sitzung: &mut Sitzung, menge: &str) -> Ergebnis<()> {
+    {
+        let mut strom = sitzung
+            .uid_store(menge, "+FLAGS.SILENT (\\Deleted)")
+            .await
+            .map_err(uebersetze)?;
+        while let Some(antwort) = strom.next().await {
+            antwort.map_err(uebersetze)?;
+        }
+    }
+    let strom = sitzung.uid_expunge(menge).await.map_err(uebersetze)?;
+    let mut strom = std::pin::pin!(strom);
+    while let Some(antwort) = strom.next().await {
+        antwort.map_err(uebersetze)?;
+    }
+    Ok(())
+}
+
 fn rolle_aus_merkmalen(merkmale: &[NameAttribute<'_>]) -> Option<String> {
     merkmale.iter().find_map(|merkmal| {
         let rolle = match merkmal {
@@ -1546,6 +1723,205 @@ fn uebersetze_smtp(fehler: mail_send::Error) -> Protokollfehler {
         Error::UnexpectedReply(antwort) => Protokollfehler::Unerwartet(format!("{antwort:?}")),
         sonstige => Protokollfehler::NichtErreichbar(sonstige.to_string()),
     }
+}
+
+/// Ein Stück eines Suchbefehls: Text, der so in der Zeile steht, oder ein
+/// Literal (RFC 3501 §4.3), dessen Bytes erst nach der Aufforderung des
+/// Servers folgen dürfen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Suchteil {
+    Text(String),
+    Literal(String),
+}
+
+/// Höchstens so viele Wörter gehen zum Server — wie bei der lokalen Suche.
+const SUCHWOERTER_MAX: usize = 8;
+
+/// Die Suchschlüssel für `UID SEARCH`: je Wort ein `TEXT` (Kopf und Text der
+/// Nachricht, Teilzeichenkette), alle müssen passen.
+///
+/// Die Wörter bleiben, wie sie getippt sind — keine Faltung, keine
+/// Kleinschreibung: Der Server vergleicht selbst (meist ohne Rücksicht auf
+/// Gross/klein, aber nur bei ASCII). Reines ASCII geht als Zeichenkette in
+/// Anführungszeichen; alles andere als Literal, denn eine Zeichenkette in
+/// Anführungszeichen darf nur 7-Bit-Zeichen tragen. Dann gehört
+/// `CHARSET UTF-8` davor — und nur dann, weil manche Server den Zusatz
+/// ablehnen, wo er nicht nötig wäre.
+fn suchteile(abfrage: &str) -> Vec<Suchteil> {
+    let mut woerter: Vec<String> = Vec::new();
+    for wort in abfrage.split_whitespace() {
+        let wort: String = wort
+            .chars()
+            .filter(|zeichen| !zeichen.is_control())
+            .collect();
+        if wort.is_empty() || woerter.contains(&wort) {
+            continue;
+        }
+        woerter.push(wort);
+        if woerter.len() == SUCHWOERTER_MAX {
+            break;
+        }
+    }
+    if woerter.is_empty() {
+        return Vec::new();
+    }
+
+    let mut teile = Vec::new();
+    let mut zeile = String::new();
+    if woerter.iter().any(|wort| !wort.is_ascii()) {
+        zeile.push_str("CHARSET UTF-8 ");
+    }
+    for (stelle, wort) in woerter.iter().enumerate() {
+        if stelle > 0 {
+            zeile.push(' ');
+        }
+        zeile.push_str("TEXT ");
+        if wort.is_ascii() {
+            zeile.push('"');
+            for zeichen in wort.chars() {
+                if matches!(zeichen, '"' | '\\') {
+                    zeile.push('\\');
+                }
+                zeile.push(zeichen);
+            }
+            zeile.push('"');
+        } else {
+            teile.push(Suchteil::Text(std::mem::take(&mut zeile)));
+            teile.push(Suchteil::Literal(wort.clone()));
+        }
+    }
+    if !zeile.is_empty() {
+        teile.push(Suchteil::Text(zeile));
+    }
+    teile
+}
+
+/// Die Zeilen, wie sie über die Leitung gehen: Jede Zeile ausser der
+/// letzten endet mit der Längenangabe `{n}` des Literals, das die nächste
+/// Zeile anfängt.
+fn suchzeilen(teile: &[Suchteil]) -> Vec<String> {
+    let mut zeilen = Vec::new();
+    let mut zeile = String::from("UID SEARCH ");
+    for teil in teile {
+        match teil {
+            Suchteil::Text(text) => zeile.push_str(text),
+            Suchteil::Literal(wort) => {
+                zeile.push_str(&format!("{{{}}}", wort.len()));
+                zeilen.push(std::mem::take(&mut zeile));
+                zeile.push_str(wort);
+            }
+        }
+    }
+    zeilen.push(zeile);
+    zeilen
+}
+
+/// `UID SEARCH` mit Literalen, von Hand geführt: async-imap schickt einen
+/// Befehl als eine Zeile und kennt keine Literale darin. Nach jeder Zeile,
+/// die mit `{n}` endet, wartet der Client auf die Aufforderung `+` — ohne
+/// die Erweiterung LITERAL+ darf er die Bytes vorher nicht schicken.
+///
+/// Aussen ein Verbindungsfehler; innen `Err(grund)`, wenn der Server den
+/// Befehl abgelehnt hat (`NO`/`BAD`, etwa `BADCHARSET`). Danach ist die
+/// Verbindung sauber: Gelesen wird bis zur eigenen Schlusszeile.
+async fn uid_suchen(
+    sitzung: &mut Sitzung,
+    teile: &[Suchteil],
+) -> Ergebnis<Result<Vec<u32>, String>> {
+    use async_imap::imap_proto::{MailboxDatum, Response, Status};
+
+    let zeilen = suchzeilen(teile);
+    let mut zeilen = zeilen.iter();
+    let erste = zeilen.next().expect("mindestens eine Zeile");
+    let marke = sitzung.run_command(erste).await.map_err(uebersetze)?;
+    let mut uids = Vec::new();
+
+    for zeile in zeilen {
+        // Auf die Aufforderung warten. Statt ihrer kann schon die
+        // Schlusszeile kommen: Dann hat der Server abgelehnt, bevor er das
+        // Literal sehen wollte.
+        loop {
+            let antwort = sitzung
+                .read_response()
+                .await
+                .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+                .ok_or_else(verbindung_weg)?;
+            match antwort.parsed() {
+                Response::Continue(_) => break,
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == marke => {
+                    let grund = outcome
+                        .information
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned();
+                    return Ok(Err(match status {
+                        Status::Ok => "Literal nicht angenommen".to_owned(),
+                        _ => grund,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        sitzung
+            .run_command_untagged(zeile)
+            .await
+            .map_err(uebersetze)?;
+    }
+
+    loop {
+        let antwort = sitzung
+            .read_response()
+            .await
+            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+            .ok_or_else(verbindung_weg)?;
+        match antwort.parsed() {
+            Response::MailboxData(MailboxDatum::Search(gefunden)) => uids.extend(gefunden),
+            Response::Done {
+                tag,
+                status,
+                outcome,
+            } if *tag == marke => {
+                return Ok(match status {
+                    Status::Ok => Ok(uids),
+                    _ => Err(outcome
+                        .information
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned()),
+                });
+            }
+            // EXISTS, FLAGS und anderes, das der Server nebenher meldet.
+            _ => {}
+        }
+    }
+}
+
+/// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.
+async fn kopfzeilen_holen(sitzung: &mut Sitzung, uids: &[u32]) -> Ergebnis<Vec<Kopfzeilen>> {
+    let menge = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut strom = sitzung
+        .uid_fetch(
+            menge,
+            format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})"),
+        )
+        .await
+        .map_err(uebersetze)?;
+    let mut kopfzeilen = Vec::new();
+    while let Some(antwort) = strom.next().await {
+        let antwort = antwort.map_err(uebersetze)?;
+        if let Some(zeile) = aus_antwort(&antwort) {
+            kopfzeilen.push(zeile);
+        }
+    }
+    Ok(kopfzeilen)
 }
 
 fn uebersetze(fehler: async_imap::error::Error) -> Protokollfehler {

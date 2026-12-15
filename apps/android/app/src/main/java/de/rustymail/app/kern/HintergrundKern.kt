@@ -182,6 +182,12 @@ class HintergrundKern(
         anzahl: UInt,
     ): Suchergebnis = auf { suchen(kontoId, abfrage, anzahl) }
 
+    override suspend fun suchenAufServer(
+        kontoId: String,
+        abfrage: String,
+        anzahl: UInt,
+    ): Suchergebnis = auf { suchenAufServer(kontoId, abfrage, anzahl) }
+
     override suspend fun threads(
         ordnerId: String,
         marke: String?,

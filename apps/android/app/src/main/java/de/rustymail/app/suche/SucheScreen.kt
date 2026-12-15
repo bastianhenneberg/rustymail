@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -32,6 +35,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -61,6 +65,9 @@ fun SucheScreen(
                         onValueChange = aktionen::eingeben,
                         placeholder = { Text("In der Post suchen") },
                         singleLine = true,
+                        // Die Suchtaste der Tastatur heisst: auch beim Server.
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { aktionen.aufDemServerSuchen() }),
                         colors =
                             TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,
@@ -79,7 +86,11 @@ fun SucheScreen(
             }
             if (zustand.nichtsGefunden) {
                 Text(
-                    "Nichts gefunden. Gesucht wird in der Post auf diesem Gerät.",
+                    if (zustand.nurLokal) {
+                        "Nichts gefunden in der Post auf diesem Gerät."
+                    } else {
+                        "Nichts gefunden, auch nicht auf dem Server."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -89,7 +100,42 @@ fun SucheScreen(
                     Treffer(treffer) { aktionen.oeffnen(treffer) }
                     HorizontalDivider()
                 }
+                if (zustand.abfrage.isNotBlank() && !zustand.sucht) {
+                    item(key = "server") { Serversuche(zustand, aktionen::aufDemServerSuchen) }
+                }
             }
+        }
+    }
+}
+
+/** Unter den Treffern: der Knopf für die Suche beim Server, oder was sie ergab. */
+@Composable
+private fun Serversuche(
+    zustand: SucheZustand,
+    suchen: () -> Unit,
+) {
+    val leise = MaterialTheme.colorScheme.onSurfaceVariant
+    val rand = Modifier.fillMaxWidth().padding(16.dp)
+    when {
+        zustand.suchtAufDemServer -> {
+            Column(rand) {
+                Text("Suche auf dem Server …", color = leise)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
+
+        zustand.nurLokal -> {
+            OutlinedButton(onClick = suchen, modifier = rand) { Text("Auch auf dem Server suchen") }
+        }
+
+        zustand.nichtDurchsucht.isEmpty() -> {
+            Text("Auch auf dem Server gesucht.", color = leise, modifier = rand)
+        }
+
+        else -> {
+            // Die Kennung ist „Konto/Pfad“; der Pfad ist, was jemand kennt.
+            val ordner = zustand.nichtDurchsucht.joinToString(", ") { it.substringAfter('/') }
+            Text("Auch auf dem Server gesucht — nicht in $ordner.", color = leise, modifier = rand)
         }
     }
 }

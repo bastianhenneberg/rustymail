@@ -311,6 +311,8 @@ private fun Suche(
             object : SucheAktionen {
                 override fun eingeben(abfrage: String) = suche.eingeben(abfrage)
 
+                override fun aufDemServerSuchen() = suche.aufDemServerSuchen()
+
                 override fun oeffnen(treffer: Suchtreffer) =
                     navigation.oeffnen(
                         with(treffer.zeile) { Route.Gespraech(treffer.ordnerId, threadId, betreff, markiert) },

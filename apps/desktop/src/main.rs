@@ -1097,6 +1097,9 @@ struct Postfach {
     /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
     /// Treffer statt des Ordners.
     suchergebnis: Option<Suchergebnis>,
+    /// Die Eingabe, nach der gerade beim Server gesucht wird — solange
+    /// gesetzt, steht statt des Knopfs „Suche auf dem Server …“ da.
+    serversuche: Option<String>,
     /// Der Ordner, aus dem das offene Gespräch stammt. Meist der gewählte;
     /// ein Suchtreffer kann aus jedem Ordner des Kontos kommen.
     gespraech_ordner: Option<String>,
@@ -1134,8 +1137,12 @@ impl Postfach {
         let suchfeld =
             cx.new(|cx| InputState::new(window, cx).placeholder("Suchen  (Strg+F oder /)"));
         let suche = cx.subscribe_in(&suchfeld, window, |dies, _feld, ereignis, window, cx| {
-            if let InputEvent::Change = ereignis {
-                dies.suchen(window, cx);
+            match ereignis {
+                InputEvent::Change => dies.suchen(window, cx),
+                // Enter heisst: auch beim Server. Nur dann, nicht je Taste —
+                // bei IMAP ist das ein Befehl je Ordner.
+                InputEvent::PressEnter { .. } => dies.auf_dem_server_suchen(window, cx),
+                _ => {}
             }
         });
         let fokus = cx.focus_handle();
@@ -1202,6 +1209,7 @@ impl Postfach {
             treffer_bildlauf: UniformListScrollHandle::new(),
             suchfeld,
             suchergebnis: None,
+            serversuche: None,
             gespraech_ordner: None,
             fokus,
             _suche: suche,
@@ -1282,7 +1290,15 @@ impl Postfach {
             async move { kern.suchen(konto, eingabe, SUCHTREFFER).await },
             |dies, ergebnis, _window, cx| match ergebnis {
                 Ok(ergebnis) => {
-                    if dies.suchfeld.read(cx).value().as_ref() == ergebnis.abfrage.as_str() {
+                    // Die Antwort des Servers auf dieselbe Eingabe ist schon
+                    // da: Die lokale weiss weniger.
+                    let schon_beim_server = dies
+                        .suchergebnis
+                        .as_ref()
+                        .is_some_and(|da| !da.nur_lokal && da.abfrage == ergebnis.abfrage);
+                    if !schon_beim_server
+                        && dies.suchfeld.read(cx).value().as_ref() == ergebnis.abfrage.as_str()
+                    {
                         // Eine andere Eingabe ist eine andere Liste: von oben.
                         dies.treffer_bildlauf
                             .0
@@ -1297,6 +1313,59 @@ impl Postfach {
                     tracing::warn!(%fehler, "Suche fehlgeschlagen");
                     dies.hinweis = Some(fehler.to_string());
                 }
+            },
+        );
+    }
+
+    /// „Auch auf dem Server suchen“: findet, was hier nicht liegt, und legt
+    /// es ab. Die Antwort kommt über dieselbe Trefferliste; sie gilt nur,
+    /// wenn im Feld noch dasselbe steht.
+    fn auf_dem_server_suchen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let eingabe = self.suchfeld.read(cx).value().to_string();
+        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+            return;
+        };
+        if eingabe.trim().is_empty() || self.serversuche.as_deref() == Some(eingabe.as_str()) {
+            return;
+        }
+        self.serversuche = Some(eingabe.clone());
+        cx.notify();
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.suchen_auf_server(konto, eingabe, SUCHTREFFER).await },
+            |dies, ergebnis, _window, cx| {
+                let gilt = |dies: &Self, abfrage: &str, cx: &mut Context<Self>| {
+                    dies.suchfeld.read(cx).value().as_ref() == abfrage
+                };
+                match ergebnis {
+                    Ok(ergebnis) => {
+                        if dies.serversuche.as_deref() == Some(ergebnis.abfrage.as_str()) {
+                            dies.serversuche = None;
+                        }
+                        if gilt(dies, &ergebnis.abfrage, cx) {
+                            tracing::info!(
+                                treffer = ergebnis.treffer.len(),
+                                nicht_durchsucht = ergebnis.nicht_durchsucht.len(),
+                                "Suche auf dem Server"
+                            );
+                            let alt = dies
+                                .suchergebnis
+                                .take()
+                                .map(|alt| alt.treffer)
+                                .unwrap_or_default();
+                            let mut ergebnis = ergebnis;
+                            ergebnis.treffer = treffer_zusammenfuehren(&alt, ergebnis.treffer);
+                            dies.suchergebnis = Some(ergebnis);
+                        }
+                    }
+                    Err(fehler) => {
+                        tracing::warn!(%fehler, "Suche auf dem Server fehlgeschlagen");
+                        dies.serversuche = None;
+                        dies.hinweis = Some(format!("Suche auf dem Server: {fehler}"));
+                    }
+                }
+                cx.notify();
             },
         );
     }
@@ -1337,6 +1406,20 @@ impl Postfach {
                 let Some(alt) = dies.suchergebnis.take() else {
                     return;
                 };
+                // War schon beim Server gesucht, bleibt das so: Die Funde,
+                // die der eigene Index nicht trifft (Teilwort, Körper fehlt),
+                // fielen sonst beim nächsten Abgleich wieder heraus.
+                if !alt.nur_lokal {
+                    let fehlend: Vec<Suchtreffer> = alt
+                        .treffer
+                        .iter()
+                        .filter(|treffer| !neu.treffer.iter().any(|n| selber_treffer(treffer, n)))
+                        .cloned()
+                        .collect();
+                    neu.treffer.extend(fehlend);
+                    neu.nur_lokal = false;
+                    neu.nicht_durchsucht = alt.nicht_durchsucht.clone();
+                }
                 neu.treffer = treffer_zusammenfuehren(&alt.treffer, neu.treffer);
                 tracing::info!(anzahl = neu.treffer.len(), "Suche nachgezogen");
                 dies.treffer_ohne_wegrutschen(&alt.treffer, &neu.treffer);
@@ -3505,8 +3588,11 @@ impl Postfach {
                 div()
                     .p_4()
                     .child(leise(
-                        "Keine Treffer in diesem Konto. Gesucht wird in den Mails, die schon \
-                         abgeglichen sind.",
+                        if ergebnis.nur_lokal {
+                            "Keine Treffer in den Mails, die hier liegen."
+                        } else {
+                            "Keine Treffer, auch nicht auf dem Server."
+                        },
                         cx,
                     ))
                     .into_any_element()
@@ -3560,7 +3646,8 @@ impl Postfach {
                 .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
                 .child(kopf)
                 .child(suchzeile)
-                .child(liste);
+                .child(liste)
+                .child(self.serversuche_leiste(cx));
         }
 
         let leer = if self.gewaehlter_ordner.is_none() {
@@ -3611,6 +3698,66 @@ impl Postfach {
             .children(self.kalender_zeile(cx))
             .child(liste)
             .children(self.rueckgaengig_leiste(cx))
+    }
+
+    /// Unter den Treffern: der Knopf für die Suche beim Server, solange nur
+    /// hier gesucht ist; danach, was sie ergeben hat.
+    fn serversuche_leiste(&self, cx: &mut Context<Self>) -> AnyElement {
+        let leiste = h_flex()
+            .flex_shrink_0()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .items_center()
+            .border_t_1()
+            .border_color(cx.theme().border);
+        let Some(ergebnis) = &self.suchergebnis else {
+            return leiste.into_any_element();
+        };
+        if self.serversuche.as_deref() == Some(ergebnis.abfrage.as_str()) {
+            return leiste
+                .child(leise("Suche auf dem Server …", cx))
+                .into_any_element();
+        }
+        if ergebnis.nur_lokal {
+            return leiste
+                .child(
+                    Button::new("auf-dem-server-suchen")
+                        .outline()
+                        .xsmall()
+                        .icon(Icon::new(Symbol::Search))
+                        .label("Auch auf dem Server suchen")
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.auf_dem_server_suchen(window, cx)
+                        })),
+                )
+                .child(leise("oder Enter", cx))
+                .into_any_element();
+        }
+        let text = if ergebnis.nicht_durchsucht.is_empty() {
+            "Auch auf dem Server gesucht.".to_owned()
+        } else {
+            let namen: Vec<String> = ergebnis
+                .nicht_durchsucht
+                .iter()
+                .map(|id| {
+                    self.ordner
+                        .iter()
+                        .find(|ordner| &ordner.id == id)
+                        .map(ordner_anzeigename)
+                        .unwrap_or_else(|| {
+                            id.split_once('/')
+                                .map_or(id.as_str(), |(_, pfad)| pfad)
+                                .to_owned()
+                        })
+                })
+                .collect();
+            format!(
+                "Auch auf dem Server gesucht — nicht in {}.",
+                namen.join(", ")
+            )
+        };
+        leiste.child(leise(text, cx)).into_any_element()
     }
 
     /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
