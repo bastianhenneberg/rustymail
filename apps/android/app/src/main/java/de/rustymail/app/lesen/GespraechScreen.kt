@@ -1,0 +1,211 @@
+package de.rustymail.app.lesen
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.langeZeit
+import de.rustymail.kern.Adresse
+import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Schreibart
+
+@Composable
+fun GespraechScreen(
+    betreff: String,
+    zustand: GespraechZustand,
+    aktionen: GespraechAktionen,
+) {
+    val leiste = remember { SnackbarHostState() }
+    var verweis: String? by remember { mutableStateOf(null) }
+    zustand.meldung?.let { meldung ->
+        LaunchedEffect(meldung) {
+            leiste.showSnackbar(meldung)
+            aktionen.meldungGezeigt()
+        }
+    }
+    Scaffold(
+        topBar = { Kopfleiste(betreff, zustand.markiert, aktionen) },
+        bottomBar = { zustand.nachrichten.lastOrNull()?.let { Antwortleiste(it, aktionen) } },
+        snackbarHost = { SnackbarHost(leiste) },
+    ) { innen ->
+        if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
+        LazyColumn(
+            Modifier.padding(innen).fillMaxSize(),
+            contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(zustand.nachrichten, key = { it.id }) { nachricht ->
+                Nachricht(nachricht) { verweis = it }
+            }
+        }
+    }
+    verweis?.let { LinkRueckfrage(it) { verweis = null } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Kopfleiste(
+    betreff: String,
+    markiert: Boolean,
+    aktionen: GespraechAktionen,
+) {
+    var menue by remember { mutableStateOf(false) }
+    TopAppBar(
+        title = { Text(betreff, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            IconButton(onClick = aktionen::zurueck) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+            }
+        },
+        actions = {
+            IconButton(onClick = aktionen::markieren) {
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = if (markiert) "Markierung entfernen" else "Markieren",
+                    tint = with(MaterialTheme.colorScheme) { if (markiert) primary else onSurfaceVariant },
+                )
+            }
+            IconButton(onClick = aktionen::loeschen) { Icon(Icons.Filled.Delete, contentDescription = "Löschen") }
+            IconButton(onClick = { menue = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
+            DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
+                DropdownMenuItem(text = { Text("Archivieren") }, onClick = {
+                    menue = false
+                    aktionen.archivieren()
+                })
+                DropdownMenuItem(text = { Text("Als ungelesen markieren") }, onClick = {
+                    menue = false
+                    aktionen.ungelesen()
+                })
+            }
+        },
+    )
+}
+
+/** Antworten, allen antworten, weiterleiten — jeweils auf die letzte Nachricht. */
+@Composable
+private fun Antwortleiste(
+    letzte: NachrichtAnsicht,
+    aktionen: GespraechAktionen,
+) {
+    BottomAppBar {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            for ((art, beschriftung) in ANTWORTARTEN) {
+                TextButton(onClick = { aktionen.schreiben(art, letzte) }) { Text(beschriftung) }
+            }
+        }
+    }
+}
+
+private val ANTWORTARTEN =
+    listOf(
+        Schreibart.ANTWORTEN to "Antworten",
+        Schreibart.ALLEN_ANTWORTEN to "Allen antworten",
+        Schreibart.WEITERLEITEN to "Weiterleiten",
+    )
+
+/** Ein Link verlässt die App erst nach Rückfrage, mit dem Ziel vor Augen. */
+@Composable
+private fun LinkRueckfrage(
+    ziel: String,
+    schliessen: () -> Unit,
+) {
+    val oeffner = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = schliessen,
+        title = { Text("Link öffnen?") },
+        text = { Text(ziel) },
+        confirmButton = {
+            TextButton(onClick = {
+                schliessen()
+                oeffner.openUri(ziel)
+            }) { Text("Öffnen") }
+        },
+        dismissButton = { TextButton(onClick = schliessen) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+private fun Nachricht(
+    nachricht: NachrichtAnsicht,
+    verweis: (String) -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name(nachricht.von), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            val an = (nachricht.an + nachricht.kopie).joinToString(", ") { name(it) }
+            if (an.isNotEmpty()) {
+                Text(
+                    "an $an",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                langeZeit(nachricht.gesendetAm),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Koerperansicht(nachricht.koerper, verweis)
+            nachricht.anhaenge.forEach { anhang ->
+                Text(
+                    "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+internal fun name(adresse: Adresse): String = adresse.name?.takeIf { it.isNotBlank() } ?: adresse.adresse
+
+/** „12 KB", „3,4 MB" — für die Anhangsliste. */
+internal fun groesse(bytes: ULong): String {
+    val kb = bytes.toDouble() / KIBI
+    return when {
+        kb < 1 -> "$bytes B"
+        kb < KIBI -> "${kb.toInt()} KB"
+        else -> "%.1f MB".format(java.util.Locale.GERMANY, kb / KIBI)
+    }
+}
+
+private const val KIBI = 1024.0

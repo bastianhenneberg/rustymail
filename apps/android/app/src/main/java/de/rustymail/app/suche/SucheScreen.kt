@@ -1,0 +1,152 @@
+package de.rustymail.app.suche
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.kurzeZeit
+import de.rustymail.kern.Suchtreffer
+import de.rustymail.kern.Textstueck
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SucheScreen(
+    zustand: SucheZustand,
+    aktionen: SucheAktionen,
+) {
+    val fokus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { fokus.requestFocus() }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = aktionen::zurueck) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                    }
+                },
+                title = {
+                    TextField(
+                        value = zustand.abfrage,
+                        onValueChange = aktionen::eingeben,
+                        placeholder = { Text("In der Post suchen") },
+                        singleLine = true,
+                        colors =
+                            TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                            ),
+                        modifier = Modifier.fillMaxWidth().focusRequester(fokus),
+                    )
+                },
+            )
+        },
+    ) { innen ->
+        Column(Modifier.padding(innen).fillMaxSize()) {
+            if (zustand.sucht) LinearProgressIndicator(Modifier.fillMaxWidth())
+            zustand.meldung?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+            }
+            if (zustand.nichtsGefunden) {
+                Text(
+                    "Nichts gefunden. Gesucht wird in der Post auf diesem Gerät.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(zustand.treffer, key = { it.ordnerId + "/" + it.zeile.threadId }) { treffer ->
+                    Treffer(treffer) { aktionen.oeffnen(treffer) }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Treffer(
+    treffer: Suchtreffer,
+    oeffnen: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = oeffnen).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row {
+            Text(
+                treffer.zeile.beteiligte.joinToString(", "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                kurzeZeit(treffer.zeile.letzteNachrichtAm),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            hervorgehoben(treffer.betreff),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (treffer.ausschnitt.isNotEmpty()) {
+            Text(
+                hervorgehoben(treffer.ausschnitt),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            treffer.ordnerPfad,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/** Die Stücke des Kerns, Treffer fett — keine Zeichenpositionen über die Grenze. */
+@Composable
+private fun hervorgehoben(stuecke: List<Textstueck>): AnnotatedString {
+    val farbe = MaterialTheme.colorScheme.primary
+    return buildAnnotatedString {
+        stuecke.forEach { stueck ->
+            if (stueck.hervorgehoben) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = farbe)) { append(stueck.text) }
+            } else {
+                append(stueck.text)
+            }
+        }
+    }
+}
