@@ -78,10 +78,11 @@ class SchreibenTest {
                 entwurfId = "e1",
                 signatur = "-- \nAbgleich",
                 bezugNachrichtId = bezugNachrichtId,
-                an = listOf(zitat.von),
+                // Wie im Kern: Eine neue Mail beginnt leer.
+                an = if (art == Schreibart.NEU) emptyList() else listOf(zitat.von),
                 kopie = emptyList(),
-                betreff = "Re: Treffen",
-                zitat = zitat,
+                betreff = if (art == Schreibart.NEU) "" else "Re: Treffen",
+                zitat = zitat.takeIf { art != Schreibart.NEU },
                 anhaenge = emptyList(),
             )
 
@@ -152,6 +153,33 @@ class SchreibenTest {
             testScheduler.advanceUntilIdle()
             assertEquals("Die Nachricht ist leer.", schreiben.zustand.value.meldung)
             assertFalse(ablauf.any { it.startsWith("senden") })
+        }
+
+    private fun TestScope.neu(): SchreibenViewModel {
+        val schreiben = SchreibenViewModel(quelle(kern), Schreibauftrag.Vorlage("k1", Schreibart.NEU), backgroundScope)
+        testScheduler.advanceUntilIdle()
+        return schreiben
+    }
+
+    /** Bug #1859: Ein Betreff allein ist schon ein Entwurf. */
+    @Test
+    fun ein_betreff_allein_wird_gesichert() =
+        runTest(haupt.dispatcher) {
+            val schreiben = neu()
+            schreiben.aendern { it.copy(betreff = "Treffen") }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("speichern e1 1"), ablauf)
+            assertEquals("Treffen", gespeichert!!.betreff)
+        }
+
+    /** Gegenprobe zu #1859: Wer nur Leerraum tippt, hat nichts geschrieben — die Signatur zählt nicht. */
+    @Test
+    fun eine_neue_mail_nur_mit_signatur_bleibt_ungesichert() =
+        runTest(haupt.dispatcher) {
+            val schreiben = neu()
+            schreiben.aendern { it.copy(betreff = " ", text = " " + it.text) }
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), ablauf)
         }
 
     @Test

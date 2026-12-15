@@ -2,6 +2,7 @@ package de.rustymail.app.schreiben
 
 import de.rustymail.app.ui.zitatZeit
 import de.rustymail.kern.Adresse
+import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Zitat
 import java.time.ZoneId
@@ -61,3 +62,11 @@ internal fun ohneEigenenText(
     val rein = text.trim()
     return rein.isEmpty() || (art == Schreibart.NEU && rein.startsWith("-- \n"))
 }
+
+/**
+ * Nichts eingetragen: kein Kopffeld und kein eigener Text. Wie `leer` im
+ * Desktop (apps/desktop/src/entwuerfe.rs) — ein Betreff allein ist Inhalt.
+ */
+internal fun ohneInhalt(inhalt: Entwurfsinhalt): Boolean =
+    listOf(inhalt.an, inhalt.kopie, inhalt.blindkopie, inhalt.betreff).all { it.isBlank() } &&
+        ohneEigenenText(inhalt.art, inhalt.text)
