@@ -89,21 +89,74 @@ für das installierte APK meldet.
 Fassung: `versionCode` ist `git rev-list --count HEAD`, `versionName` der kurze
 Commit. Ohne git bleibt der Code 1.
 
-## iOS, wenn ein Mac da ist
+## iOS: `apps/ios`
+
+SwiftUI, iOS 18, Swift 6 mit strikter Nebenläufigkeit, Warnungen als Fehler.
+Gebaut wird nur auf einem Mac mit Xcode, und nur für den Simulator
+(`aarch64-apple-ios-sim`); ein Gerät bräuchte `aarch64-apple-ios` und eine
+Signatur, beides ist nicht Teil dieses Baus.
 
 ```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-cargo build --release -p mail-ffi --target aarch64-apple-ios
-cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
-    --library target/aarch64-apple-ios/release/libmail_ffi.a --language swift --out-dir bindings/swift/generated
+apps/ios/build.sh                       # Kern, Bindings, xcodebuild build + Unit-Tests
+apps/ios/build.sh freigabe              # UI-Test: Bau ohne test-support lehnt GreenMail ab
+apps/ios/build.sh --testserver kern rundgang
+                                        # Testbau (test-support) klickt die App gegen GreenMail
+                                        # durch; Bilder nach apps/ios/build/bilder/
 ```
 
-- **Der Simulator ist ein eigenes Ziel.** `aarch64-apple-ios` ist das Gerät,
-  `aarch64-apple-ios-sim` der Simulator auf Apple Silicon.
-- **Ein statischer CocoaPods-Pod linkt nicht**, er sammelt nur Objektdateien.
-  `OTHER_LDFLAGS` gehört in `user_target_xcconfig`, nicht in
-  `pod_target_xcconfig` — sonst kommen „Undefined symbols" aus einem Build, in
-  dem sonst alles geklappt hat.
+`rundgang` und `freigabe` brauchen GreenMail auf `localhost:3993/3465` (vom
+Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
+`original` in `RUSTYMAIL_TEST_PASSWORT`; `build.sh` reicht es als
+`TEST_RUNNER_…` an die Tests, nie über die Befehlszeile.
+
+**Aufbau.**
+
+- `Kern/` ist ein lokales Swift-Paket: `MailFFI.xcframework` (die
+  `libmail_ffi.a` samt Kopf und `module.modulemap`) und die erzeugte
+  `mail_core.swift`. Beides erzeugt `build.sh kern` bei jedem Lauf neu aus
+  derselben Bibliothek — eingecheckt wird nichts davon, sonst passen
+  Prüfsummen und Bibliothek irgendwann nicht mehr zusammen. Die Bindings
+  laufen im Swift-5-Modus: Der UniFFI-Code ist nicht für Swift 6 geschrieben.
+- Das Xcode-Projekt ist von Hand geschrieben und klein, weil es mit
+  synchronisierten Ordnern (`PBXFileSystemSynchronizedRootGroup`) arbeitet:
+  Jede Swift-Datei unter `RustyMail/` gehört ohne Eintrag zur App. Kein
+  XcodeGen, kein Tuist — beides wäre eine Abhängigkeit mehr auf dem Mac, und
+  eine neue Datei ändert das Projekt ohnehin nicht.
+- `IPHONEOS_DEPLOYMENT_TARGET=18.0` setzt `build.sh` auch für Cargo. Ohne
+  baut `cc` die C-Teile (ring, SQLite) für das neueste SDK, und der Linker
+  warnt bei jeder dieser Dateien.
+
+**Regeln, die die App einhält.**
+
+- Kein Kernaufruf auf dem Hauptthread (#1858): `Kern.neu` läuft in einer
+  abgelösten Aufgabe, jede Methode über `HintergrundKern` mit `@concurrent`.
+  Die Modelle sind `@MainActor`, rufen aber nur `await`.
+- Bildschirme sprechen mit `KernDienst`, nicht mit `Kern`: Die Unit-Tests
+  setzen eine Attrappe ein und brauchen keinen Rust-Kern (`RustyMailTests`,
+  Swift Testing).
+- Das HTML-Original zeigt eine `WKWebView` mit denselben Sperren wie unter
+  Android: kein JavaScript, eine Regelliste (`WKContentRuleList`), die jede
+  Adresse außer den eigenen Schemata sperrt, eine CSP im Dokument.
+  Inline-Bilder (`cid:` → `rm-cid:`) und — erst nach „Bilder laden“ — fremde
+  Bilder (`rm-fremd:`) beantwortet ein `WKURLSchemeHandler` über den Kern,
+  nur `image/*`, nie an `.invalid`. Ein angetippter Verweis fragt vorher.
+- Passwörter liegen im Schlüsselbund
+  (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), die Daten unter
+  „Application Support“, von der Sicherung ausgenommen.
+- Der Testbau heißt „RustyMail-Test“ und hat eine eigene Kennung
+  (`de.rustymail.app.testserver`): Er prüft keine Zertifikate und darf nie für
+  die echte App gehalten werden.
+
+**Gemessen** (15.12.2026, Xcode 27.2, Simulator iOS 27.2): Der Bau ohne
+`test-support` lehnt GreenMail ab mit `invalid peer certificate:
+Other(… „GreenMail selfsigned Test Certificate“ wird nicht vertraut: -67843)`.
+Auf Desktop und Android heißt derselbe Grund `UnknownIssuer`; unter iOS prüft
+der Plattform-Prüfer über das Security-Framework und meldet
+`errSecNotTrusted`.
+
+**Nicht in dieser Runde:** Benachrichtigungen (siehe unten), Anmeldung über
+Google/Microsoft (der Knopf zeigt, was der Kern sagt), HTML-Signaturen
+(#11448; die Klartext-Signatur ist angebunden), Anhänge öffnen.
 
 ## Was die Oberflächen selbst mitbringen müssen
 
