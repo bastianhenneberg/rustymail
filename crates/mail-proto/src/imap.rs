@@ -27,7 +27,8 @@ use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
     Aenderungen, Anmeldeart, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Ordner, Protokollfehler, Seite, Stand, Tokenquelle, Verschluesselung, Zugang,
+    Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Zugang,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -1187,6 +1188,59 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    /// Je Ordner `EXAMINE` und `UID SEARCH`, dann die Kopfzeilen der
+    /// neuesten `anzahl` Treffer. Ohne ESEARCH/MULTISEARCH geht es nicht
+    /// anders als Ordner für Ordner; alles auf EINER Verbindung.
+    async fn suchen(&self, pfade: &[String], abfrage: &str, anzahl: u32) -> Ergebnis<Serversuche> {
+        let teile = suchteile(abfrage);
+        if teile.is_empty() || pfade.is_empty() {
+            return Ok(Serversuche::default());
+        }
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let mut ergebnis = Serversuche::default();
+            for pfad in pfade {
+                // Ein NO/BAD liest async-imap bis zur getaggten Schlusszeile:
+                // Die Verbindung ist danach sauber, der nächste Ordner kann
+                // auf ihr weitermachen.
+                let postfach = match sitzung.examine(pfad).await {
+                    Ok(postfach) => postfach,
+                    Err(
+                        async_imap::error::Error::No(grund) | async_imap::error::Error::Bad(grund),
+                    ) => {
+                        tracing::info!(%pfad, %grund, "Ordner lässt sich zum Suchen nicht öffnen");
+                        ergebnis.abgelehnt.push(pfad.clone());
+                        continue;
+                    }
+                    Err(fehler) => return Err(uebersetze(fehler)),
+                };
+                if sitzung.get_ref().zu {
+                    return Err(verbindung_weg());
+                }
+                let mut uids = match uid_suchen(sitzung, &teile).await? {
+                    Ok(uids) => uids,
+                    Err(grund) => {
+                        tracing::info!(%pfad, %grund, "Ordner lehnt die Suche ab");
+                        ergebnis.abgelehnt.push(pfad.clone());
+                        continue;
+                    }
+                };
+                uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
+                uids.truncate(anzahl.max(1) as usize);
+                if uids.is_empty() {
+                    continue;
+                }
+                for kopfzeilen in kopfzeilen_holen(sitzung, &uids).await? {
+                    ergebnis.funde.push(Serverfund {
+                        pfad: pfad.clone(),
+                        kopfzeilen,
+                        uidvalidity: postfach.uid_validity,
+                    });
+                }
+            }
+            Ok(ergebnis)
+        })
+    }
+
     async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
         // Steht in Anführungszeichen im Befehl; was sie verlassen könnte,
         // kommt gar nicht erst hinein.
@@ -1546,6 +1600,205 @@ fn uebersetze_smtp(fehler: mail_send::Error) -> Protokollfehler {
         Error::UnexpectedReply(antwort) => Protokollfehler::Unerwartet(format!("{antwort:?}")),
         sonstige => Protokollfehler::NichtErreichbar(sonstige.to_string()),
     }
+}
+
+/// Ein Stück eines Suchbefehls: Text, der so in der Zeile steht, oder ein
+/// Literal (RFC 3501 §4.3), dessen Bytes erst nach der Aufforderung des
+/// Servers folgen dürfen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Suchteil {
+    Text(String),
+    Literal(String),
+}
+
+/// Höchstens so viele Wörter gehen zum Server — wie bei der lokalen Suche.
+const SUCHWOERTER_MAX: usize = 8;
+
+/// Die Suchschlüssel für `UID SEARCH`: je Wort ein `TEXT` (Kopf und Text der
+/// Nachricht, Teilzeichenkette), alle müssen passen.
+///
+/// Die Wörter bleiben, wie sie getippt sind — keine Faltung, keine
+/// Kleinschreibung: Der Server vergleicht selbst (meist ohne Rücksicht auf
+/// Gross/klein, aber nur bei ASCII). Reines ASCII geht als Zeichenkette in
+/// Anführungszeichen; alles andere als Literal, denn eine Zeichenkette in
+/// Anführungszeichen darf nur 7-Bit-Zeichen tragen. Dann gehört
+/// `CHARSET UTF-8` davor — und nur dann, weil manche Server den Zusatz
+/// ablehnen, wo er nicht nötig wäre.
+fn suchteile(abfrage: &str) -> Vec<Suchteil> {
+    let mut woerter: Vec<String> = Vec::new();
+    for wort in abfrage.split_whitespace() {
+        let wort: String = wort
+            .chars()
+            .filter(|zeichen| !zeichen.is_control())
+            .collect();
+        if wort.is_empty() || woerter.contains(&wort) {
+            continue;
+        }
+        woerter.push(wort);
+        if woerter.len() == SUCHWOERTER_MAX {
+            break;
+        }
+    }
+    if woerter.is_empty() {
+        return Vec::new();
+    }
+
+    let mut teile = Vec::new();
+    let mut zeile = String::new();
+    if woerter.iter().any(|wort| !wort.is_ascii()) {
+        zeile.push_str("CHARSET UTF-8 ");
+    }
+    for (stelle, wort) in woerter.iter().enumerate() {
+        if stelle > 0 {
+            zeile.push(' ');
+        }
+        zeile.push_str("TEXT ");
+        if wort.is_ascii() {
+            zeile.push('"');
+            for zeichen in wort.chars() {
+                if matches!(zeichen, '"' | '\\') {
+                    zeile.push('\\');
+                }
+                zeile.push(zeichen);
+            }
+            zeile.push('"');
+        } else {
+            teile.push(Suchteil::Text(std::mem::take(&mut zeile)));
+            teile.push(Suchteil::Literal(wort.clone()));
+        }
+    }
+    if !zeile.is_empty() {
+        teile.push(Suchteil::Text(zeile));
+    }
+    teile
+}
+
+/// Die Zeilen, wie sie über die Leitung gehen: Jede Zeile ausser der
+/// letzten endet mit der Längenangabe `{n}` des Literals, das die nächste
+/// Zeile anfängt.
+fn suchzeilen(teile: &[Suchteil]) -> Vec<String> {
+    let mut zeilen = Vec::new();
+    let mut zeile = String::from("UID SEARCH ");
+    for teil in teile {
+        match teil {
+            Suchteil::Text(text) => zeile.push_str(text),
+            Suchteil::Literal(wort) => {
+                zeile.push_str(&format!("{{{}}}", wort.len()));
+                zeilen.push(std::mem::take(&mut zeile));
+                zeile.push_str(wort);
+            }
+        }
+    }
+    zeilen.push(zeile);
+    zeilen
+}
+
+/// `UID SEARCH` mit Literalen, von Hand geführt: async-imap schickt einen
+/// Befehl als eine Zeile und kennt keine Literale darin. Nach jeder Zeile,
+/// die mit `{n}` endet, wartet der Client auf die Aufforderung `+` — ohne
+/// die Erweiterung LITERAL+ darf er die Bytes vorher nicht schicken.
+///
+/// Aussen ein Verbindungsfehler; innen `Err(grund)`, wenn der Server den
+/// Befehl abgelehnt hat (`NO`/`BAD`, etwa `BADCHARSET`). Danach ist die
+/// Verbindung sauber: Gelesen wird bis zur eigenen Schlusszeile.
+async fn uid_suchen(
+    sitzung: &mut Sitzung,
+    teile: &[Suchteil],
+) -> Ergebnis<Result<Vec<u32>, String>> {
+    use async_imap::imap_proto::{MailboxDatum, Response, Status};
+
+    let zeilen = suchzeilen(teile);
+    let mut zeilen = zeilen.iter();
+    let erste = zeilen.next().expect("mindestens eine Zeile");
+    let marke = sitzung.run_command(erste).await.map_err(uebersetze)?;
+    let mut uids = Vec::new();
+
+    for zeile in zeilen {
+        // Auf die Aufforderung warten. Statt ihrer kann schon die
+        // Schlusszeile kommen: Dann hat der Server abgelehnt, bevor er das
+        // Literal sehen wollte.
+        loop {
+            let antwort = sitzung
+                .read_response()
+                .await
+                .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+                .ok_or_else(verbindung_weg)?;
+            match antwort.parsed() {
+                Response::Continue(_) => break,
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == marke => {
+                    let grund = outcome
+                        .information
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned();
+                    return Ok(Err(match status {
+                        Status::Ok => "Literal nicht angenommen".to_owned(),
+                        _ => grund,
+                    }));
+                }
+                _ => {}
+            }
+        }
+        sitzung
+            .run_command_untagged(zeile)
+            .await
+            .map_err(uebersetze)?;
+    }
+
+    loop {
+        let antwort = sitzung
+            .read_response()
+            .await
+            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+            .ok_or_else(verbindung_weg)?;
+        match antwort.parsed() {
+            Response::MailboxData(MailboxDatum::Search(gefunden)) => uids.extend(gefunden),
+            Response::Done {
+                tag,
+                status,
+                outcome,
+            } if *tag == marke => {
+                return Ok(match status {
+                    Status::Ok => Ok(uids),
+                    _ => Err(outcome
+                        .information
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned()),
+                });
+            }
+            // EXISTS, FLAGS und anderes, das der Server nebenher meldet.
+            _ => {}
+        }
+    }
+}
+
+/// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.
+async fn kopfzeilen_holen(sitzung: &mut Sitzung, uids: &[u32]) -> Ergebnis<Vec<Kopfzeilen>> {
+    let menge = uids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut strom = sitzung
+        .uid_fetch(
+            menge,
+            format!("(UID FLAGS INTERNALDATE RFC822.SIZE {KOPFFELDER})"),
+        )
+        .await
+        .map_err(uebersetze)?;
+    let mut kopfzeilen = Vec::new();
+    while let Some(antwort) = strom.next().await {
+        let antwort = antwort.map_err(uebersetze)?;
+        if let Some(zeile) = aus_antwort(&antwort) {
+            kopfzeilen.push(zeile);
+        }
+    }
+    Ok(kopfzeilen)
 }
 
 fn uebersetze(fehler: async_imap::error::Error) -> Protokollfehler {

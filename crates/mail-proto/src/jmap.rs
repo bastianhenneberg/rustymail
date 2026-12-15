@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::zeitpunkt;
 use crate::{
     Aenderungen, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
-    Protokollfehler, Seite, Stand,
+    Protokollfehler, Seite, Serverfund, Serversuche, Stand,
 };
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
@@ -837,6 +837,71 @@ impl Kontobackend for JmapBackend {
             .collect())
     }
 
+    /// EIN `Email/query` über alle Mailboxen mit `filter.text`, dann
+    /// `Email/get` mit `mailboxIds`: Eine Email gehört zu jedem ihrer
+    /// Ordner, der in `pfade` steht. Mailboxen sucht JMAP nicht einzeln ab,
+    /// abgelehnt werden kann deshalb nur alles oder nichts — dann ist es ein
+    /// Fehler.
+    async fn suchen(&self, pfade: &[String], abfrage: &str, anzahl: u32) -> Ergebnis<Serversuche> {
+        let abfrage = abfrage.trim();
+        if abfrage.is_empty() || pfade.is_empty() {
+            return Ok(Serversuche::default());
+        }
+        let konto = self.konto_id().await?;
+        let treffer = self
+            .aufrufen(
+                "Email/query",
+                json!({
+                    "accountId": konto,
+                    "filter": { "text": abfrage },
+                    "sort": [{ "property": "receivedAt", "isAscending": false }],
+                    "limit": anzahl.max(1)
+                }),
+            )
+            .await?;
+        let kennungen = treffer.get("ids").cloned().unwrap_or_else(|| json!([]));
+        if kennungen.as_array().is_none_or(Vec::is_empty) {
+            return Ok(Serversuche::default());
+        }
+
+        let mut eigenschaften: Vec<&str> = KOPF_EIGENSCHAFTEN.to_vec();
+        eigenschaften.push("mailboxIds");
+        let nachrichten = self
+            .aufrufen(
+                "Email/get",
+                json!({ "accountId": konto, "ids": kennungen, "properties": eigenschaften }),
+            )
+            .await?;
+
+        let mut funde = Vec::new();
+        for eintrag in nachrichten
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(kopfzeilen) = als_kopfzeilen(eintrag) else {
+                continue;
+            };
+            let Some(ordner) = eintrag.get("mailboxIds").and_then(Value::as_object) else {
+                continue;
+            };
+            for (pfad, drin) in ordner {
+                if drin.as_bool() == Some(true) && pfade.iter().any(|gesucht| gesucht == pfad) {
+                    funde.push(Serverfund {
+                        pfad: pfad.clone(),
+                        kopfzeilen: kopfzeilen.clone(),
+                        uidvalidity: None,
+                    });
+                }
+            }
+        }
+        Ok(Serversuche {
+            funde,
+            abgelehnt: Vec::new(),
+        })
+    }
+
     async fn endgueltig_loeschen(&self, _pfad: &str, fundort: &Fundort) -> Ergebnis<bool> {
         let konto = self.konto_id().await?;
         let antwort = self
@@ -1396,6 +1461,87 @@ mod tests {
         assert!(backend.endgueltig_loeschen("d", &ort("weg")).await.expect("weg"));
         assert!(backend.endgueltig_loeschen("d", &ort("gesperrt")).await.is_err());
         assert!(mitschrift.lock().unwrap().iter().all(|(m, _)| m == "Email/set"));
+    }
+
+    #[tokio::test]
+    async fn die_serversuche_fragt_mit_text_wie_getippt_ueber_alle_mailboxen() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|methode, _| match methode {
+            "Email/query" => json!({ "ids": ["e1", "e2"] }),
+            _ => json!({ "list": [
+                // In zwei gesuchten Mailboxen: zwei Funde.
+                {
+                    "id": "e1", "subject": "Grüße", "from": [{ "email": "a@b.de" }],
+                    "receivedAt": "2026-12-14T10:00:00Z", "size": 10, "keywords": {},
+                    "mailboxIds": { "eingang": true, "archiv": true }
+                },
+                // Nur in einer Mailbox, nach der niemand gefragt hat.
+                email("e2", "fremd")
+            ]}),
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
+        let ergebnis = backend
+            .suchen(&["eingang".into(), "archiv".into()], "  Grüße Müller ", 25)
+            .await
+            .expect("suchen");
+
+        let mitschrift = mitschrift.lock().unwrap();
+        let (methode, anfrage) = &mitschrift[0];
+        assert_eq!(methode, "Email/query");
+        // Eingabe wie getippt (ohne Rand), keine Faltung, kein `inMailbox`.
+        assert_eq!(anfrage["filter"], json!({ "text": "Grüße Müller" }));
+        assert_eq!(anfrage["limit"], json!(25));
+        assert_eq!(anfrage["sort"][0]["property"], json!("receivedAt"));
+        let (methode, anfrage) = &mitschrift[1];
+        assert_eq!(methode, "Email/get");
+        assert_eq!(anfrage["ids"], json!(["e1", "e2"]));
+        assert!(
+            anfrage["properties"]
+                .as_array()
+                .expect("Eigenschaften")
+                .contains(&json!("mailboxIds"))
+        );
+
+        let mut orte: Vec<(String, String)> = ergebnis
+            .funde
+            .iter()
+            .map(|fund| (fund.pfad.clone(), fund.kopfzeilen.kennung.clone()))
+            .collect();
+        orte.sort();
+        assert_eq!(
+            orte,
+            vec![
+                ("archiv".to_owned(), "e1".to_owned()),
+                ("eingang".to_owned(), "e1".to_owned())
+            ]
+        );
+        assert_eq!(ergebnis.funde[0].kopfzeilen.betreff, "Grüße");
+        assert!(ergebnis.abgelehnt.is_empty());
+    }
+
+    #[tokio::test]
+    async fn eine_leere_serversuche_fragt_nicht_erst() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| json!({ "ids": [] }))).await;
+        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
+        let ergebnis = backend
+            .suchen(&["eingang".into()], "   ", 25)
+            .await
+            .expect("leer");
+        assert!(ergebnis.funde.is_empty());
+        assert!(mitschrift.lock().unwrap().is_empty());
+        // Kein Treffer: kein Email/get hinterher.
+        let ergebnis = backend
+            .suchen(&["eingang".into()], "nichts", 25)
+            .await
+            .expect("keins");
+        assert!(ergebnis.funde.is_empty());
+        let methoden: Vec<String> = mitschrift
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .collect();
+        assert_eq!(methoden, vec!["Email/query"]);
     }
 
     #[tokio::test]

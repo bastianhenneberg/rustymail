@@ -254,6 +254,28 @@ pub struct Fundort {
     pub uidvalidity: Option<u32>,
 }
 
+/// Eine Nachricht, die die Suche beim Server gefunden hat, mit dem Ordner,
+/// in dem sie liegt. Liegt dieselbe Email (JMAP) in zwei Mailboxen, sind das
+/// zwei Funde — lokal sind es auch zwei Nachrichten.
+#[derive(Debug, Clone)]
+pub struct Serverfund {
+    pub pfad: String,
+    pub kopfzeilen: Kopfzeilen,
+    /// Zu welchem Bestand die Kennung gehört (nur IMAP). Der Aufrufer legt
+    /// den Fund nur ab, wenn sie zu seiner gemerkten passt.
+    pub uidvalidity: Option<u32>,
+}
+
+/// Was eine Suche beim Server ergeben hat.
+#[derive(Debug, Clone, Default)]
+pub struct Serversuche {
+    pub funde: Vec<Serverfund>,
+    /// Ordner, die den Suchbefehl abgelehnt haben (IMAP `NO`/`BAD`, etwa ein
+    /// Ordner, den der Server gerade nicht öffnen mag, oder ein Zeichensatz,
+    /// den er nicht kennt). Die übrigen sind trotzdem durchsucht.
+    pub abgelehnt: Vec<String>,
+}
+
 /// Was der Kern von einem Postfach braucht — und nicht mehr.
 #[async_trait]
 pub trait Kontobackend: Send + Sync {
@@ -373,6 +395,24 @@ pub trait Kontobackend: Send + Sync {
     /// hält, verlässt sich nicht darauf.
     async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
         Ok(false)
+    }
+
+    /// Sucht beim Server in den Ordnern `pfade` nach `abfrage` — für Mails,
+    /// die lokal nicht liegen. Höchstens `anzahl` Funde je Ordner (IMAP) bzw.
+    /// insgesamt (JMAP), die neuesten zuerst.
+    ///
+    /// Die Eingabe geht so hinaus, wie sie getippt wurde: Der Server faltet
+    /// keine Umlaute wie die lokale Suche. Schickten wir die Suchform
+    /// („grusse"), fände er die Mail nicht, in der „Grüße" steht. Mehrere
+    /// Wörter müssen alle vorkommen, gleich wo. Ein Ordner, der den Befehl
+    /// ablehnt, steht in `abgelehnt` und bricht die Suche nicht ab.
+    async fn suchen(
+        &self,
+        _pfade: &[String],
+        _abfrage: &str,
+        _anzahl: u32,
+    ) -> Ergebnis<Serversuche> {
+        Err(Protokollfehler::NochNichtGebaut("Suche auf dem Server"))
     }
 
     /// Verschickt eine fertige Nachricht.
