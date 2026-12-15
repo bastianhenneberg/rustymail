@@ -27,6 +27,7 @@ pub mod fehler;
 pub mod kern;
 pub mod koerper;
 pub mod konto;
+mod neue_post;
 pub mod registrierung;
 pub mod schlummern;
 pub mod schreiben;
@@ -40,7 +41,7 @@ pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
 pub use beobachter::Beobachtung;
 pub use entwurf::{Entwurf, Entwurfsinhalt};
-pub use ereignis::{Ereignis, EreignisHoerer};
+pub use ereignis::{Ereignis, EreignisHoerer, NeueNachricht};
 pub use fehler::{Ergebnis, Fehler};
 pub use kern::{Einrichtung, Kern};
 pub use konto::{

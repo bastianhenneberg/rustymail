@@ -124,6 +124,10 @@ impl Kern {
                 was: "Gespräche zum Verschieben".to_owned(),
             });
         }
+        // Zurück in den Eingang gezogen ist keine neue Post.
+        if self.postbuch.ist_eingang(&nach_ordner_id) {
+            self.postbuch.selbst_eingeraeumt(&quittung.message_ids);
+        }
 
         // Gleich versuchen. Scheitert es, ist das kein Fehler für den
         // Aufrufer: Lokal stimmt alles, der nächste Abgleich nimmt es mit.
@@ -173,6 +177,10 @@ impl Kern {
     /// erscheinen wieder, sobald der Server erreichbar ist.
     pub async fn verschieben_rueckgaengig(&self, verschiebung: Verschiebung) -> Ergebnis<()> {
         let (konto_id, _) = zerlege(&verschiebung.von_ordner_id)?;
+        // Was zurück in den Eingang kommt, ist keine neue Post.
+        if self.postbuch.ist_eingang(&verschiebung.von_ordner_id) {
+            self.postbuch.selbst_eingeraeumt(&verschiebung.message_ids);
+        }
 
         {
             let speicher = self.speicher()?;

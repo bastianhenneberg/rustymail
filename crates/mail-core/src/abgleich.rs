@@ -12,6 +12,8 @@ use mail_proto::{Aenderungen, Flagge, Kopfzeilen, Stand};
 use mail_store::{Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicherfehler};
 use mail_sync::threading::{self, BekannteGespraeche, Eingang};
 
+use crate::ereignis::NeueNachricht;
+
 /// Wie weit der Betreff-Rückfall zurückschauen darf: vier Wochen.
 ///
 /// Ohne Grenze hängt eine Antwort mit dem Betreff „Angebot" an dem Vorgang,
@@ -46,6 +48,10 @@ impl BekannteGespraeche for Gedaechtnis<'_> {
 pub struct Ergebnis {
     pub geschrieben: usize,
     pub zusammengelegt: usize,
+    /// Was vor diesem Stapel nicht im Ordner lag und ungelesen ist —
+    /// ohne Entwürfe. Ob daraus eine Benachrichtigung wird, entscheidet
+    /// der Kern (Eingang? erster Abgleich?).
+    pub neu_ungelesen: Vec<NeueNachricht>,
 }
 
 /// Ordnet einen ganzen Stapel Kopfzeilen zu und schreibt ihn.
@@ -72,6 +78,10 @@ pub fn einordnen(
             gesendet_am: kopf.gesendet_am,
         })
         .collect();
+
+    // VOR dem Schreiben: Danach kennt der Bestand alles, und JMAP liefert
+    // auch geänderte Nachrichten mit, die nicht neu sind.
+    let bekannt: HashSet<String> = speicher.server_kennungen(ordner_id)?.into_iter().collect();
 
     let gruppierung = {
         let gedaechtnis = Gedaechtnis {
@@ -115,7 +125,38 @@ pub fn einordnen(
         zusammengelegt += speicher.threads_zusammenlegen(&[von.clone()], nach)?;
     }
 
-    Ok(Ergebnis { geschrieben: zeilen.len(), zusammengelegt })
+    // Das Gespräch, wie es nach dem Zusammenlegen heisst — sonst öffnete
+    // ein Klick auf die Benachrichtigung einen Schlüssel, den es nicht mehr
+    // gibt.
+    let endgueltig = |schluessel: &str| {
+        gruppierung
+            .zusammenlegen
+            .iter()
+            .find(|(von, _)| von == schluessel)
+            .map_or_else(|| schluessel.to_owned(), |(_, nach)| nach.clone())
+    };
+    let neu_ungelesen = kopfzeilen
+        .iter()
+        .zip(&zeilen)
+        .filter(|(kopf, _)| {
+            !bekannt.contains(&kopf.kennung)
+                && !kopf.flaggen.contains(&Flagge::Gelesen)
+                && !kopf.flaggen.contains(&Flagge::Entwurf)
+        })
+        .map(|(kopf, zeile)| NeueNachricht {
+            nachricht_id: zeile.id.clone(),
+            thread_id: endgueltig(&zeile.thread_schluessel),
+            von: kopf.von.clone(),
+            betreff: kopf.betreff.clone(),
+            gesendet_am: kopf.gesendet_am,
+        })
+        .collect();
+
+    Ok(Ergebnis {
+        geschrieben: zeilen.len(),
+        zusammengelegt,
+        neu_ungelesen,
+    })
 }
 
 /// Was ein Abgleich am lokalen Bestand verändert hat.
@@ -128,6 +169,8 @@ pub struct Angeglichen {
     pub flaggen: usize,
     /// Lokal entfernte Nachrichten (beim Server gelöscht oder verschoben).
     pub entfernt: usize,
+    /// Vorher unbekannt und ungelesen (siehe [`Ergebnis::neu_ungelesen`]).
+    pub neu_ungelesen: Vec<NeueNachricht>,
 }
 
 /// Prüft die UIDVALIDITY, die der Server gerade meldet, gegen die gemerkte.
@@ -185,7 +228,7 @@ pub fn seite_anwenden(
         entfernt = speicher.nachrichten_entfernen(ordner_id, &fehlend)?;
     }
 
-    einordnen(speicher, konto_id, ordner_id, kopfzeilen, jetzt_ms)?;
+    let eingeordnet = einordnen(speicher, konto_id, ordner_id, kopfzeilen, jetzt_ms)?;
 
     if let Some(stand) = stand {
         speicher.ordnerstand_merken(ordner_id, &als_ordnerstand(stand), jetzt_ms)?;
@@ -195,6 +238,7 @@ pub fn seite_anwenden(
         kopfzeilen: geliefert,
         flaggen: 0,
         entfernt,
+        neu_ungelesen: eingeordnet.neu_ungelesen,
     })
 }
 
@@ -226,14 +270,16 @@ pub fn aenderungen_anwenden(
     let flaggen = speicher.flaggen_angleichen(ordner_id, &staende)?;
 
     let geliefert = aenderungen.kopfzeilen.len();
+    let mut neu_ungelesen = Vec::new();
     if geliefert > 0 {
-        einordnen(
+        neu_ungelesen = einordnen(
             speicher,
             konto_id,
             ordner_id,
             aenderungen.kopfzeilen,
             jetzt_ms,
-        )?;
+        )?
+        .neu_ungelesen;
     }
 
     speicher.ordnerstand_merken(ordner_id, &als_ordnerstand(&aenderungen.stand), jetzt_ms)?;
@@ -242,6 +288,7 @@ pub fn aenderungen_anwenden(
         kopfzeilen: geliefert,
         flaggen,
         entfernt,
+        neu_ungelesen,
     })
 }
 
@@ -420,12 +467,24 @@ mod tests {
         )
         .expect("anwenden");
 
+        let thread_id = ergebnis
+            .neu_ungelesen
+            .first()
+            .map(|neu| neu.thread_id.clone())
+            .unwrap_or_default();
         assert_eq!(
             ergebnis,
             Angeglichen {
                 kopfzeilen: 1,
                 flaggen: 0,
-                entfernt: 0
+                entfernt: 0,
+                neu_ungelesen: vec![NeueNachricht {
+                    nachricht_id: format!("{ORDNER}/4"),
+                    thread_id,
+                    von: "a@beispiel.de".into(),
+                    betreff: "Nachricht 4".into(),
+                    gesendet_am: JETZT,
+                }],
             }
         );
         assert_eq!(bestand(&speicher).len(), 4);
@@ -550,5 +609,63 @@ mod tests {
         .expect("volle Seite");
         assert_eq!(ergebnis.entfernt, 2);
         assert_eq!(bestand(&speicher), vec![("3".into(), false, false)]);
+    }
+
+    /// JMAP liefert geänderte Nachrichten mit ihren Kopfzeilen mit. Die sind
+    /// nicht neu — sonst klingelte es bei jedem „gelesen“ vom Telefon.
+    #[test]
+    fn mitgelieferte_bekannte_nachricht_ist_nicht_neu() {
+        let mut speicher = eingelesen();
+        let ergebnis = aenderungen_anwenden(
+            &mut speicher,
+            "k1",
+            ORDNER,
+            Aenderungen {
+                // 2 ist bekannt und kommt (ungelesen) noch einmal mit.
+                kopfzeilen: vec![kopf("2", vec![]), kopf("4", vec![])],
+                stand: imap_stand(5, 4),
+                ..Aenderungen::default()
+            },
+            JETZT,
+        )
+        .expect("anwenden");
+
+        let neu: Vec<&str> = ergebnis
+            .neu_ungelesen
+            .iter()
+            .map(|neu| neu.nachricht_id.as_str())
+            .collect();
+        assert_eq!(neu, [format!("{ORDNER}/4")]);
+    }
+
+    /// Neu, aber schon gelesen (am Telefon, bevor dieser Abgleich lief) oder
+    /// ein Entwurf: nichts, wofür es klingeln sollte.
+    #[test]
+    fn neu_aber_gelesen_oder_entwurf_zaehlt_nicht() {
+        let mut speicher = eingelesen();
+        let ergebnis = aenderungen_anwenden(
+            &mut speicher,
+            "k1",
+            ORDNER,
+            Aenderungen {
+                kopfzeilen: vec![
+                    kopf("4", vec![Flagge::Gelesen]),
+                    kopf("5", vec![Flagge::Entwurf]),
+                    kopf("6", vec![Flagge::Markiert]),
+                ],
+                stand: imap_stand(7, 6),
+                ..Aenderungen::default()
+            },
+            JETZT,
+        )
+        .expect("anwenden");
+
+        let neu: Vec<&str> = ergebnis
+            .neu_ungelesen
+            .iter()
+            .map(|neu| neu.nachricht_id.as_str())
+            .collect();
+        assert_eq!(neu, [format!("{ORDNER}/6")]);
+        assert_eq!(bestand(&speicher).len(), 6, "geschrieben wird trotzdem alles");
     }
 }
