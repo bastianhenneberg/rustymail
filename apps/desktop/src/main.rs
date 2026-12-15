@@ -5074,6 +5074,25 @@ impl Postfach {
                 }))
         };
 
+        // Die Verschlüsselung beim Lesen folgt dem Port (143 = STARTTLS),
+        // wie beim Senden (587). Die Knöpfe setzen den Port; ein eigener
+        // Zustand daneben könnte ihm widersprechen.
+        let lese_starttls = felder.port.read(cx).value().trim() == "143";
+        let verschluesselungsknopf = |id: &'static str, text: &'static str, port: &'static str| {
+            let gewaehlt = lese_starttls == (port == "143");
+            Button::new(id)
+                .small()
+                .when(gewaehlt, |knopf| knopf.primary())
+                .when(!gewaehlt, |knopf| knopf.outline())
+                .label(text)
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.felder
+                        .port
+                        .update(cx, |feld, cx| feld.set_value(port, window, cx));
+                    cx.notify();
+                }))
+        };
+
         let mut formular = v_flex()
             .gap_2()
             .p_4()
@@ -5134,6 +5153,23 @@ impl Postfach {
                     &felder.port,
                     cx,
                 ))
+                .when(!jmap, |formular| {
+                    formular.child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(leise("Verschlüsselung beim Lesen", cx))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(verschluesselungsknopf("vs-tls", "TLS (993)", "993"))
+                                    .child(verschluesselungsknopf(
+                                        "vs-starttls",
+                                        "STARTTLS (143)",
+                                        "143",
+                                    )),
+                            ),
+                    )
+                })
                 .child(feld(
                     "Benutzername (leer = Adresse)".into(),
                     &felder.benutzer,
@@ -5159,7 +5195,7 @@ impl Postfach {
                     if jmap {
                         "Verschlüsselung: HTTPS."
                     } else {
-                        "Verschlüsselung: TLS (993 / 465), beim Senden auch STARTTLS (587)."
+                        "Senden: 465 mit TLS, 587 mit STARTTLS. Ohne Verschlüsselung meldet sich RustyMail nirgends an."
                     },
                     cx,
                 ))
