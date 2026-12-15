@@ -421,6 +421,30 @@ fn verweis_setzen_bearbeiten_entfernen() {
     assert_eq!(d.bloecke[0].laeufe, vec![lauf("Zur Seite gehen")]);
 }
 
+/// Was jemand in den Verweis-Dialog tippt (auch auf Android und iOS, #11455).
+#[test]
+fn verweis_aus_dem_dialog() {
+    let ziel = |eingabe: &str| verweis_vervollstaendigen(eingabe);
+    assert_eq!(ziel("example.org").as_deref(), Some("https://example.org"));
+    assert_eq!(
+        ziel(" https://example.org/a?b=1 ").as_deref(),
+        Some("https://example.org/a?b=1")
+    );
+    assert_eq!(
+        ziel("lena@localhost").as_deref(),
+        Some("mailto:lena@localhost")
+    );
+    assert_eq!(ziel("mailto:a@b.de").as_deref(), Some("mailto:a@b.de"));
+    // Gegenprobe: was kein Ziel sein darf.
+    assert_eq!(ziel("javascript:alert(1)"), None);
+    assert_eq!(ziel("javascript:alert(document.cookie)"), None);
+    assert_eq!(ziel("data:text/html,x"), None);
+    assert_eq!(ziel("file:///etc/passwd"), None);
+    assert_eq!(ziel("zwei woerter.de"), None);
+    assert_eq!(ziel(""), None);
+    assert_eq!(ziel("hallo"), None);
+}
+
 #[test]
 fn listen_einruecken_und_verlassen() {
     let mut d = Schreibdokument::aus_klartext("a\nb\nc");
