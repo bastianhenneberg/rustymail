@@ -19,6 +19,9 @@ pub struct Schlummerzeile {
     pub message_id: String,
     pub thread_schluessel: String,
     pub bis: i64,
+    /// Das Schlüsselwort beim Server. Leer, wenn der Server keine eigenen
+    /// behält: Dann kennt nur dieses Gerät die Weckzeit — und nur dieses
+    /// weckt. Ein anderes lässt das Gespräch liegen, statt zu raten.
     pub schluesselwort: String,
     pub geweckt_am: Option<i64>,
 }

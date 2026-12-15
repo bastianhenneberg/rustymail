@@ -1726,7 +1726,7 @@ impl Kern {
         Ok(sperren.entry(ordner_id.to_owned()).or_default().clone())
     }
 
-    fn gemerkte_backends(
+    pub(crate) fn gemerkte_backends(
         &self,
     ) -> Ergebnis<MutexGuard<'_, HashMap<String, Arc<dyn Kontobackend>>>> {
         self.backends.lock().map_err(|_| Fehler::Speicher {

@@ -1175,6 +1175,17 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    async fn eigene_schluesselwoerter(&self, pfad: &str) -> Ergebnis<bool> {
+        let pfad = pfad.to_owned();
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(&pfad).await.map_err(uebersetze)?;
+            Ok(postfach
+                .permanent_flags
+                .iter()
+                .any(|flagge| matches!(flagge, async_imap::types::Flag::MayCreate)))
+        })
+    }
+
     async fn ordner_sicherstellen(&self, name: &str) -> Ergebnis<String> {
         if name.is_empty()
             || !name

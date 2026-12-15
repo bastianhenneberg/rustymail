@@ -865,6 +865,12 @@ impl Kontobackend for JmapBackend {
             })
     }
 
+    /// JMAP kennt keine PERMANENTFLAGS: Schlüsselwörter sind Teil des
+    /// Protokolls (RFC 8621, 4.1.1), jede Mailbox trägt sie.
+    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+        Ok(true)
+    }
+
     async fn ordner_sicherstellen(&self, name: &str) -> Ergebnis<String> {
         let konto = self.konto_id().await?;
         let liste = self

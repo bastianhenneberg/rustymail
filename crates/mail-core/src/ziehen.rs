@@ -30,8 +30,12 @@ pub struct Verschiebung {
     /// Nachrichten ohne Message-ID. Sie sind verschoben, lassen sich aber
     /// nicht zurückholen — die Oberfläche sagt das, statt so zu tun.
     pub ohne_kennung: u32,
-    /// Beim Schlummern das gesetzte Schlüsselwort; sonst leer.
+    /// Beim Schlummern das gesetzte Schlüsselwort; sonst leer — auch dann,
+    /// wenn der Server keine eigenen Schlüsselwörter behält.
     pub schluesselwort: Option<String>,
+    /// Ob es ein Schlummern war. Nicht aus `schluesselwort` ablesbar: Ohne
+    /// Schlüsselwort beim Server schläft das Gespräch trotzdem, nur lokal.
+    pub geschlummert: bool,
 }
 
 pub(crate) fn speicherfehler(fehler: impl std::fmt::Display) -> Fehler {
@@ -80,6 +84,7 @@ impl Kern {
             message_ids: Vec::new(),
             ohne_kennung: 0,
             schluesselwort: None,
+            geschlummert: false,
         };
 
         {
@@ -140,7 +145,7 @@ impl Kern {
         {
             let speicher = self.speicher()?;
             for message_id in &verschiebung.message_ids {
-                if verschiebung.schluesselwort.is_some() {
+                if verschiebung.geschlummert {
                     speicher
                         .schlummer_vergessen(&konto_id, message_id)
                         .map_err(speicherfehler)?;

@@ -359,6 +359,14 @@ pub trait Kontobackend: Send + Sync {
         Err(Protokollfehler::NochNichtGebaut("Ordner anlegen"))
     }
 
+    /// Behält der Ordner eigene Schlüsselwörter wie `$schlummer-…`? Bei IMAP
+    /// nur, wenn PERMANENTFLAGS `\*` enthält — Exchange etwa lässt das
+    /// meist nicht zu. Ohne Antwort: nein. Wer nicht weiß, ob ein Wort
+    /// hält, verlässt sich nicht darauf.
+    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+        Ok(false)
+    }
+
     /// Verschickt eine fertige Nachricht.
     ///
     /// `absender` ist der Umschlag-Absender (SMTP `MAIL FROM`), nicht die
