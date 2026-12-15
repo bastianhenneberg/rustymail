@@ -2,20 +2,112 @@
 //!
 //! Der Kern sagt, WAS neu ist (`Ereignis::NeuePost`, nur wirklich neue,
 //! ungelesene Post im Eingang). Hier steht, OB und WIE es sich meldet: nur
-//! wenn das Fenster nicht vorn ist, nur wenn es in den Einstellungen an ist,
-//! und als eine Meldung je Konto, die sich ersetzt, statt sich zu stapeln.
+//! wenn das Fenster nicht vorn ist und nur wenn es in den Einstellungen an
+//! ist.
+//!
+//! **Ein Schub, eine Meldung.** Neue Post wartet kurz ([`SAMMELN`]): Was in
+//! der Zeit ankommt — der Server meldet drei Mails oft als drei Abgleiche
+//! binnen einer Sekunde —, wird zu „3 neue Nachrichten“. Was später kommt,
+//! bekommt eine eigene Meldung. Eine Meldung zu ERSETZEN ginge über die
+//! Kennung (`SystemNotification::tag`), aber GPUIs Linux-Umsetzung tut das
+//! nicht (kein `replaces_id`, `dismiss` ist leer): Kumulierte Meldungen
+//! stapelten sich dort als „1“, „2“, „3 neue Nachrichten“.
 //!
 //! Gezeigt wird über GPUI (`App::show_system_notification`): unter Linux
 //! die freedesktop-Benachrichtigungen über D-Bus (notify-rust, das GPUI
 //! selbst mitbringt), unter macOS und Windows GPUIs eigene Umsetzung. Geprüft
 //! ist nur Linux.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use mail_core::NeueNachricht;
 
 /// Wie viele Nachrichten eine Sammelmeldung einzeln nennt.
 const HOECHSTENS_GENANNT: usize = 3;
+
+/// So lange sammelt sich neue Post, bevor sie sich meldet.
+pub(crate) const SAMMELN: Duration = Duration::from_millis(1500);
+
+/// So viele gezeigte Meldungen merkt sich die App für den Klick. Ältere
+/// öffnen beim Klick nichts mehr — der Benachrichtigungsdienst hat sie
+/// meist längst weggeräumt.
+const GEMERKT_HOECHSTENS: usize = 50;
+
+/// Was eine gezeigte Meldung beim Klick öffnet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Gemeldet {
+    pub(crate) konto_id: String,
+    pub(crate) ordner_id: String,
+    pub(crate) nachrichten: Vec<NeueNachricht>,
+}
+
+/// Wartende und gezeigte Meldungen.
+#[derive(Default)]
+pub(crate) struct Postmeldungen {
+    wartend: Vec<Gemeldet>,
+    gemeldet: VecDeque<(String, Gemeldet)>,
+    nummer: u64,
+}
+
+impl Postmeldungen {
+    /// Merkt neue Post vor. `true`, wenn vorher nichts wartete — dann muss
+    /// jemand die Uhr stellen.
+    pub(crate) fn vormerken(
+        &mut self,
+        konto_id: String,
+        ordner_id: String,
+        nachrichten: Vec<NeueNachricht>,
+    ) -> bool {
+        let erste = self.wartend.is_empty();
+        match self
+            .wartend
+            .iter_mut()
+            .find(|warten| warten.konto_id == konto_id && warten.ordner_id == ordner_id)
+        {
+            Some(warten) => warten.nachrichten.extend(nachrichten),
+            None => self.wartend.push(Gemeldet {
+                konto_id,
+                ordner_id,
+                nachrichten,
+            }),
+        }
+        erste
+    }
+
+    /// Das Fenster kam nach vorn, oder es ist aus: Was wartet, hat sich
+    /// erledigt.
+    pub(crate) fn verwerfen(&mut self) {
+        self.wartend.clear();
+    }
+
+    /// Die Uhr ist abgelaufen: je Konto eine Meldung, mit ihrer Kennung.
+    pub(crate) fn faellig(&mut self) -> Vec<(String, Gemeldet)> {
+        let faellig: Vec<(String, Gemeldet)> = std::mem::take(&mut self.wartend)
+            .into_iter()
+            .filter(|gemeldet| !gemeldet.nachrichten.is_empty())
+            .map(|gemeldet| {
+                self.nummer += 1;
+                (format!("neue-post/{}", self.nummer), gemeldet)
+            })
+            .collect();
+        self.gemeldet.extend(faellig.iter().cloned());
+        while self.gemeldet.len() > GEMERKT_HOECHSTENS {
+            self.gemeldet.pop_front();
+        }
+        faellig
+    }
+
+    /// Was die angeklickte Meldung öffnet — einmal.
+    pub(crate) fn angeklickt(&mut self, kennung: &str) -> Option<Gemeldet> {
+        let stelle = self
+            .gemeldet
+            .iter()
+            .position(|(gemerkt, _)| gemerkt == kennung)?;
+        self.gemeldet.remove(stelle).map(|(_, gemeldet)| gemeldet)
+    }
+}
 
 /// Die Wahl in den Einstellungen. Wie die Darstellung Sache des Geräts,
 /// nicht des Kontos: ein Wort in einer Datei neben der Datenbank.
@@ -54,15 +146,6 @@ impl Benachrichtigungen {
         std::fs::write(&zwischen, if self.an { "an\n" } else { "aus\n" })?;
         std::fs::rename(zwischen, ziel)
     }
-}
-
-/// Eine Meldung je Konto: Die nächste ersetzt die vorige.
-pub(crate) fn kennung(konto_id: &str) -> String {
-    format!("neue-post/{konto_id}")
-}
-
-pub(crate) fn konto_aus_kennung(kennung: &str) -> Option<&str> {
-    kennung.strip_prefix("neue-post/")
 }
 
 /// Überschrift und Text. Eine Nachricht: Absender und Betreff. Mehrere:
@@ -131,9 +214,41 @@ mod tests {
     }
 
     #[test]
-    fn kennung_traegt_das_konto() {
-        assert_eq!(konto_aus_kennung(&kennung("k7")), Some("k7"));
-        assert_eq!(konto_aus_kennung("fremd"), None);
+    fn ein_schub_wird_eine_meldung_je_konto() {
+        let mut meldungen = Postmeldungen::default();
+        assert!(meldungen.vormerken("k1".into(), "k1/INBOX".into(), vec![neu("a", "A")]));
+        assert!(!meldungen.vormerken("k1".into(), "k1/INBOX".into(), vec![neu("b", "B")]));
+        assert!(!meldungen.vormerken("k2".into(), "k2/INBOX".into(), vec![neu("c", "C")]));
+
+        let faellig = meldungen.faellig();
+        let anzahl: Vec<(&str, usize)> = faellig
+            .iter()
+            .map(|(_, gemeldet)| (gemeldet.konto_id.as_str(), gemeldet.nachrichten.len()))
+            .collect();
+        assert_eq!(anzahl, [("k1", 2), ("k2", 1)]);
+        assert_ne!(faellig[0].0, faellig[1].0, "jede Meldung ihre Kennung");
+        assert!(meldungen.faellig().is_empty(), "danach wartet nichts mehr");
+
+        // Der nächste Schub stellt die Uhr wieder.
+        assert!(meldungen.vormerken("k1".into(), "k1/INBOX".into(), vec![neu("d", "D")]));
+    }
+
+    #[test]
+    fn klick_findet_seine_meldung_einmal() {
+        let mut meldungen = Postmeldungen::default();
+        meldungen.vormerken("k1".into(), "k1/INBOX".into(), vec![neu("a", "A")]);
+        let (kennung, gemeldet) = meldungen.faellig().remove(0);
+        assert_eq!(meldungen.angeklickt(&kennung), Some(gemeldet));
+        assert_eq!(meldungen.angeklickt(&kennung), None);
+        assert_eq!(meldungen.angeklickt("fremd"), None);
+    }
+
+    #[test]
+    fn verworfen_wird_nichts_gemeldet() {
+        let mut meldungen = Postmeldungen::default();
+        meldungen.vormerken("k1".into(), "k1/INBOX".into(), vec![neu("a", "A")]);
+        meldungen.verwerfen();
+        assert!(meldungen.faellig().is_empty());
     }
 
     #[test]

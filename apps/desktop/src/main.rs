@@ -1064,9 +1064,11 @@ struct Postfach {
     farbmodus: Farbmodus,
     /// Systembenachrichtigung bei neuer Post, an oder aus.
     benachrichtigungen: benachrichtigung::Benachrichtigungen,
-    /// Neue Post, die noch niemand gesehen hat: (Konto, Eingang, Nachricht).
-    /// Leer, sobald das Fenster vorn ist; daraus wird „3 neue Nachrichten“.
-    ungesehen: Vec<(String, String, mail_core::NeueNachricht)>,
+    /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
+    /// Klick (`benachrichtigung.rs`).
+    postmeldungen: benachrichtigung::Postmeldungen,
+    /// Die Uhr, nach der wartende Post sich meldet.
+    _meldeuhr: Option<Task<()>>,
     /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
     /// „Wie das System“.
     _erscheinungsbild: Subscription,
@@ -1171,7 +1173,8 @@ impl Postfach {
             benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
                 &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
             ),
-            ungesehen: Vec::new(),
+            postmeldungen: Default::default(),
+            _meldeuhr: None,
             _erscheinungsbild: cx.observe_window_appearance(window, |dies, window, cx| {
                 // Das Fenster meldet sich auch ohne echten Wechsel (beim
                 // Start mehrmals). Neu gefärbt wird nur, wenn sich etwas ändert.
@@ -1185,8 +1188,8 @@ impl Postfach {
             liste_bildlauf: UniformListScrollHandle::new(),
             _fensteraktiv: cx.observe_window_activation(window, |dies, window, _cx| {
                 if window.is_window_active() {
-                    // Wer hinsieht, hat die neue Post gesehen.
-                    dies.ungesehen.clear();
+                    // Wer hinsieht, sieht die neue Post in der Liste.
+                    dies.postmeldungen.verwerfen();
                 }
                 if window.is_window_active()
                     && let Some(beobachtung) = &dies.beobachtung
@@ -1396,7 +1399,7 @@ impl Postfach {
     fn benachrichtigungen_waehlen(&mut self, an: bool, cx: &mut Context<Self>) {
         self.benachrichtigungen = benachrichtigung::Benachrichtigungen { an };
         if !an {
-            self.ungesehen.clear();
+            self.postmeldungen.verwerfen();
         }
         if let Err(fehler) =
             self.benachrichtigungen
@@ -1414,8 +1417,8 @@ impl Postfach {
 
     /// Neue Post meldet sich als Systembenachrichtigung — nur wenn das
     /// Fenster nicht vorn ist (sonst sieht man sie in der Liste) und nur,
-    /// wenn es in den Einstellungen an ist. Eine Meldung je Konto: Kommt
-    /// mehr, bevor jemand hinsieht, ersetzt „3 neue Nachrichten“ die vorige.
+    /// wenn es in den Einstellungen an ist. Sie wartet kurz, damit ein Schub
+    /// eine Meldung wird (`benachrichtigung::SAMMELN`).
     fn neue_post(
         &mut self,
         konto_id: String,
@@ -1427,52 +1430,63 @@ impl Postfach {
         if !self.benachrichtigungen.an || window.is_window_active() {
             return;
         }
-        self.ungesehen.extend(
-            nachrichten
-                .into_iter()
-                .map(|neu| (konto_id.clone(), ordner_id.clone(), neu)),
-        );
-        let neue: Vec<mail_core::NeueNachricht> = self
-            .ungesehen
-            .iter()
-            .filter(|(konto, _, _)| *konto == konto_id)
-            .map(|(_, _, neu)| neu.clone())
-            .collect();
-        let konto = if self.konten.len() > 1 {
-            self.konten
-                .iter()
-                .find(|konto| konto.id == konto_id)
-                .map(|konto| konto.beschriftung.clone())
-        } else {
-            None
-        };
-        let (ueberschrift, text) = benachrichtigung::meldung(konto.as_deref(), &neue);
-        tracing::info!(anzahl = neue.len(), "Systembenachrichtigung: neue Post");
-        cx.show_system_notification(SystemNotification {
-            tag: benachrichtigung::kennung(&konto_id).into(),
-            title: ueberschrift.into(),
-            body: text.into(),
-            actions: Vec::new(),
-        });
+        if self
+            .postmeldungen
+            .vormerken(konto_id, ordner_id, nachrichten)
+        {
+            let uhr = cx.background_executor().timer(benachrichtigung::SAMMELN);
+            self._meldeuhr = Some(cx.spawn_in(window, async move |dies, cx| {
+                uhr.await;
+                dies.update_in(cx, |dies, window, cx| dies.post_melden(window, cx))
+                    .ok();
+            }));
+        }
     }
 
-    /// Ein Klick auf die Benachrichtigung holt das Fenster nach vorn und
-    /// öffnet, worum es ging: bei einer Nachricht das Gespräch, bei
-    /// mehreren den Eingang.
+    /// Die Uhr ist abgelaufen: je Konto eine Meldung. Kam das Fenster
+    /// inzwischen nach vorn, hat `verwerfen` die Warteschlange schon geleert.
+    fn post_melden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._meldeuhr = None;
+        if !self.benachrichtigungen.an || window.is_window_active() {
+            self.postmeldungen.verwerfen();
+            return;
+        }
+        for (kennung, gemeldet) in self.postmeldungen.faellig() {
+            let konto = if self.konten.len() > 1 {
+                self.konten
+                    .iter()
+                    .find(|konto| konto.id == gemeldet.konto_id)
+                    .map(|konto| konto.beschriftung.clone())
+            } else {
+                None
+            };
+            let (ueberschrift, text) =
+                benachrichtigung::meldung(konto.as_deref(), &gemeldet.nachrichten);
+            tracing::info!(
+                anzahl = gemeldet.nachrichten.len(),
+                "Systembenachrichtigung: neue Post"
+            );
+            cx.show_system_notification(SystemNotification {
+                tag: kennung.into(),
+                title: ueberschrift.into(),
+                body: text.into(),
+                actions: Vec::new(),
+            });
+        }
+    }
+
+    /// Ein Klick auf die Benachrichtigung öffnet, worum es ging: bei einer
+    /// Nachricht das Gespräch, bei mehreren den Eingang — und bittet, das
+    /// Fenster nach vorn zu holen. Ob der Compositor das ohne frische
+    /// Eingabe im Fenster erlaubt, entscheidet er (siehe GPUI `activate`).
     fn benachrichtigung_beantworten(window: &mut Window, cx: &mut Context<Self>) {
         let selbst = cx.weak_entity();
         let fenster = window.window_handle();
         cx.on_system_notification_response(move |antwort, cx| {
-            let Some(konto) = benachrichtigung::konto_aus_kennung(&antwort.tag) else {
-                return;
-            };
-            let konto = konto.to_owned();
             let selbst = selbst.clone();
             let _ = fenster.update(cx, |_, window, cx| {
-                // Erst öffnen, dann nach vorn: Das Nach-vorn-Kommen leert
-                // `ungesehen`, und dann wüsste niemand mehr, was es war.
                 let _ = selbst.update(cx, |dies, cx| {
-                    dies.benachrichtigung_geklickt(konto, window, cx)
+                    dies.benachrichtigung_geklickt(&antwort.tag, window, cx)
                 });
                 window.activate_window();
             });
@@ -1481,44 +1495,32 @@ impl Postfach {
 
     fn benachrichtigung_geklickt(
         &mut self,
-        konto: String,
+        kennung: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut eintraege: Vec<(String, mail_core::NeueNachricht)> = Vec::new();
-        self.ungesehen.retain(|(konto_id, ordner_id, neu)| {
-            if *konto_id == konto {
-                eintraege.push((ordner_id.clone(), neu.clone()));
-            }
-            *konto_id != konto
-        });
-        tracing::info!(anzahl = eintraege.len(), "Benachrichtigung angeklickt");
+        let Some(gemeldet) = self.postmeldungen.angeklickt(kennung) else {
+            tracing::info!(%kennung, "Benachrichtigung angeklickt, aber nicht mehr bekannt");
+            return;
+        };
+        tracing::info!(
+            anzahl = gemeldet.nachrichten.len(),
+            "Benachrichtigung angeklickt"
+        );
         if self.einstellungen.is_some() {
             self.einstellungen_schliessen(cx);
         }
-        if self.gewaehltes_konto.as_deref() != Some(konto.as_str()) {
+        if self.gewaehltes_konto.as_deref() != Some(gemeldet.konto_id.as_str()) {
             // Ein anderes Konto: Wählen öffnet dessen Eingang.
-            return self.konto_waehlen(konto, window, cx);
+            return self.konto_waehlen(gemeldet.konto_id, window, cx);
         }
-        let eingang = eintraege
-            .first()
-            .map(|(ordner, _)| ordner.clone())
-            .or_else(|| {
-                self.ordner
-                    .iter()
-                    .find(|ordner| ordner.rolle == Ordnerrolle::Eingang)
-                    .map(|ordner| ordner.id.clone())
-            });
-        let Some(eingang) = eingang else {
-            return;
-        };
-        if self.gewaehlter_ordner.as_deref() != Some(eingang.as_str())
+        if self.gewaehlter_ordner.as_deref() != Some(gemeldet.ordner_id.as_str())
             || self.suchergebnis.is_some()
         {
-            self.ordner_waehlen(eingang.clone(), window, cx);
+            self.ordner_waehlen(gemeldet.ordner_id.clone(), window, cx);
         }
-        if let [(_, eine)] = eintraege.as_slice() {
-            self.gespraech_oeffnen(eingang, eine.thread_id.clone(), window, cx);
+        if let [eine] = gemeldet.nachrichten.as_slice() {
+            self.gespraech_oeffnen(gemeldet.ordner_id, eine.thread_id.clone(), window, cx);
         }
     }
 
