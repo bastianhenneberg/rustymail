@@ -124,140 +124,54 @@ struct Adressteile {
     /// `https://`
     schema: String,
     benutzer: Option<String>,
-    /// Klein, in ASCII (Punycode für Sonderzeichen).
+    /// Klein, in ASCII (`xn--…` für Sonderzeichen).
     rechner: String,
-    /// Port, Pfad, Abfrage, Anker — wie sie dastehen.
+    /// Port, Pfad, Abfrage, Anker — so, wie der Browser sie aufruft.
     rest: String,
-    /// Der Rechner stand nicht in ASCII da.
+    /// Der Rechner ist ein internationalisierter Name (`xn--`).
     idn: bool,
 }
 
+/// Zerlegt mit `url` (WHATWG-Regeln), nicht von Hand: An einer
+/// Sicherheitsstelle muss die Prüfung denselben Rechner sehen, den der
+/// Browser öffnet — auch bei `\` statt `/`, Tabs in der Adresse,
+/// Prozentkodierung oder Zahlenformen von IP-Adressen. Den Rechner liefert
+/// `url` schon klein und in ASCII (IDNA über `idna`).
 fn zerlegen(adresse: &str) -> Option<Adressteile> {
-    let adresse = adresse.trim();
-    let (schema, rest) = adresse.split_once("://")?;
-    if !schema.eq_ignore_ascii_case("http") && !schema.eq_ignore_ascii_case("https") {
+    let url = url::Url::parse(adresse.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
-    let ende = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
-    let (autoritaet, hinten) = rest.split_at(ende);
-    let (benutzer, rechner_port) = match autoritaet.rsplit_once('@') {
-        Some((benutzer, rechner)) => (Some(benutzer.to_owned()), rechner),
-        None => (None, autoritaet),
-    };
-    let (rechner, port) = if rechner_port.starts_with('[') {
-        // IPv6: bis zur schliessenden Klammer.
-        let schluss = rechner_port
-            .find(']')
-            .map_or(rechner_port.len(), |stelle| stelle + 1);
-        rechner_port.split_at(schluss)
-    } else {
-        let doppelpunkt = rechner_port.find(':').unwrap_or(rechner_port.len());
-        rechner_port.split_at(doppelpunkt)
-    };
-    let rechner = rechner.trim_end_matches('.');
+    let rechner = url.host_str()?.trim_end_matches('.').to_owned();
     if rechner.is_empty() {
         return None;
     }
-    let idn = !rechner.is_ascii();
+    let benutzer = match (url.username(), url.password()) {
+        ("", None) => None,
+        (name, None) => Some(name.to_owned()),
+        (name, Some(kennwort)) => Some(format!("{name}:{kennwort}")),
+    };
+    let idn = rechner.split('.').any(|marke| marke.starts_with("xn--"));
     Some(Adressteile {
-        schema: format!("{schema}://"),
+        schema: format!("{}://", url.scheme()),
         benutzer,
-        rechner: als_ascii(rechner),
-        rest: format!("{port}{hinten}"),
+        rest: url[url::Position::AfterHost..].to_owned(),
+        rechner,
         idn,
     })
 }
 
-/// Ein Rechnername klein und in ASCII: jede Marke mit Sonderzeichen als
-/// `xn--` + Punycode (RFC 3492). Die volle IDNA-Abbildung (NFC, Faltung)
-/// fehlt — für Anzeige und Vergleich reicht Kleinschreibung.
+/// Ein Rechnername klein und in ASCII (`bücher.de` → `xn--bcher-kva.de`),
+/// nach UTS #46 über `idna` — wie im Browser. Was `idna` ablehnt, bleibt
+/// klein geschrieben stehen.
 fn als_ascii(rechner: &str) -> String {
-    rechner
-        .split(['.', '。', '．', '｡'])
-        .map(|marke| {
-            let marke = marke.to_lowercase();
-            if marke.is_ascii() {
-                marke
-            } else {
-                punycode(&marke).map_or(marke, |kodiert| format!("xn--{kodiert}"))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-/// Punycode-Kodierung nach RFC 3492, Abschnitt 6.3.
-fn punycode(eingabe: &str) -> Option<String> {
-    const BASIS: u32 = 36;
-    const T_MIN: u32 = 1;
-    const T_MAX: u32 = 26;
-    const SCHRAEG: u32 = 38;
-    const DAEMPFUNG: u32 = 700;
-    fn anpassen(mut delta: u32, punkte: u32, erstes: bool) -> u32 {
-        delta /= if erstes { DAEMPFUNG } else { 2 };
-        delta += delta / punkte;
-        let mut k = 0;
-        while delta > ((BASIS - T_MIN) * T_MAX) / 2 {
-            delta /= BASIS - T_MIN;
-            k += BASIS;
-        }
-        k + (BASIS - T_MIN + 1) * delta / (delta + SCHRAEG)
-    }
-    fn ziffer(wert: u32) -> char {
-        char::from(if wert < 26 {
-            b'a' + wert as u8
-        } else {
-            b'0' + (wert - 26) as u8
-        })
-    }
-    let zeichen: Vec<u32> = eingabe.chars().map(u32::from).collect();
-    let mut ausgabe: String = eingabe.chars().filter(char::is_ascii).collect();
-    let grund = ausgabe.len() as u32;
-    let mut h = grund;
-    if grund > 0 {
-        ausgabe.push('-');
-    }
-    let (mut n, mut delta, mut bias) = (128u32, 0u32, 72u32);
-    while (h as usize) < zeichen.len() {
-        let m = *zeichen.iter().filter(|&&c| c >= n).min()?;
-        delta = delta.checked_add((m - n).checked_mul(h + 1)?)?;
-        n = m;
-        for &c in &zeichen {
-            if c < n {
-                delta = delta.checked_add(1)?;
-            }
-            if c == n {
-                let mut q = delta;
-                let mut k = BASIS;
-                loop {
-                    let t = if k <= bias {
-                        T_MIN
-                    } else if k >= bias + T_MAX {
-                        T_MAX
-                    } else {
-                        k - bias
-                    };
-                    if q < t {
-                        break;
-                    }
-                    ausgabe.push(ziffer(t + (q - t) % (BASIS - t)));
-                    q = (q - t) / (BASIS - t);
-                    k += BASIS;
-                }
-                ausgabe.push(ziffer(q));
-                bias = anpassen(delta, h + 1, h == grund);
-                delta = 0;
-                h += 1;
-            }
-        }
-        delta += 1;
-        n += 1;
-    }
-    Some(ausgabe)
+    idna::domain_to_ascii(rechner).unwrap_or_else(|_| rechner.to_lowercase())
 }
 
 /// Zweistufige öffentliche Endungen, unter denen man selbst registriert
-/// (`example.co.uk`). Bewusst kurz, ohne Public Suffix List.
+/// (`example.co.uk`). Bewusst kurz und bewusst **ohne Public Suffix List**:
+/// Fehlt eine Endung, vergleicht die Prüfung darunter zu grob; das Ziel
+/// steht in der Rückfrage trotzdem immer vollständig da.
 const ZWEISTUFIG: &[&str] = &[
     "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "com.au",
     "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp", "ac.jp",
@@ -482,7 +396,7 @@ pub(crate) fn statuszeile(ziel: String, cx: &mut Context<Postfach>) -> AnyElemen
 #[cfg(test)]
 mod tests {
     // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
-    use super::{Rueckfrage, Warnung, domain_im_text, punycode, registrierbar, zerlegen};
+    use super::{Rueckfrage, Warnung, als_ascii, domain_im_text, registrierbar, zerlegen};
 
     fn rechner(adresse: &str) -> Option<String> {
         zerlegen(adresse).map(|teile| teile.rechner)
@@ -501,18 +415,39 @@ mod tests {
         assert_eq!(rechner("javascript:alert(1)"), None);
     }
 
+    /// `idna` kodiert nach RFC 3492 — hier mitgeprüft, weil die Anzeige
+    /// in der Rückfrage davon abhängt.
     #[test]
     fn punycode_nach_rfc_3492() {
-        assert_eq!(punycode("bücher").as_deref(), Some("bcher-kva"));
-        assert_eq!(punycode("münchen").as_deref(), Some("mnchen-3ya"));
+        assert_eq!(als_ascii("bücher.de"), "xn--bcher-kva.de");
+        assert_eq!(als_ascii("MÜNCHEN.de"), "xn--mnchen-3ya.de");
         // „pаypal“ mit kyrillischem а (U+0430).
-        assert_eq!(punycode("p\u{430}ypal").as_deref(), Some("pypal-4ve"));
+        assert_eq!(als_ascii("p\u{430}ypal.com"), "xn--pypal-4ve.com");
         // Beispiel (A) aus RFC 3492, 7.1 (Arabisch).
         assert_eq!(
-            punycode("\u{644}\u{64A}\u{647}\u{645}\u{627}\u{628}\u{62A}\u{643}\u{644}\u{645}\u{648}\u{634}\u{639}\u{631}\u{628}\u{64A}\u{61F}")
-                .as_deref(),
-            Some("egbpdaj6bu4bxfgehfvwxn")
+            als_ascii(
+                "\u{644}\u{64A}\u{647}\u{645}\u{627}\u{628}\u{62A}\u{643}\u{644}\u{645}\u{648}\u{634}\u{639}\u{631}\u{628}\u{64A}\u{61F}"
+            ),
+            "xn--egbpdaj6bu4bxfgehfvwxn"
         );
+    }
+
+    /// Was ein Browser aus einer verbogenen Adresse macht, sieht auch die
+    /// Prüfung.
+    #[test]
+    fn zerlegt_wie_der_browser() {
+        // Rückwärtsstrich gilt bei http(s) als Schrägstrich.
+        assert_eq!(
+            rechner("https://evil.com\\@sparkasse.de/").as_deref(),
+            Some("evil.com")
+        );
+        // Zahlenform einer IP-Adresse.
+        assert_eq!(rechner("http://0x7f.1/").as_deref(), Some("127.0.0.1"));
+        // Tab und Zeilenumbruch fallen weg.
+        assert_eq!(rechner("https://bank\t.de/").as_deref(), Some("bank.de"));
+        // Kennwort im Benutzerteil.
+        let teile = zerlegen("https://a.de:geheim@evil.com/").unwrap();
+        assert_eq!(teile.benutzer.as_deref(), Some("a.de:geheim"));
     }
 
     #[test]
