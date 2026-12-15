@@ -10,10 +10,15 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod entwuerfe;
 mod konten;
 mod nachrichten;
 mod suche;
 mod warteschlange;
+pub use entwuerfe::{
+    Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
+    Gespeichert, Serverentwurf,
+};
 pub use konten::KontoZeile;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
@@ -31,6 +36,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("003_absendername", include_str!("schema/003_absendername.sql")),
     ("004_abgleich_stand", include_str!("schema/004_abgleich_stand.sql")),
     ("005_suche", include_str!("schema/005_suche.sql")),
+    ("006_entwuerfe", include_str!("schema/006_entwuerfe.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::zeitpunkt;
 use crate::{
-    Aenderungen, Ergebnis, Flagge, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
+    Aenderungen, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
     Protokollfehler, Seite, Stand,
 };
 
@@ -755,6 +755,116 @@ impl Kontobackend for JmapBackend {
             .map(|_| ())
     }
 
+    /// JMAP nennt die Kennung gleich beim Einlegen — kein Suchen nötig.
+    async fn anhaengen_und_finden(
+        &self,
+        pfad: &str,
+        roh: &[u8],
+        empfangen_am: i64,
+        flaggen: &[Flagge],
+        _message_id: &str,
+    ) -> Ergebnis<Option<Fundort>> {
+        let woerter: Vec<String> = flaggen.iter().map(als_schluesselwort).collect();
+        let kennung = self.einlegen(pfad, roh, empfangen_am, &woerter).await?;
+        Ok(Some(Fundort {
+            kennung,
+            uidvalidity: None,
+        }))
+    }
+
+    /// Über die neuesten Nachrichten des Ordners und nicht über den Filter
+    /// `header`: Den muss ein Server nicht können (RFC 8621 §4.4.1). Gesucht
+    /// wird nur eine eben erst eingelegte Nachricht.
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
+        let konto = self.konto_id().await?;
+        let treffer = self
+            .aufrufen(
+                "Email/query",
+                json!({
+                    "accountId": konto,
+                    "filter": { "inMailbox": pfad },
+                    "sort": [{ "property": "receivedAt", "isAscending": false }],
+                    "limit": 200
+                }),
+            )
+            .await?;
+        let kennungen = treffer.get("ids").cloned().unwrap_or_else(|| json!([]));
+        if kennungen.as_array().is_none_or(Vec::is_empty) {
+            return Ok(Vec::new());
+        }
+        let nachrichten = self
+            .aufrufen(
+                "Email/get",
+                json!({ "accountId": konto, "ids": kennungen, "properties": ["id", "messageId"] }),
+            )
+            .await?;
+        Ok(nachrichten
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|eintrag| {
+                eintrag
+                    .get("messageId")
+                    .and_then(Value::as_array)
+                    .is_some_and(|liste| liste.iter().any(|id| id == message_id))
+            })
+            .filter_map(|eintrag| eintrag.get("id").and_then(Value::as_str))
+            .map(|kennung| Fundort {
+                kennung: kennung.to_owned(),
+                uidvalidity: None,
+            })
+            .collect())
+    }
+
+    async fn endgueltig_loeschen(&self, _pfad: &str, fundort: &Fundort) -> Ergebnis<bool> {
+        let konto = self.konto_id().await?;
+        let antwort = self
+            .aufrufen(
+                "Email/set",
+                json!({ "accountId": konto, "destroy": [fundort.kennung] }),
+            )
+            .await?;
+        let fehler = antwort
+            .get("notDestroyed")
+            .and_then(|liste| liste.get(&fundort.kennung))
+            .map(|fehler| {
+                fehler
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unbekannt")
+                    .to_owned()
+            });
+        match fehler.as_deref() {
+            // Schon weg ist auch weg.
+            None | Some("notFound") => Ok(true),
+            Some(art) => Err(Protokollfehler::Unerwartet(format!(
+                "{} nicht gelöscht: {art}",
+                fundort.kennung
+            ))),
+        }
+    }
+
+    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String> {
+        let konto = self.konto_id().await?;
+        let antwort = self
+            .aufrufen(
+                "Mailbox/set",
+                json!({
+                    "accountId": konto,
+                    "create": { "neu": { "name": "Drafts", "role": "drafts" } }
+                }),
+            )
+            .await?;
+        antwort
+            .pointer("/created/neu/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                Protokollfehler::Unerwartet("Der Entwürfe-Ordner ließ sich nicht anlegen".to_owned())
+            })
+    }
+
     /// Senden heisst bei JMAP: die Nachricht erst als Entwurf einlegen, dann
     /// einliefern. Der Entwurf wird nach geglückter Einlieferung vom Server
     /// selbst gelöscht (`onSuccessDestroyEmail`) — die Kopie in „Gesendet"
@@ -1203,6 +1313,46 @@ mod tests {
             zustand: Some(zustand.into()),
             ..Stand::default()
         }
+    }
+
+    #[tokio::test]
+    async fn loeschen_nimmt_schon_weg_als_erfolg_und_meldet_alles_andere() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|_, argumente| {
+            match argumente.pointer("/destroy/0").and_then(Value::as_str) {
+                Some("weg") => json!({ "notDestroyed": { "weg": { "type": "notFound" } } }),
+                Some("gesperrt") => json!({ "notDestroyed": { "gesperrt": { "type": "forbidden" } } }),
+                _ => json!({ "destroyed": ["da"] }),
+            }
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
+        let ort = |kennung: &str| Fundort {
+            kennung: kennung.to_owned(),
+            uidvalidity: None,
+        };
+        assert!(backend.endgueltig_loeschen("d", &ort("da")).await.expect("da"));
+        assert!(backend.endgueltig_loeschen("d", &ort("weg")).await.expect("weg"));
+        assert!(backend.endgueltig_loeschen("d", &ort("gesperrt")).await.is_err());
+        assert!(mitschrift.lock().unwrap().iter().all(|(m, _)| m == "Email/set"));
+    }
+
+    #[tokio::test]
+    async fn die_message_id_findet_genau_ihre_nachricht() {
+        let (basis, _) = nachahmer(Arc::new(|methode, _| match methode {
+            "Email/query" => json!({ "ids": ["e1", "e2"] }),
+            _ => json!({ "list": [
+                { "id": "e1", "messageId": ["entwurf.a.1@rustymail"] },
+                { "id": "e2", "messageId": null }
+            ]}),
+        }))
+        .await;
+        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
+        let treffer = backend
+            .nach_message_id("d", "entwurf.a.1@rustymail")
+            .await
+            .expect("suchen");
+        assert_eq!(treffer.len(), 1);
+        assert_eq!(treffer[0].kennung, "e1");
     }
 
     #[tokio::test]

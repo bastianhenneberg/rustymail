@@ -206,6 +206,45 @@ GreenMail nimmt als XOAUTH2-Token das Passwort des Nutzers:
 cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads=1
 ```
 
+## Entwürfe und Signatur
+
+Wer schreibt, verliert nichts. Die Schreibmaske sichert still: nach einer
+Pause im Tippen (0,8 s, spätestens alle 5 s) auf dieses Gerät, nach 10 s Ruhe
+und beim Schließen auch zum Server, in den Ordner mit der Rolle Entwürfe.
+Schließen fragt nicht; was in der Maske stand, liegt danach dort. „Verwerfen"
+ist ein eigener Knopf. Eine Antwort, in der niemand etwas geschrieben hat, wird
+kein Entwurf. Ein Klick auf eine Zeile in „Entwürfe" öffnet die Maske wieder,
+auch für Entwürfe von anderen Geräten und Programmen.
+
+**Maßgeblich ist die Fassung auf dem Gerät** (Tabelle `entwuerfe`). Sie
+übernimmt beim ersten Sichern alles, was sie von der beantworteten Mail
+braucht (Bezug, Kette, weitergeleitete Anhänge). Wer eine Woche später
+weiterschreibt, hat das Original vielleicht längst archiviert. Gesendet wird
+aus dieser Fassung (`Kern::entwurf_senden`); danach ist der Entwurf weg.
+
+**Beim Server** ist jede Fassung eine neue Nachricht (IMAP `APPEND` mit
+`\Draft`, JMAP `Email/set` mit `$draft`). Ersetzen heißt: erst die neue
+ablegen, dann die alte endgültig löschen. Bricht es dazwischen ab, liegen kurz
+zwei da, aber nie keine. Gelöscht wird nur, was nachweislich die eigene Kopie
+ist: über UID und UIDVALIDITY (bei IMAP `UID EXPUNGE`, ohne UIDPLUS nur, wenn
+nichts Fremdes zum Löschen vorgemerkt ist) oder über eine Message-Id, die
+dieses Gerät für genau diese Fassung vergeben hat
+(`entwurf.<id>.<einmalig>@rustymail`). Was liegen blieb, holt jeder Abgleich
+nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
+
+**Grenzen:** Hier gibt es nur Klartext. Ein HTML-Entwurf aus einem anderen
+Programm verliert beim Weiterschreiben seine Formatierung (die Maske sagt das).
+Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie beim Server;
+auf dem Gerät stehen sie.
+
+**Signatur** je Konto in den Kontoeinstellungen, Klartext. Sie steht unter
+neuen Mails und bei Antworten und Weiterleitungen über dem Zitat, mit dem
+Trenner „-- " (RFC 3676), an dem andere Programme sie erkennen.
+
+```sh
+cargo test -p mail-core --test entwuerfe_gegen_greenmail -- --ignored --test-threads=1
+```
+
 ## Regeln, die nicht verhandelbar sind
 
 **An der FFI-Grenze.** Keine Panik nach draußen — eine Panik über `extern "C"`

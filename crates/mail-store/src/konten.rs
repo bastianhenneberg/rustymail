@@ -115,6 +115,8 @@ impl Speicher {
         // Die Suche geht über die Kaskade mit: ordner → nachrichten →
         // suchtext, und deren Auslöser nimmt den Index mit (Fassung 5).
         verbindung.execute("DELETE FROM ordner WHERE konto_id = ?1", [id])?;
+        // Entwürfe sind kein Bestand vom Server und bleiben.
+        self.entwurf_kopien_vergessen(id)?;
         Ok(())
     }
 

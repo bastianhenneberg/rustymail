@@ -246,6 +246,14 @@ pub trait Klingel: Send {
     async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung>;
 }
 
+/// Wo eine Nachricht in ihrem Ordner liegt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fundort {
+    pub kennung: String,
+    /// Zu welchem Bestand die Kennung gehört (nur IMAP).
+    pub uidvalidity: Option<u32>,
+}
+
 /// Was der Kern von einem Postfach braucht — und nicht mehr.
 #[async_trait]
 pub trait Kontobackend: Send + Sync {
@@ -301,6 +309,47 @@ pub trait Kontobackend: Send + Sync {
     /// Server die UID der eingelegten Nachricht nicht, und eine erfundene
     /// wäre schlimmer als keine.
     async fn anhaengen(&self, pfad: &str, roh: &[u8], empfangen_am: i64, flaggen: &[Flagge]) -> Ergebnis<()>;
+
+    /// Wie `anhaengen`, und sagt, wo die Nachricht jetzt liegt. Für
+    /// Entwürfe: Deren nächste Fassung muss die vorige wieder wegräumen.
+    ///
+    /// `message_id` (ohne spitze Klammern) muss je Aufruf einmalig sein und in
+    /// `roh` stehen; darüber wird sie wiedergefunden. `None` heisst: Sie
+    /// liegt dort, aber der Server verrät nicht wo. Das ist kein Fehler —
+    /// wer es dafür hielte, legte sie ein zweites Mal ein.
+    async fn anhaengen_und_finden(
+        &self,
+        pfad: &str,
+        roh: &[u8],
+        empfangen_am: i64,
+        flaggen: &[Flagge],
+        message_id: &str,
+    ) -> Ergebnis<Option<Fundort>> {
+        self.anhaengen(pfad, roh, empfangen_am, flaggen).await?;
+        Ok(self
+            .nach_message_id(pfad, message_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .next())
+    }
+
+    /// Alle Nachrichten des Ordners mit dieser Message-Id.
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>>;
+
+    /// Löscht EINE Nachricht endgültig, ohne Papierkorb. Kann der Server
+    /// nicht gezielt löschen (IMAP ohne UIDPLUS), wird sie nur als gelöscht
+    /// markiert — ein nacktes EXPUNGE nähme Fremdes mit. Nur für überholte
+    /// Fassungen eigener Entwürfe — alles andere wird verschoben.
+    ///
+    /// `false` heisst: nicht gelöscht, weil der Ordner inzwischen einen
+    /// anderen Bestand hat und die Kennung eine fremde Nachricht träfe. Gibt
+    /// es die Nachricht nicht mehr, ist das ein Erfolg.
+    async fn endgueltig_loeschen(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<bool>;
+
+    /// Legt den Entwürfe-Ordner an und gibt seine Kennung zurück. Nur rufen,
+    /// wenn der Server keinen hat.
+    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String>;
 
     /// Verschickt eine fertige Nachricht.
     ///
