@@ -797,7 +797,7 @@ impl Kern {
         backend
             .senden(&versand, &konto.adresse, &empfaenger)
             .await?;
-        crate::versand::haken(kennung, crate::versand::Sendestelle::NachDemEinliefern)?;
+        crate::versand::haken(kennung, crate::versand::Sendestelle::Eingeliefert)?;
 
         // Gmail und Microsoft legen selbst ab, was über ihren Postausgang
         // geht. Eine zweite Kopie stünde doppelt in „Gesendet".

@@ -35,11 +35,11 @@ use crate::schreiben;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sendestelle {
     /// Der Versuch ist vermerkt, eingeliefert ist noch nichts.
-    NachDemVormerken,
+    Vorgemerkt,
     /// Der Server hat die Mail angenommen; „Gesendet" kennt sie noch nicht.
-    NachDemEinliefern,
+    Eingeliefert,
     /// Sie liegt in „Gesendet"; der Entwurf steht noch.
-    NachDerAblage,
+    Abgelegt,
 }
 
 #[cfg(feature = "test-support")]
@@ -146,7 +146,7 @@ impl Kern {
         {
             return Err(nicht_da(&entwurf_id));
         }
-        haken(&kennung, Sendestelle::NachDemVormerken)?;
+        haken(&kennung, Sendestelle::Vorgemerkt)?;
 
         let eingeliefert = self
             .einliefern_als(
@@ -181,7 +181,7 @@ impl Kern {
                 .map_err(speicherfehler)?;
             return Err(fehler);
         }
-        haken(&kennung, Sendestelle::NachDerAblage)?;
+        haken(&kennung, Sendestelle::Abgelegt)?;
         self.als_gesendet_beenden(&entwurf_id)
     }
 

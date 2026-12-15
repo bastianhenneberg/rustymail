@@ -208,7 +208,7 @@ async fn aufraeumen(d: &Durchgang) {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn absturz_vor_dem_einliefern_die_person_entscheidet_und_es_kommt_eine_an() {
-    let d = durchgang(Sendestelle::NachDemVormerken).await;
+    let d = durchgang(Sendestelle::Vorgemerkt).await;
     let (vorschau, seit) = d.nach_neustart.clone().expect("der Entwurf steht noch");
     assert_eq!(vorschau, VERSAND_UNKLAR);
     assert!(seit.is_some());
@@ -232,7 +232,7 @@ async fn absturz_vor_dem_einliefern_die_person_entscheidet_und_es_kommt_eine_an(
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn absturz_nach_dem_einliefern_sendet_nie_ein_zweites_mal() {
-    let d = durchgang(Sendestelle::NachDemEinliefern).await;
+    let d = durchgang(Sendestelle::Eingeliefert).await;
     let (vorschau, seit) = d.nach_neustart.clone().expect("der Entwurf steht noch");
     assert_eq!(vorschau, VERSAND_UNKLAR);
     assert!(seit.is_some());
@@ -260,7 +260,7 @@ async fn absturz_nach_dem_einliefern_sendet_nie_ein_zweites_mal() {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn absturz_nach_der_ablage_schliesst_den_entwurf_von_selbst() {
-    let d = durchgang(Sendestelle::NachDerAblage).await;
+    let d = durchgang(Sendestelle::Abgelegt).await;
     assert_eq!(
         d.nach_neustart, None,
         "in „Gesendet“ gefunden, also beendet"
