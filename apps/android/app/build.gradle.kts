@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -30,6 +32,27 @@ ktlint {
  */
 val testserver: Boolean = providers.gradleProperty("testserver").orNull == "true"
 
+/**
+ * Der Upload-Schlüssel liegt nie im Repo. `signing.properties` (storeFile,
+ * storePassword, keyAlias, keyPassword) steht unter
+ * ~/.local/share/rustymail-signing/ oder dort, wohin RUSTYMAIL_SIGNING zeigt.
+ * Fehlt sie, baut Release wie bisher unsigniert — CI und andere Rechner
+ * brechen nicht.
+ */
+val signierung: Properties? =
+    File(
+        providers.environmentVariable("RUSTYMAIL_SIGNING").orNull
+            ?: "${System.getProperty("user.home")}/.local/share/rustymail-signing/signing.properties",
+    ).takeIf { it.isFile }
+        ?.let { datei ->
+            val werte = Properties()
+            datei.inputStream().use { werte.load(it) }
+            // Relativ heisst: neben der Datei, nicht im Projekt.
+            val schluessel = File(werte.getProperty("storeFile"))
+            if (!schluessel.isAbsolute) werte.setProperty("storeFile", File(datei.parentFile, schluessel.path).path)
+            werte
+        }
+
 android {
     namespace = "de.rustymail.app"
     compileSdk = 37
@@ -59,6 +82,17 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    signingConfigs {
+        if (signierung != null) {
+            create("upload") {
+                storeFile = File(signierung.getProperty("storeFile"))
+                storePassword = signierung.getProperty("storePassword")
+                keyAlias = signierung.getProperty("keyAlias")
+                keyPassword = signierung.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             if (testserver) applicationIdSuffix = ".testserver"
@@ -67,6 +101,7 @@ android {
             optimization {
                 enable = true // R8: Code und Ressourcen schrumpfen
             }
+            signingConfigs.findByName("upload")?.let { signingConfig = it }
             // Keine eigenen Regeln: :core bringt die für JNA, die Bindings und
             // den Zertifikatsprüfer mit, jede andere Bibliothek ihre eigenen.
         }
