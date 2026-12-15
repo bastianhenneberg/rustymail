@@ -12,8 +12,18 @@ final class KontoModell {
     /// `nil`, solange die Einstellungen kommen.
     private(set) var formular: Kontoformular?
     var beschriftung = ""
-    /// Klartext, wie auf dem Desktop; Bilder und HTML kommen später.
-    var signatur = ""
+    /// Die Signatur im selben Editor wie die Mail (#11456): fett, Links,
+    /// Bilder, bewahrte Tabellen. Gespeichert wird sie als HTML-Signatur.
+    let signaturEditor = EditorSteuerung()
+    /// Neue Mails formatiert schreiben (sonst „Nur Text“).
+    var formatiert = true
+    /// Was beim letzten Laden oder Einsetzen der Signatur bekannt wurde.
+    private(set) var signaturHinweise: [String] = []
+    /// Bilder der Signatur, die noch von fremden Servern kämen.
+    private(set) var fremdeBilder: UInt32 = 0
+    /// Der Editor wurde berührt: Nur dann wird die Signatur neu gespeichert —
+    /// eine Klartext-Signatur, die niemand anfasst, bleibt Klartext.
+    private(set) var signaturGeaendert = false
     /// Browser-Anmeldung: Server und Passwort sind dann nicht zu ändern.
     private(set) var browseranmeldung = false
     private(set) var laeuft = false
@@ -23,10 +33,12 @@ final class KontoModell {
     let kontoId: String
     private let quelle: any KernQuelle
     private var anmeldeart: Anmeldeart = .passwort
+    private var formatiertGeladen = true
 
     init(quelle: any KernQuelle, kontoId: String) {
         self.quelle = quelle
         self.kontoId = kontoId
+        signaturEditor.geaendert = { [weak self] in self?.signaturGeaendert = true }
     }
 
     func laden() async {
@@ -36,8 +48,11 @@ final class KontoModell {
             anmeldeart = einstellungen.verbindung.anmeldeart
             formular = RustyMail.formular(aus: einstellungen)
             beschriftung = einstellungen.beschriftung
-            signatur = einstellungen.signatur ?? ""
             browseranmeldung = einstellungen.verbindung.anbieter != nil
+            let kern = try await quelle.kern()
+            signaturZeigen(try await kern.signatur(kontoId: kontoId), klartext: einstellungen.signatur)
+            formatiert = try await kern.schreibweise(kontoId: kontoId)
+            formatiertGeladen = formatiert
         } catch {
             meldung = alsMeldung(error)
         }
@@ -64,12 +79,70 @@ final class KontoModell {
         do {
             let kern = try await quelle.kern()
             try await kern.kontoBearbeiten(kontoId: kontoId, aenderung: aenderung)
-            let text = signatur.trimmingCharacters(in: .whitespacesAndNewlines)
-            try await kern.signaturSetzen(kontoId: kontoId, signatur: text.isEmpty ? nil : signatur)
+            if signaturGeaendert {
+                let bilder = signaturEditor.neueBilderNehmen()
+                do {
+                    _ = try await kern.signaturDokumentSetzen(kontoId: kontoId, dokument: signaturEditor.dokument(), bilder: bilder)
+                } catch {
+                    signaturEditor.neueBilderZurueck(bilder)
+                    throw error
+                }
+                signaturGeaendert = false
+            }
+            if formatiert != formatiertGeladen {
+                try await kern.schreibweiseSetzen(kontoId: kontoId, formatiert: formatiert)
+                formatiertGeladen = formatiert
+            }
             fertig = .gespeichert
         } catch {
             meldung = alsMeldung(error)
         }
+    }
+
+    /// „HTML einfügen“ und „Aus Datei laden“: Der Kern bereinigt und
+    /// speichert; danach steht das Ergebnis bearbeitbar im Editor. Was er
+    /// nicht abbilden kann (Tabellen), bleibt als bewahrter Block.
+    func signaturHtmlEinsetzen(_ html: String) async {
+        guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !laeuft else { return }
+        laeuft = true
+        defer { laeuft = false }
+        do {
+            signaturZeigen(try await quelle.kern().htmlSignaturSetzen(kontoId: kontoId, html: html), klartext: nil)
+        } catch {
+            meldung = alsMeldung(error)
+        }
+    }
+
+    /// Bilder, die die Signatur noch von fremden Servern holt, einbetten.
+    func signaturBilderUebernehmen() async {
+        guard !laeuft else { return }
+        laeuft = true
+        defer { laeuft = false }
+        do {
+            let kern = try await quelle.kern()
+            // Erst den Stand im Editor sichern, sonst holte es die Bilder zu einem älteren.
+            if signaturGeaendert {
+                let bilder = signaturEditor.neueBilderNehmen()
+                _ = try await kern.signaturDokumentSetzen(kontoId: kontoId, dokument: signaturEditor.dokument(), bilder: bilder)
+            }
+            signaturZeigen(try await kern.signaturBilderUebernehmen(kontoId: kontoId), klartext: nil)
+        } catch {
+            meldung = alsMeldung(error)
+        }
+    }
+
+    private func signaturZeigen(_ signatur: Signatur, klartext: String?) {
+        let bilder = Dictionary(signatur.bilder.map { ($0.contentId, $0.inhalt) }, uniquingKeysWith: { erstes, _ in erstes })
+        let dokument: Schreibdokument
+        if signatur.art == .html, let html = signatur.html, !html.isEmpty {
+            dokument = schreibdokumentAusHtml(html: html)
+        } else {
+            dokument = schreibdokumentAusText(text: signatur.text ?? klartext ?? "")
+        }
+        signaturEditor.laden(dokument, bilder: bilder)
+        signaturHinweise = signatur.hinweise
+        fremdeBilder = signatur.fremdeBilder
+        signaturGeaendert = false
     }
 
     func entfernen() async {

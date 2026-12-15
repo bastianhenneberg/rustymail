@@ -19,17 +19,24 @@ func adressfeld(_ adressen: [Adresse]) -> String {
 
 /// Die Zeile über dem Zitat, bei Weiterleitungen der Kopf der weitergeleiteten Nachricht.
 func zitatEinleiten(_ art: Schreibart, _ zitat: Zitat, zone: TimeZone = .current) -> String {
+    let kopf = zitatKopf(art, zitat, zone: zone)
+    return art == .weiterleiten ? "\(kopf)\n\n\(zitat.text)" : "\(kopf)\n\(zitat.text)"
+}
+
+/// Nur die Einleitung, ohne das Original — für `zitat_dokument`, das das
+/// Original formatiert dahinter setzt.
+func zitatKopf(_ art: Schreibart, _ zitat: Zitat, zone: TimeZone = .current) -> String {
     let datum = zitatZeit(zitat.gesendetAm, zone: zone)
     guard art == .weiterleiten else {
-        return "Am \(datum) schrieb \(adresseLesbar(zitat.von)):\n\(zitat.text)"
+        return "Am \(datum) schrieb \(adresseLesbar(zitat.von)):"
     }
     var kopf = "---------- Weitergeleitete Nachricht ----------\n"
     kopf += "Von: \(adresseLesbar(zitat.von))\n"
     kopf += "Datum: \(datum)\n"
     kopf += "Betreff: \(zitat.betreff)\n"
-    kopf += "An: \(adressfeld(zitat.an))\n"
-    if !zitat.kopie.isEmpty { kopf += "Kopie: \(adressfeld(zitat.kopie))\n" }
-    return kopf + "\n\(zitat.text)"
+    kopf += "An: \(adressfeld(zitat.an))"
+    if !zitat.kopie.isEmpty { kopf += "\nKopie: \(adressfeld(zitat.kopie))" }
+    return kopf
 }
 
 /// Womit das Textfeld beginnt: oben Platz zum Schreiben, darunter die

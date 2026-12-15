@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 @preconcurrency import RustyMailKern
 
 /// Ein Konto: Name, Signatur, Server und Passwort — und Entfernen.
@@ -7,6 +8,9 @@ struct KontoBildschirm: View {
     let umgebung: Umgebung
     @State private var modell: KontoModell
     @State private var entfernenFragen = false
+    @State private var htmlEinfuegen = false
+    @State private var htmlQuelle = ""
+    @State private var dateiWaehlen = false
 
     init(umgebung: Umgebung, kontoId: String) {
         self.umgebung = umgebung
@@ -21,13 +25,41 @@ struct KontoBildschirm: View {
                     TextField("Absendername", text: bindung(\.absendername))
                 }
                 Section {
-                    TextEditor(text: $modell.signatur)
-                        .frame(minHeight: 90)
-                        .accessibilityIdentifier("signatur")
+                    Picker("Neue Mails", selection: $modell.formatiert) {
+                        Text("Formatiert").tag(true)
+                        Text("Nur Text").tag(false)
+                    }
+                    .accessibilityIdentifier("schreibweise")
+                } header: {
+                    Text("Schreiben")
+                } footer: {
+                    Text("Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen.")
+                }
+                Section {
+                    EditorFeld(steuerung: modell.signaturEditor, kennung: "signatur")
+                        .frame(minHeight: 180)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    Menu {
+                        Button("HTML einfügen …", systemImage: "chevron.left.forwardslash.chevron.right") { htmlEinfuegen = true }
+                        Button("Aus Datei laden …", systemImage: "doc") { dateiWaehlen = true }
+                    } label: {
+                        Label("Signatur importieren", systemImage: "square.and.arrow.down")
+                    }
+                    .accessibilityIdentifier("signaturImport")
+                    if modell.fremdeBilder > 0 {
+                        Button("\(modell.fremdeBilder) Bild(er) von fremden Servern übernehmen") {
+                            Task { await modell.signaturBilderUebernehmen() }
+                        }
+                    }
                 } header: {
                     Text("Signatur")
                 } footer: {
-                    Text("Steht unter neuen Mails und über dem Zitat, mit dem Trenner „-- “.")
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(modell.signaturHinweise, id: \.self) { hinweis in
+                            Text(hinweis)
+                        }
+                        Text("Steht unter neuen Mails und über dem Zitat. Tabellen aus einer importierten Signatur bleiben genau so erhalten; sie sind umrandet und nur als Ganzes zu löschen.")
+                    }
                 }
                 if modell.browseranmeldung {
                     Section("Server") {
@@ -80,6 +112,26 @@ struct KontoBildschirm: View {
                 }
             }
         }
+        .editorDialoge(modell.signaturEditor)
+        .sheet(isPresented: $htmlEinfuegen) {
+            HtmlQuelleBlatt(quelle: $htmlQuelle) { html in
+                htmlEinfuegen = false
+                htmlQuelle = ""
+                guard let html else { return }
+                Task { await modell.signaturHtmlEinsetzen(html) }
+            }
+        }
+        .fileImporter(isPresented: $dateiWaehlen, allowedContentTypes: [.html, .plainText]) { ergebnis in
+            guard case let .success(adresse) = ergebnis else { return }
+            let zugriff = adresse.startAccessingSecurityScopedResource()
+            defer { if zugriff { adresse.stopAccessingSecurityScopedResource() } }
+            guard let daten = try? Data(contentsOf: adresse) else {
+                modell.meldung = "Die Datei ließ sich nicht lesen."
+                return
+            }
+            let html = String(data: daten, encoding: .utf8) ?? String(decoding: daten, as: UTF8.self)
+            Task { await modell.signaturHtmlEinsetzen(html) }
+        }
         .confirmationDialog("Konto entfernen?", isPresented: $entfernenFragen) {
             Button("Entfernen", role: .destructive) { Task { await modell.entfernen() } }
         } message: {
@@ -101,5 +153,44 @@ struct KontoBildschirm: View {
     /// Liest bei jedem Zugriff den Stand des Modells, nicht den beim Zeichnen.
     private func bindung(_ pfad: WritableKeyPath<Kontoformular, String>) -> Binding<String> {
         Binding(get: { modell.formular?[keyPath: pfad] ?? "" }, set: { neu in modell.aendern { $0[keyPath: pfad] = neu } })
+    }
+}
+
+/// Die HTML-Quelle einer Signatur zum Einfügen. Das Feld hat beim Öffnen
+/// den Fokus: Wer das Blatt öffnet, will einfügen.
+private struct HtmlQuelleBlatt: View {
+    @Binding var quelle: String
+    /// `nil` heisst abgebrochen.
+    let fertig: (String?) -> Void
+    @FocusState private var fokus: Bool
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $quelle)
+                .font(.footnote.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($fokus)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 8)
+                .accessibilityIdentifier("htmlQuelle")
+                .navigationTitle("HTML einfügen")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Abbrechen") { fertig(nil) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Übernehmen") { fertig(quelle) }
+                            .disabled(quelle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("htmlUebernehmen")
+                    }
+                }
+                .task {
+                    // Erst nach dem Einfahren: vorher nimmt das Feld den Fokus nicht an.
+                    try? await Task.sleep(for: .milliseconds(400))
+                    fokus = true
+                }
+        }
     }
 }

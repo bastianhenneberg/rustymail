@@ -19,6 +19,21 @@ final class SchreibenModell {
     private(set) var ergebnis: String?
     /// Ein gespeicherter Entwurf, der weitergeschrieben wird.
     private(set) var fortgesetzt = false
+    /// Die HTML-Signatur des Kontos, für die Vorschau unter dem Text.
+    private(set) var htmlSignatur: Signatur?
+
+    /// Der formatierte Text (#11456). Wahr ist das Dokument, das er liefert;
+    /// gilt nur, solange `formatiert`.
+    let editor = EditorSteuerung()
+    /// Mit `-rm-messen`: Messwerte des Tippens unter dem Text.
+    var messen: Bool {
+        editor.messen
+    }
+
+    /// Formatiert geschrieben (`inhalt.dokument` gesetzt) oder „Nur Text“.
+    var formatiert: Bool {
+        inhalt?.dokument != nil
+    }
 
     private let quelle: any KernQuelle
     private let auftrag: Schreibauftrag
@@ -34,6 +49,7 @@ final class SchreibenModell {
         self.quelle = quelle
         self.auftrag = auftrag
         self.pause = pause
+        editor.geaendert = { [weak self] in self?.editorGeaendert() }
     }
 
     func laden() async {
@@ -44,6 +60,19 @@ final class SchreibenModell {
             case let .vorlage(kontoId, art, bezug):
                 let vorlage = try await kern.schreibvorlage(kontoId: kontoId, art: art, bezugNachrichtId: bezug)
                 entwurfId = vorlage.entwurfId
+                // Formatiert: das Zitat als Dokument (Tabellen bewahrt), die
+                // Klartext-Signatur als Zeilen. Sonst wie bisher Klartext.
+                var dokument: Schreibdokument?
+                if vorlage.formatiert, let zitat = vorlage.zitat {
+                    dokument = zitatDokument(
+                        antwort: vorlage.art != .weiterleiten,
+                        signatur: vorlage.signatur,
+                        einleitung: zitatKopf(vorlage.art, zitat),
+                        original: zitat.dokument
+                    )
+                } else if vorlage.formatiert {
+                    dokument = neuesDokument(signatur: vorlage.signatur)
+                }
                 inhalt = Entwurfsinhalt(
                     kontoId: vorlage.kontoId,
                     art: vorlage.art,
@@ -52,23 +81,35 @@ final class SchreibenModell {
                     kopie: adressfeld(vorlage.kopie),
                     blindkopie: "",
                     betreff: vorlage.betreff,
-                    text: vorbelegung(signatur: vorlage.signatur, zitat: vorlage.zitat.map { zitatEinleiten(vorlage.art, $0) }),
-                    // Eine HTML-Signatur des Kontos geht mit (#11448). Die
-                    // Oberfläche dafür hat iOS noch nicht — kein Schalter, also
-                    // gilt die Vorgabe des Kerns. Eine Klartext-Signatur steht
-                    // im Text und hängt nicht an diesem Feld.
+                    text: dokument.map { schreibdokumentAlsText(dokument: $0) }
+                        ?? vorbelegung(signatur: vorlage.signatur, zitat: vorlage.zitat.map { zitatEinleiten(vorlage.art, $0) }),
+                    // Eine HTML-Signatur des Kontos geht mit (#11448); die
+                    // Maske kann sie je Mail abschalten. Eine Klartext-Signatur
+                    // steht im Text und hängt nicht an diesem Feld.
                     mitSignatur: vorlage.htmlSignatur,
-                    // iOS schreibt noch Klartext (#11452: Editor folgt).
-                    dokument: nil
+                    dokument: dokument
                 )
+                if let dokument { editor.laden(dokument, bilder: [:]) }
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
                 entwurfId = entwurf.id
                 stand = entwurf.stand
-                gesichert = entwurf.inhalt
-                inhalt = entwurf.inhalt
+                var geoeffnet = entwurf.inhalt
+                if let dokument = geoeffnet.dokument {
+                    editor.laden(dokument, bilder: Dictionary(entwurf.bilder.map { ($0.contentId, $0.inhalt) }, uniquingKeysWith: { erstes, _ in erstes }))
+                    // Die Textfassung, wie sie beim Sichern entstünde — sonst
+                    // gälte ein unberührt geschlossener Entwurf als geändert.
+                    geoeffnet.dokument = editor.dokument()
+                    geoeffnet.text = schreibdokumentAlsText(dokument: editor.dokument())
+                }
+                gesichert = geoeffnet
+                inhalt = geoeffnet
                 versandUnklarSeit = entwurf.versandUnklarSeit
                 fortgesetzt = true
+            }
+            if inhalt?.mitSignatur == true, let kontoId = inhalt?.kontoId {
+                // Nur für die Vorschau: Fehlt sie, geht die Mail trotzdem.
+                htmlSignatur = try? await kern.signatur(kontoId: kontoId)
             }
         } catch {
             meldung = alsMeldung(error)
@@ -80,12 +121,54 @@ final class SchreibenModell {
         guard let alt = inhalt else { return }
         var neu = alt
         aenderung(&neu)
-        // Ein formatierter Entwurf (vom Desktop) gilt mit seinem Dokument.
-        // Wer hier den Text ändert, schreibt Klartext weiter: Sonst gewönne
-        // beim Speichern das alte Dokument gegen die Änderung.
-        if neu.text != alt.text { neu.dokument = nil }
         inhalt = neu
         meldung = nil
+        sichernSpaeter()
+    }
+
+    /// Der formatierte Text änderte sich. Gelesen wird er erst beim Sichern —
+    /// bei jedem Tastendruck das ganze Dokument zu lesen, kostete bei langen
+    /// Mails mehr, als das Tippen verträgt.
+    func editorGeaendert() {
+        guard formatiert else { return }
+        meldung = nil
+        sichernSpaeter()
+    }
+
+    /// „Formatiert“ oder „Nur Text“ für diese Mail. Formatiert → Text nimmt
+    /// die Textfassung (Listen als „- “, Links als „Text <url>“); zurück wird
+    /// der Text ein Dokument ohne Formatierung — was einmal weg ist, kommt
+    /// nicht wieder. Die Maske fragt deshalb vorher.
+    func schreibweiseWechseln(formatiert neu: Bool) {
+        guard var stand = inhalt, neu != formatiert else { return }
+        if neu {
+            let dokument = schreibdokumentAusText(text: stand.text)
+            stand.dokument = dokument
+            editor.laden(dokument, bilder: [:])
+        } else {
+            let dokument = editor.dokument()
+            stand.text = schreibdokumentAlsText(dokument: dokument)
+            stand.dokument = nil
+        }
+        inhalt = stand
+        sichernSpaeter()
+    }
+
+    /// Die HTML-Signatur für diese Mail an oder aus.
+    func signaturMitsenden(_ an: Bool) {
+        aendern { $0.mitSignatur = an }
+    }
+
+    /// Holt den Stand des Editors ins Formular: Dokument und Textfassung.
+    private func editorUebernehmen() {
+        guard var stand = inhalt, stand.dokument != nil else { return }
+        let dokument = editor.dokument()
+        stand.dokument = dokument
+        stand.text = schreibdokumentAlsText(dokument: dokument)
+        inhalt = stand
+    }
+
+    private func sichernSpaeter() {
         sichernPlan?.cancel()
         let pause = pause
         sichernPlan = Task {
@@ -96,6 +179,7 @@ final class SchreibenModell {
     }
 
     func senden() async {
+        editorUebernehmen()
         guard let inhalt, !laeuft else { return }
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
         if inhalt.art != .weiterleiten, ohneEigenenText(inhalt.art, inhalt.text) {
@@ -187,9 +271,24 @@ final class SchreibenModell {
     }
 
     private func sichernJetzt(auchLeer: Bool) async throws {
-        guard let inhalt, let entwurfId, lohnt(inhalt, auchLeer: auchLeer) else { return }
+        editorUebernehmen()
+        let bilder = formatiert ? editor.neueBilderNehmen() : []
+        guard let inhalt, let entwurfId, lohnt(inhalt, auchLeer: auchLeer) || !bilder.isEmpty else {
+            editor.neueBilderZurueck(bilder)
+            return
+        }
         stand += 1
-        _ = try await quelle.kern().entwurfSpeichern(entwurfId: entwurfId, stand: stand, inhalt: inhalt)
+        do {
+            let kern = try await quelle.kern()
+            _ = try await kern.entwurfSpeichern(entwurfId: entwurfId, stand: stand, inhalt: inhalt)
+            // Die Bilder im Text liegen beim Entwurf, nicht im Dokument.
+            if !bilder.isEmpty {
+                try await kern.entwurfBilderAblegen(entwurfId: entwurfId, bilder: bilder)
+            }
+        } catch {
+            editor.neueBilderZurueck(bilder)
+            throw error
+        }
         gesichert = inhalt
     }
 
