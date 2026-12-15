@@ -1,0 +1,49 @@
+@preconcurrency import RustyMailKern
+
+/// Was die Bildschirme vom Kern brauchen. Auf dem Gerät ``HintergrundKern``,
+/// in den Tests eine Attrappe ohne Rust-Bibliothek.
+///
+/// Bewusst eine eigene Liste statt `KernProtocol`: Eine Kernfunktion, die die
+/// App benutzt, steht hier und in ``HintergrundKern`` — wer sie dort vergisst,
+/// bekommt keinen Bau, statt eines Aufrufs auf dem Hauptthread.
+protocol KernDienst: Sendable {
+    func konten() async throws -> [KontoAnsicht]
+    func kontoAnlegen(entwurf: Kontoentwurf) async throws -> String
+    func kontoBearbeiten(kontoId: String, aenderung: Kontoaenderung) async throws
+    func kontoEinstellungen(kontoId: String) async throws -> Kontoeinstellungen
+    func kontoEntfernen(kontoId: String) async throws
+    func entwurfPruefen(entwurf: Kontoentwurf, kontoId: String?) async throws -> Gesundheit
+    func signaturSetzen(kontoId: String, signatur: String?) async throws
+    func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung
+
+    func ordner(kontoId: String) async throws -> [OrdnerAnsicht]
+    func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32]
+    func abgleichen(ordnerId: String) async throws
+    func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32
+    func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite
+    func beobachten(kontoId: String) async throws -> any BeobachtungProtocol
+
+    func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht]
+    func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws
+    func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws
+    func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt
+    func fremdesBild(adresse: String) async throws -> Anhanginhalt
+
+    func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung
+    func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung
+    func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> Verschiebung
+    func verschiebenRueckgaengig(verschiebung: Verschiebung) async throws
+
+    func schreibvorlage(kontoId: String, art: Schreibart, bezugNachrichtId: String?) async throws -> Schreibvorlage
+    func entwuerfe(ordnerId: String) async throws -> [ThreadZeile]
+    func entwuerfeAbgleichen(kontoId: String) async throws
+    func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Entwurf
+    func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht]
+    func entwurfVerwerfen(entwurfId: String) async throws
+    func entwurfSenden(entwurfId: String) async throws
+    func entwurfVersandKlaeren(entwurfId: String, gesendet: Bool) async throws
+
+    func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis
+    func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis
+    func sucheNachtragen(anzahl: UInt32) async throws -> UInt32
+}

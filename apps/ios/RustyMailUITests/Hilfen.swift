@@ -1,0 +1,65 @@
+import XCTest
+
+/// Was beide Rundgänge brauchen: die App frisch starten, Felder füllen,
+/// Bilder ablegen. Die Bilder holt `build.sh` aus dem Ergebnis.
+extension XCTestCase {
+    @MainActor
+    func frischStarten() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-rm-frisch"]
+        app.launchEnvironment["RUSTYMAIL_UI_TEST"] = "1"
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    func bild(_ name: String, _ app: XCUIApplication) {
+        let anhang = XCTAttachment(screenshot: app.screenshot())
+        anhang.name = name
+        anhang.lifetime = .keepAlways
+        add(anhang)
+    }
+
+    /// Das Passwort des Testkontos kommt aus der Umgebung des Testlaufs, nie aus dem Quelltext.
+    func testpasswort() throws -> String {
+        guard let passwort = ProcessInfo.processInfo.environment["RUSTYMAIL_TEST_PASSWORT"], !passwort.isEmpty else {
+            throw XCTSkip("RUSTYMAIL_TEST_PASSWORT fehlt")
+        }
+        return passwort
+    }
+
+    /// Das Konto `original` auf dem GreenMail, den `build.sh` auf localhost durchreicht.
+    @MainActor
+    func greenmailEintragen(_ app: XCUIApplication, passwort: String) {
+        let formular = app.collectionViews.firstMatch
+        XCTAssertTrue(app.textFields["adresse"].waitForExistence(timeout: 30), "Einrichtung erscheint nicht")
+        eintippen(app.textFields["adresse"], "original@localhost", app)
+        eintippen(app.secureTextFields["passwort"], passwort, app)
+        eintippen(app.textFields["benutzer"], "original", app)
+        eintippen(app.textFields["imapHost"], "localhost", app)
+        eintippen(app.textFields["imapPort"], "3993", app)
+        if !app.textFields["smtpHost"].isHittable { formular.swipeUp() }
+        eintippen(app.textFields["smtpHost"], "localhost", app)
+        eintippen(app.textFields["smtpPort"], "3465", app)
+    }
+
+    /// Ersetzt den Inhalt eines Feldes.
+    @MainActor
+    func eintippen(_ feld: XCUIElement, _ text: String, _ app: XCUIApplication) {
+        var versuche = 0
+        while !feld.isHittable, versuche < 3 {
+            app.collectionViews.firstMatch.swipeUp()
+            versuche += 1
+        }
+        feld.tap()
+        if let alt = feld.value as? String, !alt.isEmpty, alt != feld.placeholderValue {
+            feld.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: alt.count))
+        }
+        feld.typeText(text)
+    }
+
+    @MainActor
+    func warten(_ element: XCUIElement, _ sekunden: TimeInterval = 30, _ was: String) {
+        XCTAssertTrue(element.waitForExistence(timeout: sekunden), "\(was) erscheint nicht")
+    }
+}
