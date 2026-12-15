@@ -5,6 +5,7 @@ import de.rustymail.kern.Angemeldet
 import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Anhanginhalt
 import de.rustymail.kern.Beobachtung
+import de.rustymail.kern.Bild
 import de.rustymail.kern.Browseranmeldung
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurf
@@ -19,6 +20,7 @@ import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Schreibvorlage
 import de.rustymail.kern.Sendeauftrag
 import de.rustymail.kern.Signatur
@@ -68,6 +70,11 @@ class HintergrundKern(
         dateien: List<Datei>,
     ): List<AnhangAnsicht> = auf { entwurfAnhaengen(entwurfId, dateien) }
 
+    override suspend fun entwurfBilderAblegen(
+        entwurfId: String,
+        bilder: List<Bild>,
+    ) = auf { entwurfBilderAblegen(entwurfId, bilder) }
+
     override suspend fun entwurfAnhangEntfernen(
         entwurfId: String,
         anhangId: String,
@@ -107,6 +114,19 @@ class HintergrundKern(
         kontoId: String,
         datei: Datei,
     ): Signatur = auf { signaturBildEinfuegen(kontoId, datei) }
+
+    override suspend fun signaturDokumentSetzen(
+        kontoId: String,
+        dokument: Schreibdokument,
+        bilder: List<Bild>,
+    ): Signatur = auf { signaturDokumentSetzen(kontoId, dokument, bilder) }
+
+    override suspend fun schreibweise(kontoId: String): Boolean = auf { schreibweise(kontoId) }
+
+    override suspend fun schreibweiseSetzen(
+        kontoId: String,
+        formatiert: Boolean,
+    ) = auf { schreibweiseSetzen(kontoId, formatiert) }
 
     override suspend fun signaturBilderUebernehmen(kontoId: String): Signatur =
         auf { signaturBilderUebernehmen(kontoId) }

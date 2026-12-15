@@ -90,7 +90,7 @@ struct VorbelegungTests {
     @Test func weiterleitungMitKopf() {
         let zitat = Zitat(
             von: Adresse(name: "Bob", adresse: "b@x.de"), an: [Adresse(name: nil, adresse: "a@x.de")], kopie: [],
-            betreff: "Hallo", gesendetAm: 0, text: "Text"
+            betreff: "Hallo", gesendetAm: 0, text: "Text", dokument: Schreibdokument(bloecke: [])
         )
         let text = zitatEinleiten(.weiterleiten, zitat, zone: TimeZone(identifier: "UTC")!)
         #expect(text.hasPrefix("---------- Weitergeleitete Nachricht ----------\nVon: Bob <b@x.de>\n"))

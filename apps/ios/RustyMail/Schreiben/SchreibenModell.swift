@@ -57,7 +57,9 @@ final class SchreibenModell {
                     // Oberfläche dafür hat iOS noch nicht — kein Schalter, also
                     // gilt die Vorgabe des Kerns. Eine Klartext-Signatur steht
                     // im Text und hängt nicht an diesem Feld.
-                    mitSignatur: vorlage.htmlSignatur
+                    mitSignatur: vorlage.htmlSignatur,
+                    // iOS schreibt noch Klartext (#11452: Editor folgt).
+                    dokument: nil
                 )
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
@@ -75,8 +77,13 @@ final class SchreibenModell {
 
     /// Eine Änderung im Formular; gesichert wird nach einer Pause im Tippen.
     func aendern(_ aenderung: (inout Entwurfsinhalt) -> Void) {
-        guard var neu = inhalt else { return }
+        guard let alt = inhalt else { return }
+        var neu = alt
         aenderung(&neu)
+        // Ein formatierter Entwurf (vom Desktop) gilt mit seinem Dokument.
+        // Wer hier den Text ändert, schreibt Klartext weiter: Sonst gewönne
+        // beim Speichern das alte Dokument gegen die Änderung.
+        if neu.text != alt.text { neu.dokument = nil }
         inhalt = neu
         meldung = nil
         sichernPlan?.cancel()
