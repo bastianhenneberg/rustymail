@@ -1,0 +1,52 @@
+package de.rustymail.app.lesen
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import de.rustymail.kern.Signatur
+
+/**
+ * Die HTML-Signatur, wie sie beim Empfänger aussieht: in derselben
+ * abgeschotteten WebView wie die Originalansicht, immer hell (so sehen sie
+ * fast alle Empfänger) und ohne Netz — ihre Bilder liegen in [signatur].
+ */
+@Composable
+fun Signaturblatt(
+    signatur: Signatur,
+    modifier: Modifier = Modifier,
+) {
+    val html = signatur.html ?: return
+    val dokument =
+        remember(html) {
+            Abschottung.dokument(
+                "<!DOCTYPE html><html><head></head><body style=\"margin:8px;background:#fff\">$html</body></html>",
+                fremdeErlaubt = false,
+            )
+        }
+    val bilder = signatur.bilder
+    Mailblatt(
+        dokument,
+        dunkel = false,
+        anfrage = { adresse -> signaturAnfrage(adresse, bilder) },
+        modifier = modifier.fillMaxWidth().height(HOEHE.dp),
+    ) { _ -> }
+}
+
+/** Nur die eigenen Bilder der Signatur; alles andere lehnt die Wand ab. */
+internal fun signaturAnfrage(
+    adresse: String,
+    bilder: List<de.rustymail.kern.Signaturbild>,
+): Abschottung.Antwort =
+    Abschottung.antworten(
+        adresse,
+        fremdeErlaubt = false,
+        inline = { kennung ->
+            bilder.firstOrNull { it.contentId == kennung }?.let { Abschottung.Bild(it.medientyp, it.inhalt) }
+        },
+        fremd = { null },
+    )
+
+private const val HOEHE = 220

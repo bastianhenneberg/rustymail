@@ -12,6 +12,8 @@ import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Schreibvorlage
+import de.rustymail.kern.Signatur
+import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Zitat
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -66,6 +68,9 @@ class SchreibenTest {
     private val ablauf = mutableListOf<String>()
     private var gespeichert: Entwurfsinhalt? = null
 
+    /** Das Konto hat eine HTML-Signatur (#11448). */
+    private var mitHtml = false
+
     private val kern =
         object : KernInterface by unbenutzterKern() {
             override suspend fun schreibvorlage(
@@ -76,7 +81,9 @@ class SchreibenTest {
                 kontoId = kontoId,
                 art = art,
                 entwurfId = "e1",
-                signatur = "-- \nAbgleich",
+                // Wie im Kern: Eine HTML-Signatur steht nicht im Text.
+                signatur = if (mitHtml) null else "-- \nAbgleich",
+                htmlSignatur = mitHtml,
                 bezugNachrichtId = bezugNachrichtId,
                 // Wie im Kern: Eine neue Mail beginnt leer.
                 an = if (art == Schreibart.NEU) emptyList() else listOf(zitat.von),
@@ -95,6 +102,17 @@ class SchreibenTest {
                 gespeichert = inhalt
                 return emptyList()
             }
+
+            override suspend fun signatur(kontoId: String) =
+                Signatur(
+                    art = Signaturart.HTML,
+                    text = null,
+                    html = "<p>Lena</p>",
+                    bilder = emptyList(),
+                    textfassung = "Lena",
+                    fremdeBilder = 0u,
+                    hinweise = emptyList(),
+                )
 
             override suspend fun entwurfSenden(entwurfId: String) {
                 ablauf += "senden $entwurfId"
@@ -125,6 +143,21 @@ class SchreibenTest {
             assertTrue(inhalt.text.startsWith(zeilen("", "", "-- ", "Abgleich", "", "Am ")))
             assertEquals("n1", inhalt.bezugNachrichtId)
             assertEquals(emptyList<String>(), ablauf)
+        }
+
+    @Test
+    fun eine_html_signatur_steht_unter_dem_text_und_laesst_sich_abschalten() =
+        runTest(haupt.dispatcher) {
+            mitHtml = true
+            val schreiben = antwort()
+            val stand = schreiben.zustand.value
+            assertEquals("<p>Lena</p>", stand.signatur?.html)
+            val inhalt = stand.inhalt!!
+            assertTrue(inhalt.mitSignatur)
+            assertFalse("nicht auch im Text", inhalt.text.contains("-- \n"))
+            schreiben.aendern { it.copy(text = "Passt." + it.text, mitSignatur = false) }
+            testScheduler.advanceUntilIdle()
+            assertEquals(false, gespeichert?.mitSignatur)
         }
 
     @Test

@@ -237,12 +237,34 @@ Programm verliert beim Weiterschreiben seine Formatierung (die Maske sagt das).
 Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie beim Server;
 auf dem Gerät stehen sie.
 
-**Signatur** je Konto in den Kontoeinstellungen, Klartext. Sie steht unter
-neuen Mails und bei Antworten und Weiterleitungen über dem Zitat, mit dem
-Trenner „-- " (RFC 3676), an dem andere Programme sie erkennen.
+**Signatur** je Konto in den Kontoeinstellungen, Text oder HTML. Sie steht
+unter neuen Mails und bei Antworten und Weiterleitungen über dem Zitat, mit
+dem Trenner „-- " (RFC 3676), an dem andere Programme sie erkennen.
+
+Die **HTML-Signatur** (mit Logo) kommt fertig von anderswo — Outlook, ein
+Generator, der Webdesigner — und wird eingefügt oder aus einer Datei geladen;
+einen Editor gibt es nicht. Beim Übernehmen bereinigt der Kern sie mit
+derselben Bereinigung wie beim Lesen (kein Skript, kein Formular, keine
+`on…`-Attribute, kein externes CSS, keine `expression()` oder festen
+Positionen); Inline-Stile bleiben, an ihnen hängt die Gestaltung. Bilder
+werden eingebettet: „Bild einfügen“, `data:`-Bilder, und fremde
+`http(s)`-Bilder auf Wunsch einmal mit „Bilder übernehmen“. Grenzen: PNG,
+JPEG oder GIF, höchstens 1 MB und 2000 Pixel je Seite; breiter als 600 Pixel
+wird es kleiner angezeigt. Die Bilder liegen als Blob in der Datenbank
+(`signatur_bilder`), wie die Dateien eines Entwurfs.
+
+Eine Mail mit HTML-Signatur geht als `multipart/alternative`: `text/plain`
+mit der Textfassung der Signatur und `text/html` — der eigene Text als
+einfaches HTML, die Signatur, das Zitat als `<blockquote>` —, die Bilder in
+`multipart/related` mit `cid:`, Anhänge außen in `multipart/mixed`. Die
+Kopie bei „Entwürfe“ hat dieselbe Form; wieder geöffnet kommt der Text ohne
+die Signatur zurück, sie wird nicht doppelt. Im Schreibfenster steht sie als
+Vorschau unter dem Text und lässt sich je Mail abschalten. Die Schnellantwort
+und `senden()` ohne Entwurf tragen sie immer.
 
 ```sh
 cargo test -p mail-core --test entwuerfe_gegen_greenmail -- --ignored --test-threads=1
+cargo test -p mail-core --test signatur_gegen_greenmail -- --ignored
 ```
 
 ## Regeln, die nicht verhandelbar sind

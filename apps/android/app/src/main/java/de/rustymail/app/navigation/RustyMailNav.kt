@@ -54,9 +54,11 @@ import de.rustymail.app.schreiben.SchreibenViewModel
 import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
+import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.ThreadZeile
 
@@ -404,6 +406,16 @@ private fun Konto(
                 override fun beschriftungAendern(text: String) = konto.beschriftungAendern(text)
 
                 override fun signaturAendern(text: String) = konto.signaturAendern(text)
+
+                override fun signaturartWaehlen(art: Signaturart) = konto.signaturartWaehlen(art)
+
+                override fun htmlAendern(text: String) = konto.htmlAendern(text)
+
+                override fun htmlUebernehmen() = konto.htmlUebernehmen()
+
+                override fun bildEinfuegen(datei: Datei) = konto.bildEinfuegen(datei)
+
+                override fun bilderUebernehmen() = konto.bilderUebernehmen()
 
                 override fun speichern() = konto.speichern()
 

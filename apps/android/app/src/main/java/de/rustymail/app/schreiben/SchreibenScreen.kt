@@ -1,6 +1,7 @@
 package de.rustymail.app.schreiben
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -34,13 +36,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.lesen.Signaturblatt
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Signatur
 
 @Composable
 fun SchreibenScreen(
@@ -69,7 +74,7 @@ fun SchreibenScreen(
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         } else {
-            Maske(inhalt, aktionen, Modifier.padding(innen))
+            Maske(inhalt, zustand.signatur, aktionen, Modifier.padding(innen))
         }
     }
     zustand.versandUnklarSeit?.let { VersandUnklar(it, aktionen) }
@@ -108,6 +113,7 @@ private fun Kopfleiste(
 @Composable
 private fun Maske(
     inhalt: Entwurfsinhalt,
+    signatur: Signatur?,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
@@ -139,7 +145,22 @@ private fun Maske(
             label = { Text("Nachricht") },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 240.dp),
         )
+        if (signatur != null) Signaturzeile(inhalt.mitSignatur, signatur, aktionen)
     }
+}
+
+/** Unter dem Text: die HTML-Signatur, wie sie mitgeht — nicht zum Bearbeiten, nur abzuschalten. */
+@Composable
+private fun Signaturzeile(
+    an: Boolean,
+    signatur: Signatur,
+    aktionen: SchreibenAktionen,
+) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Signatur anhängen", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = an, onCheckedChange = { wert -> aktionen.aendern { it.copy(mitSignatur = wert) } })
+    }
+    if (an) Signaturblatt(signatur, Modifier.padding(top = 4.dp))
 }
 
 /** Der Kern weiss nicht, ob der letzte Versuch durchging: Der Mensch entscheidet. */

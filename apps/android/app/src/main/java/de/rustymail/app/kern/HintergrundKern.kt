@@ -21,6 +21,8 @@ import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Schreibvorlage
 import de.rustymail.kern.Sendeauftrag
+import de.rustymail.kern.Signatur
+import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Suchergebnis
 import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.ThreadZeile
@@ -88,6 +90,26 @@ class HintergrundKern(
         kontoId: String,
         signatur: String?,
     ) = auf { signaturSetzen(kontoId, signatur) }
+
+    override suspend fun signatur(kontoId: String): Signatur = auf { signatur(kontoId) }
+
+    override suspend fun signaturArtSetzen(
+        kontoId: String,
+        art: Signaturart,
+    ): Signatur = auf { signaturArtSetzen(kontoId, art) }
+
+    override suspend fun htmlSignaturSetzen(
+        kontoId: String,
+        html: String,
+    ): Signatur = auf { htmlSignaturSetzen(kontoId, html) }
+
+    override suspend fun signaturBildEinfuegen(
+        kontoId: String,
+        datei: Datei,
+    ): Signatur = auf { signaturBildEinfuegen(kontoId, datei) }
+
+    override suspend fun signaturBilderUebernehmen(kontoId: String): Signatur =
+        auf { signaturBilderUebernehmen(kontoId) }
 
     override suspend fun abgleichen(ordnerId: String) = auf { abgleichen(ordnerId) }
 
