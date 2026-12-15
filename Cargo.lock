@@ -4997,7 +4997,9 @@ dependencies = [
 name = "mail-ffi"
 version = "0.1.0"
 dependencies = [
+ "jni 0.22.4",
  "mail-core",
+ "rustls-platform-verifier 0.7.1",
  "uniffi",
 ]
 
