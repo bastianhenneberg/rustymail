@@ -17,6 +17,7 @@ mod entwuerfe;
 mod lauscher;
 mod lesetext;
 mod markieren;
+mod signatur;
 mod tresor;
 mod verweis;
 mod ziehen;
@@ -783,6 +784,10 @@ struct Schreibmaske {
     /// gleich offen, sonst stünde dort ein Empfänger, den niemand sieht.
     kopie_zeigen: bool,
     laeuft: bool,
+    /// Das Konto hat eine HTML-Signatur: Die Maske zeigt sie unter dem Text.
+    html_signatur: bool,
+    /// Sie geht mit dieser Mail mit (`Entwurfsinhalt::mit_signatur`).
+    mit_signatur: bool,
 }
 
 impl Schreibmaske {
@@ -805,6 +810,7 @@ impl Schreibmaske {
             blindkopie: String::new(),
             betreff: vorlage.betreff,
             text: entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat.as_deref()),
+            mit_signatur: vorlage.html_signatur,
         };
         // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
         // schreibt, muss erst sagen, an wen.
@@ -860,6 +866,7 @@ impl Schreibmaske {
             })
         };
         let kopie_zeigen = !inhalt.kopie.is_empty() || !inhalt.blindkopie.is_empty();
+        let mit_signatur = inhalt.mit_signatur;
         let an = feld(inhalt.an, "Empfänger, durch Komma getrennt", window, cx);
         let kopie = feld(inhalt.kopie, "Kopie an", window, cx);
         let blindkopie = feld(
@@ -892,6 +899,10 @@ impl Schreibmaske {
             anhaenge,
             entwurf,
             laeuft: false,
+            // Steht fest, sobald die Signatur des Kontos gelesen ist
+            // (`signatur_laden`); ein Entwurf mit Signatur zeigt sie sofort.
+            html_signatur: mit_signatur,
+            mit_signatur,
         };
         maske.beobachten(window, cx);
         maske
@@ -1056,6 +1067,9 @@ struct Postfach {
     originale: HashMap<String, Original>,
     laedt: bool,
     felder: Felder,
+    /// Der Signaturteil der Einstellungen (#11448).
+    signaturformular: signatur::SignaturFormular,
+    signaturen: signatur::Signaturen,
     /// Offen, wenn die Einstellungen gezeigt werden. Sie ersetzen dann
     /// Gesprächsliste und Lesespalte.
     einstellungen: Option<Einstellungen>,
@@ -1174,6 +1188,8 @@ impl Postfach {
             originale: HashMap::new(),
             laedt: false,
             felder: Felder::neu(window, cx),
+            signaturformular: signatur::SignaturFormular::neu(window, cx),
+            signaturen: signatur::Signaturen::default(),
             einstellungen: None,
             hinweis,
             farbmodus: Farbmodus::gespeichert(),
@@ -2367,7 +2383,9 @@ impl Postfach {
                 Ok(vorlage) => {
                     // Ein zweiter Klick, während die Vorlage unterwegs war.
                     if dies.schreiben_schliessen(window, cx) {
+                        let konto_id = vorlage.konto_id.clone();
                         dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, an, window, cx));
+                        dies.signatur_laden(konto_id, window, cx);
                     }
                 }
                 Err(grund) => dies.hinweis = Some(grund),
@@ -2989,11 +3007,13 @@ impl Postfach {
         // Wird gerade gesendet, bleibt die Maske dahinter stehen.
         self.schreiben_schliessen(window, cx);
         self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
+        self.signaturformular.leeren(window, cx);
         let Some(konto_id) = konto_id else {
             self.felder.leeren(window, cx);
             cx.notify();
             return;
         };
+        self.signatur_laden(konto_id.clone(), window, cx);
         let Some(kern) = self.kern.clone() else {
             return;
         };
@@ -3168,6 +3188,8 @@ impl Postfach {
         }
         cx.notify();
         let signatur = self.felder.signatur.read(cx).value().to_string();
+        let signaturart = self.signaturformular.art;
+        let signatur_html = self.signaturformular.html.read(cx).value().to_string();
 
         self.im_kern(
             window,
@@ -3193,6 +3215,19 @@ impl Postfach {
                 kern.signatur_setzen(id.clone(), Some(signatur))
                     .await
                     .map_err(|fehler| fehler.to_string())?;
+                // Die Klartext-Signatur bleibt in jedem Fall gespeichert;
+                // welche gilt, entscheidet die Art.
+                match signaturart {
+                    mail_core::Signaturart::Html => kern
+                        .html_signatur_setzen(id.clone(), signatur_html)
+                        .await
+                        .map(drop),
+                    mail_core::Signaturart::Text => kern
+                        .signatur_art_setzen(id.clone(), mail_core::Signaturart::Text)
+                        .await
+                        .map(drop),
+                }
+                .map_err(|fehler| fehler.to_string())?;
                 // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
                 // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
                 let gesundheit = kern
@@ -3219,6 +3254,7 @@ impl Postfach {
                             .passwort
                             .update(cx, |feld, cx| feld.set_value("", window, cx));
                         dies.konten_laden(window, cx);
+                        dies.signatur_laden(id.clone(), window, cx);
                         // Neues Konto oder das offene: Ordner neu lesen. Der
                         // Server kann sich geändert haben.
                         if war_neu || dies.gewaehltes_konto.as_deref() == Some(id.as_str()) {
@@ -4851,7 +4887,8 @@ impl Postfach {
 
         inhalt = inhalt
             .child(zeile("Betreff", &maske.betreff, cx))
-            .child(Textarea::new(&maske.text).h(px(360.0)));
+            .child(Textarea::new(&maske.text).h(px(360.0)))
+            .children(self.signatur_in_maske(cx));
 
         if !maske.anhaenge.is_empty() {
             let chip = |name: String, groesse: u64, cx: &App| {
@@ -5260,6 +5297,11 @@ impl Postfach {
             return div().into_any_element();
         };
         let browser_block = self.browser_block(einstellungen, cx);
+        let signatur_block = self.signatur_einstellungen(
+            einstellungen.konto_id.as_deref(),
+            &self.felder.signatur,
+            cx,
+        );
         let theme = cx.theme();
 
         // Die Kontenliste der Einstellungen
@@ -5440,12 +5482,7 @@ impl Postfach {
                 cx,
             ))
             .child(feld("E-Mail-Adresse".into(), &felder.adresse, cx))
-            .child(
-                v_flex()
-                    .gap_0p5()
-                    .child(leise("Signatur (steht unter jeder neuen Mail)", cx))
-                    .child(Textarea::new(&felder.signatur).h(px(88.0))),
-            );
+            .child(signatur_block);
 
         // Bei einem im Browser angemeldeten Konto gehören Server und Zugang
         // dem Anbieter; hier gäbe es nur etwas kaputtzumachen.

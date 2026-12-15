@@ -59,6 +59,11 @@ pub struct Entwurfsinhalt {
     pub blindkopie: String,
     pub betreff: String,
     pub text: String,
+    /// Die HTML-Signatur des Kontos geht mit. Sie steht nicht in `text`,
+    /// sondern wird beim Bauen über dem Zitat eingesetzt. Vorbelegt aus
+    /// `Schreibvorlage::html_signatur`; die Maske kann sie je Mail abschalten.
+    /// Bei einer Klartext-Signatur `false` — die steht im Text.
+    pub mit_signatur: bool,
 }
 
 /// Ein Entwurf zum Weiterschreiben.
@@ -133,6 +138,7 @@ impl Kern {
                     blindkopie: inhalt.blindkopie,
                     betreff: inhalt.betreff,
                     text: inhalt.text,
+                    mit_signatur: inhalt.mit_signatur,
                 },
                 stand,
                 jetzt_ms(),
@@ -472,6 +478,7 @@ impl Kern {
             (entwurf, als_beilagen(dateien))
         };
         let konto = self.konto_zeile(konto_id)?;
+        let signatur = self.signaturteil(konto_id, entwurf.felder.mit_signatur)?;
         let jetzt = jetzt_ms();
         let message_id = format!("entwurf.{id}.{}@rustymail", uuid::Uuid::new_v4().simple());
         let kette = kette_lesen(&entwurf.kette_json);
@@ -488,6 +495,9 @@ impl Kern {
                 references: &kette,
                 beilagen: &beilagen,
                 gesendet_am: entwurf.geaendert_am,
+                // Dieselbe Form wie beim Versand: Wer den Entwurf in einem
+                // anderen Programm öffnet, sieht die Signatur mit Logo.
+                signatur: signatur.as_ref(),
             },
             // Die Blindkopie gehört in den Entwurf: Er geht an niemanden,
             // und ohne sie fehlte sie auf dem anderen Gerät.
@@ -617,6 +627,7 @@ impl Kern {
                 blindkopie: entwurf.felder.blindkopie,
                 betreff: entwurf.felder.betreff,
                 text: entwurf.felder.text,
+                mit_signatur: entwurf.felder.mit_signatur,
             },
             anhaenge: self.entwurf_anhaenge(id)?,
             verliert_formatierung,
@@ -664,7 +675,21 @@ struct Gelesen {
 fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
     let nachricht = MessageParser::default().parse(roh)?;
     let kopf = schreiben::kopf_lesen(roh, "")?;
-    let formatiert = koerper::zerlegen(roh, "")?.html.is_some();
+    let html = koerper::zerlegen(roh, "")?.html;
+    // Die eigene HTML-Signatur macht einen Entwurf nicht zu einem
+    // formatierten: Ihr HTML kommt beim nächsten Bauen wieder dazu, der
+    // Rest ist Text. Ihre Textfassung fällt aus dem Text, sonst stünde sie
+    // nach dem nächsten Speichern zweimal da.
+    let mit_signatur = html
+        .as_deref()
+        .is_some_and(|html| html.contains(crate::signatur::MARKE));
+    let formatiert = html.is_some() && !mit_signatur;
+    let text = kopf.text.replace("\r\n", "\n");
+    let text = if mit_signatur {
+        crate::signatur::signatur_aus_text_nehmen(&text)
+    } else {
+        text
+    };
     let antwort_auf = nachricht
         .in_reply_to()
         .and_then(|liste| liste.iter().next().map(|id| id.to_string()));
@@ -679,13 +704,15 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
             kopie: schreiben::adressen_als_feld(&kopf.kopie),
             blindkopie: schreiben::adressen_als_feld(&koerper::adressen(nachricht.bcc())),
             betreff: kopf.betreff,
-            text: kopf.text.replace("\r\n", "\n"),
+            text,
+            mit_signatur,
         },
         antwort_auf,
         kette: kopf.references,
         // Alle, auch eingebettete Bilder: Was hier fehlte, fehlte nach dem
-        // ersten Speichern auch beim Server.
-        beilagen: schreiben::alle_beilagen(roh),
+        // ersten Speichern auch beim Server. Ausser den Bildern der eigenen
+        // Signatur — die setzt das nächste Bauen wieder ein.
+        beilagen: schreiben::alle_beilagen_ohne_signatur(roh),
         gesendet_am: if kopf.gesendet_am > 0 {
             kopf.gesendet_am
         } else {
@@ -841,6 +868,7 @@ mod tests {
             blindkopie: "geheim@beispiel.de".into(),
             betreff: "Angebot".into(),
             text: text.into(),
+            mit_signatur: false,
         }
     }
 
@@ -1078,6 +1106,7 @@ mod tests {
                 references: &[],
                 beilagen: &[],
                 gesendet_am: 1_797_000_000_000,
+                signatur: None,
             },
             true,
             "entwurf.e.1@rustymail",
@@ -1156,6 +1185,177 @@ mod tests {
             .await
             .expect("leeren");
         assert_eq!(vorlage(Schreibart::Neu).await.expect("leer").signatur, None);
+    }
+
+    fn png(breite: u32, hoehe: u32) -> Vec<u8> {
+        let mut daten = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        daten.extend(breite.to_be_bytes());
+        daten.extend(hoehe.to_be_bytes());
+        daten.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        daten
+    }
+
+    /// Eine HTML-Signatur mit Logo: bereinigt gespeichert, nicht im Text der
+    /// Vorlage, beim Bauen als alternative + related mit passender cid, und
+    /// beim Wiederöffnen des Entwurfs nicht doppelt.
+    #[tokio::test]
+    async fn eine_html_signatur_geht_mit_logo_und_kommt_nicht_doppelt_zurueck() {
+        use crate::signatur::Signaturart;
+
+        let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+        let kern = kern_in(verzeichnis.path());
+        let konto_id = konto(&kern).await;
+        kern.signatur_setzen(konto_id.clone(), Some("Alter Text".into()))
+            .await
+            .expect("Text");
+
+        let signatur = kern
+            .html_signatur_setzen(
+                konto_id.clone(),
+                r#"<p><b>Bastian Henneberg</b><br>Peppermint Digital</p><script>alert(1)</script><img src="x.png" onerror="stehlen()">"#.into(),
+            )
+            .await
+            .expect("HTML");
+        assert_eq!(signatur.art, Signaturart::Html);
+        let html = signatur.html.clone().expect("HTML");
+        for weg in ["<script", "alert", "onerror", "x.png"] {
+            assert!(!html.contains(weg), "{weg}: {html}");
+        }
+        assert!(!signatur.hinweise.is_empty());
+        assert_eq!(signatur.text.as_deref(), Some("Alter Text"), "Text bleibt");
+
+        let signatur = kern
+            .signatur_bild_einfuegen(
+                konto_id.clone(),
+                Datei {
+                    dateiname: "logo.png".into(),
+                    medientyp: None,
+                    inhalt: png(1200, 400),
+                },
+            )
+            .await
+            .expect("Bild");
+        assert_eq!(signatur.bilder.len(), 1);
+        let cid = signatur.bilder[0].content_id.clone();
+        let html = signatur.html.clone().expect("HTML");
+        assert!(html.contains(&format!("src=\"cid:{cid}\"")), "{html}");
+        assert!(html.contains("width=\"600\" height=\"200\""), "Retina halbiert: {html}");
+        assert_eq!(
+            signatur.textfassung,
+            "Bastian Henneberg\nPeppermint Digital"
+        );
+        let zu_gross = kern
+            .signatur_bild_einfuegen(
+                konto_id.clone(),
+                Datei {
+                    dateiname: "foto.png".into(),
+                    medientyp: None,
+                    inhalt: png(4000, 3000),
+                },
+            )
+            .await
+            .expect_err("zu groß");
+        assert!(zu_gross.to_string().contains("4000 × 3000"), "{zu_gross}");
+
+        let vorlage = kern
+            .schreibvorlage(konto_id.clone(), Schreibart::Neu, None)
+            .await
+            .expect("Vorlage");
+        assert!(vorlage.html_signatur);
+        assert_eq!(vorlage.signatur, None, "nicht im Text");
+
+        // Gebaut wie beim Versand: mit Anhang, mit Zitat.
+        let teil = kern
+            .signaturteil(&konto_id, true)
+            .expect("lesen")
+            .expect("da");
+        assert!(kern.signaturteil(&konto_id, false).expect("lesen").is_none());
+        let text = "Danke!\n\nAm 13.12.2026 um 10:00 schrieb k@beispiel.de:\n> Hallo";
+        let an = schreiben::adressen_soweit_gueltig("max@beispiel.de");
+        let beilagen = vec![Beilage {
+            dateiname: "angebot.pdf".into(),
+            medientyp: "application/pdf".into(),
+            inhalt: b"%PDF-1.4".to_vec(),
+        }];
+        let roh = schreiben::bauen_mit_kennung(
+            &schreiben::Ausgang {
+                von_name: None,
+                von_adresse: "ich@beispiel.de",
+                an: &an,
+                kopie: &[],
+                blindkopie: &[],
+                betreff: "Angebot",
+                text,
+                bezug: None,
+                references: &[],
+                beilagen: &beilagen,
+                gesendet_am: 1_797_000_000_000,
+                signatur: Some(&teil),
+            },
+            true,
+            "entwurf.e.2@rustymail",
+        );
+        let quelle = String::from_utf8_lossy(&roh).into_owned();
+        let stelle = |was: &str| {
+            quelle
+                .find(was)
+                .unwrap_or_else(|| panic!("{was} fehlt:\n{quelle}"))
+        };
+        let reihenfolge = [
+            stelle("Content-Type: multipart/mixed"),
+            stelle("Content-Type: multipart/alternative"),
+            stelle("Content-Type: text/plain"),
+            stelle("Content-Type: multipart/related"),
+            stelle("Content-Type: text/html"),
+            stelle("Content-Type: image/png"),
+            stelle("Content-Type: application/pdf"),
+        ];
+        assert!(
+            reihenfolge.windows(2).all(|paar| paar[0] < paar[1]),
+            "Aufbau stimmt nicht: {reihenfolge:?}\n{quelle}"
+        );
+        assert!(quelle.contains(&format!("Content-ID: <{cid}>")), "{quelle}");
+
+        let nachricht = MessageParser::default().parse(&roh).expect("zerlegbar");
+        let html_teil = nachricht.body_html(0).expect("HTML-Teil");
+        assert!(html_teil.contains(&format!("cid:{cid}")), "{html_teil}");
+        let sig = html_teil.find("Bastian Henneberg").expect("Signatur im HTML");
+        assert!(html_teil.find("Danke!").expect("Text") < sig);
+        assert!(sig < html_teil.find("<blockquote").expect("Zitat"));
+        let klartext = nachricht.body_text(0).expect("Textteil");
+        assert!(
+            klartext.contains("Danke!\n\n-- \nBastian Henneberg\nPeppermint Digital\n\nAm 13.12.2026")
+                || klartext.contains(
+                    "Danke!\r\n\r\n-- \r\nBastian Henneberg\r\nPeppermint Digital\r\n\r\nAm 13.12.2026"
+                ),
+            "{klartext:?}"
+        );
+        // Beim Lesen ist das Logo kein Anhang, die PDF schon.
+        let zerlegung = koerper::zerlegen(&roh, "n").expect("zerlegt");
+        let sichtbar: Vec<_> = zerlegung.anhaenge.iter().filter(|a| !a.inline).collect();
+        assert_eq!(sichtbar.len(), 1);
+        assert_eq!(sichtbar[0].dateiname, "angebot.pdf");
+
+        // Wiederöffnen (Entwurf vom Server): Text ohne Signatur, Signatur an,
+        // das Logo kein Anhang.
+        let gelesen = entwurf_lesen(&roh).expect("lesen");
+        assert_eq!(gelesen.felder.text, text);
+        assert!(gelesen.felder.mit_signatur);
+        assert!(!gelesen.formatiert, "die eigene Signatur ist keine Formatierung");
+        assert_eq!(gelesen.beilagen.len(), 1);
+        assert_eq!(gelesen.beilagen[0].dateiname, "angebot.pdf");
+
+        // Zurück auf Text: Die Vorlage hat wieder die Klartext-Signatur.
+        kern.signatur_art_setzen(konto_id.clone(), Signaturart::Text)
+            .await
+            .expect("Text");
+        let vorlage = kern
+            .schreibvorlage(konto_id.clone(), Schreibart::Neu, None)
+            .await
+            .expect("Vorlage");
+        assert!(!vorlage.html_signatur);
+        assert_eq!(vorlage.signatur.as_deref(), Some("-- \nAlter Text"));
+        assert!(kern.signaturteil(&konto_id, true).expect("lesen").is_none());
     }
 
     #[test]

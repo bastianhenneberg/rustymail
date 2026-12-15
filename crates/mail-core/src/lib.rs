@@ -31,6 +31,7 @@ mod neue_post;
 pub mod registrierung;
 pub mod schlummern;
 pub mod schreiben;
+pub mod signatur;
 pub mod suche;
 pub mod tresor;
 mod versand;
@@ -53,6 +54,9 @@ pub use schreiben::{
     ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_als_feld,
     adressen_lesen,
     medientyp_raten,
+};
+pub use signatur::{
+    SIGNATURBILD_HOECHSTENS, SIGNATURBILD_PIXEL_HOECHSTENS, Signatur, Signaturart, Signaturbild,
 };
 pub use tresor::Tresor;
 pub use ziehen::Verschiebung;

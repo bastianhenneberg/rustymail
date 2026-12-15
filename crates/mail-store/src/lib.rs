@@ -14,6 +14,7 @@ mod entwuerfe;
 mod konten;
 mod nachrichten;
 mod schlummern;
+mod signaturen;
 mod suche;
 mod warteschlange;
 pub use entwuerfe::{
@@ -27,6 +28,7 @@ pub use nachrichten::{
 pub use schlummern::{
     GEWECKT_HALTEN_MS, SCHLUMMER_PRAEFIX, Schlummerzeile, schluesselwort_fuer, weckzeit_aus_flaggen,
 };
+pub use signaturen::{Signaturbildzeile, Signaturzeile};
 pub use suche::{Suchzeile, ausdruck, suchform, suchwoerter};
 pub use warteschlange::{Auftrag, VERSUCHE_MAX};
 
@@ -43,6 +45,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("006_entwuerfe", include_str!("schema/006_entwuerfe.sql")),
     ("007_schlummern", include_str!("schema/007_schlummern.sql")),
     ("008_entwurf_versand", include_str!("schema/008_entwurf_versand.sql")),
+    ("009_html_signatur", include_str!("schema/009_html_signatur.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

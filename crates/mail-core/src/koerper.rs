@@ -180,7 +180,7 @@ pub(crate) fn adressen(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Adres
 /// nicht erst in die Datenbank kommen. Was in der Datenbank liegt, taucht
 /// sonst in einem Jahr in einer Suche, einem Export oder einem Vorschautext
 /// wieder auf — an einer Stelle, an die bei der Anzeige niemand gedacht hat.
-fn bereinigen(html: &str) -> String {
+pub(crate) fn bereinigen(html: &str) -> String {
     let mut sauber = String::with_capacity(html.len());
     let mut rest = html;
 

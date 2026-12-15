@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -121,13 +120,7 @@ private fun Kontoseite(
             )
         }
         HorizontalDivider()
-        Text("Signatur", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = zustand.signatur,
-            onValueChange = aktionen::signaturAendern,
-            label = { Text("Unter jeder neuen Mail (leer: keine)") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
-        )
+        Signaturfelder(zustand, aktionen)
         zustand.meldung?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }

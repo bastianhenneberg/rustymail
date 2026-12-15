@@ -110,6 +110,7 @@ impl Schreibmaske {
             blindkopie: self.blindkopie.read(cx).value().to_string(),
             betreff: self.betreff.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            mit_signatur: self.mit_signatur,
         }
     }
 
@@ -598,7 +599,9 @@ impl Postfach {
                                 .to_owned(),
                         );
                     }
+                    let konto_id = entwurf.inhalt.konto_id.clone();
                     dies.schreiben = Some(Schreibmaske::aus_entwurf(entwurf, window, cx));
+                    dies.signatur_laden(konto_id, window, cx);
                     // Ein fremder ist jetzt ein eigener und hat damit eine
                     // neue Kennung in der Liste.
                     if dies.entwuerfe_gewaehlt() {
@@ -740,6 +743,7 @@ mod tests {
             blindkopie: String::new(),
             betreff: "B".into(),
             text: text.into(),
+            mit_signatur: false,
         }
     }
 

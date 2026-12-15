@@ -248,7 +248,7 @@ func nachricht(_ id: String, ungelesen: Bool = false, koerper: Koerper = .text(i
 }
 
 func inhalt(art: Schreibart = .neu, an: String = "", betreff: String = "", text: String = "") -> Entwurfsinhalt {
-    Entwurfsinhalt(kontoId: "k", art: art, bezugNachrichtId: nil, an: an, kopie: "", blindkopie: "", betreff: betreff, text: text)
+    Entwurfsinhalt(kontoId: "k", art: art, bezugNachrichtId: nil, an: an, kopie: "", blindkopie: "", betreff: betreff, text: text, mitSignatur: false)
 }
 
 /// Lässt den Hauptakteur laufen, bis geplante Aufgaben dran waren.

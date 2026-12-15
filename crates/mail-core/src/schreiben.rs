@@ -43,8 +43,13 @@ pub struct Schreibvorlage {
     /// (`Kern::entwurf_speichern`). Es gibt ihn erst, wenn sie das tut.
     pub entwurf_id: String,
     /// Die Signatur des Kontos samt Trenner („-- "), fertig zum Einsetzen:
-    /// unter den eigenen Text, bei Antworten über das Zitat.
+    /// unter den eigenen Text, bei Antworten über das Zitat. Nur bei einer
+    /// Klartext-Signatur; bei einer HTML-Signatur `None`.
     pub signatur: Option<String>,
+    /// Das Konto hat eine HTML-Signatur. Sie steht NICHT im Text: Die Maske
+    /// zeigt sie als Vorschau unter dem Text (`Kern::signatur`) und gibt mit
+    /// `Entwurfsinhalt::mit_signatur` an, ob sie mitgeht.
+    pub html_signatur: bool,
     /// Die Nachricht, auf die sich die Mail bezieht. Geht unverändert in den
     /// Sendeauftrag zurück.
     pub bezug_nachricht_id: Option<String>,
@@ -196,6 +201,7 @@ pub(crate) fn vorlage(
         entwurf_id: uuid::Uuid::new_v4().to_string(),
         // Setzt der Kern ein, der das Konto kennt.
         signatur: None,
+        html_signatur: false,
         bezug_nachricht_id: None,
         an: Vec::new(),
         kopie: Vec::new(),
@@ -560,9 +566,15 @@ pub(crate) fn beilagen(rohdaten: &[u8]) -> Vec<Beilage> {
     })
 }
 
-/// Alle Anhänge, auch die eingebetteten Bilder.
-pub(crate) fn alle_beilagen(rohdaten: &[u8]) -> Vec<Beilage> {
-    beilagen_wenn(rohdaten, |_| true)
+/// Alle Anhänge, auch die eingebetteten Bilder — ausser denen der eigenen
+/// Signatur (Content-ID `signatur.…@rustymail`).
+pub(crate) fn alle_beilagen_ohne_signatur(rohdaten: &[u8]) -> Vec<Beilage> {
+    beilagen_wenn(rohdaten, |teil| {
+        !teil.content_id().is_some_and(|kennung| {
+            let kennung = kennung.trim().trim_start_matches('<').trim_end_matches('>');
+            kennung.starts_with(crate::signatur::CID_PRAEFIX) && kennung.ends_with("@rustymail")
+        })
+    })
 }
 
 fn beilagen_wenn(
@@ -608,6 +620,10 @@ pub(crate) struct Ausgang<'a> {
     pub references: &'a [String],
     pub beilagen: &'a [Beilage],
     pub gesendet_am: i64,
+    /// Die HTML-Signatur, die eingesetzt wird. Mit ihr wird die Mail
+    /// `multipart/alternative` mit einem HTML-Teil, ihre Bilder gehen als
+    /// `multipart/related`.
+    pub signatur: Option<&'a crate::signatur::Signaturteil>,
 }
 
 /// Baut die fertige Nachricht und gibt sie samt Message-Id zurück.
@@ -664,8 +680,11 @@ pub(crate) fn bauen_mit_kennung(
         .from(von)
         .subject(ausgang.betreff)
         .message_id(eigene_kennung.to_owned())
-        .date(ausgang.gesendet_am / 1000)
-        .text_body(ausgang.text);
+        .date(ausgang.gesendet_am / 1000);
+    bauer = match ausgang.signatur {
+        None => bauer.text_body(ausgang.text),
+        Some(signatur) => bauer.body(koerper_mit_signatur(ausgang, signatur)),
+    };
 
     if !ausgang.an.is_empty() {
         bauer = bauer.to(liste(ausgang.an));
@@ -682,15 +701,72 @@ pub(crate) fn bauen_mit_kennung(
     if !kette.is_empty() {
         bauer = bauer.references(kette);
     }
-    for beilage in ausgang.beilagen {
-        bauer = bauer.attachment(
-            beilage.medientyp.clone(),
-            beilage.dateiname.clone(),
-            beilage.inhalt.as_slice(),
-        );
+    if ausgang.signatur.is_none() {
+        for beilage in ausgang.beilagen {
+            bauer = bauer.attachment(
+                beilage.medientyp.clone(),
+                beilage.dateiname.clone(),
+                beilage.inhalt.as_slice(),
+            );
+        }
     }
 
     bauer.write_to_vec().unwrap_or_default()
+}
+
+/// Der Körper einer Mail mit HTML-Signatur. Von Hand gebaut, weil
+/// mail-builder Inline-Bilder neben die Anhänge in `multipart/mixed` legt;
+/// dort gehören sie nicht hin, und manche Programme zeigen sie dann als
+/// Anhang statt im Text.
+///
+/// ```text
+/// multipart/mixed              (nur mit Anhängen)
+/// ├─ multipart/alternative
+/// │  ├─ text/plain             Text + „-- " + Textfassung der Signatur + Zitat
+/// │  └─ multipart/related      (nur mit Bildern)
+/// │     ├─ text/html           Text + Signatur + Zitat
+/// │     └─ image/…             Content-ID, inline — je Bild
+/// └─ Anhänge
+/// ```
+fn koerper_mit_signatur<'a>(
+    ausgang: &'a Ausgang<'_>,
+    signatur: &'a crate::signatur::Signaturteil,
+) -> mail_builder::mime::MimePart<'a> {
+    use mail_builder::mime::MimePart;
+
+    let text = MimePart::new(
+        "text/plain",
+        std::borrow::Cow::<str>::Owned(crate::signatur::text_mit_signatur(ausgang.text, signatur)),
+    );
+    let html = MimePart::new(
+        "text/html",
+        std::borrow::Cow::<str>::Owned(crate::signatur::html_mit_signatur(ausgang.text, signatur)),
+    );
+    let html = if signatur.bilder.is_empty() {
+        html
+    } else {
+        let mut teile = vec![html];
+        for bild in &signatur.bilder {
+            teile.push(
+                MimePart::new(bild.medientyp.as_str(), bild.inhalt.as_slice())
+                    .inline()
+                    .cid(bild.content_id.clone()),
+            );
+        }
+        MimePart::new("multipart/related", teile)
+    };
+    let alternative = MimePart::new("multipart/alternative", vec![text, html]);
+    if ausgang.beilagen.is_empty() {
+        return alternative;
+    }
+    let mut teile = vec![alternative];
+    for beilage in ausgang.beilagen {
+        teile.push(
+            MimePart::new(beilage.medientyp.as_str(), beilage.inhalt.as_slice())
+                .attachment(beilage.dateiname.clone()),
+        );
+    }
+    MimePart::new("multipart/mixed", teile)
 }
 
 fn liste(adressen: &[Adresse]) -> Kopfadresse<'_> {
@@ -755,6 +831,7 @@ mod tests {
             references: &[],
             beilagen: &[],
             gesendet_am: 1_797_000_000_000,
+            signatur: None,
         };
         let (roh, _) = bauen(&ausgang, false);
         let text = String::from_utf8_lossy(&roh);
@@ -910,6 +987,7 @@ mod tests {
             references: kette,
             beilagen: &[],
             gesendet_am: 1_700_000_000_000,
+            signatur: None,
         }
     }
 

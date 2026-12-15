@@ -691,20 +691,28 @@ impl Kern {
         bezug_nachricht_id: Option<String>,
     ) -> Ergebnis<Schreibvorlage> {
         let konto = self.konto_zeile(&konto_id)?;
-        let signatur = self
-            .speicher()?
-            .signatur(&konto_id)
-            .map_err(speicherfehler)?
-            .and_then(|text| schreiben::signaturblock(&text));
+        // Eine HTML-Signatur steht nicht im Text; dann keine Klartext-
+        // Signatur zum Einsetzen.
+        let html_signatur = self.hat_html_signatur(&konto_id)?;
+        let signatur = if html_signatur {
+            None
+        } else {
+            self.speicher()?
+                .signatur(&konto_id)
+                .map_err(speicherfehler)?
+                .and_then(|text| schreiben::signaturblock(&text))
+        };
         let Some(nachricht_id) = bezug_nachricht_id.filter(|_| art != Schreibart::Neu) else {
             return Ok(Schreibvorlage {
                 signatur,
+                html_signatur,
                 ..schreiben::vorlage(art, &konto_id, &konto.adresse, None)
             });
         };
         let kopf = self.bezug_lesen(&konto_id, &nachricht_id).await?;
         Ok(Schreibvorlage {
             signatur,
+            html_signatur,
             ..schreiben::vorlage(art, &konto_id, &konto.adresse, Some((&nachricht_id, &kopf)))
         })
     }
@@ -756,6 +764,7 @@ impl Kern {
         beilagen.extend(schreiben::beilagen_aus_dateien(auftrag.dateien));
         schreiben::groesse_pruefen(&beilagen)?;
 
+        let signatur = self.signaturteil(&auftrag.konto_id, true)?;
         let ausgang = schreiben::Ausgang {
             von_name: konto.absendername.as_deref(),
             von_adresse: &konto.adresse,
@@ -768,6 +777,11 @@ impl Kern {
             references: &kette,
             beilagen: &beilagen,
             gesendet_am: jetzt_ms(),
+            // Ohne Entwurf gibt es keinen Schalter je Mail: Eine HTML-Signatur
+            // des Kontos geht mit, wie jede neue Mail sie trägt. Den Text
+            // ergänzt die Vorlage dann nicht (`schreibvorlage`) — doppelt
+            // steht sie nie.
+            signatur: signatur.as_ref(),
         };
         self.einliefern(&konto, &ausgang).await
     }

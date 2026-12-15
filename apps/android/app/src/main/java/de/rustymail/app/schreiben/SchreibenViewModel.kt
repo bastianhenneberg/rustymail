@@ -7,7 +7,10 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Fehler
+import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Signatur
+import de.rustymail.kern.Signaturart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +35,12 @@ data class SchreibenZustand(
     val ergebnis: String? = null,
     /** Ein gespeicherter Entwurf, der weitergeschrieben wird. */
     val fortgesetzt: Boolean = false,
+    /**
+     * Die HTML-Signatur des Kontos, für die Vorschau unter dem Text. Ob sie
+     * mitgeht, sagt [Entwurfsinhalt.mitSignatur]. Eine Klartext-Signatur
+     * steht im Text und braucht das nicht.
+     */
+    val signatur: Signatur? = null,
 )
 
 /**
@@ -77,9 +86,11 @@ class SchreibenViewModel(
                                         blindkopie = "",
                                         betreff = vorlage.betreff,
                                         text = vorbelegung(vorlage.signatur, zitat),
+                                        mitSignatur = vorlage.htmlSignatur,
                                     ),
                             )
                         }
+                        if (vorlage.htmlSignatur) signaturLaden(kern, vorlage.kontoId)
                     }
 
                     is Schreibauftrag.Entwurf -> {
@@ -94,11 +105,28 @@ class SchreibenViewModel(
                                 fortgesetzt = true,
                             )
                         }
+                        signaturLaden(kern, entwurf.inhalt.kontoId)
                     }
                 }
             } catch (fehler: Fehler) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
+        }
+    }
+
+    /** Ohne Signatur bleibt die Maske benutzbar: Die Vorschau fehlt dann, mehr nicht. */
+    private suspend fun signaturLaden(
+        kern: KernInterface,
+        kontoId: String,
+    ) {
+        val signatur =
+            try {
+                kern.signatur(kontoId)
+            } catch (_: Fehler) {
+                return
+            }
+        if (signatur.art == Signaturart.HTML && signatur.html != null) {
+            zustandFluss.update { it.copy(signatur = signatur) }
         }
     }
 

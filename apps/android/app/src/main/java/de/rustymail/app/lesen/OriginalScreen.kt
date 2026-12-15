@@ -91,6 +91,7 @@ fun OriginalScreen(
                     dokument,
                     dunkel,
                     aktionen::anfrage,
+                    Modifier.fillMaxSize(),
                 ) { verweis = it }
             }
         }
@@ -123,10 +124,11 @@ private fun FremdeBilder(laden: () -> Unit) {
  * wie auf dem Desktop.
  */
 @Composable
-private fun Mailblatt(
+internal fun Mailblatt(
     dokument: Abschottung.Antwort,
     dunkel: Boolean,
     anfrage: (String) -> Abschottung.Antwort,
+    modifier: Modifier = Modifier,
     verweis: (String) -> Unit,
 ) {
     AndroidView(
@@ -163,7 +165,7 @@ private fun Mailblatt(
                 blatt.loadUrl(Abschottung.BASIS)
             }
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
     )
 }
 
