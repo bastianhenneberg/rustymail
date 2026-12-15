@@ -167,6 +167,74 @@ impl Kern {
         self.signatur_lesen(&konto_id, hinweise)
     }
 
+    /// Speichert die Signatur aus dem Editor (#11452) und stellt das Konto
+    /// auf HTML. `bilder` sind Bilder, die im Editor neu eingefügt wurden
+    /// (`schreibdokument::bild_vorbereiten`); die schon gespeicherten bleiben,
+    /// solange das Dokument auf sie zeigt.
+    pub async fn signatur_dokument_setzen(
+        &self,
+        konto_id: String,
+        dokument: crate::schreibdokument::Schreibdokument,
+        bilder: Vec<crate::schreibdokument::Bild>,
+    ) -> Ergebnis<Signatur> {
+        if dokument.ist_leer() {
+            self.html_und_bilder_schreiben(&konto_id, "", Vec::new())?;
+            return self.signatur_lesen(&konto_id, Vec::new());
+        }
+        let html = crate::schreibdokument::als_html_koerper(&dokument);
+        let mut hinweise = Vec::new();
+        let mut neue = Vec::new();
+        for bild in bilder {
+            match bild_pruefen(&bild.dateiname, &bild.inhalt) {
+                Ok(_) => neue.push(Signaturbild {
+                    content_id: bild.content_id,
+                    dateiname: crate::anhang::dateiname_sicher(&bild.dateiname),
+                    medientyp: bild.medientyp,
+                    inhalt: bild.inhalt,
+                }),
+                Err(fehler) => hinweise.push(fehler.to_string()),
+            }
+        }
+        let vorhanden = self.signatur_bilder_lesen(&konto_id)?;
+        let sauber = signatur_bereinigen(&html, &mut hinweise);
+        let bekannt: HashSet<String> = vorhanden
+            .iter()
+            .chain(neue.iter())
+            .map(|bild| bild.content_id.clone())
+            .collect();
+        let (sauber, _) = unbrauchbare_quellen_entfernen(&sauber, &bekannt, &mut hinweise);
+        if sauber.len() > HTML_HOECHSTENS {
+            return Err(Fehler::Eingabe {
+                grund: format!(
+                    "Die Signatur ist {} KB groß. Mehr als {} KB braucht keine Signatur.",
+                    sauber.len() / 1024,
+                    HTML_HOECHSTENS / 1024
+                ),
+            });
+        }
+        let bilder = vorhanden.into_iter().chain(neue).collect();
+        // Stellt das Konto zugleich auf HTML.
+        self.html_und_bilder_schreiben(&konto_id, &sauber, bilder)?;
+        self.signatur_lesen(&konto_id, hinweise)
+    }
+
+    /// Wie neue Mails des Kontos beginnen: formatiert (`true`) oder als
+    /// reiner Text. Gilt für die nächste Schreibvorlage.
+    pub async fn schreibweise_setzen(&self, konto_id: String, formatiert: bool) -> Ergebnis<()> {
+        let da = self
+            .speicher()?
+            .formatiert_schreiben(&konto_id, formatiert)
+            .map_err(speicherfehler)?;
+        if !da {
+            return Err(kein_konto(&konto_id));
+        }
+        Ok(())
+    }
+
+    pub async fn schreibweise(&self, konto_id: String) -> Ergebnis<bool> {
+        self.schreibweise_lesen(&konto_id)
+    }
+
     /// Fügt ein Bild am Ende der HTML-Signatur ein und stellt das Konto auf
     /// HTML. Nur PNG, JPEG und GIF — die zeigen alle Mailprogramme.
     pub async fn signatur_bild_einfuegen(
@@ -266,6 +334,13 @@ impl Kern {
 }
 
 impl Kern {
+    pub(crate) fn schreibweise_lesen(&self, konto_id: &str) -> Ergebnis<bool> {
+        self.speicher()?
+            .formatiert(konto_id)
+            .map_err(speicherfehler)?
+            .ok_or_else(|| kein_konto(konto_id))
+    }
+
     fn signatur_bilder_lesen(&self, konto_id: &str) -> Ergebnis<Vec<Signaturbild>> {
         Ok(self
             .speicher()?
@@ -355,11 +430,6 @@ impl Kern {
             html,
             bilder,
         }))
-    }
-
-    /// Gilt für dieses Konto eine HTML-Signatur, die nicht leer ist?
-    pub(crate) fn hat_html_signatur(&self, konto_id: &str) -> Ergebnis<bool> {
-        Ok(self.signaturteil(konto_id, true)?.is_some())
     }
 }
 
@@ -866,6 +936,16 @@ fn cid_verweise(html: &str) -> HashSet<String> {
 /// `data:image/…;base64,…` in `<img>` wird zu einem Bild der Signatur.
 /// Was kein taugliches Bild ist, fällt mit einem Hinweis weg.
 fn data_bilder_herausloesen(html: &str, hinweise: &mut Vec<String>) -> (String, Vec<Signaturbild>) {
+    data_bilder_herausloesen_mit(html, hinweise, CID_PRAEFIX)
+}
+
+/// Wie `data_bilder_herausloesen`, mit eigenem Anfang der Content-IDs
+/// (Bilder im Text einer Mail statt in der Signatur).
+pub(crate) fn data_bilder_herausloesen_mit(
+    html: &str,
+    hinweise: &mut Vec<String>,
+    praefix: &str,
+) -> (String, Vec<Signaturbild>) {
     let mut bilder = Vec::new();
     let neu = img_quellen_ersetzen(html, |quelle| {
         let quelle = quelle.trim();
@@ -898,7 +978,7 @@ fn data_bilder_herausloesen(html: &str, hinweise: &mut Vec<String>) -> (String, 
         let dateiname = format!("bild-{stelle}.{endung}");
         match bild_pruefen(&dateiname, &inhalt) {
             Ok(geprueft) => {
-                let content_id = neue_content_id();
+                let content_id = format!("{praefix}{}@rustymail", uuid::Uuid::new_v4().simple());
                 bilder.push(Signaturbild {
                     content_id: content_id.clone(),
                     dateiname,
@@ -1083,7 +1163,7 @@ pub(crate) fn bild_pruefen(dateiname: &str, inhalt: &[u8]) -> Ergebnis<Geprueft>
 
 /// Format und Pixelgröße aus dem Dateikopf — PNG, GIF, JPEG. Ohne
 /// Bildbibliothek: Der Kern braucht nur diese drei Zahlen.
-fn bildmasse(inhalt: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub(crate) fn bildmasse(inhalt: &[u8]) -> Option<(&'static str, u32, u32)> {
     let be32 = |stelle: usize| -> Option<u32> {
         Some(u32::from_be_bytes(
             inhalt.get(stelle..stelle + 4)?.try_into().ok()?,
@@ -1370,6 +1450,11 @@ pub(crate) fn signatur_aus_text_nehmen(text: &str) -> String {
         aus.push_str(zitat.trim_end());
     }
     aus
+}
+
+#[cfg(test)]
+pub(crate) fn tests_png(breite: u32, hoehe: u32) -> Vec<u8> {
+    tests::png(breite, hoehe)
 }
 
 #[cfg(test)]

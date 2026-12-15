@@ -87,6 +87,8 @@ class SchreibenViewModel(
                                         betreff = vorlage.betreff,
                                         text = vorbelegung(vorlage.signatur, zitat),
                                         mitSignatur = vorlage.htmlSignatur,
+                                        // Android schreibt noch Klartext (#11452: Editor folgt).
+                                        dokument = null,
                                     ),
                             )
                         }
@@ -132,7 +134,12 @@ class SchreibenViewModel(
 
     fun aendern(aenderung: (Entwurfsinhalt) -> Entwurfsinhalt) {
         val inhalt = zustandFluss.value.inhalt ?: return
-        zustandFluss.update { it.copy(inhalt = aenderung(inhalt), meldung = null) }
+        var neu = aenderung(inhalt)
+        // Ein formatierter Entwurf (vom Desktop) gilt mit seinem Dokument.
+        // Wer hier den Text ändert, schreibt Klartext weiter: Sonst gewönne
+        // beim Speichern das alte Dokument gegen die Änderung.
+        if (neu.text != inhalt.text) neu = neu.copy(dokument = null)
+        zustandFluss.update { it.copy(inhalt = neu, meldung = null) }
         sichernPlan?.cancel()
         sichernPlan =
             viewModelScope.launch {

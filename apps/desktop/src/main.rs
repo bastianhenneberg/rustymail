@@ -13,6 +13,7 @@
 
 mod benachrichtigung;
 mod browseranmeldung;
+mod editor;
 mod entwuerfe;
 mod lauscher;
 mod lesetext;
@@ -30,7 +31,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
@@ -112,7 +113,10 @@ struct Bestand;
 
 impl AssetSource for Bestand {
     fn load(&self, pfad: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        match MailSymbole.load(pfad)? {
+        if let Some(inhalt) = MailSymbole.load(pfad)? {
+            return Ok(Some(inhalt));
+        }
+        match editor::Symbole.load(pfad)? {
             Some(inhalt) => Ok(Some(inhalt)),
             None => gpui_kit::assets::Assets.load(pfad),
         }
@@ -120,6 +124,7 @@ impl AssetSource for Bestand {
 
     fn list(&self, pfad: &str) -> Result<Vec<SharedString>> {
         let mut alle = MailSymbole.list(pfad)?;
+        alle.extend(editor::Symbole.list(pfad)?);
         alle.extend(gpui_kit::assets::Assets.list(pfad)?);
         Ok(alle)
     }
@@ -174,12 +179,13 @@ fn main() {
         // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
         cx.bind_keys([
             KeyBinding::new("ctrl-f", SucheOeffnen, Some("Postfach")),
-            KeyBinding::new("/", SucheOeffnen, Some("Postfach && !Input")),
-            KeyBinding::new("escape", Escape, Some("Postfach && !Input")),
+            KeyBinding::new("/", SucheOeffnen, Some("Postfach && !Input && !Schreibfeld")),
+            KeyBinding::new("escape", Escape, Some("Postfach && !Input && !Schreibfeld")),
             // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
             // letzten Umzug.
-            KeyBinding::new("ctrl-z", Rueckgaengig, Some("Postfach && !Input")),
+            KeyBinding::new("ctrl-z", Rueckgaengig, Some("Postfach && !Input && !Schreibfeld")),
         ]);
+        editor::tasten_binden(cx);
         // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
         // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
         // System“ fragt hier die Plattform; sobald das Fenster steht,
@@ -773,7 +779,8 @@ struct Schreibmaske {
     kopie: Entity<InputState>,
     blindkopie: Entity<InputState>,
     betreff: Entity<InputState>,
-    text: Entity<TextareaState>,
+    /// Der Text: formatiert oder „Nur Text" (#11452).
+    text: Entity<editor::Schreibfeld>,
     /// Was mitgeht. Nur zur Anzeige — die Dateien selbst liegen beim Entwurf
     /// im Kern, sobald es ihn gibt. Gelesen werden sie beim Anhängen und
     /// nicht beim Senden: Wer die Datei danach verschiebt, schickt trotzdem
@@ -797,10 +804,22 @@ impl Schreibmaske {
         window: &mut Window,
         cx: &mut Context<Postfach>,
     ) -> Self {
-        let zitat = vorlage
+        let nur_text = !vorlage.formatiert;
+        let zitat_text = vorlage
             .zitat
             .as_ref()
             .map(|zitat| zitat_einleiten(vorlage.art, zitat));
+        let text = entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat_text.as_deref());
+        // Formatiert: das Original als Dokument, eine Zitatebene tiefer.
+        let dokument = (!nur_text).then(|| match &vorlage.zitat {
+            Some(zitat) => mail_core::schreibdokument::zitat_dokument(
+                vorlage.art != Schreibart::Weiterleiten,
+                vorlage.signatur.clone(),
+                zitat_kopf(vorlage.art, zitat),
+                zitat.dokument.clone(),
+            ),
+            None => mail_core::schreibdokument::neues_dokument(vorlage.signatur.clone()),
+        });
         let inhalt = Entwurfsinhalt {
             konto_id: vorlage.konto_id,
             art: vorlage.art,
@@ -809,8 +828,9 @@ impl Schreibmaske {
             kopie: adressfeld(&vorlage.kopie),
             blindkopie: String::new(),
             betreff: vorlage.betreff,
-            text: entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat.as_deref()),
+            text,
             mit_signatur: vorlage.html_signatur,
+            dokument,
         };
         // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
         // schreibt, muss erst sagen, an wen.
@@ -821,6 +841,7 @@ impl Schreibmaske {
         Self::bauen(
             inhalt,
             vorlage.anhaenge,
+            Vec::new(),
             entwuerfe::Entwurfsstand::neu(vorlage.entwurf_id),
             text_zuerst,
             window,
@@ -840,6 +861,7 @@ impl Schreibmaske {
         Self::bauen(
             entwurf.inhalt,
             entwurf.anhaenge,
+            entwurf.bilder,
             stand,
             text_zuerst,
             window,
@@ -847,9 +869,11 @@ impl Schreibmaske {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bauen(
         inhalt: Entwurfsinhalt,
         anhaenge: Vec<AnhangAnsicht>,
+        bilder: Vec<mail_core::Bild>,
         entwurf: entwuerfe::Entwurfsstand,
         text_zuerst: bool,
         window: &mut Window,
@@ -876,12 +900,17 @@ impl Schreibmaske {
             cx,
         );
         let betreff = feld(inhalt.betreff, "Betreff", window, cx);
-        let text = cx.new(|cx| TextareaState::new(window, cx).placeholder("Nachricht"));
-        // `set_value` setzt die Schreibmarke an den Anfang — über Signatur
-        // und Zitat, wo man zu schreiben anfängt.
-        text.update(cx, |feld, cx| feld.set_value(inhalt.text, window, cx));
+        // Die Schreibmarke steht am Anfang — über Signatur und Zitat, wo man
+        // zu schreiben anfängt. Ohne Dokument ist es ein Entwurf in „Nur
+        // Text“ (oder von vor #11452).
+        let nur_text = inhalt.dokument.is_none();
+        let dokument = inhalt
+            .dokument
+            .unwrap_or_else(|| mail_core::Schreibdokument::aus_klartext(&inhalt.text));
+        let text = cx.new(|cx| editor::Schreibfeld::new(dokument, bilder, nur_text, window, cx));
         if text_zuerst {
-            text.update(cx, |feld, cx| feld.focus(window, cx));
+            let fokus = text.read(cx).focus_handle(cx);
+            window.focus(&fokus, cx);
         } else {
             an.update(cx, |feld, cx| feld.focus(window, cx));
         }
@@ -966,9 +995,14 @@ fn adresse_lesbar(adresse: &Adresse) -> String {
     }
 }
 
+/// Die Zeile über dem Zitat samt Zitat, für „Nur Text“.
+fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
+    format!("{}\n{}", zitat_kopf(art, zitat), zitat.text)
+}
+
 /// Die Zeile über dem Zitat. Das Datum formatiert die Oberfläche, nicht der
 /// Kern — siehe `mail_core::Zitat`.
-fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
+fn zitat_kopf(art: Schreibart, zitat: &mail_core::Zitat) -> String {
     use chrono::{Local, TimeZone};
     let datum = Local
         .timestamp_millis_opt(zitat.gesendet_am)
@@ -986,13 +1020,9 @@ fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
             if !zitat.kopie.is_empty() {
                 kopf.push_str(&format!("Kopie: {}\n", adressfeld(&zitat.kopie)));
             }
-            format!("{kopf}\n{}", zitat.text)
+            kopf
         }
-        _ => format!(
-            "Am {datum} schrieb {}:\n{}",
-            adresse_lesbar(&zitat.von),
-            zitat.text
-        ),
+        _ => format!("Am {datum} schrieb {}:", adresse_lesbar(&zitat.von)),
     }
 }
 
@@ -2449,7 +2479,7 @@ impl Postfach {
             cx.notify();
             return;
         }
-        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).value())
+        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).dokument().als_text())
             && maske.art != Schreibart::Weiterleiten
         {
             self.hinweis = Some("Die Nachricht ist leer.".to_owned());
@@ -3189,7 +3219,8 @@ impl Postfach {
         cx.notify();
         let signatur = self.felder.signatur.read(cx).value().to_string();
         let signaturart = self.signaturformular.art;
-        let signatur_html = self.signaturformular.html.read(cx).value().to_string();
+        let (signatur_dokument, signatur_bilder) = self.signaturformular.zum_speichern(cx);
+        let formatiert = self.signaturformular.formatiert;
 
         self.im_kern(
             window,
@@ -3219,7 +3250,7 @@ impl Postfach {
                 // welche gilt, entscheidet die Art.
                 match signaturart {
                     mail_core::Signaturart::Html => kern
-                        .html_signatur_setzen(id.clone(), signatur_html)
+                        .signatur_dokument_setzen(id.clone(), signatur_dokument, signatur_bilder)
                         .await
                         .map(drop),
                     mail_core::Signaturart::Text => kern
@@ -3228,6 +3259,9 @@ impl Postfach {
                         .map(drop),
                 }
                 .map_err(|fehler| fehler.to_string())?;
+                kern.schreibweise_setzen(id.clone(), formatiert)
+                    .await
+                    .map_err(|fehler| fehler.to_string())?;
                 // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
                 // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
                 let gesundheit = kern
@@ -4887,7 +4921,7 @@ impl Postfach {
 
         inhalt = inhalt
             .child(zeile("Betreff", &maske.betreff, cx))
-            .child(Textarea::new(&maske.text).h(px(360.0)))
+            .child(self.schreibfeld_in_maske(maske, cx))
             .children(self.signatur_in_maske(cx));
 
         if !maske.anhaenge.is_empty() {

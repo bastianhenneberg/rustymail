@@ -287,6 +287,7 @@ async fn html_signatur_mit_logo_geht_als_entwurf_und_als_mail() {
         betreff: betreff.clone(),
         text: "Guten Tag,\n\nanbei das Angebot. Bei Fragen melden Sie sich gern.".into(),
         mit_signatur: true,
+        dokument: None,
     };
     let id = vorlage.entwurf_id.clone();
     rechner

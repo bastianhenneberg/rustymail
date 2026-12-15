@@ -1,0 +1,88 @@
+use super::*;
+// `gpui_kit::*` bringt ein eigenes `test`-Makro mit; hier gilt das
+// gewöhnliche (siehe die Tests in `main.rs`).
+use core::prelude::v1::test;
+use mail_core::Lauf;
+
+fn stand(text: &str, byte: usize) -> Stand {
+    Stand {
+        dokument: Schreibdokument {
+            bloecke: vec![Schreibblock::absatz(vec![Lauf::text(text)])],
+        },
+        anker: Stelle::new(0, byte),
+        kopf: Stelle::new(0, byte),
+    }
+}
+
+#[test]
+fn tippen_an_einem_stueck_ist_ein_schritt() {
+    let mut verlauf = Verlauf::default();
+    verlauf.merken(&stand("", 0), Gruppe::Tippen);
+    verlauf.nachher(Stelle::new(0, 1));
+    verlauf.merken(&stand("a", 1), Gruppe::Tippen);
+    verlauf.nachher(Stelle::new(0, 2));
+    assert_eq!(verlauf.zurueck.len(), 1);
+    // Woanders weitergetippt: ein neuer Schritt.
+    verlauf.merken(&stand("ab", 0), Gruppe::Tippen);
+    assert_eq!(verlauf.zurueck.len(), 2);
+    // Löschen nach Tippen: ein neuer Schritt.
+    verlauf.merken(&stand("xab", 1), Gruppe::Loeschen);
+    assert_eq!(verlauf.zurueck.len(), 3);
+    // Formatieren ist immer ein eigener Schritt.
+    verlauf.merken(&stand("ab", 0), Gruppe::Sonst);
+    verlauf.merken(&stand("ab", 0), Gruppe::Sonst);
+    assert_eq!(verlauf.zurueck.len(), 5);
+    assert!(verlauf.vor.is_empty());
+}
+
+#[test]
+fn der_verlauf_ist_begrenzt() {
+    let mut verlauf = Verlauf::default();
+    for _ in 0..VERLAUF_HOECHSTENS + 20 {
+        verlauf.merken(&stand("x", 0), Gruppe::Sonst);
+    }
+    assert_eq!(verlauf.zurueck.len(), VERLAUF_HOECHSTENS);
+}
+
+#[test]
+fn nur_text_laesst_zitatzeichen_stehen() {
+    let mut zitat = Schreibblock::absatz(vec![Lauf {
+        fett: true,
+        ..Lauf::text("alt")
+    }]);
+    zitat.zitat = 1;
+    let dokument = Schreibdokument {
+        bloecke: vec![Schreibblock::absatz(vec![Lauf::text("neu")]), zitat],
+    };
+    let klar = klartext(&dokument);
+    assert_eq!(klar.bloecke.len(), 2);
+    assert_eq!(klar.bloecke[1].text(), "> alt");
+    assert!(klar.bloecke.iter().all(|b| b.zitat == 0));
+    assert!(klar.bloecke.iter().flat_map(|b| &b.laeufe).all(|l| !l.fett));
+}
+
+#[test]
+fn farben_und_formate() {
+    let block = Schreibblock::absatz(vec![
+        Lauf::text("ab"),
+        Lauf {
+            farbe: Some("#c0392b".into()),
+            ..Lauf::text("rot")
+        },
+    ]);
+    let bereiche = farbbereiche(&block);
+    assert_eq!(bereiche.len(), 1);
+    assert_eq!(bereiche[0].0, 2..5);
+    assert!(farbe_lesen("#zzzzzz").is_none());
+    assert!(matches!(bildformat("IMAGE/PNG"), Some(ImageFormat::Png)));
+    assert!(bildformat("application/pdf").is_none());
+}
+
+#[test]
+fn wortzeichen() {
+    assert!(ist_wortzeichen('ä'));
+    assert!(ist_wortzeichen('ß'));
+    assert!(ist_wortzeichen('7'));
+    assert!(!ist_wortzeichen(' '));
+    assert!(!ist_wortzeichen(','));
+}

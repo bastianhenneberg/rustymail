@@ -232,22 +232,69 @@ dieses Gerät für genau diese Fassung vergeben hat
 (`entwurf.<id>.<einmalig>@rustymail`). Was liegen blieb, holt jeder Abgleich
 nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 
-**Grenzen:** Hier gibt es nur Klartext. Ein HTML-Entwurf aus einem anderen
-Programm verliert beim Weiterschreiben seine Formatierung (die Maske sagt das).
-Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie beim Server;
-auf dem Gerät stehen sie.
+**Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
+beim Server; auf dem Gerät stehen sie.
+
+## Formatiert schreiben (#11452)
+
+Der Text einer Mail ist ein **Schreibdokument** des Kerns
+(`mail_core::schreibdokument`): Blöcke (Absatz, Überschrift 1–3, Listenpunkt
+mit Ebene, Zitat, Bewahrt) aus Läufen (Text mit Fett, Kursiv, Unterstrichen,
+Durchgestrichen, Verweis, Farbe, Größe — oder ein Bild per `cid:`), Ausrichtung
+je Block. Aus ihm macht der Kern HTML (`als_html_koerper`), die Textfassung
+(`als_text`: Listen „- “/„1. “, Verweise „Text <url>“, Zitate „> “) und
+umgekehrt aus HTML ein Dokument (`aus_html`; eingefügtes HTML erst bereinigt:
+`aus_html_einfuegen`). Die Oberflächen erzeugen kein HTML selbst.
+
+Was das Modell nicht abbilden kann — Tabellen, Spalten-Layout —, wird nicht
+zerlegt, sondern bleibt als Block **Bewahrt** mit seinem bereinigten HTML
+erhalten: im Editor gestrichelt umrandet, nicht bearbeitbar, als Ganzes
+löschbar. So geht eine Outlook-Signatur unverändert hinaus, und niemand
+verliert still ihre Gestaltung.
+
+**Versand:** formatiert `multipart/alternative` (Textfassung + HTML), Bilder im
+Text und Signaturbilder in `multipart/related` mit `cid:`, Anhänge außen in
+`multipart/mixed`. Antworten und Weiterleitungen zitieren das Original als
+Dokument (eine Zitatebene tiefer, Bilder des Originals als „[alt]“); die
+Signatur steht über dem Zitat. **Nur Text** je Mail (Schalter über dem Feld)
+geht als reiner `text/plain`; wie neue Mails beginnen, stellt jedes Konto ein
+(„Neue Mails schreiben: Formatiert / Nur Text“, `Kern::schreibweise_setzen`).
+
+**Entwürfe** tragen das Dokument: Die HTML-Fassung liegt in `entwuerfe.html`,
+eingefügte Bilder als Dateien mit `content_id` (`Kern::entwurf_bilder_ablegen`,
+vor dem Sichern). Wieder geöffnet — auch von IMAP oder JMAP — entsteht
+dasselbe Dokument; die Signatur kommt nicht doppelt zurück. Ein Entwurf aus
+einem anderen Programm wird zum Dokument, statt seine Formatierung zu
+verlieren.
+
+**Desktop:** eigener Editor (`apps/desktop/src/editor/`) auf den
+Textknoten von gpui-kit. Leiste über dem Text; Strg+B/I/U, Strg+K (Verweis),
+Strg+Z / Strg+Umschalt+Z, Tab / Umschalt+Tab in Listen, Umschalt+Enter für
+einen Zeilenumbruch im Absatz. Einfügen: HTML bereinigt (unter Wayland per
+`wl-paste --type text/html` im Hintergrund, höchstens 500 ms — fehlt das
+Programm, kommt Text), sonst ein Bild, sonst Text; Strg+Umschalt+V fügt immer
+Text ein. Die Zeit vom Tastendruck bis zum gezeichneten Bild steht im
+Protokoll unter `rustymail::editor` (Ebene debug).
+
+**Android und iOS** zeigen den Text vorerst weiter als Klartext. Ändert man
+dort den Text, geht der Entwurf ohne Dokument weiter (sonst überschriebe ein
+altes Dokument die Änderung); die FFI trägt alles, was ein Editor dort braucht
+(`Entwurfsinhalt.dokument`, `Entwurf.bilder`, `Zitat.dokument`,
+`Schreibvorlage.formatiert`, `signatur_dokument_setzen`, `schreibweise*`).
 
 **Signatur** je Konto in den Kontoeinstellungen, Text oder HTML. Sie steht
 unter neuen Mails und bei Antworten und Weiterleitungen über dem Zitat, mit
 dem Trenner „-- " (RFC 3676), an dem andere Programme sie erkennen.
 
-Die **HTML-Signatur** (mit Logo) kommt fertig von anderswo — Outlook, ein
-Generator, der Webdesigner — und wird eingefügt oder aus einer Datei geladen;
-einen Editor gibt es nicht. Beim Übernehmen bereinigt der Kern sie mit
+Die **formatierte Signatur** (mit Logo) entsteht im selben Editor wie Mails
+(`Kern::signatur_dokument_setzen`). Kommt sie fertig von anderswo — Outlook,
+ein Generator, der Webdesigner —, lässt sie sich mit „HTML einfügen …“
+einsetzen oder aus einer Datei laden und steht danach bearbeitbar im Editor;
+Tabellen darin bleiben bewahrt (siehe oben). Beim Übernehmen bereinigt der Kern sie mit
 derselben Bereinigung wie beim Lesen (kein Skript, kein Formular, keine
 `on…`-Attribute, kein externes CSS, keine `expression()` oder festen
 Positionen); Inline-Stile bleiben, an ihnen hängt die Gestaltung. Bilder
-werden eingebettet: „Bild einfügen“, `data:`-Bilder, und fremde
+werden eingebettet: das Bild-Werkzeug des Editors, `data:`-Bilder, und fremde
 `http(s)`-Bilder auf Wunsch einmal mit „Bilder übernehmen“. Grenzen: PNG,
 JPEG oder GIF, höchstens 1 MB und 2000 Pixel je Seite; breiter als 600 Pixel
 wird es kleiner angezeigt. Beim Versand bekommt jedes Bild zusätzlich

@@ -126,9 +126,9 @@ struct SchreibenModellTests {
     private func antwort() async -> SchreibenModell {
         await attrappe.aendern {
             $0.vorlage = Schreibvorlage(
-                kontoId: "k", art: .antworten, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, bezugNachrichtId: "n1",
+                kontoId: "k", art: .antworten, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: "n1",
                 an: [Adresse(name: "Bob", adresse: "b@x.de")], kopie: [], betreff: "Re: Hallo",
-                zitat: Zitat(von: Adresse(name: "Bob", adresse: "b@x.de"), an: [], kopie: [], betreff: "Hallo", gesendetAm: 0, text: "> alt"),
+                zitat: Zitat(von: Adresse(name: "Bob", adresse: "b@x.de"), an: [], kopie: [], betreff: "Hallo", gesendetAm: 0, text: "> alt", dokument: Schreibdokument(bloecke: [])),
                 anhaenge: []
             )
         }
@@ -149,7 +149,7 @@ struct SchreibenModellTests {
     /// über `mitSignatur` mit (#11448).
     @Test func htmlSignaturGehtUeberDasFeldMit() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: true, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: true, formatiert: true, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -164,7 +164,7 @@ struct SchreibenModellTests {
     /// unberührte Antwort schon — ihr An-Feld ist Inhalt, wie unter Android.
     @Test func unberuehrteNeueMailWirdNichtGesichert() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -190,7 +190,7 @@ struct SchreibenModellTests {
 
     @Test func leereNachrichtGehtNichtRaus() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -240,7 +240,7 @@ struct SchreibenModellTests {
 
     @Test func entwurfFortsetzen() async {
         await attrappe.aendern {
-            $0.entwurf = Entwurf(id: "e9", stand: 7, inhalt: inhalt(an: "b@x.de", text: "Halb"), anhaenge: [],
+            $0.entwurf = Entwurf(id: "e9", stand: 7, inhalt: inhalt(an: "b@x.de", text: "Halb"), anhaenge: [], bilder: [],
                                  verliertFormatierung: false, versandUnklarSeit: nil)
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .entwurf(ordnerId: "k/Entwürfe", schluessel: "s"), pause: .milliseconds(10))

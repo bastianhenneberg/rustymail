@@ -11,6 +11,7 @@ import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Schreibvorlage
 import de.rustymail.kern.Signatur
 import de.rustymail.kern.Signaturart
@@ -37,6 +38,7 @@ class SchreibenTest {
             // 15.12.2026, 10:00 UTC
             gesendetAm = 1_797_328_800_000L,
             text = "> Passt Donnerstag?",
+            dokument = Schreibdokument(bloecke = emptyList()),
         )
 
     @Test
@@ -84,6 +86,7 @@ class SchreibenTest {
                 // Wie im Kern: Eine HTML-Signatur steht nicht im Text.
                 signatur = if (mitHtml) null else "-- \nAbgleich",
                 htmlSignatur = mitHtml,
+                formatiert = true,
                 bezugNachrichtId = bezugNachrichtId,
                 // Wie im Kern: Eine neue Mail beginnt leer.
                 an = if (art == Schreibart.NEU) emptyList() else listOf(zitat.von),

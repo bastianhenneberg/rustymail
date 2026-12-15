@@ -18,7 +18,7 @@ mod signaturen;
 mod suche;
 mod warteschlange;
 pub use entwuerfe::{
-    Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
+    Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
 };
 pub use konten::KontoZeile;
@@ -46,6 +46,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("007_schlummern", include_str!("schema/007_schlummern.sql")),
     ("008_entwurf_versand", include_str!("schema/008_entwurf_versand.sql")),
     ("009_html_signatur", include_str!("schema/009_html_signatur.sql")),
+    ("010_formatiert", include_str!("schema/010_formatiert.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

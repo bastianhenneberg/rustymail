@@ -691,21 +691,26 @@ impl Kern {
         bezug_nachricht_id: Option<String>,
     ) -> Ergebnis<Schreibvorlage> {
         let konto = self.konto_zeile(&konto_id)?;
+        let formatiert = self.schreibweise_lesen(&konto_id)?;
         // Eine HTML-Signatur steht nicht im Text; dann keine Klartext-
-        // Signatur zum Einsetzen.
-        let html_signatur = self.hat_html_signatur(&konto_id)?;
-        let signatur = if html_signatur {
-            None
-        } else {
-            self.speicher()?
+        // Signatur zum Einsetzen. Wer „Nur Text“ schreibt, bekommt ihre
+        // Textfassung in den Text — die Mail geht dann als reiner Text.
+        let html_teil = self.signaturteil(&konto_id, true)?;
+        let html_signatur = html_teil.is_some() && formatiert;
+        let signatur = match html_teil {
+            Some(teil) if !formatiert => schreiben::signaturblock(&teil.textfassung),
+            Some(_) => None,
+            None => self
+                .speicher()?
                 .signatur(&konto_id)
                 .map_err(speicherfehler)?
-                .and_then(|text| schreiben::signaturblock(&text))
+                .and_then(|text| schreiben::signaturblock(&text)),
         };
         let Some(nachricht_id) = bezug_nachricht_id.filter(|_| art != Schreibart::Neu) else {
             return Ok(Schreibvorlage {
                 signatur,
                 html_signatur,
+                formatiert,
                 ..schreiben::vorlage(art, &konto_id, &konto.adresse, None)
             });
         };
@@ -713,6 +718,7 @@ impl Kern {
         Ok(Schreibvorlage {
             signatur,
             html_signatur,
+            formatiert,
             ..schreiben::vorlage(art, &konto_id, &konto.adresse, Some((&nachricht_id, &kopf)))
         })
     }
@@ -782,6 +788,8 @@ impl Kern {
             // ergänzt die Vorlage dann nicht (`schreibvorlage`) — doppelt
             // steht sie nie.
             signatur: signatur.as_ref(),
+            dokument: None,
+            bilder: &[],
         };
         self.einliefern(&konto, &ausgang).await
     }

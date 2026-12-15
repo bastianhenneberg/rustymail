@@ -125,6 +125,7 @@ fn inhalt(konto_id: &str, betreff: &str, text: &str) -> Entwurfsinhalt {
         betreff: betreff.into(),
         text: text.into(),
         mit_signatur: false,
+        dokument: None,
     }
 }
 
