@@ -31,6 +31,8 @@ data class Kontoformular(
     val benutzer: String = "",
     val imapHost: String = "",
     val imapPort: String = "993",
+    /** Beim Lesen STARTTLS statt TLS (nur IMAP). */
+    val starttls: Boolean = false,
     val smtpHost: String = "",
     val smtpPort: String = "465",
 )
@@ -172,6 +174,7 @@ internal fun formular(einstellungen: Kontoeinstellungen): Kontoformular =
             benutzer = benutzer.takeUnless { it == einstellungen.adresse }.orEmpty(),
             imapHost = host,
             imapPort = port.toString(),
+            starttls = verschluesselung == Verschluesselung.STARTTLS,
             smtpHost = smtpHost.orEmpty(),
             smtpPort = (smtpPort ?: SMTPS_PORT.toUShort()).toString(),
         )
@@ -187,14 +190,7 @@ private fun verbindung(
         host = formular.imapHost.trim(),
         port = port,
         benutzer = formular.benutzer.trim().ifEmpty { formular.adresse.trim() },
-        verschluesselung =
-            if (!jmap &&
-                port.toInt() == STARTTLS_PORT
-            ) {
-                Verschluesselung.STARTTLS
-            } else {
-                Verschluesselung.TLS
-            },
+        verschluesselung = if (!jmap && formular.starttls) Verschluesselung.STARTTLS else Verschluesselung.TLS,
         jmapSitzung = null,
         anmeldeart = anmeldeart,
         anbieter = null,
@@ -250,8 +246,6 @@ private fun vorgabeport(protokoll: Protokoll): Int = if (protokoll == Protokoll.
 private const val JMAP_PORT = 443
 private const val IMAPS_PORT = 993
 private const val SMTPS_PORT = 465
-
-private const val STARTTLS_PORT = 143
 
 private fun port(
     text: String,

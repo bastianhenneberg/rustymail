@@ -60,7 +60,10 @@ class EinrichtenTest {
         assertEquals(Verschluesselung.TLS, entwurf.verbindung.verschluesselung)
         assertEquals(3465.toUShort(), entwurf.verbindung.smtpPort)
         assertNull(entwurf.absendername)
-        assertEquals(Verschluesselung.STARTTLS, entwurf(ausgefuellt.copy(imapPort = "143")).verbindung.verschluesselung)
+        // STARTTLS ist eine eigene Wahl, auch auf einem eigenen Port (GreenMail: 3143).
+        val starttls = entwurf(ausgefuellt.copy(imapPort = "3143", starttls = true)).verbindung
+        assertEquals(Verschluesselung.STARTTLS, starttls.verschluesselung)
+        assertEquals(3143.toUShort(), starttls.port)
     }
 
     @Test

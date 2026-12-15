@@ -1,17 +1,23 @@
 package de.rustymail.app.einrichten
 
 /**
- * Ob der Posteingang über STARTTLS gelesen wird. Das folgt dem Port, wie
- * beim Senden (587): Die Wahl im Formular setzt den Port, damit nicht zwei
- * Angaben einander widersprechen können.
+ * Die Wahl im Formular: TLS oder STARTTLS. Steht im Portfeld noch der übliche
+ * Port der anderen Art (993 / 143), wird er mitgetauscht — einen eigenen Port
+ * lässt die Wahl stehen, wie auf dem Desktop.
  */
-internal fun leseStarttls(formular: Kontoformular): Boolean = formular.imapPort.trim() == LESEN_STARTTLS.toString()
-
-/** Die Wahl im Formular: TLS (993) oder STARTTLS (143). */
 internal fun leseverschluesselungWaehlen(
     formular: Kontoformular,
     starttls: Boolean,
-): Kontoformular = formular.copy(imapPort = (if (starttls) LESEN_STARTTLS else LESEN_TLS).toString())
+): Kontoformular {
+    val ueblich = formular.imapPort.isBlank() || formular.imapPort.trim() in setOf(LESEN_TLS, LESEN_STARTTLS)
+    val port =
+        when {
+            !ueblich -> formular.imapPort
+            starttls -> LESEN_STARTTLS
+            else -> LESEN_TLS
+        }
+    return formular.copy(starttls = starttls, imapPort = port)
+}
 
-private const val LESEN_TLS = 993
-private const val LESEN_STARTTLS = 143
+private const val LESEN_TLS = "993"
+private const val LESEN_STARTTLS = "143"
