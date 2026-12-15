@@ -1,0 +1,8 @@
+root = true
+
+[*.{kt,kts}]
+# Composables are named like types (PairScreen), as Compose requires.
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# Wie detekt (MaxLineLength): Sonst zieht ktlintFormat Umbrüche zusammen,
+# die detekt danach als zu lang meldet.
+max_line_length = 120

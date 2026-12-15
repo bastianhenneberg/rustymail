@@ -1,0 +1,19 @@
+# On top of detekt's default configuration: dead code is a finding.
+style:
+  UnusedImport:
+    active: true
+  UnusedParameter:
+    active: true
+  UnusedPrivateClass:
+    active: true
+  UnusedPrivateFunction:
+    active: true
+  UnusedPrivateProperty:
+    active: true
+  UnusedVariable:
+    active: true
+
+naming:
+  # Composables are named like types (PairScreen), as Compose requires.
+  FunctionNaming:
+    ignoreAnnotated: ['Composable']
