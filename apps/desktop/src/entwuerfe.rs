@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
@@ -616,15 +616,15 @@ impl Postfach {
         );
     }
 
-    /// Über der Maske, wenn ein früherer Versand abbrach: Die Person sagt,
-    /// ob die Mail angekommen ist. Senden geht erst danach — der Kern
-    /// sendet so einen Entwurf nicht noch einmal von sich aus.
+    /// Über der Maske, wenn ein früherer Versand abbrach: Die Person
+    /// entscheidet — „Trotzdem senden“ oder „Als gesendet behandeln“. Der
+    /// Kern sendet so einen Entwurf nicht noch einmal von sich aus.
     pub(crate) fn versand_hinweis(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let maske = self.schreiben.as_ref()?;
         let seit = maske.entwurf.versand_unklar_seit?;
         let text = format!(
-            "Diese Mail wurde vielleicht schon gesendet: Am {} brach das Senden ab, \
-             und in „Gesendet“ liegt sie nicht. Bitte nachsehen, ob sie angekommen ist.",
+            "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. \
+             Beim Senden am {} brach die App ab.",
             zeitpunkt_lang(seit)
         );
         Some(
@@ -640,20 +640,19 @@ impl Postfach {
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new("versand-angekommen")
+                            Button::new("versand-trotzdem")
                                 .small()
-                                .label("Ist angekommen — Entwurf schließen")
+                                .label("Trotzdem senden")
                                 .on_click(cx.listener(|dies, _, window, cx| {
-                                    dies.versand_klaeren(true, window, cx)
+                                    dies.versand_klaeren(false, window, cx)
                                 })),
                         )
                         .child(
-                            Button::new("versand-nicht-angekommen")
+                            Button::new("versand-als-gesendet")
                                 .small()
-                                .ghost()
-                                .label("Nicht angekommen — wieder senden können")
+                                .label("Als gesendet behandeln")
                                 .on_click(cx.listener(|dies, _, window, cx| {
-                                    dies.versand_klaeren(false, window, cx)
+                                    dies.versand_klaeren(true, window, cx)
                                 })),
                         ),
                 )
@@ -687,12 +686,11 @@ impl Postfach {
                     }
                     dies.entwuerfe_zum_server(konto_id, window, cx);
                 }
+                // „Trotzdem senden“: ausdrücklich gewollt, also gleich los.
                 Ok(()) => {
                     if let Some(maske) = dies.maske_mit(&angefragt) {
                         maske.entwurf.versand_unklar_seit = None;
-                    }
-                    if dies.entwuerfe_gewaehlt() {
-                        dies.liste_nachladen(window, cx);
+                        dies.schreiben_senden(window, cx);
                     }
                 }
                 Err(fehler) => dies.hinweis = Some(fehler.to_string()),

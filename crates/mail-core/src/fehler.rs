@@ -48,8 +48,8 @@ pub enum Fehler {
     /// niemand: Die Person entscheidet (`entwurf_versand_klaeren`). `seit`:
     /// Zeitpunkt des Versuchs in Millisekunden.
     #[error(
-        "Diese Mail wurde vielleicht schon gesendet: Beim letzten Versuch brach das Senden ab. \
-         Bitte im Postfach des Empfängers oder in „Gesendet“ nachsehen."
+        "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim letzten \
+         Versuch brach das Senden ab. Bitte „Trotzdem senden“ oder „Als gesendet behandeln“ wählen."
     )]
     VersandUnklar { seit: i64 },
 }
