@@ -15,6 +15,7 @@ pub mod bild;
 pub mod imap;
 pub mod jmap;
 pub mod oauth;
+pub mod protokoll;
 pub mod sasl;
 pub mod tls;
 pub mod zeitpunkt;

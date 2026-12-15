@@ -28,6 +28,55 @@ type Mitschrift = Arc<Mutex<Vec<u8>>>;
 #[derive(Clone, Default)]
 struct Log(Mitschrift);
 
+/// Eine Meldung, wie sie beim Abnehmer ankam: über welchen Weg, von wem, mit
+/// welchem Inhalt (alle Felder).
+#[derive(Clone, Debug)]
+struct Meldung {
+    /// `log` für Meldungen der Kiste `log` (über tracing-log umgeleitet),
+    /// sonst `tracing`. Das Merkmal `max_level_debug` wirkt nur auf `log`.
+    herkunft: &'static str,
+    ziel: String,
+    stufe: tracing::Level,
+    inhalt: String,
+}
+
+#[derive(Clone, Default)]
+struct Herkunft(Arc<Mutex<Vec<Meldung>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Herkunft {
+    fn on_event(
+        &self,
+        ereignis: &tracing::Event<'_>,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        struct Felder(String, Option<String>);
+        impl tracing::field::Visit for Felder {
+            fn record_debug(&mut self, feld: &tracing::field::Field, wert: &dyn std::fmt::Debug) {
+                let wert = format!("{wert:?}");
+                if feld.name() == "log.target" {
+                    self.1 = Some(wert.trim_matches('"').to_owned());
+                }
+                self.0.push_str(&format!("{}={wert} ", feld.name()));
+            }
+            fn record_str(&mut self, feld: &tracing::field::Field, wert: &str) {
+                if feld.name() == "log.target" {
+                    self.1 = Some(wert.to_owned());
+                }
+                self.0.push_str(&format!("{}={wert} ", feld.name()));
+            }
+        }
+        let mut felder = Felder(String::new(), None);
+        ereignis.record(&mut felder);
+        let metadaten = ereignis.metadata();
+        self.0.lock().expect("Herkunft").push(Meldung {
+            herkunft: if felder.1.is_some() { "log" } else { "tracing" },
+            ziel: felder.1.unwrap_or_else(|| metadaten.target().to_owned()),
+            stufe: *metadaten.level(),
+            inhalt: felder.0,
+        });
+    }
+}
+
 impl Write for Log {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().expect("Log").extend_from_slice(bytes);
@@ -150,12 +199,20 @@ fn gestalten() -> Vec<(&'static str, String)> {
 
 #[tokio::test]
 async fn auf_keiner_stufe_steht_ein_geheimnis_im_log() {
+    use tracing_subscriber::prelude::*;
+    // Ungefiltert, auf TRACE: Der Test soll hören, was ein Logger ohne den
+    // festen Filter (`protokoll_erlaubt`) zu sehen bekäme.
     let log = Log::default();
     let abnehmer = log.clone();
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || abnehmer.clone())
+    let herkunft = Herkunft::default();
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::filter::LevelFilter::TRACE)
+        .with(herkunft.clone())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(move || abnehmer.clone()),
+        )
         .init();
 
     let gesehen = Mitschrift::default();
@@ -204,15 +261,60 @@ async fn auf_keiner_stufe_steht_ein_geheimnis_im_log() {
     assert!(log.contains("Hörprobe über log"), "{log}");
     assert!(log.contains("Hörprobe über tracing"), "{log}");
 
+    // Der Abnehmer unterscheidet die Wege — sonst sagte „nichts gefunden"
+    // nichts darüber, welcher Weg geschützt ist.
+    let meldungen = herkunft.0.lock().expect("Herkunft").clone();
+    let probe = |text: &str| {
+        meldungen
+            .iter()
+            .find(|meldung| meldung.inhalt.contains(text))
+            .map(|meldung| meldung.herkunft)
+    };
+    assert_eq!(probe("Hörprobe über log"), Some("log"));
+    assert_eq!(probe("Hörprobe über tracing"), Some("tracing"));
+    let beschreiben = |meldung: &Meldung| {
+        format!(
+            "{} über {} ({})",
+            meldung.ziel, meldung.herkunft, meldung.stufe
+        )
+    };
+    let mut wege: Vec<String> = meldungen
+        .iter()
+        .filter(|meldung| !meldung.ziel.starts_with("kein_geheimnis_im_log"))
+        .map(beschreiben)
+        .collect();
+    wege.sort();
+    wege.dedup();
+    println!("Gehört, ohne den Test selbst:\n{}", wege.join("\n"));
+
     for (name, gestalt) in gestalten() {
         let zeilen: Vec<&str> = log
             .lines()
             .filter(|zeile| zeile.contains(&gestalt))
             .collect();
+        let wege: Vec<String> = meldungen
+            .iter()
+            .filter(|meldung| meldung.inhalt.contains(&gestalt))
+            .map(beschreiben)
+            .collect();
         assert!(
-            zeilen.is_empty(),
-            "{name} steht im Log:\n{}",
+            zeilen.is_empty() && wege.is_empty(),
+            "{name} steht im Log, {wege:?}:\n{}",
             zeilen.join("\n")
+        );
+    }
+
+    // Was über `tracing` kommt, deckt das Merkmal von `log` nicht. Davon darf
+    // nichts aus den gesprächigen Kisten auf `trace` stehen — der feste
+    // Filter der Hüllen (`protokoll_erlaubt`) hält es dann ab, nicht das Glück.
+    for meldung in meldungen
+        .iter()
+        .filter(|meldung| meldung.herkunft == "tracing")
+    {
+        assert!(
+            mail_proto::protokoll::protokoll_erlaubt(&meldung.ziel, meldung.stufe)
+                || !meldung.inhalt.contains(GEHEIMNIS),
+            "{meldung:?}"
         );
     }
 }
