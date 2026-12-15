@@ -49,6 +49,27 @@ impl Speicher {
             .optional()?)
     }
 
+    /// Wie neue Mails des Kontos beginnen: formatiert oder als Klartext
+    /// (`010_formatiert.sql`). `None`, wenn es das Konto nicht gibt.
+    pub fn formatiert(&self, konto_id: &str) -> Ergebnis<Option<bool>> {
+        Ok(self
+            .verbindung()
+            .query_row(
+                "SELECT formatiert FROM konten WHERE id = ?1",
+                [konto_id],
+                |zeile| zeile.get(0),
+            )
+            .optional()?)
+    }
+
+    /// `false`, wenn es das Konto nicht gibt.
+    pub fn formatiert_schreiben(&self, konto_id: &str, formatiert: bool) -> Ergebnis<bool> {
+        Ok(self.verbindung().execute(
+            "UPDATE konten SET formatiert = ?2 WHERE id = ?1",
+            params![konto_id, formatiert],
+        )? > 0)
+    }
+
     /// Welche Signatur gilt: `text` oder `html`. `false`, wenn es das Konto
     /// nicht gibt.
     pub fn signatur_art_schreiben(&self, konto_id: &str, art: &str) -> Ergebnis<bool> {
@@ -261,6 +282,91 @@ mod tests {
             "alte Entwürfe tragen sie im Text"
         );
         assert_eq!(entwurf.felder.text, "Hallo\n\n-- \nViele Grüße");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&verzeichnis);
+    }
+
+    /// Eine Datenbank im Stand vor Fassung 10 (a5d072d): Ihr Klartext-Entwurf
+    /// bleibt Klartext, seine Anhänge bleiben Anhänge, und das Konto schreibt
+    /// danach formatiert.
+    #[test]
+    fn die_wanderung_010_laesst_alte_entwuerfe_klartext() {
+        let verzeichnis = std::env::temp_dir().join(format!(
+            "rm-wanderung-010-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&verzeichnis).expect("Verzeichnis");
+        let pfad = verzeichnis.join("alt.sqlite");
+        {
+            let mut verbindung = rusqlite::Connection::open(&pfad).expect("öffnen");
+            verbindung
+                .execute_batch(
+                    "CREATE TABLE wanderungen (name TEXT PRIMARY KEY,
+                                               gelaufen_am INTEGER NOT NULL) STRICT;",
+                )
+                .expect("Tabelle");
+            let zweig = verbindung.transaction().expect("Zweig");
+            for (name, sql) in crate::WANDERUNGEN
+                .iter()
+                .take_while(|(name, _)| *name != "010_formatiert")
+            {
+                zweig.execute_batch(sql).expect(name);
+                zweig
+                    .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
+                    .expect("vermerken");
+            }
+            zweig
+                .execute_batch(
+                    "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                       VALUES ('alt', 'Alt', 'alt@beispiel.de', 'imap');
+                     INSERT INTO entwuerfe (id, konto_id, art, text, geaendert_am, mit_signatur)
+                       VALUES ('e', 'alt', 'neu', 'Hallo', 1, 1);
+                     INSERT INTO entwurf_dateien (id, entwurf_id, stelle, dateiname, medientyp, inhalt)
+                       VALUES ('d1', 'e', 1, 'a.pdf', 'application/pdf', x'25504446');",
+                )
+                .expect("Bestand");
+            zweig.commit().expect("fertig");
+        }
+
+        let mut s = Speicher::oeffnen(&pfad).expect("wandern");
+        let entwurf = s.entwurf("e").expect("lesen").expect("da");
+        assert_eq!(entwurf.felder.html, None, "alte Entwürfe bleiben Klartext");
+        assert_eq!(entwurf.felder.text, "Hallo");
+        assert!(entwurf.felder.mit_signatur);
+        assert!(entwurf.hat_anhang);
+        assert_eq!(s.entwurf_dateien("e").expect("Dateien").len(), 1);
+        assert!(s.entwurf_bilder("e").expect("Bilder").is_empty());
+        assert_eq!(s.formatiert("alt").expect("lesen"), Some(true));
+        assert!(s.formatiert_schreiben("alt", false).expect("schreiben"));
+        assert_eq!(s.formatiert("alt").expect("lesen"), Some(false));
+        assert_eq!(s.formatiert("weg").expect("lesen"), None);
+
+        // Ein Bild im Text ist kein Anhang, und doppelt abgelegt bleibt es eines.
+        let bild = crate::Entwurfsbild {
+            content_id: "bild.1@rustymail".into(),
+            dateiname: "a.png".into(),
+            medientyp: "image/png".into(),
+            inhalt: vec![1, 2, 3],
+        };
+        assert!(
+            s.entwurf_bilder_dazu("e", &[bild.clone(), bild.clone()])
+                .expect("ablegen")
+        );
+        assert!(
+            s.entwurf_bilder_dazu("e", std::slice::from_ref(&bild))
+                .expect("nochmal")
+        );
+        assert_eq!(s.entwurf_bilder("e").expect("Bilder"), vec![bild]);
+        assert_eq!(s.entwurf_dateien("e").expect("Dateien").len(), 1);
+        assert_eq!(s.entwurf_dateiinhalte("e").expect("Inhalte").len(), 1);
+        assert!(
+            !s.entwurf_bilder_dazu("gibt-es-nicht", &[])
+                .expect("ablegen")
+        );
         drop(s);
         let _ = std::fs::remove_dir_all(&verzeichnis);
     }

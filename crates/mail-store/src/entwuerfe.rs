@@ -23,6 +23,8 @@ pub struct Entwurfsfelder {
     /// Die HTML-Signatur des Kontos geht mit (`009_html_signatur.sql`). Sie
     /// steht nicht in `text`.
     pub mit_signatur: bool,
+    /// Das Dokument als HTML (`010_formatiert.sql`); `None` bei „Nur Text“.
+    pub html: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +75,16 @@ pub struct Entwurfsdatei {
     pub groesse: u64,
 }
 
+/// Ein Bild im Text eines Entwurfs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entwurfsbild {
+    /// Ohne spitze Klammern.
+    pub content_id: String,
+    pub dateiname: String,
+    pub medientyp: String,
+    pub inhalt: Vec<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entwurfsdateiinhalt {
     pub dateiname: String,
@@ -113,8 +125,8 @@ pub struct Serverentwurf {
 const SPALTEN: &str = "e.id, e.konto_id, e.art, e.bezug_nachricht_id, e.bezug_offen,
     e.antwort_auf, e.kette_json, e.an, e.kopie, e.blindkopie, e.betreff, e.text,
     e.stand, e.aenderung, e.hochgeladen, e.zustand, e.geaendert_am,
-    EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id),
-    e.versand_message_id, e.versand_am, e.mit_signatur";
+    EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id AND d.content_id IS NULL),
+    e.versand_message_id, e.versand_am, e.mit_signatur, e.html";
 
 fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
     Ok(Entwurfszeile {
@@ -132,6 +144,7 @@ fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
             betreff: zeile.get(10)?,
             text: zeile.get(11)?,
             mit_signatur: zeile.get(20)?,
+            html: zeile.get(21)?,
         },
         stand: zeile.get(12)?,
         aenderung: zeile.get(13)?,
@@ -203,8 +216,8 @@ impl Speicher {
             self.verbindung().execute(
                 "INSERT INTO entwuerfe
                     (id, konto_id, art, bezug_nachricht_id, bezug_offen,
-                     an, kopie, blindkopie, betreff, text, stand, geaendert_am, mit_signatur)
-                 VALUES (?1, ?2, ?3, ?4, ?4 IS NOT NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                     an, kopie, blindkopie, betreff, text, stand, geaendert_am, mit_signatur, html)
+                 VALUES (?1, ?2, ?3, ?4, ?4 IS NOT NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     kopf.id,
                     kopf.konto_id,
@@ -218,6 +231,7 @@ impl Speicher {
                     stand,
                     jetzt,
                     felder.mit_signatur,
+                    felder.html,
                 ],
             )?;
             return Ok(Gespeichert::Neu);
@@ -235,7 +249,7 @@ impl Speicher {
         self.verbindung().execute(
             "UPDATE entwuerfe SET
                 an = ?2, kopie = ?3, blindkopie = ?4, betreff = ?5, text = ?6,
-                stand = ?7, geaendert_am = ?8, mit_signatur = ?9,
+                stand = ?7, geaendert_am = ?8, mit_signatur = ?9, html = ?10,
                 aenderung = aenderung + 1, versuche = 0, zustand = 'offen'
              WHERE id = ?1",
             params![
@@ -248,6 +262,7 @@ impl Speicher {
                 stand,
                 jetzt,
                 felder.mit_signatur,
+                felder.html,
             ],
         )?;
         Ok(Gespeichert::Geaendert)
@@ -306,7 +321,8 @@ impl Speicher {
     ) -> Ergebnis<bool> {
         let zweig = self.verbindung.transaction()?;
         let weg = zweig.execute(
-            "DELETE FROM entwurf_dateien WHERE id = ?2 AND entwurf_id = ?1",
+            "DELETE FROM entwurf_dateien
+             WHERE id = ?2 AND entwurf_id = ?1 AND content_id IS NULL",
             params![id, datei_id],
         )? > 0;
         if weg {
@@ -325,7 +341,8 @@ impl Speicher {
     pub fn entwurf_dateien(&self, id: &str) -> Ergebnis<Vec<Entwurfsdatei>> {
         let mut abfrage = self.verbindung().prepare(
             "SELECT id, dateiname, medientyp, length(inhalt)
-             FROM entwurf_dateien WHERE entwurf_id = ?1 ORDER BY stelle",
+             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NULL
+             ORDER BY stelle",
         )?;
         Ok(abfrage
             .query_map([id], |zeile| {
@@ -342,7 +359,8 @@ impl Speicher {
     pub fn entwurf_dateiinhalte(&self, id: &str) -> Ergebnis<Vec<Entwurfsdateiinhalt>> {
         let mut abfrage = self.verbindung().prepare(
             "SELECT dateiname, medientyp, inhalt
-             FROM entwurf_dateien WHERE entwurf_id = ?1 ORDER BY stelle",
+             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NULL
+             ORDER BY stelle",
         )?;
         Ok(abfrage
             .query_map([id], |zeile| {
@@ -353,6 +371,45 @@ impl Speicher {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Die Bilder im Text eines Entwurfs.
+    pub fn entwurf_bilder(&self, id: &str) -> Ergebnis<Vec<Entwurfsbild>> {
+        let mut abfrage = self.verbindung().prepare(
+            "SELECT content_id, dateiname, medientyp, inhalt
+             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NOT NULL
+             ORDER BY stelle",
+        )?;
+        Ok(abfrage
+            .query_map([id], |zeile| {
+                Ok(Entwurfsbild {
+                    content_id: zeile.get(0)?,
+                    dateiname: zeile.get(1)?,
+                    medientyp: zeile.get(2)?,
+                    inhalt: zeile.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Legt Bilder für den Text ab. Eines, das es unter seiner Content-ID
+    /// schon gibt, bleibt, wie es ist. Ändert den Entwurf nicht: Ein Bild
+    /// zählt erst, wenn das Dokument darauf zeigt, und das kommt mit der
+    /// nächsten Speicherung. `false`, wenn es den Entwurf nicht (mehr) gibt.
+    pub fn entwurf_bilder_dazu(&mut self, id: &str, bilder: &[Entwurfsbild]) -> Ergebnis<bool> {
+        let zweig = self.verbindung.transaction()?;
+        let da: bool = zweig
+            .query_row(
+                "SELECT count(*) FROM entwuerfe WHERE id = ?1 AND zustand <> 'beendet'",
+                [id],
+                |zeile| zeile.get::<_, i64>(0),
+            )
+            .map(|anzahl| anzahl > 0)?;
+        if da {
+            bilder_anfuegen(&zweig, id, bilder)?;
+        }
+        zweig.commit()?;
+        Ok(da)
     }
 
     /// Gesendet oder verworfen: Der Inhalt geht, die Zeile bleibt als Riegel
@@ -498,6 +555,7 @@ impl Speicher {
         antwort_auf: Option<&str>,
         kette_json: &str,
         dateien: &[(String, Entwurfsdateiinhalt)],
+        bilder: &[Entwurfsbild],
         ordner_id: &str,
         kennung: &str,
         geaendert_am: i64,
@@ -506,8 +564,8 @@ impl Speicher {
         zweig.execute(
             "INSERT INTO entwuerfe
                 (id, konto_id, art, antwort_auf, kette_json, an, kopie, blindkopie,
-                 betreff, text, aenderung, hochgeladen, geaendert_am, mit_signatur)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?12)",
+                 betreff, text, aenderung, hochgeladen, geaendert_am, mit_signatur, html)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?12, ?13)",
             params![
                 kopf.id,
                 kopf.konto_id,
@@ -521,9 +579,11 @@ impl Speicher {
                 felder.text,
                 geaendert_am,
                 felder.mit_signatur,
+                felder.html,
             ],
         )?;
         dateien_anfuegen(&zweig, kopf.id, dateien)?;
+        bilder_anfuegen(&zweig, kopf.id, bilder)?;
         zweig.execute(
             "INSERT INTO entwurf_kopien
                 (entwurf_id, ordner_id, kennung, uidvalidity, aktuell, gesehen)
@@ -731,6 +791,33 @@ fn dateien_anfuegen(
             datei.dateiname,
             datei.medientyp,
             datei.inhalt
+        ])?;
+    }
+    Ok(())
+}
+
+fn bilder_anfuegen(
+    zweig: &rusqlite::Transaction<'_>,
+    entwurf_id: &str,
+    bilder: &[Entwurfsbild],
+) -> Ergebnis<()> {
+    let mut befehl = zweig.prepare(
+        "INSERT INTO entwurf_dateien
+            (id, entwurf_id, stelle, dateiname, medientyp, inhalt, content_id)
+         SELECT ?1, ?2,
+                (SELECT coalesce(max(stelle), 0) + 1 FROM entwurf_dateien WHERE entwurf_id = ?2),
+                ?3, ?4, ?5, ?6
+         WHERE NOT EXISTS (
+             SELECT 1 FROM entwurf_dateien WHERE entwurf_id = ?2 AND content_id = ?6)",
+    )?;
+    for bild in bilder {
+        befehl.execute(params![
+            format!("{entwurf_id}.{}", bild.content_id),
+            entwurf_id,
+            bild.dateiname,
+            bild.medientyp,
+            bild.inhalt,
+            bild.content_id,
         ])?;
     }
     Ok(())
