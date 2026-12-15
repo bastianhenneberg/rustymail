@@ -13,6 +13,7 @@ use rusqlite::Connection;
 mod entwuerfe;
 mod konten;
 mod nachrichten;
+mod schlummern;
 mod suche;
 mod warteschlange;
 pub use entwuerfe::{
@@ -22,6 +23,9 @@ pub use entwuerfe::{
 pub use konten::KontoZeile;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
+};
+pub use schlummern::{
+    GEWECKT_HALTEN_MS, SCHLUMMER_PRAEFIX, Schlummerzeile, schluesselwort_fuer, weckzeit_aus_flaggen,
 };
 pub use suche::{Suchzeile, ausdruck, suchform, suchwoerter};
 pub use warteschlange::{Auftrag, VERSUCHE_MAX};
@@ -37,6 +41,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("004_abgleich_stand", include_str!("schema/004_abgleich_stand.sql")),
     ("005_suche", include_str!("schema/005_suche.sql")),
     ("006_entwuerfe", include_str!("schema/006_entwuerfe.sql")),
+    ("007_schlummern", include_str!("schema/007_schlummern.sql")),
     ("008_entwurf_versand", include_str!("schema/008_entwurf_versand.sql")),
 ];
 

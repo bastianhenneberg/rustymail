@@ -85,6 +85,23 @@ pub enum AusstehendeOperation {
     /// nachgeholt werden muss, wenn das Senden längst geklappt hat — sonst
     /// fehlt die Kopie still.
     InGesendetAblegen { entwurf_id: String },
+    /// Eine Nachricht aus einem Ordner zurückholen, in dem sie unter einer
+    /// unbekannten Kennung liegt: nach einem Verschieben (IMAP vergibt im
+    /// Ziel eine neue UID, die async-imap nicht herausgibt) oder aus
+    /// „Schlummern". Gefunden wird sie über die Message-ID. Wiederholbar:
+    /// Findet sich nichts mehr, ist sie schon zurück — oder ein anderes
+    /// Gerät hat sie geholt.
+    Zurueckholen {
+        message_id: String,
+        von_ordner_id: String,
+        nach_ordner_id: String,
+        /// \Seen wegnehmen — beim Wecken, damit sie auffällt.
+        #[serde(default)]
+        ungelesen: bool,
+        /// Das Schlüsselwort, das wegkommt (`$schlummer-…`).
+        #[serde(default)]
+        schluesselwort_weg: Option<String>,
+    },
 }
 
 #[cfg(test)]

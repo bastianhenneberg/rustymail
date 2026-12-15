@@ -1189,6 +1189,62 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    async fn eigene_schluesselwoerter(&self, pfad: &str) -> Ergebnis<bool> {
+        let pfad = pfad.to_owned();
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(&pfad).await.map_err(uebersetze)?;
+            Ok(postfach
+                .permanent_flags
+                .iter()
+                .any(|flagge| matches!(flagge, async_imap::types::Flag::MayCreate)))
+        })
+    }
+
+    async fn ordner_sicherstellen(&self, name: &str) -> Ergebnis<String> {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(Protokollfehler::Unerwartet(format!(
+                "Ordnername „{name}“ nicht erlaubt"
+            )));
+        }
+        let name = name.to_owned();
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            // Gibt es ihn schon, ist er da — egal unter welchem der beiden
+            // Pfade. Erst nachsehen, dann anlegen: Ein NO auf CREATE sagt
+            // nicht, ob der Ordner schon existiert oder verboten ist.
+            let mut vorhanden = Vec::new();
+            {
+                let mut strom = sitzung
+                    .list(Some(""), Some("*"))
+                    .await
+                    .map_err(uebersetze)?;
+                while let Some(eintrag) = strom.next().await {
+                    vorhanden.push(eintrag.map_err(uebersetze)?.name().to_owned());
+                }
+            }
+            let unter_eingang = format!("INBOX.{name}");
+            if vorhanden.contains(&name) {
+                return Ok(name.clone());
+            }
+            if vorhanden.contains(&unter_eingang) {
+                return Ok(unter_eingang);
+            }
+            match sitzung.create(&name).await {
+                Ok(()) => Ok(name.clone()),
+                // Wie beim Entwürfe-Ordner: manche Server erlauben Ordner nur
+                // unterhalb des Eingangs.
+                Err(async_imap::error::Error::No(_)) => {
+                    sitzung.create(&unter_eingang).await.map_err(uebersetze)?;
+                    Ok(unter_eingang)
+                }
+                Err(fehler) => Err(uebersetze(fehler)),
+            }
+        })
+    }
+
     async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()> {
         let mut klient = self.postausgang().await?;
 

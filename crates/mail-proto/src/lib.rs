@@ -359,6 +359,22 @@ pub trait Kontobackend: Send + Sync {
         Err(Protokollfehler::NochNichtGebaut("Gesendet-Ordner anlegen"))
     }
 
+    /// Legt einen gewöhnlichen Ordner auf oberster Ebene an (ohne Rolle) und
+    /// gibt seine Kennung zurück — bei IMAP den Pfad, bei JMAP die Id. Gibt
+    /// es ihn schon, ist das kein Fehler. Nur ASCII-Namen: Für alles andere
+    /// bräuchte IMAP modifiziertes UTF-7.
+    async fn ordner_sicherstellen(&self, _name: &str) -> Ergebnis<String> {
+        Err(Protokollfehler::NochNichtGebaut("Ordner anlegen"))
+    }
+
+    /// Behält der Ordner eigene Schlüsselwörter wie `$schlummer-…`? Bei IMAP
+    /// nur, wenn PERMANENTFLAGS `\*` enthält — Exchange etwa lässt das
+    /// meist nicht zu. Ohne Antwort: nein. Wer nicht weiß, ob ein Wort
+    /// hält, verlässt sich nicht darauf.
+    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+        Ok(false)
+    }
+
     /// Verschickt eine fertige Nachricht.
     ///
     /// `absender` ist der Umschlag-Absender (SMTP `MAIL FROM`), nicht die

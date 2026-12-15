@@ -63,6 +63,9 @@ pub enum Ordnerrolle {
     Papierkorb,
     Spam,
     Archiv,
+    /// Der Ordner „Schlummern", den diese App für geschlummerte Gespräche
+    /// anlegt. Keine Rolle des Servers — erkannt am Namen.
+    Schlummern,
     Sonstiger,
 }
 

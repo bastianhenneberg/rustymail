@@ -865,6 +865,48 @@ impl Kontobackend for JmapBackend {
             })
     }
 
+    /// JMAP kennt keine PERMANENTFLAGS: Schlüsselwörter sind Teil des
+    /// Protokolls (RFC 8621, 4.1.1), jede Mailbox trägt sie.
+    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+        Ok(true)
+    }
+
+    async fn ordner_sicherstellen(&self, name: &str) -> Ergebnis<String> {
+        let konto = self.konto_id().await?;
+        let liste = self
+            .aufrufen(
+                "Mailbox/get",
+                json!({ "accountId": konto, "properties": ["id", "name", "parentId"] }),
+            )
+            .await?;
+        let vorhanden = liste
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|ordner| {
+                ordner.get("name").and_then(Value::as_str) == Some(name)
+                    && ordner.get("parentId").is_none_or(Value::is_null)
+            })
+            .and_then(|ordner| ordner.get("id").and_then(Value::as_str));
+        if let Some(id) = vorhanden {
+            return Ok(id.to_owned());
+        }
+        let antwort = self
+            .aufrufen(
+                "Mailbox/set",
+                json!({ "accountId": konto, "create": { "neu": { "name": name } } }),
+            )
+            .await?;
+        antwort
+            .pointer("/created/neu/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                Protokollfehler::Unerwartet(format!("Der Ordner „{name}“ ließ sich nicht anlegen"))
+            })
+    }
+
     /// Senden heisst bei JMAP: die Nachricht erst als Entwurf einlegen, dann
     /// einliefern. Der Entwurf wird nach geglückter Einlieferung vom Server
     /// selbst gelöscht (`onSuccessDestroyEmail`) — die Kopie in „Gesendet"
