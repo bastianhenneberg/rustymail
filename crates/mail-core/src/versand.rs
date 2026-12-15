@@ -136,6 +136,7 @@ impl Kern {
         schreiben::groesse_pruefen(&beilagen)?;
         let konto = self.konto_zeile(&entwurf.konto_id)?;
         let kette = kette_lesen(&entwurf.kette_json);
+        let signatur = self.signaturteil(&entwurf.konto_id, entwurf.felder.mit_signatur)?;
 
         let am = jetzt_ms();
         let kennung = kennung(&entwurf_id, am);
@@ -163,6 +164,7 @@ impl Kern {
                     references: &kette,
                     beilagen: &beilagen,
                     gesendet_am: am,
+                    signatur: signatur.as_ref(),
                 },
                 &kennung,
             )

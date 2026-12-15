@@ -20,6 +20,9 @@ pub struct Entwurfsfelder {
     pub blindkopie: String,
     pub betreff: String,
     pub text: String,
+    /// Die HTML-Signatur des Kontos geht mit (`009_html_signatur.sql`). Sie
+    /// steht nicht in `text`.
+    pub mit_signatur: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,7 +114,7 @@ const SPALTEN: &str = "e.id, e.konto_id, e.art, e.bezug_nachricht_id, e.bezug_of
     e.antwort_auf, e.kette_json, e.an, e.kopie, e.blindkopie, e.betreff, e.text,
     e.stand, e.aenderung, e.hochgeladen, e.zustand, e.geaendert_am,
     EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id),
-    e.versand_message_id, e.versand_am";
+    e.versand_message_id, e.versand_am, e.mit_signatur";
 
 fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
     Ok(Entwurfszeile {
@@ -128,6 +131,7 @@ fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
             blindkopie: zeile.get(9)?,
             betreff: zeile.get(10)?,
             text: zeile.get(11)?,
+            mit_signatur: zeile.get(20)?,
         },
         stand: zeile.get(12)?,
         aenderung: zeile.get(13)?,
@@ -199,8 +203,8 @@ impl Speicher {
             self.verbindung().execute(
                 "INSERT INTO entwuerfe
                     (id, konto_id, art, bezug_nachricht_id, bezug_offen,
-                     an, kopie, blindkopie, betreff, text, stand, geaendert_am)
-                 VALUES (?1, ?2, ?3, ?4, ?4 IS NOT NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     an, kopie, blindkopie, betreff, text, stand, geaendert_am, mit_signatur)
+                 VALUES (?1, ?2, ?3, ?4, ?4 IS NOT NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     kopf.id,
                     kopf.konto_id,
@@ -213,6 +217,7 @@ impl Speicher {
                     felder.text,
                     stand,
                     jetzt,
+                    felder.mit_signatur,
                 ],
             )?;
             return Ok(Gespeichert::Neu);
@@ -230,7 +235,7 @@ impl Speicher {
         self.verbindung().execute(
             "UPDATE entwuerfe SET
                 an = ?2, kopie = ?3, blindkopie = ?4, betreff = ?5, text = ?6,
-                stand = ?7, geaendert_am = ?8,
+                stand = ?7, geaendert_am = ?8, mit_signatur = ?9,
                 aenderung = aenderung + 1, versuche = 0, zustand = 'offen'
              WHERE id = ?1",
             params![
@@ -242,6 +247,7 @@ impl Speicher {
                 felder.text,
                 stand,
                 jetzt,
+                felder.mit_signatur,
             ],
         )?;
         Ok(Gespeichert::Geaendert)
@@ -500,8 +506,8 @@ impl Speicher {
         zweig.execute(
             "INSERT INTO entwuerfe
                 (id, konto_id, art, antwort_auf, kette_json, an, kopie, blindkopie,
-                 betreff, text, aenderung, hochgeladen, geaendert_am)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11)",
+                 betreff, text, aenderung, hochgeladen, geaendert_am, mit_signatur)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?12)",
             params![
                 kopf.id,
                 kopf.konto_id,
@@ -514,6 +520,7 @@ impl Speicher {
                 felder.betreff,
                 felder.text,
                 geaendert_am,
+                felder.mit_signatur,
             ],
         )?;
         dateien_anfuegen(&zweig, kopf.id, dateien)?;

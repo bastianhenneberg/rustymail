@@ -319,6 +319,7 @@ async fn entwurf_rundlauf(
         blindkopie: String::new(),
         betreff: betreff.clone(),
         text: text.to_owned(),
+        mit_signatur: false,
     };
     let id = format!("rundlauf-{kennzeichen}");
 
