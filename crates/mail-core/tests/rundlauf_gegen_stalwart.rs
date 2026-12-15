@@ -25,6 +25,11 @@
 //!
 //! Zum Schluss ein Entwurf: speichern, zum Server, zweite Fassung ersetzt
 //! die erste, senden, danach ist „Entwürfe" davon leer.
+//!
+//! Eigener Test, gleiche Umgebung: `die_serversuche_findet_was_hier_nie_lag`
+//! — eine Nachricht, die nie abgeglichen wurde, findet nur die Suche auf dem
+//! Server (IMAP `UID SEARCH` bzw. JMAP `Email/query`, je nach
+//! `RUSTYMAIL_TEST_PROTOKOLL`). Danach ist sie wieder gelöscht.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -83,16 +88,8 @@ fn protokoll_und_port() -> (Protokoll, u16) {
 async fn nachricht_ablegen(kennzeichen: &str) -> String {
     use mail_proto::Kontobackend;
 
-    let (host, benutzer, geheimnis) = umgebung();
-    let backend = mail_proto::imap::ImapBackend::neu(mail_proto::Zugang {
-        host,
-        port: 993,
-        benutzer: benutzer.clone(),
-        geheimnis,
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
-    });
+    let (_, benutzer, _) = umgebung();
+    let backend = imap_zugang();
 
     let betreff = format!("Rundlauf {kennzeichen}");
     // Absender ist das Testpostfach SELBST. Sonst geht die Antwort an eine
@@ -121,9 +118,23 @@ async fn nachricht_ablegen(kennzeichen: &str) -> String {
     betreff
 }
 
-#[tokio::test]
-#[ignore = "braucht ein eigenes Postfach auf einem echten Server"]
-async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
+/// IMAP-Zugang zum Testpostfach, am Kern vorbei: zum Ablegen und Aufräumen.
+fn imap_zugang() -> mail_proto::imap::ImapBackend {
+    let (host, benutzer, geheimnis) = umgebung();
+    mail_proto::imap::ImapBackend::neu(mail_proto::Zugang {
+        host,
+        port: 993,
+        benutzer,
+        geheimnis,
+        verschluesselung: mail_proto::Verschluesselung::Tls,
+        anmeldeart: mail_proto::Anmeldeart::Passwort,
+        senden: None,
+    })
+}
+
+/// Ein Kern mit frischem Datenverzeichnis und dem Testkonto darin.
+/// Das Verzeichnis muss so lange leben wie der Kern.
+async fn kern_mit_konto() -> (tempfile::TempDir, Arc<Kern>, String) {
     let (host, benutzer, geheimnis) = umgebung();
     let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
 
@@ -160,6 +171,15 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
         })
         .await
         .expect("Konto anlegen");
+
+    (verzeichnis, kern, konto)
+}
+
+#[tokio::test]
+#[ignore = "braucht ein eigenes Postfach auf einem echten Server"]
+async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
+    let (_, benutzer, _) = umgebung();
+    let (_verzeichnis, kern, konto) = kern_mit_konto().await;
 
     // 0. Die Prüfung meldet sich an, ohne etwas zu verändern.
     let gesundheit = kern.verbindung_pruefen(konto.clone()).await.expect("prüfen");
@@ -364,4 +384,100 @@ async fn entwurf_rundlauf(
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
     assert!(angekommen, "der gesendete Entwurf kam nicht an");
+}
+
+/// Eine Nachricht, die dieser Kern nie abgeglichen hat, findet nur die Suche
+/// auf dem Server — danach auch die lokale. Über IMAP oder JMAP, je nach
+/// `RUSTYMAIL_TEST_PROTOKOLL`; abgelegt und aufgeräumt wird per IMAP.
+#[tokio::test]
+#[ignore = "braucht ein eigenes Postfach auf einem echten Server"]
+async fn die_serversuche_findet_was_hier_nie_lag() {
+    use mail_proto::Kontobackend;
+
+    let (_, benutzer, _) = umgebung();
+    let (_verzeichnis, kern, konto) = kern_mit_konto().await;
+
+    // Ein Wort nur aus Buchstaben, je Lauf ein anderes: Ziffern im Wort
+    // zerlegt mancher Volltextindex, und ein festes Wort fände den Rest
+    // eines abgebrochenen Laufs.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("Zeit")
+        .as_nanos();
+    let wort: String = std::iter::once("Kellerfund".to_owned())
+        .chain(nanos.to_string().chars().map(|ziffer| {
+            char::from(b'a' + ziffer.to_digit(10).expect("Ziffer") as u8).to_string()
+        }))
+        .collect();
+    let message_id = format!("serversuche-{nanos}@beispiel.de");
+
+    let imap = imap_zugang();
+    let rohdaten = format!(
+        "From: {benutzer}\r\n\
+         To: {benutzer}\r\n\
+         Subject: Alte Unterlagen\r\n\
+         Message-ID: <{message_id}>\r\n\
+         Date: Mon, 04 Mar 2019 09:00:00 +0000\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         \r\n\
+         Im Keller lag noch etwas: {wort}.\r\n"
+    );
+    imap.anhaengen("INBOX", rohdaten.as_bytes(), 1_551_690_000_000, &[])
+        .await
+        .expect("APPEND gegen den echten Server");
+
+    // Gegenprobe: Abgeglichen ist nichts, also findet die lokale Suche nichts.
+    let lokal = kern
+        .suchen(konto.clone(), wort.clone(), 20)
+        .await
+        .expect("lokale Suche");
+    assert!(lokal.treffer.is_empty(), "lokal darf sie noch nicht liegen");
+    assert!(lokal.nur_lokal);
+
+    // Der Volltextindex des Servers kann der Ablage hinterherlaufen.
+    let mut beim_server = None;
+    for _ in 0..10 {
+        let ergebnis = kern
+            .suchen_auf_server(konto.clone(), wort.clone(), 20)
+            .await
+            .expect("Suche auf dem Server");
+        if !ergebnis.treffer.is_empty() {
+            beim_server = Some(ergebnis);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+
+    // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
+    let fundorte = imap
+        .nach_message_id("INBOX", &message_id)
+        .await
+        .expect("wiederfinden");
+    for fundort in &fundorte {
+        imap.endgueltig_loeschen("INBOX", fundort)
+            .await
+            .expect("aufräumen");
+    }
+
+    let beim_server = beim_server.expect("die Suche auf dem Server fand die Nachricht nicht");
+    assert!(!beim_server.nur_lokal);
+    assert!(
+        beim_server
+            .treffer
+            .iter()
+            .any(|treffer| treffer.zeile.betreff == "Alte Unterlagen"),
+        "Treffer ohne den erwarteten Betreff: {:?}",
+        beim_server.treffer.iter().map(|t| &t.zeile.betreff).collect::<Vec<_>>()
+    );
+    let danach = kern
+        .suchen(konto.clone(), wort.clone(), 20)
+        .await
+        .expect("lokale Suche danach");
+    assert!(!danach.treffer.is_empty(), "danach liegt sie auch lokal");
+    println!(
+        "Serversuche: {} Treffer, nicht durchsucht: {:?}, {} Fassung(en) aufgeräumt.",
+        beim_server.treffer.len(),
+        beim_server.nicht_durchsucht,
+        fundorte.len()
+    );
 }
