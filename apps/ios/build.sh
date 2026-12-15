@@ -12,6 +12,9 @@
 #                                  durch und legen die Bilder nach build/bilder.
 #   ./build.sh freigabe            UI-Test ohne `test-support`: GreenMail muss
 #                                  mit „UnknownIssuer“ abgelehnt werden.
+#   ./build.sh --testserver editor Der Editor-Rundgang (#11456); welche Tests,
+#                                  sagt RUSTYMAIL_UITEST (Vorgabe: alle des
+#                                  Editors, z. B. EditorRundgang/test3Schmal).
 #
 # Umgebung: DEVELOPER_DIR (Vorgabe /Applications/Xcode.app/Contents/Developer),
 # RUSTYMAIL_GERAET (Name des eigenen Simulators, Vorgabe „RustyMail iPhone“),
@@ -133,16 +136,20 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe)
-        if [ "$schritt" = rundgang ] && [ "$testserver" != true ]; then
-            echo "rundgang nur mit --testserver" >&2
+    rundgang | freigabe | editor)
+        if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
+            echo "$schritt nur mit --testserver" >&2
             exit 2
         fi
         if [ "$schritt" = freigabe ] && [ "$testserver" = true ]; then
             echo "freigabe nur OHNE --testserver" >&2
             exit 2
         fi
-        test_name=$([ "$schritt" = rundgang ] && echo Rundgang || echo Freigabe)
+        case "$schritt" in
+        rundgang) test_name=Rundgang ;;
+        freigabe) test_name=Freigabe ;;
+        *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
+        esac
         buendel="$ergebnisse/$schritt.xcresult"
         rm -rf "$buendel"
         # TEST_RUNNER_-Variablen reicht xcodebuild ohne Vorsilbe an die Tests.
@@ -166,9 +173,11 @@ for test in json.load(open(os.path.join(ordner, "manifest.json"))):
         # Nur die Bilder, die der Test selbst benennt — nicht die automatischen
         # Aufnahmen, die Xcode bei jedem Fehlschlag dazulegt.
         if not (name[:2].isdigit() or name.startswith("freigabe")):
-            os.remove(datei)
+            # Behalten, aber abseits: Sie zeigen, wo ein Lauf scheiterte.
+            os.makedirs(os.path.join(ordner, "fehlschlag"), exist_ok=True)
+            os.rename(datei, os.path.join(ordner, "fehlschlag", anhang["exportedFileName"]))
             continue
-        os.rename(datei, os.path.join(ordner, name if name.endswith(".png") else name + ".png"))
+        os.rename(datei, os.path.join(ordner, name if name.endswith((".png", ".txt")) else name + ".png"))
 PY
         ls "$bilder"
         [ $status -eq 0 ] || exit $status
