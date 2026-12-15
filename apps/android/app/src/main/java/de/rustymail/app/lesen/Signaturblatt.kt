@@ -3,7 +3,9 @@ package de.rustymail.app.lesen
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import de.rustymail.kern.Signatur
@@ -26,7 +28,10 @@ fun Signaturblatt(
                 fremdeErlaubt = false,
             )
         }
-    val bilder = signatur.bilder
+    // Die WebView behält die Wand, die sie beim ersten Zeichnen bekam, und
+    // damit deren Lambda: Es muss die Bilder von jetzt lesen, nicht die von
+    // damals — sonst fehlt ein eben eingefügtes Logo.
+    val bilder by rememberUpdatedState(signatur.bilder)
     Mailblatt(
         dokument,
         dunkel = false,
