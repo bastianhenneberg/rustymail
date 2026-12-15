@@ -377,7 +377,7 @@ impl Schreibblock {
     }
 
     /// Der Text als Folge von (Lauf, Byte-Anfang im Block).
-    fn laeufe_mit_anfang(&self) -> impl Iterator<Item = (usize, &Lauf)> {
+    pub fn laeufe_mit_anfang(&self) -> impl Iterator<Item = (usize, &Lauf)> {
         let mut anfang = 0;
         self.laeufe.iter().map(move |lauf| {
             let hier = anfang;

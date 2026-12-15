@@ -446,8 +446,8 @@ fn verbinden(dokument: &mut Schreibdokument, oben: usize) -> Stelle {
 fn stuecke(dokument: &Schreibdokument, von: Stelle, bis: Stelle) -> Vec<(usize, Range<usize>)> {
     let (von, bis) = geordnet(begrenzen(dokument, von), begrenzen(dokument, bis));
     let mut aus = Vec::new();
-    for nummer in von.block..=bis.block {
-        let block = &dokument.bloecke[nummer];
+    let bereich = dokument.bloecke.iter().enumerate();
+    for (nummer, block) in bereich.take(bis.block + 1).skip(von.block) {
         if block.ist_bewahrt() {
             continue;
         }
@@ -807,8 +807,8 @@ pub fn verweis_bereich(
 pub fn ausschnitt(dokument: &Schreibdokument, a: Stelle, b: Stelle) -> Schreibdokument {
     let (von, bis) = geordnet(begrenzen(dokument, a), begrenzen(dokument, b));
     let mut bloecke = Vec::new();
-    for nummer in von.block..=bis.block {
-        let block = &dokument.bloecke[nummer];
+    let bereich = dokument.bloecke.iter().enumerate();
+    for (nummer, block) in bereich.take(bis.block + 1).skip(von.block) {
         if block.ist_bewahrt() {
             let anfang = if nummer == von.block { von.byte } else { 0 };
             let schluss = if nummer == bis.block { bis.byte } else { 1 };

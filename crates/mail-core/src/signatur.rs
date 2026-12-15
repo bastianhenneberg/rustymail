@@ -1453,6 +1453,11 @@ pub(crate) fn signatur_aus_text_nehmen(text: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn tests_png(breite: u32, hoehe: u32) -> Vec<u8> {
+    tests::png(breite, hoehe)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1788,9 +1793,4 @@ mod tests {
         let html = html_aus_text("> a\n>> b\n> c");
         assert_eq!(html.matches("<blockquote").count(), 2, "{html}");
     }
-}
-
-#[cfg(test)]
-pub(crate) fn tests_png(breite: u32, hoehe: u32) -> Vec<u8> {
-    tests::png(breite, hoehe)
 }
