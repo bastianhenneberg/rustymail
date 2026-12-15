@@ -19,6 +19,12 @@ data class SucheZustand(
     val treffer: List<Suchtreffer> = emptyList(),
     val sucht: Boolean = false,
     val meldung: String? = null,
+    /** Nur auf diesem Gerät gesucht — dann steht der Knopf für den Server da. */
+    val nurLokal: Boolean = true,
+    /** Die Suche beim Server läuft. */
+    val suchtAufDemServer: Boolean = false,
+    /** Ordner (Kennungen), in denen der Server nicht suchen konnte. */
+    val nichtDurchsucht: List<String> = emptyList(),
 ) {
     /** Gesucht, ohne Fehler, und nichts da — nicht: noch nichts eingegeben. */
     val nichtsGefunden: Boolean
@@ -31,7 +37,8 @@ data class SucheZustand(
 /**
  * Sucht im eigenen Bestand eines Kontos, während getippt wird. Antworten
  * kommen in beliebiger Reihenfolge zurück; gezeigt wird nur die, die zur
- * Eingabe von jetzt passt.
+ * Eingabe von jetzt passt. Beim Server sucht sie nur auf ausdrücklichen
+ * Wunsch ([aufDemServerSuchen]) — bei IMAP ist das ein Befehl je Ordner.
  */
 class SucheViewModel(
     private val quelle: KernQuelle,
@@ -41,9 +48,14 @@ class SucheViewModel(
     val zustand: StateFlow<SucheZustand> = zustandFluss.asStateFlow()
 
     private var laufend: Job? = null
+    private var beimServer: Job? = null
 
     fun eingeben(abfrage: String) {
-        zustandFluss.update { it.copy(abfrage = abfrage) }
+        if (abfrage == zustandFluss.value.abfrage) return
+        beimServer?.cancel()
+        zustandFluss.update {
+            it.copy(abfrage = abfrage, nurLokal = true, suchtAufDemServer = false, nichtDurchsucht = emptyList())
+        }
         laufend?.cancel()
         if (abfrage.isBlank()) {
             zustandFluss.update { it.copy(treffer = emptyList(), sucht = false) }
@@ -56,12 +68,37 @@ class SucheViewModel(
                 try {
                     val ergebnis = quelle.kern().suchen(kontoId, abfrage, HOECHSTENS)
                     zustandFluss.update {
-                        // Inzwischen weitergetippt: Diese Antwort ist veraltet.
-                        if (it.abfrage != ergebnis.abfrage) return@update it
+                        // Inzwischen weitergetippt, oder der Server hat schon
+                        // geantwortet: Diese Antwort ist veraltet.
+                        if (it.abfrage != ergebnis.abfrage || !it.nurLokal) return@update it
                         it.copy(treffer = ergebnis.treffer, sucht = false, meldung = null)
                     }
                 } catch (fehler: Fehler) {
                     zustandFluss.update { it.copy(sucht = false, meldung = fehler.alsMeldung()) }
+                }
+            }
+    }
+
+    fun aufDemServerSuchen() {
+        val abfrage = zustandFluss.value.abfrage
+        if (abfrage.isBlank() || zustandFluss.value.suchtAufDemServer) return
+        zustandFluss.update { it.copy(suchtAufDemServer = true, meldung = null) }
+        beimServer =
+            viewModelScope.launch {
+                try {
+                    val ergebnis = quelle.kern().suchenAufServer(kontoId, abfrage, HOECHSTENS)
+                    zustandFluss.update {
+                        if (it.abfrage != ergebnis.abfrage) return@update it
+                        it.copy(
+                            treffer = ergebnis.treffer,
+                            sucht = false,
+                            nurLokal = ergebnis.nurLokal,
+                            suchtAufDemServer = false,
+                            nichtDurchsucht = ergebnis.nichtDurchsucht,
+                        )
+                    }
+                } catch (fehler: Fehler) {
+                    zustandFluss.update { it.copy(suchtAufDemServer = false, meldung = fehler.alsMeldung()) }
                 }
             }
     }

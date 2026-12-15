@@ -222,10 +222,65 @@ impl Speicher {
     ///
     /// Eine leere oder wortlose Eingabe liefert nichts, keinen Fehler.
     pub fn suchen(&self, konto_id: &str, eingabe: &str, anzahl: u32) -> Ergebnis<Vec<Suchzeile>> {
-        let Some(ausdruck) = ausdruck(eingabe) else {
-            return Ok(Vec::new());
-        };
+        self.suchen_mit(konto_id, eingabe, anzahl, &[])
+    }
 
+    /// Wie [`Speicher::suchen`], und dazu die Gespräche der Nachrichten
+    /// `dazu` — die Funde einer Suche beim Server. Die erscheinen auch dann,
+    /// wenn der eigene Index sie nicht trifft: Ihr Körper ist vielleicht nicht
+    /// geholt, und der Server sucht Teilzeichenketten, wo der Index Wortanfänge
+    /// sucht. So gibt es EINE Trefferliste, gleich woher der Treffer kommt.
+    ///
+    /// `anzahl` begrenzt nur die Treffer des Index; die Funde kommen alle
+    /// dazu — sonst fielen ältere Funde hinter neuere lokale Treffer zurück,
+    /// und die Suche beim Server hätte scheinbar nichts gebracht.
+    pub fn suchen_mit(
+        &self,
+        konto_id: &str,
+        eingabe: &str,
+        anzahl: u32,
+        dazu: &[String],
+    ) -> Ergebnis<Vec<Suchzeile>> {
+        let mut gruppen = match ausdruck(eingabe) {
+            Some(ausdruck) => self.gruppen_im_index(konto_id, &ausdruck, anzahl)?,
+            None => Vec::new(),
+        };
+        if !dazu.is_empty() {
+            let mut fund = self.verbindung().prepare_cached(
+                "SELECT n.ordner_id, o.pfad, n.thread_schluessel, n.id, n.gesendet_am
+                 FROM nachrichten n JOIN ordner o ON o.id = n.ordner_id
+                 WHERE n.id = ?1 AND n.konto_id = ?2",
+            )?;
+            for nachricht_id in dazu {
+                let Some(gruppe) = fund
+                    .query_row(params![nachricht_id, konto_id], Gruppe::aus_zeile)
+                    .optional()?
+                else {
+                    continue;
+                };
+                // Je Ordner und Gespräch eine Zeile; den Betreff trägt die
+                // neueste passende Nachricht.
+                match gruppen.iter_mut().find(|da| {
+                    da.ordner_id == gruppe.ordner_id
+                        && da.thread_schluessel == gruppe.thread_schluessel
+                }) {
+                    Some(da) if da.juengster >= gruppe.juengster => {}
+                    Some(da) => *da = gruppe,
+                    None => gruppen.push(gruppe),
+                }
+            }
+            gruppen.sort_by_key(|gruppe| std::cmp::Reverse(gruppe.juengster));
+        }
+        self.zeilen_zu(gruppen)
+    }
+
+    /// Die Gespräche, die der Index für `ausdruck` trifft, neueste zuerst.
+    fn gruppen_im_index(
+        &self,
+        konto_id: &str,
+        ausdruck: &str,
+        anzahl: u32,
+    ) -> Ergebnis<Vec<Gruppe>> {
         // Erst die Gespräche, dann ihre Kennzahlen. Gruppiert wird je Ordner
         // UND Gespräch; die neueste passende Nachricht trägt den Betreff.
         // Die Verbindung mit `nachrichten` ist zugleich der Riegel gegen
@@ -248,16 +303,16 @@ impl Speicher {
              LIMIT ?3",
         )?;
         let gruppen = abfrage
-            .query_map(params![ausdruck, konto_id, anzahl.max(1)], |zeile| {
-                Ok((
-                    zeile.get::<_, String>(0)?,
-                    zeile.get::<_, String>(1)?,
-                    zeile.get::<_, String>(2)?,
-                    zeile.get::<_, String>(3)?,
-                ))
-            })?
+            .query_map(
+                params![ausdruck, konto_id, anzahl.max(1)],
+                Gruppe::aus_zeile,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(gruppen)
+    }
 
+    /// Die Kennzahlen und die passende Nachricht je Gespräch.
+    fn zeilen_zu(&self, gruppen: Vec<Gruppe>) -> Ergebnis<Vec<Suchzeile>> {
         // `+ordner_id`: Ohne das wählt SQLite den Index über Ordner und Zeit
         // und läuft den ganzen Ordner ab — bei 50 Treffern 50-mal. Über das
         // Gespräch sind es eine Handvoll Zeilen.
@@ -278,7 +333,14 @@ impl Speicher {
         )?;
 
         let mut liste = Vec::with_capacity(gruppen.len());
-        for (ordner_id, ordner_pfad, thread_schluessel, nachricht_id) in gruppen {
+        for Gruppe {
+            ordner_id,
+            ordner_pfad,
+            thread_schluessel,
+            nachricht_id,
+            ..
+        } in gruppen
+        {
             let (letzte, anzahl, ungelesen, markiert, hat_anhang, beteiligte) = kennzahlen
                 .query_row(params![&ordner_id, &thread_schluessel], |zeile| {
                     Ok((
@@ -320,6 +382,28 @@ impl Speicher {
             });
         }
         Ok(liste)
+    }
+}
+
+/// Ein getroffenes Gespräch in einem Ordner, vor den Kennzahlen.
+struct Gruppe {
+    ordner_id: String,
+    ordner_pfad: String,
+    thread_schluessel: String,
+    /// Die neueste passende Nachricht.
+    nachricht_id: String,
+    juengster: i64,
+}
+
+impl Gruppe {
+    fn aus_zeile(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            ordner_id: zeile.get(0)?,
+            ordner_pfad: zeile.get(1)?,
+            thread_schluessel: zeile.get(2)?,
+            nachricht_id: zeile.get(3)?,
+            juengster: zeile.get(4)?,
+        })
     }
 }
 
@@ -431,6 +515,56 @@ mod tests {
             .into_iter()
             .map(|zeile| zeile.nachricht_id)
             .collect()
+    }
+
+    #[test]
+    fn funde_vom_server_erscheinen_auch_ohne_treffer_im_index() {
+        let mut speicher = speicher();
+        speicher
+            .nachrichten_schreiben(&[
+                // Lokal gefunden, neu.
+                zeile("k1/INBOX", "1", "t1", "Rechnung Dezember", 9_000),
+                // Der Server hat „rechnung" mitten im Wort gefunden — der
+                // Index sucht Wortanfänge und trifft es nicht.
+                zeile("k1/Archiv", "7", "t7", "Sammelrechnung 2019", 1_000),
+                // Im selben Gespräch wie 1, älter: keine zweite Zeile.
+                zeile("k1/INBOX", "2", "t1", "Rechnung Dezember", 5_000),
+                // Fremdes Konto: auch als „Fund" nie dabei.
+                zeile("k2/INBOX", "9", "t9", "Sammelrechnung", 3_000),
+            ])
+            .expect("schreiben");
+
+        let lokal = treffer(&speicher, "k1", "rechnung");
+        assert_eq!(lokal, ["k1/INBOX/1"]);
+
+        let zusammen: Vec<String> = speicher
+            .suchen_mit(
+                "k1",
+                "rechnung",
+                1,
+                &[
+                    "k1/Archiv/7".into(),
+                    "k1/INBOX/2".into(),
+                    "k2/INBOX/9".into(),
+                    "k1/INBOX/gibtsnicht".into(),
+                ],
+            )
+            .expect("suchen")
+            .into_iter()
+            .map(|zeile| zeile.nachricht_id)
+            .collect();
+        // Neueste zuerst; das Gespräch t1 einmal, mit seiner neuesten
+        // passenden Nachricht; der Fund aus dem Archiv dazu, obwohl `anzahl`
+        // schon vom Index ausgeschöpft ist.
+        assert_eq!(zusammen, ["k1/INBOX/1", "k1/Archiv/7"]);
+
+        // Ohne Wort für den Index (nur Satzzeichen) zählen allein die Funde.
+        let nur_funde = speicher
+            .suchen_mit("k1", "„…“", 10, &["k1/Archiv/7".into()])
+            .expect("suchen");
+        assert_eq!(nur_funde.len(), 1);
+        assert_eq!(nur_funde[0].betreff, "Sammelrechnung 2019");
+        assert_eq!(nur_funde[0].ordner_pfad, "Archiv");
     }
 
     #[test]

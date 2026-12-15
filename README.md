@@ -334,9 +334,18 @@ einander. Die Eingabe erreicht `MATCH` nie roh, sondern als Wortliste mit
 Präfix. Der Index hängt per Fremdschlüssel an der Nachricht — wer eine
 Nachricht löscht, löscht ihren Eintrag mit. Bestand von vor dem Index trägt
 `Kern::suche_nachtragen` stapelweise nach (Desktop: beim Start im
-Hintergrund). Mails, die nie abgeglichen wurden, findet die Suche nicht;
-eine Suche auf dem Server ist noch nicht gebaut. Messung:
+Hintergrund). Messung:
 `cargo test --release -p mail-core --test suche_messung -- --ignored --nocapture`.
+
+Was nie abgeglichen wurde, findet erst **„Auch auf dem Server suchen“**
+(Knopf unter den Treffern, oder Enter bzw. die Suchtaste — nie je
+Tastendruck): `Kern::suchen_auf_server` fragt per IMAP `UID SEARCH` jeden
+Ordner (Wörter mit UND, wie getippt; Umlaute als Literal mit `CHARSET UTF-8`)
+oder per JMAP `Email/query` mit `filter.text`. Fehlende Funde landen als
+Kopfzeilen im Bestand, die ersten zehn samt Text, und das Ergebnis kommt aus
+derselben lokalen Suche — es gibt nur eine Darstellung. Ein Ordner, der die
+Suche ablehnt oder dessen UIDVALIDITY nicht zum Bestand passt, steht in
+`Suchergebnis::nicht_durchsucht` und bricht die Suche nicht ab.
 
 ## AI Brain
 
