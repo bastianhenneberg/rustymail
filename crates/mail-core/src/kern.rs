@@ -67,6 +67,9 @@ pub struct Kern {
     /// Hintergrund ab, die Oberfläche beim Ordnerwechsel — gleichzeitig auf
     /// demselben Ordner rechneten beide vom selben alten Stand aus.
     abgleich_sperren: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Wann je Konto zuletzt beim Server nach fremd Geschlummertem gesehen
+    /// wurde (`schlummer_wecken`).
+    pub(crate) schlummer_blick: Mutex<HashMap<String, i64>>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -103,6 +106,7 @@ impl Kern {
             anmeldungen: Anmeldungen::default(),
             selbst: selbst.clone(),
             abgleich_sperren: Mutex::new(HashMap::new()),
+            schlummer_blick: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -455,6 +459,8 @@ impl Kern {
                 beschriftung: ordner.name.clone(),
                 rolle: if entwuerfe.as_ref() == Some(&ordner.pfad) {
                     Ordnerrolle::Entwuerfe
+                } else if crate::schlummern::ist_schlummer_ordner(&ordner) {
+                    Ordnerrolle::Schlummern
                 } else {
                     rolle(&ordner)
                 },
@@ -559,7 +565,7 @@ impl Kern {
                     ungelesen: zeile.ungelesen,
                     markiert: zeile.markiert,
                     hat_anhang: zeile.hat_anhang,
-                    schlummert_bis: None,
+                    schlummert_bis: zeile.schlummert_bis,
                 })
                 .collect(),
             weitere_marke,
@@ -1015,11 +1021,6 @@ impl Kern {
     /// zurückzunehmen. Den Papierkorb leert der Benutzer selbst.
     pub async fn loeschen(&self, ordner_id: String, thread_id: String) -> Ergebnis<()> {
         self.verschieben(&ordner_id, &thread_id, "trash").await
-    }
-
-    /// Bis `bis` (Unix-Millisekunden) aus dem Eingang nehmen.
-    pub async fn schlummern(&self, _thread_id: String, _bis: i64) -> Ergebnis<()> {
-        Err(Fehler::offen("Schlummern — Aufgabe #9864"))
     }
 
     /// Sucht im eigenen Bestand eines Kontos — Betreff, Absender,
@@ -1511,6 +1512,23 @@ impl Kern {
                 let (_konto, nach) = zerlege(&nach_ordner_id)?;
                 backend.verschieben(&von, &kennung, &nach).await?;
                 Ok(())
+            }
+            mail_sync::AusstehendeOperation::Zurueckholen {
+                message_id,
+                von_ordner_id,
+                nach_ordner_id,
+                ungelesen,
+                schluesselwort_weg,
+            } => {
+                crate::ziehen::zurueckholen(
+                    backend,
+                    &message_id,
+                    &von_ordner_id,
+                    &nach_ordner_id,
+                    ungelesen,
+                    schluesselwort_weg.as_deref(),
+                )
+                .await
             }
             andere => Err(Fehler::NochNichtGebaut {
                 was: format!("Auftragsart {andere:?}"),
@@ -2038,7 +2056,7 @@ fn gesendet_finden(ordner: &[mail_proto::Ordner]) -> Option<String> {
 
 /// Die Rolle kommt aus SPECIAL-USE, nicht aus dem Namen — mit INBOX als
 /// einziger Ausnahme, denn die ist in RFC 3501 namentlich festgelegt.
-fn rolle(ordner: &mail_proto::Ordner) -> Ordnerrolle {
+pub(crate) fn rolle(ordner: &mail_proto::Ordner) -> Ordnerrolle {
     if ordner.pfad.eq_ignore_ascii_case("INBOX") {
         return Ordnerrolle::Eingang;
     }
@@ -2095,7 +2113,13 @@ impl beobachter::Postamt for Kernpostamt {
     }
 
     async fn abgleichen(&self, ordner_id: &str) -> Ergebnis<()> {
-        self.kern()?.abgleichen(ordner_id.to_owned()).await
+        let kern = self.kern()?;
+        // Bei jedem Takt auch der Wecker: ohne Netz, solange nichts fällig
+        // ist. Scheitert er, darf das den Abgleich nicht aufhalten.
+        if let Err(fehler) = kern.schlummer_wecken(self.konto_id.clone()).await {
+            tracing::debug!(%fehler, "Schlummer-Wecker");
+        }
+        kern.abgleichen(ordner_id.to_owned()).await
     }
 
     fn abgeglichene_ordner(&self) -> Ergebnis<Vec<String>> {

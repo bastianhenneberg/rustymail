@@ -28,9 +28,11 @@ pub mod kern;
 pub mod koerper;
 pub mod konto;
 pub mod registrierung;
+pub mod schlummern;
 pub mod schreiben;
 pub mod suche;
 pub mod tresor;
+pub mod ziehen;
 
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
@@ -51,6 +53,7 @@ pub use schreiben::{
     medientyp_raten,
 };
 pub use tresor::Tresor;
+pub use ziehen::Verschiebung;
 
 /// Der feste Filter für jeden Logger einer Hülle — siehe
 /// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen
