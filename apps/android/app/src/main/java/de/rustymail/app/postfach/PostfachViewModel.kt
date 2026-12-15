@@ -8,6 +8,7 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.kern.Ereignis
 import de.rustymail.kern.Fehler
+import de.rustymail.kern.KernInterface
 import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
@@ -98,7 +99,7 @@ class PostfachViewModel(
         }
         viewModelScope.launch {
             versuchen {
-                val ordner = sortiert(quelle.kern().ordner(kontoId)).map { it.copy(beschriftung = anzeigename(it)) }
+                val ordner = quelle.kern().benannteOrdner(kontoId, anzeigename)
                 zustandFluss.update { it.copy(ordner = ordner) }
                 (ordner.firstOrNull { it.rolle == Ordnerrolle.EINGANG } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
@@ -183,6 +184,12 @@ class PostfachViewModel(
             val kern = quelle.kern()
             if (stand.istEntwuerfe) stand.kontoId?.let { kern.entwuerfeAbgleichen(it) } else kern.abgleichen(ordnerId)
             lokalLesen()
+            // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
+            // Schlummern, andere legt ein anderes Gerät an.
+            stand.kontoId?.let { konto ->
+                val ordner = kern.benannteOrdner(konto, anzeigename)
+                zustandFluss.update { it.copy(ordner = ordner) }
+            }
             zaehlen()
             // Die Körper der neuesten vorladen, damit das Öffnen nicht auf den
             // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
@@ -284,6 +291,12 @@ class PostfachViewModel(
         const val VORLADEN = 25u
     }
 }
+
+/** Die Ordner eines Kontos, sortiert und so benannt, wie die Liste sie zeigt. */
+private suspend fun KernInterface.benannteOrdner(
+    kontoId: String,
+    anzeigename: (OrdnerAnsicht) -> String,
+) = sortiert(ordner(kontoId)).map { it.copy(beschriftung = anzeigename(it)) }
 
 /** Erst die Systemordner in fester Folge, dann die eigenen nach Namen. */
 internal fun sortiert(ordner: List<OrdnerAnsicht>): List<OrdnerAnsicht> {

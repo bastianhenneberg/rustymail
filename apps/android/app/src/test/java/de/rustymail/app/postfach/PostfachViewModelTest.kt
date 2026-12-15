@@ -11,6 +11,7 @@ import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.kern.Ereignis
 import de.rustymail.kern.KernInterface
+import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.Verschiebung
@@ -29,6 +30,7 @@ class PostfachViewModelTest {
     private val ereignisse = MutableSharedFlow<Ereignis>(extraBufferCapacity = 8)
     private val gezeigt = mutableListOf<Pair<String, String?>>()
     private val abgeglichen = mutableListOf<String>()
+    private var spaeter = emptyList<OrdnerAnsicht>()
     private var eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000))
 
     private val kern =
@@ -42,7 +44,7 @@ class PostfachViewModelTest {
                     ordner("INBOX", Ordnerrolle.EINGANG, ungelesen = 1u),
                     ordner("Drafts", Ordnerrolle.ENTWUERFE),
                     ordner("Archive", Ordnerrolle.ARCHIV),
-                )
+                ) + spaeter
 
             override suspend fun threads(
                 ordnerId: String,
@@ -208,5 +210,24 @@ class PostfachViewModelTest {
                 postfach.zustand.value.quittung
                     ?.text,
             )
+        }
+
+    @Test
+    fun herunterziehen_bringt_neue_ordner_mit() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            // Das erste Schlummern legt „Schlummern" beim Server an.
+            spaeter = listOf(ordner("Schlummern", Ordnerrolle.SCHLUMMERN))
+            postfach.aktualisieren()
+            testScheduler.advanceUntilIdle()
+            // Gleich hinter dem Eingang, wie auf dem Desktop.
+            assertEquals(
+                listOf("INBOX", "Schlummern"),
+                postfach.zustand.value.ordner
+                    .take(2)
+                    .map { it.pfad },
+            )
+            assertEquals("k1/INBOX", postfach.zustand.value.ordnerId)
         }
 }
