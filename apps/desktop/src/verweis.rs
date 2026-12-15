@@ -4,13 +4,21 @@
 //! einem weit gescrollten Newsletter läge sie dort ausserhalb des Bildes, und
 //! der Klick schiene nichts zu tun.
 //!
-//! Gezeigt wird das echte Ziel mit hervorgehobenem Rechner, und eine Warnung,
-//! wenn der sichtbare Text des Verweises eine andere Domain nennt als die,
-//! zu der er führt — „www.meine-bank.de", der nach `meine-bank.de.example.ru`
-//! geht. Genau davon lebt Phishing. Die Prüfung ist bewusst einfach und ohne
-//! Liste öffentlicher Endungen: Sie vergleicht die Domain im Text mit dem
-//! Ende des Rechnernamens. Was sie nicht sicher erkennt, sieht man trotzdem,
-//! weil das Ziel immer vollständig dasteht.
+//! Gezeigt wird das echte Ziel, der Rechner hervorgehoben und in ASCII
+//! (`xn--…` statt kyrillischer Buchstaben, die wie lateinische aussehen).
+//! Gewarnt wird, wenn der sichtbare Text eine andere Domain nennt als die, zu
+//! der der Verweis führt („www.sparkasse.de“, der nach
+//! `sparkasse.de.example.com` geht), und wenn vor dem Rechner eine Domain
+//! als Benutzername steht (`https://sparkasse.de@example.com/`).
+//!
+//! Verglichen wird die **registrierbare Domain** (eTLD+1): `login.bank.de`
+//! und `www.bank.de` sind dieselbe, `bank.de.example.com` und `bamk.de` sind
+//! es nicht. Ohne die Public Suffix List: Die zweistufigen Endungen stehen
+//! als kurze Liste unten. Fehlt dort eine, vergleicht die Prüfung bei Adressen
+//! unter genau dieser Endung zu grob — das Ziel steht trotzdem immer
+//! vollständig da.
+
+use std::ops::Range;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
@@ -22,52 +30,266 @@ use crate::{Postfach, Symbol};
 /// Ein angeklickter Verweis, der auf Bestätigung wartet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Rueckfrage {
+    /// Das Ziel, wie es in der Mail steht — das wird geöffnet.
     pub ziel: String,
-    /// Der Rechner, zu dem das Ziel führt (klein geschrieben).
-    pub rechner: Option<String>,
-    /// Eine Domain, die der sichtbare Text nennt und die NICHT zum Ziel
-    /// passt — dann wird gewarnt.
-    pub fremde_domain: Option<String>,
+    /// Das Ziel zum Anzeigen: der Rechner in ASCII.
+    pub anzeige: String,
+    /// Wo in `anzeige` der Rechner steht.
+    pub rechner_stelle: Option<Range<usize>>,
+    pub warnungen: Vec<Warnung>,
 }
 
-impl Rueckfrage {
-    pub(crate) fn neu(ziel: String, linktext: Option<&str>) -> Self {
-        let rechner = rechner_von(&ziel);
-        let fremde_domain = match (linktext.and_then(domain_im_text), &rechner) {
-            (Some(genannt), Some(rechner)) if !passt(&genannt, rechner) => Some(genannt),
-            _ => None,
-        };
-        Self {
-            ziel,
-            rechner,
-            fremde_domain,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Warnung {
+    /// Der Linktext nennt eine Domain, das Ziel liegt woanders.
+    FremdeDomain { genannt: String, ziel: String },
+    /// Vor dem Rechner steht etwas mit `@` — ein Browser öffnet den Teil
+    /// dahinter. Mit einer Domain darin ist das fast immer eine Täuschung.
+    Benutzerteil { benutzer: String, ziel: String },
+    /// Der Rechner enthält Zeichen ausserhalb von ASCII.
+    Idn { rechner: String },
+}
+
+impl Warnung {
+    fn text(&self) -> String {
+        match self {
+            Warnung::FremdeDomain { genannt, ziel } => {
+                format!("Der Text des Verweises nennt „{genannt}“, er führt aber zu „{ziel}“.")
+            }
+            Warnung::Benutzerteil { benutzer, ziel } => format!(
+                "Vor dem Ziel steht „{benutzer}@“ — das ist nur ein Benutzername. Der Verweis führt zu „{ziel}“."
+            ),
+            Warnung::Idn { rechner } => format!(
+                "Der Rechnername enthält Sonderzeichen; in ASCII heisst er „{rechner}“. Buchstaben aus anderen Schriften können wie lateinische aussehen."
+            ),
         }
     }
 }
 
-/// Der Rechnername einer `http(s)`-Adresse. Benutzerangaben vor `@` fallen
-/// weg (`https://bank.de@example.ru/` führt zu `example.ru`), der Port auch.
-pub(crate) fn rechner_von(adresse: &str) -> Option<String> {
+impl Rueckfrage {
+    pub(crate) fn neu(ziel: String, linktext: Option<&str>) -> Self {
+        let Some(teile) = zerlegen(&ziel) else {
+            return Self {
+                anzeige: ziel.clone(),
+                ziel,
+                rechner_stelle: None,
+                warnungen: Vec::new(),
+            };
+        };
+        let mut warnungen = Vec::new();
+        let ziel_domain = registrierbar(&teile.rechner);
+        if let Some(genannt) = linktext.and_then(domain_im_text)
+            && registrierbar(&genannt) != ziel_domain
+        {
+            warnungen.push(Warnung::FremdeDomain {
+                genannt,
+                ziel: teile.rechner.clone(),
+            });
+        }
+        if let Some(benutzer) = &teile.benutzer
+            && domain_im_text(benutzer).is_some()
+        {
+            warnungen.push(Warnung::Benutzerteil {
+                benutzer: benutzer.clone(),
+                ziel: teile.rechner.clone(),
+            });
+        }
+        if teile.idn {
+            warnungen.push(Warnung::Idn {
+                rechner: teile.rechner.clone(),
+            });
+        }
+        let vorne = format!(
+            "{}{}",
+            teile.schema,
+            teile
+                .benutzer
+                .as_ref()
+                .map(|benutzer| format!("{benutzer}@"))
+                .unwrap_or_default()
+        );
+        let anzeige = format!("{vorne}{}{}", teile.rechner, teile.rest);
+        Self {
+            ziel,
+            rechner_stelle: Some(vorne.len()..vorne.len() + teile.rechner.len()),
+            anzeige,
+            warnungen,
+        }
+    }
+}
+
+/// Eine `http(s)`-Adresse in ihren Teilen.
+#[derive(Debug, PartialEq, Eq)]
+struct Adressteile {
+    /// `https://`
+    schema: String,
+    benutzer: Option<String>,
+    /// Klein, in ASCII (Punycode für Sonderzeichen).
+    rechner: String,
+    /// Port, Pfad, Abfrage, Anker — wie sie dastehen.
+    rest: String,
+    /// Der Rechner stand nicht in ASCII da.
+    idn: bool,
+}
+
+fn zerlegen(adresse: &str) -> Option<Adressteile> {
     let adresse = adresse.trim();
     let (schema, rest) = adresse.split_once("://")?;
     if !schema.eq_ignore_ascii_case("http") && !schema.eq_ignore_ascii_case("https") {
         return None;
     }
-    let autoritaet = rest.split(['/', '?', '#', '\\']).next()?;
-    let ohne_benutzer = autoritaet
-        .rsplit_once('@')
-        .map_or(autoritaet, |(_, rechner)| rechner);
-    let rechner = if ohne_benutzer.starts_with('[') {
-        // IPv6: bis zur schliessenden Klammer.
-        ohne_benutzer
-            .split_inclusive(']')
-            .next()
-            .unwrap_or(ohne_benutzer)
-    } else {
-        ohne_benutzer.split(':').next().unwrap_or(ohne_benutzer)
+    let ende = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let (autoritaet, hinten) = rest.split_at(ende);
+    let (benutzer, rechner_port) = match autoritaet.rsplit_once('@') {
+        Some((benutzer, rechner)) => (Some(benutzer.to_owned()), rechner),
+        None => (None, autoritaet),
     };
-    let rechner = rechner.trim_end_matches('.').to_lowercase();
-    (!rechner.is_empty()).then_some(rechner)
+    let (rechner, port) = if rechner_port.starts_with('[') {
+        // IPv6: bis zur schliessenden Klammer.
+        let schluss = rechner_port
+            .find(']')
+            .map_or(rechner_port.len(), |stelle| stelle + 1);
+        rechner_port.split_at(schluss)
+    } else {
+        let doppelpunkt = rechner_port.find(':').unwrap_or(rechner_port.len());
+        rechner_port.split_at(doppelpunkt)
+    };
+    let rechner = rechner.trim_end_matches('.');
+    if rechner.is_empty() {
+        return None;
+    }
+    let idn = !rechner.is_ascii();
+    Some(Adressteile {
+        schema: format!("{schema}://"),
+        benutzer,
+        rechner: als_ascii(rechner),
+        rest: format!("{port}{hinten}"),
+        idn,
+    })
+}
+
+/// Ein Rechnername klein und in ASCII: jede Marke mit Sonderzeichen als
+/// `xn--` + Punycode (RFC 3492). Die volle IDNA-Abbildung (NFC, Faltung)
+/// fehlt — für Anzeige und Vergleich reicht Kleinschreibung.
+fn als_ascii(rechner: &str) -> String {
+    rechner
+        .split(['.', '。', '．', '｡'])
+        .map(|marke| {
+            let marke = marke.to_lowercase();
+            if marke.is_ascii() {
+                marke
+            } else {
+                punycode(&marke).map_or(marke, |kodiert| format!("xn--{kodiert}"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// Punycode-Kodierung nach RFC 3492, Abschnitt 6.3.
+fn punycode(eingabe: &str) -> Option<String> {
+    const BASIS: u32 = 36;
+    const T_MIN: u32 = 1;
+    const T_MAX: u32 = 26;
+    const SCHRAEG: u32 = 38;
+    const DAEMPFUNG: u32 = 700;
+    fn anpassen(mut delta: u32, punkte: u32, erstes: bool) -> u32 {
+        delta /= if erstes { DAEMPFUNG } else { 2 };
+        delta += delta / punkte;
+        let mut k = 0;
+        while delta > ((BASIS - T_MIN) * T_MAX) / 2 {
+            delta /= BASIS - T_MIN;
+            k += BASIS;
+        }
+        k + (BASIS - T_MIN + 1) * delta / (delta + SCHRAEG)
+    }
+    fn ziffer(wert: u32) -> char {
+        char::from(if wert < 26 {
+            b'a' + wert as u8
+        } else {
+            b'0' + (wert - 26) as u8
+        })
+    }
+    let zeichen: Vec<u32> = eingabe.chars().map(u32::from).collect();
+    let mut ausgabe: String = eingabe.chars().filter(char::is_ascii).collect();
+    let grund = ausgabe.len() as u32;
+    let mut h = grund;
+    if grund > 0 {
+        ausgabe.push('-');
+    }
+    let (mut n, mut delta, mut bias) = (128u32, 0u32, 72u32);
+    while (h as usize) < zeichen.len() {
+        let m = *zeichen.iter().filter(|&&c| c >= n).min()?;
+        delta = delta.checked_add((m - n).checked_mul(h + 1)?)?;
+        n = m;
+        for &c in &zeichen {
+            if c < n {
+                delta = delta.checked_add(1)?;
+            }
+            if c == n {
+                let mut q = delta;
+                let mut k = BASIS;
+                loop {
+                    let t = if k <= bias {
+                        T_MIN
+                    } else if k >= bias + T_MAX {
+                        T_MAX
+                    } else {
+                        k - bias
+                    };
+                    if q < t {
+                        break;
+                    }
+                    ausgabe.push(ziffer(t + (q - t) % (BASIS - t)));
+                    q = (q - t) / (BASIS - t);
+                    k += BASIS;
+                }
+                ausgabe.push(ziffer(q));
+                bias = anpassen(delta, h + 1, h == grund);
+                delta = 0;
+                h += 1;
+            }
+        }
+        delta += 1;
+        n += 1;
+    }
+    Some(ausgabe)
+}
+
+/// Zweistufige öffentliche Endungen, unter denen man selbst registriert
+/// (`example.co.uk`). Bewusst kurz, ohne Public Suffix List.
+const ZWEISTUFIG: &[&str] = &[
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "com.au",
+    "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp", "ac.jp",
+    "co.at", "or.at", "gv.at", "ac.at", "com.br", "com.tr", "com.cn", "com.mx", "co.za", "co.in",
+    "com.sg", "com.hk", "co.kr", "com.ar", "com.pl", "co.il", "com.ua", "co.id", "com.my",
+];
+
+/// Die registrierbare Domain (eTLD+1) eines Rechners in ASCII:
+/// `login.bank.de` → `bank.de`, `shop.example.co.uk` → `example.co.uk`.
+/// Eine IP-Adresse ist sie selbst.
+fn registrierbar(rechner: &str) -> String {
+    let rechner = als_ascii(rechner.trim_end_matches('.'));
+    let ist_ip = rechner.starts_with('[')
+        || rechner
+            .split('.')
+            .all(|teil| !teil.is_empty() && teil.bytes().all(|b| b.is_ascii_digit()));
+    if ist_ip {
+        return rechner;
+    }
+    let marken: Vec<&str> = rechner.split('.').collect();
+    let n = marken.len();
+    let letzte_zwei = if n >= 2 {
+        marken[n - 2..].join(".")
+    } else {
+        rechner.clone()
+    };
+    let tiefe = if ZWEISTUFIG.contains(&letzte_zwei.as_str()) {
+        3
+    } else {
+        2
+    };
+    marken[n.saturating_sub(tiefe)..].join(".")
 }
 
 /// Endungen, die im Linktext eher eine Datei meinen als eine Domain.
@@ -77,7 +299,8 @@ const DATEIENDUNGEN: &[&str] = &[
 ];
 
 /// Die erste Domain, die ein Text nennt: als Adresse (`https://…`), als
-/// Mailadresse (`info@bank.de`) oder nackt (`www.bank.de`, `bank.de`).
+/// Mailadresse (`info@bank.de`) oder nackt (`www.bank.de`, `bank.de`) — in
+/// ASCII.
 pub(crate) fn domain_im_text(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|wort| {
         let wort = wort.trim_matches(|zeichen: char| {
@@ -85,7 +308,7 @@ pub(crate) fn domain_im_text(text: &str) -> Option<String> {
         });
         let wort = wort.trim_end_matches(['.', ':', '/']);
         if wort.contains("://") {
-            return rechner_von(wort);
+            return zerlegen(wort).map(|teile| teile.rechner);
         }
         let rechner = wort.rsplit_once('@').map_or(wort, |(_, rechner)| rechner);
         let rechner = rechner
@@ -94,25 +317,15 @@ pub(crate) fn domain_im_text(text: &str) -> Option<String> {
             .unwrap_or_default();
         let (vorne, endung) = rechner.rsplit_once('.')?;
         let ist_domain = !vorne.is_empty()
-            && endung.len() >= 2
+            && endung.chars().count() >= 2
             && endung.chars().all(char::is_alphabetic)
             && !DATEIENDUNGEN.contains(&endung.to_lowercase().as_str())
             && rechner
                 .chars()
                 .all(|zeichen| zeichen.is_alphanumeric() || matches!(zeichen, '.' | '-'))
             && !rechner.split('.').any(str::is_empty);
-        ist_domain.then(|| rechner.to_lowercase())
+        ist_domain.then(|| als_ascii(rechner))
     })
-}
-
-/// Ob eine genannte Domain zum Rechner passt: gleich, oder eine ist Teil
-/// der anderen (`bank.de` und `login.bank.de`). `www.` zählt nicht.
-fn passt(genannt: &str, rechner: &str) -> bool {
-    let genannt = genannt.strip_prefix("www.").unwrap_or(genannt);
-    let rechner = rechner.strip_prefix("www.").unwrap_or(rechner);
-    genannt == rechner
-        || rechner.ends_with(&format!(".{genannt}"))
-        || genannt.ends_with(&format!(".{rechner}"))
 }
 
 /// Die Schicht über dem Lesebereich. Ein Klick daneben oder Esc schliesst.
@@ -120,34 +333,27 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
     let theme = cx.theme();
     let ziel = frage.ziel.clone();
     let ziel_kopieren = frage.ziel.clone();
+    let gewarnt = !frage.warnungen.is_empty();
 
     // Das Ziel mit hervorgehobenem Rechner.
     let mut zeile = div()
         .text_sm()
         .whitespace_normal()
         .text_color(theme.muted_foreground);
-    match frage.rechner.as_deref().and_then(|rechner| {
-        let klein = frage.ziel.to_lowercase();
-        // Der Rechner steht hinter `://` und ggf. einem Benutzer.
-        let ab = klein.find("://")? + 3;
-        let stelle = ab + klein[ab..].find(rechner)?;
-        Some((stelle, stelle + rechner.len()))
-    }) {
-        Some((anfang, ende)) => {
-            let text = SharedString::from(frage.ziel.clone());
-            zeile = zeile.child(StyledText::new(text).with_highlights([(
-                anfang..ende,
-                HighlightStyle {
-                    color: Some(theme.foreground),
-                    font_weight: Some(FontWeight::BOLD),
-                    ..Default::default()
-                },
-            )]));
-        }
-        None => zeile = zeile.child(frage.ziel.clone()),
-    }
+    let anzeige = SharedString::from(frage.anzeige.clone());
+    zeile = match frage.rechner_stelle.clone() {
+        Some(stelle) => zeile.child(StyledText::new(anzeige).with_highlights([(
+            stelle,
+            HighlightStyle {
+                color: Some(theme.foreground),
+                font_weight: Some(FontWeight::BOLD),
+                ..Default::default()
+            },
+        )])),
+        None => zeile.child(anzeige),
+    };
 
-    let warnung = frage.fremde_domain.as_ref().map(|genannt| {
+    let warnungen = frage.warnungen.iter().map(|warnung| {
         h_flex()
             .gap_2()
             .p_2()
@@ -157,10 +363,7 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
             .text_color(theme.danger)
             .text_sm()
             .child(Icon::new(Symbol::OctagonAlert).small())
-            .child(div().flex_1().whitespace_normal().child(format!(
-                "Der Text des Verweises nennt „{genannt}“, er führt aber zu „{}“.",
-                frage.rechner.as_deref().unwrap_or("?")
-            )))
+            .child(div().flex_1().whitespace_normal().child(warnung.text()))
     });
 
     let karte = v_flex()
@@ -185,7 +388,7 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
         )
         .child(div().text_sm().child("Dieser Verweis führt zu:"))
         .child(zeile)
-        .children(warnung)
+        .children(warnungen)
         .child(
             h_flex()
                 .gap_2()
@@ -213,8 +416,8 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
                 )
                 .child(
                     Button::new("verweis-oeffnen")
-                        .when(frage.fremde_domain.is_some(), |knopf| knopf.danger())
-                        .when(frage.fremde_domain.is_none(), |knopf| knopf.primary())
+                        .when(gewarnt, |knopf| knopf.danger())
+                        .when(!gewarnt, |knopf| knopf.primary())
                         .small()
                         .label("Im Browser öffnen")
                         .on_click(cx.listener(move |dies, _, _window, cx| {
@@ -246,6 +449,8 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
 /// Man sieht vor dem Klick, wohin er führt (#734).
 pub(crate) fn statuszeile(ziel: String, cx: &mut Context<Postfach>) -> AnyElement {
     let theme = cx.theme();
+    // Auch hier der Rechner in ASCII.
+    let ziel = Rueckfrage::neu(ziel, None).anzeige;
     div()
         .absolute()
         .bottom_2()
@@ -269,25 +474,47 @@ pub(crate) fn statuszeile(ziel: String, cx: &mut Context<Postfach>) -> AnyElemen
 #[cfg(test)]
 mod tests {
     // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
-    use super::{Rueckfrage, domain_im_text, rechner_von};
+    use super::{Rueckfrage, Warnung, domain_im_text, punycode, registrierbar, zerlegen};
+
+    fn rechner(adresse: &str) -> Option<String> {
+        zerlegen(adresse).map(|teile| teile.rechner)
+    }
 
     #[test]
     fn rechner_ohne_benutzer_und_port() {
+        assert_eq!(rechner("https://Bank.de/login").as_deref(), Some("bank.de"));
+        assert_eq!(rechner("http://bank.de:8080?x").as_deref(), Some("bank.de"));
         assert_eq!(
-            rechner_von("https://Bank.de/login").as_deref(),
-            Some("bank.de")
-        );
-        assert_eq!(
-            rechner_von("http://bank.de:8080?x").as_deref(),
-            Some("bank.de")
-        );
-        assert_eq!(
-            rechner_von("https://bank.de@boese.example/x").as_deref(),
+            rechner("https://bank.de@boese.example/x").as_deref(),
             Some("boese.example")
         );
-        assert_eq!(rechner_von("https://[::1]:80/").as_deref(), Some("[::1]"));
-        assert_eq!(rechner_von("mailto:a@b.de"), None);
-        assert_eq!(rechner_von("javascript:alert(1)"), None);
+        assert_eq!(rechner("https://[::1]:80/").as_deref(), Some("[::1]"));
+        assert_eq!(rechner("mailto:a@b.de"), None);
+        assert_eq!(rechner("javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn punycode_nach_rfc_3492() {
+        assert_eq!(punycode("bücher").as_deref(), Some("bcher-kva"));
+        assert_eq!(punycode("münchen").as_deref(), Some("mnchen-3ya"));
+        // „pаypal“ mit kyrillischem а (U+0430).
+        assert_eq!(punycode("p\u{430}ypal").as_deref(), Some("pypal-4ve"));
+        // Beispiel (A) aus RFC 3492, 7.1 (Arabisch).
+        assert_eq!(
+            punycode("\u{644}\u{64A}\u{647}\u{645}\u{627}\u{628}\u{62A}\u{643}\u{644}\u{645}\u{648}\u{634}\u{639}\u{631}\u{628}\u{64A}\u{61F}")
+                .as_deref(),
+            Some("egbpdaj6bu4bxfgehfvwxn")
+        );
+    }
+
+    #[test]
+    fn registrierbare_domain() {
+        assert_eq!(registrierbar("login.bank.de"), "bank.de");
+        assert_eq!(registrierbar("bank.de"), "bank.de");
+        assert_eq!(registrierbar("sparkasse.de.evil.com"), "evil.com");
+        assert_eq!(registrierbar("shop.example.co.uk"), "example.co.uk");
+        assert_eq!(registrierbar("192.168.1.10"), "192.168.1.10");
+        assert_eq!(registrierbar("localhost"), "localhost");
     }
 
     #[test]
@@ -306,45 +533,70 @@ mod tests {
         }
     }
 
+    /// Die Verweis-Sicherheit: Wann gewarnt wird und wann nicht.
     #[test]
-    fn gewarnt_wird_nur_bei_fremder_domain() {
-        let frage = |ziel: &str, text: &str| Rueckfrage::neu(ziel.to_owned(), Some(text));
+    fn verweis_sicherheit() {
+        let frage = |ziel: &str, text: Option<&str>| Rueckfrage::neu(ziel.to_owned(), text);
+        let fremd = |ziel: &str, text: &str| {
+            frage(ziel, Some(text))
+                .warnungen
+                .iter()
+                .any(|warnung| matches!(warnung, Warnung::FremdeDomain { .. }))
+        };
+        // Dieselbe registrierbare Domain: keine Warnung.
+        assert!(!fremd("https://www.sparkasse.de/a", "sparkasse.de"));
+        assert!(!fremd("https://login.sparkasse.de/a", "www.sparkasse.de"));
+        assert!(!fremd("https://sparkasse.de/a", "Jetzt anmelden"));
+        assert!(!fremd("https://shop.example.co.uk/", "www.example.co.uk"));
+        // Die Domain im Text als Unterdomain einer fremden.
+        assert!(fremd(
+            "https://sparkasse.de.evil.com/login",
+            "www.sparkasse.de"
+        ));
+        // Ein vertauschtes Zeichen.
+        assert!(fremd("https://paypa1.com/", "paypal.com"));
+        // Gleiches Ende ohne Domaingrenze.
+        assert!(fremd("https://meinesparkasse.de/", "sparkasse.de"));
+        // Fremde Endung unter einer zweistufigen.
+        assert!(fremd("https://evil.co.uk/", "example.co.uk"));
+
+        // Benutzerteil vor dem Rechner.
+        let benutzer = frage("https://sparkasse.de@evil.com/", None);
         assert_eq!(
-            frage("https://www.bank.de/a", "bank.de").fremde_domain,
-            None
+            benutzer.warnungen,
+            [Warnung::Benutzerteil {
+                benutzer: "sparkasse.de".to_owned(),
+                ziel: "evil.com".to_owned()
+            }]
         );
+        assert!(fremd(
+            "https://sparkasse.de@evil.com/",
+            "https://sparkasse.de"
+        ));
+
+        // IDN: kyrillisches а in „paypal“. Angezeigt in ASCII, gewarnt.
+        let idn = frage("https://p\u{430}ypal.com/konto", Some("paypal.com"));
+        assert_eq!(idn.anzeige, "https://xn--pypal-4ve.com/konto");
         assert_eq!(
-            frage("https://login.bank.de/a", "www.bank.de").fremde_domain,
-            None
+            &idn.anzeige[idn.rechner_stelle.clone().unwrap()],
+            "xn--pypal-4ve.com"
         );
+        assert!(idn.warnungen.contains(&Warnung::Idn {
+            rechner: "xn--pypal-4ve.com".to_owned()
+        }));
+        assert!(fremd("https://p\u{430}ypal.com/konto", "paypal.com"));
+        // Dieselbe Umlautdomain im Text und im Ziel: nur der IDN-Hinweis.
+        let umlaut = frage("https://bücher.de/", Some("bücher.de"));
         assert_eq!(
-            frage("https://bank.de/a", "Jetzt anmelden").fremde_domain,
-            None
+            umlaut.warnungen,
+            [Warnung::Idn {
+                rechner: "xn--bcher-kva.de".to_owned()
+            }]
         );
-        assert_eq!(
-            frage("https://bank.de.boese.example/a", "www.bank.de")
-                .fremde_domain
-                .as_deref(),
-            Some("www.bank.de")
-        );
-        assert_eq!(
-            frage("https://bank.de@boese.example/", "https://bank.de")
-                .fremde_domain
-                .as_deref(),
-            Some("bank.de")
-        );
-        assert_eq!(
-            frage("https://meinebank.de/", "bank.de")
-                .fremde_domain
-                .as_deref(),
-            Some("bank.de"),
-            "nur ein gleiches Ende reicht nicht, es muss eine Domaingrenze sein"
-        );
-        // Ohne Linktext (Klick in der schlichten Ansicht auf eine nackte
-        // Adresse) gibt es nichts zu vergleichen.
-        assert_eq!(
-            Rueckfrage::neu("https://x.de".to_owned(), None).fremde_domain,
-            None
-        );
+
+        // Ein harmloser Verweis: Anzeige wie Ziel, nichts zu warnen.
+        let harmlos = frage("https://example.org/a?b=1#c", Some("Mehr lesen"));
+        assert_eq!(harmlos.anzeige, "https://example.org/a?b=1#c");
+        assert!(harmlos.warnungen.is_empty());
     }
 }
