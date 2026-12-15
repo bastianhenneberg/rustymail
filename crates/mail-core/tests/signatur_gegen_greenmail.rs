@@ -372,4 +372,66 @@ async fn html_signatur_mit_logo_geht_als_entwurf_und_als_mail() {
         angekommen[0].len()
     );
     ablegen("signatur-mail.eml", &angekommen[0]);
+
+    // Die Schnellantwort (`antworten`, ohne Entwurf) trägt die Signatur
+    // auch, mit dem Logo als Inline-Bild.
+    let eingang = rechner
+        .kern
+        .ordner(rechner.konto_id.clone())
+        .await
+        .expect("Ordner")
+        .into_iter()
+        .find(|ordner| ordner.rolle == Ordnerrolle::Eingang)
+        .expect("Eingang")
+        .id;
+    rechner
+        .kern
+        .abgleichen(eingang.clone())
+        .await
+        .expect("abgleichen");
+    let gespraech = rechner
+        .kern
+        .threads(eingang.clone(), None, 50)
+        .await
+        .expect("Gespräche")
+        .zeilen
+        .into_iter()
+        .find(|zeile| zeile.betreff == betreff)
+        .expect("das Gespräch");
+    rechner
+        .kern
+        .antworten(
+            eingang,
+            gespraech.thread_id,
+            "Danke, ist angekommen.".into(),
+        )
+        .await
+        .expect("antworten");
+    let antwort_betreff = format!("Re: {betreff}");
+    let mut antwort = Vec::new();
+    for _ in 0..40 {
+        antwort = beim_server("INBOX", &antwort_betreff).await;
+        if !antwort.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    assert_eq!(antwort.len(), 1, "die Antwort");
+    let quelle = String::from_utf8_lossy(&antwort[0]);
+    assert!(quelle.contains("multipart/related"), "{quelle}");
+    let nachricht = mail_parser::MessageParser::default()
+        .parse(&antwort[0])
+        .expect("zerlegbar");
+    let html = nachricht.body_html(0).expect("HTML");
+    let eigen = html.find("Danke, ist angekommen.").expect("eigener Text");
+    let unterschrift = html.find("Bastian Henneberg").expect("Signatur");
+    // `antworten` schickt den Text, wie er kommt — ohne Zitat.
+    assert!(eigen < unterschrift, "{html}");
+    assert_eq!(html.matches("data-rustymail-signatur").count(), 1, "{html}");
+    let logo = nachricht
+        .attachments()
+        .find(|teil| teil.content_id().is_some())
+        .expect("Logo");
+    assert_eq!(logo.decoded().as_ref(), LOGO);
+    ablegen("signatur-schnellantwort.eml", &antwort[0]);
 }

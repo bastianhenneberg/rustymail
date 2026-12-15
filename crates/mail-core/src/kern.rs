@@ -764,6 +764,7 @@ impl Kern {
         beilagen.extend(schreiben::beilagen_aus_dateien(auftrag.dateien));
         schreiben::groesse_pruefen(&beilagen)?;
 
+        let signatur = self.signaturteil(&auftrag.konto_id, true)?;
         let ausgang = schreiben::Ausgang {
             von_name: konto.absendername.as_deref(),
             von_adresse: &konto.adresse,
@@ -776,9 +777,11 @@ impl Kern {
             references: &kette,
             beilagen: &beilagen,
             gesendet_am: jetzt_ms(),
-            // `senden` schickt, was im Auftrag steht. Die HTML-Signatur
-            // setzt nur der Weg über den Entwurf ein (`entwurf_senden`).
-            signatur: None,
+            // Ohne Entwurf gibt es keinen Schalter je Mail: Eine HTML-Signatur
+            // des Kontos geht mit, wie jede neue Mail sie trägt. Den Text
+            // ergänzt die Vorlage dann nicht (`schreibvorlage`) — doppelt
+            // steht sie nie.
+            signatur: signatur.as_ref(),
         };
         self.einliefern(&konto, &ausgang).await
     }
