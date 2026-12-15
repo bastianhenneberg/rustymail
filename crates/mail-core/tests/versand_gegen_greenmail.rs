@@ -196,6 +196,15 @@ async fn durchgang(stelle: Sendestelle) -> Durchgang {
     }
 }
 
+/// Die Kopie des Entwurfs in „Drafts“ wegräumen — sonst sammeln sich dort
+/// die Reste jedes Laufs.
+async fn aufraeumen(d: &Durchgang) {
+    d.kern
+        .entwuerfe_abgleichen(d.konto_id.clone())
+        .await
+        .expect("räumen");
+}
+
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn absturz_vor_dem_einliefern_die_person_entscheidet_und_es_kommt_eine_an() {
@@ -217,7 +226,7 @@ async fn absturz_vor_dem_einliefern_die_person_entscheidet_und_es_kommt_eine_an(
         .expect("klären");
     d.kern.entwurf_senden(d.id.clone()).await.expect("senden");
     assert_eq!(im_eingang(&d.betreff, 1).await, 1);
-    let _ = d.konto_id;
+    aufraeumen(&d).await;
 }
 
 #[tokio::test]
@@ -245,6 +254,7 @@ async fn absturz_nach_dem_einliefern_sendet_nie_ein_zweites_mal() {
             .is_none()
     );
     assert_eq!(im_eingang(&d.betreff, 1).await, 1);
+    aufraeumen(&d).await;
 }
 
 #[tokio::test]
@@ -261,6 +271,7 @@ async fn absturz_nach_der_ablage_schliesst_den_entwurf_von_selbst() {
         d.zweiter_druck
     );
     assert_eq!(im_eingang(&d.betreff, 1).await, 1, "genau eine");
+    aufraeumen(&d).await;
 }
 
 /// Ohne Absturz bleibt alles wie vorher: eine Mail, kein Entwurf, und die
