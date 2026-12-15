@@ -486,7 +486,7 @@ async fn neue_post_nur_fuer_neues_nicht_fuer_flaggen() {
         .kennung;
     for flagge in [Flagge::Gelesen, Flagge::Markiert] {
         fremdes_geraet()
-            .flaggen_setzen("INBOX", &kennung, &[flagge.clone()], &[])
+            .flaggen_setzen("INBOX", &kennung, std::slice::from_ref(&flagge), &[])
             .await
             .expect("Flagge setzen");
         aufbau
