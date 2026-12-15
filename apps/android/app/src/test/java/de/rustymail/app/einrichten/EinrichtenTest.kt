@@ -1,0 +1,121 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package de.rustymail.app.einrichten
+
+import de.rustymail.app.Hauptthread
+import de.rustymail.app.quelle
+import de.rustymail.app.unbenutzterKern
+import de.rustymail.kern.Fehler
+import de.rustymail.kern.Gesundheit
+import de.rustymail.kern.KernInterface
+import de.rustymail.kern.Kontoentwurf
+import de.rustymail.kern.Verschluesselung
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class EinrichtenTest {
+    @get:Rule val haupt = Hauptthread()
+
+    private val ausgefuellt =
+        Kontoformular(
+            adresse = "abgleich@localhost",
+            passwort = "beispiel",
+            imapHost = "10.0.2.2",
+            imapPort = "3993",
+            smtpHost = "10.0.2.2",
+            smtpPort = "3465",
+        )
+
+    @Test
+    fun die_adresse_belegt_die_server_vor_bis_jemand_sie_selbst_eintraegt() {
+        val leer = Kontoformular()
+        val eins = vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de"))
+        assertEquals("imap.beispiel.de", eins.imapHost)
+        assertEquals("smtp.beispiel.de", eins.smtpHost)
+        // Weitergetippt: zieht mit.
+        val zwei = vorbelegen(eins, eins.copy(adresse = "lena@beispiel.org"))
+        assertEquals("imap.beispiel.org", zwei.imapHost)
+        // Selbst eingetragen: bleibt.
+        val eigen = zwei.copy(imapHost = "mail.example.net")
+        assertEquals("mail.example.net", vorbelegen(eigen, eigen.copy(adresse = "lena@x.de")).imapHost)
+        // Auch nicht, wenn die Adresse beim Korrigieren kurz kein @ hat
+        // (so auf dem Emulator gefunden: der eigene Server war danach leer).
+        val ohneAt = vorbelegen(eigen, eigen.copy(adresse = "lena"))
+        assertEquals("mail.example.net", ohneAt.imapHost)
+        assertEquals("mail.example.net", vorbelegen(ohneAt, ohneAt.copy(adresse = "lena@y.de")).imapHost)
+    }
+
+    @Test
+    fun aus_dem_formular_wird_ein_imap_entwurf_mit_adresse_als_benutzer() {
+        val entwurf = entwurf(ausgefuellt)
+        assertEquals("abgleich@localhost", entwurf.verbindung.benutzer)
+        assertEquals(3993.toUShort(), entwurf.verbindung.port)
+        assertEquals(Verschluesselung.TLS, entwurf.verbindung.verschluesselung)
+        assertEquals(3465.toUShort(), entwurf.verbindung.smtpPort)
+        assertNull(entwurf.absendername)
+        assertEquals(Verschluesselung.STARTTLS, entwurf(ausgefuellt.copy(imapPort = "143")).verbindung.verschluesselung)
+    }
+
+    @Test
+    fun unbrauchbare_eingaben_sagen_warum() {
+        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(adresse = "ohne-at")) }
+        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(passwort = "")) }
+        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(imapPort = "99999")) }
+    }
+
+    @Test
+    fun ein_abgelehnter_zugang_wird_nicht_angelegt() =
+        runTest(haupt.dispatcher) {
+            var angelegt = 0
+            val kern =
+                object : KernInterface by unbenutzterKern() {
+                    override suspend fun entwurfPruefen(
+                        entwurf: Kontoentwurf,
+                        kontoId: String?,
+                    ) = Gesundheit.Kaputt("Passwort falsch")
+
+                    override suspend fun kontoAnlegen(entwurf: Kontoentwurf): String {
+                        angelegt++
+                        return "k1"
+                    }
+                }
+            val einrichten = EinrichtenViewModel(quelle(kern))
+            einrichten.aendern { ausgefuellt }
+            einrichten.anlegen()
+            testScheduler.advanceUntilIdle()
+            assertEquals("Passwort falsch", einrichten.zustand.value.meldung)
+            assertFalse(einrichten.zustand.value.fertig)
+            assertEquals(0, angelegt)
+        }
+
+    @Test
+    fun ein_guter_zugang_wird_angelegt() =
+        runTest(haupt.dispatcher) {
+            var angelegt: Kontoentwurf? = null
+            val kern =
+                object : KernInterface by unbenutzterKern() {
+                    override suspend fun entwurfPruefen(
+                        entwurf: Kontoentwurf,
+                        kontoId: String?,
+                    ) = Gesundheit.Gut
+
+                    override suspend fun kontoAnlegen(entwurf: Kontoentwurf): String {
+                        angelegt = entwurf
+                        return "k1"
+                    }
+                }
+            val einrichten = EinrichtenViewModel(quelle(kern))
+            einrichten.aendern { ausgefuellt }
+            einrichten.anlegen()
+            testScheduler.advanceUntilIdle()
+            assertTrue(einrichten.zustand.value.fertig)
+            assertEquals("beispiel", angelegt?.geheimnis)
+        }
+}

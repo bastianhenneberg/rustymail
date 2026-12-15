@@ -25,3 +25,24 @@
 //!   „Undefined symbols" aus einem Build, in dem sonst alles geklappt hat.
 
 pub use mail_core::*;
+
+/// Der Zertifikatsprüfer des Systems bekommt auf Android die JVM und den
+/// App-Kontext — einmal beim Start, bevor irgendetwas ins Netz geht
+/// (`mail_proto::tls`). Ohne das scheitert jede TLS-Verbindung zu einem
+/// echten Server, und zwar erst auf dem Gerät.
+///
+/// Ein JNI-Einstieg und keine UniFFI-Funktion: UniFFI reicht weder die JVM
+/// noch ein Java-Objekt durch. Gerufen von `de.rustymail.app.Tls.einrichten`.
+/// Ein Fehler wird dort als `RuntimeException` geworfen; eine Panik fängt
+/// `with_env` ab, bevor sie die JNI-Grenze erreicht.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_de_rustymail_app_Tls_einrichten<'aufrufer>(
+    mut umgebung: jni::EnvUnowned<'aufrufer>,
+    _klasse: jni::objects::JClass<'aufrufer>,
+    kontext: jni::objects::JObject<'aufrufer>,
+) {
+    umgebung
+        .with_env(|umgebung| rustls_platform_verifier::android::init_with_env(umgebung, kontext))
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
+}

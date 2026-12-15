@@ -13,6 +13,22 @@ license.workspace = true
 [lib]
 crate-type = ["staticlib", "cdylib"]
 
+[features]
+# Nur für den Testbau der Android-App gegen GreenMail (selbst signiert):
+# reicht an mail-core weiter, was der Desktop mit `--features test-support`
+# bekommt. `apps/android/build.sh --testserver` setzt es; ein Release-Bau
+# kennt den ungeprüften Weg nicht.
+test-support = ["mail-core/test-support"]
+
 [dependencies]
 mail-core = { workspace = true, features = ["ffi"] }
 uniffi = { workspace = true, features = ["cli"] }
+
+# Android: der Zertifikatsprüfer des Systems braucht beim Start einmal die
+# JVM und den App-Kontext (`tls_einrichten` in lib.rs). Beide Kisten stecken
+# ohnehin schon im Baum (über mail-proto); hier stehen sie nur, weil der
+# JNI-Einstieg sie beim Namen nennt. Auf dem Rechner nicht im Spiel —
+# `cargo test` bleibt ohne JVM.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22.4", default-features = false }
+rustls-platform-verifier.workspace = true

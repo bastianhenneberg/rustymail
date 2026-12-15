@@ -1,0 +1,183 @@
+package de.rustymail.app.schreiben
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.langeZeit
+import de.rustymail.kern.Entwurfsinhalt
+import de.rustymail.kern.Schreibart
+
+@Composable
+fun SchreibenScreen(
+    zustand: SchreibenZustand,
+    aktionen: SchreibenAktionen,
+) {
+    val leiste = remember { SnackbarHostState() }
+    zustand.meldung?.let { meldung ->
+        LaunchedEffect(meldung) {
+            leiste.showSnackbar(meldung)
+            aktionen.meldungGezeigt()
+        }
+    }
+    val inhalt = zustand.inhalt
+    Scaffold(
+        topBar = { Kopfleiste(inhalt?.art, bereit = inhalt != null, laeuft = zustand.laeuft, aktionen) },
+        snackbarHost = { SnackbarHost(leiste) },
+    ) { innen ->
+        if (inhalt == null) {
+            LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
+        } else {
+            Maske(inhalt, aktionen, Modifier.padding(innen))
+        }
+    }
+    zustand.versandUnklarSeit?.let { VersandUnklar(it, aktionen) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Kopfleiste(
+    art: Schreibart?,
+    bereit: Boolean,
+    laeuft: Boolean,
+    aktionen: SchreibenAktionen,
+) {
+    TopAppBar(
+        title = { Text(titel(art)) },
+        navigationIcon = {
+            IconButton(onClick = aktionen::schliessen) {
+                Icon(Icons.Filled.Close, contentDescription = "Schliessen")
+            }
+        },
+        actions = {
+            IconButton(onClick = aktionen::verwerfen, enabled = bereit && !laeuft) {
+                Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
+            }
+            IconButton(onClick = aktionen::senden, enabled = bereit && !laeuft) {
+                if (laeuft) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Senden")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Maske(
+    inhalt: Entwurfsinhalt,
+    aktionen: SchreibenAktionen,
+    modifier: Modifier,
+) {
+    var kopieZeigen by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Adressfeld("An", inhalt.an) { wert -> aktionen.aendern { it.copy(an = wert) } }
+        if (kopieZeigen || inhalt.kopie.isNotEmpty() || inhalt.blindkopie.isNotEmpty()) {
+            Adressfeld("Kopie", inhalt.kopie) { wert -> aktionen.aendern { it.copy(kopie = wert) } }
+            Adressfeld("Blindkopie", inhalt.blindkopie) { wert -> aktionen.aendern { it.copy(blindkopie = wert) } }
+        } else {
+            TextButton(onClick = { kopieZeigen = true }) { Text("Kopie, Blindkopie") }
+        }
+        OutlinedTextField(
+            value = inhalt.betreff,
+            onValueChange = { wert -> aktionen.aendern { it.copy(betreff = wert) } },
+            label = { Text("Betreff") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = inhalt.text,
+            onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
+            label = { Text("Nachricht") },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 240.dp),
+        )
+    }
+}
+
+/** Der Kern weiss nicht, ob der letzte Versuch durchging: Der Mensch entscheidet. */
+@Composable
+private fun VersandUnklar(
+    seit: Long,
+    aktionen: SchreibenAktionen,
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Ging die Mail raus?") },
+        text = {
+            Text(
+                "Beim Versuch am ${langeZeit(seit)} brach das Senden ab, und in „Gesendet“ liegt die Mail " +
+                    "nicht. Ob sie angekommen ist, weiss niemand.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { aktionen.versandKlaeren(gesendet = false) }) { Text("Trotzdem senden") }
+        },
+        dismissButton = {
+            TextButton(onClick = { aktionen.versandKlaeren(gesendet = true) }) { Text("Als gesendet behandeln") }
+        },
+    )
+}
+
+@Composable
+private fun Adressfeld(
+    beschriftung: String,
+    wert: String,
+    neu: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = wert,
+        onValueChange = neu,
+        label = { Text(beschriftung) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+private fun titel(art: Schreibart?): String =
+    when (art) {
+        Schreibart.ANTWORTEN, Schreibart.ALLEN_ANTWORTEN -> "Antworten"
+        Schreibart.WEITERLEITEN -> "Weiterleiten"
+        else -> "Neue Nachricht"
+    }

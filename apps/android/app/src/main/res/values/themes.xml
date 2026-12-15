@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Nur für den Augenblick vor dem ersten Bild: hell oder dunkel wie das
+         System, damit der Start nicht aufblitzt. Den Rest zeichnet Compose. -->
+    <style name="Theme.RustyMail" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>
