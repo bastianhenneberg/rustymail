@@ -117,7 +117,10 @@ impl JmapBackend {
                     .send()
                     .await
                     .map_err(|fehler| {
-                        Protokollfehler::NichtErreichbar(format!("{adresse}: {fehler}"))
+                        Protokollfehler::NichtErreichbar(format!(
+                            "{adresse}: {}",
+                            crate::tls::mit_ursachen(&fehler)
+                        ))
                     })?;
 
                 if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
@@ -220,7 +223,9 @@ impl JmapBackend {
             .json(&rumpf)
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
 
         if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Protokollfehler::AnmeldungAbgelehnt(
@@ -278,7 +283,9 @@ impl JmapBackend {
             .body(roh.to_vec())
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
         if !antwort.status().is_success() {
             return Err(Protokollfehler::Unerwartet(format!(
                 "Hochladen abgelehnt: {}",
@@ -689,7 +696,9 @@ impl Kontobackend for JmapBackend {
             .basic_auth(&self.benutzer, Some(&self.geheimnis))
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
 
         Ok(antwort
             .bytes()
