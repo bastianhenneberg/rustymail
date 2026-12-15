@@ -23,8 +23,18 @@ internal fun adresseLesbar(adresse: Adresse): String {
 
 internal fun adressfeld(adressen: List<Adresse>): String = adressen.joinToString(", ", transform = ::adresseLesbar)
 
-/** Die Zeile über dem Zitat, bei Weiterleitungen der Kopf der weitergeleiteten Nachricht. */
+/** Die Zeile über dem Zitat samt Zitat, für „Nur Text“. */
 internal fun zitatEinleiten(
+    art: Schreibart,
+    zitat: Zitat,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String = "${zitatKopf(art, zitat, zone)}\n${zitat.text}"
+
+/**
+ * Die Zeile über dem Zitat, bei Weiterleitungen der Kopf der
+ * weitergeleiteten Nachricht. Formatiert geht sie an `zitat_dokument`.
+ */
+internal fun zitatKopf(
     art: Schreibart,
     zitat: Zitat,
     zone: ZoneId = ZoneId.systemDefault(),
@@ -38,10 +48,9 @@ internal fun zitatEinleiten(
             append("Betreff: ${zitat.betreff}\n")
             append("An: ${adressfeld(zitat.an)}\n")
             if (zitat.kopie.isNotEmpty()) append("Kopie: ${adressfeld(zitat.kopie)}\n")
-            append("\n${zitat.text}")
         }
     } else {
-        "Am $datum schrieb ${adresseLesbar(zitat.von)}:\n${zitat.text}"
+        "Am $datum schrieb ${adresseLesbar(zitat.von)}:"
     }
 }
 

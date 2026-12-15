@@ -5,10 +5,15 @@ import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.navigation.Schreibauftrag
+import de.rustymail.app.schreiben.editor.Schreibeditor
+import de.rustymail.app.schreiben.editor.Schreibhilfe
+import de.rustymail.kern.Bild
+import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
+import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Signatur
 import de.rustymail.kern.Signaturart
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +46,13 @@ data class SchreibenZustand(
      * steht im Text und braucht das nicht.
      */
     val signatur: Signatur? = null,
+    /**
+     * Formatiert geschrieben: der Editor. `null` heisst „Nur Text“ — dann
+     * gilt [Entwurfsinhalt.text] aus dem einfachen Textfeld.
+     */
+    val editor: Schreibeditor? = null,
+    /** Beim Wechsel zu „Nur Text“ ginge Formatierung verloren: erst fragen. */
+    val nurTextFragen: Boolean = false,
 )
 
 /**
@@ -50,11 +62,16 @@ data class SchreibenZustand(
  *
  * [nachher] überlebt den Bildschirm: Dort läuft das letzte Sichern, wenn die
  * Person die Maske verlässt.
+ *
+ * Viele Funktionen, weil jede eine Handlung der Maske ist (Kopffelder,
+ * Senden, Entwurf, Formatierung); die Oberfläche ruft sie über [SchreibenAktionen].
  */
+@Suppress("TooManyFunctions")
 class SchreibenViewModel(
     private val quelle: KernQuelle,
     auftrag: Schreibauftrag,
     private val nachher: CoroutineScope,
+    private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(SchreibenZustand())
     val zustand: StateFlow<SchreibenZustand> = zustandFluss.asStateFlow()
@@ -74,6 +91,20 @@ class SchreibenViewModel(
                         val vorlage = kern.schreibvorlage(auftrag.kontoId, auftrag.art, auftrag.bezugNachrichtId)
                         entwurfId = vorlage.entwurfId
                         val zitat = vorlage.zitat?.let { zitatEinleiten(vorlage.art, it) }
+                        // Formatiert: das Original als Dokument, beim Antworten eine Zitatebene tiefer.
+                        val dokument =
+                            if (!vorlage.formatiert) {
+                                null
+                            } else {
+                                vorlage.zitat?.let {
+                                    hilfe.zitatDokument(
+                                        antwort = vorlage.art != Schreibart.WEITERLEITEN,
+                                        signatur = vorlage.signatur,
+                                        einleitung = zitatKopf(vorlage.art, it),
+                                        original = it.dokument,
+                                    )
+                                } ?: hilfe.neuesDokument(vorlage.signatur)
+                            }
                         zustandFluss.update {
                             it.copy(
                                 inhalt =
@@ -87,9 +118,9 @@ class SchreibenViewModel(
                                         betreff = vorlage.betreff,
                                         text = vorbelegung(vorlage.signatur, zitat),
                                         mitSignatur = vorlage.htmlSignatur,
-                                        // Android schreibt noch Klartext (#11452: Editor folgt).
                                         dokument = null,
                                     ),
+                                editor = dokument?.let { d -> neuerEditor(d, emptyList()) },
                             )
                         }
                         if (vorlage.htmlSignatur) signaturLaden(kern, vorlage.kontoId)
@@ -102,9 +133,10 @@ class SchreibenViewModel(
                         gesichert = entwurf.inhalt
                         zustandFluss.update {
                             it.copy(
-                                inhalt = entwurf.inhalt,
+                                inhalt = entwurf.inhalt.copy(dokument = null),
                                 versandUnklarSeit = entwurf.versandUnklarSeit,
                                 fortgesetzt = true,
+                                editor = entwurf.inhalt.dokument?.let { d -> neuerEditor(d, entwurf.bilder) },
                             )
                         }
                         signaturLaden(kern, entwurf.inhalt.kontoId)
@@ -132,14 +164,75 @@ class SchreibenViewModel(
         }
     }
 
+    private fun neuerEditor(
+        dokument: Schreibdokument,
+        bilder: List<Bild>,
+    ) = Schreibeditor(dokument, bilder, beiAenderung = ::spaeterSichern, verweisPruefen = hilfe::verweis)
+
+    /** Kopffelder und, bei „Nur Text“, der Text. Der formatierte Text steht im Editor. */
     fun aendern(aenderung: (Entwurfsinhalt) -> Entwurfsinhalt) {
         val inhalt = zustandFluss.value.inhalt ?: return
-        var neu = aenderung(inhalt)
-        // Ein formatierter Entwurf (vom Desktop) gilt mit seinem Dokument.
-        // Wer hier den Text ändert, schreibt Klartext weiter: Sonst gewönne
-        // beim Speichern das alte Dokument gegen die Änderung.
-        if (neu.text != inhalt.text) neu = neu.copy(dokument = null)
-        zustandFluss.update { it.copy(inhalt = neu, meldung = null) }
+        zustandFluss.update { it.copy(inhalt = aenderung(inhalt), meldung = null) }
+        spaeterSichern()
+    }
+
+    /**
+     * „Formatiert“ oder „Nur Text“ für diese Mail. Nach „Nur Text“ geht
+     * die Formatierung verloren; steht welche da, wird erst gefragt
+     * ([SchreibenZustand.nurTextFragen], Antwort in [nurTextAntworten]).
+     */
+    fun schreibweiseWaehlen(formatiert: Boolean) {
+        val jetzt = zustandFluss.value
+        val inhalt = jetzt.inhalt ?: return
+        val editor = jetzt.editor
+        when {
+            formatiert && editor == null -> {
+                zustandFluss.update { it.copy(editor = neuerEditor(hilfe.ausText(inhalt.text), emptyList())) }
+                spaeterSichern()
+            }
+
+            !formatiert && editor != null -> {
+                val dokument = editor.dokument()
+                if (hilfe.ausText(hilfe.alsText(dokument)) == dokument) {
+                    nurTextWerden(editor)
+                } else {
+                    zustandFluss.update { it.copy(nurTextFragen = true) }
+                }
+            }
+        }
+    }
+
+    /** Gefragt, ob die Formatierung gehen darf: ja oder nein. */
+    fun nurTextAntworten(bestaetigt: Boolean) {
+        zustandFluss.update { it.copy(nurTextFragen = false) }
+        val editor = zustandFluss.value.editor
+        if (bestaetigt && editor != null) nurTextWerden(editor)
+    }
+
+    private fun nurTextWerden(editor: Schreibeditor) {
+        val text = hilfe.alsText(editor.dokument())
+        zustandFluss.update { it.copy(inhalt = it.inhalt?.copy(text = text), editor = null) }
+        spaeterSichern()
+    }
+
+    /** HTML aus der Zwischenablage, bereinigt vom Kern. Was er entfernt hat, sagt er. */
+    fun htmlEinfuegen(html: String) {
+        val editor = zustandFluss.value.editor ?: return
+        val einfuegung = hilfe.einfuegen(html)
+        editor.einfuegen(einfuegung.dokument, einfuegung.bilder)
+        einfuegung.hinweise.firstOrNull()?.let { hinweis -> zustandFluss.update { it.copy(meldung = hinweis) } }
+    }
+
+    fun bildEinfuegen(datei: Datei) {
+        val editor = zustandFluss.value.editor ?: return
+        try {
+            editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
+        } catch (fehler: Fehler) {
+            zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+        }
+    }
+
+    private fun spaeterSichern() {
         sichernPlan?.cancel()
         sichernPlan =
             viewModelScope.launch {
@@ -150,7 +243,7 @@ class SchreibenViewModel(
 
     fun senden() {
         val jetzt = zustandFluss.value
-        val inhalt = jetzt.inhalt?.takeUnless { jetzt.laeuft } ?: return
+        val inhalt = jetzt.inhalt?.takeUnless { jetzt.laeuft }?.let(::vollstaendig) ?: return
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
         if (inhalt.art != Schreibart.WEITERLEITEN && ohneEigenenText(inhalt.art, inhalt.text)) {
             zustandFluss.update { it.copy(meldung = "Die Nachricht ist leer.") }
@@ -245,13 +338,29 @@ class SchreibenViewModel(
      */
     private suspend fun sichern(auchLeer: Boolean = false) {
         sichernSperre.withLock {
-            val inhalt = zustandFluss.value.inhalt
+            val inhalt = zustandFluss.value.inhalt?.let(::vollstaendig)
             val id = entwurfId
             if (inhalt == null || id == null || !lohnt(inhalt, auchLeer)) return
             stand += 1
-            quelle.kern().entwurfSpeichern(id, stand, inhalt)
+            val kern = quelle.kern()
+            kern.entwurfSpeichern(id, stand, inhalt)
             gesichert = inhalt
+            // Wie auf dem Desktop: Die Bilder gehen nach dem Speichern zum
+            // Entwurf, den es erst dann sicher gibt; gesendet wird danach.
+            val editor = zustandFluss.value.editor
+            val neue = editor?.neueBilder().orEmpty()
+            if (neue.isNotEmpty()) {
+                kern.entwurfBilderAblegen(id, neue)
+                editor?.bilderAbgelegt(neue)
+            }
         }
+    }
+
+    /** Der Inhalt samt Text und Dokument aus dem Editor — so, wie er gespeichert wird. */
+    private fun vollstaendig(inhalt: Entwurfsinhalt): Entwurfsinhalt {
+        val editor = zustandFluss.value.editor ?: return inhalt.copy(dokument = null)
+        val dokument = editor.dokument()
+        return inhalt.copy(text = hilfe.alsText(dokument), dokument = dokument)
     }
 
     /**

@@ -3,11 +3,19 @@
 package de.rustymail.app.schreiben
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.SchreibhilfeAttrappe
+import de.rustymail.app.absatz
+import de.rustymail.app.lauf
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.quelle
+import de.rustymail.app.schreiben.editor.Formtext
+import de.rustymail.app.schreiben.editor.Zeichenform
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.kern.Adresse
 import de.rustymail.kern.AnhangAnsicht
+import de.rustymail.kern.Bild
+import de.rustymail.kern.Datei
+import de.rustymail.kern.Entwurf
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
@@ -38,7 +46,7 @@ class SchreibenTest {
             // 15.12.2026, 10:00 UTC
             gesendetAm = 1_797_328_800_000L,
             text = "> Passt Donnerstag?",
-            dokument = Schreibdokument(bloecke = emptyList()),
+            dokument = Schreibdokument(bloecke = listOf(absatz("Passt Donnerstag?"))),
         )
 
     @Test
@@ -73,6 +81,14 @@ class SchreibenTest {
     /** Das Konto hat eine HTML-Signatur (#11448). */
     private var mitHtml = false
 
+    /**
+     * Das Konto schreibt formatiert (#11455). Die Tests der Kopffelder und
+     * des Sicherns laufen über „Nur Text“, die des Editors setzen es.
+     */
+    private var formatiert = false
+    private val abgelegt = mutableListOf<String>()
+    private val hilfe = SchreibhilfeAttrappe()
+
     private val kern =
         object : KernInterface by unbenutzterKern() {
             override suspend fun schreibvorlage(
@@ -86,7 +102,7 @@ class SchreibenTest {
                 // Wie im Kern: Eine HTML-Signatur steht nicht im Text.
                 signatur = if (mitHtml) null else "-- \nAbgleich",
                 htmlSignatur = mitHtml,
-                formatiert = true,
+                formatiert = formatiert,
                 bezugNachrichtId = bezugNachrichtId,
                 // Wie im Kern: Eine neue Mail beginnt leer.
                 an = if (art == Schreibart.NEU) emptyList() else listOf(zitat.von),
@@ -117,6 +133,27 @@ class SchreibenTest {
                     hinweise = emptyList(),
                 )
 
+            override suspend fun entwurfBilderAblegen(
+                entwurfId: String,
+                bilder: List<Bild>,
+            ) {
+                ablauf += "bilder $entwurfId"
+                abgelegt += bilder.map { it.dateiname }
+            }
+
+            override suspend fun entwurfOeffnen(
+                ordnerId: String,
+                schluessel: String,
+            ) = Entwurf(
+                id = "e7",
+                stand = 3,
+                inhalt = gespeichert!!,
+                anhaenge = emptyList(),
+                bilder = listOf(Bild("bild.logo.png@rustymail", "logo.png", "image/png", byteArrayOf(1))),
+                verliertFormatierung = false,
+                versandUnklarSeit = null,
+            )
+
             override suspend fun entwurfSenden(entwurfId: String) {
                 ablauf += "senden $entwurfId"
             }
@@ -132,7 +169,7 @@ class SchreibenTest {
 
     private fun TestScope.antwort(): SchreibenViewModel {
         val auftrag = Schreibauftrag.Vorlage("k1", Schreibart.ANTWORTEN, "n1")
-        val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope)
+        val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, hilfe)
         testScheduler.advanceUntilIdle()
         return schreiben
     }
@@ -182,7 +219,7 @@ class SchreibenTest {
     fun eine_leere_nachricht_geht_nicht_raus() =
         runTest(haupt.dispatcher) {
             val auftrag = Schreibauftrag.Vorlage("k1", Schreibart.NEU)
-            val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope)
+            val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, hilfe)
             testScheduler.advanceUntilIdle()
             schreiben.aendern { it.copy(text = "") }
             schreiben.senden()
@@ -192,7 +229,8 @@ class SchreibenTest {
         }
 
     private fun TestScope.neu(): SchreibenViewModel {
-        val schreiben = SchreibenViewModel(quelle(kern), Schreibauftrag.Vorlage("k1", Schreibart.NEU), backgroundScope)
+        val schreiben =
+            SchreibenViewModel(quelle(kern), Schreibauftrag.Vorlage("k1", Schreibart.NEU), backgroundScope, hilfe)
         testScheduler.advanceUntilIdle()
         return schreiben
     }
@@ -231,6 +269,146 @@ class SchreibenTest {
             testScheduler.runCurrent()
             assertEquals(listOf("speichern e1 1", "verwerfen e1", "abgleichen k1"), ablauf)
             assertTrue(schreiben.zustand.value.fertig)
+        }
+
+    // --- Formatiert (#11455) ------------------------------------------------
+
+    /** Eine formatierte Antwort beginnt mit dem Original als Zitat im Editor, nicht im Textfeld. */
+    @Test
+    fun eine_formatierte_antwort_zitiert_im_editor() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val stand = antwort().zustand.value
+            val dokument = stand.editor!!.dokument()
+            val zitiert = dokument.bloecke.last()
+            assertEquals(1u, zitiert.zitat)
+            assertEquals(listOf(lauf("Passt Donnerstag?")), zitiert.laeufe)
+            assertTrue(
+                "die Einleitung steht über dem Zitat",
+                dokument.bloecke.any { b ->
+                    b.laeufe.any { it.text.startsWith("Am 15.12.2026") || it.text.startsWith("Am ") }
+                },
+            )
+        }
+
+    /** Gespeichert wird das Dokument samt Textfassung, die Bilder gehen danach zum Entwurf. */
+    @Test
+    fun formatiert_gesichert_wird_das_dokument_und_seine_bilder() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val schreiben = antwort()
+            val editor = schreiben.zustand.value.editor!!
+            editor.anwenden { von, bis ->
+                einsetzen(von, bis, Formtext("Ja", listOf(Zeichenform(fett = true), Zeichenform(fett = true))))
+            }
+            schreiben.bildEinfuegen(Datei("logo.png", "image/png", byteArrayOf(1, 2)))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("speichern e1 1", "bilder e1"), ablauf)
+            assertEquals(listOf("logo.png"), abgelegt)
+            val inhalt = gespeichert!!
+            val erster = inhalt.dokument!!.bloecke.first()
+            assertEquals(lauf("Ja").copy(fett = true), erster.laeufe[0])
+            assertEquals("bild.logo.png@rustymail", erster.laeufe[1].bild?.contentId)
+            assertTrue("die Textfassung kommt mit", inhalt.text.startsWith("Ja"))
+
+            // Ein zweites Sichern legt dasselbe Bild nicht noch einmal ab.
+            editor.anwenden { von, bis -> einsetzen(von, bis, Formtext("!")) }
+            schreiben.senden()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("speichern e1 1", "bilder e1", "speichern e1 2", "senden e1"), ablauf)
+        }
+
+    /** Nach „Nur Text“ geht Formatierung verloren: erst fragen, dann umschalten. Zurück geht ohne Frage. */
+    @Test
+    fun umschalten_auf_nur_text_fragt_erst() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val schreiben = neu()
+            val editor = schreiben.zustand.value.editor!!
+            editor.anwenden { von, bis ->
+                einsetzen(von, bis, Formtext("Hallo", List(5) { Zeichenform(kursiv = true) }))
+            }
+            schreiben.schreibweiseWaehlen(false)
+            assertTrue(schreiben.zustand.value.nurTextFragen)
+            assertTrue("noch formatiert", schreiben.zustand.value.editor != null)
+            schreiben.nurTextAntworten(false)
+            assertFalse(schreiben.zustand.value.nurTextFragen)
+            assertTrue("abgebrochen: bleibt formatiert", schreiben.zustand.value.editor != null)
+            schreiben.schreibweiseWaehlen(false)
+            schreiben.nurTextAntworten(true)
+            var stand = schreiben.zustand.value
+            assertEquals(null, stand.editor)
+            assertTrue(stand.inhalt!!.text.startsWith("Hallo"))
+            testScheduler.advanceUntilIdle()
+            assertEquals(null, gespeichert!!.dokument)
+
+            schreiben.schreibweiseWaehlen(true)
+            stand = schreiben.zustand.value
+            assertFalse(stand.nurTextFragen)
+            assertEquals(
+                listOf(lauf("Hallo")),
+                stand.editor!!
+                    .dokument()
+                    .bloecke
+                    .first()
+                    .laeufe,
+            )
+        }
+
+    /** Ohne Formatierung im Text geht „Nur Text“ ohne Frage. */
+    @Test
+    fun ohne_formatierung_wird_nicht_gefragt() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val schreiben = neu()
+            schreiben.zustand.value.editor!!
+                .anwenden { von, bis -> einsetzen(von, bis, Formtext("Hallo")) }
+            schreiben.schreibweiseWaehlen(false)
+            assertFalse(schreiben.zustand.value.nurTextFragen)
+            assertEquals(null, schreiben.zustand.value.editor)
+        }
+
+    /** HTML aus der Zwischenablage geht durch den Kern; was er entfernt, sagt er. */
+    @Test
+    fun eingefuegtes_html_wird_bereinigt_und_gemeldet() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val schreiben = neu()
+            schreiben.htmlEinfuegen("<p><b>fett</b> und normal</p><script>x()</script>")
+            val stand = schreiben.zustand.value
+            assertEquals("Beim Bereinigen entfernt: Skripte.", stand.meldung)
+            assertEquals(
+                listOf(lauf("fett").copy(fett = true), lauf(" und normal")),
+                stand.editor!!
+                    .dokument()
+                    .bloecke
+                    .first()
+                    .laeufe,
+            )
+        }
+
+    /** Ein formatierter Entwurf öffnet wieder formatiert, mit seinen Bildern — und ohne sie erneut abzulegen. */
+    @Test
+    fun ein_formatierter_entwurf_oeffnet_formatiert() =
+        runTest(haupt.dispatcher) {
+            formatiert = true
+            val erst = antwort()
+            erst.zustand.value.editor!!.bildEinfuegen(
+                hilfe.bildVorbereiten(Datei("logo.png", "image/png", byteArrayOf(1))),
+            )
+            testScheduler.advanceUntilIdle()
+            val vorher = gespeichert!!.dokument!!
+            ablauf.clear()
+            val weiter = SchreibenViewModel(quelle(kern), Schreibauftrag.Entwurf("o1", "s1"), backgroundScope, hilfe)
+            testScheduler.advanceUntilIdle()
+            val stand = weiter.zustand.value
+            assertTrue(stand.fortgesetzt)
+            assertEquals(vorher, stand.editor!!.dokument())
+            assertEquals(null, stand.inhalt!!.dokument)
+            assertTrue("das Bild ist da", stand.editor.bild("bild.logo.png@rustymail") != null)
+            stand.editor.anwenden { von, bis -> einsetzen(von, bis, Formtext("x")) }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("speichern e7 4"), ablauf)
         }
 
     @Test

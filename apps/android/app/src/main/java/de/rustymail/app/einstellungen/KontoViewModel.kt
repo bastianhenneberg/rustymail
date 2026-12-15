@@ -7,10 +7,12 @@ import de.rustymail.app.einrichten.aenderung
 import de.rustymail.app.einrichten.formular
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.schreiben.editor.Schreibeditor
+import de.rustymail.app.schreiben.editor.Schreibhilfe
 import de.rustymail.kern.Anmeldeart
+import de.rustymail.kern.Bild
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Signatur
 import de.rustymail.kern.Signaturart
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +28,13 @@ data class KontoZustand(
     val signatur: String = "",
     /** Text oder HTML (#11448). Gilt erst mit „Speichern“. */
     val signaturart: Signaturart = Signaturart.TEXT,
-    /** Der HTML-Quelltext im Feld — nach „Übernehmen“ die bereinigte Fassung. */
-    val html: String = "",
+    /**
+     * Die HTML-Signatur im Editor (#11455): bearbeitet wie eine Mail,
+     * gespeichert als Schreibdokument. `null`, solange sie lädt.
+     */
+    val editor: Schreibeditor? = null,
+    /** Neue Mails dieses Kontos beginnen formatiert (sonst als reiner Text). */
+    val formatiert: Boolean = true,
     /** Die gespeicherte HTML-Signatur, für Vorschau und „Bilder übernehmen“. */
     val htmlSignatur: Signatur? = null,
     /** Was beim letzten Übernehmen entfernt oder abgelehnt wurde. */
@@ -50,6 +57,7 @@ enum class Fertig { GESPEICHERT, ENTFERNT }
 class KontoViewModel(
     private val quelle: KernQuelle,
     private val kontoId: String,
+    private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(KontoZustand())
     val zustand: StateFlow<KontoZustand> = zustandFluss.asStateFlow()
@@ -69,11 +77,13 @@ class KontoViewModel(
                     )
                 }
                 val signatur = quelle.kern().signatur(kontoId)
+                val formatiert = quelle.kern().schreibweise(kontoId)
                 zustandFluss.update {
                     it.copy(
                         signaturart = signatur.art,
-                        html = signatur.html.orEmpty(),
+                        editor = editorFuer(signatur),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
+                        formatiert = formatiert,
                     )
                 }
             } catch (fehler: Fehler) {
@@ -91,35 +101,52 @@ class KontoViewModel(
 
     fun signaturartWaehlen(art: Signaturart) = zustandFluss.update { it.copy(signaturart = art) }
 
-    fun htmlAendern(text: String) = zustandFluss.update { it.copy(html = text) }
+    fun formatiertWaehlen(formatiert: Boolean) = zustandFluss.update { it.copy(formatiert = formatiert) }
 
-    /** Das HTML aus dem Feld bereinigen, Bilder einbetten, speichern. */
-    fun htmlUebernehmen() = signaturArbeit { kern, html -> kern.htmlSignaturSetzen(kontoId, html) }
+    /** Die gespeicherte Signatur im Editor; ohne HTML ein leeres Dokument. */
+    private fun editorFuer(signatur: Signatur): Schreibeditor {
+        val html = signatur.html
+        val dokument = if (html.isNullOrBlank()) hilfe.neuesDokument(null) else hilfe.ausHtml(html)
+        val bilder = signatur.bilder.map { Bild(it.contentId, it.dateiname, it.medientyp, it.inhalt) }
+        return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis)
+    }
 
-    /** Erst übernehmen (sonst ginge, was im Feld steht, verloren), dann das Bild anhängen. */
-    fun bildEinfuegen(datei: Datei) =
-        signaturArbeit { kern, html ->
-            val hinweise = kern.htmlSignaturSetzen(kontoId, html).hinweise
-            kern.signaturBildEinfuegen(kontoId, datei).let { it.copy(hinweise = hinweise + it.hinweise) }
+    /**
+     * „HTML einfügen“ oder „Aus Datei laden“: Der Kern bereinigt, das
+     * Ergebnis steht danach bearbeitbar im Editor (Rückgängig holt das
+     * Vorige zurück). Gespeichert wird erst mit „Speichern“.
+     */
+    fun htmlImportieren(html: String) {
+        val editor = zustandFluss.value.editor ?: return
+        val einfuegung = hilfe.einfuegen(html)
+        editor.laden(einfuegung.dokument, einfuegung.bilder)
+        zustandFluss.update { it.copy(signaturart = Signaturart.HTML, hinweise = einfuegung.hinweise) }
+    }
+
+    fun bildEinfuegen(datei: Datei) {
+        val editor = zustandFluss.value.editor ?: return
+        try {
+            editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
+        } catch (fehler: Fehler) {
+            zustandFluss.update { it.copy(hinweise = listOf(fehler.alsMeldung())) }
         }
+    }
 
-    fun bilderUebernehmen() =
-        signaturArbeit { kern, html ->
-            val hinweise = kern.htmlSignaturSetzen(kontoId, html).hinweise
-            kern.signaturBilderUebernehmen(kontoId).let { it.copy(hinweise = hinweise + it.hinweise) }
-        }
-
-    private fun signaturArbeit(arbeit: suspend (KernInterface, String) -> Signatur) {
-        val stand = zustandFluss.value
-        if (stand.signaturLaeuft) return
-        zustandFluss.update { it.copy(signaturLaeuft = true, signaturart = Signaturart.HTML, meldung = null) }
+    /**
+     * Bilder einer gespeicherten Signatur, die noch von einem fremden
+     * Server kommen, einmal holen und einbetten. Der Editor zeigt sie erst
+     * danach — er lädt nichts aus dem Netz.
+     */
+    fun bilderUebernehmen() {
+        if (zustandFluss.value.signaturLaeuft) return
+        zustandFluss.update { it.copy(signaturLaeuft = true, meldung = null) }
         viewModelScope.launch {
             try {
-                val signatur = arbeit(quelle.kern(), stand.html)
+                val signatur = quelle.kern().signaturBilderUebernehmen(kontoId)
                 zustandFluss.update {
                     it.copy(
                         signaturLaeuft = false,
-                        html = signatur.html.orEmpty(),
+                        editor = editorFuer(signatur),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
                         hinweise = signatur.hinweise,
                     )
@@ -147,10 +174,15 @@ class KontoViewModel(
                 kern.kontoBearbeiten(kontoId, aenderung)
                 kern.signaturSetzen(kontoId, stand.signatur.ifBlank { null })
                 // Die Klartext-Signatur bleibt in jedem Fall stehen; welche gilt, sagt die Art.
-                when (stand.signaturart) {
-                    Signaturart.HTML -> kern.htmlSignaturSetzen(kontoId, stand.html)
-                    Signaturart.TEXT -> kern.signaturArtSetzen(kontoId, Signaturart.TEXT)
+                val editor = stand.editor
+                if (stand.signaturart == Signaturart.HTML && editor != null) {
+                    val neue = editor.neueBilder()
+                    kern.signaturDokumentSetzen(kontoId, editor.dokument(), neue)
+                    editor.bilderAbgelegt(neue)
+                } else {
+                    kern.signaturArtSetzen(kontoId, Signaturart.TEXT)
                 }
+                kern.schreibweiseSetzen(kontoId, stand.formatiert)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.GESPEICHERT) }
             } catch (fehler: Fehler) {
                 zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
