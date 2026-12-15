@@ -1,0 +1,479 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		4D41494C0000000000000101 /* RustyMailKern in Frameworks */ = {isa = PBXBuildFile; productRef = 4D41494C0000000000000901 /* RustyMailKern */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4D41494C0000000000000201 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D41494C0000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D41494C0000000000000501;
+			remoteInfo = RustyMail;
+		};
+		4D41494C0000000000000202 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4D41494C0000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4D41494C0000000000000501;
+			remoteInfo = RustyMail;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		4D41494C0000000000000301 /* RustyMail.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RustyMail.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D41494C0000000000000302 /* RustyMailTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RustyMailTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D41494C0000000000000303 /* RustyMailUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RustyMailUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4D41494C0000000000000401 /* RustyMail */ = {isa = PBXFileSystemSynchronizedRootGroup; path = RustyMail; sourceTree = "<group>"; };
+		4D41494C0000000000000402 /* RustyMailTests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = RustyMailTests; sourceTree = "<group>"; };
+		4D41494C0000000000000403 /* RustyMailUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = RustyMailUITests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4D41494C0000000000000601 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D41494C0000000000000101 /* RustyMailKern in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000602 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000603 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4D41494C0000000000000011 = {
+			isa = PBXGroup;
+			children = (
+				4D41494C0000000000000401 /* RustyMail */,
+				4D41494C0000000000000402 /* RustyMailTests */,
+				4D41494C0000000000000403 /* RustyMailUITests */,
+				4D41494C0000000000000012 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D41494C0000000000000012 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4D41494C0000000000000301 /* RustyMail.app */,
+				4D41494C0000000000000302 /* RustyMailTests.xctest */,
+				4D41494C0000000000000303 /* RustyMailUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4D41494C0000000000000501 /* RustyMail */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D41494C0000000000000A02 /* Build configuration list for PBXNativeTarget "RustyMail" */;
+			buildPhases = (
+				4D41494C0000000000000701 /* Sources */,
+				4D41494C0000000000000601 /* Frameworks */,
+				4D41494C0000000000000801 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4D41494C0000000000000401 /* RustyMail */,
+			);
+			name = RustyMail;
+			packageProductDependencies = (
+				4D41494C0000000000000901 /* RustyMailKern */,
+			);
+			productName = RustyMail;
+			productReference = 4D41494C0000000000000301 /* RustyMail.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4D41494C0000000000000502 /* RustyMailTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D41494C0000000000000A03 /* Build configuration list for PBXNativeTarget "RustyMailTests" */;
+			buildPhases = (
+				4D41494C0000000000000702 /* Sources */,
+				4D41494C0000000000000602 /* Frameworks */,
+				4D41494C0000000000000802 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D41494C0000000000000C01 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D41494C0000000000000402 /* RustyMailTests */,
+			);
+			name = RustyMailTests;
+			packageProductDependencies = (
+			);
+			productName = RustyMailTests;
+			productReference = 4D41494C0000000000000302 /* RustyMailTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		4D41494C0000000000000503 /* RustyMailUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D41494C0000000000000A04 /* Build configuration list for PBXNativeTarget "RustyMailUITests" */;
+			buildPhases = (
+				4D41494C0000000000000703 /* Sources */,
+				4D41494C0000000000000603 /* Frameworks */,
+				4D41494C0000000000000803 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D41494C0000000000000C02 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4D41494C0000000000000403 /* RustyMailUITests */,
+			);
+			name = RustyMailUITests;
+			packageProductDependencies = (
+			);
+			productName = RustyMailUITests;
+			productReference = 4D41494C0000000000000303 /* RustyMailUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4D41494C0000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					4D41494C0000000000000501 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					4D41494C0000000000000502 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = 4D41494C0000000000000501;
+					};
+					4D41494C0000000000000503 = {
+						CreatedOnToolsVersion = 27.2;
+						TestTargetID = 4D41494C0000000000000501;
+					};
+				};
+			};
+			buildConfigurationList = 4D41494C0000000000000A01 /* Build configuration list for PBXProject "RustyMail" */;
+			developmentRegion = de;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				de,
+				Base,
+			);
+			mainGroup = 4D41494C0000000000000011;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4D41494C0000000000000D01 /* XCLocalSwiftPackageReference "Kern" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4D41494C0000000000000012 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4D41494C0000000000000501 /* RustyMail */,
+				4D41494C0000000000000502 /* RustyMailTests */,
+				4D41494C0000000000000503 /* RustyMailUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4D41494C0000000000000801 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000802 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000803 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4D41494C0000000000000701 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000702 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D41494C0000000000000703 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4D41494C0000000000000C01 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D41494C0000000000000501 /* RustyMail */;
+			targetProxy = 4D41494C0000000000000201 /* PBXContainerItemProxy */;
+		};
+		4D41494C0000000000000C02 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4D41494C0000000000000501 /* RustyMail */;
+			targetProxy = 4D41494C0000000000000202 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4D41494C0000000000000B01 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				ONLY_ACTIVE_ARCH = YES;
+				RM_ANZEIGENAME = RustyMail;
+				RM_KENNUNG_ZUSATZ = "";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		4D41494C0000000000000B02 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				RM_ANZEIGENAME = RustyMail;
+				RM_KENNUNG_ZUSATZ = "";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4D41494C0000000000000B03 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(RM_ANZEIGENAME)";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.app$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		4D41494C0000000000000B04 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "$(RM_ANZEIGENAME)";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.app$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4D41494C0000000000000B05 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.tests$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RustyMail.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RustyMail";
+			};
+			name = Debug;
+		};
+		4D41494C0000000000000B06 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.tests$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RustyMail.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/RustyMail";
+			};
+			name = Release;
+		};
+		4D41494C0000000000000B07 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.uitests$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = RustyMail;
+			};
+			name = Debug;
+		};
+		4D41494C0000000000000B08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "de.rustymail.uitests$(RM_KENNUNG_ZUSATZ)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = RustyMail;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4D41494C0000000000000A01 /* Build configuration list for PBXProject "RustyMail" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D41494C0000000000000B01 /* Debug */,
+				4D41494C0000000000000B02 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D41494C0000000000000A02 /* Build configuration list for PBXNativeTarget "RustyMail" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D41494C0000000000000B03 /* Debug */,
+				4D41494C0000000000000B04 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D41494C0000000000000A03 /* Build configuration list for PBXNativeTarget "RustyMailTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D41494C0000000000000B05 /* Debug */,
+				4D41494C0000000000000B06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D41494C0000000000000A04 /* Build configuration list for PBXNativeTarget "RustyMailUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D41494C0000000000000B07 /* Debug */,
+				4D41494C0000000000000B08 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4D41494C0000000000000D01 /* XCLocalSwiftPackageReference "Kern" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Kern;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4D41494C0000000000000901 /* RustyMailKern */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RustyMailKern;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4D41494C0000000000000001 /* Project object */;
+}

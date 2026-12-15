@@ -1,0 +1,261 @@
+import Foundation
+@preconcurrency import RustyMailKern
+@testable import RustyMail
+
+/// Der Kern ohne Rust: was die Tests hineinlegen, kommt heraus; was die
+/// Bildschirme rufen, steht in `aufrufe`. Ein Akteur, weil die Modelle ihn
+/// abseits des Hauptakteurs rufen.
+actor Attrappe: KernDienst {
+    var kontenListe: [KontoAnsicht] = []
+    var ordnerJeKonto: [String: [OrdnerAnsicht]] = [:]
+    var zeilenJeOrdner: [String: [ThreadZeile]] = [:]
+    var weitereMarke: String?
+    var folgeseite: [ThreadZeile] = []
+    var nachrichtenJeGespraech: [String: [NachrichtAnsicht]] = [:]
+    var befund: Gesundheit = .gut
+    var vorlage: Schreibvorlage?
+    var entwurf: Entwurf?
+    var verschiebung = Verschiebung(
+        vonOrdnerId: "k/INBOX", nachOrdnerId: "k/Archiv", gespraeche: 1, messageIds: ["<a@b>"],
+        ohneKennung: 0, schluesselwort: nil, geschlummert: false
+    )
+    var suche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: true, nichtDurchsucht: []) }
+    var serversuche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: false, nichtDurchsucht: []) }
+    var einstellungen: Kontoeinstellungen?
+    var ungelesen: [String: UInt32] = [:]
+    /// Methodenname → Fehler, den sie wirft.
+    var fehler: [String: Fehler] = [:]
+    private(set) var aufrufe: [String] = []
+    private(set) var gespeichert: [(stand: Int64, inhalt: Entwurfsinhalt)] = []
+    private(set) var angelegt: [Kontoentwurf] = []
+    private(set) var signaturen: [String?] = []
+
+    func aendern(_ aenderung: @Sendable (isolated Attrappe) -> Void) {
+        aenderung(self)
+    }
+
+    private func ruf(_ name: String) throws {
+        aufrufe.append(name)
+        if let fehler = fehler[name] { throw fehler }
+    }
+
+    func konten() async throws -> [KontoAnsicht] {
+        try ruf("konten")
+        return kontenListe
+    }
+
+    func kontoAnlegen(entwurf: Kontoentwurf) async throws -> String {
+        try ruf("kontoAnlegen")
+        angelegt.append(entwurf)
+        return "neu"
+    }
+
+    func kontoBearbeiten(kontoId: String, aenderung: Kontoaenderung) async throws {
+        try ruf("kontoBearbeiten")
+    }
+
+    func kontoEinstellungen(kontoId: String) async throws -> Kontoeinstellungen {
+        try ruf("kontoEinstellungen")
+        guard let einstellungen else { throw Fehler.NichtGefunden(was: kontoId) }
+        return einstellungen
+    }
+
+    func kontoEntfernen(kontoId: String) async throws {
+        try ruf("kontoEntfernen")
+    }
+
+    func entwurfPruefen(entwurf: Kontoentwurf, kontoId: String?) async throws -> Gesundheit {
+        try ruf("entwurfPruefen")
+        return befund
+    }
+
+    func signaturSetzen(kontoId: String, signatur: String?) async throws {
+        try ruf("signaturSetzen")
+        signaturen.append(signatur)
+    }
+
+    func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
+        try ruf("anmeldungBeginnen")
+        throw Fehler.Eingabe(grund: "Die Anmeldung mit Google ist in dieser Fassung noch nicht eingerichtet.")
+    }
+
+    func ordner(kontoId: String) async throws -> [OrdnerAnsicht] {
+        try ruf("ordner")
+        return ordnerJeKonto[kontoId] ?? []
+    }
+
+    func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32] {
+        try ruf("ungelesenZaehlen")
+        return ungelesen
+    }
+
+    func abgleichen(ordnerId: String) async throws {
+        try ruf("abgleichen:\(ordnerId)")
+    }
+
+    func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32 {
+        try ruf("vorladen")
+        return 0
+    }
+
+    func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite {
+        try ruf(marke == nil ? "threads" : "threads:\(marke ?? "")")
+        if marke != nil {
+            return ThreadSeite(zeilen: folgeseite, weitereMarke: nil)
+        }
+        return ThreadSeite(zeilen: zeilenJeOrdner[ordnerId] ?? [], weitereMarke: weitereMarke)
+    }
+
+    func beobachten(kontoId: String) async throws -> any BeobachtungProtocol {
+        try ruf("beobachten")
+        throw Fehler.NochNichtGebaut(was: "Beobachtung in der Attrappe")
+    }
+
+    func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht] {
+        try ruf("gespraech")
+        return nachrichtenJeGespraech[threadId] ?? []
+    }
+
+    func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws {
+        try ruf("gelesenSetzen:\(gelesen)")
+    }
+
+    func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws {
+        try ruf("markieren:\(markiert)")
+    }
+
+    func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt {
+        try ruf("inlineBild:\(contentId)")
+        return Anhanginhalt(dateiname: "bild.png", medientyp: "image/png", inhalt: Data([1, 2, 3]))
+    }
+
+    func fremdesBild(adresse: String) async throws -> Anhanginhalt {
+        try ruf("fremdesBild")
+        return Anhanginhalt(dateiname: "x", medientyp: "text/html", inhalt: Data())
+    }
+
+    /// Wie der Kern: Was umzieht, fehlt danach im Ordner.
+    private func umziehen(_ ordnerId: String, _ threadIds: [String]) -> Verschiebung {
+        zeilenJeOrdner[ordnerId]?.removeAll { threadIds.contains($0.threadId) }
+        return verschiebung
+    }
+
+    func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung {
+        try ruf("wegraeumen:\(ziel)")
+        return umziehen(ordnerId, threadIds)
+    }
+
+    func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung {
+        try ruf("verschieben:\(nachOrdnerId)")
+        return umziehen(ordnerId, threadIds)
+    }
+
+    func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> Verschiebung {
+        try ruf("schlummern")
+        return umziehen(ordnerId, threadIds)
+    }
+
+    func verschiebenRueckgaengig(verschiebung: Verschiebung) async throws {
+        try ruf("rueckgaengig")
+    }
+
+    func schreibvorlage(kontoId: String, art: Schreibart, bezugNachrichtId: String?) async throws -> Schreibvorlage {
+        try ruf("schreibvorlage")
+        guard let vorlage else { throw Fehler.NichtGefunden(was: "Vorlage") }
+        return vorlage
+    }
+
+    func entwuerfe(ordnerId: String) async throws -> [ThreadZeile] {
+        try ruf("entwuerfe")
+        return zeilenJeOrdner[ordnerId] ?? []
+    }
+
+    func entwuerfeAbgleichen(kontoId: String) async throws {
+        try ruf("entwuerfeAbgleichen")
+    }
+
+    func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Entwurf {
+        try ruf("entwurfOeffnen")
+        guard let entwurf else { throw Fehler.NichtGefunden(was: schluessel) }
+        return entwurf
+    }
+
+    func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht] {
+        try ruf("entwurfSpeichern")
+        gespeichert.append((stand, inhalt))
+        return []
+    }
+
+    func entwurfVerwerfen(entwurfId: String) async throws {
+        try ruf("entwurfVerwerfen")
+    }
+
+    func entwurfSenden(entwurfId: String) async throws {
+        try ruf("entwurfSenden")
+    }
+
+    func entwurfVersandKlaeren(entwurfId: String, gesendet: Bool) async throws {
+        try ruf("versandKlaeren:\(gesendet)")
+    }
+
+    func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
+        try ruf("suchen")
+        return suche(abfrage)
+    }
+
+    func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
+        try ruf("suchenAufServer")
+        return serversuche(abfrage)
+    }
+
+    func sucheNachtragen(anzahl: UInt32) async throws -> UInt32 {
+        try ruf("sucheNachtragen")
+        return 0
+    }
+}
+
+/// Eine Quelle, die immer dieselbe Attrappe liefert.
+struct FesteQuelle: KernQuelle {
+    let attrappe: Attrappe
+
+    func kern() async throws -> any KernDienst {
+        attrappe
+    }
+}
+
+// MARK: Bausteine
+
+func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false) -> ThreadZeile {
+    ThreadZeile(
+        threadId: id, betreff: betreff, beteiligte: ["Anna"], vorschau: "", letzteNachrichtAm: am,
+        anzahl: 1, ungelesen: ungelesen, markiert: false, hatAnhang: false, schlummertBis: nil
+    )
+}
+
+func ordner(_ id: String, _ rolle: Ordnerrolle, _ name: String) -> OrdnerAnsicht {
+    OrdnerAnsicht(id: id, pfad: name, beschriftung: name, rolle: rolle, gesamt: 0, ungelesen: 0)
+}
+
+func konto(_ id: String, gesundheit: Gesundheit = .gut) -> KontoAnsicht {
+    KontoAnsicht(id: id, beschriftung: "\(id)@example.org", adresse: "\(id)@example.org", absendername: nil, gesundheit: gesundheit, ungelesen: 0)
+}
+
+func nachricht(_ id: String, ungelesen: Bool = false, koerper: Koerper = .text(inhalt: "Hallo")) -> NachrichtAnsicht {
+    NachrichtAnsicht(
+        id: id, threadId: "t", betreff: "Betreff", von: Adresse(name: "Anna", adresse: "anna@example.org"),
+        an: [], kopie: [], blindkopie: [], gesendetAm: 0, ungelesen: ungelesen, koerper: koerper, anhaenge: []
+    )
+}
+
+func inhalt(art: Schreibart = .neu, an: String = "", betreff: String = "", text: String = "") -> Entwurfsinhalt {
+    Entwurfsinhalt(kontoId: "k", art: art, bezugNachrichtId: nil, an: an, kopie: "", blindkopie: "", betreff: betreff, text: text)
+}
+
+/// Lässt den Hauptakteur laufen, bis geplante Aufgaben dran waren.
+@MainActor
+func bisRuhig(_ runden: Int = 20) async {
+    for _ in 0..<runden {
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+}
