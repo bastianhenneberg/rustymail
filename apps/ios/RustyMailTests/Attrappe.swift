@@ -29,6 +29,12 @@ actor Attrappe: KernDienst {
     private(set) var gespeichert: [(stand: Int64, inhalt: Entwurfsinhalt)] = []
     private(set) var angelegt: [Kontoentwurf] = []
     private(set) var signaturen: [String?] = []
+    /// Was `signatur` liefert; ohne Angabe die Klartext-Signatur der Einstellungen.
+    var signaturStand: Signatur?
+    var formatiertSchreiben = true
+    private(set) var signaturDokumente: [(dokument: Schreibdokument, bilder: [Bild])] = []
+    private(set) var schreibweisen: [Bool] = []
+    private(set) var abgelegteBilder: [[Bild]] = []
 
     func aendern(_ aenderung: @Sendable (isolated Attrappe) -> Void) {
         aenderung(self)
@@ -72,6 +78,42 @@ actor Attrappe: KernDienst {
     func signaturSetzen(kontoId: String, signatur: String?) async throws {
         try ruf("signaturSetzen")
         signaturen.append(signatur)
+    }
+
+    func signatur(kontoId: String) async throws -> Signatur {
+        try ruf("signatur")
+        return signaturStand ?? Signatur(
+            art: .text, text: einstellungen?.signatur, html: nil, bilder: [], textfassung: einstellungen?.signatur ?? "",
+            fremdeBilder: 0, hinweise: []
+        )
+    }
+
+    func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signatur {
+        try ruf("htmlSignaturSetzen")
+        let stand = Signatur(art: .html, text: nil, html: html, bilder: [], textfassung: "", fremdeBilder: 0, hinweise: ["Bereinigt."])
+        signaturStand = stand
+        return stand
+    }
+
+    func signaturDokumentSetzen(kontoId: String, dokument: Schreibdokument, bilder: [Bild]) async throws -> Signatur {
+        try ruf("signaturDokumentSetzen")
+        signaturDokumente.append((dokument, bilder))
+        return Signatur(art: .html, text: nil, html: schreibdokumentAlsHtml(dokument: dokument), bilder: [], textfassung: "", fremdeBilder: 0, hinweise: [])
+    }
+
+    func signaturBilderUebernehmen(kontoId: String) async throws -> Signatur {
+        try ruf("signaturBilderUebernehmen")
+        return try await signatur(kontoId: kontoId)
+    }
+
+    func schreibweise(kontoId: String) async throws -> Bool {
+        try ruf("schreibweise")
+        return formatiertSchreiben
+    }
+
+    func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws {
+        try ruf("schreibweiseSetzen")
+        schreibweisen.append(formatiert)
     }
 
     func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
@@ -184,6 +226,11 @@ actor Attrappe: KernDienst {
         try ruf("entwurfSpeichern")
         gespeichert.append((stand, inhalt))
         return []
+    }
+
+    func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {
+        try ruf("entwurfBilderAblegen")
+        abgelegteBilder.append(bilder)
     }
 
     func entwurfVerwerfen(entwurfId: String) async throws {
