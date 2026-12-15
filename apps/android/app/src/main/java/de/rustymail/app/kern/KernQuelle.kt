@@ -19,7 +19,8 @@ fun interface KernQuelle {
 /**
  * Der eine Kern der App, beim ersten Bedarf geöffnet. `Kern.neu` öffnet die
  * Datenbank und ist deshalb ein blockierender Aufruf: auf [io], nicht auf dem
- * Hauptthread. Alle übrigen Aufrufe sind `suspend` und warten nicht auf einem Thread.
+ * Hauptthread. Alle übrigen Aufrufe sind zwar `suspend`, laufen aber auf dem
+ * Thread des Rufers — deshalb gibt es den Kern nur in [HintergrundKern] gehüllt.
  */
 class RustKern(
     private val datenverzeichnis: File,
@@ -28,12 +29,13 @@ class RustKern(
     private val io: CoroutineDispatcher,
 ) : KernQuelle {
     private val sperre = Mutex()
-    private var offen: Kern? = null
+    private var offen: KernInterface? = null
 
     override suspend fun kern(): KernInterface =
         sperre.withLock {
-            offen ?: withContext(io) {
-                Kern.neu(Einrichtung(datenverzeichnis.path), tresor, hoerer)
-            }.also { offen = it }
+            offen ?: HintergrundKern(
+                withContext(io) { Kern.neu(Einrichtung(datenverzeichnis.path), tresor, hoerer) },
+                io,
+            ).also { offen = it }
         }
 }
