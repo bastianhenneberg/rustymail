@@ -269,7 +269,7 @@ impl Speicher {
                     None => gruppen.push(gruppe),
                 }
             }
-            gruppen.sort_by(|links, rechts| rechts.juengster.cmp(&links.juengster));
+            gruppen.sort_by_key(|gruppe| std::cmp::Reverse(gruppe.juengster));
         }
         self.zeilen_zu(gruppen)
     }
