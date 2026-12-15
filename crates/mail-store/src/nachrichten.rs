@@ -43,6 +43,9 @@ pub struct Threadzeile {
     pub ungelesen: bool,
     pub markiert: bool,
     pub hat_anhang: bool,
+    /// Bis wann das Gespräch schläft — gesetzt nur im Ordner „Schlummern"
+    /// (und wo sonst eine geschlummerte Nachricht noch liegt).
+    pub schlummert_bis: Option<i64>,
 }
 
 impl Speicher {
@@ -243,16 +246,23 @@ impl Speicher {
         let grenze = vor_zeitpunkt.unwrap_or(i64::MAX);
 
         let mut abfrage = self.verbindung().prepare(
-            "SELECT thread_schluessel,
-                    max(gesendet_am)                              AS letzte,
-                    count(*)                                      AS anzahl,
-                    max(CASE WHEN gelesen = 0 THEN 1 ELSE 0 END)  AS ungelesen,
-                    max(markiert)                                 AS markiert,
-                    max(hat_anhang)                               AS hat_anhang,
-                    group_concat(DISTINCT von_adresse)            AS beteiligte
-             FROM nachrichten
-             WHERE ordner_id = ?1
-             GROUP BY thread_schluessel
+            // `letzte` ist das Spätere von jüngster Mail und Wiederkehr aus
+            // dem Schlummern: Ein Umzug behält das Datum der Mail, und ein
+            // geweckter Vorgang soll oben stehen, nicht auf dem Platz von
+            // vor drei Wochen. Die Blättermarke rechnet mit demselben Wert.
+            "SELECT n.thread_schluessel,
+                    max(max(n.gesendet_am), coalesce(max(s.geweckt_am), 0)) AS letzte,
+                    count(*)                                        AS anzahl,
+                    max(CASE WHEN n.gelesen = 0 THEN 1 ELSE 0 END)  AS ungelesen,
+                    max(n.markiert)                                 AS markiert,
+                    max(n.hat_anhang)                               AS hat_anhang,
+                    group_concat(DISTINCT n.von_adresse)            AS beteiligte,
+                    max(CASE WHEN s.geweckt_am IS NULL THEN s.bis END) AS schlummert_bis
+             FROM nachrichten n
+             LEFT JOIN schlummernd s
+                    ON s.konto_id = n.konto_id AND s.message_id = n.message_id
+             WHERE n.ordner_id = ?1
+             GROUP BY n.thread_schluessel
              HAVING letzte < ?2
              ORDER BY letzte DESC
              LIMIT ?3",
@@ -270,6 +280,7 @@ impl Speicher {
                     zeile.get::<_, i32>(4)? == 1,
                     zeile.get::<_, i32>(5)? == 1,
                     beteiligte.unwrap_or_default(),
+                    zeile.get::<_, Option<i64>>(7)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -278,7 +289,17 @@ impl Speicher {
         // aus der ältesten: Wird ein Vorgang umbenannt („Re: Angebot" →
         // „Auftrag 1147"), soll die Liste den neuen Namen zeigen.
         let mut liste = Vec::with_capacity(zeilen.len());
-        for (schluessel, letzte, anzahl, ungelesen, markiert, hat_anhang, beteiligte) in zeilen {
+        for (
+            schluessel,
+            letzte,
+            anzahl,
+            ungelesen,
+            markiert,
+            hat_anhang,
+            beteiligte,
+            schlummert_bis,
+        ) in zeilen
+        {
             let betreff: String = self
                 .verbindung()
                 .query_row(
@@ -304,6 +325,7 @@ impl Speicher {
                 ungelesen,
                 markiert,
                 hat_anhang,
+                schlummert_bis,
             });
         }
 
