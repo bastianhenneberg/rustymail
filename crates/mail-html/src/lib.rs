@@ -23,6 +23,8 @@
 mod auswahl;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
+/// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
+pub use futures_channel::oneshot::Receiver as Empfang;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
