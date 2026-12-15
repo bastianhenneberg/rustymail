@@ -273,7 +273,7 @@ impl Kern {
     async fn nachsehen(&self, konto_id: &str, versand: &Versand) -> Ergebnis<Befund> {
         let backend = self.backend(konto_id)?;
         let ordner = backend.ordner().await?;
-        let Some(gesendet) = ordner_mit_rolle(&ordner, "sent") else {
+        let Some(gesendet) = gesendet_ordner(&ordner) else {
             return Ok(Befund::Unklar);
         };
         let gefunden = gefunden_in(backend.as_ref(), &gesendet, &versand.message_id).await?;
@@ -306,6 +306,82 @@ impl Kern {
     }
 }
 
+/// Wo die Kopie liegt — auch bei Gmail und Microsoft, die selbst ablegen:
+/// Erst über SPECIAL-USE `\Sent` („[Gmail]/Sent Mail“, „[Gmail]/Gesendet“,
+/// „Sent Items“), dann über den Namen. NICHT „[Gmail]/All Mail“: Dort läge
+/// sie zwar auch, aber auch jeder Entwurf mit derselben Kennung.
+fn gesendet_ordner(ordner: &[mail_proto::Ordner]) -> Option<String> {
+    ordner_mit_rolle(ordner, "sent")
+}
+
 async fn gefunden_in(backend: &dyn Kontobackend, pfad: &str, message_id: &str) -> Ergebnis<bool> {
     Ok(!backend.nach_message_id(pfad, message_id).await?.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gesendet_ordner;
+
+    fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
+        mail_proto::Ordner {
+            pfad: pfad.into(),
+            name: pfad.rsplit('/').next().unwrap_or(pfad).into(),
+            trenner: '/',
+            gesamt: 0,
+            ungelesen: 0,
+            rolle: rolle.map(str::to_owned),
+            uidvalidity: None,
+            highestmodseq: None,
+        }
+    }
+
+    #[test]
+    fn bei_gmail_wird_in_sent_mail_gesucht_nicht_in_all_mail() {
+        // So listet Gmail (englisch); ein eigenes Label „Sent“ ohne Rolle
+        // darf nicht gewinnen.
+        let liste = [
+            ordner("INBOX", None),
+            ordner("Sent", None),
+            ordner("[Gmail]/All Mail", Some("all")),
+            ordner("[Gmail]/Drafts", Some("drafts")),
+            ordner("[Gmail]/Sent Mail", Some("sent")),
+        ];
+        assert_eq!(
+            gesendet_ordner(&liste).as_deref(),
+            Some("[Gmail]/Sent Mail")
+        );
+        // Deutsch eingestellt.
+        let liste = [
+            ordner("INBOX", None),
+            ordner("[Gmail]/Alle Nachrichten", Some("all")),
+            ordner("[Gmail]/Gesendet", Some("sent")),
+        ];
+        assert_eq!(gesendet_ordner(&liste).as_deref(), Some("[Gmail]/Gesendet"));
+    }
+
+    #[test]
+    fn bei_outlook_wird_in_gesendete_elemente_gesucht() {
+        let liste = [
+            ordner("INBOX", None),
+            ordner("Archive", Some("archive")),
+            ordner("Sent Items", Some("sent")),
+        ];
+        assert_eq!(gesendet_ordner(&liste).as_deref(), Some("Sent Items"));
+        // Ein Exchange ohne SPECIAL-USE, deutsch.
+        let liste = [
+            ordner("INBOX", None),
+            ordner("Entwürfe", None),
+            ordner("Gesendete Elemente", None),
+        ];
+        assert_eq!(
+            gesendet_ordner(&liste).as_deref(),
+            Some("Gesendete Elemente")
+        );
+    }
+
+    #[test]
+    fn ohne_gesendet_ordner_bleibt_es_unklar() {
+        let liste = [ordner("INBOX", None), ordner("Drafts", None)];
+        assert_eq!(gesendet_ordner(&liste), None);
+    }
 }
