@@ -102,6 +102,22 @@ class PostfachViewModelTest {
         )
 
     @Test
+    fun eine_benachrichtigung_holt_den_eingang_zurueck() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.ordnerWaehlen("k1/Archive")
+            testScheduler.advanceUntilIdle()
+            assertEquals("k1/Archive", postfach.zustand.value.ordnerId)
+
+            postfach.eingangZeigen("k1", "k1/INBOX")
+            testScheduler.advanceUntilIdle()
+            val stand = postfach.zustand.value
+            assertEquals("k1/INBOX", stand.ordnerId)
+            assertEquals(listOf("a", "b"), stand.zeilen.map { it.threadId })
+        }
+
+    @Test
     fun beginnt_im_eingang_mit_den_systemordnern_vorn() =
         runTest(haupt.dispatcher) {
             val postfach = postfach()

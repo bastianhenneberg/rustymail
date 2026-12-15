@@ -9,12 +9,15 @@ import kotlinx.coroutines.sync.withLock
 /**
  * Hält die Konten frisch, solange die App vorn ist: je Konto eine
  * `Beobachtung` des Kerns (IMAP IDLE, sonst im Takt). Geht die App in den
- * Hintergrund, endet sie — Benachrichtigungen im Hintergrund sind ein
- * eigener Schritt (Push über einen Dienst, nicht eine offene Verbindung).
+ * Hintergrund, endet sie — außer [wachBleiben] sagt ja (neue Post soll sich
+ * melden und darf es): Dann läuft sie weiter, solange Android den Prozess
+ * leben lässt, nur ohne gezeigten Ordner. Einen Dienst, der den Prozess
+ * hält, oder Push gibt es nicht.
  */
 class Wache(
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val wachBleiben: () -> Boolean = { false },
 ) {
     private val sperre = Mutex()
     private val laufende = mutableMapOf<String, Beobachtung>()
@@ -28,7 +31,10 @@ class Wache(
             sperre.withLock {
                 vorn = true
                 starten()
-                laufende.values.forEach { it.anstossen() }
+                laufende.forEach { (kontoId, beobachtung) ->
+                    beobachtung.ordnerZeigen(gezeigt[kontoId])
+                    beobachtung.anstossen()
+                }
             }
         }
     }
@@ -37,6 +43,11 @@ class Wache(
         bereich.launch {
             sperre.withLock {
                 vorn = false
+                if (wachBleiben()) {
+                    // Nur noch der Eingang zählt; kein Ordner wird im kurzen Takt gefragt.
+                    laufende.values.forEach { it.ordnerZeigen(null) }
+                    return@withLock
+                }
                 laufende.values.forEach { beobachtung ->
                     beobachtung.beenden()
                     beobachtung.close()
@@ -72,7 +83,7 @@ class Wache(
         bereich.launch {
             sperre.withLock {
                 gezeigt[kontoId] = ordnerId
-                laufende[kontoId]?.ordnerZeigen(ordnerId)
+                if (vorn) laufende[kontoId]?.ordnerZeigen(ordnerId)
             }
         }
     }

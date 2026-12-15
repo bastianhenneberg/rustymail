@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -19,7 +20,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -33,6 +36,7 @@ import de.rustymail.kern.KontoAnsicht
 fun EinstellungenScreen(
     konten: List<KontoAnsicht>,
     modus: Modus,
+    meldestand: Meldestand,
     aktionen: EinstellungenAktionen,
 ) {
     Scaffold(
@@ -82,7 +86,34 @@ fun EinstellungenScreen(
                     )
                 }
             }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Benachrichtigungen(meldestand, aktionen)
         }
+    }
+}
+
+@Composable
+private fun Benachrichtigungen(
+    meldestand: Meldestand,
+    aktionen: EinstellungenAktionen,
+) {
+    Ueberschrift("Benachrichtigungen")
+    ListItem(
+        headlineContent = { Text("Bei neuer Post") },
+        supportingContent = {
+            Text("Wenn die App nicht vorn ist: Absender und Betreff neuer Mails im Eingang.")
+        },
+        trailingContent = { Switch(checked = meldestand.an, onCheckedChange = null) },
+        modifier =
+            Modifier.toggleable(value = meldestand.an, role = Role.Switch) {
+                aktionen.benachrichtigungen(it)
+            },
+    )
+    if (meldestand.an && !meldestand.erlaubt) {
+        ListItem(
+            headlineContent = { Text("Android erlaubt RustyMail keine Benachrichtigungen.") },
+            trailingContent = { TextButton(onClick = aktionen::erlauben) { Text("Erlauben") } },
+        )
     }
 }
 

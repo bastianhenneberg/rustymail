@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Neue Post, solange die App läuft, aber nicht vorn ist (ab Android 13 zu erfragen). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Keine Sicherung und kein Umzug: Die Zugangsdaten sind mit einem
          Schlüssel verschlüsselt, der den Keystore dieses Geräts nie verlässt. -->
     <application
