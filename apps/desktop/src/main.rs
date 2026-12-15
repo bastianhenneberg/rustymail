@@ -5686,17 +5686,7 @@ fn freier_name(ordner: &Path, dateiname: &str) -> PathBuf {
 /// Objekte", „[Gmail]/Sent Mail"). Die App nennt sie einheitlich; nur
 /// eigene Ordner behalten ihren Namen.
 fn ordner_anzeigename(ordner: &OrdnerAnsicht) -> String {
-    match ordner.rolle {
-        Ordnerrolle::Eingang => "Posteingang",
-        Ordnerrolle::Entwuerfe => "Entwürfe",
-        Ordnerrolle::Gesendet => "Gesendet",
-        Ordnerrolle::Archiv => "Archiv",
-        Ordnerrolle::Spam => "Spam",
-        Ordnerrolle::Papierkorb => "Papierkorb",
-        Ordnerrolle::Schlummern => "Schlummern",
-        Ordnerrolle::Sonstiger => return ordner.beschriftung.clone(),
-    }
-    .to_owned()
+    mail_core::ordner_anzeigename(ordner.rolle.clone(), ordner.beschriftung.clone())
 }
 
 fn ordner_symbol(rolle: &Ordnerrolle) -> Symbol {
