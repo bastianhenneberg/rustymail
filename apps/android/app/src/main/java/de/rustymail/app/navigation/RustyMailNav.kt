@@ -27,9 +27,22 @@ import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
 import de.rustymail.app.einrichten.Kontoformular
+import de.rustymail.app.einstellungen.EinstellungenAktionen
+import de.rustymail.app.einstellungen.EinstellungenScreen
+import de.rustymail.app.einstellungen.EinstellungenViewModel
+import de.rustymail.app.einstellungen.Fertig
+import de.rustymail.app.einstellungen.KontoAktionen
+import de.rustymail.app.einstellungen.KontoScreen
+import de.rustymail.app.einstellungen.KontoViewModel
+import de.rustymail.app.kern.Modus
+import de.rustymail.app.kern.Quittung
+import de.rustymail.app.kern.Ziel
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
+import de.rustymail.app.lesen.OriginalAktionen
+import de.rustymail.app.lesen.OriginalScreen
+import de.rustymail.app.lesen.OriginalViewModel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -68,6 +81,9 @@ fun RustyMailNav(
                 entry<Route.Gespraech> { route -> Gespraech(graph, navigation, route) }
                 entry<Route.Schreiben> { route -> Schreiben(graph, navigation, route) }
                 entry<Route.Suche> { route -> Suche(graph, navigation, route) }
+                entry<Route.Original> { route -> Original(graph, navigation, route) }
+                entry<Route.Einstellungen> { Einstellungen(graph, navigation) }
+                entry<Route.Konto> { route -> Konto(graph, navigation, route) }
             },
     )
 }
@@ -123,7 +139,10 @@ private fun Postfach(
     graph: AppGraph,
     navigation: AppViewModel,
 ) {
-    val postfach = viewModel { PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen) }
+    val postfach =
+        viewModel {
+            PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
+        }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
     // Wieder oben im Stapel: Gelesenes, Gesendetes, Gelöschtes nachziehen.
     val oben = navigation.stapel.lastOrNull() == Route.Postfach
@@ -163,7 +182,35 @@ private fun Postfach(
 
                 override fun kontoHinzufuegen() = navigation.oeffnen(Route.Einrichten(erstes = false))
 
+                override fun einstellungen() = navigation.oeffnen(Route.Einstellungen)
+
                 override fun meldungGezeigt() = postfach.meldungGezeigt()
+
+                override fun auswahlWechseln(threadId: String) = postfach.umzug.auswahlWechseln(threadId)
+
+                override fun auswahlAufheben() = postfach.umzug.auswahlAufheben()
+
+                override fun wegraeumen(
+                    threadIds: List<String>,
+                    ziel: Ziel,
+                ) = postfach.umzug.wegraeumen(threadIds, ziel)
+
+                override fun verschieben(
+                    threadIds: List<String>,
+                    nachOrdnerId: String,
+                ) = postfach.umzug.verschieben(threadIds, nachOrdnerId)
+
+                override fun schlummern(
+                    threadIds: List<String>,
+                    bis: Long,
+                ) = postfach.umzug.schlummern(threadIds, bis)
+
+                override fun entwuerfeVerwerfen(schluessel: List<String>) =
+                    postfach.umzug.entwuerfeVerwerfen(schluessel)
+
+                override fun rueckgaengig(quittung: Quittung) = postfach.umzug.rueckgaengig(quittung)
+
+                override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
             }
         }
     PostfachScreen(zustand, aktionen)
@@ -175,7 +222,10 @@ private fun Gespraech(
     navigation: AppViewModel,
     route: Route.Gespraech,
 ) {
-    val gespraech = viewModel { GespraechViewModel(graph.kern, route.ordnerId, route.threadId, route.markiert) }
+    val gespraech =
+        viewModel {
+            GespraechViewModel(graph.kern, route.ordnerId, route.threadId, route.markiert, graph.quittungen::melden)
+        }
     val zustand by gespraech.zustand.collectAsStateWithLifecycle()
     if (zustand.weg) LaunchedEffect(Unit) { navigation.zurueck() }
     val kontoId = route.ordnerId.substringBefore('/')
@@ -196,6 +246,15 @@ private fun Gespraech(
                 override fun archivieren() = gespraech.archivieren()
 
                 override fun loeschen() = gespraech.loeschen()
+
+                override fun schlummern(bis: Long) = gespraech.schlummern(bis)
+
+                override fun ordnerHolen() = gespraech.ordnerHolen()
+
+                override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
+
+                override fun original(nachricht: NachrichtAnsicht) =
+                    navigation.oeffnen(Route.Original(route.ordnerId, route.threadId, nachricht.id, nachricht.betreff))
 
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
             }
@@ -253,4 +312,86 @@ private fun Suche(
             }
         }
     SucheScreen(zustand, aktionen)
+}
+
+@Composable
+private fun Original(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    route: Route.Original,
+) {
+    val original = viewModel { OriginalViewModel(graph.kern, route.ordnerId, route.threadId, route.nachrichtId) }
+    val zustand by original.zustand.collectAsStateWithLifecycle()
+    val aktionen =
+        remember(original) {
+            object : OriginalAktionen {
+                override fun zurueck() = navigation.zurueck()
+
+                override fun fremdeLaden() = original.fremdeLaden()
+
+                override fun meldungGezeigt() = original.meldungGezeigt()
+
+                override fun anfrage(adresse: String) = original.anfrage(adresse)
+            }
+        }
+    OriginalScreen(route.betreff, zustand, aktionen)
+}
+
+@Composable
+private fun Einstellungen(
+    graph: AppGraph,
+    navigation: AppViewModel,
+) {
+    val einstellungen = viewModel { EinstellungenViewModel(graph.kern) }
+    val konten by einstellungen.konten.collectAsStateWithLifecycle()
+    val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
+    val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
+    LaunchedEffect(oben) { if (oben) einstellungen.neuLesen() }
+    val aktionen =
+        remember(einstellungen) {
+            object : EinstellungenAktionen {
+                override fun konto(kontoId: String) = navigation.oeffnen(Route.Konto(kontoId))
+
+                override fun kontoHinzufuegen() = navigation.oeffnen(Route.Einrichten(erstes = false))
+
+                override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
+
+                override fun zurueck() = navigation.zurueck()
+            }
+        }
+    EinstellungenScreen(konten, modus, aktionen)
+}
+
+@Composable
+private fun Konto(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    route: Route.Konto,
+) {
+    val konto = viewModel { KontoViewModel(graph.kern, route.kontoId) }
+    val zustand by konto.zustand.collectAsStateWithLifecycle()
+    zustand.fertig?.let { fertig ->
+        LaunchedEffect(fertig) {
+            // Eine geänderte Verbindung braucht eine neue Beobachtung, ein entferntes Konto keine mehr.
+            graph.wache.kontenGeaendert(neuStarten = route.kontoId)
+            if (fertig == Fertig.ENTFERNT) navigation.kontoEntfernt() else navigation.zurueck()
+        }
+    }
+    val aktionen =
+        remember(konto) {
+            object : KontoAktionen {
+                override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = konto.aendern(aenderung)
+
+                override fun beschriftungAendern(text: String) = konto.beschriftungAendern(text)
+
+                override fun signaturAendern(text: String) = konto.signaturAendern(text)
+
+                override fun speichern() = konto.speichern()
+
+                override fun entfernen() = konto.entfernen()
+
+                override fun zurueck() = navigation.zurueck()
+            }
+        }
+    KontoScreen(zustand, aktionen)
 }

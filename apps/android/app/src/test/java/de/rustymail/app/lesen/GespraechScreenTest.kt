@@ -1,8 +1,11 @@
 package de.rustymail.app.lesen
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
@@ -22,6 +25,7 @@ class GespraechScreenTest {
     @get:Rule val compose = createComposeRule()
 
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
+    private val originale = mutableListOf<String>()
 
     private val aktionen =
         object : GespraechAktionen {
@@ -41,6 +45,16 @@ class GespraechScreenTest {
             override fun archivieren() = Unit
 
             override fun loeschen() = Unit
+
+            override fun schlummern(bis: Long) = Unit
+
+            override fun ordnerHolen() = Unit
+
+            override fun verschieben(nachOrdnerId: String) = Unit
+
+            override fun original(nachricht: NachrichtAnsicht) {
+                originale += nachricht.id
+            }
 
             override fun meldungGezeigt() = Unit
         }
@@ -98,5 +112,18 @@ class GespraechScreenTest {
         compose.onNodeWithText("Antworten").performClick()
         compose.onNodeWithText("Weiterleiten").performClick()
         assertEquals(listOf(Schreibart.ANTWORTEN to "n2", Schreibart.WEITERLEITEN to "n2"), geschrieben)
+    }
+
+    @Test
+    fun eine_html_mail_bietet_das_original_an_eine_textmail_nicht() {
+        val zustand =
+            GespraechZustand(
+                nachrichten = listOf(nachricht("n2", html), nachricht("n1", Koerper.Text("Schlicht"))),
+                laedt = false,
+            )
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen) }
+        compose.onAllNodesWithText("Original anzeigen").assertCountEquals(1)
+        compose.onNodeWithText("Original anzeigen").performScrollTo().performClick()
+        assertEquals(listOf("n2"), originale)
     }
 }

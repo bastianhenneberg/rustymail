@@ -46,9 +46,23 @@ class Wache(
         }
     }
 
-    /** Ein Konto kam dazu oder ging: die Liste der Beobachtungen nachziehen. */
-    fun kontenGeaendert() {
-        bereich.launch { sperre.withLock { if (vorn) starten() } }
+    /**
+     * Ein Konto kam dazu, ging oder zeigt auf einen anderen Server: die
+     * Beobachtungen nachziehen. [neuStarten] beendet die eines bearbeiteten
+     * Kontos, damit die neue mit den neuen Verbindungsdaten anfängt.
+     */
+    fun kontenGeaendert(neuStarten: String? = null) {
+        bereich.launch {
+            sperre.withLock {
+                neuStarten?.let { kontoId ->
+                    laufende.remove(kontoId)?.let {
+                        it.beenden()
+                        it.close()
+                    }
+                }
+                if (vorn) starten()
+            }
+        }
     }
 
     fun ordnerZeigen(

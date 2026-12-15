@@ -6,14 +6,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import de.rustymail.app.kern.Quittung
+import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.ThreadZeile
+import de.rustymail.kern.Verschiebung
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,8 +56,45 @@ class PostfachScreenTest {
 
             override fun kontoHinzufuegen() = Unit
 
+            override fun einstellungen() = Unit
+
             override fun meldungGezeigt() = Unit
+
+            override fun auswahlWechseln(threadId: String) {
+                gewechselt += threadId
+            }
+
+            override fun auswahlAufheben() = Unit
+
+            override fun wegraeumen(
+                threadIds: List<String>,
+                ziel: Ziel,
+            ) {
+                weggeraeumt += threadIds to ziel
+            }
+
+            override fun verschieben(
+                threadIds: List<String>,
+                nachOrdnerId: String,
+            ) = Unit
+
+            override fun schlummern(
+                threadIds: List<String>,
+                bis: Long,
+            ) = Unit
+
+            override fun entwuerfeVerwerfen(schluessel: List<String>) = Unit
+
+            override fun rueckgaengig(quittung: Quittung) {
+                zurueckgenommen += quittung
+            }
+
+            override fun quittungGezeigt() = Unit
         }
+
+    private val gewechselt = mutableListOf<String>()
+    private val weggeraeumt = mutableListOf<Pair<List<String>, Ziel>>()
+    private val zurueckgenommen = mutableListOf<Quittung>()
 
     private val zustand =
         PostfachZustand(
@@ -107,5 +149,41 @@ class PostfachScreenTest {
         compose.onNodeWithText("Alt 1").assertIsDisplayed()
         stand = stand.copy(zeilen = listOf(zeile("neu", betreff = "Gerade gekommen")) + alte)
         compose.onNodeWithText("Gerade gekommen").assertIsDisplayed()
+    }
+
+    @Test
+    fun in_einer_auswahl_waehlt_antippen_statt_zu_oeffnen_und_archiviert_alle() {
+        compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a")), aktionen) }
+        compose.onNodeWithText("1 ausgewählt").assertIsDisplayed()
+        compose.onNodeWithText("Alt").performClick()
+        assertEquals(listOf("b"), gewechselt)
+        assertEquals(emptyList<String>(), geoeffnet)
+        compose.onNodeWithContentDescription("Archivieren").performClick()
+        assertEquals(listOf(listOf("a") to Ziel.ARCHIV), weggeraeumt)
+    }
+
+    @Test
+    fun ein_langer_druck_beginnt_die_auswahl() {
+        compose.setContent { PostfachScreen(zustand, aktionen) }
+        compose.onNodeWithText("Alt").performTouchInput { longClick() }
+        assertEquals(listOf("b"), gewechselt)
+    }
+
+    @Test
+    fun die_leiste_bietet_rueckgaengig_an() {
+        val verschiebung = Verschiebung("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
+        val quittung = Quittung("1 Gespräch archiviert", verschiebung)
+        compose.setContent { PostfachScreen(zustand.copy(quittung = quittung), aktionen) }
+        compose.onNodeWithText("Rückgängig").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(quittung), zurueckgenommen)
+    }
+
+    @Test
+    fun geschlummerte_zeigen_ihre_weckzeit() {
+        val morgen = System.currentTimeMillis() + 24 * 60 * 60 * 1000L
+        val zeilen = listOf(zeile("s", betreff = "Später").copy(schlummertBis = morgen))
+        compose.setContent { PostfachScreen(zustand.copy(zeilen = zeilen), aktionen) }
+        compose.onNodeWithText("bis ", substring = true).assertIsDisplayed()
     }
 }

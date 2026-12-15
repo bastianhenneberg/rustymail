@@ -1,10 +1,12 @@
 package de.rustymail.app
 
 import android.content.Context
+import de.rustymail.app.kern.Darstellung
 import de.rustymail.app.kern.DateiTresor
 import de.rustymail.app.kern.Ereignisse
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
+import de.rustymail.app.kern.Quittungen
 import de.rustymail.app.kern.RustKern
 import de.rustymail.app.kern.Wache
 import de.rustymail.kern.Fehler
@@ -34,6 +36,12 @@ class AppGraph(
             hoerer = ereignisse,
             io = io,
         )
+
+    /** Hell, dunkel, System — wie auf dem Desktop eine eigene Datei. */
+    val darstellung = Darstellung(File(kontext.filesDir, "darstellung"))
+
+    /** Rückgängig für Bildschirme, die nach dem Umzug zugehen. */
+    val quittungen = Quittungen()
 
     val bereich = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 

@@ -3,6 +3,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.quelle
@@ -12,11 +13,13 @@ import de.rustymail.kern.Ereignis
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.ThreadSeite
+import de.rustymail.kern.Verschiebung
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -38,6 +41,7 @@ class PostfachViewModelTest {
                     ordner("Zeug", Ordnerrolle.SONSTIGER),
                     ordner("INBOX", Ordnerrolle.EINGANG, ungelesen = 1u),
                     ordner("Drafts", Ordnerrolle.ENTWUERFE),
+                    ordner("Archive", Ordnerrolle.ARCHIV),
                 )
 
             override suspend fun threads(
@@ -56,9 +60,44 @@ class PostfachViewModelTest {
             ) = 0u
 
             override suspend fun ungelesenZaehlen(kontoId: String) = mapOf("k1/INBOX" to 3u)
+
+            override suspend fun gespraecheVerschieben(
+                ordnerId: String,
+                threadIds: List<String>,
+                nachOrdnerId: String,
+            ): Verschiebung {
+                umzuege += Triple(ordnerId, threadIds, nachOrdnerId)
+                eingang = eingang.filter { it.threadId !in threadIds }
+                return Verschiebung(ordnerId, nachOrdnerId, threadIds.size.toUInt(), listOf("<m@x>"), 0u, null, false)
+            }
+
+            override suspend fun gespraecheWegraeumen(
+                ordnerId: String,
+                threadIds: List<String>,
+                ziel: Ordnerrolle,
+            ): Verschiebung {
+                // Wie der Kern: Ohne Message-ID gibt es keine Quittung zum Zurücknehmen.
+                val nach = if (ziel == Ordnerrolle.ARCHIV) "k1/Archive" else "k1/Trash"
+                return gespraecheVerschieben(ordnerId, threadIds, nach).copy(
+                    messageIds = if (ziel == Ordnerrolle.ARCHIV) listOf("<m@x>") else emptyList(),
+                )
+            }
+
+            override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) {
+                zurueck += verschiebung
+            }
         }
 
-    private fun postfach() = PostfachViewModel(quelle(kern), ereignisse) { konto, ordner -> gezeigt += konto to ordner }
+    private val umzuege = mutableListOf<Triple<String, List<String>, String>>()
+    private val zurueck = mutableListOf<Verschiebung>()
+
+    private fun postfach() =
+        PostfachViewModel(
+            quelle(kern),
+            ereignisse,
+            zeigen = { konto, ordner -> gezeigt += konto to ordner },
+            anzeigename = { if (it.rolle == Ordnerrolle.EINGANG) "Posteingang" else it.beschriftung },
+        )
 
     @Test
     fun beginnt_im_eingang_mit_den_systemordnern_vorn() =
@@ -66,7 +105,9 @@ class PostfachViewModelTest {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
             val stand = postfach.zustand.value
-            assertEquals(listOf("INBOX", "Drafts", "Sent", "Zeug"), stand.ordner.map { it.pfad })
+            assertEquals(listOf("INBOX", "Drafts", "Sent", "Archive", "Zeug"), stand.ordner.map { it.pfad })
+            // Die Namen kommen vom Kern (hier nachgeahmt), nicht vom Server.
+            assertEquals("Posteingang", stand.ordner.first().beschriftung)
             assertEquals("k1/INBOX", stand.ordnerId)
             assertEquals(listOf("a", "b"), stand.zeilen.map { it.threadId })
             assertEquals(listOf("k1/INBOX"), abgeglichen)
@@ -117,5 +158,55 @@ class PostfachViewModelTest {
             assertEquals("Server schweigt", postfach.zustand.value.meldung)
             postfach.meldungGezeigt()
             assertEquals(null, postfach.zustand.value.meldung)
+        }
+
+    @Test
+    fun archivieren_nimmt_die_zeile_sofort_und_bietet_rueckgaengig() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.umzug.wegraeumen(listOf("a"), Ziel.ARCHIV)
+            testScheduler.advanceUntilIdle()
+            val stand = postfach.zustand.value
+            assertEquals(listOf("b"), stand.zeilen.map { it.threadId })
+            assertEquals(listOf(Triple("k1/INBOX", listOf("a"), "k1/Archive")), umzuege)
+            val quittung = requireNotNull(stand.quittung)
+            assertEquals("1 Gespräch archiviert", quittung.text)
+            postfach.umzug.rueckgaengig(quittung)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(quittung.verschiebung), zurueck)
+            assertNull(postfach.zustand.value.quittung)
+        }
+
+    @Test
+    fun ohne_message_id_gibt_es_kein_rueckgaengig_aber_einen_satz() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.umzug.wegraeumen(listOf("a", "b"), Ziel.PAPIERKORB)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(Triple("k1/INBOX", listOf("a", "b"), "k1/Trash")), umzuege)
+            val quittung = requireNotNull(postfach.zustand.value.quittung)
+            assertEquals("2 Gespräche gelöscht — nicht zurücknehmbar (ohne Message-ID)", quittung.text)
+            assertNull(quittung.verschiebung)
+        }
+
+    @Test
+    fun auswahl_wechselt_und_geht_mit_dem_umzug() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.umzug.auswahlWechseln("a")
+            postfach.umzug.auswahlWechseln("b")
+            postfach.umzug.auswahlWechseln("b")
+            assertEquals(setOf("a"), postfach.zustand.value.auswahl)
+            postfach.umzug.verschieben(listOf("a"), "k1/Zeug")
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptySet<String>(), postfach.zustand.value.auswahl)
+            assertEquals(
+                "1 Gespräch verschoben nach Zeug",
+                postfach.zustand.value.quittung
+                    ?.text,
+            )
         }
 }

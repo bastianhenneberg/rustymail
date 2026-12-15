@@ -17,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import de.rustymail.kern.Protokoll
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,7 +74,7 @@ fun EinrichtenScreen(
             Anbieter { anbieterHinweis = it }
             HorizontalDivider()
             Text("Mit Server und Passwort", style = MaterialTheme.typography.titleMedium)
-            Formular(zustand.formular, aktionen)
+            Kontofelder(zustand.formular, passwortBeschriftung = "Passwort", aendern = aktionen::aendern)
             zustand.meldung?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
@@ -124,37 +126,52 @@ private fun AnbieterHinweis(
     )
 }
 
+/** Die Felder eines Kontos — beim Einrichten und beim Bearbeiten dieselben. */
 @Composable
-private fun Formular(
+internal fun Kontofelder(
     formular: Kontoformular,
-    aktionen: EinrichtenAktionen,
+    passwortBeschriftung: String,
+    aendern: ((Kontoformular) -> Kontoformular) -> Unit,
 ) {
-    Feld("E-Mail-Adresse", formular.adresse, art = Feldart.ADRESSE) { wert ->
-        aktionen.aendern { it.copy(adresse = wert) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((protokoll, name) in listOf(Protokoll.IMAP to "IMAP und SMTP", Protokoll.JMAP to "JMAP")) {
+            FilterChip(
+                selected = formular.protokoll == protokoll,
+                onClick = { aendern { protokollWechseln(it, protokoll) } },
+                label = { Text(name) },
+            )
+        }
     }
-    Feld("Passwort", formular.passwort, art = Feldart.PASSWORT) { wert ->
-        aktionen.aendern { it.copy(passwort = wert) }
+    Feld("E-Mail-Adresse", formular.adresse, art = Feldart.ADRESSE) { wert ->
+        aendern { it.copy(adresse = wert) }
+    }
+    Feld(passwortBeschriftung, formular.passwort, art = Feldart.PASSWORT) { wert ->
+        aendern { it.copy(passwort = wert) }
     }
     Feld("Name im Absender (freiwillig)", formular.absendername) { wert ->
-        aktionen.aendern { it.copy(absendername = wert) }
+        aendern { it.copy(absendername = wert) }
     }
     Feld("Benutzername (leer: die Adresse)", formular.benutzer) { wert ->
-        aktionen.aendern { it.copy(benutzer = wert) }
+        aendern { it.copy(benutzer = wert) }
     }
+    val jmap = formular.protokoll == Protokoll.JMAP
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Feld("Posteingang (IMAP)", formular.imapHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
-            aktionen.aendern { it.copy(imapHost = wert) }
+        val server = if (jmap) "Server (JMAP)" else "Posteingang (IMAP)"
+        Feld(server, formular.imapHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
+            aendern { it.copy(imapHost = wert) }
         }
         Feld("Port", formular.imapPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
-            aktionen.aendern { it.copy(imapPort = wert) }
+            aendern { it.copy(imapPort = wert) }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Feld("Postausgang (SMTP)", formular.smtpHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
-            aktionen.aendern { it.copy(smtpHost = wert) }
-        }
-        Feld("Port", formular.smtpPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
-            aktionen.aendern { it.copy(smtpPort = wert) }
+    if (!jmap) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Feld("Postausgang (SMTP)", formular.smtpHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
+                aendern { it.copy(smtpHost = wert) }
+            }
+            Feld("Port", formular.smtpPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
+                aendern { it.copy(smtpPort = wert) }
+            }
         }
     }
 }

@@ -51,6 +51,22 @@ class AppViewModel(
     /** Ein Konto ist angelegt: zum Postfach, ohne Weg zurück in die Einrichtung. */
     fun eingerichtet() = ersetzen(Route.Postfach)
 
+    /** Ein Konto ist entfernt: zurück, oder ohne Konto in die Einrichtung. */
+    fun kontoEntfernt() {
+        viewModelScope.launch {
+            try {
+                if (quelle.kern().konten().isEmpty()) {
+                    ersetzen(Route.Einrichten(erstes = true))
+                } else {
+                    zurueck()
+                }
+            } catch (fehler: Fehler) {
+                startFehler = fehler.alsMeldung()
+                ersetzen(Route.Start)
+            }
+        }
+    }
+
     private fun ersetzen(route: Route) {
         stapel.clear()
         stapel += route

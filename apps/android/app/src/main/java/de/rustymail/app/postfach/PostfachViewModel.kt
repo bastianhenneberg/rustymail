@@ -3,17 +3,21 @@ package de.rustymail.app.postfach
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
+import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.kern.quittung
 import de.rustymail.kern.Ereignis
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.ThreadZeile
+import de.rustymail.kern.ordnerAnzeigename
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -31,6 +35,10 @@ data class PostfachZustand(
     val gleichtAb: Boolean = false,
     /** Etwas für die Leiste unten, einmal. */
     val meldung: String? = null,
+    /** Ein Umzug, den die Leiste mit „Rückgängig" anbietet, einmal. */
+    val quittung: Quittung? = null,
+    /** Mit langem Druck gewählte Gespräche; leer heisst: keine Auswahl. */
+    val auswahl: Set<String> = emptySet(),
 ) {
     val gewaehlterOrdner: OrdnerAnsicht? get() = ordner.firstOrNull { it.id == ordnerId }
     val istEntwuerfe: Boolean get() = gewaehlterOrdner?.rolle == Ordnerrolle.ENTWUERFE
@@ -48,14 +56,26 @@ class PostfachViewModel(
     private val quelle: KernQuelle,
     ereignisse: Flow<Ereignis>,
     private val zeigen: (kontoId: String, ordnerId: String?) -> Unit,
+    quittungen: Flow<Quittung> = emptyFlow(),
+    /** Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich, wie auf dem Desktop. */
+    private val anzeigename: (OrdnerAnsicht) -> String = { ordnerAnzeigename(it.rolle, it.beschriftung) },
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(PostfachZustand())
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
 
     private var blaettert = false
 
+    /** Auswahl, Wegräumen, Verschieben, Schlummern, Rückgängig. */
+    val umzug =
+        Umzuege(zustandFluss, quelle, viewModelScope) {
+            // Nach einem Umzug: Liste und Zahlen aus dem eigenen Bestand.
+            lokalLesen()
+            zaehlen()
+        }
+
     init {
         viewModelScope.launch { ereignisse.collect(::verarbeiten) }
+        viewModelScope.launch { quittungen.collect { q -> zustandFluss.update { it.copy(quittung = q) } } }
         viewModelScope.launch {
             versuchen {
                 val konten = quelle.kern().konten()
@@ -67,11 +87,18 @@ class PostfachViewModel(
 
     fun kontoWaehlen(kontoId: String) {
         zustandFluss.update {
-            it.copy(kontoId = kontoId, ordner = emptyList(), ordnerId = null, zeilen = emptyList(), laedt = true)
+            it.copy(
+                kontoId = kontoId,
+                ordner = emptyList(),
+                ordnerId = null,
+                zeilen = emptyList(),
+                laedt = true,
+                auswahl = emptySet(),
+            )
         }
         viewModelScope.launch {
             versuchen {
-                val ordner = sortiert(quelle.kern().ordner(kontoId))
+                val ordner = sortiert(quelle.kern().ordner(kontoId)).map { it.copy(beschriftung = anzeigename(it)) }
                 zustandFluss.update { it.copy(ordner = ordner) }
                 (ordner.firstOrNull { it.rolle == Ordnerrolle.EINGANG } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
@@ -82,7 +109,9 @@ class PostfachViewModel(
 
     fun ordnerWaehlen(ordnerId: String) {
         val kontoId = zustandFluss.value.kontoId ?: return
-        zustandFluss.update { it.copy(ordnerId = ordnerId, zeilen = emptyList(), weitereMarke = null, laedt = true) }
+        zustandFluss.update {
+            it.copy(ordnerId = ordnerId, zeilen = emptyList(), weitereMarke = null, laedt = true, auswahl = emptySet())
+        }
         zeigen(kontoId, ordnerId)
         viewModelScope.launch {
             versuchen { lokalLesen() }
@@ -95,12 +124,27 @@ class PostfachViewModel(
         viewModelScope.launch { abgleichen() }
     }
 
-    /** Zurück aus einem Gespräch oder der Schreibmaske: Gelesenes und Gesendetes nachziehen. */
+    /**
+     * Zurück aus einem Gespräch, der Schreibmaske oder den Einstellungen:
+     * Gelesenes, Gesendetes und geänderte Konten nachziehen.
+     */
     fun neuLesen() {
         viewModelScope.launch {
             versuchen {
-                lokalLesen()
-                zaehlen()
+                val konten = quelle.kern().konten()
+                val vorher = zustandFluss.value
+                zustandFluss.update { it.copy(konten = konten) }
+                val gewaehlt = konten.firstOrNull { it.id == vorher.kontoId }
+                when {
+                    gewaehlt == null -> {
+                        konten.firstOrNull()?.let { kontoWaehlen(it.id) }
+                    }
+
+                    else -> {
+                        lokalLesen()
+                        zaehlen()
+                    }
+                }
             }
         }
     }

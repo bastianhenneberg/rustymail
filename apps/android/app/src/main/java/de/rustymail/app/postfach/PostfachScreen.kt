@@ -1,30 +1,23 @@
 package de.rustymail.app.postfach
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +33,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -51,12 +45,13 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.OrdnerAnsicht
@@ -72,16 +67,14 @@ fun PostfachScreen(
     val schublade = rememberDrawerState(DrawerValue.Closed)
     val bereich = rememberCoroutineScope()
     val leiste = remember { SnackbarHostState() }
-    zustand.meldung?.let { meldung ->
-        LaunchedEffect(meldung) {
-            leiste.showSnackbar(meldung)
-            aktionen.meldungGezeigt()
-        }
-    }
-    // Zurück schliesst erst die Schublade — sonst schlösse es die App.
+    Meldungen(zustand, aktionen, leiste)
+    // Zurück schliesst erst die Schublade, dann die Auswahl — sonst schlösse es die App.
     BackHandler(enabled = schublade.isOpen) { bereich.launch { schublade.close() } }
+    BackHandler(enabled = !schublade.isOpen && zustand.auswahl.isNotEmpty()) { aktionen.auswahlAufheben() }
     ModalNavigationDrawer(
         drawerState = schublade,
+        // Zu öffnen über den Knopf; ein Wischen nach rechts gehört den Zeilen (Archivieren).
+        gesturesEnabled = schublade.isOpen,
         drawerContent = {
             ModalDrawerSheet {
                 Schublade(zustand, aktionen) { bereich.launch { schublade.close() } }
@@ -89,9 +82,15 @@ fun PostfachScreen(
         },
     ) {
         Scaffold(
-            topBar = { Kopfleiste(zustand, aktionen) { bereich.launch { schublade.open() } } },
+            topBar = {
+                if (zustand.auswahl.isEmpty()) {
+                    Kopfleiste(zustand, aktionen) { bereich.launch { schublade.open() } }
+                } else {
+                    Auswahlleiste(zustand, aktionen)
+                }
+            },
             floatingActionButton = {
-                if (zustand.kontoId != null) {
+                if (zustand.kontoId != null && zustand.auswahl.isEmpty()) {
                     ExtendedFloatingActionButton(
                         onClick = aktionen::schreiben,
                         icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
@@ -112,6 +111,35 @@ fun PostfachScreen(
     }
 }
 
+/** Die Leiste unten: Meldungen, und Umzüge mit „Rückgängig". */
+@Composable
+private fun Meldungen(
+    zustand: PostfachZustand,
+    aktionen: PostfachAktionen,
+    leiste: SnackbarHostState,
+) {
+    zustand.meldung?.let { meldung ->
+        LaunchedEffect(meldung) {
+            leiste.showSnackbar(meldung)
+            aktionen.meldungGezeigt()
+        }
+    }
+    zustand.quittung?.let { quittung ->
+        LaunchedEffect(quittung) {
+            val ergebnis =
+                leiste.showSnackbar(
+                    quittung.text,
+                    actionLabel = if (quittung.verschiebung != null) "Rückgängig" else null,
+                    withDismissAction = quittung.verschiebung == null,
+                )
+            when (ergebnis) {
+                SnackbarResult.ActionPerformed -> aktionen.rueckgaengig(quittung)
+                SnackbarResult.Dismissed -> aktionen.quittungGezeigt()
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Kopfleiste(
@@ -121,7 +149,11 @@ private fun Kopfleiste(
 ) {
     TopAppBar(
         title = {
-            Text(zustand.gewaehlterOrdner?.beschriftung ?: "RustyMail", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                zustand.gewaehlterOrdner?.beschriftung ?: "RustyMail",
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
         navigationIcon = {
             IconButton(onClick = schubladeOeffnen) { Icon(Icons.Filled.Menu, contentDescription = "Ordner") }
@@ -196,117 +228,32 @@ private fun Liste(
         }
 
         else -> {
+            val auswaehlen = zustand.auswahl.isNotEmpty()
             LazyColumn(state = liste, modifier = Modifier.fillMaxSize()) {
                 items(zustand.zeilen, key = { it.threadId }) { zeile ->
-                    Zeile(zeile, entwurf = zustand.istEntwuerfe) { aktionen.oeffnen(zeile) }
+                    val tippen = {
+                        if (auswaehlen) aktionen.auswahlWechseln(zeile.threadId) else aktionen.oeffnen(zeile)
+                    }
+                    val zeichnen = @Composable {
+                        Zeile(
+                            zeile,
+                            entwurf = zustand.istEntwuerfe,
+                            gewaehlt = zeile.threadId in zustand.auswahl,
+                            oeffnen = tippen,
+                            lang = { aktionen.auswahlWechseln(zeile.threadId) },
+                        )
+                    }
+                    // Wischen nur ausserhalb einer Auswahl und nicht bei Entwürfen:
+                    // Ein Entwurf hat kein Archiv, und Verwerfen fragt erst.
+                    if (auswaehlen || zustand.istEntwuerfe) {
+                        zeichnen()
+                    } else {
+                        Wischbar(zeile.threadId, aktionen) { zeichnen() }
+                    }
                     HorizontalDivider()
                 }
             }
         }
-    }
-}
-
-/** Eine Gesprächszeile. Ungelesenes fett und mit Punkt. */
-@Composable
-internal fun Zeile(
-    zeile: ThreadZeile,
-    entwurf: Boolean,
-    oeffnen: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = oeffnen)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(Modifier.padding(top = 6.dp).size(8.dp)) {
-            if (zeile.ungelesen) {
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Kopf(zeile, entwurf)
-            Betreff(zeile)
-            if (zeile.vorschau.isNotBlank()) {
-                Text(
-                    zeile.vorschau,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** Wer, wie viele Nachrichten, wann. */
-@Composable
-private fun Kopf(
-    zeile: ThreadZeile,
-    entwurf: Boolean,
-) {
-    val gewicht = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = beteiligte(zeile, entwurf),
-            fontWeight = gewicht,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (zeile.anzahl > 1u) {
-            Text(
-                " ${zeile.anzahl}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            kurzeZeit(zeile.letzteNachrichtAm),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = gewicht,
-            color = with(MaterialTheme.colorScheme) { if (zeile.ungelesen) primary else onSurfaceVariant },
-        )
-    }
-}
-
-/** Betreff, Anhang, Stern. */
-@Composable
-private fun Betreff(zeile: ThreadZeile) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            zeile.betreff,
-            fontWeight = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (zeile.hatAnhang) Text("📎", style = MaterialTheme.typography.bodySmall)
-        if (zeile.markiert) {
-            Icon(
-                Icons.Filled.Star,
-                contentDescription = "Markiert",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-}
-
-private fun beteiligte(
-    zeile: ThreadZeile,
-    entwurf: Boolean,
-): String {
-    val namen = zeile.beteiligte.joinToString(", ")
-    return when {
-        entwurf -> if (namen.isEmpty()) "Entwurf" else "An $namen"
-        namen.isEmpty() -> "(unbekannt)"
-        else -> namen
     }
 }
 
@@ -349,6 +296,16 @@ private fun Schublade(
             onClick = {
                 schliessen()
                 aktionen.kontoHinzufuegen()
+            },
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        NavigationDrawerItem(
+            label = { Text("Einstellungen") },
+            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+            selected = false,
+            onClick = {
+                schliessen()
+                aktionen.einstellungen()
             },
             modifier = Modifier.padding(horizontal = 12.dp),
         )

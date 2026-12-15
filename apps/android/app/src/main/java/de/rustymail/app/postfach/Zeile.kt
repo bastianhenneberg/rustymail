@@ -1,0 +1,164 @@
+package de.rustymail.app.postfach
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Symbole
+import de.rustymail.app.ui.kurzeZeit
+import de.rustymail.app.ui.wannLesbar
+import de.rustymail.kern.ThreadZeile
+import java.time.Instant
+import java.time.ZonedDateTime
+
+/** Eine Gesprächszeile. Ungelesenes fett und mit Punkt. */
+@Composable
+internal fun Zeile(
+    zeile: ThreadZeile,
+    entwurf: Boolean,
+    gewaehlt: Boolean = false,
+    lang: () -> Unit = {},
+    oeffnen: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (gewaehlt) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+            ).combinedClickable(onClick = oeffnen, onLongClick = lang, onLongClickLabel = "Auswählen")
+            .semantics { if (gewaehlt) contentDescription = "ausgewählt" }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(Modifier.padding(top = 6.dp).size(8.dp)) {
+            if (zeile.ungelesen) {
+                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Kopf(zeile, entwurf)
+            Betreff(zeile)
+            zeile.schlummertBis?.let { Weckzeit(it) }
+            if (zeile.vorschau.isNotBlank()) {
+                Text(
+                    zeile.vorschau,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Wer, wie viele Nachrichten, wann. */
+@Composable
+private fun Kopf(
+    zeile: ThreadZeile,
+    entwurf: Boolean,
+) {
+    val gewicht = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = beteiligte(zeile, entwurf),
+            fontWeight = gewicht,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (zeile.anzahl > 1u) {
+            Text(
+                " ${zeile.anzahl}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            kurzeZeit(zeile.letzteNachrichtAm),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = gewicht,
+            color = with(MaterialTheme.colorScheme) { if (zeile.ungelesen) primary else onSurfaceVariant },
+        )
+    }
+}
+
+/** Betreff, Anhang, Stern. */
+@Composable
+private fun Betreff(zeile: ThreadZeile) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            zeile.betreff,
+            fontWeight = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (zeile.hatAnhang) Text("📎", style = MaterialTheme.typography.bodySmall)
+        if (zeile.markiert) {
+            Icon(
+                Icons.Filled.Star,
+                contentDescription = "Markiert",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+private fun beteiligte(
+    zeile: ThreadZeile,
+    entwurf: Boolean,
+): String {
+    val namen = zeile.beteiligte.joinToString(", ")
+    return when {
+        entwurf -> if (namen.isEmpty()) "Entwurf" else "An $namen"
+        namen.isEmpty() -> "(unbekannt)"
+        else -> namen
+    }
+}
+
+/** In der Zeile eines geschlummerten Gesprächs: wann es wieder auftaucht. */
+@Composable
+private fun Weckzeit(bis: Long) {
+    val jetzt = ZonedDateTime.now()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(
+            Symbole.Wecker,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            "bis ${wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+    }
+}
