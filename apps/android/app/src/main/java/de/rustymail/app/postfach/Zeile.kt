@@ -138,8 +138,11 @@ private fun beteiligte(
 ): String {
     val namen = zeile.beteiligte.joinToString(", ")
     return when {
-        entwurf -> if (namen.isEmpty()) "Entwurf" else "An $namen"
+        // Der Kern nennt Entwürfe schon „An: …", wie auf dem Desktop.
+        entwurf -> namen.ifEmpty { "Entwurf" }
+
         namen.isEmpty() -> "(unbekannt)"
+
         else -> namen
     }
 }

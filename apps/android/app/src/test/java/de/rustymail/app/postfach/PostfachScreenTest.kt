@@ -203,4 +203,16 @@ class PostfachScreenTest {
         compose.onNodeWithText("Alt").assertIsDisplayed()
         assertEquals(1, weggeraeumt.size)
     }
+
+    @Test
+    fun entwuerfe_heissen_wie_der_kern_sie_nennt() {
+        val entwuerfe =
+            zustand.copy(
+                ordner = listOf(ordner("Drafts", Ordnerrolle.ENTWUERFE)),
+                ordnerId = "k1/Drafts",
+                zeilen = listOf(zeile("e", betreff = "Angebot").copy(beteiligte = listOf("An: Lena Sommer"))),
+            )
+        compose.setContent { PostfachScreen(entwuerfe, aktionen) }
+        compose.onNodeWithText("An: Lena Sommer").assertIsDisplayed()
+    }
 }
