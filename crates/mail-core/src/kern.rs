@@ -773,9 +773,22 @@ impl Kern {
         konto: &KontoZeile,
         ausgang: &schreiben::Ausgang<'_>,
     ) -> Ergebnis<()> {
+        let (_, kennung) = schreiben::bauen(ausgang, false);
+        self.einliefern_als(konto, ausgang, &kennung).await
+    }
+
+    /// Wie `einliefern`, unter einer vorher vergebenen Message-Id — damit
+    /// sich die Mail nach einem Absturz in „Gesendet" wiederfinden lässt
+    /// (siehe `versand.rs`).
+    pub(crate) async fn einliefern_als(
+        &self,
+        konto: &KontoZeile,
+        ausgang: &schreiben::Ausgang<'_>,
+        kennung: &str,
+    ) -> Ergebnis<()> {
         let jetzt = ausgang.gesendet_am;
-        let (versand, _kennung) = schreiben::bauen(ausgang, false);
-        let (ablage, _) = schreiben::bauen(ausgang, true);
+        let versand = schreiben::bauen_mit_kennung(ausgang, false, kennung);
+        let ablage = schreiben::bauen_mit_kennung(ausgang, true, kennung);
 
         // Der Umschlag trägt alle — auch die Blindkopie, die im Kopf fehlt.
         let empfaenger: Vec<String> = ausgang
@@ -790,6 +803,7 @@ impl Kern {
         backend
             .senden(&versand, &konto.adresse, &empfaenger)
             .await?;
+        crate::versand::haken(kennung, crate::versand::Sendestelle::Eingeliefert)?;
 
         // Gmail und Microsoft legen selbst ab, was über ihren Postausgang
         // geht. Eine zweite Kopie stünde doppelt in „Gesendet".
@@ -1549,9 +1563,21 @@ impl Kern {
         jetzt: i64,
     ) -> Ergebnis<String> {
         let ordner = backend.ordner().await?;
-        let ziel = gesendet_finden(&ordner).ok_or_else(|| Fehler::NichtGefunden {
-            was: format!("Gesendet-Ordner in Konto {konto_id}"),
-        })?;
+        let ziel = match gesendet_finden(&ordner) {
+            Some(ziel) => ziel,
+            // Ohne Kopie beim Server wüsste nach einem Absturz niemand, ob
+            // die Mail draussen ist (Bug #1851, `versand.rs`).
+            None => {
+                let ziel = backend.gesendet_ordner_anlegen().await.map_err(|fehler| {
+                    tracing::warn!(%fehler, "Gesendet-Ordner nicht anlegbar");
+                    Fehler::NichtGefunden {
+                        was: format!("Gesendet-Ordner in Konto {konto_id}"),
+                    }
+                })?;
+                tracing::info!(pfad = %ziel, "Gesendet-Ordner angelegt");
+                ziel
+            }
+        };
 
         // Mit dem Zeitpunkt des Sendens, nicht dem des Ablegens — und als
         // gelesen, denn man hat sie ja selbst geschrieben.

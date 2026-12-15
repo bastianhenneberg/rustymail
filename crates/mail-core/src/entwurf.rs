@@ -33,7 +33,10 @@ use crate::schreiben::{self, Beilage, Datei, Schreibart};
 
 /// So steht ein eigener Entwurf in der Liste (`ThreadZeile::thread_id`).
 /// Nachrichten- und Gesprächskennungen beginnen nie so.
-const EIGENER: &str = "entwurf:";
+pub(crate) const EIGENER: &str = "entwurf:";
+
+/// Die Vorschau eines Entwurfs, dessen Versand abbrach.
+pub const VERSAND_UNKLAR: &str = "Vielleicht schon gesendet — beim Senden abgebrochen";
 
 /// So lange bleibt die leere Zeile eines gesendeten oder verworfenen
 /// Entwurfs stehen (siehe `006_entwuerfe.sql`).
@@ -71,6 +74,10 @@ pub struct Entwurf {
     /// reinen Text; ab der ersten Änderung ist die Formatierung auch beim
     /// Server weg. Die Oberfläche soll das sagen.
     pub verliert_formatierung: bool,
+    /// Ein früherer Versand brach ab (die App starb dabei), und ob die Mail
+    /// draussen ist, steht nicht fest: Zeitpunkt des Versuchs. Die
+    /// Oberfläche fragt die Person und ruft `entwurf_versand_klaeren`.
+    pub versand_unklar_seit: Option<i64>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -189,22 +196,23 @@ impl Kern {
     pub async fn entwuerfe(&self, ordner_id: String) -> Ergebnis<Vec<ThreadZeile>> {
         let (konto_id, _pfad) = zerlege(&ordner_id)?;
         let speicher = self.speicher()?;
-        let zeile = |schluessel, betreff: String, beteiligte, am, hat_anhang| ThreadZeile {
-            thread_id: schluessel,
-            betreff: if betreff.trim().is_empty() {
-                "(ohne Betreff)".to_owned()
-            } else {
-                betreff
-            },
-            beteiligte,
-            vorschau: String::new(),
-            letzte_nachricht_am: am,
-            anzahl: 1,
-            ungelesen: false,
-            markiert: false,
-            hat_anhang,
-            schlummert_bis: None,
-        };
+        let zeile =
+            |schluessel, betreff: String, beteiligte, am, hat_anhang, vorschau| ThreadZeile {
+                thread_id: schluessel,
+                betreff: if betreff.trim().is_empty() {
+                    "(ohne Betreff)".to_owned()
+                } else {
+                    betreff
+                },
+                beteiligte,
+                vorschau,
+                letzte_nachricht_am: am,
+                anzahl: 1,
+                ungelesen: false,
+                markiert: false,
+                hat_anhang,
+                schlummert_bis: None,
+            };
         let mut zeilen: Vec<ThreadZeile> = speicher
             .entwuerfe_offene(&konto_id)
             .map_err(speicherfehler)?
@@ -216,6 +224,11 @@ impl Kern {
                     vec![empfaenger_kurz(&entwurf.felder.an)],
                     entwurf.geaendert_am,
                     entwurf.hat_anhang,
+                    if entwurf.versand.is_some() {
+                        VERSAND_UNKLAR.to_owned()
+                    } else {
+                        String::new()
+                    },
                 )
             })
             .collect();
@@ -237,6 +250,7 @@ impl Kern {
                 an.into_iter().collect(),
                 fremd.gesendet_am,
                 fremd.hat_anhang,
+                String::new(),
             ));
         }
         zeilen.sort_by_key(|zeile| std::cmp::Reverse(zeile.letzte_nachricht_am));
@@ -347,63 +361,6 @@ impl Kern {
             .map_err(speicherfehler)
     }
 
-    /// Schickt einen gespeicherten Entwurf ab. Danach gibt es ihn nicht mehr;
-    /// scheitert der Versand, bleibt er, wie er war. Die Kopie beim Server
-    /// räumt das nächste `entwuerfe_abgleichen` weg.
-    pub async fn entwurf_senden(&self, entwurf_id: String) -> Ergebnis<()> {
-        self.bezug_uebernehmen(&entwurf_id, true).await?;
-        let entwurf = self.entwurf_zeile(&entwurf_id)?;
-        let an = schreiben::adressen_lesen(&entwurf.felder.an)?;
-        let kopie = schreiben::adressen_lesen(&entwurf.felder.kopie)?;
-        let blindkopie = schreiben::adressen_lesen(&entwurf.felder.blindkopie)?;
-        if an.is_empty() && kopie.is_empty() && blindkopie.is_empty() {
-            return Err(Fehler::Eingabe {
-                grund: "Die Mail hat noch keinen Empfänger.".into(),
-            });
-        }
-        let beilagen = als_beilagen(
-            self.speicher()?
-                .entwurf_dateiinhalte(&entwurf_id)
-                .map_err(speicherfehler)?,
-        );
-        schreiben::groesse_pruefen(&beilagen)?;
-        let konto = self.konto_zeile(&entwurf.konto_id)?;
-        let kette = kette_lesen(&entwurf.kette_json);
-        self.einliefern(
-            &konto,
-            &schreiben::Ausgang {
-                von_name: konto.absendername.as_deref(),
-                von_adresse: &konto.adresse,
-                an: &an,
-                kopie: &kopie,
-                blindkopie: &blindkopie,
-                betreff: &entwurf.felder.betreff,
-                text: &entwurf.felder.text,
-                bezug: entwurf.antwort_auf.as_deref(),
-                references: &kette,
-                beilagen: &beilagen,
-                gesendet_am: jetzt_ms(),
-            },
-        )
-        .await?;
-        // Ab hier ist die Mail weg. Ein Fehler beim Aufräumen darf daraus
-        // keinen gescheiterten Versand machen — sonst sendet jemand zweimal.
-        let beendet = self.speicher().and_then(|mut speicher| {
-            speicher
-                .entwurf_beenden(&entwurf_id, jetzt_ms())
-                .map_err(speicherfehler)
-        });
-        if let Err(fehler) = beendet {
-            tracing::error!(%entwurf_id, %fehler, "Gesendeter Entwurf blieb stehen");
-            self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
-                text: "Die Mail ist gesendet, ihr Entwurf ließ sich aber nicht entfernen. \
-                       Bitte nicht noch einmal senden."
-                    .into(),
-            });
-        }
-        Ok(())
-    }
-
     /// Bringt die Entwürfe eines Kontos zum Server: neue Fassungen ablegen,
     /// überholte löschen. Jeder `abgleichen` tut das mit; eigens zu rufen
     /// nach längerer Pause im Schreiben, beim Schließen, nach dem Senden und
@@ -426,12 +383,16 @@ impl Kern {
                 Err(_) => return Ok(()),
             }
         };
+        let mut erster_fehler = None;
+        if let Err(fehler) = self.abgebrochene_versuche_melden(konto_id).await {
+            tracing::warn!(%fehler, "abgebrochene Sendeversuche nicht geprüft");
+            erster_fehler = Some(fehler);
+        }
         let hochzuladen = self
             .speicher()?
             .entwuerfe_hochzuladende(konto_id)
             .map_err(speicherfehler)?;
 
-        let mut erster_fehler = None;
         if !hochzuladen.is_empty() {
             let backend = self.backend(konto_id)?;
             let ordner = backend.ordner().await?;
@@ -574,7 +535,7 @@ impl Kern {
     /// Holt aus der Bezugsnachricht, was der Entwurf zum Senden braucht.
     /// Ist das schon geschehen oder gibt es keinen Bezug, geschieht nichts.
     /// `netz: false` nimmt nur, was schon auf dem Gerät liegt.
-    async fn bezug_uebernehmen(&self, id: &str, netz: bool) -> Ergebnis<()> {
+    pub(crate) async fn bezug_uebernehmen(&self, id: &str, netz: bool) -> Ergebnis<()> {
         let entwurf = self.entwurf_zeile(id)?;
         let Some(nachricht_id) = entwurf
             .bezug_nachricht_id
@@ -617,7 +578,7 @@ impl Kern {
 
     /// Ein Entwurf, der noch lebt. `verschwunden` zählt dazu: Seine Maske
     /// kann hier noch offen sein.
-    fn entwurf_zeile(&self, id: &str) -> Ergebnis<Entwurfszeile> {
+    pub(crate) fn entwurf_zeile(&self, id: &str) -> Ergebnis<Entwurfszeile> {
         self.speicher()?
             .entwurf(id)
             .map_err(speicherfehler)?
@@ -659,6 +620,7 @@ impl Kern {
             },
             anhaenge: self.entwurf_anhaenge(id)?,
             verliert_formatierung,
+            versand_unklar_seit: entwurf.versand.map(|versand| versand.am),
         })
     }
 }
@@ -733,7 +695,7 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
     })
 }
 
-fn nicht_da(id: &str) -> Fehler {
+pub(crate) fn nicht_da(id: &str) -> Fehler {
     Fehler::NichtGefunden {
         was: format!("Entwurf {id}"),
     }
@@ -770,7 +732,7 @@ fn als_dateien(beilagen: Vec<Beilage>) -> Vec<(String, Entwurfsdateiinhalt)> {
         .collect()
 }
 
-fn als_beilagen(dateien: Vec<Entwurfsdateiinhalt>) -> Vec<Beilage> {
+pub(crate) fn als_beilagen(dateien: Vec<Entwurfsdateiinhalt>) -> Vec<Beilage> {
     dateien
         .into_iter()
         .map(|datei| Beilage {
@@ -785,7 +747,7 @@ fn kette_schreiben(kette: &[String]) -> String {
     serde_json::to_string(kette).unwrap_or_else(|_| "[]".to_owned())
 }
 
-fn kette_lesen(json: &str) -> Vec<String> {
+pub(crate) fn kette_lesen(json: &str) -> Vec<String> {
     serde_json::from_str(json).unwrap_or_default()
 }
 

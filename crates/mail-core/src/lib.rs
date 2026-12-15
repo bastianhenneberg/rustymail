@@ -32,6 +32,7 @@ pub mod schlummern;
 pub mod schreiben;
 pub mod suche;
 pub mod tresor;
+mod versand;
 pub mod ziehen;
 
 pub use anhang::Anhanginhalt;
@@ -54,6 +55,8 @@ pub use schreiben::{
 };
 pub use tresor::Tresor;
 pub use ziehen::Verschiebung;
+#[cfg(feature = "test-support")]
+pub use versand::{Sendestelle, absturz_vormerken};
 
 /// Der feste Filter für jeden Logger einer Hülle — siehe
 /// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen

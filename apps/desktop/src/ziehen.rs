@@ -121,7 +121,7 @@ impl Postfach {
         let tasten = ereignis.modifiers();
 
         if tasten.control || tasten.platform {
-            let auswahl = &mut self.ziehen.auswahl;
+            let auswahl = &mut self.ablage.auswahl;
             // Die erste Strg-Wahl nimmt das offene Gespräch mit: Wer eines
             // liest und ein zweites dazunimmt, meint beide.
             if auswahl.is_empty()
@@ -136,21 +136,21 @@ impl Postfach {
             } else {
                 auswahl.push(id.clone());
             }
-            self.ziehen.anker = Some(id);
+            self.ablage.anker = Some(id);
             cx.notify();
             return;
         }
 
         if tasten.shift {
             let anker = self
-                .ziehen
+                .ablage
                 .anker
                 .clone()
                 .or_else(|| self.gewaehltes_gespraech.clone())
                 .and_then(|anker| self.threads.iter().position(|z| z.thread_id == anker))
                 .unwrap_or(stelle);
             let (von, bis) = (anker.min(stelle), anker.max(stelle));
-            self.ziehen.auswahl = self.threads[von..=bis]
+            self.ablage.auswahl = self.threads[von..=bis]
                 .iter()
                 .map(|zeile| zeile.thread_id.clone())
                 .collect();
@@ -158,13 +158,13 @@ impl Postfach {
             return;
         }
 
-        self.ziehen.auswahl.clear();
-        self.ziehen.anker = Some(id.clone());
+        self.ablage.auswahl.clear();
+        self.ablage.anker = Some(id.clone());
         self.gespraech_waehlen(id, window, cx);
     }
 
     pub(crate) fn ist_ausgewaehlt(&self, thread_id: &str) -> bool {
-        self.ziehen.auswahl.iter().any(|wahl| wahl == thread_id)
+        self.ablage.auswahl.iter().any(|wahl| wahl == thread_id)
     }
 
     /// Die Auswahl, soweit sie im gezeigten Ordner steht, in Listenreihenfolge.
@@ -246,7 +246,7 @@ impl Postfach {
             self.gespraech_ordner = None;
             self.nachrichten.clear();
         }
-        self.ziehen
+        self.ablage
             .auswahl
             .retain(|wahl| !thread_ids.contains(wahl));
         heraus
@@ -318,7 +318,7 @@ impl Postfach {
                 }
             }
         };
-        self.ziehen.kalender = None;
+        self.ablage.kalender = None;
 
         let zeilen = self.zeilen_herausnehmen(&ordner_id, &thread_ids);
         let text = match thread_ids.len() {
@@ -342,14 +342,14 @@ impl Postfach {
     }
 
     fn zuletzt_beginnen(&mut self, zeilen: Vec<ThreadZeile>, text: String) -> u64 {
-        self.ziehen.zuletzt_stand += 1;
-        self.ziehen.zuletzt = Some(Zuletzt {
+        self.ablage.zuletzt_stand += 1;
+        self.ablage.zuletzt = Some(Zuletzt {
             quittung: None,
             zeilen,
             text,
         });
-        self.ziehen._ausblenden = None;
-        self.ziehen.zuletzt_stand
+        self.ablage._ausblenden = None;
+        self.ablage.zuletzt_stand
     }
 
     /// Die Antwort des Kerns auf Verschieben oder Schlummern.
@@ -360,13 +360,13 @@ impl Postfach {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let aktuell = self.ziehen.zuletzt_stand == stand;
+        let aktuell = self.ablage.zuletzt_stand == stand;
         match ergebnis {
             Ok(quittung) => {
                 if !aktuell {
                     return;
                 }
-                if let Some(zuletzt) = self.ziehen.zuletzt.as_mut() {
+                if let Some(zuletzt) = self.ablage.zuletzt.as_mut() {
                     if quittung.ohne_kennung > 0 {
                         zuletzt.text.push_str(&format!(
                             " ({} ohne Message-ID lassen sich nicht zurückholen)",
@@ -378,11 +378,11 @@ impl Postfach {
                 // Die Zahlen in der Seitenleiste: Ungelesenes ist umgezogen.
                 self.ordner_auffrischen(window, cx);
                 let uhr = cx.background_executor().timer(RUECKGAENGIG_SICHTBAR);
-                self.ziehen._ausblenden = Some(cx.spawn_in(window, async move |dies, cx| {
+                self.ablage._ausblenden = Some(cx.spawn_in(window, async move |dies, cx| {
                     uhr.await;
                     dies.update(cx, |dies, cx| {
-                        if dies.ziehen.zuletzt_stand == stand {
-                            dies.ziehen.zuletzt = None;
+                        if dies.ablage.zuletzt_stand == stand {
+                            dies.ablage.zuletzt = None;
                             cx.notify();
                         }
                     })
@@ -393,7 +393,7 @@ impl Postfach {
                 tracing::warn!(%grund, "Verschieben oder Schlummern fehlgeschlagen");
                 self.hinweis = Some(grund);
                 if aktuell {
-                    self.ziehen.zuletzt = None;
+                    self.ablage.zuletzt = None;
                 }
                 // Was lokal schon weg war, bringt die Liste aus dem Bestand zurück.
                 self.liste_nachladen(window, cx);
@@ -407,14 +407,14 @@ impl Postfach {
         let Some(kern) = self.kern.clone() else {
             return;
         };
-        let Some(zuletzt) = self.ziehen.zuletzt.take_if(|z| z.quittung.is_some()) else {
+        let Some(zuletzt) = self.ablage.zuletzt.take_if(|z| z.quittung.is_some()) else {
             return;
         };
         let Some(quittung) = zuletzt.quittung else {
             return;
         };
-        self.ziehen._ausblenden = None;
-        self.ziehen.zuletzt_stand += 1;
+        self.ablage._ausblenden = None;
+        self.ablage.zuletzt_stand += 1;
 
         if self.gewaehlter_ordner.as_deref() == Some(quittung.von_ordner_id.as_str()) {
             for zeile in zuletzt.zeilen {
@@ -450,7 +450,7 @@ impl Postfach {
 
     /// Unter der Liste: „Verschoben nach … · Rückgängig".
     pub(crate) fn rueckgaengig_leiste(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let zuletzt = self.ziehen.zuletzt.as_ref()?;
+        let zuletzt = self.ablage.zuletzt.as_ref()?;
         let bereit = zuletzt.quittung.is_some();
         let theme = cx.theme();
         Some(
@@ -492,7 +492,7 @@ impl Postfach {
                         .icon(Symbol::X)
                         .text_color(theme.background)
                         .on_click(cx.listener(|dies, _, _window, cx| {
-                            dies.ziehen.zuletzt = None;
+                            dies.ablage.zuletzt = None;
                             cx.notify();
                         })),
                 )
@@ -535,7 +535,7 @@ impl Postfach {
                         .icon(Symbol::X)
                         .tooltip("Auswahl aufheben")
                         .on_click(cx.listener(|dies, _, _window, cx| {
-                            dies.ziehen.auswahl.clear();
+                            dies.ablage.auswahl.clear();
                             cx.notify();
                         })),
                 )
@@ -614,8 +614,8 @@ impl Postfach {
 
     fn kalender_oeffnen(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let heute = Local::now().date_naive();
-        self.ziehen.kalender = heute.with_day(1);
-        self.ziehen.kalender_tag = None;
+        self.ablage.kalender = heute.with_day(1);
+        self.ablage.kalender_tag = None;
         cx.notify();
     }
 
@@ -623,8 +623,8 @@ impl Postfach {
     /// Datumswählers aus gpui-kit: Der kennt kein Deutsch und beginnt die
     /// Woche am Sonntag.
     pub(crate) fn kalender_zeile(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let monat = self.ziehen.kalender?;
-        let tag = self.ziehen.kalender_tag;
+        let monat = self.ablage.kalender?;
+        let tag = self.ablage.kalender_tag;
         let bis = tag.and_then(um_acht);
         let jetzt = Local::now();
         let gueltig = bis.is_some_and(|bis| bis > jetzt);
@@ -669,7 +669,7 @@ impl Postfach {
                         feld.cursor_pointer()
                             .hover(|stil| stil.bg(theme.list_hover))
                             .on_click(cx.listener(move |dies, _, _window, cx| {
-                                dies.ziehen.kalender_tag = Some(datum);
+                                dies.ablage.kalender_tag = Some(datum);
                                 cx.notify();
                             }))
                     })
@@ -686,8 +686,8 @@ impl Postfach {
                 .icon(symbol)
                 .disabled(um < 0 && monat <= heute.with_day(1).unwrap_or(heute))
                 .on_click(cx.listener(move |dies, _, _window, cx| {
-                    if let Some(monat) = dies.ziehen.kalender {
-                        dies.ziehen.kalender = monat_verschieben(monat, um);
+                    if let Some(monat) = dies.ablage.kalender {
+                        dies.ablage.kalender = monat_verschieben(monat, um);
                         cx.notify();
                     }
                 }))
@@ -733,7 +733,7 @@ impl Postfach {
                                 .small()
                                 .label("Abbrechen")
                                 .on_click(cx.listener(|dies, _, _window, cx| {
-                                    dies.ziehen.kalender = None;
+                                    dies.ablage.kalender = None;
                                     cx.notify();
                                 })),
                         )

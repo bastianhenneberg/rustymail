@@ -44,8 +44,27 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         .and_then(|teil| teil.text())
         .map(|inhalt| inhalt.to_string());
 
+    // Weder Text noch HTML gefunden: Vielleicht hat mail-parser den Text als
+    // Anhang einsortiert, weil sein Typ ungültig ist (#1850).
+    let ungueltig_als_text = if text.is_none() && html.is_none() {
+        nachricht
+            .attachments()
+            .position(|teil| ist_ungueltig_getippter_text(&teil))
+    } else {
+        None
+    };
+    let text = text.or_else(|| {
+        let teil = nachricht.attachments().nth(ungueltig_als_text?)?;
+        Some(als_text(&teil))
+    });
+
     let mut anhaenge = Vec::new();
     for (stelle, teil) in nachricht.attachments().enumerate() {
+        // Seine Nummer behält jeder Anhang trotzdem: Unter ihr wird er
+        // später wieder geholt.
+        if Some(stelle) == ungueltig_als_text {
+            continue;
+        }
         let dateiname = teil
             .attachment_name()
             .map(str::to_owned)
@@ -87,6 +106,40 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         an: adressen(nachricht.to()),
         kopie: adressen(nachricht.cc()),
     })
+}
+
+/// Ein Teil, dessen `Content-Type` keinen Untertyp hat (`text` statt
+/// `text/plain`, oder gleich Unsinn), ohne Dateinamen und nicht ausdrücklich
+/// als Anhang gekennzeichnet. RFC 2045, 5.2: Ein ungültiger Typ gilt als
+/// `text/plain; charset=us-ascii`. Ein Teil mit Dateinamen bleibt ein Anhang
+/// — da hat jemand eine Datei gemeint, auch wenn der Typ kaputt ist.
+fn ist_ungueltig_getippter_text(teil: &mail_parser::MessagePart<'_>) -> bool {
+    let Some(typ) = teil.content_type() else {
+        return false;
+    };
+    typ.subtype().is_none()
+        && !typ.ctype().eq_ignore_ascii_case("multipart")
+        && !typ.ctype().eq_ignore_ascii_case("message")
+        && teil.attachment_name().is_none()
+        && !teil
+            .content_disposition()
+            .is_some_and(|art| art.is_attachment())
+}
+
+/// Der Inhalt eines solchen Teils als Text: im angegebenen Zeichensatz,
+/// sonst UTF-8 (das schliesst US-ASCII ein); was nicht passt, wird ersetzt.
+fn als_text(teil: &mail_parser::MessagePart<'_>) -> String {
+    if let Some(text) = teil.text() {
+        return text.into_owned();
+    }
+    let inhalt = teil.decoded();
+    teil.content_type()
+        .and_then(|typ| typ.attribute("charset"))
+        .and_then(|zeichensatz| {
+            mail_parser::decoders::charsets::Charset::from_label(zeichensatz.as_bytes())
+        })
+        .map(|zeichensatz| zeichensatz.decode(&inhalt).into_owned())
+        .unwrap_or_else(|| String::from_utf8_lossy(&inhalt).into_owned())
 }
 
 /// Ohne `Content-Type` gilt `text/plain` (RFC 2045, 5.2). Sonst bliebe die
@@ -531,6 +584,42 @@ mod tests {
             let (_, index) = crate::suche::indextext(&zerlegung);
             assert!(index.contains("Ziegel"), "nicht im Suchindex: {roh}");
         }
+    }
+
+    #[test]
+    fn text_ohne_untertyp_ist_eine_textmail() {
+        // #1850: `Content-Type: text` ist ungültig und gilt nach RFC 2045,
+        // 5.2 als text/plain. mail-parser legt den Teil als Anhang ab.
+        for roh in [
+            "From: a@x\r\nContent-Type: text\r\n\r\nHallo Ziegel\r\n",
+            "From: a@x\r\nContent-Type: TEXT; charset=utf-8\r\n\r\nHallo Ziegel \u{fc}ber\r\n",
+            "From: a@x\r\nContent-Type: kaputt\r\n\r\nHallo Ziegel\r\n",
+        ] {
+            let zerlegung = zerlegen(roh.as_bytes(), "n1").expect("zerlegbar");
+            let text = zerlegung.text.as_deref().unwrap_or_default();
+            assert!(text.contains("Hallo Ziegel"), "kein Text: {text:?}");
+            assert!(zerlegung.anhaenge.is_empty(), "als Anhang gezählt");
+        }
+        let roh = b"From: a@x\r\nContent-Type: text; charset=iso-8859-1\r\n\r\n\xfcber\r\n";
+        let text = zerlegen(roh, "n1").and_then(|zerlegung| zerlegung.text);
+        assert_eq!(text.as_deref().map(str::trim), Some("über"));
+    }
+
+    #[test]
+    fn ein_benannter_teil_ohne_untertyp_bleibt_anhang() {
+        let roh = b"From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
+             --g\r\nContent-Type: text/plain\r\n\r\nDer Text\r\n\
+             --g\r\nContent-Type: text\r\nContent-Disposition: attachment; filename=\"notiz\"\r\n\r\nAnhang\r\n--g--\r\n";
+        let zerlegung = zerlegen(roh, "n1").expect("zerlegbar");
+        assert!(
+            zerlegung
+                .text
+                .as_deref()
+                .is_some_and(|t| t.contains("Der Text"))
+        );
+        assert_eq!(zerlegung.anhaenge.len(), 1);
+        assert_eq!(zerlegung.anhaenge[0].dateiname, "notiz");
+        assert_eq!(zerlegung.anhaenge[0].id, "n1/anhang/0");
     }
 
     #[test]

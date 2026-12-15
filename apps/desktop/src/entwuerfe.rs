@@ -9,11 +9,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart, ThreadZeile};
 
-use crate::{Postfach, Schreibmaske, dateien_lesen};
+use crate::{Postfach, Schreibmaske, dateien_lesen, zeitpunkt_lang};
 
 /// So lange ruht die Tastatur, bevor gesichert wird.
 const PAUSE: Duration = Duration::from_millis(800);
@@ -39,6 +41,9 @@ pub(crate) struct Entwurfsstand {
     /// darf die neuere Liste nicht überschreiben.
     anhangstand: u64,
     ungesichert_seit: Option<Instant>,
+    /// Ein früherer Versand brach ab, und ob die Mail draussen ist, steht
+    /// nicht fest (Bug #1851): Zeitpunkt des Versuchs. Die Maske fragt.
+    pub versand_unklar_seit: Option<i64>,
     /// Wird eine Uhr ersetzt, läuft die alte nicht mehr ab.
     _pause: Option<Task<()>>,
     _pause_server: Option<Task<()>>,
@@ -55,6 +60,7 @@ impl Entwurfsstand {
             haengt_an: false,
             anhangstand: 0,
             ungesichert_seit: None,
+            versand_unklar_seit: None,
             _pause: None,
             _pause_server: None,
             _felder: Vec::new(),
@@ -217,12 +223,25 @@ impl Postfach {
         let (id, stand) = (maske.entwurf.id.clone(), maske.entwurf.stand);
         let anhangstand = maske.entwurf.anhangstand;
         let angefragt = id.clone();
+        // Bug #1852: Einmal fehlte „Entwurf gespeichert“, nicht nachstellbar.
+        // Die Dauer bis zur Antwort steht im Protokoll, damit das nächste
+        // Mal zu sehen ist, ob die Antwort spät kam oder nur nicht gezeichnet
+        // wurde.
+        let losgeschickt = Instant::now();
         self.im_kern(
             window,
             cx,
             async move { kern.entwurf_speichern(id, stand, inhalt).await },
             move |dies, ergebnis, window, cx| {
+                tracing::debug!(
+                    entwurf = %angefragt,
+                    stand,
+                    dauer_ms = losgeschickt.elapsed().as_millis() as u64,
+                    erfolg = ergebnis.is_ok(),
+                    "Sicherung zurück"
+                );
                 let Some(maske) = dies.maske_mit(&angefragt) else {
+                    tracing::debug!(entwurf = %angefragt, "Sicherung zurück, Maske schon zu");
                     return;
                 };
                 match ergebnis {
@@ -597,6 +616,88 @@ impl Postfach {
         );
     }
 
+    /// Über der Maske, wenn ein früherer Versand abbrach: Die Person
+    /// entscheidet — „Trotzdem senden“ oder „Als gesendet behandeln“. Der
+    /// Kern sendet so einen Entwurf nicht noch einmal von sich aus.
+    pub(crate) fn versand_hinweis(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let maske = self.schreiben.as_ref()?;
+        let seit = maske.entwurf.versand_unklar_seit?;
+        let text = format!(
+            "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. \
+             Beim Senden am {} brach die App ab.",
+            zeitpunkt_lang(seit)
+        );
+        Some(
+            v_flex()
+                .gap_2()
+                .p_3()
+                .rounded_md()
+                .border_1()
+                .border_color(cx.theme().warning)
+                .bg(cx.theme().warning.opacity(0.08))
+                .child(div().text_sm().child(text))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("versand-trotzdem")
+                                .small()
+                                .label("Trotzdem senden")
+                                .on_click(cx.listener(|dies, _, window, cx| {
+                                    dies.versand_klaeren(false, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("versand-als-gesendet")
+                                .small()
+                                .label("Als gesendet behandeln")
+                                .on_click(cx.listener(|dies, _, window, cx| {
+                                    dies.versand_klaeren(true, window, cx)
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn versand_klaeren(&mut self, gesendet: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(maske)) = (self.kern.clone(), self.schreiben.as_ref()) else {
+            return;
+        };
+        if maske.laeuft {
+            return;
+        }
+        let id = maske.entwurf.id.clone();
+        let konto_id = maske.konto_id.clone();
+        let angefragt = id.clone();
+        self.hinweis = None;
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.entwurf_versand_klaeren(id, gesendet).await },
+            move |dies, ergebnis, window, cx| match ergebnis {
+                Ok(()) if gesendet => {
+                    if dies.maske_mit(&angefragt).is_some() {
+                        dies.schreiben = None;
+                    }
+                    dies.hinweis = Some("Als gesendet abgelegt.".to_owned());
+                    if dies.entwuerfe_gewaehlt() {
+                        dies.liste_nachladen(window, cx);
+                    }
+                    dies.entwuerfe_zum_server(konto_id, window, cx);
+                }
+                // „Trotzdem senden“: ausdrücklich gewollt, also gleich los.
+                Ok(()) => {
+                    if let Some(maske) = dies.maske_mit(&angefragt) {
+                        maske.entwurf.versand_unklar_seit = None;
+                        dies.schreiben_senden(window, cx);
+                    }
+                }
+                Err(fehler) => dies.hinweis = Some(fehler.to_string()),
+            },
+        );
+    }
+
     /// Gehört diese Zeile der Liste zur offenen Maske?
     pub(crate) fn zeile_ist_maske(&self, thread_id: &str) -> bool {
         self.schreiben.as_ref().is_some_and(|maske| {
@@ -616,6 +717,7 @@ impl Entwurfsstand {
         Self {
             stand: entwurf.stand,
             angelegt: true,
+            versand_unklar_seit: entwurf.versand_unklar_seit,
             ..Self::neu(entwurf.id.clone())
         }
     }
@@ -624,7 +726,50 @@ impl Entwurfsstand {
 #[cfg(test)]
 mod tests {
     // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
-    use super::{Schreibart, ohne_eigenen_text, vorbelegung};
+    use super::{
+        Entwurfsinhalt, Entwurfsstand, Instant, Schreibart, ohne_eigenen_text, vorbelegung,
+    };
+
+    fn inhalt(text: &str) -> Entwurfsinhalt {
+        Entwurfsinhalt {
+            konto_id: "k".into(),
+            art: Schreibart::Neu,
+            bezug_nachricht_id: None,
+            an: "a@b.de".into(),
+            kopie: String::new(),
+            blindkopie: String::new(),
+            betreff: "B".into(),
+            text: text.into(),
+        }
+    }
+
+    /// Bug #1852: Wann „Entwurf gespeichert“ steht — in der Reihenfolge,
+    /// in der `entwurf_geaendert` und `entwurf_sichern` den Stand ändern.
+    #[test]
+    fn die_anzeige_folgt_dem_sichern_einer_neuen_mail() {
+        let mut stand = Entwurfsstand::neu("e".into());
+        // Maske offen, Vorbelegung gemerkt: nichts gesichert, nichts gezeigt.
+        stand.gesichert = Some(inhalt(""));
+        assert_eq!(stand.anzeige(), None);
+        // Getippt.
+        stand.ungesichert_seit = Some(Instant::now());
+        assert_eq!(stand.anzeige(), None);
+        // Pause vorbei, Sicherung unterwegs: noch nicht angelegt.
+        stand.ungesichert_seit = None;
+        stand.gesichert = Some(inhalt("Hallo"));
+        assert_eq!(stand.anzeige(), None);
+        // Antwort da.
+        stand.angelegt = true;
+        assert_eq!(stand.anzeige(), Some("Entwurf gespeichert"));
+        // Weitergetippt: weg, bis die nächste Sicherung beginnt.
+        stand.ungesichert_seit = Some(Instant::now());
+        assert_eq!(stand.anzeige(), None);
+        stand.ungesichert_seit = None;
+        assert_eq!(stand.anzeige(), Some("Entwurf gespeichert"));
+        // Fehler beim Sichern: nicht behaupten, es sei gesichert.
+        stand.gesichert = None;
+        assert_eq!(stand.anzeige(), None);
+    }
 
     #[test]
     fn die_signatur_steht_ueber_dem_zitat() {

@@ -7332,6 +7332,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "idna",
  "image",
  "keyring",
  "mail-core",
@@ -7339,6 +7340,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
 ]
 
 [[package]]
