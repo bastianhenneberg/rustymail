@@ -516,10 +516,16 @@ impl Felder {
         }
     }
 
-    fn lesen(&self, protokoll: Protokoll, cx: &App) -> Formular {
+    fn lesen(
+        &self,
+        protokoll: Protokoll,
+        verschluesselung: Verschluesselung,
+        cx: &App,
+    ) -> Formular {
         let wert = |feld: &Entity<InputState>| feld.read(cx).value().to_string();
         Formular {
             protokoll,
+            verschluesselung,
             beschriftung: wert(&self.beschriftung),
             absendername: wert(&self.absendername),
             adresse: wert(&self.adresse),
@@ -614,6 +620,8 @@ impl Felder {
 /// Prüfung ohne Fenster auskommt.
 struct Formular {
     protokoll: Protokoll,
+    /// Beim Lesen über IMAP; JMAP ist immer HTTPS.
+    verschluesselung: Verschluesselung,
     beschriftung: String,
     absendername: String,
     adresse: String,
@@ -678,10 +686,10 @@ impl Formular {
                 benutzer: ohne_leere(&self.benutzer)
                     .unwrap_or_else(|| self.adresse.trim().to_owned()),
                 port,
-                verschluesselung: if !jmap && port == 143 {
-                    Verschluesselung::Starttls
-                } else {
+                verschluesselung: if jmap {
                     Verschluesselung::Tls
+                } else {
+                    self.verschluesselung
                 },
                 // JMAP sendet über HTTP, IMAP-Konten über SMTP — das jeweils
                 // andere Feld wird nicht mitgespeichert.
@@ -706,6 +714,8 @@ impl Formular {
 struct Einstellungen {
     konto_id: Option<String>,
     protokoll: Protokoll,
+    /// TLS oder STARTTLS beim Lesen (IMAP).
+    verschluesselung: Verschluesselung,
     anmeldeart: Anmeldeart,
     /// Gesetzt bei einem Konto, das sich im Browser anmeldet. Server und
     /// Passwort zeigt das Formular dann nicht.
@@ -729,6 +739,7 @@ impl Einstellungen {
             laedt: konto_id.is_some(),
             konto_id,
             protokoll: Protokoll::Imap,
+            verschluesselung: Verschluesselung::Tls,
             anmeldeart: Anmeldeart::Passwort,
             anbieter: None,
             browser: None,
@@ -2385,52 +2396,6 @@ impl Postfach {
         );
     }
 
-    fn verschieben(&mut self, ins_archiv: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
-            return;
-        };
-
-        // Die Zeile sofort aus der Liste nehmen und zurück zur Übersicht.
-        // Der Kern hat lokal schon gelöscht; ein Gespräch, das noch offen
-        // steht, nachdem man es archiviert hat, wirkt wie ein nicht
-        // angekommener Klick.
-        if self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str()) {
-            self.threads.retain(|zeile| zeile.thread_id != thread_id);
-        }
-        if let Some(ergebnis) = self.suchergebnis.as_mut() {
-            ergebnis.treffer.retain(|treffer| {
-                !(treffer.ordner_id == ordner_id && treffer.zeile.thread_id == thread_id)
-            });
-        }
-        self.gewaehltes_gespraech = None;
-        self.nachrichten.clear();
-        self.hinweis = None;
-        cx.notify();
-
-        self.im_kern(
-            window,
-            cx,
-            async move {
-                if ins_archiv {
-                    kern.archivieren(ordner_id, thread_id).await
-                } else {
-                    kern.loeschen(ordner_id, thread_id).await
-                }
-                .map_err(|fehler| fehler.to_string())
-            },
-            |dies, ergebnis, _window, _cx| {
-                // Hier wird NICHT zurückgerollt: Lokal ist es weg, der
-                // Auftrag liegt in der Warteschlange, und der nächste
-                // Abgleich bringt das Gespräch zurück, falls es wirklich
-                // nicht ging.
-                if let Err(grund) = ergebnis {
-                    tracing::warn!(%grund, "Verschieben fehlgeschlagen");
-                    dies.hinweis = Some(grund);
-                }
-            },
-        );
-    }
-
     /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
     /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
     /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
@@ -2813,6 +2778,7 @@ impl Postfach {
                             return;
                         }
                         einstellungen.protokoll = konto.protokoll;
+                        einstellungen.verschluesselung = konto.verbindung.verschluesselung;
                         einstellungen.anmeldeart = konto.verbindung.anmeldeart;
                         einstellungen.anbieter = konto.verbindung.anbieter;
                         dies.felder.fuellen(&konto, window, cx);
@@ -2853,6 +2819,33 @@ impl Postfach {
         cx.notify();
     }
 
+    /// TLS oder STARTTLS beim Lesen. Steht im Portfeld noch der übliche
+    /// Port der anderen Art (993 / 143), wird er mitgetauscht — einen
+    /// eigenen Port lässt die Wahl stehen.
+    fn verschluesselung_waehlen(
+        &mut self,
+        verschluesselung: Verschluesselung,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(einstellungen) = self.einstellungen.as_mut() else {
+            return;
+        };
+        einstellungen.verschluesselung = verschluesselung;
+        einstellungen.pruefung = None;
+        let port = self.felder.port.read(cx).value().trim().to_owned();
+        if port.is_empty() || port == "993" || port == "143" {
+            let neu = match verschluesselung {
+                Verschluesselung::Tls => "993",
+                Verschluesselung::Starttls => "143",
+            };
+            self.felder
+                .port
+                .update(cx, |feld, cx| feld.set_value(neu, window, cx));
+        }
+        cx.notify();
+    }
+
     fn einstellungen_entwurf(
         &mut self,
         cx: &mut Context<Self>,
@@ -2863,7 +2856,7 @@ impl Postfach {
         }
         match self
             .felder
-            .lesen(einstellungen.protokoll, cx)
+            .lesen(einstellungen.protokoll, einstellungen.verschluesselung, cx)
             .zu_entwurf(einstellungen.anmeldeart)
         {
             Ok(mut entwurf) => {
@@ -3787,14 +3780,14 @@ impl Postfach {
             ))
             .child(trennstrich(cx))
             .child(
-                werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(
-                    cx.listener(|dies, _, window, cx| dies.verschieben(true, window, cx)),
-                ),
+                werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
+                    |dies, _, window, cx| dies.wegraeumen(Ordnerrolle::Archiv, window, cx),
+                )),
             )
             .child(
-                werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(
-                    cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
-                ),
+                werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
+                    |dies, _, window, cx| dies.wegraeumen(Ordnerrolle::Papierkorb, window, cx),
+                )),
             )
             .child(self.schlummer_knopf("schlummern", false, cx))
             .child(trennstrich(cx))
@@ -5074,6 +5067,19 @@ impl Postfach {
                 }))
         };
 
+        let verschluesselungsknopf =
+            |id: &'static str, text: &'static str, verschluesselung: Verschluesselung| {
+                let gewaehlt = einstellungen.verschluesselung == verschluesselung;
+                Button::new(id)
+                    .small()
+                    .when(gewaehlt, |knopf| knopf.primary())
+                    .when(!gewaehlt, |knopf| knopf.outline())
+                    .label(text)
+                    .on_click(cx.listener(move |dies, _, window, cx| {
+                        dies.verschluesselung_waehlen(verschluesselung, window, cx)
+                    }))
+            };
+
         let mut formular = v_flex()
             .gap_2()
             .p_4()
@@ -5134,6 +5140,27 @@ impl Postfach {
                     &felder.port,
                     cx,
                 ))
+                .when(!jmap, |formular| {
+                    formular.child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(leise("Verschlüsselung beim Lesen", cx))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(verschluesselungsknopf(
+                                        "vs-tls",
+                                        "TLS",
+                                        Verschluesselung::Tls,
+                                    ))
+                                    .child(verschluesselungsknopf(
+                                        "vs-starttls",
+                                        "STARTTLS",
+                                        Verschluesselung::Starttls,
+                                    )),
+                            ),
+                    )
+                })
                 .child(feld(
                     "Benutzername (leer = Adresse)".into(),
                     &felder.benutzer,
@@ -5159,7 +5186,7 @@ impl Postfach {
                     if jmap {
                         "Verschlüsselung: HTTPS."
                     } else {
-                        "Verschlüsselung: TLS (993 / 465), beim Senden auch STARTTLS (587)."
+                        "Senden: 465 mit TLS, 587 mit STARTTLS. Ohne Verschlüsselung meldet sich RustyMail nirgends an."
                     },
                     cx,
                 ))
@@ -6134,6 +6161,7 @@ mod tests {
     fn formular(protokoll: Protokoll) -> Formular {
         Formular {
             protokoll,
+            verschluesselung: Verschluesselung::Tls,
             beschriftung: String::new(),
             absendername: "  ".into(),
             adresse: " post@beispiel.de ".into(),
@@ -6145,6 +6173,24 @@ mod tests {
             smtp_port: "465".into(),
             jmap_sitzung: String::new(),
         }
+    }
+
+    #[test]
+    fn starttls_gilt_auch_auf_einem_eigenen_port_aber_nie_fuer_jmap() {
+        let mut imap = formular(Protokoll::Imap);
+        imap.verschluesselung = Verschluesselung::Starttls;
+        imap.port = "3143".into();
+        let entwurf = imap.zu_entwurf(Anmeldeart::Passwort).expect("Entwurf");
+        assert_eq!(
+            entwurf.verbindung.verschluesselung,
+            Verschluesselung::Starttls
+        );
+        assert_eq!(entwurf.verbindung.port, 3143);
+
+        let mut jmap = formular(Protokoll::Jmap);
+        jmap.verschluesselung = Verschluesselung::Starttls;
+        let entwurf = jmap.zu_entwurf(Anmeldeart::Passwort).expect("Entwurf");
+        assert_eq!(entwurf.verbindung.verschluesselung, Verschluesselung::Tls);
     }
 
     #[test]

@@ -291,6 +291,49 @@ impl Postfach {
         );
     }
 
+    /// Das offene Gespräch ins Archiv oder in den Papierkorb — mit
+    /// Rückgängig. Das Ziel sucht der Kern (`gespraeche_wegraeumen`): erst
+    /// über die Rolle, die der Server nennt, dann über den Namen.
+    pub(crate) fn wegraeumen(
+        &mut self,
+        ziel: Ordnerrolle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+            return;
+        };
+        let thread_ids = vec![thread_id];
+
+        // Sofort aus Liste und Suchtreffern und zurück zur Übersicht: Ein
+        // Gespräch, das nach dem Archivieren noch offen steht, wirkt wie ein
+        // nicht angekommener Klick.
+        if let Some(ergebnis) = self.suchergebnis.as_mut() {
+            ergebnis.treffer.retain(|treffer| {
+                !(treffer.ordner_id == ordner_id && thread_ids.contains(&treffer.zeile.thread_id))
+            });
+        }
+        let zeilen = self.zeilen_herausnehmen(&ordner_id, &thread_ids);
+        let text = match ziel {
+            Ordnerrolle::Archiv => "Archiviert",
+            _ => "In den Papierkorb gelegt",
+        };
+        self.hinweis = None;
+        let stand = self.zuletzt_beginnen(zeilen, text.to_owned());
+        cx.notify();
+
+        self.im_kern(
+            window,
+            cx,
+            async move {
+                kern.gespraeche_wegraeumen(ordner_id, thread_ids, ziel)
+                    .await
+                    .map_err(|fehler| fehler.to_string())
+            },
+            move |dies, ergebnis, window, cx| dies.zuletzt_quittiert(stand, ergebnis, window, cx),
+        );
+    }
+
     /// Schlummert die Auswahl — oder, ohne Auswahl, das offene Gespräch.
     pub(crate) fn schlummern_bis(
         &mut self,

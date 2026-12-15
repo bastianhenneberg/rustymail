@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.kern.Entwurfsinhalt
@@ -55,7 +56,14 @@ fun SchreibenScreen(
     }
     val inhalt = zustand.inhalt
     Scaffold(
-        topBar = { Kopfleiste(inhalt?.art, bereit = inhalt != null, laeuft = zustand.laeuft, aktionen) },
+        topBar = {
+            Kopfleiste(
+                titel(inhalt?.art, zustand.fortgesetzt, inhalt?.betreff),
+                bereit = inhalt != null,
+                laeuft = zustand.laeuft,
+                aktionen,
+            )
+        },
         snackbarHost = { SnackbarHost(leiste) },
     ) { innen ->
         if (inhalt == null) {
@@ -70,13 +78,13 @@ fun SchreibenScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Kopfleiste(
-    art: Schreibart?,
+    titel: String,
     bereit: Boolean,
     laeuft: Boolean,
     aktionen: SchreibenAktionen,
 ) {
     TopAppBar(
-        title = { Text(titel(art)) },
+        title = { Text(titel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
             IconButton(onClick = aktionen::schliessen) {
                 Icon(Icons.Filled.Close, contentDescription = "Schliessen")
@@ -174,6 +182,20 @@ private fun Adressfeld(
         modifier = Modifier.fillMaxWidth(),
     )
 }
+
+/**
+ * Ein fortgesetzter Entwurf heisst nach seinem Betreff — „Neue Nachricht"
+ * wäre er nicht, und „Antworten" sagt nicht, welcher von mehreren es ist.
+ */
+internal fun titel(
+    art: Schreibart?,
+    fortgesetzt: Boolean,
+    betreff: String?,
+): String =
+    when {
+        fortgesetzt -> betreff?.trim().orEmpty().ifEmpty { "Entwurf" }
+        else -> titel(art)
+    }
 
 private fun titel(art: Schreibart?): String =
     when (art) {

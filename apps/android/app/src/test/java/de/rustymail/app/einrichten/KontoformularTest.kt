@@ -34,6 +34,48 @@ class KontoformularTest {
         assertEquals("993", protokollWechseln(jmap, Protokoll.IMAP).imapPort)
     }
 
+    @Test
+    fun jmap_belegt_keinen_imap_server_vor() {
+        val leer = Kontoformular(protokoll = Protokoll.JMAP, imapPort = "443")
+        assertEquals("", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de")).imapHost)
+        // Der Postausgang zieht weiter mit: Er bleibt für einen Wechsel zurück stehen.
+        assertEquals("smtp.beispiel.de", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de")).smtpHost)
+
+        // Erst IMAP mit Vorbelegung, dann JMAP: Die Vorbelegung geht mit,
+        // zurück zu IMAP kommt sie wieder.
+        val imap = vorbelegen(Kontoformular(), Kontoformular(adresse = "lena@beispiel.de"))
+        assertEquals("imap.beispiel.de", imap.imapHost)
+        val jmap = protokollWechseln(imap, Protokoll.JMAP)
+        assertEquals("", jmap.imapHost)
+        assertEquals("imap.beispiel.de", protokollWechseln(jmap, Protokoll.IMAP).imapHost)
+
+        // Selbst Eingetragenes bleibt in beide Richtungen stehen.
+        val eigen = imap.copy(imapHost = "mail.beispiel.de")
+        assertEquals("mail.beispiel.de", protokollWechseln(eigen, Protokoll.JMAP).imapHost)
+        val jmapEigen = protokollWechseln(eigen, Protokoll.JMAP)
+        assertEquals("mail.beispiel.de", protokollWechseln(jmapEigen, Protokoll.IMAP).imapHost)
+    }
+
+    @Test
+    fun die_leseverschluesselung_setzt_den_port() {
+        val tls = Kontoformular(adresse = "a@b.de", passwort = "x", imapHost = "mail.b.de")
+        assertEquals(false, tls.starttls)
+        val starttls = leseverschluesselungWaehlen(tls, starttls = true)
+        assertEquals("143", starttls.imapPort)
+        assertEquals(true, starttls.starttls)
+        assertEquals(Verschluesselung.STARTTLS, entwurf(starttls).verbindung.verschluesselung)
+        val zurueck = leseverschluesselungWaehlen(starttls, starttls = false)
+        assertEquals("993", zurueck.imapPort)
+        assertEquals(Verschluesselung.TLS, entwurf(zurueck).verbindung.verschluesselung)
+        // Ein eigener Port bleibt stehen, die Wahl gilt trotzdem.
+        val eigen = leseverschluesselungWaehlen(tls.copy(imapPort = "3143"), starttls = true)
+        assertEquals("3143", eigen.imapPort)
+        assertEquals(Verschluesselung.STARTTLS, entwurf(eigen).verbindung.verschluesselung)
+        // JMAP ist immer HTTPS, was immer im Formular steht.
+        val jmap = protokollWechseln(eigen, Protokoll.JMAP)
+        assertEquals(Verschluesselung.TLS, entwurf(jmap).verbindung.verschluesselung)
+    }
+
     private val einstellungen =
         Kontoeinstellungen(
             id = "k1",

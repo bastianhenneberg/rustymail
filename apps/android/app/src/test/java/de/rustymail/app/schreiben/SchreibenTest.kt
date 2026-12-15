@@ -98,6 +98,14 @@ class SchreibenTest {
             override suspend fun entwurfSenden(entwurfId: String) {
                 ablauf += "senden $entwurfId"
             }
+
+            override suspend fun entwurfVerwerfen(entwurfId: String) {
+                ablauf += "verwerfen $entwurfId"
+            }
+
+            override suspend fun entwuerfeAbgleichen(kontoId: String) {
+                ablauf += "abgleichen $kontoId"
+            }
         }
 
     private fun TestScope.antwort(): SchreibenViewModel {
@@ -145,6 +153,31 @@ class SchreibenTest {
             assertEquals("Die Nachricht ist leer.", schreiben.zustand.value.meldung)
             assertFalse(ablauf.any { it.startsWith("senden") })
         }
+
+    @Test
+    fun verworfen_geht_auch_die_serverkopie_gleich_weg() =
+        runTest(haupt.dispatcher) {
+            val schreiben = antwort()
+            schreiben.aendern { it.copy(text = "Doch nicht." + it.text) }
+            testScheduler.advanceUntilIdle()
+            schreiben.verwerfen()
+            testScheduler.advanceUntilIdle()
+            // Das Abgleichen läuft in `nachher` (hier backgroundScope), das
+            // advanceUntilIdle nicht abwartet.
+            testScheduler.runCurrent()
+            assertEquals(listOf("speichern e1 1", "verwerfen e1", "abgleichen k1"), ablauf)
+            assertTrue(schreiben.zustand.value.fertig)
+        }
+
+    @Test
+    fun ein_fortgesetzter_entwurf_heisst_nach_seinem_betreff() {
+        assertEquals("Neue Nachricht", titel(Schreibart.NEU, fortgesetzt = false, betreff = "Treffen"))
+        assertEquals("Antworten", titel(Schreibart.ANTWORTEN, fortgesetzt = false, betreff = "Re: Treffen"))
+        assertEquals("Treffen", titel(Schreibart.NEU, fortgesetzt = true, betreff = " Treffen "))
+        assertEquals("Re: Treffen", titel(Schreibart.ANTWORTEN, fortgesetzt = true, betreff = "Re: Treffen"))
+        assertEquals("Entwurf", titel(Schreibart.NEU, fortgesetzt = true, betreff = ""))
+        assertEquals("Entwurf", titel(null, fortgesetzt = true, betreff = null))
+    }
 }
 
 /** Mehrzeiliger Text Zeile für Zeile: lesbarer als Ketten aus \n. */
