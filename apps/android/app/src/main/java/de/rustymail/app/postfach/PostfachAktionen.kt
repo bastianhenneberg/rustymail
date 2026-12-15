@@ -2,8 +2,8 @@ package de.rustymail.app.postfach
 
 import de.rustymail.kern.ThreadZeile
 
-/** Was das Postfach tun kann. */
-interface PostfachAktionen {
+/** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */
+interface PostfachAktionen : UmzugAktionen {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)
@@ -19,6 +19,8 @@ interface PostfachAktionen {
     fun suchen()
 
     fun kontoHinzufuegen()
+
+    fun einstellungen()
 
     fun meldungGezeigt()
 }

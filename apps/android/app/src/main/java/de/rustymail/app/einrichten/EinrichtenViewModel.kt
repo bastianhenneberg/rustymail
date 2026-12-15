@@ -7,6 +7,8 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.kern.Anmeldeart
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.Gesundheit
+import de.rustymail.kern.Kontoaenderung
+import de.rustymail.kern.Kontoeinstellungen
 import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Protokoll
 import de.rustymail.kern.Verbindungsdaten
@@ -17,8 +19,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Was im Formular steht. Ports als Text, so wie getippt. */
+/**
+ * Was im Formular steht. Ports als Text, so wie getippt. Bei JMAP ist
+ * [imapHost] der Server und [imapPort] sein Port; SMTP gibt es dort nicht.
+ */
 data class Kontoformular(
+    val protokoll: Protokoll = Protokoll.IMAP,
     val adresse: String = "",
     val absendername: String = "",
     val passwort: String = "",
@@ -115,47 +121,118 @@ private fun domain(adresse: String): String = adresse.substringAfter('@', "").tr
 
 /** Das Formular als Entwurf für den Kern, oder [Fehler.Eingabe] mit dem Grund. */
 internal fun entwurf(formular: Kontoformular): Kontoentwurf {
-    mangel(formular)?.let { throw Fehler.Eingabe(it) }
+    mangel(formular, passwortNoetig = true)?.let { throw Fehler.Eingabe(it) }
     val adresse = formular.adresse.trim()
-    val imapPort = port(formular.imapPort, "Posteingang")
-    val smtpPort = port(formular.smtpPort, "Postausgang")
-    val name = formular.absendername.trim().ifEmpty { null }
     return Kontoentwurf(
         beschriftung = adresse,
         adresse = adresse,
-        absendername = name,
-        protokoll = Protokoll.IMAP,
-        verbindung =
-            Verbindungsdaten(
-                host = formular.imapHost.trim(),
-                port = imapPort,
-                benutzer = formular.benutzer.trim().ifEmpty { adresse },
-                verschluesselung = verschluesselung(imapPort),
-                jmapSitzung = null,
-                anmeldeart = Anmeldeart.PASSWORT,
-                anbieter = null,
-                smtpHost = formular.smtpHost.trim().ifEmpty { null },
-                smtpPort = smtpPort,
-            ),
+        absendername = formular.absendername.trim().ifEmpty { null },
+        protokoll = formular.protokoll,
+        verbindung = verbindung(formular, Anmeldeart.PASSWORT),
         geheimnis = formular.passwort,
     )
 }
 
+/**
+ * Die Änderung an einem bestehenden Konto. Ein leeres Passwort lässt das
+ * gespeicherte stehen; die Anmeldeart bleibt die des Kontos (eine Browser-
+ * Anmeldung wird nicht still zum Passwort).
+ */
+internal fun aenderung(
+    formular: Kontoformular,
+    beschriftung: String,
+    anmeldeart: Anmeldeart,
+): Kontoaenderung {
+    mangel(formular, passwortNoetig = false)?.let { throw Fehler.Eingabe(it) }
+    return Kontoaenderung(
+        beschriftung = beschriftung.trim(),
+        adresse = formular.adresse.trim(),
+        absendername = formular.absendername.trim().ifEmpty { null },
+        protokoll = formular.protokoll,
+        verbindung = verbindung(formular, anmeldeart),
+        geheimnis = formular.passwort.ifEmpty { null },
+    )
+}
+
+/** Das Formular aus den Einstellungen eines Kontos — ohne Passwort, das bleibt im Tresor. */
+internal fun formular(einstellungen: Kontoeinstellungen): Kontoformular =
+    with(einstellungen.verbindung) {
+        Kontoformular(
+            protokoll = einstellungen.protokoll,
+            adresse = einstellungen.adresse,
+            absendername = einstellungen.absendername.orEmpty(),
+            benutzer = benutzer.takeUnless { it == einstellungen.adresse }.orEmpty(),
+            imapHost = host,
+            imapPort = port.toString(),
+            smtpHost = smtpHost.orEmpty(),
+            smtpPort = (smtpPort ?: SMTPS_PORT.toUShort()).toString(),
+        )
+    }
+
+private fun verbindung(
+    formular: Kontoformular,
+    anmeldeart: Anmeldeart,
+): Verbindungsdaten {
+    val jmap = formular.protokoll == Protokoll.JMAP
+    val port = port(formular.imapPort, if (jmap) "Server" else "Posteingang")
+    return Verbindungsdaten(
+        host = formular.imapHost.trim(),
+        port = port,
+        benutzer = formular.benutzer.trim().ifEmpty { formular.adresse.trim() },
+        verschluesselung =
+            if (!jmap &&
+                port.toInt() == STARTTLS_PORT
+            ) {
+                Verschluesselung.STARTTLS
+            } else {
+                Verschluesselung.TLS
+            },
+        jmapSitzung = null,
+        anmeldeart = anmeldeart,
+        anbieter = null,
+        // JMAP sendet über HTTP: Ein SMTP-Feld würde nur mitgespeichert, nie benutzt.
+        smtpHost = if (jmap) null else formular.smtpHost.trim().ifEmpty { null },
+        smtpPort = if (jmap) null else port(formular.smtpPort, "Postausgang"),
+    )
+}
+
 /** Was fehlt, damit es ein Entwurf wird — `null`, wenn nichts. */
-private fun mangel(formular: Kontoformular): String? =
+private fun mangel(
+    formular: Kontoformular,
+    passwortNoetig: Boolean,
+): String? =
     when {
         !formular.adresse.contains('@') -> "Die Adresse braucht ein @."
-        formular.passwort.isEmpty() -> "Ohne Passwort geht es nicht."
-        formular.imapHost.isBlank() -> "Ohne Posteingangsserver geht es nicht."
+        passwortNoetig && formular.passwort.isEmpty() -> "Ohne Passwort geht es nicht."
+        formular.imapHost.isBlank() -> "Ohne Server geht es nicht."
         else -> null
     }
 
 /**
- * 143 ist Klartext mit STARTTLS, alles andere implizites TLS — wie auf dem
- * Desktop. Einen Rückfall auf Klartext gibt es nicht.
+ * Der Wechsel zwischen IMAP und JMAP nimmt den Vorgabeport mit, solange
+ * niemand einen eigenen eingetragen hat: 993 und 443, wie auf dem Desktop.
  */
-private fun verschluesselung(port: UShort): Verschluesselung =
-    if (port.toInt() == STARTTLS_PORT) Verschluesselung.STARTTLS else Verschluesselung.TLS
+internal fun protokollWechseln(
+    formular: Kontoformular,
+    protokoll: Protokoll,
+): Kontoformular {
+    val alt = vorgabeport(formular.protokoll).toString()
+    val port =
+        if (formular.imapPort.isBlank() ||
+            formular.imapPort == alt
+        ) {
+            vorgabeport(protokoll).toString()
+        } else {
+            formular.imapPort
+        }
+    return formular.copy(protokoll = protokoll, imapPort = port)
+}
+
+private fun vorgabeport(protokoll: Protokoll): Int = if (protokoll == Protokoll.JMAP) JMAP_PORT else IMAPS_PORT
+
+private const val JMAP_PORT = 443
+private const val IMAPS_PORT = 993
+private const val SMTPS_PORT = 465
 
 private const val STARTTLS_PORT = 143
 

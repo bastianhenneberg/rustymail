@@ -1,6 +1,7 @@
 package de.rustymail.app.lesen
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,8 +42,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.postfach.Ordnerwahl
+import de.rustymail.app.ui.SchlummerMenue
+import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.kern.Adresse
+import de.rustymail.kern.Koerper
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 
@@ -61,7 +66,7 @@ fun GespraechScreen(
         }
     }
     Scaffold(
-        topBar = { Kopfleiste(betreff, zustand.markiert, aktionen) },
+        topBar = { Kopfleiste(betreff, zustand, aktionen) },
         bottomBar = { zustand.nachrichten.lastOrNull()?.let { Antwortleiste(it, aktionen) } },
         snackbarHost = { SnackbarHost(leiste) },
     ) { innen ->
@@ -72,7 +77,7 @@ fun GespraechScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(zustand.nachrichten, key = { it.id }) { nachricht ->
-                Nachricht(nachricht) { verweis = it }
+                Nachricht(nachricht, { aktionen.original(nachricht) }) { verweis = it }
             }
         }
     }
@@ -83,10 +88,13 @@ fun GespraechScreen(
 @Composable
 private fun Kopfleiste(
     betreff: String,
-    markiert: Boolean,
+    zustand: GespraechZustand,
     aktionen: GespraechAktionen,
 ) {
+    val markiert = zustand.markiert
     var menue by remember { mutableStateOf(false) }
+    var schlummern by remember { mutableStateOf(false) }
+    var ordnerWahl by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(betreff, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -102,12 +110,18 @@ private fun Kopfleiste(
                     tint = with(MaterialTheme.colorScheme) { if (markiert) primary else onSurfaceVariant },
                 )
             }
+            IconButton(onClick = aktionen::archivieren) { Icon(Symbole.Archiv, contentDescription = "Archivieren") }
             IconButton(onClick = aktionen::loeschen) { Icon(Icons.Filled.Delete, contentDescription = "Löschen") }
+            Box {
+                IconButton(onClick = { schlummern = true }) { Icon(Symbole.Wecker, contentDescription = "Schlummern") }
+                SchlummerMenue(schlummern, { schlummern = false }, aktionen::schlummern)
+            }
             IconButton(onClick = { menue = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
-                DropdownMenuItem(text = { Text("Archivieren") }, onClick = {
+                DropdownMenuItem(text = { Text("Verschieben…") }, onClick = {
                     menue = false
-                    aktionen.archivieren()
+                    aktionen.ordnerHolen()
+                    ordnerWahl = true
                 })
                 DropdownMenuItem(text = { Text("Als ungelesen markieren") }, onClick = {
                     menue = false
@@ -116,6 +130,12 @@ private fun Kopfleiste(
             }
         },
     )
+    if (ordnerWahl && zustand.ordner.isNotEmpty()) {
+        // Der eigene Ordner ist schon herausgenommen (GespraechViewModel.ordnerHolen).
+        Ordnerwahl(zustand.ordner, aktuell = null, { ordnerWahl = false }) {
+            aktionen.verschieben(it)
+        }
+    }
 }
 
 /** Antworten, allen antworten, weiterleiten — jeweils auf die letzte Nachricht. */
@@ -142,7 +162,7 @@ private val ANTWORTARTEN =
 
 /** Ein Link verlässt die App erst nach Rückfrage, mit dem Ziel vor Augen. */
 @Composable
-private fun LinkRueckfrage(
+internal fun LinkRueckfrage(
     ziel: String,
     schliessen: () -> Unit,
 ) {
@@ -164,6 +184,7 @@ private fun LinkRueckfrage(
 @Composable
 private fun Nachricht(
     nachricht: NachrichtAnsicht,
+    original: () -> Unit,
     verweis: (String) -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
@@ -185,6 +206,9 @@ private fun Nachricht(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Koerperansicht(nachricht.koerper, verweis)
+            if (nachricht.koerper is Koerper.Html) {
+                TextButton(onClick = original) { Text("Original anzeigen") }
+            }
             nachricht.anhaenge.forEach { anhang ->
                 Text(
                     "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",

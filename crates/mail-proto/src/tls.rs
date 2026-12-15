@@ -75,6 +75,39 @@ pub fn einrichtung(vertrauen: Vertrauen) -> Result<Arc<ClientConfig>, rustls::Er
     }
 }
 
+/// Die Einrichtung für HTTP (JMAP, Browser-Anmeldung, fremde Bilder):
+/// dieselbe wie für IMAP und SMTP, dazu ALPN für HTTP/2.
+///
+/// **Warum reqwest nicht seine eigene baut.** Mit `rustls-no-provider`
+/// zieht reqwest den Plattform-Prüfer selbst — in seiner eigenen Fassung,
+/// mit eigenem globalem Zustand. Auf Android richtet die App beim Start nur
+/// den Prüfer ein, den dieses Modul benutzt; ein zweiter bliebe dort
+/// uneingerichtet, und jeder HTTP-Aufruf scheiterte an TLS (#1858). Mit
+/// `use_preconfigured_tls` gibt es nur noch einen Prüfer, und er ist auf
+/// allen Plattformen derselbe wie beim Mailabruf.
+///
+/// ALPN gehört nur hierher: Ein IMAP-Server, dem man `h2` anbietet, darf
+/// die Verbindung ablehnen.
+pub fn http_einrichtung(vertrauen: Vertrauen) -> Result<ClientConfig, rustls::Error> {
+    let mut einrichtung = ClientConfig::clone(&*einrichtung(vertrauen)?);
+    einrichtung.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(einrichtung)
+}
+
+/// Ein HTTP-Klient mit [`http_einrichtung`]. `bauer` trägt, was je Zweck
+/// verschieden ist (Fristen, Weiterleitungen, Kennung).
+pub fn http_klient(
+    vertrauen: Vertrauen,
+    bauer: reqwest::ClientBuilder,
+) -> Result<reqwest::Client, String> {
+    let einrichtung =
+        http_einrichtung(vertrauen).map_err(|fehler| format!("TLS nicht einrichtbar: {fehler}"))?;
+    bauer
+        .tls_backend_preconfigured(einrichtung)
+        .build()
+        .map_err(|fehler| fehler.to_string())
+}
+
 /// Der ungeprüfte Weg steht absichtlich in einem eigenen, feature-geschalteten
 /// Modul und nicht als Flagge an einer Funktion: Eine Flagge kann man
 /// versehentlich setzen, ein Feature muss jemand in eine Cargo.toml
@@ -146,6 +179,24 @@ mod ungeprueft {
     }
 }
 
+/// Ein Fehler mit seinen Ursachen. reqwest sagt selbst nur „error sending
+/// request“; was wirklich los war (Zertifikat, Namensauflösung, Verbindung
+/// abgewiesen), steht erst in `source()`.
+pub fn mit_ursachen(fehler: &dyn std::error::Error) -> String {
+    let mut text = fehler.to_string();
+    let mut ursache = fehler.source();
+    while let Some(naechste) = ursache {
+        let teil = naechste.to_string();
+        // Manche Schichten wiederholen den Text der darunterliegenden.
+        if !text.ends_with(&teil) {
+            text.push_str(": ");
+            text.push_str(&teil);
+        }
+        ursache = naechste.source();
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,8 +221,49 @@ mod tests {
     }
 
     #[test]
+    fn http_bekommt_alpn_imap_nicht() {
+        let http = http_einrichtung(Vertrauen::Plattform).expect("HTTP-Einrichtung");
+        assert_eq!(
+            http.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+        let imap = einrichtung(Vertrauen::Plattform).expect("IMAP-Einrichtung");
+        assert!(
+            imap.alpn_protocols.is_empty(),
+            "der Klon für HTTP darf die geteilte Einrichtung nicht verändern"
+        );
+    }
+
+    #[test]
+    fn http_klient_entsteht_mit_eigener_einrichtung() {
+        let klient = http_klient(Vertrauen::Plattform, reqwest::Client::builder());
+        assert!(klient.is_ok(), "{klient:?}");
+    }
+
+    #[test]
     fn tls_einrichtung_entsteht() {
         let einrichtung = einrichtung(Vertrauen::Plattform);
         assert!(einrichtung.is_ok(), "TLS nicht einrichtbar: {einrichtung:?}");
+    }
+
+    #[test]
+    fn die_ursachen_kommen_mit() {
+        #[derive(Debug)]
+        struct Aussen(std::io::Error);
+        impl std::fmt::Display for Aussen {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("error sending request")
+            }
+        }
+        impl std::error::Error for Aussen {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let innen = std::io::Error::other("invalid peer certificate: UnknownIssuer");
+        assert_eq!(
+            mit_ursachen(&Aussen(innen)),
+            "error sending request: invalid peer certificate: UnknownIssuer"
+        );
     }
 }

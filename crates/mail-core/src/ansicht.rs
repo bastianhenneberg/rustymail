@@ -69,6 +69,27 @@ pub enum Ordnerrolle {
     Sonstiger,
 }
 
+/// Wie ein Ordner in der Oberfläche heißt. Systemordner heißen bei jedem
+/// Anbieter anders („INBOX“, „Sent Items“, „Gesendete Objekte“,
+/// „[Gmail]/Sent Mail“); die App nennt sie einheitlich nach ihrer Rolle.
+/// Nur eigene Ordner behalten ihre Beschriftung.
+///
+/// Im Kern, damit Desktop, Android und iOS dieselben Namen zeigen.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn ordner_anzeigename(rolle: Ordnerrolle, beschriftung: String) -> String {
+    match rolle {
+        Ordnerrolle::Eingang => "Posteingang",
+        Ordnerrolle::Entwuerfe => "Entwürfe",
+        Ordnerrolle::Gesendet => "Gesendet",
+        Ordnerrolle::Archiv => "Archiv",
+        Ordnerrolle::Spam => "Spam",
+        Ordnerrolle::Papierkorb => "Papierkorb",
+        Ordnerrolle::Schlummern => "Schlummern",
+        Ordnerrolle::Sonstiger => return beschriftung,
+    }
+    .to_owned()
+}
+
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ThreadZeile {
@@ -215,4 +236,24 @@ pub struct Suchergebnis {
     /// wurden, fehlen; eine Suche auf dem Server ist ein eigener Schritt
     /// (IMAP SEARCH / JMAP `Email/query`), der noch nicht gebaut ist.
     pub nur_lokal: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systemordner_heissen_nach_ihrer_rolle_eigene_nach_ihrer_beschriftung() {
+        assert_eq!(ordner_anzeigename(Ordnerrolle::Eingang, "INBOX".into()), "Posteingang");
+        assert_eq!(
+            ordner_anzeigename(Ordnerrolle::Gesendet, "[Gmail]/Sent Mail".into()),
+            "Gesendet"
+        );
+        assert_eq!(ordner_anzeigename(Ordnerrolle::Entwuerfe, "Drafts".into()), "Entwürfe");
+        assert_eq!(ordner_anzeigename(Ordnerrolle::Papierkorb, "Trash".into()), "Papierkorb");
+        assert_eq!(
+            ordner_anzeigename(Ordnerrolle::Sonstiger, "Rechnungen 2026".into()),
+            "Rechnungen 2026"
+        );
+    }
 }

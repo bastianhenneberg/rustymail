@@ -13,8 +13,9 @@
 //! verschiebt und sofort zurücknimmt, schickt dem Server später beides — und
 //! der Rückweg findet die Nachricht, weil der Hinweg vorher lief.
 
+use crate::ansicht::Ordnerrolle;
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::{Kern, zerlege};
+use crate::kern::{Kern, ordner_mit_rolle, zerlege};
 
 /// Die Quittung eines Umzugs — alles, was das Zurücknehmen braucht. Die
 /// Oberfläche hält sie, solange „Rückgängig" angeboten wird.
@@ -133,6 +134,37 @@ impl Kern {
         Ok(quittung)
     }
 
+    /// Legt Gespräche ins Archiv oder in den Papierkorb — wie
+    /// `archivieren` und `loeschen`, aber für mehrere auf einmal und mit
+    /// Quittung für `verschieben_rueckgaengig`.
+    ///
+    /// Das Ziel sucht der Kern wie dort: erst über die Rolle, die der Server
+    /// nennt, dann über den Namen. Eine Oberfläche, die nur `ordner` kennt,
+    /// fände ohne SPECIAL-USE kein Archiv — und böte kein Rückgängig an.
+    pub async fn gespraeche_wegraeumen(
+        &self,
+        ordner_id: String,
+        thread_ids: Vec<String>,
+        ziel: Ordnerrolle,
+    ) -> Ergebnis<Verschiebung> {
+        let rolle = match ziel {
+            Ordnerrolle::Archiv => "archive",
+            Ordnerrolle::Papierkorb => "trash",
+            _ => {
+                return Err(Fehler::Eingabe {
+                    grund: "Wegräumen geht nur ins Archiv oder in den Papierkorb.".to_owned(),
+                });
+            }
+        };
+        let (konto_id, _) = zerlege(&ordner_id)?;
+        let ordner = self.backend(&konto_id)?.ordner().await?;
+        let ziel = ordner_mit_rolle(&ordner, rolle).ok_or_else(|| Fehler::NichtGefunden {
+            was: format!("Ordner mit der Rolle „{rolle}“"),
+        })?;
+        self.gespraeche_verschieben(ordner_id, thread_ids, format!("{konto_id}/{ziel}"))
+            .await
+    }
+
     /// Nimmt einen Umzug zurück: Die Nachrichten kommen in ihren alten
     /// Ordner, gefunden über ihre Message-ID. War es ein Schlummern, ist das
     /// Schlummern damit aufgehoben.
@@ -215,4 +247,217 @@ pub(crate) async fn zurueckholen(
         backend.verschieben(&von, &fundort.kennung, &nach).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::konto::{Anmeldeart, Kontoentwurf, Protokoll, Verbindungsdaten, Verschluesselung};
+    use crate::{Einrichtung, Ereignis, EreignisHoerer, Tresor};
+
+    #[derive(Default)]
+    struct Taschentresor(Mutex<HashMap<String, String>>);
+
+    impl Tresor for Taschentresor {
+        fn lies(&self, kennung: String) -> Ergebnis<Option<String>> {
+            Ok(self.0.lock().unwrap().get(&kennung).cloned())
+        }
+        fn schreib(&self, kennung: String, geheimnis: String) -> Ergebnis<()> {
+            self.0.lock().unwrap().insert(kennung, geheimnis);
+            Ok(())
+        }
+        fn loesche(&self, kennung: String) -> Ergebnis<()> {
+            self.0.lock().unwrap().remove(&kennung);
+            Ok(())
+        }
+    }
+
+    struct Taub;
+
+    impl EreignisHoerer for Taub {
+        fn hoere(&self, _ereignis: Ereignis) {}
+    }
+
+    /// Ein Server ohne SPECIAL-USE, wie GreenMail: Archiv und Papierkorb
+    /// erkennt man nur am Namen. Merkt sich, was er verschieben sollte.
+    #[derive(Default)]
+    struct Namensserver {
+        verschoben: Mutex<Vec<(String, String, String)>>,
+    }
+
+    fn ordner(pfad: &str) -> mail_proto::Ordner {
+        mail_proto::Ordner {
+            pfad: pfad.into(),
+            name: pfad.into(),
+            trenner: '/',
+            gesamt: 0,
+            ungelesen: 0,
+            rolle: None,
+            uidvalidity: None,
+            highestmodseq: None,
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl mail_proto::Kontobackend for Namensserver {
+        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+            Ok(vec![ordner("INBOX"), ordner("Archive"), ordner("Trash")])
+        }
+        async fn kopfzeilen(
+            &self,
+            _pfad: &str,
+            _marke: Option<&str>,
+            _anzahl: u32,
+        ) -> mail_proto::Ergebnis<mail_proto::Seite> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+        async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+        async fn flaggen_setzen(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[mail_proto::Flagge],
+            _: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn verschieben(
+            &self,
+            von: &str,
+            kennung: &str,
+            nach: &str,
+        ) -> mail_proto::Ergebnis<()> {
+            self.verschoben
+                .lock()
+                .unwrap()
+                .push((von.into(), kennung.into(), nach.into()));
+            Ok(())
+        }
+        async fn anhaengen(
+            &self,
+            _: &str,
+            _: &[u8],
+            _: i64,
+            _: &[mail_proto::Flagge],
+        ) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+            Ok(())
+        }
+        async fn nach_message_id(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
+            Ok(Vec::new())
+        }
+        async fn endgueltig_loeschen(
+            &self,
+            _: &str,
+            _: &mail_proto::Fundort,
+        ) -> mail_proto::Ergebnis<bool> {
+            Ok(true)
+        }
+        async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
+            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        }
+    }
+
+    #[tokio::test]
+    async fn wegraeumen_findet_archiv_und_papierkorb_am_namen_und_quittiert() {
+        let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+        let kern = Kern::neu(
+            Einrichtung {
+                datenverzeichnis: verzeichnis.path().to_string_lossy().into_owned(),
+            },
+            Arc::new(Taschentresor::default()),
+            Arc::new(Taub),
+        )
+        .expect("Kern");
+        let konto = kern
+            .konto_anlegen(Kontoentwurf {
+                absendername: None,
+                beschriftung: "Arbeit".into(),
+                adresse: "post@beispiel.de".into(),
+                protokoll: Protokoll::Imap,
+                verbindung: Verbindungsdaten {
+                    host: "mail.beispiel.de".into(),
+                    port: 993,
+                    benutzer: "post@beispiel.de".into(),
+                    verschluesselung: Verschluesselung::Tls,
+                    anmeldeart: Anmeldeart::Passwort,
+                    anbieter: None,
+                    jmap_sitzung: None,
+                    smtp_host: None,
+                    smtp_port: None,
+                },
+                geheimnis: "x".into(),
+            })
+            .await
+            .expect("anlegen");
+        let eingang = format!("{konto}/INBOX");
+        {
+            let mut speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&eingang, &konto, "INBOX", '/')
+                .expect("Ordner");
+            let zeilen: Vec<_> = ["a", "b"]
+                .iter()
+                .enumerate()
+                .map(|(nummer, thread)| mail_store::Nachrichtenzeile {
+                    id: format!("{eingang}/{}", nummer + 1),
+                    konto_id: konto.clone(),
+                    ordner_id: eingang.clone(),
+                    server_kennung: (nummer + 1).to_string(),
+                    message_id: Some(format!("{thread}@beispiel.de")),
+                    thread_schluessel: (*thread).into(),
+                    betreff: (*thread).into(),
+                    betreff_normalisiert: (*thread).into(),
+                    von_name: None,
+                    von_adresse: "kunde@beispiel.de".into(),
+                    gesendet_am: 1,
+                    groesse: 1,
+                    flaggen: String::new(),
+                    gelesen: false,
+                    markiert: false,
+                    hat_anhang: false,
+                })
+                .collect();
+            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+        }
+        let server = Arc::new(Namensserver::default());
+        kern.gemerkte_backends()
+            .expect("Verbindungen")
+            .insert(konto.clone(), server.clone());
+
+        let quittung = kern
+            .gespraeche_wegraeumen(eingang.clone(), vec!["a".into()], Ordnerrolle::Archiv)
+            .await
+            .expect("archivieren");
+        assert_eq!(quittung.nach_ordner_id, format!("{konto}/Archive"));
+        assert_eq!(quittung.message_ids, ["a@beispiel.de"]);
+        let quittung = kern
+            .gespraeche_wegraeumen(eingang.clone(), vec!["b".into()], Ordnerrolle::Papierkorb)
+            .await
+            .expect("löschen");
+        assert_eq!(quittung.nach_ordner_id, format!("{konto}/Trash"));
+        assert_eq!(
+            *server.verschoben.lock().unwrap(),
+            [
+                ("INBOX".to_owned(), "1".to_owned(), "Archive".to_owned()),
+                ("INBOX".to_owned(), "2".to_owned(), "Trash".to_owned()),
+            ]
+        );
+        assert!(matches!(
+            kern.gespraeche_wegraeumen(eingang, vec!["a".into()], Ordnerrolle::Gesendet)
+                .await,
+            Err(Fehler::Eingabe { .. })
+        ));
+    }
 }

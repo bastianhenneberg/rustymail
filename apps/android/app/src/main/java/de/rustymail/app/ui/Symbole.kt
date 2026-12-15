@@ -1,0 +1,53 @@
+package de.rustymail.app.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/**
+ * Die Symbole, die `material-icons-core` nicht hat. Die Pfade sind die der
+ * Material-Symbole (Apache 2.0); die erweiterte Sammlung wäre dafür eine
+ * Abhängigkeit mit Tausenden Symbolen.
+ */
+object Symbole {
+    val Archiv: ImageVector by lazy {
+        symbol(
+            "Archiv",
+            "M20.54,5.23l-1.39,-1.68C18.88,3.21 18.47,3 18,3H6c-0.47,0 -0.88,0.21 -1.16,0.55L3.46,5.23" +
+                "C3.17,5.57 3,6.02 3,6.5V19c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2V6.5" +
+                "c0,-0.48 -0.17,-0.93 -0.46,-1.27z" +
+                "M12,17.5L6.5,12H10v-2h4v2h3.5L12,17.5zM5.12,5l0.81,-1h12l0.94,1H5.12z",
+        )
+    }
+
+    val Wecker: ImageVector by lazy {
+        symbol(
+            "Wecker",
+            "M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2z" +
+                "M12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z" +
+                "M12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z",
+        )
+    }
+
+    val Ordner: ImageVector by lazy {
+        symbol(
+            "Ordner",
+            "M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8" +
+                "c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z",
+        )
+    }
+
+    /** Material-Symbole sind auf 24 × 24 gezeichnet. */
+    private const val KANTE = 24
+
+    private fun symbol(
+        name: String,
+        pfad: String,
+    ): ImageVector =
+        ImageVector
+            .Builder(name, KANTE.dp, KANTE.dp, KANTE.toFloat(), KANTE.toFloat())
+            .addPath(addPathNodes(pfad), fill = SolidColor(Color.Black))
+            .build()
+}

@@ -77,7 +77,9 @@ pub struct JmapBackend {
     basis: String,
     benutzer: String,
     geheimnis: String,
-    klient: reqwest::Client,
+    /// Scheitert der Bau (TLS nicht einrichtbar), meldet das der erste
+    /// Aufruf — `neu` bleibt unfehlbar wie bei IMAP.
+    klient: Result<reqwest::Client, String>,
     sitzung: tokio::sync::OnceCell<Sitzung>,
 }
 
@@ -90,9 +92,18 @@ impl JmapBackend {
             basis: basis.trim_end_matches('/').to_owned(),
             benutzer,
             geheimnis,
-            klient: reqwest::Client::new(),
+            klient: crate::tls::http_klient(
+                crate::tls::Vertrauen::Plattform,
+                reqwest::Client::builder(),
+            ),
             sitzung: tokio::sync::OnceCell::new(),
         }
+    }
+
+    fn klient(&self) -> Ergebnis<&reqwest::Client> {
+        self.klient
+            .as_ref()
+            .map_err(|grund| Protokollfehler::NichtErreichbar(grund.clone()))
     }
 
     async fn sitzung(&self) -> Ergebnis<&Sitzung> {
@@ -100,13 +111,16 @@ impl JmapBackend {
             .get_or_try_init(|| async {
                 let adresse = format!("{}/.well-known/jmap", self.basis);
                 let antwort = self
-                    .klient
+                    .klient()?
                     .get(&adresse)
                     .basic_auth(&self.benutzer, Some(&self.geheimnis))
                     .send()
                     .await
                     .map_err(|fehler| {
-                        Protokollfehler::NichtErreichbar(format!("{adresse}: {fehler}"))
+                        Protokollfehler::NichtErreichbar(format!(
+                            "{adresse}: {}",
+                            crate::tls::mit_ursachen(&fehler)
+                        ))
                     })?;
 
                 if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
@@ -203,13 +217,15 @@ impl JmapBackend {
         });
 
         let antwort = self
-            .klient
+            .klient()?
             .post(&sitzung.api_adresse)
             .basic_auth(&self.benutzer, Some(&self.geheimnis))
             .json(&rumpf)
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
 
         if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(Protokollfehler::AnmeldungAbgelehnt(
@@ -260,14 +276,16 @@ impl JmapBackend {
             .upload_vorlage
             .replace("{accountId}", &sitzung.konto_id);
         let antwort = self
-            .klient
+            .klient()?
             .post(&adresse)
             .basic_auth(&self.benutzer, Some(&self.geheimnis))
             .header(reqwest::header::CONTENT_TYPE, "message/rfc822")
             .body(roh.to_vec())
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
         if !antwort.status().is_success() {
             return Err(Protokollfehler::Unerwartet(format!(
                 "Hochladen abgelehnt: {}",
@@ -673,12 +691,14 @@ impl Kontobackend for JmapBackend {
             .replace("{type}", "message/rfc822");
 
         let antwort = self
-            .klient
+            .klient()?
             .get(&adresse)
             .basic_auth(&self.benutzer, Some(&self.geheimnis))
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?;
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
 
         Ok(antwort
             .bytes()
@@ -1012,7 +1032,7 @@ impl Kontobackend for JmapBackend {
             .replace("{closeafter}", "no")
             .replace("{ping}", &PING.as_secs().to_string());
         let antwort = self
-            .klient
+            .klient()?
             .get(&adresse)
             .basic_auth(&self.benutzer, Some(&self.geheimnis))
             .header(reqwest::header::ACCEPT, "text/event-stream")
