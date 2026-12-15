@@ -1149,18 +1149,11 @@ impl Kontobackend for ImapBackend {
                 }
                 return Ok(true);
             }
-            // Ohne UIDPLUS räumt EXPUNGE ALLES weg, was als gelöscht
-            // markiert ist — auch, was ein anderes Programm nur vorgemerkt
-            // hat. Also nur, wenn unsere die einzige ist; sonst bleibt sie
-            // markiert liegen, und die Liste zeigt Markierte nicht.
-            let markierte = sitzung.uid_search("DELETED").await.map_err(uebersetze)?;
-            if markierte.iter().all(|andere| &andere.to_string() == uid) {
-                let strom = sitzung.expunge().await.map_err(uebersetze)?;
-                let mut strom = std::pin::pin!(strom);
-                while let Some(antwort) = strom.next().await {
-                    antwort.map_err(uebersetze)?;
-                }
-            }
+            // Ohne UIDPLUS gibt es nur das nackte EXPUNGE, und das räumt
+            // ALLES weg, was im Ordner als gelöscht markiert ist — auch, was
+            // ein anderes Programm gerade nur vorgemerkt hat. Also nie; die
+            // Fassung bleibt markiert liegen, bis jemand den Ordner leert.
+            // Die Entwurfsliste übergeht Markierte.
             Ok(true)
         })
     }

@@ -327,7 +327,9 @@ pub trait Kontobackend: Send + Sync {
     /// Alle Nachrichten des Ordners mit dieser Message-Id.
     async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>>;
 
-    /// Löscht EINE Nachricht endgültig, ohne Papierkorb. Nur für überholte
+    /// Löscht EINE Nachricht endgültig, ohne Papierkorb. Kann der Server
+    /// nicht gezielt löschen (IMAP ohne UIDPLUS), wird sie nur als gelöscht
+    /// markiert — ein nacktes EXPUNGE nähme Fremdes mit. Nur für überholte
     /// Fassungen eigener Entwürfe — alles andere wird verschoben.
     ///
     /// `false` heisst: nicht gelöscht, weil der Ordner inzwischen einen
