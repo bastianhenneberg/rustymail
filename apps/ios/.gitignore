@@ -1,0 +1,7 @@
+# Entsteht bei jedem ./build.sh neu: die Rust-Bibliothek als XCFramework und
+# die Swift-Bindings dazu. Beide müssen aus demselben Stand kommen.
+/Kern/build/
+/Kern/Sources/RustyMailKern/*.swift
+/build/
+xcuserdata/
+*.xcresult

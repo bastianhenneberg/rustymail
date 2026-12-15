@@ -1,0 +1,181 @@
+#!/bin/sh
+# Baut den Rust-Kern für den iOS-Simulator, erzeugt seine Swift-Bindings, baut
+# die App und lässt ihre Prüfungen laufen. Nur auf einem Mac mit Xcode.
+#
+#   ./build.sh                     Kern, App bauen, Unit-Tests
+#   ./build.sh kern                nur Kern und Bindings
+#   ./build.sh bauen testen        einzelne Schritte, in dieser Reihenfolge
+#   ./build.sh --testserver …      Testbau gegen GreenMail (selbst signiert):
+#                                  Kern mit `test-support`, eigene App-Kennung,
+#                                  nur Debug. Dazu der Schritt `rundgang`: die
+#                                  UI-Tests klicken die App gegen GreenMail
+#                                  durch und legen die Bilder nach build/bilder.
+#   ./build.sh freigabe            UI-Test ohne `test-support`: GreenMail muss
+#                                  mit „UnknownIssuer“ abgelehnt werden.
+#
+# Umgebung: DEVELOPER_DIR (Vorgabe /Applications/Xcode.app/Contents/Developer),
+# RUSTYMAIL_GERAET (Name des eigenen Simulators, Vorgabe „RustyMail iPhone“),
+# für rundgang/freigabe RUSTYMAIL_TEST_PASSWORT (GreenMail-Benutzer).
+#
+# Nur Simulator: Für ein Gerät brauchte es aarch64-apple-ios und eine Signatur,
+# beides ist nicht Teil dieses Baus.
+set -eu
+hier=$(cd "$(dirname "$0")" && pwd)
+wurzel=$(cd "$hier/../.." && pwd)
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+PATH="$HOME/.cargo/bin:$PATH"
+
+testserver=false
+if [ "${1:-}" = "--testserver" ]; then
+    shift
+    testserver=true
+fi
+[ $# -eq 0 ] && set -- kern bauen testen
+
+ziel=aarch64-apple-ios-sim
+# Derselbe Mindeststand wie im Xcode-Projekt — sonst baut cc die C-Teile
+# (ring, SQLite) für das neueste SDK, und der Linker warnt bei jeder Datei.
+export IPHONEOS_DEPLOYMENT_TARGET=18.0
+# Ein eigenes Zielverzeichnis je Fassung: Der Testbau hat andere Merkmale, und
+# ein gemeinsames liesse jeden Wechsel den ganzen Kern neu übersetzen.
+if [ "$testserver" = true ]; then
+    merkmale="--features test-support"
+    export CARGO_TARGET_DIR="$wurzel/target/ios-testserver"
+    # Eigene Kennung und eigener Name: Der Testbau prüft keine Zertifikate
+    # und darf nie für die echte App gehalten werden.
+    xc_fassung="RM_KENNUNG_ZUSATZ=.testserver RM_ANZEIGENAME=RustyMail-Test"
+else
+    merkmale=""
+    export CARGO_TARGET_DIR="$wurzel/target/ios"
+    xc_fassung=""
+fi
+
+kern_dir="$hier/Kern"
+abgeleitet="$hier/build/DerivedData"
+ergebnisse="$hier/build/ergebnisse"
+mkdir -p "$ergebnisse"
+
+kern() {
+    cd "$wurzel"
+    rustup target list --installed | grep -qx "$ziel" || rustup target add "$ziel"
+    # shellcheck disable=SC2086
+    cargo build -q -p mail-ffi --lib --target "$ziel" $merkmale
+    bibliothek="$CARGO_TARGET_DIR/$ziel/debug/libmail_ffi.a"
+    # Nie Bindings aus einem früheren Lauf: Sie müssen zur Bibliothek passen,
+    # sonst scheitert der erste Aufruf an den Prüfsummen.
+    gen="$hier/build/uniffi"
+    rm -rf "$gen" "$kern_dir/build"
+    rm -f "$kern_dir"/Sources/RustyMailKern/*.swift
+    # Der Bindgen läuft auf dem Mac selbst und liest die Metadaten aus dem .a.
+    cargo run -q -p mail-ffi --bin uniffi-bindgen -- generate \
+        --library "$bibliothek" --language swift --out-dir "$gen" --no-format
+    mkdir -p "$gen/kopf"
+    cp "$gen/mail_coreFFI.h" "$gen/kopf/"
+    # Clang und XCFrameworks erwarten genau diesen Namen.
+    cp "$gen/mail_coreFFI.modulemap" "$gen/kopf/module.modulemap"
+    xcodebuild -create-xcframework -library "$bibliothek" -headers "$gen/kopf" \
+        -output "$kern_dir/build/MailFFI.xcframework" >/dev/null
+    cp "$gen/mail_core.swift" "$kern_dir/Sources/RustyMailKern/"
+    echo "Kern: $(du -h "$bibliothek" | cut -f1) für $ziel, Bindings $(wc -l <"$gen/mail_core.swift") Zeilen"
+}
+
+# Ein eigener Simulator, damit niemandes Geräte angefasst werden.
+geraet() {
+    name=${RUSTYMAIL_GERAET:-RustyMail iPhone}
+    udid=$(xcrun simctl list devices available -j | /usr/bin/python3 -c '
+import json, sys
+name = sys.argv[1]
+for laufzeit, geraete in json.load(sys.stdin)["devices"].items():
+    for g in geraete:
+        if g["name"] == name:
+            print(g["udid"]); sys.exit()
+' "$name")
+    if [ -z "$udid" ]; then
+        laufzeit=$(xcrun simctl list runtimes -j | /usr/bin/python3 -c '
+import json, sys
+ios = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and r["isAvailable"]]
+print(sorted(ios, key=lambda r: [int(t) for t in r["version"].split(".")])[-1]["identifier"])')
+        udid=$(xcrun simctl create "$name" com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$laufzeit")
+    fi
+    echo "$udid"
+}
+
+xcb() {
+    aktion=$1
+    shift
+    # shellcheck disable=SC2086
+    xcodebuild -project "$hier/RustyMail.xcodeproj" -scheme RustyMail -configuration Debug \
+        -destination "id=$(geraet)" -derivedDataPath "$abgeleitet" \
+        $xc_fassung "$@" "$aktion"
+}
+
+# Prüfungen: was durchlief und was nicht, aus dem Ergebnisbündel.
+zusammenfassung() {
+    xcrun xcresulttool get test-results summary --path "$1" | /usr/bin/python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print("Tests: %s gesamt, %s bestanden, %s gescheitert, %s übersprungen" % (
+    s["totalTestCount"], s["passedTests"], s["failedTests"], s["skippedTests"]))
+for f in s.get("testFailures", []):
+    print("  ✘ %s: %s" % (f.get("testName"), f.get("failureText")))'
+}
+
+for schritt in "$@"; do
+    case "$schritt" in
+    kern) kern ;;
+    bauen)
+        xcb build -quiet
+        echo "Gebaut: $(ls -d "$abgeleitet"/Build/Products/Debug-iphonesimulator/*.app)"
+        ;;
+    testen)
+        rm -rf "$ergebnisse/einheit.xcresult"
+        xcb test -quiet -only-testing:RustyMailTests -resultBundlePath "$ergebnisse/einheit.xcresult" ||
+            { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
+        zusammenfassung "$ergebnisse/einheit.xcresult"
+        ;;
+    rundgang | freigabe)
+        if [ "$schritt" = rundgang ] && [ "$testserver" != true ]; then
+            echo "rundgang nur mit --testserver" >&2
+            exit 2
+        fi
+        if [ "$schritt" = freigabe ] && [ "$testserver" = true ]; then
+            echo "freigabe nur OHNE --testserver" >&2
+            exit 2
+        fi
+        test_name=$([ "$schritt" = rundgang ] && echo Rundgang || echo Freigabe)
+        buendel="$ergebnisse/$schritt.xcresult"
+        rm -rf "$buendel"
+        # TEST_RUNNER_-Variablen reicht xcodebuild ohne Vorsilbe an die Tests.
+        export TEST_RUNNER_RUSTYMAIL_TEST_PASSWORT="${RUSTYMAIL_TEST_PASSWORT:?fehlt}"
+        status=0
+        xcb test -quiet -only-testing:"RustyMailUITests/$test_name" -resultBundlePath "$buendel" || status=$?
+        zusammenfassung "$buendel"
+        bilder="$hier/build/bilder/$schritt"
+        rm -rf "$bilder"
+        mkdir -p "$bilder"
+        xcrun xcresulttool export attachments --path "$buendel" --output-path "$bilder" >/dev/null
+        # Die Dateien heissen nach UUIDs; das Verzeichnis nennt die Namen aus dem Test.
+        /usr/bin/python3 - "$bilder" <<'PY'
+import json, os, sys
+ordner = sys.argv[1]
+for test in json.load(open(os.path.join(ordner, "manifest.json"))):
+    for anhang in test.get("attachments", []):
+        name = anhang.get("suggestedHumanReadableName", anhang["exportedFileName"])
+        name = name.split("_0_")[0] if "_0_" in name else name
+        datei = os.path.join(ordner, anhang["exportedFileName"])
+        # Nur die Bilder, die der Test selbst benennt — nicht die automatischen
+        # Aufnahmen, die Xcode bei jedem Fehlschlag dazulegt.
+        if not (name[:2].isdigit() or name.startswith("freigabe")):
+            os.remove(datei)
+            continue
+        os.rename(datei, os.path.join(ordner, name if name.endswith(".png") else name + ".png"))
+PY
+        ls "$bilder"
+        [ $status -eq 0 ] || exit $status
+        ;;
+    *)
+        echo "Unbekannter Schritt: $schritt" >&2
+        exit 2
+        ;;
+    esac
+done
