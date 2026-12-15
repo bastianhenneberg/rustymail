@@ -145,6 +145,16 @@ class SchreibenTest {
             assertEquals("Die Nachricht ist leer.", schreiben.zustand.value.meldung)
             assertFalse(ablauf.any { it.startsWith("senden") })
         }
+
+    @Test
+    fun ein_fortgesetzter_entwurf_heisst_nach_seinem_betreff() {
+        assertEquals("Neue Nachricht", titel(Schreibart.NEU, fortgesetzt = false, betreff = "Treffen"))
+        assertEquals("Antworten", titel(Schreibart.ANTWORTEN, fortgesetzt = false, betreff = "Re: Treffen"))
+        assertEquals("Treffen", titel(Schreibart.NEU, fortgesetzt = true, betreff = " Treffen "))
+        assertEquals("Re: Treffen", titel(Schreibart.ANTWORTEN, fortgesetzt = true, betreff = "Re: Treffen"))
+        assertEquals("Entwurf", titel(Schreibart.NEU, fortgesetzt = true, betreff = ""))
+        assertEquals("Entwurf", titel(null, fortgesetzt = true, betreff = null))
+    }
 }
 
 /** Mehrzeiliger Text Zeile für Zeile: lesbarer als Ketten aus \n. */

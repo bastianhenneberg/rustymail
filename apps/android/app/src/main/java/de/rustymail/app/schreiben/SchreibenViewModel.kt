@@ -30,6 +30,8 @@ data class SchreibenZustand(
     val fertig: Boolean = false,
     /** Nach dem Senden: was die Oberfläche kurz sagt. */
     val ergebnis: String? = null,
+    /** Ein gespeicherter Entwurf, der weitergeschrieben wird. */
+    val fortgesetzt: Boolean = false,
 )
 
 /**
@@ -86,7 +88,11 @@ class SchreibenViewModel(
                         stand = entwurf.stand
                         gesichert = entwurf.inhalt
                         zustandFluss.update {
-                            it.copy(inhalt = entwurf.inhalt, versandUnklarSeit = entwurf.versandUnklarSeit)
+                            it.copy(
+                                inhalt = entwurf.inhalt,
+                                versandUnklarSeit = entwurf.versandUnklarSeit,
+                                fortgesetzt = true,
+                            )
                         }
                     }
                 }
