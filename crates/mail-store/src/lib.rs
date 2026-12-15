@@ -17,7 +17,7 @@ mod suche;
 mod warteschlange;
 pub use entwuerfe::{
     Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
-    Gespeichert, Serverentwurf,
+    Gespeichert, Serverentwurf, Versand,
 };
 pub use konten::KontoZeile;
 pub use nachrichten::{
@@ -37,6 +37,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("004_abgleich_stand", include_str!("schema/004_abgleich_stand.sql")),
     ("005_suche", include_str!("schema/005_suche.sql")),
     ("006_entwuerfe", include_str!("schema/006_entwuerfe.sql")),
+    ("008_entwurf_versand", include_str!("schema/008_entwurf_versand.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

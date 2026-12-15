@@ -40,6 +40,17 @@ pub struct Entwurfszeile {
     pub zustand: String,
     pub geaendert_am: i64,
     pub hat_anhang: bool,
+    /// Er wurde gesendet, und ob die Mail draussen ist, steht noch nicht
+    /// fest: Message-Id und Zeitpunkt des Versuchs (`008_entwurf_versand.sql`).
+    pub versand: Option<Versand>,
+}
+
+/// Ein Sendeversuch, der noch nicht abgeschlossen ist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Versand {
+    /// Ohne spitze Klammern.
+    pub message_id: String,
+    pub am: i64,
 }
 
 /// Ein neuer Entwurf, bevor er eine Zeile hat.
@@ -99,7 +110,8 @@ pub struct Serverentwurf {
 const SPALTEN: &str = "e.id, e.konto_id, e.art, e.bezug_nachricht_id, e.bezug_offen,
     e.antwort_auf, e.kette_json, e.an, e.kopie, e.blindkopie, e.betreff, e.text,
     e.stand, e.aenderung, e.hochgeladen, e.zustand, e.geaendert_am,
-    EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id)";
+    EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id),
+    e.versand_message_id, e.versand_am";
 
 fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
     Ok(Entwurfszeile {
@@ -123,6 +135,10 @@ fn lese_entwurf(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Entwurfszeile> {
         zustand: zeile.get(15)?,
         geaendert_am: zeile.get(16)?,
         hat_anhang: zeile.get(17)?,
+        versand: match (zeile.get::<_, Option<String>>(18)?, zeile.get(19)?) {
+            (Some(message_id), Some(am)) => Some(Versand { message_id, am }),
+            _ => None,
+        },
     })
 }
 
@@ -339,7 +355,8 @@ impl Speicher {
         let zweig = self.verbindung.transaction()?;
         zweig.execute(
             "UPDATE entwuerfe SET zustand = 'beendet', geaendert_am = ?2,
-                    an = '', kopie = '', blindkopie = '', betreff = '', text = ''
+                    an = '', kopie = '', blindkopie = '', betreff = '', text = '',
+                    versand_message_id = NULL, versand_am = NULL
              WHERE id = ?1",
             params![id, jetzt],
         )?;
@@ -350,6 +367,49 @@ impl Speicher {
         )?;
         zweig.commit()?;
         Ok(())
+    }
+
+    /// Vor dem Einliefern: Unter dieser Message-Id geht er hinaus. Steht sie
+    /// nach einem Absturz noch da, ist offen, ob die Mail draussen ist.
+    /// `false`, wenn es keinen offenen Entwurf dieser Kennung gibt oder schon
+    /// ein Versuch aussteht — der wird erst geklärt.
+    pub fn entwurf_versand_vormerken(&self, id: &str, message_id: &str, am: i64) -> Ergebnis<bool> {
+        Ok(self.verbindung().execute(
+            "UPDATE entwuerfe SET versand_message_id = ?2, versand_am = ?3
+             WHERE id = ?1 AND zustand <> 'beendet' AND versand_message_id IS NULL",
+            params![id, message_id, am],
+        )? > 0)
+    }
+
+    /// Der Versuch ist gescheitert, oder die Person sagt: nicht angekommen.
+    /// Der Entwurf ist wieder ein gewöhnlicher.
+    pub fn entwurf_versand_vergessen(&self, id: &str) -> Ergebnis<()> {
+        self.verbindung().execute(
+            "UPDATE entwuerfe SET versand_message_id = NULL, versand_am = NULL WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Entwürfe eines Kontos mit einem Sendeversuch, der nicht abgeschlossen
+    /// ist: (Kennung, Versuch).
+    pub fn entwuerfe_im_versand(&self, konto_id: &str) -> Ergebnis<Vec<(String, Versand)>> {
+        let mut abfrage = self.verbindung().prepare(
+            "SELECT id, versand_message_id, versand_am FROM entwuerfe
+             WHERE konto_id = ?1 AND zustand <> 'beendet' AND versand_message_id IS NOT NULL
+             ORDER BY versand_am",
+        )?;
+        Ok(abfrage
+            .query_map([konto_id], |zeile| {
+                Ok((
+                    zeile.get(0)?,
+                    Versand {
+                        message_id: zeile.get(1)?,
+                        am: zeile.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Entwürfe, deren letzte Fassung der Server nicht kennt.
@@ -899,6 +959,57 @@ mod tests {
         assert_eq!(s.entwuerfe_offene("k1").expect("offene").len(), 1);
         assert!(s.entwurf_kopien_ueberholte("k1").expect("keine").is_empty());
         assert_eq!(s.entwuerfe_hochzuladende("k1").expect("offen"), ["e"]);
+    }
+
+    #[test]
+    fn ein_sendeversuch_steht_bis_er_geklaert_ist() {
+        let mut s = speicher();
+        s.entwurf_schreiben(&kopf("e"), &felder("eins"), 1, 10)
+            .expect("neu");
+        assert!(
+            s.entwurf_versand_vormerken("e", "v.e.1@rustymail", 50)
+                .expect("vormerken")
+        );
+        // Ein zweiter Versuch, solange der erste offen ist: nein.
+        assert!(
+            !s.entwurf_versand_vormerken("e", "v.e.2@rustymail", 60)
+                .expect("zweiter")
+        );
+        let versand = Versand {
+            message_id: "v.e.1@rustymail".into(),
+            am: 50,
+        };
+        assert_eq!(
+            s.entwurf("e").expect("lesen").expect("da").versand,
+            Some(versand.clone())
+        );
+        assert_eq!(
+            s.entwuerfe_im_versand("k1").expect("Liste"),
+            [("e".to_owned(), versand)]
+        );
+        // Weiterschreiben löscht ihn nicht: Geklärt wird er ausdrücklich.
+        s.entwurf_schreiben(&kopf("e"), &felder("zwei"), 2, 20)
+            .expect("weiter");
+        assert!(
+            s.entwurf("e")
+                .expect("lesen")
+                .expect("da")
+                .versand
+                .is_some()
+        );
+
+        s.entwurf_versand_vergessen("e").expect("vergessen");
+        assert!(s.entwuerfe_im_versand("k1").expect("Liste").is_empty());
+        assert!(
+            s.entwurf_versand_vormerken("e", "v.e.3@rustymail", 70)
+                .expect("neu")
+        );
+        s.entwurf_beenden("e", 80).expect("beenden");
+        assert!(s.entwuerfe_im_versand("k1").expect("Liste").is_empty());
+        assert!(
+            !s.entwurf_versand_vormerken("e", "v.e.4@rustymail", 90)
+                .expect("beendet")
+        );
     }
 
     #[test]

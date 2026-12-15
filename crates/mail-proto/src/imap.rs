@@ -1175,6 +1175,20 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    async fn gesendet_ordner_anlegen(&self) -> Ergebnis<String> {
+        // „Sent" aus demselben Grund wie „Drafts" oben.
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            match sitzung.create("Sent").await {
+                Ok(()) => Ok("Sent".to_owned()),
+                Err(async_imap::error::Error::No(_)) => {
+                    sitzung.create("INBOX.Sent").await.map_err(uebersetze)?;
+                    Ok("INBOX.Sent".to_owned())
+                }
+                Err(fehler) => Err(uebersetze(fehler)),
+            }
+        })
+    }
+
     async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()> {
         let mut klient = self.postausgang().await?;
 

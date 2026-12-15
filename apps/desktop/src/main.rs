@@ -4478,6 +4478,7 @@ impl Postfach {
             .w_full()
             .px_8()
             .py_6()
+            .children(self.versand_hinweis(cx))
             .child(leise(absender, cx))
             .child(zeile("An", &maske.an, cx));
 

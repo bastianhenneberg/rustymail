@@ -31,6 +31,7 @@ pub mod registrierung;
 pub mod schreiben;
 pub mod suche;
 pub mod tresor;
+mod versand;
 
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
@@ -51,6 +52,8 @@ pub use schreiben::{
     medientyp_raten,
 };
 pub use tresor::Tresor;
+#[cfg(feature = "test-support")]
+pub use versand::{Sendestelle, absturz_vormerken};
 
 /// Der feste Filter für jeden Logger einer Hülle — siehe
 /// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen

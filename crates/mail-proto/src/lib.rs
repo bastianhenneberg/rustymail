@@ -351,6 +351,14 @@ pub trait Kontobackend: Send + Sync {
     /// wenn der Server keinen hat.
     async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String>;
 
+    /// Legt den Gesendet-Ordner an und gibt seine Kennung zurück. Nur rufen,
+    /// wenn der Server keinen hat. Ohne ihn liegt keine Kopie des Gesendeten
+    /// beim Server — und nach einem Absturz beim Senden lässt sich nicht
+    /// mehr feststellen, ob die Mail draussen ist (Bug #1851).
+    async fn gesendet_ordner_anlegen(&self) -> Ergebnis<String> {
+        Err(Protokollfehler::NochNichtGebaut("Gesendet-Ordner anlegen"))
+    }
+
     /// Verschickt eine fertige Nachricht.
     ///
     /// `absender` ist der Umschlag-Absender (SMTP `MAIL FROM`), nicht die
