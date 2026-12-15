@@ -14,6 +14,7 @@
 mod browseranmeldung;
 mod entwuerfe;
 mod lauscher;
+mod ziehen;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -58,7 +59,7 @@ const SUCHTREFFER: u32 = 100;
 /// ist für sich festgeschrieben.
 const NACHBAU_STAPEL: u32 = 200;
 
-actions!(rustymail, [SucheOeffnen]);
+actions!(rustymail, [SucheOeffnen, Rueckgaengig]);
 
 /// Größe des Absenderbilds im Lesebereich.
 const AVATAR: f32 = 36.0;
@@ -90,7 +91,12 @@ gpui_kit::assets::icon_assets!(
         TriangleAlert,
         ExternalLink,
         Search,
-        X
+        X,
+        AlarmClock,
+        Undo2,
+        CalendarDays,
+        ChevronLeft,
+        ChevronRight
     ]
 );
 
@@ -160,6 +166,9 @@ fn main() {
             KeyBinding::new("ctrl-f", SucheOeffnen, Some("Postfach")),
             KeyBinding::new("/", SucheOeffnen, Some("Postfach && !Input")),
             KeyBinding::new("escape", Escape, Some("Postfach && !Input")),
+            // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
+            // letzten Umzug.
+            KeyBinding::new("ctrl-z", Rueckgaengig, Some("Postfach && !Input")),
         ]);
         // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
         // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
@@ -1057,6 +1066,8 @@ struct Postfach {
     /// ankommen, wenn kein Feld den Fokus hat.
     fokus: FocusHandle,
     _suche: Subscription,
+    /// Auswahl, Ziehen, Rückgängig, Schlummern (`ziehen.rs`).
+    ziehen: ziehen::Ziehen,
 }
 
 impl Postfach {
@@ -1144,6 +1155,7 @@ impl Postfach {
             gespraech_ordner: None,
             fokus,
             _suche: suche,
+            ziehen: Default::default(),
         };
         let selbst = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
@@ -3027,6 +3039,9 @@ impl Render for Postfach {
                 cx.listener(|dies, _: &SucheOeffnen, window, cx| dies.suche_oeffnen(window, cx)),
             )
             .on_action(cx.listener(|dies, _: &Escape, window, cx| dies.suche_beenden(window, cx)))
+            .on_action(
+                cx.listener(|dies, _: &Rueckgaengig, window, cx| dies.rueckgaengig(window, cx)),
+            )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.spalte_konten(cx))
@@ -3147,24 +3162,22 @@ impl Postfach {
                         _ => ordner.ungelesen,
                     };
                     let id = ordner.id.clone();
-                    gruppe = gruppe.child(
-                        self.seitenzeile(
-                            ElementId::from(("ordner", stelle)),
-                            ordner_symbol(&ordner.rolle),
-                            ordner_anzeigename(ordner),
-                            zahl,
-                            ordner_offen,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |dies, _, window, cx| {
-                                if dies.einstellungen.is_some() {
-                                    dies.einstellungen_schliessen(cx);
-                                }
-                                dies.ordner_waehlen(id.clone(), window, cx)
-                            },
-                        )),
+                    let zeile = self.seitenzeile(
+                        ElementId::from(("ordner", stelle)),
+                        ordner_symbol(&ordner.rolle),
+                        ordner_anzeigename(ordner),
+                        zahl,
+                        ordner_offen,
+                        cx,
                     );
+                    gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
+                        move |dies, _, window, cx| {
+                            if dies.einstellungen.is_some() {
+                                dies.einstellungen_schliessen(cx);
+                            }
+                            dies.ordner_waehlen(id.clone(), window, cx)
+                        },
+                    )));
                 }
             }
             liste = liste.child(gruppe);
@@ -3421,9 +3434,16 @@ impl Postfach {
             .border_r_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
-            .child(kopf)
+            // Bei einer Auswahl tritt ihre Leiste an die Stelle des Kopfs —
+            // gleich hoch, damit keine Zeile unter dem Zeiger wegrutscht.
+            .child(match self.auswahl_kopf(cx) {
+                Some(auswahl) => auswahl,
+                None => kopf.into_any_element(),
+            })
             .child(suchzeile)
+            .children(self.kalender_zeile(cx))
             .child(liste)
+            .children(self.rueckgaengig_leiste(cx))
     }
 
     /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
@@ -3568,7 +3588,8 @@ impl Postfach {
         let thread = &self.threads[stelle];
         let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
             || self.zeile_ist_maske(&thread.thread_id);
-        let id = thread.thread_id.clone();
+        let ausgewaehlt = self.ist_ausgewaehlt(&thread.thread_id);
+        let gezogen = self.gezogen_fuer(stelle);
         let theme = cx.theme();
 
         // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
@@ -3593,8 +3614,11 @@ impl Postfach {
             .overflow_hidden()
             .border_b_1()
             .border_color(theme.border.opacity(0.5))
-            .when(offen, |zeile| zeile.bg(theme.list_active))
-            .when(!offen, |zeile| {
+            .when(offen || ausgewaehlt, |zeile| zeile.bg(theme.list_active))
+            .when(ausgewaehlt, |zeile| {
+                zeile.border_l_2().border_color(theme.primary)
+            })
+            .when(!offen && !ausgewaehlt, |zeile| {
                 zeile.hover(|stil| stil.bg(theme.list_hover))
             })
             .cursor_pointer()
@@ -3618,8 +3642,16 @@ impl Postfach {
                                     })
                                     .child(thread.betreff.clone()),
                             )
-                            .child(
-                                div()
+                            .child(match thread.schlummert_bis {
+                                // Was schläft, zeigt, wann es wiederkommt.
+                                Some(bis) => h_flex()
+                                    .flex_shrink_0()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(theme.warning)
+                                    .child(Icon::new(Symbol::AlarmClock).xsmall())
+                                    .child(format!("bis {}", zeitpunkt(bis))),
+                                None => h_flex()
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(if thread.ungelesen {
@@ -3628,7 +3660,7 @@ impl Postfach {
                                         theme.muted_foreground
                                     })
                                     .child(zeitpunkt(thread.letzte_nachricht_am)),
-                            ),
+                            }),
                     )
                     .child(
                         h_flex()
@@ -3662,8 +3694,13 @@ impl Postfach {
                             }),
                     ),
             )
-            .on_click(cx.listener(move |dies, _, window, cx| {
-                dies.gespraech_waehlen(id.clone(), window, cx)
+            .when_some(gezogen, |zeile, gezogen| {
+                zeile.on_drag(gezogen, |gezogen, griff, _, cx| {
+                    cx.new(|_| ziehen::Ziehbild::von(gezogen, griff))
+                })
+            })
+            .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
+                dies.zeile_geklickt(stelle, ereignis, window, cx)
             }))
     }
 
@@ -3743,6 +3780,7 @@ impl Postfach {
                     cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
                 ),
             )
+            .child(self.schlummer_knopf("schlummern", false, cx))
             .child(trennstrich(cx))
             .child(
                 werkzeug(
@@ -5578,6 +5616,7 @@ fn ordner_anzeigename(ordner: &OrdnerAnsicht) -> String {
         Ordnerrolle::Archiv => "Archiv",
         Ordnerrolle::Spam => "Spam",
         Ordnerrolle::Papierkorb => "Papierkorb",
+        Ordnerrolle::Schlummern => "Schlummern",
         Ordnerrolle::Sonstiger => return ordner.beschriftung.clone(),
     }
     .to_owned()
@@ -5591,6 +5630,7 @@ fn ordner_symbol(rolle: &Ordnerrolle) -> Symbol {
         Ordnerrolle::Archiv => Symbol::Archive,
         Ordnerrolle::Spam => Symbol::OctagonAlert,
         Ordnerrolle::Papierkorb => Symbol::Trash,
+        Ordnerrolle::Schlummern => Symbol::AlarmClock,
         Ordnerrolle::Sonstiger => Symbol::Folder,
     }
 }
@@ -5601,9 +5641,10 @@ fn ordner_rang(rolle: &Ordnerrolle) -> u8 {
         Ordnerrolle::Entwuerfe => 1,
         Ordnerrolle::Gesendet => 2,
         Ordnerrolle::Archiv => 3,
-        Ordnerrolle::Spam => 4,
-        Ordnerrolle::Papierkorb => 5,
-        Ordnerrolle::Sonstiger => 6,
+        Ordnerrolle::Schlummern => 4,
+        Ordnerrolle::Spam => 5,
+        Ordnerrolle::Papierkorb => 6,
+        Ordnerrolle::Sonstiger => 7,
     }
 }
 
