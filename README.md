@@ -250,7 +250,9 @@ Positionen); Inline-Stile bleiben, an ihnen hängt die Gestaltung. Bilder
 werden eingebettet: „Bild einfügen“, `data:`-Bilder, und fremde
 `http(s)`-Bilder auf Wunsch einmal mit „Bilder übernehmen“. Grenzen: PNG,
 JPEG oder GIF, höchstens 1 MB und 2000 Pixel je Seite; breiter als 600 Pixel
-wird es kleiner angezeigt. Die Bilder liegen als Blob in der Datenbank
+wird es kleiner angezeigt. Beim Versand bekommt jedes Bild zusätzlich
+`max-width:100%;height:auto`, damit es auf schmalen Bildschirmen nicht
+hinausläuft. Die Bilder liegen als Blob in der Datenbank
 (`signatur_bilder`), wie die Dateien eines Entwurfs.
 
 Eine Mail mit HTML-Signatur geht als `multipart/alternative`: `text/plain`
