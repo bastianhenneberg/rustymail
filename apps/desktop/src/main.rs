@@ -115,7 +115,19 @@ impl AssetSource for Bestand {
 type Symbol = gpui_kit::assets::IconName;
 
 fn main() {
-    tracing_subscriber::fmt::init();
+    // Wie `fmt::init()`, aber mit dem festen Filter des Kerns: Die Kisten,
+    // die mit dem Server sprechen, melden höchstens `debug`, auch bei
+    // RUST_LOG=trace. Auf `trace` stünde dort die Anmeldung mit Passwort.
+    {
+        use tracing_subscriber::prelude::*;
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::from_default_env())
+            .with(tracing_subscriber::filter::filter_fn(|meldung| {
+                mail_core::protokoll_erlaubt(meldung.target(), *meldung.level())
+            }))
+            .with(tracing_subscriber::fmt::layer())
+            .init();
+    }
 
     // Der Kern ist tokio-Code: async-imap, reqwest und die Zeitgeber
     // erwarten eine tokio-Laufzeit. GPUI hat einen eigenen Ausführer und
