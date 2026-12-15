@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
@@ -185,5 +186,21 @@ class PostfachScreenTest {
         val zeilen = listOf(zeile("s", betreff = "Später").copy(schlummertBis = morgen))
         compose.setContent { PostfachScreen(zustand.copy(zeilen = zeilen), aktionen) }
         compose.onNodeWithText("bis ", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun eine_zurueckgeholte_zeile_wird_nicht_gleich_wieder_weggewischt() {
+        var stand by mutableStateOf(zustand)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Alt").performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        assertEquals(listOf(listOf("b") to Ziel.ARCHIV), weggeraeumt)
+        // Die Zeile geht, und nach „Rückgängig" kommt sie mit demselben Schlüssel zurück.
+        stand = stand.copy(zeilen = stand.zeilen.filter { it.threadId != "b" })
+        compose.waitForIdle()
+        stand = zustand
+        compose.waitForIdle()
+        compose.onNodeWithText("Alt").assertIsDisplayed()
+        assertEquals(1, weggeraeumt.size)
     }
 }
