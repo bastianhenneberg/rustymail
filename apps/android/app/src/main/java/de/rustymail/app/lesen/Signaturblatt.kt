@@ -24,7 +24,9 @@ fun Signaturblatt(
     val dokument =
         remember(html) {
             Abschottung.dokument(
-                "<!DOCTYPE html><html><head></head><body style=\"margin:8px;background:#fff\">$html</body></html>",
+                // Wie im Versand: Bilder nie breiter als das Blatt.
+                "<!DOCTYPE html><html><head><style>img{max-width:100%;height:auto}</style></head>" +
+                    "<body style=\"margin:8px;background:#fff\">$html</body></html>",
                 fremdeErlaubt = false,
             )
         }
