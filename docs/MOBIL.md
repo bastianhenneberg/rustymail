@@ -76,6 +76,19 @@ ein relativer `storeFile` liegt neben der Datei. Fehlt sie, entsteht
 Repo — das Passwort steht im AI Brain (Projekt rustymail). Ohne diesen Schlüssel
 lässt sich eine installierte App nicht mehr aktualisieren.
 
+Sicherung: Der Keystore liegt base64-kodiert als Secret „Android Upload-Keystore
+(p12, base64)“ im AI Brain (Projekt rustymail), das Passwort als Credential
+„Android Upload-Schlüssel (Release-Signierung)“. Zurückholen: Secret mit
+`get-secret-tool` holen, in eine Datei schreiben, ohne den Wert in eine
+Befehlszeile zu geben, mit `base64 -d` nach
+`~/.local/share/rustymail-signing/rustymail-upload.p12` dekodieren (Ordner 700,
+Datei 600) und `signing.properties` wie oben neu anlegen. Prüfen:
+`keytool -list -v` muss den SHA-256 zeigen, den `apksigner verify --print-certs`
+für das installierte APK meldet.
+
+Fassung: `versionCode` ist `git rev-list --count HEAD`, `versionName` der kurze
+Commit. Ohne git bleibt der Code 1.
+
 ## iOS, wenn ein Mac da ist
 
 ```sh

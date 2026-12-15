@@ -53,6 +53,24 @@ val signierung: Properties? =
             werte
         }
 
+/**
+ * Fassung aus git: versionCode ist die Zahl der Commits bis HEAD, versionName
+ * der kurze Commit. So steigt der Code mit jedem Stand, und jedes spätere APK
+ * lässt sich über das installierte spielen. Ohne git (etwa ein entpacktes
+ * Archiv) bleibt es bei 1.
+ */
+fun git(vararg argumente: String): String? =
+    runCatching {
+        providers
+            .exec {
+                commandLine("git", *argumente)
+                isIgnoreExitValue = true
+            }.standardOutput.asText
+            .get()
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
 android {
     namespace = "de.rustymail.app"
     compileSdk = 37
@@ -61,8 +79,8 @@ android {
         applicationId = "de.rustymail.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+        versionName = git("rev-parse", "--short", "HEAD") ?: "0.1.0"
         resValue("string", "app_name", if (testserver) "RustyMail (Testserver)" else "RustyMail")
 
         // Nur die Architekturen, für die build.sh den Kern baut: Anderswo
