@@ -24,13 +24,15 @@ pub async fn holen(adresse: &str) -> Ergebnis<(Vec<u8>, String)> {
     }
 
     crate::tls::anbieter_sicherstellen();
-    let klient = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("RustyMail")
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(|fehler| Protokollfehler::Unerwartet(fehler.to_string()))?;
+    let klient = crate::tls::http_klient(
+        crate::tls::Vertrauen::Plattform,
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .user_agent("RustyMail")
+            .referer(false)
+            .redirect(reqwest::redirect::Policy::limited(5)),
+    )
+    .map_err(Protokollfehler::Unerwartet)?;
 
     let mut antwort = klient
         .get(adresse.trim())

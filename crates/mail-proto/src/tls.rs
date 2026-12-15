@@ -75,6 +75,39 @@ pub fn einrichtung(vertrauen: Vertrauen) -> Result<Arc<ClientConfig>, rustls::Er
     }
 }
 
+/// Die Einrichtung für HTTP (JMAP, Browser-Anmeldung, fremde Bilder):
+/// dieselbe wie für IMAP und SMTP, dazu ALPN für HTTP/2.
+///
+/// **Warum reqwest nicht seine eigene baut.** Mit `rustls-no-provider`
+/// zieht reqwest den Plattform-Prüfer selbst — in seiner eigenen Fassung,
+/// mit eigenem globalem Zustand. Auf Android richtet die App beim Start nur
+/// den Prüfer ein, den dieses Modul benutzt; ein zweiter bliebe dort
+/// uneingerichtet, und jeder HTTP-Aufruf scheiterte an TLS (#1858). Mit
+/// `use_preconfigured_tls` gibt es nur noch einen Prüfer, und er ist auf
+/// allen Plattformen derselbe wie beim Mailabruf.
+///
+/// ALPN gehört nur hierher: Ein IMAP-Server, dem man `h2` anbietet, darf
+/// die Verbindung ablehnen.
+pub fn http_einrichtung(vertrauen: Vertrauen) -> Result<ClientConfig, rustls::Error> {
+    let mut einrichtung = ClientConfig::clone(&*einrichtung(vertrauen)?);
+    einrichtung.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(einrichtung)
+}
+
+/// Ein HTTP-Klient mit [`http_einrichtung`]. `bauer` trägt, was je Zweck
+/// verschieden ist (Fristen, Weiterleitungen, Kennung).
+pub fn http_klient(
+    vertrauen: Vertrauen,
+    bauer: reqwest::ClientBuilder,
+) -> Result<reqwest::Client, String> {
+    let einrichtung =
+        http_einrichtung(vertrauen).map_err(|fehler| format!("TLS nicht einrichtbar: {fehler}"))?;
+    bauer
+        .tls_backend_preconfigured(einrichtung)
+        .build()
+        .map_err(|fehler| fehler.to_string())
+}
+
 /// Der ungeprüfte Weg steht absichtlich in einem eigenen, feature-geschalteten
 /// Modul und nicht als Flagge an einer Funktion: Eine Flagge kann man
 /// versehentlich setzen, ein Feature muss jemand in eine Cargo.toml
@@ -167,6 +200,26 @@ mod tests {
             rustls::crypto::CryptoProvider::get_default().is_some(),
             "kein Krypto-Anbieter im Prozess — jeder Netzzugriff bricht mit `No provider set` ab"
         );
+    }
+
+    #[test]
+    fn http_bekommt_alpn_imap_nicht() {
+        let http = http_einrichtung(Vertrauen::Plattform).expect("HTTP-Einrichtung");
+        assert_eq!(
+            http.alpn_protocols,
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        );
+        let imap = einrichtung(Vertrauen::Plattform).expect("IMAP-Einrichtung");
+        assert!(
+            imap.alpn_protocols.is_empty(),
+            "der Klon für HTTP darf die geteilte Einrichtung nicht verändern"
+        );
+    }
+
+    #[test]
+    fn http_klient_entsteht_mit_eigener_einrichtung() {
+        let klient = http_klient(Vertrauen::Plattform, reqwest::Client::builder());
+        assert!(klient.is_ok(), "{klient:?}");
     }
 
     #[test]

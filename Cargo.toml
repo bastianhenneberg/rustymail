@@ -48,7 +48,7 @@ async-imap = "0.12.0"
 # zieht aws-lc-rs (derselbe Anbieter-Konflikt wie bei mail-send), und die
 # paar Methodenaufrufe, die ein Mail-Client braucht, sind ueberschaubar —
 # Mailbox/get, Email/query, Email/get, Email/set. Dafuer reicht HTTP+JSON.
-reqwest = { version = "0.13", default-features = false, features = ["json", "http2", "rustls-no-provider", "rustls-native-certs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "http2", "rustls-no-provider"] }
 # `rustls-no-provider` ist der Punkt: reqwest waehlt dann KEINEN eigenen
 # Krypto-Anbieter, sondern nimmt den des Prozesses — also unser `ring`.
 # Mit dem gewoehnlichen `rustls`-Feature kaeme aws-lc-rs mit, und rustls

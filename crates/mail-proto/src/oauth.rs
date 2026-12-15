@@ -245,13 +245,15 @@ async fn token_holen(
         // dem Leser der Meldung auch nicht.
         Protokollfehler::NichtErreichbar(format!("Anmeldedienst: {}", fehler.without_url()))
     };
-    let klient = reqwest::Client::builder()
-        .timeout(FRIST)
-        // Ein Token-Endpunkt leitet nicht weiter. Täte er es, ginge das
-        // Refresh-Token an eine Adresse, die niemand geprüft hat.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(nicht_erreichbar)?;
+    let klient = crate::tls::http_klient(
+        crate::tls::Vertrauen::Plattform,
+        reqwest::Client::builder()
+            .timeout(FRIST)
+            // Ein Token-Endpunkt leitet nicht weiter. Täte er es, ginge das
+            // Refresh-Token an eine Adresse, die niemand geprüft hat.
+            .redirect(reqwest::redirect::Policy::none()),
+    )
+    .map_err(|grund| Protokollfehler::NichtErreichbar(format!("Anmeldedienst: {grund}")))?;
 
     let mut formular = reqwest::Url::parse("http://formular.invalid")
         .map_err(|fehler| Protokollfehler::Unerwartet(fehler.to_string()))?;
