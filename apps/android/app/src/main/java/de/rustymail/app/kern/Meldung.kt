@@ -10,6 +10,7 @@ fun Throwable.alsMeldung(): String =
     when (this) {
         is Fehler.NichtErreichbar -> "Der Server ist nicht erreichbar: $grund"
         is Fehler.AnmeldungAbgelehnt -> "Die Anmeldung wurde abgelehnt: $grund"
+        is Fehler.Unerwartet -> "Der Server antwortet unerwartet: $grund"
         is Fehler.Speicher -> "Der Speicher auf dem Gerät meldet: $grund"
         is Fehler.NichtGefunden -> "Nicht gefunden: $was"
         is Fehler.NochNichtGebaut -> "Das gibt es noch nicht: $was"

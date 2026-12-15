@@ -18,6 +18,13 @@ pub enum Fehler {
     #[error("Anmeldung abgelehnt: {grund}")]
     AnmeldungAbgelehnt { grund: String },
 
+    /// Der Server war erreichbar, hat aber geantwortet, wie es nicht sein
+    /// darf — kein STARTTLS, ein Sitzungsdokument ohne Konto, eine Antwort
+    /// ohne Inhalt. Nochmal versuchen ändert daran nichts; die Person
+    /// braucht den Grund, um die Einstellung oder den Anbieter zu prüfen.
+    #[error("Unerwartete Antwort vom Server: {grund}")]
+    Unerwartet { grund: String },
+
     /// Die Mitte (AI Brain) antwortet nicht. Der letzte gute Stand gilt weiter,
     /// aber Schreibvorgänge dorthin müssen warten.
     #[error("Die Mitte antwortet nicht: {grund}")]
@@ -62,9 +69,7 @@ impl From<mail_proto::Protokollfehler> for Fehler {
         match fehler {
             P::NichtErreichbar(grund) => Self::NichtErreichbar { grund },
             P::AnmeldungAbgelehnt(grund) => Self::AnmeldungAbgelehnt { grund },
-            P::Unerwartet(grund) => Self::NichtErreichbar {
-                grund: format!("unerwartete Antwort: {grund}"),
-            },
+            P::Unerwartet(grund) => Self::Unerwartet { grund },
             P::NochNichtGebaut(was) => Self::NochNichtGebaut {
                 was: was.to_owned(),
             },
@@ -77,5 +82,32 @@ impl Fehler {
         Self::NochNichtGebaut {
             was: was.to_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Fehler;
+    use mail_proto::Protokollfehler;
+
+    /// Bug #1860: Eine Antwort, die nicht passt, ist kein Netzaussetzer.
+    #[test]
+    fn eine_unerwartete_antwort_ist_nicht_unerreichbar() {
+        let fehler = Fehler::from(Protokollfehler::Unerwartet(
+            "localhost:3143 bietet kein STARTTLS an".to_owned(),
+        ));
+        assert!(matches!(fehler, Fehler::Unerwartet { .. }), "{fehler:?}");
+        assert_eq!(
+            fehler.to_string(),
+            "Unerwartete Antwort vom Server: localhost:3143 bietet kein STARTTLS an"
+        );
+        // Gegenprobe: Ein echter Netzfehler bleibt, was er war.
+        let weg = Fehler::from(Protokollfehler::NichtErreichbar(
+            "Zeitüberschreitung".to_owned(),
+        ));
+        assert_eq!(
+            weg.to_string(),
+            "Postfach nicht erreichbar: Zeitüberschreitung"
+        );
     }
 }
