@@ -85,8 +85,10 @@ fun OriginalScreen(
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
                 val dunkel = MaterialTheme.colorScheme.surface.luminance() < HALB
+                val erlaubt = zustand.fremdeErlaubt
+                val dokument = remember(html, erlaubt) { Abschottung.dokument(html, erlaubt) }
                 Mailblatt(
-                    Abschottung.vorbereiten(html, zustand.fremdeErlaubt),
+                    dokument,
                     dunkel,
                     aktionen::anfrage,
                 ) { verweis = it }
@@ -122,7 +124,7 @@ private fun FremdeBilder(laden: () -> Unit) {
  */
 @Composable
 private fun Mailblatt(
-    html: String,
+    dokument: Abschottung.Antwort,
     dunkel: Boolean,
     anfrage: (String) -> Abschottung.Antwort,
     verweis: (String) -> Unit,
@@ -155,9 +157,10 @@ private fun Mailblatt(
         },
         update = { blatt ->
             // Nur neu laden, wenn sich das Dokument geändert hat (Zustimmung zu Bildern).
-            if (blatt.tag != html) {
-                blatt.tag = html
-                blatt.loadDataWithBaseURL(Abschottung.BASIS, html, "text/html", "utf-8", null)
+            val wand = blatt.webViewClient as Wand
+            if (wand.dokument !== dokument) {
+                wand.dokument = dokument
+                blatt.loadUrl(Abschottung.BASIS)
             }
         },
         modifier = Modifier.fillMaxSize(),
@@ -172,20 +175,33 @@ internal class Wand(
     private val anfrage: (String) -> Abschottung.Antwort,
     private val verweis: (String) -> Unit,
 ) : WebViewClient() {
+    /** Was unter [Abschottung.BASIS] als Hauptseite kommt. Gesetzt vom Hauptthread, gelesen im Netzfaden. */
+    @Volatile var dokument: Abschottung.Antwort? = null
+
     override fun shouldInterceptRequest(
         view: WebView?,
         request: WebResourceRequest,
-    ): WebResourceResponse = beantworten(request.url.toString())
+    ): WebResourceResponse {
+        val adresse = request.url.toString()
+        val antwort =
+            if (request.isForMainFrame && adresse == Abschottung.BASIS) {
+                dokument ?: Abschottung.Antwort.ABGELEHNT
+            } else {
+                anfrage(adresse)
+            }
+        return antwort.alsAntwort()
+    }
 
-    fun beantworten(adresse: String): WebResourceResponse {
-        val antwort = anfrage(adresse)
+    private fun Abschottung.Antwort.alsAntwort(): WebResourceResponse {
+        val kopf = mutableMapOf("Cache-Control" to "no-store")
+        richtlinie?.let { kopf["Content-Security-Policy"] = it }
         return WebResourceResponse(
-            antwort.medientyp,
-            null,
-            antwort.status,
-            if (antwort.status == Abschottung.OK) "OK" else "Forbidden",
-            mapOf("Cache-Control" to "no-store"),
-            ByteArrayInputStream(antwort.inhalt),
+            medientyp,
+            if (medientyp == "text/html") "UTF-8" else null,
+            status,
+            if (status == Abschottung.OK) "OK" else "Forbidden",
+            kopf,
+            ByteArrayInputStream(inhalt),
         )
     }
 

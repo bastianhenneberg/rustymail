@@ -49,12 +49,8 @@ object Abschottung {
         html: String,
         fremdeErlaubt: Boolean,
     ): String {
-        val bilder = if (fremdeErlaubt) "https: http: data: https://$CID_HOST" else "data: https://$CID_HOST"
-        val richtlinie =
-            "default-src 'none'; img-src $bilder; style-src 'unsafe-inline'; " +
-                "font-src 'none'; script-src 'none'; form-action 'none'; base-uri 'none'"
         val meta =
-            """<meta http-equiv="Content-Security-Policy" content="$richtlinie">""" +
+            """<meta http-equiv="Content-Security-Policy" content="${richtlinie(fremdeErlaubt)}">""" +
                 """<meta name="viewport" content="width=device-width, initial-scale=1">"""
         val umgeschrieben =
             CID.replace(html) { treffer ->
@@ -68,6 +64,29 @@ object Abschottung {
         return umgeschrieben.replaceRange(stelle, stelle, einschub)
     }
 
+    /** Ohne Zustimmung nur Inline-Bilder und `data:`; Skript, Schriften, Formulare nie. */
+    fun richtlinie(fremdeErlaubt: Boolean): String {
+        val bilder = if (fremdeErlaubt) "https: http: data: https://$CID_HOST" else "data: https://$CID_HOST"
+        return "default-src 'none'; img-src $bilder; style-src 'unsafe-inline'; " +
+            "font-src 'none'; script-src 'none'; form-action 'none'; base-uri 'none'"
+    }
+
+    /**
+     * Das Dokument selbst. Die WebView lädt [BASIS], und die Wand antwortet
+     * darauf — und nur als Hauptseite — hiermit, die CSP auch als Kopfzeile.
+     * `loadDataWithBaseURL` ging nicht: Die WebView fragt dafür eine
+     * `data:`-Adresse an, und die lehnt die Wand ab wie alles Unbekannte.
+     */
+    fun dokument(
+        html: String,
+        fremdeErlaubt: Boolean,
+    ) = Antwort(
+        OK,
+        "text/html",
+        vorbereiten(html, fremdeErlaubt).toByteArray(Charsets.UTF_8),
+        richtlinie(fremdeErlaubt),
+    )
+
     const val OK = 200
     private const val VERBOTEN = 403
 
@@ -76,6 +95,8 @@ object Abschottung {
         val status: Int,
         val medientyp: String,
         val inhalt: ByteArray,
+        /** Die CSP als Kopfzeile, beim Dokument. */
+        val richtlinie: String? = null,
     ) {
         companion object {
             val ABGELEHNT = Antwort(VERBOTEN, "text/plain", ByteArray(0))
