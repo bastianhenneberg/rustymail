@@ -363,7 +363,15 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
             .text_color(theme.danger)
             .text_sm()
             .child(Icon::new(Symbol::OctagonAlert).small())
-            .child(div().flex_1().whitespace_normal().child(warnung.text()))
+            // `min_w_0`: Sonst misst GPUI das Flex-Kind an seinem längsten
+            // Wort und lässt den Text rechts aus der Karte laufen.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .child(warnung.text()),
+            )
     });
 
     let karte = v_flex()
@@ -387,7 +395,7 @@ pub(crate) fn rueckfrage_zeichnen(frage: &Rueckfrage, cx: &mut Context<Postfach>
                 .child("Verweis öffnen?"),
         )
         .child(div().text_sm().child("Dieser Verweis führt zu:"))
-        .child(zeile)
+        .child(zeile.min_w_0())
         .children(warnungen)
         .child(
             h_flex()

@@ -3882,9 +3882,13 @@ impl Postfach {
                         ))
                     }),
             )
-            .when_some(self.zeiger_ziel.clone(), |spalte, ziel| {
-                spalte.child(verweis::statuszeile(ziel, cx))
-            })
+            // Unter der Rückfrage stünde die Statuszeile nur im Weg.
+            .when_some(
+                self.zeiger_ziel
+                    .clone()
+                    .filter(|_| self.verweis_frage.is_none()),
+                |spalte, ziel| spalte.child(verweis::statuszeile(ziel, cx)),
+            )
             .when_some(self.verweis_frage.as_ref(), |spalte, frage| {
                 spalte.child(verweis::rueckfrage_zeichnen(frage, cx))
             })
