@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -30,6 +32,45 @@ ktlint {
  */
 val testserver: Boolean = providers.gradleProperty("testserver").orNull == "true"
 
+/**
+ * Der Upload-Schlüssel liegt nie im Repo. `signing.properties` (storeFile,
+ * storePassword, keyAlias, keyPassword) steht unter
+ * ~/.local/share/rustymail-signing/ oder dort, wohin RUSTYMAIL_SIGNING zeigt.
+ * Fehlt sie, baut Release wie bisher unsigniert — CI und andere Rechner
+ * brechen nicht.
+ */
+val signierung: Properties? =
+    File(
+        providers.environmentVariable("RUSTYMAIL_SIGNING").orNull
+            ?: "${System.getProperty("user.home")}/.local/share/rustymail-signing/signing.properties",
+    ).takeIf { it.isFile }
+        ?.let { datei ->
+            val werte = Properties()
+            datei.inputStream().use { werte.load(it) }
+            // Relativ heisst: neben der Datei, nicht im Projekt.
+            val schluessel = File(werte.getProperty("storeFile"))
+            if (!schluessel.isAbsolute) werte.setProperty("storeFile", File(datei.parentFile, schluessel.path).path)
+            werte
+        }
+
+/**
+ * Fassung aus git: versionCode ist die Zahl der Commits bis HEAD, versionName
+ * der kurze Commit. So steigt der Code mit jedem Stand, und jedes spätere APK
+ * lässt sich über das installierte spielen. Ohne git (etwa ein entpacktes
+ * Archiv) bleibt es bei 1.
+ */
+fun git(vararg argumente: String): String? =
+    runCatching {
+        providers
+            .exec {
+                commandLine("git", *argumente)
+                isIgnoreExitValue = true
+            }.standardOutput.asText
+            .get()
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
 android {
     namespace = "de.rustymail.app"
     compileSdk = 37
@@ -38,8 +79,8 @@ android {
         applicationId = "de.rustymail.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+        versionName = git("rev-parse", "--short", "HEAD") ?: "0.1.0"
         resValue("string", "app_name", if (testserver) "RustyMail (Testserver)" else "RustyMail")
 
         // Nur die Architekturen, für die build.sh den Kern baut: Anderswo
@@ -59,6 +100,17 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    signingConfigs {
+        if (signierung != null) {
+            create("upload") {
+                storeFile = File(signierung.getProperty("storeFile"))
+                storePassword = signierung.getProperty("storePassword")
+                keyAlias = signierung.getProperty("keyAlias")
+                keyPassword = signierung.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             if (testserver) applicationIdSuffix = ".testserver"
@@ -67,6 +119,7 @@ android {
             optimization {
                 enable = true // R8: Code und Ressourcen schrumpfen
             }
+            signingConfigs.findByName("upload")?.let { signingConfig = it }
             // Keine eigenen Regeln: :core bringt die für JNA, die Bindings und
             // den Zertifikatsprüfer mit, jede andere Bibliothek ihre eigenen.
         }
