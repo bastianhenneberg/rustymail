@@ -75,8 +75,10 @@ fn kopf_lesen(roh: &[u8]) -> Result<Kopf, String> {
                 return Err("alter Eintrag ist kein UTF-16".to_owned());
             }
             let zeichen: Vec<u16> = alt
-                .chunks_exact(2)
-                .map(|paar| u16::from_le_bytes([paar[0], paar[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|paar| u16::from_le_bytes(*paar))
                 .collect();
             String::from_utf16(&zeichen)
                 .map(Kopf::Alt)
