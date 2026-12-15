@@ -1,0 +1,196 @@
+package de.rustymail.app.schreiben.editor
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.lesen.Abschottung
+import de.rustymail.app.lesen.Mailblatt
+
+/**
+ * Die Schreibfläche des formatierten Editors: Textfelder und dazwischen
+ * bewahrte Blöcke. Wie die Felder aussehen, legt [darstellen] fest; hier
+ * werden sie an Compose gehängt — samt Einfügen aus der Zwischenablage:
+ * HTML geht bereinigt durch den Kern ([beiHtml]), Text bleibt Text.
+ */
+@Composable
+fun Editorflaeche(
+    editor: Schreibeditor,
+    beiHtml: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    beschriftung: String = "Nachricht",
+) {
+    Column(modifier) {
+        for (teil in editor.teile) {
+            when (teil) {
+                is Editorteil.Feld -> Textteil(editor, teil.feld, beiHtml, beschriftung)
+                is Editorteil.Bewahrt -> Bewahrtteil(editor, teil)
+            }
+        }
+    }
+}
+
+// contentReceiver ist der Weg, eingefügtes HTML zu sehen, bevor das Textfeld
+// es zu Text macht. Er ist in foundation 1.12 noch als experimentell markiert.
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Textteil(
+    editor: Schreibeditor,
+    feld: Formatfeld,
+    beiHtml: (String) -> Unit,
+    beschriftung: String,
+) {
+    val farben = MaterialTheme.colorScheme
+    val dunkel = isSystemInDarkTheme()
+    val dichte = LocalDensity.current
+    val schrift = MaterialTheme.typography.bodyLarge
+    val html by rememberUpdatedState(beiHtml)
+    var breiteDp by remember(feld) { mutableFloatStateOf(0f) }
+    SideEffect {
+        val stil =
+            Feldstil(
+                schrift = schrift.fontSize.value,
+                dichte = dichte,
+                verweisfarbe = farben.primary,
+                markenfarbe = farben.onSurfaceVariant,
+                textfarbe = farben.onSurface,
+                dunkel = dunkel,
+                breiteDp = breiteDp,
+                bildmasse = editor::bildmasse,
+            )
+        if (feld.stil != stil) feld.stil = stil
+    }
+    val einfuegen =
+        remember(feld) {
+            htmlEmpfaenger { htmlText ->
+                editor.aktiv = feld
+                html(htmlText)
+            }
+        }
+    LaunchedEffect(feld) { snapshotFlow { feld.zustand.text }.collect { feld.nachziehen() } }
+    BasicTextField(
+        state = feld.zustand,
+        inputTransformation = feld.eingabe,
+        outputTransformation = feld.darstellung,
+        textStyle = schrift.copy(color = farben.onSurface),
+        cursorBrush = SolidColor(farben.primary),
+        onTextLayout = { ergebnis -> feld.layout = ergebnis },
+        decorator =
+            TextFieldDecorator { inneres ->
+                Box(Modifier.ueberlagerung(feld, farben.outline, editor::grafik)) { inneres() }
+            },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(vertical = 4.dp)
+                .onSizeChanged { breiteDp = it.width / dichte.density }
+                .onFocusChanged { if (it.isFocused) editor.aktiv = feld }
+                .contentReceiver(einfuegen)
+                .semantics { contentDescription = beschriftung },
+    )
+}
+
+/** Nimmt eingefügtes HTML ab und gibt es [weiter]; alles andere fügt das Textfeld selbst ein. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun htmlEmpfaenger(weiter: (String) -> Unit) =
+    ReceiveContentListener { inhalt ->
+        val clip = inhalt.clipEntry.clipData
+        val htmlText =
+            if (inhalt.hasMediaType(MediaType.HtmlText)) {
+                (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
+            } else {
+                null
+            }
+        if (htmlText == null) {
+            inhalt
+        } else {
+            weiter(htmlText)
+            null
+        }
+    }
+
+/** Eine Tabelle oder ein Layout: steht, wie es ist, und geht nur als Ganzes. */
+@Composable
+private fun Bewahrtteil(
+    editor: Schreibeditor,
+    teil: Editorteil.Bewahrt,
+) {
+    val html = (teil.block.art as? de.rustymail.kern.Blockart.Bewahrt)?.html ?: return
+    val form = MaterialTheme.shapes.small
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, form),
+    ) {
+        val dokument =
+            remember(html) {
+                Abschottung.dokument(
+                    "<!DOCTYPE html><html><head><style>img{max-width:100%;height:auto}</style></head>" +
+                        "<body style=\"margin:8px;background:#fff\">$html</body></html>",
+                    fremdeErlaubt = false,
+                )
+            }
+        Box(Modifier.background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(4.dp))) {
+            Mailblatt(
+                dokument,
+                dunkel = false,
+                anfrage = { adresse ->
+                    Abschottung.antworten(
+                        adresse,
+                        fremdeErlaubt = false,
+                        inline = { kennung -> editor.bild(kennung)?.let { Abschottung.Bild(it.medientyp, it.inhalt) } },
+                        fremd = { null },
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 260.dp),
+            ) { _ -> }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            Text(
+                "Bleibt, wie es ist",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(8.dp),
+            )
+            if (editor.teile.getOrNull(editor.teile.indexOf(teil) + 1) !is Editorteil.Feld) {
+                TextButton(onClick = { editor.absatzDanach(teil) }) { Text("Text darunter") }
+            }
+            TextButton(onClick = { editor.bewahrtEntfernen(teil) }) { Text("Entfernen") }
+        }
+    }
+}
