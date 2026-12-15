@@ -9,46 +9,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
-import de.rustymail.kern.Ausrichtung
-import de.rustymail.kern.Blockart
 import de.rustymail.kern.Inlinebild
-import de.rustymail.kern.Schriftgroesse
 import kotlin.math.roundToInt
-
-/** Einzug je Listenebene und je Zitatebene, in dp. */
-private const val LISTENEINZUG_DP = 20f
-private const val ZITATEINZUG_DP = 14f
-
-/**
- * Wie viel größer die Überschriften und Größen sind — wie im HTML des Kerns
- * bei 16 px Grundschrift: h1 24 px, h2 20.8 px, h3 18.4 px, klein 12 px, groß 18 px.
- */
-private val UEBERSCHRIFT = floatArrayOf(1.5f, 1.3f, 1.15f)
-private const val KLEIN = 0.75f
-private const val GROSS = 1.125f
-
-private fun faktor(
-    art: Blockart,
-    groesse: Schriftgroesse,
-): Float? =
-    when {
-        art is Blockart.Ueberschrift -> UEBERSCHRIFT[(art.stufe.toInt() - 1).coerceIn(0, UEBERSCHRIFT.lastIndex)]
-        groesse == Schriftgroesse.KLEIN -> KLEIN
-        groesse == Schriftgroesse.GROSS -> GROSS
-        else -> null
-    }
 
 /** Die Aufzählungszeichen, je Ebene reihum. */
 private val PUNKTE = listOf("• ", "◦ ", "▪ ")
@@ -67,22 +36,6 @@ internal fun marke(
 }
 
 /**
- * Wo eine Zeile im Modell steht ([anfang] bis [ende]) und wie weit die
- * Marken sie in der Ausgabe verschieben: um [vorher] bis zu ihrer eigenen
- * Marke, um [nachher] samt ihr.
- */
-private class Zeile(
-    val anfang: Int,
-    val ende: Int,
-    val vorher: Int,
-    val nachher: Int,
-) {
-    val ausAnfang get() = anfang + vorher
-    val ausEnde get() = ende + nachher
-    val markenlaenge get() = nachher - vorher
-}
-
-/**
  * Legt die Auszeichnung von [formtext] über den Text in [puffer]: Marken
  * vor Listenpunkte, Absatzformen, Läufe, Platz für Bilder. Gibt zurück, wo
  * was gelandet ist — für Zitatbalken und Bilder, die darüber gezeichnet werden.
@@ -95,6 +48,11 @@ internal fun darstellen(
     val anfaenge = formtext.zeilenanfaenge()
     val nummern = formtext.nummern()
     val zeilen = anfaenge.size
+    // Compose bricht an U+2028 nicht um, er erschiene als Kästchen. In der
+    // Darstellung wird er ein Umbruch; gleich lang, die Stellen bleiben.
+    formtext.text.forEachIndexed { i, zeichen ->
+        if (zeichen == ZEILENUMBRUCH) puffer.replace(i, i + 1, "\n")
+    }
     val marken = Array(zeilen) { marke(formtext.bloecke[it], nummern[it]) }
     // Von hinten, damit die vorderen Stellen gelten.
     for (z in zeilen - 1 downTo 0) {
@@ -107,10 +65,10 @@ internal fun darstellen(
             schub += marken[z].length
             Zeile(anfaenge[z], formtext.zeilenende(anfaenge[z]), vorher, schub)
         }
+    absaetzeDarstellen(puffer, formtext, orte, stil)
     val bilder = mutableListOf<Pair<Int, Inlinebild>>()
     for (z in 0 until zeilen) {
         val ort = orte[z]
-        absatzDarstellen(puffer, formtext.bloecke[z], ort, stil)
         if (ort.markenlaenge > 0) {
             puffer.addStyle(SpanStyle(color = stil.markenfarbe), ort.ausAnfang, ort.ausAnfang + ort.markenlaenge)
         }
@@ -123,51 +81,6 @@ internal fun darstellen(
         bilder,
     )
 }
-
-private fun absatzDarstellen(
-    puffer: TextFieldBuffer,
-    block: Blockform,
-    ort: Zeile,
-    stil: Feldstil,
-) {
-    val anfang = ort.ausAnfang
-    val ende = ort.ausEnde
-    if (ende <= anfang) return
-    val einzugDp = block.zitat.toFloat() * ZITATEINZUG_DP + (block.listenebene?.toFloat() ?: 0f) * LISTENEINZUG_DP
-    val ausrichtung =
-        when (block.ausrichtung) {
-            Ausrichtung.MITTE -> TextAlign.Center
-            Ausrichtung.RECHTS -> TextAlign.End
-            Ausrichtung.LINKS -> null
-        }
-    if (einzugDp > 0f || ort.markenlaenge > 0 || ausrichtung != null) {
-        val ersteZeile = with(stil.dichte) { einzugDp.dp.toSp().value }
-        // Die Marke hängt: Folgezeilen beginnen unter dem Text, nicht unter ihr.
-        val haengend = ort.markenlaenge * stil.schrift * MARKENBREITE
-        puffer.addStyle(
-            ParagraphStyle(
-                textAlign = ausrichtung ?: TextAlign.Unspecified,
-                textIndent = TextIndent(firstLine = ersteZeile.sp, restLine = (ersteZeile + haengend).sp),
-            ),
-            anfang,
-            ende,
-        )
-    }
-    val faktor = faktor(block.art, block.groesse)
-    if (faktor != null) {
-        puffer.addStyle(
-            SpanStyle(
-                fontSize = faktor.em,
-                fontWeight = if (block.art is Blockart.Ueberschrift) FontWeight.Bold else null,
-            ),
-            anfang,
-            ende,
-        )
-    }
-}
-
-/** Ungefähre Breite eines Zeichens der Marke, in Schriftgrößen. */
-private const val MARKENBREITE = 0.55f
 
 private fun laeufeDarstellen(
     puffer: TextFieldBuffer,

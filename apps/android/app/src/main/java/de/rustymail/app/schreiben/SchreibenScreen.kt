@@ -2,6 +2,7 @@ package de.rustymail.app.schreiben
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -82,7 +83,15 @@ fun SchreibenScreen(
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         } else {
-            Maske(inhalt, zustand.editor, zustand.signatur, aktionen, Modifier.padding(innen))
+            // Was der Scaffold unten schon abzieht (die Navigationsleiste), steckt
+            // auch im Abstand der Tastatur: verbraucht, sonst klafft eine Lücke.
+            Maske(
+                inhalt,
+                zustand.editor,
+                zustand.signatur,
+                aktionen,
+                Modifier.padding(innen).consumeWindowInsets(innen),
+            )
         }
     }
     zustand.versandUnklarSeit?.let { VersandUnklar(it, aktionen) }

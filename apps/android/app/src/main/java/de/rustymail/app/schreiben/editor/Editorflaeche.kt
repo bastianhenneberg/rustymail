@@ -30,7 +30,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -151,10 +154,21 @@ private fun Bewahrtteil(
 ) {
     val html = (teil.block.art as? de.rustymail.kern.Blockart.Bewahrt)?.html ?: return
     val form = MaterialTheme.shapes.small
+    // Im Zitat eingerückt, mit denselben Balken wie der Text davor und danach.
+    val tiefe = teil.block.zitat.toInt()
+    val balken = MaterialTheme.colorScheme.outline
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .drawBehind {
+                for (ebene in 0 until tiefe) {
+                    drawRect(
+                        balken,
+                        topLeft = Offset((ebene * ZITATEINZUG_DP + 2f).dp.toPx(), 0f),
+                        size = Size(3.dp.toPx(), size.height),
+                    )
+                }
+            }.padding(start = (tiefe * ZITATEINZUG_DP).dp, top = 4.dp, bottom = 4.dp)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, form),
     ) {
         val dokument =

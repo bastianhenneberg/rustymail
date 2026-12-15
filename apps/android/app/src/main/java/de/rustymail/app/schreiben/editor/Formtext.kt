@@ -86,7 +86,7 @@ const val BILDZEICHEN = '￼'
 /**
  * Ein Zeilenumbruch innerhalb eines Absatzes (im Kern `\n` in einem Lauf,
  * aus `<br>`). Im Textfeld trennt `\n` die Absätze, also steht er hier als
- * U+2028, den Android ebenfalls als Zeilenumbruch setzt.
+ * U+2028. Compose setzt ihn nicht um — die Darstellung zeigt ihn als `\n`.
  */
 const val ZEILENUMBRUCH = ' '
 
