@@ -165,6 +165,15 @@ internal fun Kontofelder(
         }
     }
     if (!jmap) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((starttls, name) in listOf(false to "TLS (993)", true to "STARTTLS (143)")) {
+                FilterChip(
+                    selected = leseStarttls(formular) == starttls,
+                    onClick = { aendern { leseverschluesselungWaehlen(it, starttls) } },
+                    label = { Text(name) },
+                )
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Feld("Postausgang (SMTP)", formular.smtpHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
                 aendern { it.copy(smtpHost = wert) }

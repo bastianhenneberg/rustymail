@@ -96,6 +96,10 @@ class EinrichtenViewModel(
  * Was sich aus der Adresse ergibt, solange niemand es selbst eingetragen hat:
  * Server `imap.<domain>` und `smtp.<domain>`. Der Benutzername bleibt leer und
  * gilt dann als die Adresse.
+ *
+ * Bei JMAP gibt es keine Vorbelegung, wie auf dem Desktop: Der JMAP-Server
+ * hat keinen üblichen Namen, und `imap.<domain>` wäre dort ein sicher
+ * falscher Vorschlag.
  */
 internal fun vorbelegen(
     vorher: Kontoformular,
@@ -114,7 +118,11 @@ internal fun vorbelegen(
     } else {
         feld
     }
-    return nachher.copy(imapHost = mitziehen(nachher.imapHost, "imap"), smtpHost = mitziehen(nachher.smtpHost, "smtp"))
+    val jmap = nachher.protokoll == Protokoll.JMAP
+    return nachher.copy(
+        imapHost = if (jmap) nachher.imapHost else mitziehen(nachher.imapHost, "imap"),
+        smtpHost = mitziehen(nachher.smtpHost, "smtp"),
+    )
 }
 
 private fun domain(adresse: String): String = adresse.substringAfter('@', "").trim()
@@ -211,6 +219,8 @@ private fun mangel(
 /**
  * Der Wechsel zwischen IMAP und JMAP nimmt den Vorgabeport mit, solange
  * niemand einen eigenen eingetragen hat: 993 und 443, wie auf dem Desktop.
+ * Ebenso die Vorbelegung `imap.<domain>`: Sie geht beim Wechsel zu JMAP und
+ * kommt beim Wechsel zurück in ein leeres Feld wieder.
  */
 internal fun protokollWechseln(
     formular: Kontoformular,
@@ -225,7 +235,14 @@ internal fun protokollWechseln(
         } else {
             formular.imapPort
         }
-    return formular.copy(protokoll = protokoll, imapPort = port)
+    val vorbelegt = domain(formular.adresse).let { if (it.isEmpty()) "" else "imap.$it" }
+    val server =
+        when {
+            protokoll == Protokoll.JMAP && formular.imapHost == vorbelegt -> ""
+            protokoll == Protokoll.IMAP && formular.imapHost.isBlank() -> vorbelegt
+            else -> formular.imapHost
+        }
+    return formular.copy(protokoll = protokoll, imapPort = port, imapHost = server)
 }
 
 private fun vorgabeport(protokoll: Protokoll): Int = if (protokoll == Protokoll.JMAP) JMAP_PORT else IMAPS_PORT
