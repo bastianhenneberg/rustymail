@@ -2,12 +2,12 @@
 //!
 //! Was hier bewusst NICHT passiert:
 //!
-//! - **Kein STARTTLS beim Lesen.** Noch nicht gebaut; implizites TLS (993)
-//!   deckt alle grossen Anbieter. Beim Senden gibt es ihn (587), und zwar
-//!   ohne Rückfall auf Klartext: Bietet der Server ihn nicht an, ist das ein
-//!   Fehler. Ein Klartext-Modus existiert gar nicht — auch nicht
-//!   für „nur lokal", weil genau der Schalter später in der Oberfläche
-//!   landet und dann jemand anhakt.
+//! - **Kein Klartext.** STARTTLS (143 beim Lesen, 587 beim Senden) gibt es,
+//!   aber ohne Rückfall: Bietet der Server den Aufstieg nicht an, ist das ein
+//!   Fehler, und es geht weder Benutzername noch Passwort über die Leitung.
+//!   Ein Klartext-Modus existiert gar nicht — auch nicht für „nur lokal",
+//!   weil genau der Schalter später in der Oberfläche landet und dann jemand
+//!   anhakt.
 //! - **Kein `\Seen` durch Lesen.** Geholt wird mit `EXAMINE` und
 //!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
 //!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
@@ -271,11 +271,7 @@ impl ImapBackend {
     }
 
     async fn anmelden_mit(&self, geheimnis: &str) -> Ergebnis<Sitzung> {
-        if self.zugang.verschluesselung == Verschluesselung::Starttls {
-            return Err(Protokollfehler::NochNichtGebaut("STARTTLS"));
-        }
-
-        let tcp = TcpStream::connect((self.zugang.host.as_str(), self.zugang.port))
+        let mut tcp = TcpStream::connect((self.zugang.host.as_str(), self.zugang.port))
             .await
             .map_err(|fehler| {
                 Protokollfehler::NichtErreichbar(format!(
@@ -297,6 +293,14 @@ impl ImapBackend {
             Protokollfehler::NichtErreichbar(format!("„{}“ ist kein Hostname", self.zugang.host))
         })?;
 
+        // Bei STARTTLS spricht die Leitung erst Klartext: Begrüssung,
+        // CAPABILITY, STARTTLS — sonst nichts. Die Begrüssung ist danach
+        // gelesen; über TLS kommt keine zweite.
+        let starttls = self.zugang.verschluesselung == Verschluesselung::Starttls;
+        if starttls {
+            starttls_aushandeln(&mut tcp, &self.zugang.host, self.zugang.port).await?;
+        }
+
         let einrichtung = tls::einrichtung(self.vertrauen).map_err(|fehler| {
             Protokollfehler::NichtErreichbar(format!("TLS nicht einrichtbar: {fehler}"))
         })?;
@@ -313,11 +317,12 @@ impl ImapBackend {
         // jede Aufforderung des Servers — und weil Gmail ein abgelaufenes
         // Token mit einer Aufforderung ablehnt, warteten beide Seiten ewig
         // aufeinander (gefunden am 14.12.2026).
-        if klient
-            .read_response()
-            .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
-            .is_none()
+        if !starttls
+            && klient
+                .read_response()
+                .await
+                .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+                .is_none()
         {
             return Err(verbindung_weg());
         }
@@ -578,6 +583,94 @@ impl ImapBackend {
 /// ist, nimmt DONE klaglos in den Sendepuffer — und die Antwort käme erst,
 /// wenn TCP nach einer Viertelstunde aufgibt.
 const IDLE_BEENDEN_FRIST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Die längste Klartextzeile, die vor dem Aufstieg angenommen wird. Die
+/// Begrüssung und CAPABILITY passen weit hinein; was länger ist, ist kein
+/// IMAP-Server, mit dem es sich zu reden lohnt.
+const KLARTEXT_ZEILE_HOECHSTENS: usize = 8 * 1024;
+
+/// Der Klartextteil von STARTTLS (RFC 3501 §6.2.1): Begrüssung lesen,
+/// CAPABILITY fragen, STARTTLS verlangen. Danach gehört die Leitung TLS.
+///
+/// Gelesen wird **Byte für Byte, ungepuffert**. Ein Puffer könnte Bytes
+/// halten, die ein Angreifer im Klartext hinter das `OK` gehängt hat — und
+/// die würden danach als Antwort des verschlüsselten Servers gelten (die
+/// Lücke, die als „STARTTLS command injection" bekannt ist). So liegt nach
+/// dem `OK` nichts mehr auf unserer Seite.
+///
+/// Fehlt STARTTLS in CAPABILITY oder lehnt der Server ab: Fehler. Kein
+/// LOGIN, kein Rückfall.
+async fn starttls_aushandeln(tcp: &mut TcpStream, host: &str, port: u16) -> Ergebnis<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn zeile(tcp: &mut TcpStream) -> Ergebnis<String> {
+        let mut zeile = Vec::new();
+        loop {
+            let byte = tcp.read_u8().await.map_err(|_| verbindung_weg())?;
+            zeile.push(byte);
+            if zeile.ends_with(b"\r\n") {
+                zeile.truncate(zeile.len() - 2);
+                return Ok(String::from_utf8_lossy(&zeile).into_owned());
+            }
+            if zeile.len() > KLARTEXT_ZEILE_HOECHSTENS {
+                return Err(Protokollfehler::Unerwartet(
+                    "überlange Zeile vor STARTTLS".to_owned(),
+                ));
+            }
+        }
+    }
+
+    /// Schickt einen Befehl und liest bis zu seiner getaggten Antwort.
+    /// Gibt die ungetaggten Zeilen und die Schlusszeile zurück.
+    async fn befehl(
+        tcp: &mut TcpStream,
+        marke: &str,
+        befehl: &str,
+    ) -> Ergebnis<(Vec<String>, String)> {
+        tcp.write_all(format!("{marke} {befehl}\r\n").as_bytes())
+            .await
+            .map_err(|_| verbindung_weg())?;
+        let mut ungetaggt = Vec::new();
+        loop {
+            let zeile = zeile(tcp).await?;
+            match zeile
+                .strip_prefix(marke)
+                .and_then(|rest| rest.strip_prefix(' '))
+            {
+                Some(schluss) => return Ok((ungetaggt, schluss.to_owned())),
+                None => ungetaggt.push(zeile),
+            }
+        }
+    }
+
+    let begruessung = zeile(tcp).await?;
+    if !begruessung.starts_with("* OK") {
+        return Err(Protokollfehler::Unerwartet(format!(
+            "Begrüssung vor STARTTLS: {begruessung}"
+        )));
+    }
+
+    let (faehigkeiten, schluss) = befehl(tcp, "s0", "CAPABILITY").await?;
+    let bietet_an = faehigkeiten.iter().any(|zeile| {
+        zeile
+            .split_ascii_whitespace()
+            .any(|wort| wort.eq_ignore_ascii_case("STARTTLS"))
+    });
+    if !schluss.starts_with("OK") || !bietet_an {
+        return Err(Protokollfehler::Unerwartet(format!(
+            "{host}:{port} bietet kein STARTTLS an. Ohne Verschlüsselung meldet sich \
+             RustyMail nicht an — vielleicht geht Port 993 (TLS)."
+        )));
+    }
+
+    let (_, schluss) = befehl(tcp, "s1", "STARTTLS").await?;
+    if !schluss.starts_with("OK") {
+        return Err(Protokollfehler::Unerwartet(format!(
+            "{host}:{port} lehnt STARTTLS ab: {schluss}"
+        )));
+    }
+    Ok(())
+}
 
 fn verbindung_weg() -> Protokollfehler {
     Protokollfehler::NichtErreichbar("der Server hat die Verbindung geschlossen".to_owned())
