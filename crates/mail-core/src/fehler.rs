@@ -42,6 +42,16 @@ pub enum Fehler {
     /// Empfänger. Der Text ist für die Person bestimmt, die sie gemacht hat.
     #[error("{grund}")]
     Eingabe { grund: String },
+
+    /// Ein früherer Versand dieses Entwurfs brach ab (die App starb dabei),
+    /// und die Mail liegt nicht in „Gesendet". Ob sie draussen ist, weiss
+    /// niemand: Die Person entscheidet (`entwurf_versand_klaeren`). `seit`:
+    /// Zeitpunkt des Versuchs in Millisekunden.
+    #[error(
+        "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim letzten \
+         Versuch brach das Senden ab. Bitte „Trotzdem senden“ oder „Als gesendet behandeln“ wählen."
+    )]
+    VersandUnklar { seit: i64 },
 }
 
 pub type Ergebnis<T> = Result<T, Fehler>;
