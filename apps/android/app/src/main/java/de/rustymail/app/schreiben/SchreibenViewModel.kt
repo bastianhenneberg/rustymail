@@ -163,10 +163,28 @@ class SchreibenViewModel(
         viewModelScope.launch {
             try {
                 // Einen Entwurf, den es noch nicht gibt, gibt es auch nicht zu verwerfen.
-                if (id != null && gesichert != null) quelle.kern().entwurfVerwerfen(id)
+                if (id != null && gesichert != null) {
+                    quelle.kern().entwurfVerwerfen(id)
+                    val kontoId = zustandFluss.value.inhalt?.kontoId
+                    if (kontoId != null) zumServer(kontoId)
+                }
                 zustandFluss.update { it.copy(fertig = true, ergebnis = "Verworfen.") }
             } catch (fehler: Fehler) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+            }
+        }
+    }
+
+    /**
+     * Nimmt die Serverkopie eines verworfenen Entwurfs gleich weg, wie der
+     * Desktop — sonst läge sie bis zum nächsten Abgleich noch in „Entwürfe“.
+     */
+    private fun zumServer(kontoId: String) {
+        nachher.launch {
+            try {
+                quelle.kern().entwuerfeAbgleichen(kontoId)
+            } catch (_: Fehler) {
+                // Ohne Netz: Der nächste Abgleich nimmt es mit.
             }
         }
     }
