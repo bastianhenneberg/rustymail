@@ -24,6 +24,13 @@ serde_json = "1"
 thiserror = "2.0.21"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "macros", "time"] }
 tracing = "0.1.44"
+# Nur wegen des Merkmals, nicht zum Schreiben: `max_level_debug` nimmt jedes
+# `log::trace!` schon beim Bauen heraus, in allen Kisten und auf jeder
+# Plattform. async-imap schreibt dort jede gesendete Zeile mit — auch LOGIN
+# mit dem Passwort. Ein Filter in der App liesse sich mit RUST_LOG umgehen und
+# fehlte auf iOS und Android. Unsere eigenen Meldungen laufen ueber `tracing`
+# und behalten alle Stufen. Wird in mail-proto beim Bauen geprueft.
+log = { version = "0.4", features = ["max_level_debug"] }
 uuid = { version = "1.29", features = ["v4"] }
 
 # Zugangsdaten im Tresor des Betriebssystems. Die Vorgabe-Features decken

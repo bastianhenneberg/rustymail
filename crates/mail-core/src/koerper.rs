@@ -89,9 +89,13 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
     })
 }
 
+/// Ohne `Content-Type` gilt `text/plain` (RFC 2045, 5.2). Sonst bliebe die
+/// Mail eines Skripts leer, in der Anzeige und in der Suche.
 fn ist_untertyp(teil: &mail_parser::MessagePart<'_>, untertyp: &str) -> bool {
-    teil.content_type()
-        .and_then(|typ| typ.subtype())
+    let Some(typ) = teil.content_type() else {
+        return untertyp == "plain";
+    };
+    typ.subtype()
         .is_some_and(|wert| wert.eq_ignore_ascii_case(untertyp))
 }
 
@@ -501,6 +505,31 @@ mod tests {
         match als_koerper(Some(text), None) {
             Koerper::Text { inhalt } => assert!(inhalt.contains("Guten Tag")),
             andere => panic!("falscher Körper: {andere:?}"),
+        }
+    }
+
+    #[test]
+    fn ohne_content_type_ist_es_eine_textmail() {
+        // RFC 2045, 5.2: Fehlt die Kopfzeile, gilt text/plain in US-ASCII.
+        // So schreiben cron, alte Geräte und viele Skripte.
+        for roh in [
+            "From: a@x\r\nSubject: x\r\n\r\nHallo Ziegel\r\n",
+            // Ein Teil ganz ohne eigene Kopfzeilen.
+            "From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
+             --g\r\n\r\nHallo Ziegel\r\n--g--\r\n",
+        ] {
+            let zerlegung = zerlegen(roh.as_bytes(), "n1").expect("zerlegbar");
+            assert!(zerlegung.html.is_none(), "erzeugtes HTML: {roh}");
+            assert!(
+                zerlegung
+                    .text
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Hallo Ziegel")),
+                "kein Text: {roh}"
+            );
+            assert!(zerlegung.anhaenge.is_empty(), "als Anhang gezählt: {roh}");
+            let (_, index) = crate::suche::indextext(&zerlegung);
+            assert!(index.contains("Ziegel"), "nicht im Suchindex: {roh}");
         }
     }
 

@@ -132,9 +132,10 @@ impl Kern {
             )
             .map_err(speicherfehler)?;
         // Der Text ist sicher. Fehlt das Original, bleibt der Bezug offen;
-        // spätestens beim Senden wird er noch einmal verlangt.
+        // spätestens beim Senden wird er noch einmal verlangt. Hier ohne
+        // Netz: Die Oberfläche wartet beim Schliessen auf diesen Aufruf.
         if gespeichert == Gespeichert::Neu
-            && let Err(fehler) = self.bezug_uebernehmen(&entwurf_id)
+            && let Err(fehler) = self.bezug_uebernehmen(&entwurf_id, false).await
         {
             tracing::warn!(%entwurf_id, %fehler, "Bezug des Entwurfs nicht übernommen");
         }
@@ -300,7 +301,7 @@ impl Kern {
             )
             .await?;
         }
-        let roh = self.rohfassung_lesen(&konto_id, &nachricht_id)?;
+        let roh = self.rohfassung_lesen(&konto_id, &nachricht_id).await?;
         let gelesen = entwurf_lesen(&roh).ok_or_else(|| Fehler::Speicher {
             grund: format!("Entwurf {nachricht_id} ist nicht zerlegbar"),
         })?;
@@ -350,7 +351,7 @@ impl Kern {
     /// scheitert der Versand, bleibt er, wie er war. Die Kopie beim Server
     /// räumt das nächste `entwuerfe_abgleichen` weg.
     pub async fn entwurf_senden(&self, entwurf_id: String) -> Ergebnis<()> {
-        self.bezug_uebernehmen(&entwurf_id)?;
+        self.bezug_uebernehmen(&entwurf_id, true).await?;
         let entwurf = self.entwurf_zeile(&entwurf_id)?;
         let an = schreiben::adressen_lesen(&entwurf.felder.an)?;
         let kopie = schreiben::adressen_lesen(&entwurf.felder.kopie)?;
@@ -492,7 +493,7 @@ impl Kern {
         pfad: &str,
         id: &str,
     ) -> Ergebnis<()> {
-        if let Err(fehler) = self.bezug_uebernehmen(id) {
+        if let Err(fehler) = self.bezug_uebernehmen(id, true).await {
             tracing::debug!(entwurf = id, %fehler, "Bezug weiter offen");
         }
         // Zeile und Dateien unter EINER Sperre: Sie gehören zur selben
@@ -572,7 +573,8 @@ impl Kern {
 
     /// Holt aus der Bezugsnachricht, was der Entwurf zum Senden braucht.
     /// Ist das schon geschehen oder gibt es keinen Bezug, geschieht nichts.
-    fn bezug_uebernehmen(&self, id: &str) -> Ergebnis<()> {
+    /// `netz: false` nimmt nur, was schon auf dem Gerät liegt.
+    async fn bezug_uebernehmen(&self, id: &str, netz: bool) -> Ergebnis<()> {
         let entwurf = self.entwurf_zeile(id)?;
         let Some(nachricht_id) = entwurf
             .bezug_nachricht_id
@@ -581,13 +583,25 @@ impl Kern {
         else {
             return Ok(());
         };
+        let liegt_hier = || -> Ergebnis<bool> {
+            Ok(self
+                .speicher()?
+                .rohfassung(nachricht_id)
+                .map_err(speicherfehler)?
+                .is_some_and(|(_, roh)| roh.is_some()))
+        };
+        if !netz && !liegt_hier()? {
+            return Ok(());
+        }
         let (antwort_auf, kette, beilagen) = match art_aus_text(&entwurf.art) {
             Schreibart::Weiterleiten => {
-                let roh = self.rohfassung_lesen(&entwurf.konto_id, nachricht_id)?;
+                let roh = self
+                    .rohfassung_lesen(&entwurf.konto_id, nachricht_id)
+                    .await?;
                 (None, Vec::new(), schreiben::beilagen(&roh))
             }
             _ => {
-                let kopf = self.bezug_lesen(&entwurf.konto_id, nachricht_id)?;
+                let kopf = self.bezug_lesen(&entwurf.konto_id, nachricht_id).await?;
                 (kopf.message_id, kopf.references, Vec::new())
             }
         };
@@ -1002,7 +1016,9 @@ mod tests {
         assert_eq!(kette_lesen(&antwort.kette_json), ["m0@beispiel.de"]);
         assert!(!antwort.hat_anhang, "wer antwortet, schickt nichts zurück");
         // Die Anhänge des Originals, einmal — auch nach einem zweiten Versuch.
-        kern.bezug_uebernehmen("w").expect("zweites Mal");
+        kern.bezug_uebernehmen("w", true)
+            .await
+            .expect("zweites Mal");
         let anhaenge = kern.entwurf_anhaenge("w").expect("Anhänge");
         assert_eq!(anhaenge.len(), 1);
         assert_eq!(anhaenge[0].dateiname, "a.pdf");

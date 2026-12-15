@@ -22,6 +22,9 @@
 //! Mit `RUSTYMAIL_TEST_PROTOKOLL=jmap` läuft derselbe Weg über JMAP —
 //! Lesen, Senden (`EmailSubmission/set`) und die Kopie (`Email/import`).
 //! Abgelegt wird die Ausgangsnachricht in beiden Fällen per IMAP.
+//!
+//! Zum Schluss ein Entwurf: speichern, zum Server, zweite Fassung ersetzt
+//! die erste, senden, danach ist „Entwürfe" davon leer.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -61,6 +64,16 @@ fn umgebung() -> (String, String, String) {
         std::env::var("RUSTYMAIL_TEST_USER").expect("RUSTYMAIL_TEST_USER setzen"),
         std::env::var("RUSTYMAIL_TEST_PASS").expect("RUSTYMAIL_TEST_PASS setzen"),
     )
+}
+
+/// JMAP ist HTTPS. Mit dem IMAP-Port spräche der Test HTTP auf 993 und
+/// scheiterte schon bei „Verbindung prüfen".
+fn protokoll_und_port() -> (Protokoll, u16) {
+    if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
+        (Protokoll::Jmap, 443)
+    } else {
+        (Protokoll::Imap, 993)
+    }
 }
 
 /// Legt eine Nachricht per IMAP APPEND im Eingang ab.
@@ -123,19 +136,16 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
     )
     .expect("Kern");
 
+    let (protokoll, port) = protokoll_und_port();
     let konto = kern
         .konto_anlegen(Kontoentwurf {
             absendername: None,
             beschriftung: "Rundlauf".into(),
             adresse: benutzer.clone(),
-            protokoll: if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
-                Protokoll::Jmap
-            } else {
-                Protokoll::Imap
-            },
+            protokoll,
             verbindung: Verbindungsdaten {
                 host: host.clone(),
-                port: 993,
+                port,
                 benutzer: benutzer.clone(),
                 verschluesselung: Verschluesselung::Tls,
                 anmeldeart: Anmeldeart::Passwort,
@@ -247,5 +257,111 @@ async fn der_ganze_weg_von_der_nachricht_bis_zur_antwort() {
         .sum();
     assert_eq!(kopien_nachher, kopien_vorher + 1, "die Kopie fehlt in Gesendet");
 
-    println!("Rundlauf vollständig: ablegen, lesen, antworten, zurückbekommen, Kopie abgelegt.");
+    // 7. Ein Entwurf: abgelegt, ersetzt statt verdoppelt, nach dem Senden weg.
+    entwurf_rundlauf(&kern, &konto, &benutzer, &kennzeichen, &eingang.id).await;
+
+    println!(
+        "Rundlauf vollständig: ablegen, lesen, antworten, zurückbekommen, Kopie abgelegt, \
+         Entwurf ersetzt und gesendet."
+    );
+}
+
+/// Wie oft der Betreff beim Server in diesem Ordner liegt — aus dem
+/// Abgleich, nicht aus der Entwurfsliste, die auch Lokales zeigt.
+async fn beim_server(kern: &Kern, ordner_id: &str, betreff: &str) -> Vec<String> {
+    kern.abgleichen(ordner_id.to_owned())
+        .await
+        .expect("Abgleich");
+    kern.threads(ordner_id.to_owned(), None, 200)
+        .await
+        .expect("Liste")
+        .zeilen
+        .into_iter()
+        .filter(|zeile| zeile.betreff == betreff)
+        .map(|zeile| zeile.thread_id)
+        .collect()
+}
+
+async fn entwurf_rundlauf(
+    kern: &Kern,
+    konto: &str,
+    benutzer: &str,
+    kennzeichen: &str,
+    eingang: &str,
+) {
+    let betreff = format!("Entwurf {kennzeichen}");
+    let inhalt = |text: &str| mail_core::Entwurfsinhalt {
+        konto_id: konto.to_owned(),
+        art: mail_core::Schreibart::Neu,
+        bezug_nachricht_id: None,
+        an: benutzer.to_owned(),
+        kopie: String::new(),
+        blindkopie: String::new(),
+        betreff: betreff.clone(),
+        text: text.to_owned(),
+    };
+    let id = format!("rundlauf-{kennzeichen}");
+
+    kern.entwurf_speichern(id.clone(), 1, inhalt("Fassung 1"))
+        .await
+        .expect("speichern");
+    kern.entwuerfe_abgleichen(konto.to_owned())
+        .await
+        .expect("Fassung 1 zum Server");
+    // Erst jetzt: Hatte der Server keinen Entwürfe-Ordner, gibt es ihn nun.
+    let entwuerfe = kern
+        .ordner(konto.to_owned())
+        .await
+        .expect("Ordner")
+        .into_iter()
+        .find(|ordner| ordner.rolle == mail_core::Ordnerrolle::Entwuerfe)
+        .expect("Entwürfe — vom Server gemeldet oder eben angelegt")
+        .id;
+    println!("Entwürfe: {entwuerfe}");
+    assert_eq!(
+        beim_server(kern, &entwuerfe, &betreff).await.len(),
+        1,
+        "Fassung 1"
+    );
+
+    kern.entwurf_speichern(id.clone(), 2, inhalt("Fassung 2"))
+        .await
+        .expect("speichern");
+    kern.entwuerfe_abgleichen(konto.to_owned())
+        .await
+        .expect("Fassung 2 zum Server");
+    let liegt = beim_server(kern, &entwuerfe, &betreff).await;
+    assert_eq!(
+        liegt.len(),
+        1,
+        "Fassung 2 ersetzt Fassung 1, statt dazuzukommen"
+    );
+    let fassung = kern
+        .gespraech(entwuerfe.clone(), liegt[0].clone())
+        .await
+        .expect("Entwurf beim Server");
+    assert_eq!(fassung.len(), 1, "genau eine Fassung");
+    assert!(
+        fassung[0].koerper_text().contains("Fassung 2"),
+        "beim Server liegt die alte Fassung"
+    );
+
+    kern.entwurf_senden(id).await.expect("senden");
+    kern.entwuerfe_abgleichen(konto.to_owned())
+        .await
+        .expect("aufräumen");
+    assert!(
+        beim_server(kern, &entwuerfe, &betreff).await.is_empty(),
+        "nach dem Senden liegt der Entwurf noch in Entwürfe"
+    );
+
+    let mut angekommen = false;
+    for _ in 0..10 {
+        if !beim_server(kern, eingang, &betreff).await.is_empty() {
+            angekommen = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    assert!(angekommen, "der gesendete Entwurf kam nicht an");
 }

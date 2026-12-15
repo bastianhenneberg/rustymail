@@ -116,7 +116,19 @@ impl AssetSource for Bestand {
 type Symbol = gpui_kit::assets::IconName;
 
 fn main() {
-    tracing_subscriber::fmt::init();
+    // Wie `fmt::init()`, aber mit dem festen Filter des Kerns: Die Kisten,
+    // die mit dem Server sprechen, melden höchstens `debug`, auch bei
+    // RUST_LOG=trace. Auf `trace` stünde dort die Anmeldung mit Passwort.
+    {
+        use tracing_subscriber::prelude::*;
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::from_default_env())
+            .with(tracing_subscriber::filter::filter_fn(|meldung| {
+                mail_core::protokoll_erlaubt(meldung.target(), *meldung.level())
+            }))
+            .with(tracing_subscriber::fmt::layer())
+            .init();
+    }
 
     // Der Kern ist tokio-Code: async-imap, reqwest und die Zeitgeber
     // erwarten eine tokio-Laufzeit. GPUI hat einen eigenen Ausführer und
@@ -4743,12 +4755,7 @@ impl Postfach {
                         Some(nummer) => format!("{nummer}."),
                         None => "•".to_owned(),
                     };
-                    h_flex()
-                        .items_start()
-                        .gap_1p5()
-                        .ml(px(12.0 * (*ebene as f32)))
-                        .child(div().flex_shrink_0().child(zeichen))
-                        .child(self.fliesstext(id, abschnitte, cx))
+                    listenzeile(zeichen, *ebene as f32, self.fliesstext(id, abschnitte, cx))
                         .into_any_element()
                 }
                 Block::Trennlinie => div()
@@ -4777,15 +4784,7 @@ impl Postfach {
                     }
                 }
                 Block::Tabellenzeile { zellen, kopfzeile } => {
-                    let mut zeile = h_flex().gap_3();
-                    for zelle in zellen {
-                        zeile = zeile.child(
-                            div()
-                                .when(*kopfzeile, |zelle| zelle.font_weight(FontWeight::BOLD))
-                                .child(zelle.clone()),
-                        );
-                    }
-                    zeile.into_any_element()
+                    tabellenzeile(zellen, *kopfzeile).into_any_element()
                 }
             };
 
@@ -5726,6 +5725,46 @@ fn zeitpunkt(millisekunden: i64) -> String {
     } else {
         zeit.format("%d.%m.%Y").to_string()
     }
+}
+
+/// Ein Listenpunkt der schlichten Ansicht: Zeichen, daneben der Text.
+///
+/// `min_w_0` ist der Punkt: Ohne es wird ein Kind einer Flex-Zeile nie
+/// schmaler als sein Text in EINER Zeile, und der läuft rechts hinaus.
+fn listenzeile(zeichen: String, ebene: f32, text: impl IntoElement) -> Div {
+    h_flex()
+        .items_start()
+        .gap_1p5()
+        .ml(px(12.0 * ebene))
+        .child(div().flex_shrink_0().child(zeichen))
+        .child(div().flex_1().min_w_0().child(text))
+}
+
+/// Bis zu so vielen Zeichen behält eine Tabellenzelle ihre eigene Breite.
+const KURZE_ZELLE: usize = 24;
+
+/// Eine Tabellenzeile der schlichten Ansicht. Kurze Zellen („40 €“) bleiben,
+/// wie breit sie sind; lange teilen sich den Rest und brechen darin um. Passt
+/// auch das nicht nebeneinander, rutschen Zellen in die nächste Zeile.
+fn tabellenzeile(zellen: &[String], kopfzeile: bool) -> Div {
+    let mut zeile = h_flex().items_start().flex_wrap().gap_x_3();
+    for zelle in zellen {
+        let kurz = zelle.chars().count() <= KURZE_ZELLE;
+        zeile = zeile.child(
+            div()
+                .max_w_full()
+                .map(|zelle| {
+                    if kurz {
+                        zelle.flex_shrink_0()
+                    } else {
+                        zelle.flex_1().min_w(px(160.0))
+                    }
+                })
+                .when(kopfzeile, |zelle| zelle.font_weight(FontWeight::BOLD))
+                .child(zelle.clone()),
+        );
+    }
+    zeile
 }
 
 /// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App

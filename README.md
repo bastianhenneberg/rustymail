@@ -271,6 +271,19 @@ werden.
 die Flaggen, und eine Warteschlange für alles, was lokal passiert ist. Wer das
 nachträglich einbaut, schreibt die Abgleich-Maschine neu.
 
+**Kein Geheimnis im Protokoll, auf keiner Stufe.** async-imap schreibt auf
+`trace` jede gesendete Zeile mit, auch LOGIN mit dem Passwort. Zwei Riegel:
+Die Kiste `log` baut mit dem Merkmal `max_level_debug` (Cargo.toml des
+Arbeitsbereichs; ohne es baut mail-proto nicht), und jede Hülle nimmt beim
+Einrichten ihres Loggers `mail_core::protokoll_erlaubt` als festen Filter —
+die Kisten, die mit dem Server sprechen, melden dann höchstens `debug`, gleich
+was `RUST_LOG` sagt. Der Preis des ersten Riegels: Cargo vereinigt Merkmale,
+also fällt `log::trace!` im ganzen Programm weg, auch bei GPUI, wgpu und
+anderen. Unsere eigenen Meldungen gehen über `tracing` und behalten alle
+Stufen. Nachweis: `cargo test -p mail-proto --features test-support --test
+kein_geheimnis_im_log -- --nocapture` (zeigt auch, welche Kiste über welchen
+Weg meldet).
+
 **Kein Browser im Fenster.** Der Mailtext wird selbst gezeichnet. Eine WebView
 brächte eine Skript-Laufzeit und einen eigenen Netzzugang in die Anzeige
 fremder Post.
