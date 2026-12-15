@@ -351,6 +351,14 @@ pub trait Kontobackend: Send + Sync {
     /// wenn der Server keinen hat.
     async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String>;
 
+    /// Legt einen gewöhnlichen Ordner auf oberster Ebene an (ohne Rolle) und
+    /// gibt seine Kennung zurück — bei IMAP den Pfad, bei JMAP die Id. Gibt
+    /// es ihn schon, ist das kein Fehler. Nur ASCII-Namen: Für alles andere
+    /// bräuchte IMAP modifiziertes UTF-7.
+    async fn ordner_sicherstellen(&self, _name: &str) -> Ergebnis<String> {
+        Err(Protokollfehler::NochNichtGebaut("Ordner anlegen"))
+    }
+
     /// Verschickt eine fertige Nachricht.
     ///
     /// `absender` ist der Umschlag-Absender (SMTP `MAIL FROM`), nicht die
