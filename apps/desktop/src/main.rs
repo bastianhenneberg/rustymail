@@ -2385,52 +2385,6 @@ impl Postfach {
         );
     }
 
-    fn verschieben(&mut self, ins_archiv: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
-            return;
-        };
-
-        // Die Zeile sofort aus der Liste nehmen und zurück zur Übersicht.
-        // Der Kern hat lokal schon gelöscht; ein Gespräch, das noch offen
-        // steht, nachdem man es archiviert hat, wirkt wie ein nicht
-        // angekommener Klick.
-        if self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str()) {
-            self.threads.retain(|zeile| zeile.thread_id != thread_id);
-        }
-        if let Some(ergebnis) = self.suchergebnis.as_mut() {
-            ergebnis.treffer.retain(|treffer| {
-                !(treffer.ordner_id == ordner_id && treffer.zeile.thread_id == thread_id)
-            });
-        }
-        self.gewaehltes_gespraech = None;
-        self.nachrichten.clear();
-        self.hinweis = None;
-        cx.notify();
-
-        self.im_kern(
-            window,
-            cx,
-            async move {
-                if ins_archiv {
-                    kern.archivieren(ordner_id, thread_id).await
-                } else {
-                    kern.loeschen(ordner_id, thread_id).await
-                }
-                .map_err(|fehler| fehler.to_string())
-            },
-            |dies, ergebnis, _window, _cx| {
-                // Hier wird NICHT zurückgerollt: Lokal ist es weg, der
-                // Auftrag liegt in der Warteschlange, und der nächste
-                // Abgleich bringt das Gespräch zurück, falls es wirklich
-                // nicht ging.
-                if let Err(grund) = ergebnis {
-                    tracing::warn!(%grund, "Verschieben fehlgeschlagen");
-                    dies.hinweis = Some(grund);
-                }
-            },
-        );
-    }
-
     /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
     /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
     /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
@@ -3788,12 +3742,16 @@ impl Postfach {
             .child(trennstrich(cx))
             .child(
                 werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(
-                    cx.listener(|dies, _, window, cx| dies.verschieben(true, window, cx)),
+                    cx.listener(|dies, _, window, cx| {
+                        dies.wegraeumen(Ordnerrolle::Archiv, window, cx)
+                    }),
                 ),
             )
             .child(
                 werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(
-                    cx.listener(|dies, _, window, cx| dies.verschieben(false, window, cx)),
+                    cx.listener(|dies, _, window, cx| {
+                        dies.wegraeumen(Ordnerrolle::Papierkorb, window, cx)
+                    }),
                 ),
             )
             .child(self.schlummer_knopf("schlummern", false, cx))
