@@ -295,6 +295,14 @@ private fun Schreiben(
                 override fun versandKlaeren(gesendet: Boolean) = schreiben.versandKlaeren(gesendet)
 
                 override fun meldungGezeigt() = schreiben.meldungGezeigt()
+
+                override fun schreibweiseWaehlen(formatiert: Boolean) = schreiben.schreibweiseWaehlen(formatiert)
+
+                override fun nurTextAntworten(bestaetigt: Boolean) = schreiben.nurTextAntworten(bestaetigt)
+
+                override fun htmlEinfuegen(html: String) = schreiben.htmlEinfuegen(html)
+
+                override fun bildEinfuegen(datei: Datei) = schreiben.bildEinfuegen(datei)
             }
         }
     SchreibenScreen(zustand, aktionen)
@@ -409,11 +417,11 @@ private fun Konto(
 
                 override fun signaturartWaehlen(art: Signaturart) = konto.signaturartWaehlen(art)
 
-                override fun htmlAendern(text: String) = konto.htmlAendern(text)
-
-                override fun htmlUebernehmen() = konto.htmlUebernehmen()
+                override fun htmlImportieren(html: String) = konto.htmlImportieren(html)
 
                 override fun bildEinfuegen(datei: Datei) = konto.bildEinfuegen(datei)
+
+                override fun formatiertWaehlen(formatiert: Boolean) = konto.formatiertWaehlen(formatiert)
 
                 override fun bilderUebernehmen() = konto.bilderUebernehmen()
 

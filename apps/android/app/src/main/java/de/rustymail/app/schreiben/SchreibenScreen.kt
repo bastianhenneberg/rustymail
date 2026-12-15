@@ -15,14 +15,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -42,6 +46,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
+import de.rustymail.app.schreiben.editor.Editorflaeche
+import de.rustymail.app.schreiben.editor.Schreibeditor
+import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Schreibart
@@ -66,6 +73,7 @@ fun SchreibenScreen(
                 titel(inhalt?.art, zustand.fortgesetzt, inhalt?.betreff),
                 bereit = inhalt != null,
                 laeuft = zustand.laeuft,
+                formatiert = zustand.editor != null,
                 aktionen,
             )
         },
@@ -74,10 +82,11 @@ fun SchreibenScreen(
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         } else {
-            Maske(inhalt, zustand.signatur, aktionen, Modifier.padding(innen))
+            Maske(inhalt, zustand.editor, zustand.signatur, aktionen, Modifier.padding(innen))
         }
     }
     zustand.versandUnklarSeit?.let { VersandUnklar(it, aktionen) }
+    if (zustand.nurTextFragen) NurTextFragen(aktionen)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,8 +95,10 @@ private fun Kopfleiste(
     titel: String,
     bereit: Boolean,
     laeuft: Boolean,
+    formatiert: Boolean,
     aktionen: SchreibenAktionen,
 ) {
+    var menue by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text(titel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -106,6 +117,27 @@ private fun Kopfleiste(
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Senden")
                 }
             }
+            IconButton(onClick = { menue = true }, enabled = bereit) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+            }
+            DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
+                DropdownMenuItem(
+                    text = { Text("Formatiert") },
+                    leadingIcon = { RadioButton(selected = formatiert, onClick = null) },
+                    onClick = {
+                        menue = false
+                        aktionen.schreibweiseWaehlen(true)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Nur Text") },
+                    leadingIcon = { RadioButton(selected = !formatiert, onClick = null) },
+                    onClick = {
+                        menue = false
+                        aktionen.schreibweiseWaehlen(false)
+                    },
+                )
+            }
         },
     )
 }
@@ -113,6 +145,22 @@ private fun Kopfleiste(
 @Composable
 private fun Maske(
     inhalt: Entwurfsinhalt,
+    editor: Schreibeditor?,
+    signatur: Signatur?,
+    aktionen: SchreibenAktionen,
+    modifier: Modifier,
+) {
+    Column(modifier.fillMaxSize().imePadding()) {
+        Felder(inhalt, editor, signatur, aktionen, Modifier.weight(1f))
+        // Über der Tastatur, wie bei den Mail-Apps der Plattform.
+        if (editor != null) Werkzeugleiste(editor, aktionen::bildEinfuegen)
+    }
+}
+
+@Composable
+private fun Felder(
+    inhalt: Entwurfsinhalt,
+    editor: Schreibeditor?,
     signatur: Signatur?,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
@@ -120,8 +168,7 @@ private fun Maske(
     var kopieZeigen by remember { mutableStateOf(false) }
     Column(
         modifier
-            .fillMaxSize()
-            .imePadding()
+            .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
@@ -139,12 +186,16 @@ private fun Maske(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = inhalt.text,
-            onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
-            label = { Text("Nachricht") },
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 240.dp),
-        )
+        if (editor != null) {
+            Editorflaeche(editor, aktionen::htmlEinfuegen, Modifier.padding(top = 8.dp).heightIn(min = 240.dp))
+        } else {
+            OutlinedTextField(
+                value = inhalt.text,
+                onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
+                label = { Text("Nachricht") },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 240.dp),
+            )
+        }
         if (signatur != null) Signaturzeile(inhalt.mitSignatur, signatur, aktionen)
     }
 }
@@ -161,6 +212,23 @@ private fun Signaturzeile(
         Switch(checked = an, onCheckedChange = { wert -> aktionen.aendern { it.copy(mitSignatur = wert) } })
     }
     if (an) Signaturblatt(signatur, Modifier.padding(top = 4.dp))
+}
+
+/** Nach „Nur Text“ bleibt nur Text: Formatierung, Listen und Bilder gehen. */
+@Composable
+private fun NurTextFragen(aktionen: SchreibenAktionen) {
+    AlertDialog(
+        onDismissRequest = { aktionen.nurTextAntworten(false) },
+        title = { Text("Als reinen Text schreiben?") },
+        text = {
+            Text(
+                "Fett, Listen, Links und Bilder dieser Mail gehen dabei verloren. Der Text bleibt.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = { TextButton(onClick = { aktionen.nurTextAntworten(true) }) { Text("Nur Text") } },
+        dismissButton = { TextButton(onClick = { aktionen.nurTextAntworten(false) }) { Text("Abbrechen") } },
+    )
 }
 
 /** Der Kern weiss nicht, ob der letzte Versuch durchging: Der Mensch entscheidet. */

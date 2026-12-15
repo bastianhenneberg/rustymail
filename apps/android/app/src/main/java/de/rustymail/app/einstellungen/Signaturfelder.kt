@@ -1,35 +1,47 @@
 package de.rustymail.app.einstellungen
 
-import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
-import de.rustymail.kern.Datei
+import de.rustymail.app.schreiben.editor.Editorflaeche
+import de.rustymail.app.schreiben.editor.Schreibeditor
+import de.rustymail.app.schreiben.editor.Werkzeugleiste
+import de.rustymail.app.ui.dateiLesen
 import de.rustymail.kern.Signaturart
 
 /**
- * Die Signatur eines Kontos: Text wie bisher, oder HTML aus Outlook, einem
- * Generator oder vom Webdesigner — eingefügt oder aus einer Datei, mit
- * eingebetteten Bildern und einer Vorschau, wie der Empfänger sie sieht.
- * Kein Editor: Gestaltet wird anderswo.
+ * Die Signatur eines Kontos: Text wie bisher, oder formatiert im selben
+ * Editor wie eine Mail (#11455) — mit Bildern, Links und Tabellen, die aus
+ * einer importierten Signatur stammen und erhalten bleiben. HTML aus
+ * Outlook oder vom Webdesigner kommt über „HTML einfügen“ oder „Aus Datei
+ * laden“ herein, bereinigt vom Kern.
  */
 @Composable
 internal fun Signaturfelder(
@@ -37,9 +49,20 @@ internal fun Signaturfelder(
     aktionen: KontoAktionen,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Formatiert schreiben", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Neue Mails beginnen mit Fett, Listen, Links und Bildern — sonst als reiner Text.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = zustand.formatiert, onCheckedChange = aktionen::formatiertWaehlen)
+        }
         Text("Signatur", style = MaterialTheme.typography.titleMedium)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(Signaturart.TEXT to "Text", Signaturart.HTML to "HTML mit Bildern").forEachIndexed {
+            listOf(Signaturart.TEXT to "Text", Signaturart.HTML to "Formatiert").forEachIndexed {
                 stelle,
                 (art, name),
                 ->
@@ -50,6 +73,7 @@ internal fun Signaturfelder(
                 ) { Text(name) }
             }
         }
+        val editor = zustand.editor
         if (zustand.signaturart == Signaturart.TEXT) {
             OutlinedTextField(
                 value = zustand.signatur,
@@ -57,102 +81,105 @@ internal fun Signaturfelder(
                 label = { Text("Unter jeder neuen Mail (leer: keine)") },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
             )
-        } else {
-            HtmlSignatur(zustand, aktionen)
+        } else if (editor != null) {
+            FormatierteSignatur(zustand, editor, aktionen)
         }
     }
 }
 
 @Composable
-private fun HtmlSignatur(
+private fun FormatierteSignatur(
     zustand: KontoZustand,
+    editor: Schreibeditor,
     aktionen: KontoAktionen,
 ) {
-    Text(
-        "HTML einfügen oder aus einer Datei laden. Skripte, Formulare und fremdes CSS entfernt " +
-            "RustyMail beim Übernehmen.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    OutlinedTextField(
-        value = zustand.html,
-        onValueChange = aktionen::htmlAendern,
-        label = { Text("HTML der Signatur") },
-        textStyle = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
-    )
+    Column(Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)) {
+        Werkzeugleiste(editor, aktionen::bildEinfuegen)
+        Editorflaeche(
+            editor,
+            beiHtml = aktionen::htmlImportieren,
+            modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 120.dp),
+            beschriftung = "Signatur",
+        )
+    }
     val fremde = zustand.htmlSignatur?.fremdeBilder ?: 0u
-    Knoepfe(frei = !zustand.signaturLaeuft, fremde = fremde, aktionen)
+    Importknoepfe(frei = !zustand.signaturLaeuft, fremde = fremde, aktionen)
     if (fremde > 0u) {
         Text(
-            "Diese Signatur lädt Bilder von einem fremden Server. Viele Empfänger blockieren das — " +
-                "„Bilder übernehmen“ holt sie einmal und bettet sie ein.",
+            "Die gespeicherte Signatur lädt $fremde Bild(er) von einem fremden Server. Viele Empfänger " +
+                "blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und " +
+                "bettet sie ein.",
             style = MaterialTheme.typography.bodySmall,
         )
     }
     zustand.hinweise.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     zustand.htmlSignatur?.let {
-        Text("So sieht sie beim Empfänger aus:", style = MaterialTheme.typography.bodySmall)
+        Text("Zuletzt gespeichert, wie der Empfänger sie sieht:", style = MaterialTheme.typography.bodySmall)
         Signaturblatt(it)
     }
 }
 
 @Composable
-private fun Knoepfe(
+private fun Importknoepfe(
     frei: Boolean,
     fremde: UInt,
     aktionen: KontoAktionen,
 ) {
     val kontext = LocalContext.current
+    var einfuegenZeigen by remember { mutableStateOf(false) }
     val htmlWahl =
         rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            uri?.let { lesen(kontext, it) }?.let {
-                aktionen.htmlAendern(it.inhalt.decodeToString())
-                aktionen.htmlUebernehmen()
-            }
-        }
-    val bildWahl =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            uri?.let { lesen(kontext, it) }?.let(aktionen::bildEinfuegen)
+            uri?.let { dateiLesen(kontext, it) }?.let { aktionen.htmlImportieren(it.inhalt.decodeToString()) }
         }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = aktionen::htmlUebernehmen, enabled = frei) { Text("Übernehmen") }
-        OutlinedButton(onClick = { htmlWahl.launch("text/html") }, enabled = frei) { Text("Aus Datei") }
-        OutlinedButton(onClick = { bildWahl.launch("image/*") }, enabled = frei) { Text("Bild einfügen") }
+        OutlinedButton(onClick = { einfuegenZeigen = true }, enabled = frei) { Text("HTML einfügen") }
+        OutlinedButton(onClick = { htmlWahl.launch("text/html") }, enabled = frei) { Text("Aus Datei laden") }
         if (fremde > 0u) {
             OutlinedButton(onClick = aktionen::bilderUebernehmen, enabled = frei) {
                 Text("Bilder übernehmen ($fremde)")
             }
         }
     }
+    if (einfuegenZeigen) {
+        HtmlEinfuegen(
+            uebernehmen = {
+                einfuegenZeigen = false
+                aktionen.htmlImportieren(it)
+            },
+            abbrechen = { einfuegenZeigen = false },
+        )
+    }
 }
 
-/** Grösser liest niemand ein: Der Kern lehnt über 1 MB ohnehin ab, mit Begründung. */
-private const val LESEGRENZE = 8 * 1024 * 1024
-
-/** Eine gewählte Datei: Name, Typ, Inhalt — oder `null`, wenn sie nicht lesbar ist. */
-private fun lesen(
-    kontext: Context,
-    uri: Uri,
-): Datei? {
-    val aufloeser = kontext.contentResolver
-    val name =
-        aufloeser.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { zeiger ->
-            if (zeiger.moveToFirst()) zeiger.getString(0) else null
-        } ?: "datei"
-    val inhalt =
-        aufloeser.openInputStream(uri)?.use { strom ->
-            val puffer = java.io.ByteArrayOutputStream()
-            val stueck = ByteArray(STUECK)
-            while (puffer.size() <= LESEGRENZE) {
-                val gelesen = strom.read(stueck)
-                if (gelesen < 0) break
-                puffer.write(stueck, 0, gelesen)
+/** Den Quelltext einer Signatur (aus Outlook, einem Generator) einfügen. Er ersetzt den Inhalt des Editors. */
+@Composable
+private fun HtmlEinfuegen(
+    uebernehmen: (String) -> Unit,
+    abbrechen: () -> Unit,
+) {
+    var html by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = abbrechen,
+        title = { Text("HTML einfügen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Der Quelltext ersetzt die Signatur im Editor. Skripte, Formulare und fremdes CSS entfernt " +
+                        "RustyMail; Tabellen bleiben, wie sie sind.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = html,
+                    onValueChange = { html = it },
+                    label = { Text("HTML der Signatur") },
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp),
+                )
             }
-            // Was darüber ist, bleibt ungelesen: Zu gross ist es so oder so, und
-            // das sagt der Kern mit der Grenze dazu.
-            puffer.toByteArray()
-        } ?: return null
-    return Datei(dateiname = name, medientyp = aufloeser.getType(uri), inhalt = inhalt)
+        },
+        confirmButton = {
+            TextButton(onClick = { uebernehmen(html) }, enabled = html.isNotBlank()) { Text("Übernehmen") }
+        },
+        dismissButton = { TextButton(onClick = abbrechen) { Text("Abbrechen") } },
+    )
 }
-
-private const val STUECK = 64 * 1024

@@ -14,11 +14,14 @@ interface KontoAktionen {
 
     fun signaturartWaehlen(art: Signaturart)
 
-    fun htmlAendern(text: String)
+    /** HTML einfügen oder aus einer Datei: bereinigt in den Signatur-Editor. */
+    fun htmlImportieren(html: String)
 
-    fun htmlUebernehmen()
-
+    /** Ein Bild in die Signatur, an die Schreibmarke. */
     fun bildEinfuegen(datei: Datei)
+
+    /** Neue Mails beginnen formatiert oder als reiner Text. */
+    fun formatiertWaehlen(formatiert: Boolean)
 
     fun bilderUebernehmen()
 
