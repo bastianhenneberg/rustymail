@@ -296,11 +296,17 @@ Messung: Startargument `-rm-messen` zeigt unter dem Text Median, p90 und
 Maximum vom Tastendruck bis zum Bild. Die Signatur in den Kontoeinstellungen
 nutzt denselben Editor („HTML einfügen …“, „Aus Datei laden …“).
 
-**Android** zeigt den Text vorerst weiter als Klartext. Ändert man
-dort den Text, geht der Entwurf ohne Dokument weiter (sonst überschriebe ein
-altes Dokument die Änderung); die FFI trägt alles, was ein Editor dort braucht
-(`Entwurfsinhalt.dokument`, `Entwurf.bilder`, `Zitat.dokument`,
-`Schreibvorlage.formatiert`, `signatur_dokument_setzen`, `schreibweise*`).
+**Android** (#11455): eigener Editor (`apps/android/.../schreiben/editor/`)
+auf Compose-Bordmitteln (`BasicTextField` mit `TextFieldState` und
+`OutputTransformation`), ohne Zusatzbibliothek. Das Modell (`Formtext.kt`)
+hält Auszeichnung je Zeichen und Blockform je Zeile; `Umwandlung.kt` bildet
+es verlustfrei auf das `Schreibdokument` ab — HTML entsteht nur im Kern.
+Leiste über der Tastatur (rollt waagerecht), Link-Prüfung aus dem Kern
+(`verweis_vervollstaendigen`). Einfügen: HTML über den Kern bereinigt, sonst
+Text; Kopieren aus dem Editor gibt schlichten Text. Bewahrte Blöcke stehen
+als eigene, nicht editierbare Karte (WebView wie das Signaturblatt) zwischen
+den Textstrecken. „Formatiert / Nur Text“ je Mail im Menü ⋮; hat der Text
+Formatierung, wird vorher gefragt.
 
 **Signatur** je Konto in den Kontoeinstellungen, Text oder HTML. Sie steht
 unter neuen Mails und bei Antworten und Weiterleitungen über dem Zitat, mit
