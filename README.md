@@ -276,7 +276,27 @@ Programm, kommt Text), sonst ein Bild, sonst Text; Strg+Umschalt+V fügt immer
 Text ein. Die Zeit vom Tastendruck bis zum gezeichneten Bild steht im
 Protokoll unter `rustymail::editor` (Ebene debug).
 
-**Android und iOS** zeigen den Text vorerst weiter als Klartext. Ändert man
+**iOS** (#11456): eigener Editor (`apps/ios/RustyMail/Editor/`) auf einer
+`UITextView` mit TextKit 2 — `TextEditor` mit `AttributedString` kann erst ab
+iOS 26 formatieren und kennt weder Anhänge (Bilder, bewahrte Blöcke) noch eine
+eigene Leiste oder eigenes Einfügen. Die Wahrheit im Text sind eigene
+Attribute (Blockform je Absatz, fett, kursiv, Farbe, Verweis); Schrift und
+Absatzstil werden daraus abgeleitet, Listenzeichen und Zitatstriche zeichnet
+ein eigenes Layoutfragment. Die Bearbeitungsregeln aus `bearbeiten.rs` sind in
+`Bearbeitung.swift` nachgebaut (sie sind nicht exportiert); die Link-Prüfung
+kommt aus dem Kern (`verweis_vervollstaendigen`). Leiste über der Tastatur
+(rollt waagerecht), ⌘B/I/U/K. Einfügen: HTML über den Kern bereinigt, sonst
+ein Bild, sonst Text. Bewahrte Blöcke stehen als **Schnappschuss** im Text:
+eine WebView ohne JavaScript, ohne Speicher und ohne Netz (CSP
+`default-src 'none'`, nur `data:`-Bilder) zeichnet sie einmal hinter der
+Oberfläche, das Bild davon zeichnet TextKit (`Bewahrt.swift`). Eine lebende
+WebView als Anhang-Ansicht zeigte TextKit 2 nicht verlässlich an; Hell/Dunkel
+macht den Schnappschuss neu.
+Messung: Startargument `-rm-messen` zeigt unter dem Text Median, p90 und
+Maximum vom Tastendruck bis zum Bild. Die Signatur in den Kontoeinstellungen
+nutzt denselben Editor („HTML einfügen …“, „Aus Datei laden …“).
+
+**Android** zeigt den Text vorerst weiter als Klartext. Ändert man
 dort den Text, geht der Entwurf ohne Dokument weiter (sonst überschriebe ein
 altes Dokument die Änderung); die FFI trägt alles, was ein Editor dort braucht
 (`Entwurfsinhalt.dokument`, `Entwurf.bilder`, `Zitat.dokument`,
