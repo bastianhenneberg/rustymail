@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
+import de.rustymail.app.kern.Postziel
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.kern.Fehler
 import kotlinx.coroutines.launch
@@ -19,6 +20,16 @@ class AppViewModel(
     private val quelle: KernQuelle,
 ) : ViewModel() {
     val stapel = mutableStateListOf<Route>(Route.Start)
+
+    /**
+     * Konto und Eingang, die das Postfach zeigen soll, weil eine
+     * Benachrichtigung darauf zeigte; das Postfach nimmt sie ab.
+     */
+    var eingangWunsch: Postziel? by mutableStateOf(null)
+        private set
+
+    /** Ein Ziel, das kam, bevor der Start fertig war. */
+    private var wartend: Postziel? = null
 
     /** Warum der Start nicht weiterkam, oder `null`. */
     var startFehler: String? by mutableStateOf(null)
@@ -34,10 +45,33 @@ class AppViewModel(
             try {
                 val konten = quelle.kern().konten()
                 ersetzen(if (konten.isEmpty()) Route.Einrichten(erstes = true) else Route.Postfach)
+                wartend?.let(::postOeffnen)
+                wartend = null
             } catch (fehler: Fehler) {
                 startFehler = fehler.alsMeldung()
             }
         }
+    }
+
+    /**
+     * Ein Druck auf eine Benachrichtigung: zurück bis zum Postfach, dessen
+     * Eingang zeigen und bei einer einzelnen Nachricht ihr Gespräch öffnen.
+     * Ein offener Entwurf sichert sich beim Schließen selbst.
+     */
+    fun postOeffnen(ziel: Postziel) {
+        val postfach = stapel.indexOf(Route.Postfach)
+        if (postfach < 0) {
+            // Noch beim Start: danach. In der ersten Einrichtung gibt es nichts zu zeigen.
+            if (stapel.firstOrNull() == Route.Start) wartend = ziel
+            return
+        }
+        while (stapel.size > postfach + 1) stapel.removeAt(stapel.lastIndex)
+        eingangWunsch = ziel
+        ziel.threadId?.let { stapel += Route.Gespraech(ziel.ordnerId, it, ziel.betreff) }
+    }
+
+    fun eingangGezeigt() {
+        eingangWunsch = null
     }
 
     fun oeffnen(route: Route) {

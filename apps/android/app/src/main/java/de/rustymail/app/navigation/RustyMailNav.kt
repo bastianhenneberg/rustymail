@@ -34,6 +34,7 @@ import de.rustymail.app.einstellungen.Fertig
 import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
+import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
@@ -46,6 +47,7 @@ import de.rustymail.app.lesen.OriginalViewModel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
+import de.rustymail.app.postfach.eingangZeigen
 import de.rustymail.app.schreiben.SchreibenAktionen
 import de.rustymail.app.schreiben.SchreibenScreen
 import de.rustymail.app.schreiben.SchreibenViewModel
@@ -144,6 +146,12 @@ private fun Postfach(
             PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
+    navigation.eingangWunsch?.let { ziel ->
+        LaunchedEffect(ziel) {
+            postfach.eingangZeigen(ziel.kontoId, ziel.ordnerId)
+            navigation.eingangGezeigt()
+        }
+    }
     // Wieder oben im Stapel: Gelesenes, Gesendetes, Gelöschtes nachziehen.
     val oben = navigation.stapel.lastOrNull() == Route.Postfach
     LaunchedEffect(oben, navigation.stapel.size) { if (oben) postfach.neuLesen() }
@@ -347,6 +355,8 @@ private fun Einstellungen(
     val einstellungen = viewModel { EinstellungenViewModel(graph.kern) }
     val konten by einstellungen.konten.collectAsStateWithLifecycle()
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
+    val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
+    val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
     LaunchedEffect(oben) { if (oben) einstellungen.neuLesen() }
     val aktionen =
@@ -358,10 +368,17 @@ private fun Einstellungen(
 
                 override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
 
+                override fun benachrichtigungen(an: Boolean) {
+                    graph.benachrichtigungen.setzen(an)
+                    if (an) erlaubnis.fragen()
+                }
+
+                override fun erlauben() = erlaubnis.systemEinstellungen()
+
                 override fun zurueck() = navigation.zurueck()
             }
         }
-    EinstellungenScreen(konten, modus, aktionen)
+    EinstellungenScreen(konten, modus, Meldestand(benachrichtigungen, erlaubnis.erteilt), aktionen)
 }
 
 @Composable

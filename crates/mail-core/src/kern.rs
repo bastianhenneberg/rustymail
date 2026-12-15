@@ -70,6 +70,8 @@ pub struct Kern {
     /// Wann je Konto zuletzt beim Server nach fremd Geschlummertem gesehen
     /// wurde (`schlummer_wecken`).
     pub(crate) schlummer_blick: Mutex<HashMap<String, i64>>,
+    /// Wann aus einem Abgleich `NeuePost` wird (siehe `neue_post`).
+    pub(crate) postbuch: crate::neue_post::Postbuch,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -107,6 +109,7 @@ impl Kern {
             selbst: selbst.clone(),
             abgleich_sperren: Mutex::new(HashMap::new()),
             schlummer_blick: Mutex::new(HashMap::new()),
+            postbuch: Default::default(),
         }))
     }
 
@@ -467,6 +470,11 @@ impl Kern {
                 pfad: ordner.pfad,
                 gesamt: ordner.gesamt,
                 ungelesen,
+            })
+            .inspect(|ansicht| {
+                if ansicht.rolle == Ordnerrolle::Eingang {
+                    self.postbuch.eingang_merken(&konto_id, &ansicht.id);
+                }
             })
             .collect())
     }
@@ -1247,11 +1255,12 @@ impl Kern {
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichFertig {
-                konto_id,
-                ordner_id,
+                konto_id: konto_id.clone(),
+                ordner_id: ordner_id.clone(),
                 neue: anzahl,
                 geaendert,
             });
+        self.neue_post_melden(&konto_id, &ordner_id, angeglichen.neu_ungelesen);
 
         Ok(())
     }
@@ -1406,6 +1415,7 @@ impl Kern {
         // unter neuen Kennungen — die Liste zeigt Nachrichten, die es so nie
         // gab, und die echten fehlen. Genau das ist am 12.11.2026 passiert,
         // nachdem der Testserver neu gestartet wurde.
+        let mut neu_aufgebaut = false;
         if let Some(vom_server) = seite.uidvalidity
             && let Some((alt, geloescht)) =
                 abgleich::uidvalidity_pruefen(&speicher, ordner_id, vom_server)
@@ -1415,6 +1425,7 @@ impl Kern {
                 %ordner_id, alt, neu = vom_server, geloescht,
                 "UIDVALIDITY hat sich geändert — Ordner neu gelesen"
             );
+            neu_aufgebaut = true;
             self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
                 text: format!(
                     "Der Ordner {pfad} wurde auf dem Server neu aufgebaut und \
@@ -1432,7 +1443,7 @@ impl Kern {
             .as_ref()
             .is_some_and(|stand| stand.uidvalidity.is_some() || stand.zustand.is_some());
         let vollstaendig = seite.weiter_ab.is_none() && echt;
-        abgleich::seite_anwenden(
+        let mut angeglichen = abgleich::seite_anwenden(
             &mut speicher,
             konto_id,
             ordner_id,
@@ -1441,7 +1452,13 @@ impl Kern {
             seite.stand.as_ref(),
             jetzt_ms(),
         )
-        .map_err(speicherfehler)
+        .map_err(speicherfehler)?;
+        // Neu gelesen heisst nicht neu angekommen: Nach einer neuen
+        // UIDVALIDITY ist jede Nachricht unbekannt.
+        if neu_aufgebaut {
+            angeglichen.neu_ungelesen.clear();
+        }
+        Ok(angeglichen)
     }
 }
 

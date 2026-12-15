@@ -1,13 +1,16 @@
 package de.rustymail.app
 
 import android.content.Context
+import de.rustymail.app.kern.Benachrichtigungen
 import de.rustymail.app.kern.Darstellung
 import de.rustymail.app.kern.DateiTresor
 import de.rustymail.app.kern.Ereignisse
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
+import de.rustymail.app.kern.Postmelder
 import de.rustymail.app.kern.Quittungen
 import de.rustymail.app.kern.RustKern
+import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
 import de.rustymail.kern.Fehler
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,7 +48,24 @@ class AppGraph(
 
     val bereich = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val wache = Wache(kern, bereich)
+    /** Ob neue Post sich meldet — wie die Darstellung eine eigene Datei. */
+    val benachrichtigungen = Benachrichtigungen(File(kontext.filesDir, "benachrichtigungen"))
+
+    /** Neue Post als Benachrichtigung, solange die App läuft, aber nicht vorn ist. */
+    val postmelder =
+        Postmelder(benachrichtigungen, SystemAnzeige(kontext), { vorn }) { kontoId ->
+            try {
+                val konten = kern.kern().konten()
+                if (konten.size > 1) konten.firstOrNull { it.id == kontoId }?.beschriftung else null
+            } catch (_: Fehler) {
+                null
+            }
+        }
+
+    /** Vorn oder nicht, nach dem Prozess (`RustyMailApplication`). */
+    var vorn = false
+
+    val wache = Wache(kern, bereich) { postmelder.wach }
 
     /**
      * Trägt Bestand von vor dem Suchindex nach, stapelweise bis nichts mehr

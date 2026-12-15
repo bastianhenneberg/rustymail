@@ -81,7 +81,8 @@ class PostfachViewModel(
             versuchen {
                 val konten = quelle.kern().konten()
                 zustandFluss.update { it.copy(konten = konten) }
-                konten.firstOrNull()?.let { kontoWaehlen(it.id) }
+                // Ein Druck auf eine Benachrichtigung kann schon ein Konto gewählt haben.
+                if (zustandFluss.value.kontoId == null) konten.firstOrNull()?.let { kontoWaehlen(it.id) }
             }
         }
     }
@@ -272,8 +273,9 @@ class PostfachViewModel(
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
             }
 
-            is Ereignis.AbgleichLaeuft -> {
+            is Ereignis.AbgleichLaeuft, is Ereignis.NeuePost -> {
                 // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
+                // Neue Post ist für die Benachrichtigung (Postmelder).
             }
         }
     }
@@ -323,4 +325,17 @@ private fun MutableStateFlow<PostfachZustand>.zeigen(
     weitereMarke: String?,
 ) = update {
     if (it.ordnerId == ordnerId) it.copy(zeilen = zeilen, weitereMarke = weitereMarke, laedt = false) else it
+}
+
+/** Der Eingang, auf den eine Benachrichtigung zeigt — samt seinem Konto. */
+fun PostfachViewModel.eingangZeigen(
+    kontoId: String,
+    ordnerId: String,
+) {
+    val stand = zustand.value
+    when {
+        stand.kontoId != kontoId -> kontoWaehlen(kontoId)
+        stand.ordnerId != ordnerId -> ordnerWaehlen(ordnerId)
+        else -> neuLesen()
+    }
 }

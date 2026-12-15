@@ -14,13 +14,22 @@ class RustyMailApplication : Application() {
         // Vorn: beobachten. Hinten: die Verbindungen schliessen. Der Prozess
         // meldet das mit kurzer Verzögerung, ein Drehen des Bildschirms
         // beendet also nichts.
+        // Bleibt sie hinten wach, meldet der Postmelder neue Post.
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) = graph.wache.vordergrund()
+                override fun onStart(owner: LifecycleOwner) {
+                    graph.vorn = true
+                    graph.postmelder.gesehen()
+                    graph.wache.vordergrund()
+                }
 
-                override fun onStop(owner: LifecycleOwner) = graph.wache.hintergrund()
+                override fun onStop(owner: LifecycleOwner) {
+                    graph.vorn = false
+                    graph.wache.hintergrund()
+                }
             },
         )
+        graph.postmelder.hoeren(graph.ereignisse.alle, graph.bereich)
         graph.sucheNachtragen()
     }
 }

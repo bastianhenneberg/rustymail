@@ -28,10 +28,41 @@ pub enum Ereignis {
     ZeilenGeaendert { ordner_id: String, zeilen: Vec<ThreadZeile> },
     ZeilenWeg { ordner_id: String, thread_ids: Vec<String> },
     KontoZustand { konto_id: String, gesundheit: Gesundheit },
+    /// Wirklich neue, ungelesene Post im Eingang — wofür eine
+    /// Systembenachrichtigung gedacht ist. Kommt NACH dem `AbgleichFertig`
+    /// desselben Abgleichs.
+    ///
+    /// `AbgleichFertig` taugt dafür nicht: `neue` zählt, was der Server
+    /// geliefert hat, und JMAP liefert geänderte Nachrichten mit — es
+    /// klingelte bei jedem „gelesen“ vom Telefon. Hier steht nur, was vorher
+    /// nicht im Bestand war. Still bleibt der Kern beim ersten Abgleich
+    /// eines Ordners seit dem Start (Altbestand, neues Konto), nach einer
+    /// neuen UIDVALIDITY, bei Entwürfen, bei schon Gelesenem und bei dem,
+    /// was hier selbst in den Eingang verschoben wurde (Rückgängig) oder
+    /// schon in einem anderen Ordner des Kontos liegt (von einem anderen
+    /// Gerät verschoben). Ob und wie es klingelt, entscheidet die Plattform.
+    NeuePost {
+        konto_id: String,
+        ordner_id: String,
+        nachrichten: Vec<NeueNachricht>,
+    },
     /// Etwas ist schiefgegangen, aber nicht als Antwort auf einen Befehl —
     /// ein Abgleich im Hintergrund etwa. Gehört in eine stille Leiste, nicht
     /// in einen Dialog.
     Stoerung { text: String },
+}
+
+/// Eine neue Nachricht, so weit eine Benachrichtigung sie braucht.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct NeueNachricht {
+    pub nachricht_id: String,
+    /// Das Gespräch, das ein Klick auf die Benachrichtigung öffnet.
+    pub thread_id: String,
+    /// Die Absenderadresse, wie sie in den Kopfzeilen steht.
+    pub von: String,
+    pub betreff: String,
+    pub gesendet_am: i64,
 }
 
 /// Von der Plattform implementiert: Swift-Klasse, Kotlin-Objekt, oder auf dem

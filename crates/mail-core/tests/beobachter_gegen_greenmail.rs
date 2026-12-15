@@ -427,3 +427,75 @@ async fn ohne_klingel_kommt_neue_post_im_takt() {
     assert!(dauer <= takt + Duration::from_secs(1));
     beobachtung.beenden();
 }
+
+/// Die Ereignisse seit dem letzten Abruf: die Betreffs je `NeuePost`, und
+/// ob ein `AbgleichFertig` mit Änderung dabei war.
+fn neue_post_seit(aufbau: &mut Aufbau) -> (Vec<Vec<String>>, bool) {
+    let mut neue_post = Vec::new();
+    let mut geaendert = false;
+    while let Ok(ereignis) = aufbau.ereignisse.try_recv() {
+        match ereignis {
+            Ereignis::NeuePost { nachrichten, .. } => {
+                neue_post.push(nachrichten.into_iter().map(|neu| neu.betreff).collect())
+            }
+            Ereignis::AbgleichFertig {
+                geaendert: true, ..
+            } => geaendert = true,
+            _ => {}
+        }
+    }
+    (neue_post, geaendert)
+}
+
+/// `NeuePost` gegen einen echten IMAP-Server: Eine eingelieferte Mail meldet
+/// sich, einmal. Gelesen und markiert auf einem anderen Gerät ändern den
+/// Bestand (`AbgleichFertig` mit Änderung — die Gegenprobe, dass der
+/// Abgleich sie gesehen hat), melden aber keine neue Post.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "braucht den GreenMail-Container"]
+async fn neue_post_nur_fuer_neues_nicht_fuer_flaggen() {
+    let mut aufbau = aufbauen().await;
+    aufbau.leeren();
+    let betreff = format!("Benachrichtigung {}", kennzeichen());
+
+    einliefern(&betreff).await;
+    aufbau
+        .kern
+        .abgleichen(aufbau.eingang.clone())
+        .await
+        .expect("Abgleich");
+    let (neue_post, geaendert) = neue_post_seit(&mut aufbau);
+    assert!(geaendert);
+    assert_eq!(neue_post, [[betreff.clone()]], "die neue Mail meldet sich");
+
+    aufbau
+        .kern
+        .abgleichen(aufbau.eingang.clone())
+        .await
+        .expect("Abgleich");
+    assert!(neue_post_seit(&mut aufbau).0.is_empty(), "nur einmal");
+
+    let kennung = fremdes_geraet()
+        .kopfzeilen("INBOX", None, 5)
+        .await
+        .expect("Kopfzeilen")
+        .kopfzeilen
+        .into_iter()
+        .find(|k| k.betreff == betreff)
+        .expect("die neue Mail")
+        .kennung;
+    for flagge in [Flagge::Gelesen, Flagge::Markiert] {
+        fremdes_geraet()
+            .flaggen_setzen("INBOX", &kennung, std::slice::from_ref(&flagge), &[])
+            .await
+            .expect("Flagge setzen");
+        aufbau
+            .kern
+            .abgleichen(aufbau.eingang.clone())
+            .await
+            .expect("Abgleich");
+        let (neue_post, geaendert) = neue_post_seit(&mut aufbau);
+        assert!(geaendert, "{flagge:?} beim Abgleich angekommen");
+        assert!(neue_post.is_empty(), "{flagge:?} ist keine neue Post");
+    }
+}

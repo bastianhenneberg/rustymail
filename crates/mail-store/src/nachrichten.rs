@@ -338,6 +338,42 @@ mod tests {
     use super::*;
     use crate::KontoZeile;
 
+    #[test]
+    fn message_id_anderswo_sieht_nur_andere_ordner_desselben_kontos() {
+        let mut speicher = speicher_mit_ordner();
+        speicher
+            .ordner_sichern("k1/Archiv", "k1", "Archiv", '/')
+            .expect("Ordner");
+        let mut archiviert = zeile("9", "t9", "Alt", 1_000);
+        archiviert.id = "k1/Archiv/9".into();
+        archiviert.ordner_id = "k1/Archiv".into();
+        archiviert.message_id = Some("zurueck@beispiel.de".into());
+        let mut zurueck = zeile("4", "t9", "Alt", 1_000);
+        zurueck.message_id = Some("zurueck@beispiel.de".into());
+        let mut ohne = zeile("5", "t5", "Ohne", 1_000);
+        ohne.message_id = None;
+        speicher
+            .nachrichten_schreiben(&[archiviert, zurueck, zeile("6", "t6", "Neu", 2_000), ohne])
+            .expect("schreiben");
+
+        assert!(speicher.message_id_anderswo("k1/INBOX/4").expect("lesen"));
+        assert!(!speicher.message_id_anderswo("k1/INBOX/6").expect("lesen"));
+        assert!(!speicher.message_id_anderswo("k1/INBOX/5").expect("lesen"));
+        assert!(
+            !speicher
+                .message_id_anderswo("k1/INBOX/fehlt")
+                .expect("lesen")
+        );
+        assert_eq!(
+            speicher
+                .message_id_von("k1/INBOX/4")
+                .expect("lesen")
+                .as_deref(),
+            Some("zurueck@beispiel.de")
+        );
+        assert_eq!(speicher.message_id_von("k1/INBOX/5").expect("lesen"), None);
+    }
+
     fn speicher_mit_ordner() -> Speicher {
         let speicher = Speicher::fluechtig().expect("Datenbank");
         speicher
@@ -939,6 +975,40 @@ impl Speicher {
             .query_map([ordner_id], |zeile| zeile.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         Ok(kennungen)
+    }
+
+    /// Die Message-ID einer Nachricht, so wie sie gespeichert ist (ohne
+    /// spitze Klammern). `None`, wenn die Nachricht keine trägt oder es sie
+    /// nicht gibt.
+    pub fn message_id_von(&self, nachricht_id: &str) -> Ergebnis<Option<String>> {
+        let treffer = self
+            .verbindung()
+            .query_row(
+                "SELECT message_id FROM nachrichten WHERE id = ?1",
+                [nachricht_id],
+                |zeile| zeile.get::<_, Option<String>>(0),
+            )
+            .optional()?;
+        Ok(treffer.flatten())
+    }
+
+    /// Ob dieselbe Nachricht (gleiche Message-ID) im selben Konto schon in
+    /// einem ANDEREN Ordner liegt — etwa weil ein anderes Gerät sie aus dem
+    /// Archiv zurück in den Eingang geschoben hat. Ohne Message-ID: nein.
+    pub fn message_id_anderswo(&self, nachricht_id: &str) -> Ergebnis<bool> {
+        let gefunden = self.verbindung().query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM nachrichten AS neu
+                 JOIN nachrichten AS alt
+                   ON alt.konto_id = neu.konto_id
+                  AND alt.message_id = neu.message_id
+                  AND alt.ordner_id <> neu.ordner_id
+                 WHERE neu.id = ?1 AND neu.message_id IS NOT NULL AND neu.message_id <> ''
+             )",
+            [nachricht_id],
+            |zeile| zeile.get::<_, bool>(0),
+        )?;
+        Ok(gefunden)
     }
 
     /// Entfernt Nachrichten, die der Server in diesem Ordner nicht mehr hat.
