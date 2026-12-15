@@ -146,7 +146,12 @@ impl Kern {
         let mut hinweise = Vec::new();
         let sauber = signatur_bereinigen(&html, &mut hinweise);
         let (sauber, neue) = data_bilder_herausloesen(&sauber, &mut hinweise);
-        let (sauber, _) = unbrauchbare_quellen_entfernen(&sauber, &mut hinweise);
+        let bekannt: HashSet<String> = vorhanden
+            .iter()
+            .chain(neue.iter())
+            .map(|bild| bild.content_id.clone())
+            .collect();
+        let (sauber, _) = unbrauchbare_quellen_entfernen(&sauber, &bekannt, &mut hinweise);
         if sauber.len() > HTML_HOECHSTENS {
             return Err(Fehler::Eingabe {
                 grund: format!(
@@ -425,6 +430,10 @@ pub(crate) fn signatur_bereinigen(html: &str, hinweise: &mut Vec<String>) -> Str
     if fremdes_css {
         entfernt.push("Verweise auf fremdes CSS oder Hintergrundbilder");
     }
+    let (text, gefaehrlich) = gefaehrliche_stile_entschaerfen(&text);
+    if gefaehrlich {
+        entfernt.push("CSS-Ausdrücke und festgesetzte Positionen");
+    }
     // Rahmen eines ganzen Dokuments, die ohne <body> stehen blieben.
     let text = marken_entfernen(&text, &["html", "/html", "body", "/body", "!doctype"]);
     if !entfernt.is_empty() {
@@ -569,6 +578,152 @@ fn fremde_urls_entfernen(html: &str) -> (String, bool) {
         }
         rest = &rest[ende..];
     }
+}
+
+/// Was in einem `style` sonst noch etwas anderes tut als gestalten: alte
+/// IE-Ausdrücke (`expression(…)`, `behavior`, `-moz-binding`) führen Code
+/// aus; `position:fixed`/`absolute` legt die Signatur über den Text der
+/// Mail. Inline-Stile selbst bleiben — an ihnen hängen Schrift, Farbe und
+/// Tabellenbreiten jeder Signatur aus Outlook oder einem Generator.
+fn gefaehrliche_stile_entschaerfen(html: &str) -> (String, bool) {
+    let mut aus = String::with_capacity(html.len());
+    let mut geaendert = false;
+    let mut rest = html;
+    let mut im_tag = false;
+    while let Some(stelle) = rest.find(['<', '>', 's', 'S']) {
+        let zeichen = rest.as_bytes()[stelle];
+        match zeichen {
+            b'<' => im_tag = true,
+            b'>' => im_tag = false,
+            _ => {}
+        }
+        let davor = stelle
+            .checked_sub(1)
+            .map(|vorn| rest.as_bytes()[vorn].is_ascii_whitespace())
+            .unwrap_or(false);
+        let ist_style = im_tag
+            && davor
+            && rest[stelle..].len() >= 6
+            && rest[stelle..stelle + 6].eq_ignore_ascii_case("style=");
+        if !ist_style {
+            aus.push_str(&rest[..=stelle]);
+            rest = &rest[stelle + 1..];
+            continue;
+        }
+        let wert_ab = stelle + 6;
+        let (wert_start, wert_ende) = match rest.as_bytes().get(wert_ab) {
+            Some(&quote @ (b'"' | b'\'')) => {
+                let ende = rest[wert_ab + 1..]
+                    .find(quote as char)
+                    .map(|e| wert_ab + 1 + e)
+                    .unwrap_or(rest.len());
+                (wert_ab + 1, ende)
+            }
+            _ => {
+                let ende = rest[wert_ab..]
+                    .find(|z: char| z.is_ascii_whitespace() || z == '>')
+                    .map(|e| wert_ab + e)
+                    .unwrap_or(rest.len());
+                (wert_ab, ende)
+            }
+        };
+        let (neu, anders) = stil_entschaerfen(&rest[wert_start..wert_ende]);
+        geaendert |= anders;
+        aus.push_str(&rest[..wert_start]);
+        aus.push_str(&neu);
+        rest = &rest[wert_ende..];
+    }
+    aus.push_str(rest);
+    (aus, geaendert)
+}
+
+/// Der Wert eines `style`-Attributs, entschärft.
+fn stil_entschaerfen(stil: &str) -> (String, bool) {
+    let mut text = stil.to_owned();
+    let mut geaendert = false;
+    // `expression(` bis zur passenden Klammer.
+    loop {
+        let klein = text.to_ascii_lowercase();
+        let Some(start) = klein.find("expression(") else {
+            break;
+        };
+        let mut tiefe = 0usize;
+        let mut ende = text.len();
+        for (stelle, zeichen) in klein[start..].char_indices() {
+            match zeichen {
+                '(' => tiefe += 1,
+                ')' => {
+                    tiefe -= 1;
+                    if tiefe == 0 {
+                        ende = start + stelle + 1;
+                        break;
+                    }
+                }
+                '"' | '\'' | '>' => {
+                    ende = start + stelle;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        text.replace_range(start..ende, "none");
+        geaendert = true;
+    }
+    // Eigenschaften, deren Wert bis `;` oder zum Ende des Attributs weg muss.
+    for eigenschaft in ["behavior", "-moz-binding"] {
+        loop {
+            let klein = text.to_ascii_lowercase();
+            let Some(start) = klein
+                .find(&format!("{eigenschaft}:"))
+                .or_else(|| klein.find(&format!("{eigenschaft} :")))
+            else {
+                break;
+            };
+            let ende = klein[start..]
+                .find([';', '"', '\'', '>'])
+                .map(|e| start + e + usize::from(klein.as_bytes()[start + e] == b';'))
+                .unwrap_or(text.len());
+            text.replace_range(start..ende, "");
+            geaendert = true;
+        }
+    }
+    // position: fixed / absolute → static.
+    let mut aus = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    loop {
+        let klein = rest.to_ascii_lowercase();
+        let Some(start) = klein.find("position") else {
+            aus.push_str(rest);
+            break;
+        };
+        let nach = &klein[start + "position".len()..];
+        let doppelpunkt = nach.len() - nach.trim_start().len();
+        let wert_ab = if nach[doppelpunkt..].starts_with(':') {
+            Some(start + "position".len() + doppelpunkt + 1)
+        } else {
+            None
+        };
+        let Some(wert_ab) = wert_ab else {
+            aus.push_str(&rest[..start + "position".len()]);
+            rest = &rest[start + "position".len()..];
+            continue;
+        };
+        let wert = klein[wert_ab..].trim_start();
+        let leer = klein[wert_ab..].len() - wert.len();
+        let ersetzen = ["fixed", "absolute"]
+            .into_iter()
+            .find(|art| wert.starts_with(art));
+        aus.push_str(&rest[..wert_ab + leer]);
+        match ersetzen {
+            Some(art) => {
+                aus.push_str("static");
+                rest = &rest[wert_ab + leer + art.len()..];
+                geaendert = true;
+            }
+            None => rest = &rest[wert_ab + leer..],
+        }
+    }
+    (aus, geaendert)
 }
 
 /// Die `src` aller `<img>`, in Reihenfolge.
@@ -763,11 +918,20 @@ fn data_bilder_herausloesen(html: &str, hinweise: &mut Vec<String>) -> (String, 
 
 /// Bilder mit einer Quelle, die nirgends funktioniert (`file:`, relative
 /// Pfade, `javascript:`), fallen weg.
-fn unbrauchbare_quellen_entfernen(html: &str, hinweise: &mut Vec<String>) -> (String, usize) {
+fn unbrauchbare_quellen_entfernen(
+    html: &str,
+    bekannt: &HashSet<String>,
+    hinweise: &mut Vec<String>,
+) -> (String, usize) {
     let mut weg = 0;
     let neu = img_quellen_ersetzen(html, |quelle| {
-        let klein = quelle.trim().to_ascii_lowercase();
-        if klein.starts_with("cid:") || ist_fremd(&klein) {
+        let quelle = quelle.trim();
+        let klein = quelle.to_ascii_lowercase();
+        // `cid:` nur, wenn es das Bild hier gibt. Outlook schreibt
+        // `cid:image001.png@…` für Bilder, die es selbst mitschickt — hier
+        // gibt es die nicht.
+        let eigenes = klein.starts_with("cid:") && bekannt.contains(&quelle[4..]);
+        if eigenes || ist_fremd(&klein) {
             None
         } else {
             weg += 1;
@@ -1217,6 +1381,97 @@ mod tests {
             "Inline-Stil bleibt: {sauber}"
         );
         assert!(!hinweise.is_empty());
+    }
+
+    #[test]
+    fn gefaehrliche_stile_fliegen_raus_die_gestaltung_bleibt() {
+        let mut hinweise = Vec::new();
+        let sauber = signatur_bereinigen(
+            r#"<div style="position:fixed;top:0;left:0;width:100%;color:#c00">Über allem</div><p style="width: expression(alert(1)); font-size:12px">A</p><span style="behavior:url(x.htc);font-weight:bold">B</span><td style="-moz-binding: url('https://fremd.de/x.xml#y'); padding:4px">C</td>"#,
+            &mut hinweise,
+        );
+        let klein = sauber.to_lowercase();
+        for weg in [
+            "fixed",
+            "expression",
+            "alert",
+            "behavior",
+            "-moz-binding",
+            "fremd.de",
+        ] {
+            assert!(!klein.contains(weg), "{weg} blieb stehen: {sauber}");
+        }
+        for bleibt in [
+            "color:#c00",
+            "font-size:12px",
+            "font-weight:bold",
+            "padding:4px",
+            "width:100%",
+        ] {
+            assert!(sauber.contains(bleibt), "{bleibt} fehlt: {sauber}");
+        }
+        assert!(sauber.contains("position:static"), "{sauber}");
+        assert_eq!(hinweise.len(), 1, "{hinweise:?}");
+        assert!(hinweise[0].contains("CSS-Ausdrücke"), "{hinweise:?}");
+
+        // Gegenprobe: Wörter im Text sind kein CSS.
+        let mut hinweise = Vec::new();
+        let text =
+            r#"<p title="position:fixed">Unsere position: absolute Spitze, expression(gut).</p>"#;
+        let sauber = signatur_bereinigen(text, &mut hinweise);
+        assert_eq!(sauber, text);
+        assert!(hinweise.is_empty(), "{hinweise:?}");
+    }
+
+    /// So kommt eine Signatur aus Outlook („Signaturen“-Ordner, .htm):
+    /// Word-HTML mit Klassen, `<o:p>`, bedingten Kommentaren, Inline-Stilen
+    /// an jeder Zelle und einem Logo als relativer Pfad oder `cid:image001`.
+    #[test]
+    fn eine_signatur_aus_outlook_behaelt_ihre_gestaltung() {
+        let roh = r##"<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><style><!-- p.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;} --></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit" spidmax="1026" /></xml><![endif]--></head><body lang=DE link="#0563C1" vlink="#954F72"><div class=WordSection1><table class=MsoNormalTable border=0 cellspacing=0 cellpadding=0 width=520 style='width:390.0pt;border-collapse:collapse'><tr><td width=140 valign=top style='width:105.0pt;padding:0cm 7.5pt 0cm 0cm'><p class=MsoNormal><img width=120 height=40 id="Bild_x0020_1" src="Signatur-Dateien/image001.png" alt="Peppermint Digital"></p></td><td valign=top style='border:none;border-left:solid #2E9C7A 1.5pt;padding:0cm 0cm 0cm 7.5pt'><p class=MsoNormal><b><span style='font-size:10.0pt;font-family:"Arial",sans-serif;color:#1F2937'>Bastian Henneberg<o:p></o:p></span></b></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif;color:#6B7280'>Geschäftsführer · Peppermint Digital<o:p></o:p></span></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif'><a href="https://peppermint-digital.de"><span style='color:#2E9C7A'>peppermint-digital.de</span></a><o:p></o:p></span></p><p class=MsoNormal><img width=16 height=16 src="cid:image002.png@01DB4F1A.2C3D4E50" alt="LinkedIn"></p></td></tr></table></div></body></html>"##;
+        let mut hinweise = Vec::new();
+        let sauber = signatur_bereinigen(roh, &mut hinweise);
+        let bekannt = HashSet::new();
+        let (sauber, weg) = unbrauchbare_quellen_entfernen(&sauber, &bekannt, &mut hinweise);
+
+        // Gestaltung bleibt: Schrift, Farbe, Breiten, Rahmen der Zelle.
+        for bleibt in [
+            "width:390.0pt",
+            "border-left:solid #2E9C7A 1.5pt",
+            "font-size:10.0pt",
+            "color:#1F2937",
+            "color:#6B7280",
+            "width=520",
+            "Bastian Henneberg",
+            "Geschäftsführer · Peppermint Digital",
+            r#"href="https://peppermint-digital.de""#,
+        ] {
+            assert!(sauber.contains(bleibt), "{bleibt} fehlt: {sauber}");
+        }
+        // Weg: der Kopf mit seinem Stylesheet, die Word-Kommentare und die
+        // beiden Bilder, die es hier nicht gibt (relativer Pfad, Outlooks
+        // eigene cid) — sie stünden beim Empfänger als kaputtes Bild da.
+        let klein = sauber.to_lowercase();
+        for weg in [
+            "<style",
+            "msonormal {",
+            "<!--",
+            "<html",
+            "<head",
+            "image001",
+            "image002",
+        ] {
+            assert!(!klein.contains(weg), "{weg} blieb stehen: {sauber}");
+        }
+        assert_eq!(weg, 2);
+        assert!(
+            hinweise.iter().any(|h| h.contains("Bild")),
+            "Das fehlende Logo wird gemeldet: {hinweise:?}"
+        );
+        // Die Textfassung trägt Name und Adresse.
+        let text = textfassung(&sauber);
+        assert!(text.contains("Bastian Henneberg"), "{text}");
+        assert!(text.contains("peppermint-digital.de"), "{text}");
     }
 
     #[test]
