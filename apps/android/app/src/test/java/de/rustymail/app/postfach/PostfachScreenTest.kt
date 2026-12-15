@@ -1,6 +1,10 @@
 package de.rustymail.app.postfach
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -92,5 +96,16 @@ class PostfachScreenTest {
         compose.waitForIdle()
         // … und gibt es frei, sobald sie zu ist: Das nächste Zurück verlässt die App.
         assertFalse(compose.runOnUiThread { zurueck.hasEnabledCallbacks() })
+    }
+
+    @Test
+    fun neue_post_oben_bleibt_sichtbar_wenn_die_liste_oben_steht() {
+        // Genug Zeilen, dass die Liste über den Schirm reicht.
+        val alte = (1..30).map { zeile("t$it", betreff = "Alt $it") }
+        var stand by mutableStateOf(zustand.copy(zeilen = alte))
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Alt 1").assertIsDisplayed()
+        stand = stand.copy(zeilen = listOf(zeile("neu", betreff = "Gerade gekommen")) + alte)
+        compose.onNodeWithText("Gerade gekommen").assertIsDisplayed()
     }
 }

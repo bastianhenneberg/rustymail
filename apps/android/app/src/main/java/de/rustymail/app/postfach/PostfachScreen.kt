@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -45,6 +46,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -132,6 +134,35 @@ private fun Kopfleiste(
     )
 }
 
+/**
+ * Neue Post kommt oben dazu. Eine Liste hält sonst ihre bisherige erste
+ * Zeile fest, und die neue läge unsichtbar darüber (so auf dem Emulator
+ * gefunden). Wer weiter unten liest, wird nicht verschoben.
+ *
+ * Als SideEffect: Er läuft nach der Komposition, aber vor dem Messen, das die
+ * Position sonst schon an die alte Zeile gebunden hätte.
+ */
+@Composable
+private fun ObenBleiben(
+    liste: LazyListState,
+    zeilen: List<ThreadZeile>,
+) {
+    val gesehen = remember { Gesehen(zeilen) }
+    SideEffect {
+        if (gesehen.zeilen !== zeilen) {
+            gesehen.zeilen = zeilen
+            if (liste.firstVisibleItemIndex == 0 && liste.firstVisibleItemScrollOffset == 0) {
+                liste.requestScrollToItem(0)
+            }
+        }
+    }
+}
+
+/** Welche Zeilen schon gezeigt wurden; kein Zustand, der neu zeichnen soll. */
+private class Gesehen(
+    var zeilen: List<ThreadZeile>,
+)
+
 @Composable
 private fun Liste(
     zustand: PostfachZustand,
@@ -148,6 +179,7 @@ private fun Liste(
         }
     }
     LaunchedEffect(amEnde, zustand.weitereMarke) { if (amEnde) aktionen.mehr() }
+    ObenBleiben(liste, zustand.zeilen)
     when {
         zustand.laedt && zustand.zeilen.isEmpty() -> {
             LinearProgressIndicator(Modifier.fillMaxWidth())
