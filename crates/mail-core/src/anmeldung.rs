@@ -455,6 +455,7 @@ impl Kontoquelle {
             .map_err(|fehler| match fehler {
                 Fehler::AnmeldungAbgelehnt { grund } => Protokollfehler::AnmeldungAbgelehnt(grund),
                 Fehler::NichtErreichbar { grund } => Protokollfehler::NichtErreichbar(grund),
+                Fehler::Unerwartet { grund } => Protokollfehler::Unerwartet(grund),
                 sonstige => Protokollfehler::NichtErreichbar(sonstige.to_string()),
             })
     }

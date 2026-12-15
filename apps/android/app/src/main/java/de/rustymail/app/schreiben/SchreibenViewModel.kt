@@ -219,12 +219,16 @@ class SchreibenViewModel(
         }
     }
 
-    /** Ob [inhalt] gesichert werden muss: geändert und nicht unberührt leer. */
+    /**
+     * Ob [inhalt] gesichert werden muss: geändert und nicht unberührt leer.
+     * Wie auf dem Desktop zählt jedes Kopffeld, auch ein Betreff allein; die
+     * Signatur allein zählt nicht.
+     */
     private fun lohnt(
         inhalt: Entwurfsinhalt,
         auchLeer: Boolean,
     ): Boolean {
-        val unberuehrt = gesichert == null && inhalt.an.isBlank() && ohneEigenenText(inhalt.art, inhalt.text)
+        val unberuehrt = gesichert == null && ohneInhalt(inhalt)
         return inhalt != gesichert && (auchLeer || !unberuehrt)
     }
 

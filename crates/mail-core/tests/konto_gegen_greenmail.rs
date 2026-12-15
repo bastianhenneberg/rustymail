@@ -122,6 +122,37 @@ async fn ein_falsches_passwort_meldet_sich_als_solches() {
     );
 }
 
+/// Bug #1860: GreenMail auf 3143 antwortet, kann aber kein STARTTLS. Das ist
+/// eine Antwort, kein Netzaussetzer — und so steht es in der Prüfung, die
+/// Desktop und Android wörtlich zeigen. Meldet sich nie an: Der Abbruch
+/// kommt vor dem LOGIN, den Benutzer gibt es nicht einmal.
+#[tokio::test]
+#[ignore = "braucht den GreenMail-Container"]
+async fn ohne_starttls_heisst_es_unerwartet_nicht_unerreichbar() {
+    let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+    let kern = kern_bauen(&verzeichnis);
+    let mut ohne = entwurf("geheim");
+    ohne.adresse = "reste@localhost".into();
+    ohne.verbindung.benutzer = "reste".into();
+    ohne.verbindung.port = 3143;
+    ohne.verbindung.verschluesselung = Verschluesselung::Starttls;
+    let id = kern.konto_anlegen(ohne).await.expect("anlegen");
+
+    let gesundheit = kern.verbindung_pruefen(id.clone()).await.expect("Prüfung");
+    let mail_core::Gesundheit::Kaputt { grund } = &gesundheit else {
+        panic!("{gesundheit:?}");
+    };
+    assert!(
+        grund.starts_with("Unerwartete Antwort vom Server: localhost:3143 bietet kein STARTTLS an"),
+        "{grund}"
+    );
+    let fehler = kern.ordner(id).await.expect_err("kein Klartext");
+    assert!(
+        matches!(fehler, mail_core::Fehler::Unerwartet { .. }),
+        "{fehler:?}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn referenzen_fuehren_zusammen_und_fremdes_bleibt_getrennt() {
