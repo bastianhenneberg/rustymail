@@ -1273,7 +1273,7 @@ pub(crate) fn html_mit_signatur(text: &str, signatur: &Signaturteil) -> String {
     html.push_str(&html_aus_text(eigen));
     html.push_str(&format!(
         "<div class=\"rustymail-signatur\" {MARKE}=\"1\">\n{}\n</div>\n",
-        signatur.html
+        bilder_schmal(&signatur.html)
     ));
     if !zitat.trim().is_empty() {
         html.push_str("<br>\n");
@@ -1281,6 +1281,57 @@ pub(crate) fn html_mit_signatur(text: &str, signatur: &Signaturteil) -> String {
     }
     html.push_str("</body></html>\n");
     html
+}
+
+/// Jedes Bild der Signatur bekommt `max-width:100%;height:auto` — zusätzlich
+/// zu `width`/`height`, die Programme ohne CSS (Outlook) brauchen. Auf einem
+/// schmalen Bildschirm läuft ein 480 Pixel breites Logo sonst rechts hinaus.
+/// Beim Versand gesetzt, nicht beim Speichern: So gilt es auch für
+/// Signaturen, die schon gespeichert sind.
+pub(crate) fn bilder_schmal(html: &str) -> String {
+    const SCHMAL: &str = "max-width:100%;height:auto";
+    let mut aus = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(start) = rest.to_ascii_lowercase().find("<img") {
+        let ende = start + marke_ende(&rest[start..]) - 1;
+        if rest.as_bytes()[ende] != b'>' {
+            // Nicht geschlossen: so lassen, wie es ist.
+            break;
+        }
+        // `ende` zeigt auf das `>`; ein `/` davor bleibt am Schluss.
+        let mut tag = rest[start..ende].to_owned();
+        let schluss = if tag.ends_with('/') {
+            tag.pop();
+            "/>"
+        } else {
+            ">"
+        };
+        let klein = tag.to_ascii_lowercase();
+        if !klein.contains("max-width") {
+            match attribut_wert(&tag, "style") {
+                Some((wert_start, wert_ende)) => {
+                    let wert = tag[wert_start..wert_ende].trim_end().trim_end_matches(';');
+                    let neu = if wert.trim().is_empty() {
+                        SCHMAL.to_owned()
+                    } else {
+                        format!("{wert};{SCHMAL}")
+                    };
+                    tag.replace_range(wert_start..wert_ende, &neu);
+                }
+                None => {
+                    let ohne = tag.trim_end().len();
+                    tag.truncate(ohne);
+                    tag.push_str(&format!(" style=\"{SCHMAL}\""));
+                }
+            }
+        }
+        aus.push_str(&rest[..start]);
+        aus.push_str(&tag);
+        aus.push_str(schluss);
+        rest = &rest[ende + 1..];
+    }
+    aus.push_str(rest);
+    aus
 }
 
 /// Der Textteil einer Mail mit HTML-Signatur: eigener Text, Trenner,
@@ -1472,6 +1523,40 @@ mod tests {
         let text = textfassung(&sauber);
         assert!(text.contains("Bastian Henneberg"), "{text}");
         assert!(text.contains("peppermint-digital.de"), "{text}");
+    }
+
+    /// Auf einem schmalen Bildschirm darf das Logo nicht rechts hinauslaufen.
+    #[test]
+    fn signaturbilder_werden_im_versand_schmal() {
+        let html = r#"<p><img src="cid:a" width="480" height="120" style="display:block;border:0"></p><img src='cid:b' width=600><img src="cid:c" style="max-width:50%" /><p>Text mit <img im Satz></p>"#;
+        let schmal = bilder_schmal(html);
+        assert!(
+            schmal.contains(r#"width="480" height="120" style="display:block;border:0;max-width:100%;height:auto">"#),
+            "{schmal}"
+        );
+        assert!(
+            schmal.contains(r#"<img src='cid:b' width=600 style="max-width:100%;height:auto">"#),
+            "{schmal}"
+        );
+        // Wer selbst eine Höchstbreite setzt, behält sie.
+        assert!(
+            schmal.contains(r#"<img src="cid:c" style="max-width:50%" />"#),
+            "{schmal}"
+        );
+        assert_eq!(schmal.matches("max-width:100%").count(), 2 + 1, "{schmal}");
+        // Und es steht im versandten HTML, auch bei schon gespeicherten Signaturen.
+        let teil = Signaturteil {
+            html: r#"<img src="cid:a" width="480" height="120">"#.into(),
+            textfassung: String::new(),
+            bilder: Vec::new(),
+        };
+        let mail = html_mit_signatur("Hallo", &teil);
+        assert!(
+            mail.contains(
+                r#"<img src="cid:a" width="480" height="120" style="max-width:100%;height:auto">"#
+            ),
+            "{mail}"
+        );
     }
 
     #[test]

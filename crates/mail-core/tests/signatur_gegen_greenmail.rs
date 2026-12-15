@@ -193,6 +193,11 @@ fn aufbau_pruefen(roh: &[u8]) -> String {
         html.contains(&format!("cid:{cid}")),
         "cid passt nicht: {html}"
     );
+    // Auf schmalen Bildschirmen nicht breiter als die Mail (#11448).
+    assert!(
+        html.contains("max-width:100%;height:auto"),
+        "Logo ohne max-width: {html}"
+    );
     for weg in ["<script", "alert(", "onerror", "fremd.invalid"] {
         assert!(!html.contains(weg), "{weg} im HTML: {html}");
     }
