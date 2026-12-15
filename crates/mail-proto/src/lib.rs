@@ -364,6 +364,9 @@ pub trait Kontobackend: Send + Sync {
     /// markiert — ein nacktes EXPUNGE nähme Fremdes mit. Nur für überholte
     /// Fassungen eigener Entwürfe — alles andere wird verschoben.
     ///
+    /// Bei Gmail (X-GM-EXT-1) führt „endgültig" über den Papierkorb: Ein
+    /// EXPUNGE im Entwürfe-Ordner nähme dort nur das Label weg.
+    ///
     /// `false` heisst: nicht gelöscht, weil der Ordner inzwischen einen
     /// anderen Bestand hat und die Kennung eine fremde Nachricht träfe. Gibt
     /// es die Nachricht nicht mehr, ist das ein Erfolg.

@@ -1274,6 +1274,19 @@ impl Kontobackend for ImapBackend {
                 return Ok(false);
             }
             let uid = &fundort.kennung;
+            let faehigkeiten = sitzung.capabilities().await.map_err(uebersetze)?;
+            // Bei Gmail ist ein Ordner ein Label: EXPUNGE in „Entwürfe"
+            // nimmt nur das Label weg, und die Fassung bleibt (bei der
+            // Vorgabe „archivieren") in „Alle Nachrichten" liegen. Endgültig
+            // löscht Gmail nur, was im Papierkorb gelöscht wird.
+            if faehigkeiten.has_str("X-GM-EXT-1")
+                && let Some(papierkorb) = papierkorb_finden(sitzung).await?
+                && papierkorb != pfad
+            {
+                let verschieben = faehigkeiten.has_str("MOVE");
+                gmail_ueber_papierkorb_loeschen(sitzung, uid, &papierkorb, verschieben).await?;
+                return Ok(true);
+            }
             {
                 let mut strom = sitzung
                     .uid_store(uid, "+FLAGS.SILENT (\\Deleted)")
@@ -1283,12 +1296,7 @@ impl Kontobackend for ImapBackend {
                     antwort.map_err(uebersetze)?;
                 }
             }
-            let gezielt = sitzung
-                .capabilities()
-                .await
-                .map_err(uebersetze)?
-                .has_str("UIDPLUS");
-            if gezielt {
+            if faehigkeiten.has_str("UIDPLUS") {
                 let strom = sitzung.uid_expunge(uid).await.map_err(uebersetze)?;
                 let mut strom = std::pin::pin!(strom);
                 while let Some(antwort) = strom.next().await {
@@ -1435,6 +1443,121 @@ impl Kontobackend for ImapBackend {
 /// nachsieht, wirft jede Rolle stillschweigend weg und merkt es nicht:
 /// Ein Server ohne SPECIAL-USE (GreenMail etwa) verhält sich genauso.
 /// Gefunden am 12.11.2026 gegen den echten Stalwart, der alle vier schickt.
+/// Der Ordner mit SPECIAL-USE `\Trash` — bei Gmail je nach Sprache
+/// „[Gmail]/Trash", „[Gmail]/Papierkorb" … Der Name verrät es nicht.
+async fn papierkorb_finden(sitzung: &mut Sitzung) -> Ergebnis<Option<String>> {
+    let mut strom = sitzung
+        .list(Some(""), Some("*"))
+        .await
+        .map_err(uebersetze)?;
+    let mut gefunden = None;
+    while let Some(eintrag) = strom.next().await {
+        let eintrag = eintrag.map_err(uebersetze)?;
+        if gefunden.is_none()
+            && eintrag
+                .attributes()
+                .iter()
+                .any(|merkmal| matches!(merkmal, NameAttribute::Trash))
+        {
+            gefunden = Some(eintrag.name().to_owned());
+        }
+    }
+    Ok(gefunden)
+}
+
+/// Löscht eine Nachricht bei Gmail so, dass sie auch aus „Alle
+/// Nachrichten" verschwindet: in den Papierkorb verschieben, dort löschen.
+/// Der gewählte Ordner ist der, in dem `uid` liegt.
+///
+/// Quellen (Google for Developers): Die IMAP-Einstellungen eines
+/// Gmail-Kontos kennen für „als gelöscht markiert und aus dem letzten
+/// sichtbaren Ordner entfernt" nur `archive`, `trash` und `deleteForever`
+/// (`expungeBehavior`), dazu `autoExpunge`
+/// (developers.google.com/workspace/gmail/api/reference/rest/v1/ImapSettings).
+/// Wie das Konto eingestellt ist, sieht IMAP nicht — der Weg über den
+/// Papierkorb gilt für jede Einstellung. Im Papierkorb wird die Nachricht
+/// über X-GM-MSGID wiedergefunden, die sich beim Verschieben nicht ändert
+/// (developers.google.com/workspace/gmail/imap/imap-extensions).
+///
+/// Wichtig ist die Reihenfolge: Erst `\Deleted` im Entwürfe-Ordner zu
+/// setzen hiesse bei Gmails „Auto-Expunge" (Vorgabe), dass die Nachricht
+/// sofort nur noch archiviert ist — und nicht mehr im Ordner liegt, aus dem
+/// sie verschoben werden sollte.
+async fn gmail_ueber_papierkorb_loeschen(
+    sitzung: &mut Sitzung,
+    uid: &str,
+    papierkorb: &str,
+    verschieben: bool,
+) -> Ergebnis<()> {
+    let mut kennung = None;
+    {
+        let strom = sitzung
+            .uid_fetch(uid, "(UID X-GM-MSGID)")
+            .await
+            .map_err(uebersetze)?;
+        let mut strom = std::pin::pin!(strom);
+        while let Some(antwort) = strom.next().await {
+            let antwort = antwort.map_err(uebersetze)?;
+            if let Some(id) = antwort.gmail_msg_id() {
+                kennung = Some(*id);
+            }
+        }
+    }
+    // Liegt nicht mehr da: schon gelöscht, auf welchem Weg auch immer.
+    let Some(kennung) = kennung else {
+        return Ok(());
+    };
+
+    if verschieben {
+        sitzung.uid_mv(uid, papierkorb).await.map_err(uebersetze)?;
+    } else {
+        // Ohne MOVE: kopieren und hier wegnehmen. Bei Gmail entfernt das
+        // nur das Label „Entwürfe" — die Kopie im Papierkorb trägt sie.
+        sitzung
+            .uid_copy(uid, papierkorb)
+            .await
+            .map_err(uebersetze)?;
+        markieren_und_entfernen(sitzung, uid).await?;
+    }
+
+    sitzung.select(papierkorb).await.map_err(uebersetze)?;
+    let treffer = sitzung
+        .uid_search(format!("X-GM-MSGID {kennung}"))
+        .await
+        .map_err(uebersetze)?;
+    let mut treffer: Vec<u32> = treffer.into_iter().collect();
+    treffer.sort_unstable();
+    if treffer.is_empty() {
+        return Ok(());
+    }
+    let menge = treffer
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    markieren_und_entfernen(sitzung, &menge).await
+}
+
+/// `\Deleted` setzen und genau diese UIDs entfernen (UID EXPUNGE, UIDPLUS —
+/// Gmail kann das).
+async fn markieren_und_entfernen(sitzung: &mut Sitzung, menge: &str) -> Ergebnis<()> {
+    {
+        let mut strom = sitzung
+            .uid_store(menge, "+FLAGS.SILENT (\\Deleted)")
+            .await
+            .map_err(uebersetze)?;
+        while let Some(antwort) = strom.next().await {
+            antwort.map_err(uebersetze)?;
+        }
+    }
+    let strom = sitzung.uid_expunge(menge).await.map_err(uebersetze)?;
+    let mut strom = std::pin::pin!(strom);
+    while let Some(antwort) = strom.next().await {
+        antwort.map_err(uebersetze)?;
+    }
+    Ok(())
+}
+
 fn rolle_aus_merkmalen(merkmale: &[NameAttribute<'_>]) -> Option<String> {
     merkmale.iter().find_map(|merkmal| {
         let rolle = match merkmal {
