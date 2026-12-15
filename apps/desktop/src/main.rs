@@ -14,7 +14,10 @@
 mod browseranmeldung;
 mod entwuerfe;
 mod lauscher;
+mod lesetext;
+mod markieren;
 mod tresor;
+mod verweis;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -25,6 +28,7 @@ use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
@@ -973,6 +977,8 @@ struct Original {
     /// Liste würde es dann jedes Mal neu angefragt, und bei einem
     /// Zählpixel hiesse das: jedes Mal eine neue Lesebestätigung.
     versucht: HashSet<String>,
+    /// Was zuletzt unter dem Mauszeiger lag (Zeigerform, Linkziel).
+    zeiger: mail_html::Ort,
 }
 
 struct Gezeichnet {
@@ -1010,7 +1016,13 @@ struct Postfach {
     /// Nachrichten, für die externe Bilder ausdrücklich erlaubt wurden.
     fremdbilder: HashSet<String>,
     /// Ein angeklickter Verweis, der auf Bestätigung wartet.
-    verweis_frage: Option<String>,
+    verweis_frage: Option<verweis::Rueckfrage>,
+    /// Die Originalansicht, in der gerade Text markiert ist.
+    auswahl_original: Option<String>,
+    /// Ein Mausdruck in einer Originalansicht, solange er hält.
+    ziehen: Option<markieren::Ziehen>,
+    /// Das Ziel des Verweises unter dem Mauszeiger, unten eingeblendet.
+    zeiger_ziel: Option<String>,
     /// HTML-Mails in der Originalansicht (Blitz, so wie der Absender sie
     /// gemeint hat). Aus: die schlichte Ansicht aus dem flachen Dokument.
     originalansicht: bool,
@@ -1114,6 +1126,9 @@ impl Postfach {
             bilder: HashMap::new(),
             fremdbilder: HashSet::new(),
             verweis_frage: None,
+            auswahl_original: None,
+            ziehen: None,
+            zeiger_ziel: None,
             originalansicht: true,
             zeichner: mail_html::Zeichner::starten(),
             originale: HashMap::new(),
@@ -1912,6 +1927,9 @@ impl Postfach {
         self.bilder.clear();
         self.fremdbilder.clear();
         self.verweis_frage = None;
+        self.auswahl_original = None;
+        self.ziehen = None;
+        self.zeiger_ziel = None;
         self.gespraech_laedt = true;
         // Was noch unterwegs ist, gehört zum vorigen Stand.
         self.gespraech_stand += 1;
@@ -2407,13 +2425,24 @@ impl Postfach {
     /// Ein Verweis wird nicht sofort geöffnet. Erst steht das echte Ziel da
     /// — der sichtbare Text eines Verweises sagt nichts darüber, wohin er
     /// führt, und genau davon lebt jede Phishing-Mail.
-    fn verweis_geklickt(&mut self, ziel: String, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// `text` ist, was der Verweis sichtbar zeigt — nennt er eine andere
+    /// Domain als die, zu der er führt, warnt die Rückfrage.
+    fn verweis_geklickt(
+        &mut self,
+        ziel: String,
+        text: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let klein = ziel.trim().to_ascii_lowercase();
         if let Some(adresse) = klein.strip_prefix("mailto:").map(|_| &ziel.trim()[7..]) {
             let adresse = adresse.split('?').next().unwrap_or_default().to_owned();
             self.schreiben_oeffnen(Schreibart::Neu, None, Some(adresse), window, cx);
         } else if klein.starts_with("https://") || klein.starts_with("http://") {
-            self.verweis_frage = Some(ziel);
+            self.verweis_frage = Some(verweis::Rueckfrage::neu(ziel, text.as_deref()));
+            // Damit Esc die Rückfrage schliesst.
+            window.focus(&self.fokus, cx);
         } else {
             self.hinweis = Some(format!("„{ziel}“ wird nicht geöffnet."));
         }
@@ -2563,6 +2592,7 @@ impl Postfach {
                 gezeichnet: None,
                 flaeche: Default::default(),
                 versucht: HashSet::new(),
+                zeiger: Default::default(),
             });
         if original.angefordert == schluessel {
             return;
@@ -2659,36 +2689,6 @@ impl Postfach {
             self.bild_laden(nachricht_id.clone(), quelle, window, cx);
         }
         cx.notify();
-    }
-
-    /// Ein Klick in die Originalansicht: Liegt dort ein Verweis, geht er
-    /// denselben Weg wie in der schlichten Ansicht — mit Rückfrage.
-    fn original_geklickt(
-        &mut self,
-        nachricht_id: String,
-        stelle: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(original) = self.originale.get(&nachricht_id) else {
-            return;
-        };
-        let flaeche = original.flaeche.get();
-        if !flaeche.contains(&stelle) {
-            return;
-        }
-        let x = f32::from(stelle.x - flaeche.origin.x);
-        let y = f32::from(stelle.y - flaeche.origin.y);
-        let empfang = self.zeichner.verweis_bei(nachricht_id, x, y);
-        cx.spawn_in(window, async move |dies, cx| {
-            if let Ok(Some(ziel)) = empfang.await {
-                dies.update_in(cx, |dies, window, cx| {
-                    dies.verweis_geklickt(ziel, window, cx)
-                })
-                .ok();
-            }
-        })
-        .detach();
     }
 
     fn fremdbilder_erlauben(
@@ -3030,7 +3030,19 @@ impl Render for Postfach {
             .on_action(
                 cx.listener(|dies, _: &SucheOeffnen, window, cx| dies.suche_oeffnen(window, cx)),
             )
-            .on_action(cx.listener(|dies, _: &Escape, window, cx| dies.suche_beenden(window, cx)))
+            .on_action(cx.listener(|dies, _: &Escape, window, cx| {
+                // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
+                if dies.verweis_frage.take().is_some() {
+                    cx.notify();
+                } else {
+                    dies.suche_beenden(window, cx)
+                }
+            }))
+            .on_action(
+                cx.listener(|dies, _: &gpui_kit::base::input::Copy, window, cx| {
+                    dies.kopieren_aktion(window, cx)
+                }),
+            )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.spalte_konten(cx))
@@ -3817,55 +3829,6 @@ impl Postfach {
             ));
         }
 
-        if let Some(ziel) = &self.verweis_frage {
-            let ziel_offen = ziel.clone();
-            inhalt = inhalt.child(
-                h_flex()
-                    .mb_4()
-                    .gap_3()
-                    .p_3()
-                    .items_center()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().secondary)
-                    .child(
-                        Icon::new(Symbol::ExternalLink)
-                            .small()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(leise("Dieser Verweis führt zu:", cx))
-                            .child(div().text_sm().whitespace_normal().child(ziel.clone())),
-                    )
-                    .child(
-                        Button::new("verweis-oeffnen")
-                            .primary()
-                            .small()
-                            .label("Im Browser öffnen")
-                            .on_click(cx.listener(move |dies, _, _window, cx| {
-                                cx.open_url(&ziel_offen);
-                                dies.verweis_frage = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("verweis-abbrechen")
-                            .ghost()
-                            .small()
-                            .label("Abbrechen")
-                            .on_click(cx.listener(|dies, _, _window, cx| {
-                                dies.verweis_frage = None;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
             let karte = if self.aufgeklappt.contains(&nachricht.id) {
                 self.karte_offen(
@@ -3885,13 +3848,54 @@ impl Postfach {
             inhalt = inhalt.child(div().pt_3().child(leise(hinweis.clone(), cx)));
         }
 
-        v_flex().flex_1().min_w_0().h_full().child(leiste).child(
-            div()
-                .id("spalte-gespraech")
-                .flex_1()
-                .overflow_y_scroll()
-                .child(inhalt),
-        )
+        let dies = cx.entity().downgrade();
+        v_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(leiste)
+            .child(
+                div()
+                    .id("spalte-gespraech")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    // Ein Druck ausserhalb jeder Originalansicht beginnt
+                    // vielleicht eine Auswahl in der schlichten: Die
+                    // Markierung im Original geht dann.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|dies, ereignis: &MouseDownEvent, window, cx| {
+                            if !dies.in_einem_original(ereignis.position) {
+                                dies.originalauswahl_aufheben(None, window, cx);
+                            }
+                        }),
+                    )
+                    .child(inhalt)
+                    .context_menu(move |menue, window, cx| {
+                        let im_original = dies
+                            .upgrade()
+                            .is_some_and(|dies| dies.read(cx).auswahl_original.is_some());
+                        let markiert =
+                            im_original || gpui_kit::base::TextSelection::has_selection(window, cx);
+                        let dies = dies.clone();
+                        menue.item(PopupMenuItem::new("Kopieren").disabled(!markiert).on_click(
+                            move |_, window, cx| {
+                                dies.update(cx, |dies, cx| dies.kopieren(window, cx)).ok();
+                            },
+                        ))
+                    }),
+            )
+            // Unter der Rückfrage stünde die Statuszeile nur im Weg.
+            .when_some(
+                self.zeiger_ziel
+                    .clone()
+                    .filter(|_| self.verweis_frage.is_none()),
+                |spalte, ziel| spalte.child(verweis::statuszeile(ziel, cx)),
+            )
+            .when_some(self.verweis_frage.as_ref(), |spalte, frage| {
+                spalte.child(verweis::rueckfrage_zeichnen(frage, cx))
+            })
     }
 
     /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
@@ -4599,6 +4603,8 @@ impl Postfach {
             .count();
 
         let dies = cx.entity().downgrade();
+        let maus = dies.clone();
+        let maus_id = nachricht_id.to_owned();
         let id = nachricht_id.to_owned();
         let messung = canvas(
             move |grenzen, window, app| {
@@ -4617,7 +4623,34 @@ impl Postfach {
                     });
                 }
             },
-            |_, _, _, _| {},
+            {
+                // Bewegung und Loslassen im ganzen Fenster: Wer markiert,
+                // zieht oft über den Rand der Mail hinaus.
+                let dies = maus.clone();
+                let id = maus_id.clone();
+                move |_, _, window, _app| {
+                    window.on_mouse_event({
+                        let dies = dies.clone();
+                        let id = id.clone();
+                        move |ereignis: &MouseMoveEvent, phase, window, app| {
+                            if phase.bubble() {
+                                dies.update(app, |dies, cx| {
+                                    dies.original_maus_bewegt(id.clone(), ereignis, window, cx)
+                                })
+                                .ok();
+                            }
+                        }
+                    });
+                    window.on_mouse_event(move |ereignis: &MouseUpEvent, phase, window, app| {
+                        if phase.bubble() && ereignis.button == MouseButton::Left {
+                            dies.update(app, |dies, cx| {
+                                dies.original_maus_hoch(id.clone(), ereignis, window, cx)
+                            })
+                            .ok();
+                        }
+                    });
+                }
+            },
         )
         .absolute()
         .top_0()
@@ -4625,6 +4658,7 @@ impl Postfach {
         .size_full();
 
         let id = nachricht_id.to_owned();
+        let zeiger = original.map(|original| &original.zeiger);
         let mut flaeche = div()
             .id(("original", stelle))
             .relative()
@@ -4632,9 +4666,20 @@ impl Postfach {
             .overflow_hidden()
             .rounded_md()
             .child(messung)
-            .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
-                dies.original_geklickt(id.clone(), ereignis.position(), window, cx)
-            }));
+            // Hand über Verweisen, Schreibmarke über Text (#734).
+            .when(zeiger.is_some_and(|ort| ort.verweis.is_some()), |f| {
+                f.cursor_pointer()
+            })
+            .when(
+                zeiger.is_some_and(|ort| ort.verweis.is_none() && ort.text),
+                |f| f.cursor_text(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |dies, ereignis: &MouseDownEvent, window, cx| {
+                    dies.original_maus_runter(id.clone(), ereignis, window, cx)
+                }),
+            );
         // Im Dunkeln steht eine helle Mail auf einem eigenen Blatt: weiss,
         // mit Rand und Rundung, damit sie als Mail liest und nicht als
         // greller Block, der die Spalte sprengt. Solange nichts gezeichnet
@@ -4807,18 +4852,45 @@ impl Postfach {
         id: ElementId,
         abschnitte: &[Abschnitt],
         cx: &mut Context<Self>,
-    ) -> InteractiveText {
+    ) -> lesetext::Lesetext {
         let (text, hervorhebungen, verweise) = zusammensetzen(abschnitte, cx.theme().link);
-        let (bereiche, ziele): (Vec<_>, Vec<_>) = verweise.into_iter().unzip();
-
-        InteractiveText::new(id, StyledText::new(text).with_highlights(hervorhebungen)).on_click(
-            bereiche,
-            cx.processor(move |dies, stelle: usize, window, cx| {
-                if let Some(ziel) = ziele.get(stelle) {
-                    dies.verweis_geklickt(ziel.clone(), window, cx);
-                }
-            }),
-        )
+        let (bereiche, ziele): (Vec<_>, Vec<_>) = verweise
+            .into_iter()
+            .map(|(bereich, ziel)| {
+                let sichtbar = text.get(bereich.clone()).unwrap_or_default().to_owned();
+                (bereich, (ziel, sichtbar))
+            })
+            .unzip();
+        let ziele = std::rc::Rc::new(ziele);
+        let reihenfolge = lesetext::reihenfolge_aus(&id);
+        let dies = cx.entity().downgrade();
+        let ueber = dies.clone();
+        let ueber_ziele = ziele.clone();
+        lesetext::Lesetext::new(id, text, hervorhebungen, cx.theme().selection)
+            .reihenfolge(reihenfolge)
+            .verweise(
+                bereiche,
+                move |nummer, window, cx| {
+                    if let Some((ziel, sichtbar)) = ziele.get(nummer).cloned() {
+                        dies.update(cx, |dies, cx| {
+                            dies.verweis_geklickt(ziel, Some(sichtbar), window, cx)
+                        })
+                        .ok();
+                    }
+                },
+                move |nummer, _window, cx| {
+                    let ziel =
+                        nummer.and_then(|nummer| ueber_ziele.get(nummer).map(|z| z.0.clone()));
+                    ueber
+                        .update(cx, |dies, cx| {
+                            if dies.zeiger_ziel != ziel {
+                                dies.zeiger_ziel = ziel;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                },
+            )
     }
 
     /// Rechts, wenn nichts geöffnet ist.

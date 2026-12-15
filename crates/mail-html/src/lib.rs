@@ -20,6 +20,12 @@
 //! zurückgegeben. Ein Formular kann deshalb nichts absenden. Bereinigt wird
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
+mod auswahl;
+
+pub use auswahl::{Auswahlschritt, Ort, Verweis};
+/// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
+pub use futures_channel::oneshot::Receiver as Empfang;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -97,6 +103,17 @@ pub struct Darstellung {
     pub dunkel: bool,
 }
 
+/// Neu gerasterte Kacheln nach einer Änderung der Auswahl — nur die, in
+/// denen sich etwas geändert haben kann. Die Oberfläche ersetzt ihre
+/// Kacheln mit derselben Oberkante.
+#[derive(Clone)]
+pub struct Auffrischung {
+    pub skala: f32,
+    pub kacheln: Vec<Kachel>,
+    /// Danach ist Text markiert.
+    pub auswahl: bool,
+}
+
 /// Der Grund der dunklen Fassung: der Hintergrund der dunklen Lesespalte.
 /// Eine Mail mit eigenen Dunkel-Regeln setzt meist eigene Flächen darüber;
 /// wo sie es nicht tut, soll sie nahtlos in der Spalte stehen.
@@ -158,6 +175,21 @@ enum Befehl {
         schluessel: String,
         x: f32,
         y: f32,
+        antwort: oneshot::Sender<Option<Verweis>>,
+    },
+    Ort {
+        schluessel: String,
+        x: f32,
+        y: f32,
+        antwort: oneshot::Sender<Ort>,
+    },
+    Auswaehlen {
+        schluessel: String,
+        schritt: Auswahlschritt,
+        antwort: oneshot::Sender<Option<Auffrischung>>,
+    },
+    AuswahlText {
+        schluessel: String,
         antwort: oneshot::Sender<Option<String>>,
     },
     Vergessen {
@@ -202,12 +234,52 @@ impl Zeichner {
         schluessel: String,
         x: f32,
         y: f32,
-    ) -> oneshot::Receiver<Option<String>> {
+    ) -> oneshot::Receiver<Option<Verweis>> {
         let (antwort, empfang) = oneshot::channel();
         let _ = self.befehle.send(Befehl::VerweisBei {
             schluessel,
             x,
             y,
+            antwort,
+        });
+        empfang
+    }
+
+    /// Was unter dem Mauszeiger liegt. Kommen Anfragen schneller, als der
+    /// Faden sie abarbeitet, gilt nur die letzte; die übrigen brechen ab.
+    pub fn ort(&self, schluessel: String, x: f32, y: f32) -> oneshot::Receiver<Ort> {
+        let (antwort, empfang) = oneshot::channel();
+        let _ = self.befehle.send(Befehl::Ort {
+            schluessel,
+            x,
+            y,
+            antwort,
+        });
+        empfang
+    }
+
+    /// Markieren mit der Maus. Die Antwort trägt die Kacheln, die neu
+    /// gerastert wurden (nichts, wenn das Dokument nicht da ist). Beim
+    /// Ziehen zählt nur der letzte von mehreren wartenden Schritten.
+    pub fn auswaehlen(
+        &self,
+        schluessel: String,
+        schritt: Auswahlschritt,
+    ) -> oneshot::Receiver<Option<Auffrischung>> {
+        let (antwort, empfang) = oneshot::channel();
+        let _ = self.befehle.send(Befehl::Auswaehlen {
+            schluessel,
+            schritt,
+            antwort,
+        });
+        empfang
+    }
+
+    /// Der markierte Text, Absätze auf eigenen Zeilen.
+    pub fn auswahl_text(&self, schluessel: String) -> oneshot::Receiver<Option<String>> {
+        let (antwort, empfang) = oneshot::channel();
+        let _ = self.befehle.send(Befehl::AuswahlText {
+            schluessel,
             antwort,
         });
         empfang
@@ -230,20 +302,30 @@ fn arbeiten(eingang: mpsc::Receiver<Befehl>) {
         while let Ok(weiterer) = eingang.try_recv() {
             stapel.push(weiterer);
         }
-        let mut letzter_auftrag: HashMap<String, usize> = HashMap::new();
+        // Je Art und Schlüssel die letzte Stelle: Zeichnen, Mauszeiger-Ort
+        // und Ziehen der Auswahl überholen sich selbst.
+        let mut letzter_auftrag: HashMap<(u8, String), usize> = HashMap::new();
         for (stelle, befehl) in stapel.iter().enumerate() {
-            if let Befehl::Zeichnen { schluessel, .. } = befehl {
-                letzter_auftrag.insert(schluessel.clone(), stelle);
+            if let Some(art) = befehl.ueberholbar() {
+                letzter_auftrag.insert(art, stelle);
             }
         }
+        let ueberholt = |befehl: &Befehl, stelle: usize| {
+            befehl
+                .ueberholbar()
+                .is_some_and(|art| letzter_auftrag.get(&art) != Some(&stelle))
+        };
         for (stelle, befehl) in stapel.into_iter().enumerate() {
+            if ueberholt(&befehl, stelle) {
+                continue;
+            }
             match befehl {
                 Befehl::Zeichnen {
                     schluessel,
                     auftrag,
                     antwort,
                 } => {
-                    if letzter_auftrag.get(&schluessel) != Some(&stelle) || antwort.is_canceled() {
+                    if antwort.is_canceled() {
                         continue;
                     }
                     zaehler += 1;
@@ -275,13 +357,61 @@ fn arbeiten(eingang: mpsc::Receiver<Befehl>) {
                 } => {
                     let ziel = seiten
                         .get(&schluessel)
-                        .and_then(|seite| verweis_bei(&seite.dokument, x, y));
+                        .and_then(|seite| auswahl::verweis_bei(&seite.dokument, x, y));
                     let _ = antwort.send(ziel);
+                }
+                Befehl::Ort {
+                    schluessel,
+                    x,
+                    y,
+                    antwort,
+                } => {
+                    let ort = seiten
+                        .get(&schluessel)
+                        .map(|seite| auswahl::ort(&seite.dokument, x, y))
+                        .unwrap_or_default();
+                    let _ = antwort.send(ort);
+                }
+                Befehl::Auswaehlen {
+                    schluessel,
+                    schritt,
+                    antwort,
+                } => {
+                    let auffrischung = seiten
+                        .get_mut(&schluessel)
+                        .map(|seite| seite.auswaehlen(schritt));
+                    let _ = antwort.send(auffrischung);
+                }
+                Befehl::AuswahlText {
+                    schluessel,
+                    antwort,
+                } => {
+                    let text = seiten
+                        .get(&schluessel)
+                        .and_then(|seite| auswahl::text(&seite.dokument));
+                    let _ = antwort.send(text);
                 }
                 Befehl::Vergessen { schluessel } => {
                     seiten.remove(&schluessel);
                 }
             }
+        }
+    }
+}
+
+impl Befehl {
+    /// Art und Schlüssel eines Befehls, der von einem späteren gleicher Art
+    /// überholt wird. Ein übersprungener bricht seine Antwort ab.
+    fn ueberholbar(&self) -> Option<(u8, String)> {
+        match self {
+            Befehl::Zeichnen { schluessel, .. } => Some((0, schluessel.clone())),
+            Befehl::Ort { schluessel, .. } => Some((1, schluessel.clone())),
+            Befehl::Auswaehlen {
+                schluessel,
+                schritt: Auswahlschritt::Erweitern { .. },
+                ..
+            } => Some((2, schluessel.clone())),
+            _ => None,
         }
     }
 }
@@ -299,6 +429,8 @@ struct Seite {
     /// Was die Oberfläche wollte — ändert es sich, wird neu gebaut.
     dunkel_gewuenscht: bool,
     fehlende: Vec<String>,
+    /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
+    hoehe_px: u32,
     zuletzt: u64,
     /// Was `tabellen_pruefen` hat markieren lassen. Ein markiertes Dokument
     /// taugt nicht zum Prüfen (die Markierung überdeckt, was die Mail
@@ -350,6 +482,7 @@ impl Seite {
                 UserAgentStylesheet::default_sheet(),
                 tabellenhilfe().clone(),
                 dunkle_vorgaben().clone(),
+                umbruch().clone(),
             ],
             ..DocumentConfig::default()
         };
@@ -374,6 +507,7 @@ impl Seite {
             dunkel,
             dunkel_gewuenscht,
             fehlende: anbieter.fehlende(),
+            hoehe_px: 0,
             zuletzt: 0,
             markiert,
         }
@@ -466,6 +600,7 @@ impl Seite {
             .max(1.0);
         let hoehe_px = ((inhalt * skala).ceil() as u32).clamp(1, HOECHSTE_HOEHE);
 
+        self.hoehe_px = hoehe_px;
         let mut kacheln = Vec::new();
         let mut oben = 0;
         while oben < hoehe_px {
@@ -491,6 +626,47 @@ impl Seite {
             fehlende: self.fehlende.clone(),
             dauer: beginn.elapsed(),
             dunkel: self.dunkel,
+        }
+    }
+}
+
+impl Seite {
+    /// Ein Schritt des Markierens; neu gerastert werden die Kacheln, die die
+    /// Auswahl vorher oder nachher berührt.
+    fn auswaehlen(&mut self, schritt: Auswahlschritt) -> Auffrischung {
+        let vorher = auswahl::bereich(&self.dokument);
+        let geaendert = auswahl::schritt(&mut self.dokument, schritt);
+        let nachher = auswahl::bereich(&self.dokument);
+        let mut kacheln = Vec::new();
+        let bereich = match (vorher, nachher) {
+            (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        };
+        if geaendert && let Some((oben, unten)) = bereich {
+            let oben_px = (oben * self.skala).floor().max(0.0) as u32;
+            let unten_px = (unten * self.skala).ceil().max(0.0) as u32;
+            let mut kachel_oben = 0;
+            while kachel_oben < self.hoehe_px {
+                let hoehe = KACHELHOEHE.min(self.hoehe_px - kachel_oben);
+                if kachel_oben <= unten_px && oben_px < kachel_oben + hoehe {
+                    kacheln.push(kachel(
+                        &mut self.dokument,
+                        self.breite_px,
+                        kachel_oben,
+                        hoehe,
+                        self.skala,
+                        self.dunkel,
+                    ));
+                }
+                kachel_oben += hoehe;
+            }
+            self.dokument
+                .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
+        }
+        Auffrischung {
+            skala: self.skala,
+            kacheln,
+            auswahl: self.dokument.has_text_selection(),
         }
     }
 }
@@ -711,6 +887,21 @@ fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
     &BLATT
 }
 
+/// Wie ein Mailprogramm, nicht wie ein Browser: Eine Zeichenkette ohne
+/// Umbruchstelle (lange Adresse, „YYYY…“) wird umbrochen. Ein Browser liesse
+/// sie hinauslaufen und böte einen waagrechten Bildlauf an; den hat die
+/// Lesespalte nicht, und Blitz schnitte am Rand ab (#1849).
+///
+/// `anywhere` statt `break-word`: Nur `anywhere` zählt beim Bemessen mit.
+/// Sonst dehnte eine Tabellenzelle mit langer Adresse die Tabelle über die
+/// Spalte hinaus, und abgeschnitten würde trotzdem. Ohne `!important`:
+/// Was die Mail selbst sagt, gilt.
+fn umbruch() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> =
+        LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
+    &BLATT
+}
+
 fn merkmalname(name: &str) -> QualName {
     QualName::new(None, ns!(), LocalName::from(name))
 }
@@ -753,24 +944,6 @@ fn skala(wert: f32) -> f32 {
 
 fn breite_px(breite: f32, skala: f32) -> u32 {
     (breite.clamp(80.0, 4000.0) * skala).round() as u32
-}
-
-fn verweis_bei(dokument: &BaseDocument, x: f32, y: f32) -> Option<String> {
-    let treffer = dokument.hit(x, y)?;
-    let mut knoten = dokument.get_node(treffer.node_id);
-    while let Some(aktuell) = knoten {
-        if let Some(element) = aktuell.element_data()
-            && &*element.name.local == "a"
-            && let Some(ziel) = element.attr(blitz_dom::local_name!("href"))
-        {
-            let ziel = ziel.trim();
-            if !ziel.is_empty() && !ziel.starts_with('#') {
-                return Some(ziel.to_owned());
-            }
-        }
-        knoten = aktuell.parent.and_then(|id| dokument.get_node(id));
-    }
-    None
 }
 
 fn kachel(
@@ -1105,6 +1278,10 @@ mod tests {
         assert_eq!(pixel(&darstellung, 50, 50), [255, 0, 0, 255]);
     }
 
+    fn verweis_bei(dokument: &BaseDocument, x: f32, y: f32) -> Option<String> {
+        auswahl::verweis_bei(dokument, x, y).map(|verweis| verweis.ziel)
+    }
+
     #[test]
     fn verweis_wird_am_ort_gefunden_auch_weit_unten() {
         let (seite, _) = darstellen_mit(
@@ -1127,6 +1304,175 @@ mod tests {
             .step_by(5)
             .find_map(|x| verweis_bei(&seite.dokument, x as f32, 3080.0));
         assert_eq!(treffer.as_deref(), Some("https://example.org/unten"));
+    }
+
+    /// #1849: Eine Zeichenkette ohne Umbruchstelle wird umbrochen, statt
+    /// am rechten Rand abgeschnitten — im Absatz, im Verweis und in der
+    /// Tabellenzelle, die sonst die Tabelle über die Spalte hinaus dehnt.
+    #[test]
+    fn wuermer_werden_umbrochen_statt_abgeschnitten() {
+        let wurm = "Y".repeat(400);
+        let adresse = format!("https://example.org/{}", "a".repeat(380));
+        for (fall, html) in [
+            (
+                "Absatz",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><p style="margin:0">{wurm}</p></body>"#
+                ),
+            ),
+            (
+                "Verweis",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><a href="{adresse}">{adresse}</a></body>"#
+                ),
+            ),
+            (
+                "Zelle",
+                format!(
+                    r#"<body style="margin:0;font-size:16px"><table><tr><td>{adresse}</td></tr></table></body>"#
+                ),
+            ),
+        ] {
+            let darstellung = darstellen(&html, 300.0);
+            // Vierhundert Zeichen zu je rund zehn Punkten sind auf 300
+            // Punkten mehr als zehn Zeilen.
+            assert!(
+                darstellung.hoehe > 150.0,
+                "{fall}: nur {} hoch",
+                darstellung.hoehe
+            );
+            // Die ganze Breite ist beschrieben, nichts liegt dahinter.
+            let tinte = |x: u32| {
+                (0..darstellung.hoehe as u32).any(|y| {
+                    let [r, g, b, _] = pixel(&darstellung, x, y);
+                    u32::from(r) + u32::from(g) + u32::from(b) < 600
+                })
+            };
+            assert!(tinte(20) && tinte(250), "{fall}: Zeilen nicht voll");
+        }
+    }
+
+    #[test]
+    fn eigene_umbruchregel_der_mail_gilt() {
+        // Ohne `!important`: Wer `overflow-wrap: normal` schreibt, bekommt es.
+        let wurm = "Y".repeat(400);
+        let darstellung = darstellen(
+            &format!(
+                r#"<body style="margin:0;font-size:16px;overflow-wrap:normal"><p style="margin:0">{wurm}</p></body>"#
+            ),
+            300.0,
+        );
+        assert!(darstellung.hoehe < 60.0, "{}", darstellung.hoehe);
+    }
+
+    /// Die Farbe, mit der blitz-paint markierten Text hinterlegt.
+    const MARKIERT: [u8; 4] = [180, 213, 255, 255];
+
+    fn markiert(kachel: &Kachel) -> bool {
+        kachel.rgba.as_chunks::<4>().0.contains(&MARKIERT)
+    }
+
+    #[test]
+    fn ziehen_markiert_ueber_absaetze_und_kopiert_mit_zeilenumbruch() {
+        let (mut seite, darstellung) = darstellen_mit(
+            r#"<body style="margin:0;font-size:20px;line-height:30px">
+               <p style="margin:0">Erster Absatz hier</p>
+               <p style="margin:0">Zweiter Absatz dort</p></body>"#,
+            400.0,
+            HashMap::new(),
+        );
+        assert!(!darstellung.kacheln.iter().any(markiert));
+        let anfang = seite.auswaehlen(Auswahlschritt::Beginnen {
+            x: 1.0,
+            y: 15.0,
+            klicks: 1,
+        });
+        assert!(!anfang.auswahl, "ein Klick allein markiert nichts");
+        let gezogen = seite.auswaehlen(Auswahlschritt::Erweitern { x: 60.0, y: 45.0 });
+        assert!(gezogen.auswahl);
+        assert_eq!(gezogen.kacheln.len(), 1);
+        assert!(
+            markiert(&gezogen.kacheln[0]),
+            "keine Hervorhebung gezeichnet"
+        );
+        let text = auswahl::text(&seite.dokument).expect("markierter Text");
+        assert!(text.starts_with("Erster Absatz hier\nZweit"), "{text:?}");
+
+        let weg = seite.auswaehlen(Auswahlschritt::Loeschen);
+        assert!(!weg.auswahl);
+        assert!(!markiert(&weg.kacheln[0]), "Hervorhebung bleibt stehen");
+        assert_eq!(auswahl::text(&seite.dokument), None);
+    }
+
+    #[test]
+    fn doppelklick_markiert_das_wort_dreifachklick_den_absatz() {
+        let (mut seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Hallo Ziegelstein und mehr</p><p>Nächster</p></body>"#,
+            400.0,
+            HashMap::new(),
+        );
+        // Ins zweite Wort: rechts von „Hallo “.
+        let x = (40..200).step_by(4).map(|x| x as f32).find(|&x| {
+            seite.auswaehlen(Auswahlschritt::Beginnen {
+                x,
+                y: 15.0,
+                klicks: 2,
+            });
+            auswahl::text(&seite.dokument).as_deref() == Some("Ziegelstein")
+        });
+        assert!(x.is_some(), "Wort nicht markiert");
+        seite.auswaehlen(Auswahlschritt::Beginnen {
+            x: x.unwrap(),
+            y: 15.0,
+            klicks: 3,
+        });
+        assert_eq!(
+            auswahl::text(&seite.dokument).as_deref(),
+            Some("Hallo Ziegelstein und mehr")
+        );
+    }
+
+    #[test]
+    fn auffrischen_rastert_nur_die_beruehrten_kacheln() {
+        let (mut seite, darstellung) = darstellen_mit(
+            r#"<body style="margin:0;font-size:20px;line-height:30px"><div style="height:2500px"></div><p style="margin:0">Ganz unten steht Text</p></body>"#,
+            300.0,
+            HashMap::new(),
+        );
+        assert_eq!(darstellung.kacheln.len(), 3);
+        seite.auswaehlen(Auswahlschritt::Beginnen {
+            x: 1.0,
+            y: 2515.0,
+            klicks: 3,
+        });
+        let auffrischung = seite.auswaehlen(Auswahlschritt::Erweitern {
+            x: 200.0,
+            y: 2515.0,
+        });
+        assert!(auffrischung.auswahl);
+        let oben: Vec<u32> = auffrischung.kacheln.iter().map(|k| k.oben).collect();
+        assert_eq!(oben, [2048]);
+    }
+
+    #[test]
+    fn ort_kennt_verweis_samt_text_und_markierbaren_text() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Nur Text</p><a href="https://boese.example/x" style="display:block">www.bank.de</a><div style="height:60px"></div></body>"#,
+            300.0,
+            HashMap::new(),
+        );
+        let text = auswahl::ort(&seite.dokument, 5.0, 15.0);
+        assert!(text.text && text.verweis.is_none());
+        let verweis = auswahl::ort(&seite.dokument, 5.0, 45.0);
+        assert_eq!(
+            verweis.verweis,
+            Some(Verweis {
+                ziel: "https://boese.example/x".to_owned(),
+                text: "www.bank.de".to_owned()
+            })
+        );
+        let leer = auswahl::ort(&seite.dokument, 5.0, 80.0);
+        assert_eq!(leer, Ort::default());
     }
 
     fn darstellen_dunkel(html: &str, dunkel: bool) -> Darstellung {
@@ -1246,7 +1592,13 @@ mod tests {
         assert_eq!(darstellung.kacheln[0].breite, 600);
         let ziel =
             futures_executor::block_on(zeichner.verweis_bei("n1".to_owned(), 10.0, 10.0)).unwrap();
-        assert_eq!(ziel.as_deref(), Some("mailto:a@b.de"));
+        assert_eq!(
+            ziel,
+            Some(Verweis {
+                ziel: "mailto:a@b.de".to_owned(),
+                text: "x".to_owned()
+            })
+        );
         zeichner.vergessen("n1".to_owned());
         let weg =
             futures_executor::block_on(zeichner.verweis_bei("n1".to_owned(), 10.0, 10.0)).unwrap();
