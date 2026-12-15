@@ -126,7 +126,7 @@ struct SchreibenModellTests {
     private func antwort() async -> SchreibenModell {
         await attrappe.aendern {
             $0.vorlage = Schreibvorlage(
-                kontoId: "k", art: .antworten, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: "n1",
+                kontoId: "k", art: .antworten, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: "n1",
                 an: [Adresse(name: "Bob", adresse: "b@x.de")], kopie: [], betreff: "Re: Hallo",
                 zitat: Zitat(von: Adresse(name: "Bob", adresse: "b@x.de"), an: [], kopie: [], betreff: "Hallo", gesendetAm: 0, text: "> alt", dokument: Schreibdokument(bloecke: [])),
                 anhaenge: []
@@ -149,7 +149,7 @@ struct SchreibenModellTests {
     /// über `mitSignatur` mit (#11448).
     @Test func htmlSignaturGehtUeberDasFeldMit() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: true, formatiert: true, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: true, formatiert: false, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -164,7 +164,7 @@ struct SchreibenModellTests {
     /// unberührte Antwort schon — ihr An-Feld ist Inhalt, wie unter Android.
     @Test func unberuehrteNeueMailWirdNichtGesichert() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -190,7 +190,7 @@ struct SchreibenModellTests {
 
     @Test func leereNachrichtGehtNichtRaus() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: true, bezugNachrichtId: nil,
+            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: nil,
                                         an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
@@ -320,17 +320,23 @@ struct KontoUndAppTests {
                                   protokoll: .imap, verbindung: try entwurf(aus: formular).verbindung, signatur: "-- \nAnna")
     }
 
+    /// Die Signatur steht im Editor (#11456) und geht als Dokument zurück —
+    /// geleert ist sie ein leeres Dokument, das der Kern als „keine“ speichert.
     @Test func kontoSpeichertSignatur() async throws {
         let werte = try einstellungen()
         await attrappe.aendern { $0.einstellungen = werte }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
         #expect(modell.beschriftung == "Arbeit")
-        #expect(modell.signatur == "-- \nAnna")
-        modell.signatur = "   "
+        #expect(modell.signaturEditor.dokument() == schreibdokumentAusText(text: "-- \nAnna"))
+        modell.signaturEditor.laden(Schreibdokument(bloecke: [Abbildung.leererBlock]), bilder: [:])
+        modell.signaturEditor.geaendert?()
         await modell.speichern()
         #expect(modell.fertig == .gespeichert)
-        #expect(await attrappe.signaturen == [nil])
+        let gespeichert = await attrappe.signaturDokumente
+        #expect(gespeichert.count == 1)
+        #expect(gespeichert.first.map { schreibdokumentAlsText(dokument: $0.dokument) } == "")
+        #expect(await !attrappe.aufrufe.contains("signaturSetzen"))
     }
 
     @Test func entfernen() async {

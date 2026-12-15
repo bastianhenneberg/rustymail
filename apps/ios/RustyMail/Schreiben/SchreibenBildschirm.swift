@@ -8,6 +8,9 @@ struct SchreibenBildschirm: View {
     let umgebung: Umgebung
     @State private var modell: SchreibenModell
     @State private var verwerfenFragen = false
+    @State private var nurTextFragen = false
+    @State private var kopienOffen = false
+    @State private var signaturZeigen = false
     @Environment(\.dismiss) private var schliessen
     @Environment(\.scenePhase) private var phase
 
@@ -19,25 +22,40 @@ struct SchreibenBildschirm: View {
     var body: some View {
         NavigationStack {
             Group {
-                if modell.inhalt != nil {
-                    Form {
-                        Section {
-                            feld("An", \.an, kennung: "an")
-                            feld("Kopie", \.kopie, kennung: "kopie")
-                            feld("Blindkopie", \.blindkopie, kennung: "blindkopie")
-                            TextField("Betreff", text: bindung(\.betreff))
-                                .accessibilityIdentifier("betreffFeld")
-                        }
-                        Section {
+                if let inhalt = modell.inhalt {
+                    VStack(spacing: 0) {
+                        kopf(inhalt)
+                        Divider()
+                        if modell.formatiert {
+                            EditorFeld(steuerung: modell.editor, kennung: "text")
+                        } else {
                             TextEditor(text: bindung(\.text))
-                                .frame(minHeight: 280)
+                                .padding(.horizontal, 12)
                                 .accessibilityIdentifier("text")
+                        }
+                        if modell.messen {
+                            Text(modell.editor.messwerte)
+                                .font(.caption2.monospaced())
+                                .accessibilityIdentifier("messung")
                         }
                     }
                 } else if modell.meldung == nil {
                     ProgressView()
                 } else {
                     ContentUnavailableView("Schreiben geht gerade nicht", systemImage: "exclamationmark.triangle")
+                }
+            }
+            .editorDialoge(modell.editor)
+            .sheet(isPresented: $signaturZeigen) {
+                if let signatur = modell.htmlSignatur {
+                    NavigationStack {
+                        SignaturAnsicht(signatur: signatur)
+                            .padding()
+                            .navigationTitle("Signatur")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { Button("Fertig") { signaturZeigen = false } }
+                    }
+                    .presentationDetents([.medium])
                 }
             }
             .navigationTitle(titel)
@@ -49,8 +67,19 @@ struct SchreibenBildschirm: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu("Mehr", systemImage: "ellipsis.circle") {
+                        Picker("Schreibweise", selection: Binding(
+                            get: { modell.formatiert },
+                            set: { neu in
+                                if neu { modell.schreibweiseWechseln(formatiert: true) } else { nurTextFragen = true }
+                            }
+                        )) {
+                            Label("Formatiert", systemImage: "textformat").tag(true)
+                            Label("Nur Text", systemImage: "text.alignleft").tag(false)
+                        }
+                        .disabled(modell.inhalt == nil)
                         Button("Verwerfen", systemImage: "trash", role: .destructive) { verwerfenFragen = true }
                     }
+                    .accessibilityIdentifier("mehr")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if modell.laeuft {
@@ -65,6 +94,16 @@ struct SchreibenBildschirm: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
+                if let hinweis = modell.editor.hinweis {
+                    Text(hinweis)
+                        .font(.footnote)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal)
+                        .onTapGesture { modell.editor.hinweis = nil }
+                        .accessibilityIdentifier("editorHinweis")
+                }
                 if let meldung = modell.meldung {
                     Text(meldung)
                         .font(.footnote)
@@ -75,6 +114,11 @@ struct SchreibenBildschirm: View {
                         .padding()
                         .accessibilityIdentifier("schreibenMeldung")
                 }
+            }
+            .confirmationDialog("Als reinen Text schreiben?", isPresented: $nurTextFragen, titleVisibility: .visible) {
+                Button("Nur Text") { modell.schreibweiseWechseln(formatiert: false) }
+            } message: {
+                Text("Fett, Listen, Links und Bilder gehen dabei verloren; Listen werden zu „- “, Links zu „Text <Adresse>“.")
             }
             .confirmationDialog("Entwurf verwerfen?", isPresented: $verwerfenFragen) {
                 Button("Verwerfen", role: .destructive) { Task { await modell.verwerfen() } }
@@ -119,13 +163,62 @@ struct SchreibenBildschirm: View {
         Binding(get: { modell.inhalt?[keyPath: pfad] ?? "" }, set: { neu in modell.aendern { $0[keyPath: pfad] = neu } })
     }
 
+    /// Die Kopfzeilen. Kopie und Blindkopie stehen erst auf Wunsch da — auf
+    /// einem kleinen Telefon bleibt sonst über der Tastatur kaum Platz zum Schreiben.
+    @ViewBuilder
+    private func kopf(_ inhalt: Entwurfsinhalt) -> some View {
+        feld("An", \.an, kennung: "an")
+        Divider().padding(.leading)
+        if kopienOffen || !inhalt.kopie.isEmpty || !inhalt.blindkopie.isEmpty {
+            feld("Kopie", \.kopie, kennung: "kopie")
+            Divider().padding(.leading)
+            feld("Blindkopie", \.blindkopie, kennung: "blindkopie")
+        } else {
+            Button {
+                kopienOffen = true
+            } label: {
+                Text("Kopie, Blindkopie")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 11)
+            }
+            .accessibilityIdentifier("kopienOeffnen")
+        }
+        Divider().padding(.leading)
+        HStack {
+            TextField("Betreff", text: bindung(\.betreff))
+                .accessibilityIdentifier("betreffFeld")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 11)
+        if modell.htmlSignatur != nil {
+            Divider().padding(.leading)
+            HStack {
+                Toggle("Signatur anhängen", isOn: Binding(get: { modell.inhalt?.mitSignatur ?? false }, set: { modell.signaturMitsenden($0) }))
+                    .accessibilityIdentifier("signaturMitsenden")
+                Button("Ansehen") { signaturZeigen = true }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("signaturAnsehen")
+            }
+            .font(.subheadline)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+        }
+    }
+
     private func feld(_ titel: String, _ pfad: WritableKeyPath<Entwurfsinhalt, String>, kennung: String) -> some View {
-        LabeledContent(titel) {
+        HStack(spacing: 8) {
+            Text(titel)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 52, alignment: .leading)
             TextField(titel, text: bindung(pfad))
                 .keyboardType(.emailAddress)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier(kennung)
         }
+        .padding(.horizontal)
+        .padding(.vertical, 11)
     }
 }

@@ -46,6 +46,34 @@ final class HintergrundKern: KernDienst {
         try await kern.signaturSetzen(kontoId: kontoId, signatur: signatur)
     }
 
+    @concurrent func signatur(kontoId: String) async throws -> Signatur {
+        try await kern.signatur(kontoId: kontoId)
+    }
+
+    @concurrent func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signatur {
+        try await kern.htmlSignaturSetzen(kontoId: kontoId, html: html)
+    }
+
+    @concurrent func signaturDokumentSetzen(kontoId: String, dokument: Schreibdokument, bilder: [Bild]) async throws -> Signatur {
+        try await kern.signaturDokumentSetzen(kontoId: kontoId, dokument: dokument, bilder: bilder)
+    }
+
+    @concurrent func signaturBilderUebernehmen(kontoId: String) async throws -> Signatur {
+        try await kern.signaturBilderUebernehmen(kontoId: kontoId)
+    }
+
+    @concurrent func schreibweise(kontoId: String) async throws -> Bool {
+        try await kern.schreibweise(kontoId: kontoId)
+    }
+
+    @concurrent func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws {
+        try await kern.schreibweiseSetzen(kontoId: kontoId, formatiert: formatiert)
+    }
+
+    @concurrent func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {
+        try await kern.entwurfBilderAblegen(entwurfId: entwurfId, bilder: bilder)
+    }
+
     @concurrent func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
         try await kern.anmeldungBeginnen(anbieter: anbieter, umleitung: umleitung, kontoId: kontoId)
     }
