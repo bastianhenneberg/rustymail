@@ -556,7 +556,11 @@ pub fn verweis_setzen(
     true
 }
 
-/// Macht aus dem, was jemand in den Verweis-Dialog tippt, ein Ziel.
+/// Macht aus dem, was jemand in den Verweis-Dialog tippt, ein Ziel — oder
+/// `None`, wenn es keines sein darf (`javascript:`, `data:`, Leerzeichen).
+/// Exportiert, damit die Editoren auf Android und iOS dieselbe Prüfung
+/// nehmen, statt sie nachzubauen (#11455).
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn verweis_vervollstaendigen(ziel: &str) -> Option<String> {
     let ziel = ziel.trim();
     if ziel.is_empty() || ziel.contains(char::is_whitespace) {
