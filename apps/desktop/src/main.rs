@@ -811,6 +811,7 @@ impl Schreibmaske {
             betreff: vorlage.betreff,
             text: entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat.as_deref()),
             mit_signatur: vorlage.html_signatur,
+            dokument: None,
         };
         // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
         // schreibt, muss erst sagen, an wen.

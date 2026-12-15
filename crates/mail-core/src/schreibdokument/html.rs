@@ -22,7 +22,9 @@ use std::rc::Rc;
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 
-use super::{Blockart, Inlinebild, Lauf, Schreibblock, Schreibdokument, Schriftgroesse};
+use super::{
+    Ausrichtung, Blockart, Inlinebild, Lauf, Schreibblock, Schreibdokument, Schriftgroesse,
+};
 
 // ─── Hinaus ────────────────────────────────────────────────────────────────
 
@@ -31,10 +33,15 @@ pub fn als_html(dokument: &Schreibdokument) -> String {
     html_rahmen(&als_html_koerper(dokument))
 }
 
+/// Steht am `<body>` jeder formatiert gebauten Mail. Daran erkennt der
+/// Kern einen eigenen Entwurf vom Server als formatiert wieder — auch wenn
+/// er eine HTML-Signatur trägt wie ein Klartext-Entwurf mit Signatur.
+pub(crate) const FORMATIERT_MARKE: &str = "data-rustymail-formatiert";
+
 pub(crate) fn html_rahmen(koerper: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"></head>\
-         <body style=\"font-family:sans-serif\">\n{koerper}</body></html>\n"
+         <body style=\"font-family:sans-serif\" {FORMATIERT_MARKE}=\"1\">\n{koerper}</body></html>\n"
     )
 }
 
@@ -76,7 +83,7 @@ pub(crate) fn bloecke_als_html(bloecke: &[Schreibblock]) -> String {
             aus.push('\n');
             tiefe += 1;
         }
-        let groesse = groesse_stil(block.groesse);
+        let groesse = block_stil(block, "");
         match &block.art {
             Blockart::Absatz => {
                 aus.push_str(&format!("<div{groesse}>"));
@@ -85,10 +92,7 @@ pub(crate) fn bloecke_als_html(bloecke: &[Schreibblock]) -> String {
             }
             Blockart::Ueberschrift { stufe } => {
                 let stufe = (*stufe).clamp(1, 3);
-                let stil = match block.groesse.pixel() {
-                    Some(px) => format!(" style=\"margin:0;font-size:{px}px\""),
-                    None => " style=\"margin:0\"".to_owned(),
-                };
+                let stil = block_stil(block, "margin:0");
                 aus.push_str(&format!("<h{stufe}{stil}>"));
                 laeufe_als_html(&block.laeufe, &mut aus);
                 aus.push_str(&format!("</h{stufe}>\n"));
@@ -137,10 +141,22 @@ pub(crate) fn bloecke_als_html(bloecke: &[Schreibblock]) -> String {
     aus
 }
 
-fn groesse_stil(groesse: Schriftgroesse) -> String {
-    match groesse.pixel() {
-        Some(px) => format!(" style=\"font-size:{px}px\""),
-        None => String::new(),
+/// Das `style`-Attribut eines Blocks: `vorweg`, Größe und Ausrichtung.
+fn block_stil(block: &Schreibblock, vorweg: &str) -> String {
+    let mut teile: Vec<String> = Vec::new();
+    if !vorweg.is_empty() {
+        teile.push(vorweg.to_owned());
+    }
+    if let Some(px) = block.groesse.pixel() {
+        teile.push(format!("font-size:{px}px"));
+    }
+    if let Some(wert) = block.ausrichtung.css() {
+        teile.push(format!("text-align:{wert}"));
+    }
+    if teile.is_empty() {
+        String::new()
+    } else {
+        format!(" style=\"{}\"", teile.join(";"))
     }
 }
 
@@ -336,6 +352,7 @@ struct Stil {
     /// Die Art, die ein hier beginnender Block bekommt.
     art: Option<Blockart>,
     groesse: Schriftgroesse,
+    ausrichtung: Ausrichtung,
     vorformatiert: bool,
 }
 
@@ -367,6 +384,7 @@ impl Leser {
                 art: stil.art.clone().unwrap_or(Blockart::Absatz),
                 zitat: stil.zitat,
                 groesse: stil.groesse,
+                ausrichtung: stil.ausrichtung,
                 laeufe: Vec::new(),
             });
         }
@@ -458,6 +476,13 @@ impl Leser {
                     return;
                 }
                 let mut stil = stil.clone();
+                if marke == "center" {
+                    stil.ausrichtung = Ausrichtung::Mitte;
+                } else if marke != "img"
+                    && let Some(ausrichtung) = attribut("align").and_then(|w| ausrichtung_lesen(&w))
+                {
+                    stil.ausrichtung = ausrichtung;
+                }
                 if let Some(css) = attribut("style") {
                     stil_lesen(&css, &mut stil);
                 }
@@ -505,6 +530,7 @@ impl Leser {
                                 art: Blockart::Bewahrt { html },
                                 zitat: stil.zitat,
                                 groesse: Schriftgroesse::Normal,
+                                ausrichtung: Ausrichtung::Links,
                                 laeufe: Vec::new(),
                             });
                         }
@@ -657,8 +683,18 @@ fn stil_lesen(css: &str, stil: &mut Stil) {
                 }
             }
             "font-size" => stil.groesse = groesse_lesen(wert).unwrap_or(stil.groesse),
+            "text-align" => stil.ausrichtung = ausrichtung_lesen(wert).unwrap_or(stil.ausrichtung),
             _ => {}
         }
+    }
+}
+
+fn ausrichtung_lesen(wert: &str) -> Option<Ausrichtung> {
+    match wert.trim().to_ascii_lowercase().as_str() {
+        "center" | "middle" | "-webkit-center" | "-moz-center" => Some(Ausrichtung::Mitte),
+        "right" | "end" | "-webkit-right" => Some(Ausrichtung::Rechts),
+        "left" | "start" | "justify" | "-webkit-left" => Some(Ausrichtung::Links),
+        _ => None,
     }
 }
 

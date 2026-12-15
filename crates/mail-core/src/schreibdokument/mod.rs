@@ -33,7 +33,7 @@ pub use html::{
     Einfuegung, als_html, als_html_koerper, aus_html, aus_html_einfuegen, schreibdokument_einfuegen,
 };
 #[allow(unused_imports)]
-pub(crate) use html::{bloecke_als_html, html_rahmen};
+pub(crate) use html::{FORMATIERT_MARKE, bloecke_als_html, html_rahmen};
 
 /// So beginnen die Content-IDs der Bilder im eigenen Text. Signaturbilder
 /// beginnen mit `signatur.` — beim Wiederöffnen eines Entwurfs gehören die
@@ -200,6 +200,28 @@ impl Schriftgroesse {
     }
 }
 
+/// Ausrichtung eines Blocks. Vor allem für Signaturen (zentrierte Logos,
+/// Grußzeilen); im HTML `text-align`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Ausrichtung {
+    #[default]
+    Links,
+    Mitte,
+    Rechts,
+}
+
+impl Ausrichtung {
+    /// Der Wert für `text-align`; `None` für Links, das ohnehin gilt.
+    pub fn css(self) -> Option<&'static str> {
+        match self {
+            Ausrichtung::Links => None,
+            Ausrichtung::Mitte => Some("center"),
+            Ausrichtung::Rechts => Some("right"),
+        }
+    }
+}
+
 /// Ein Bild im Text. Die Bytes liegen beim Entwurf (`Kern::entwurf_bild_einfuegen`)
 /// oder bei der Signatur; hier steht nur, worauf es zeigt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +319,7 @@ pub struct Schreibblock {
     /// Wie tief zitiert; 0 ist eigener Text.
     pub zitat: u32,
     pub groesse: Schriftgroesse,
+    pub ausrichtung: Ausrichtung,
     /// Leer bei einem leeren Absatz und bei `Bewahrt`.
     pub laeufe: Vec<Lauf>,
 }
@@ -307,6 +330,7 @@ impl Schreibblock {
             art: Blockart::Absatz,
             zitat: 0,
             groesse: Schriftgroesse::Normal,
+            ausrichtung: Ausrichtung::Links,
             laeufe,
         }
     }

@@ -114,6 +114,7 @@ fn inhalt(konto_id: &str, betreff: &str) -> Entwurfsinhalt {
         betreff: betreff.into(),
         text: "Nur einmal, bitte.".into(),
         mit_signatur: false,
+        dokument: None,
     }
 }
 

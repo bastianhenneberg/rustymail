@@ -137,6 +137,7 @@ impl Kern {
         let konto = self.konto_zeile(&entwurf.konto_id)?;
         let kette = kette_lesen(&entwurf.kette_json);
         let signatur = self.signaturteil(&entwurf.konto_id, entwurf.felder.mit_signatur)?;
+        let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
 
         let am = jetzt_ms();
         let kennung = kennung(&entwurf_id, am);
@@ -165,6 +166,8 @@ impl Kern {
                     beilagen: &beilagen,
                     gesendet_am: am,
                     signatur: signatur.as_ref(),
+                    dokument: dokument.as_ref(),
+                    bilder: &bilder,
                 },
                 &kennung,
             )

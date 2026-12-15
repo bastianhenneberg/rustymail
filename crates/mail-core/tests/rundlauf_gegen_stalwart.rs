@@ -320,6 +320,7 @@ async fn entwurf_rundlauf(
         betreff: betreff.clone(),
         text: text.to_owned(),
         mit_signatur: false,
+        dokument: None,
     };
     let id = format!("rundlauf-{kennzeichen}");
 

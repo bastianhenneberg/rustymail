@@ -14,7 +14,7 @@
 use std::ops::Range;
 
 use super::{
-    Auszeichnung, Blockart, Inlinebild, LISTENEBENE_HOECHSTENS, Lauf, Schreibblock,
+    Ausrichtung, Auszeichnung, Blockart, Inlinebild, LISTENEBENE_HOECHSTENS, Lauf, Schreibblock,
     Schreibdokument, Schriftgroesse, ZITATEBENE_HOECHSTENS,
 };
 
@@ -348,6 +348,7 @@ pub fn teilen(dokument: &mut Schreibdokument, stelle: Stelle) -> Stelle {
         },
         zitat: block.zitat,
         groesse: block.groesse,
+        ausrichtung: block.ausrichtung,
         laeufe: rest,
     };
     // Wer am Anfang einer Überschrift Eingabe drückt, schiebt sie nach unten.
@@ -434,6 +435,7 @@ fn verbinden(dokument: &mut Schreibdokument, oben: usize) -> Stelle {
         ziel.art = unten.art;
         ziel.zitat = unten.zitat;
         ziel.groesse = unten.groesse;
+        ziel.ausrichtung = unten.ausrichtung;
     }
     ziel.laeufe.extend(unten.laeufe);
     ziel.ordnen();
@@ -593,6 +595,7 @@ pub fn formatierung_entfernen(dokument: &mut Schreibdokument, von: Stelle, bis: 
             block.art = Blockart::Absatz;
         }
         block.groesse = Schriftgroesse::Normal;
+        block.ausrichtung = Ausrichtung::Links;
     }
 }
 
@@ -697,6 +700,22 @@ pub fn groesse_setzen(
     for block in &mut dokument.bloecke[bereich] {
         if !block.ist_bewahrt() {
             block.groesse = groesse;
+        }
+    }
+}
+
+/// Richtet die Blöcke von `von` bis `bis` aus. Bewahrte bleiben, wie sie
+/// sind.
+pub fn ausrichtung_setzen(
+    dokument: &mut Schreibdokument,
+    von: Stelle,
+    bis: Stelle,
+    ausrichtung: Ausrichtung,
+) {
+    let bereich = bloecke_von(dokument, von, bis);
+    for block in &mut dokument.bloecke[bereich] {
+        if !block.ist_bewahrt() {
+            block.ausrichtung = ausrichtung;
         }
     }
 }
@@ -868,6 +887,7 @@ pub fn dokument_einfuegen(
         let ziel = &mut dokument.bloecke[stelle.block];
         ziel.art = erste.art.clone();
         ziel.groesse = erste.groesse;
+        ziel.ausrichtung = erste.ausrichtung;
         ziel.zitat = erste.zitat;
         ziel.laeufe = std::mem::take(&mut erste.laeufe);
     } else {

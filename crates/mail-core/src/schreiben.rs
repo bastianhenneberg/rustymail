@@ -50,6 +50,11 @@ pub struct Schreibvorlage {
     /// zeigt sie als Vorschau unter dem Text (`Kern::signatur`) und gibt mit
     /// `Entwurfsinhalt::mit_signatur` an, ob sie mitgeht.
     pub html_signatur: bool,
+    /// Das Konto schreibt neue Mails formatiert (`Kern::schreibweise_setzen`).
+    /// Bei „Nur Text“ steht eine HTML-Signatur als ihre Textfassung in
+    /// `signatur`, und `html_signatur` ist falsch — die Mail geht als reiner
+    /// Text.
+    pub formatiert: bool,
     /// Die Nachricht, auf die sich die Mail bezieht. Geht unverändert in den
     /// Sendeauftrag zurück.
     pub bezug_nachricht_id: Option<String>,
@@ -78,6 +83,11 @@ pub struct Zitat {
     /// Beim Antworten Zeile für Zeile mit „> " eingerückt, beim
     /// Weiterleiten unverändert.
     pub text: String,
+    /// Das Original als Dokument zum formatierten Zitieren: aus seinem HTML
+    /// (bereinigt), sonst aus seinem Text. Nicht eingerückt — das tut
+    /// `schreibdokument::zitat_dokument`. Bilder des Originals sind nicht
+    /// dabei (sie stehen dort als ihr Alt-Text); Tabellen bleiben bewahrt.
+    pub dokument: crate::schreibdokument::Schreibdokument,
 }
 
 /// Was die Person abschickt.
@@ -136,6 +146,8 @@ pub(crate) struct Kopf {
     pub message_id: Option<String>,
     pub references: Vec<String>,
     pub text: String,
+    /// Der HTML-Teil, bereinigt — zum formatierten Zitieren.
+    pub html: Option<String>,
     pub anhaenge: Vec<AnhangAnsicht>,
 }
 
@@ -145,6 +157,7 @@ pub(crate) fn kopf_lesen(rohdaten: &[u8], nachricht_id: &str) -> Option<Kopf> {
 
     // Zum Zitieren ist der Textteil besser als der aus dem HTML gewonnene
     // Text: Er ist das, was der Absender als Text gemeint hat.
+    let html = zerlegung.html.clone();
     let text = match zerlegung.text {
         Some(text) => text,
         None => match koerper::als_koerper(None, zerlegung.html) {
@@ -169,6 +182,7 @@ pub(crate) fn kopf_lesen(rohdaten: &[u8], nachricht_id: &str) -> Option<Kopf> {
             .map(|liste| liste.iter().map(str::to_owned).collect())
             .unwrap_or_default(),
         text,
+        html,
         anhaenge: zerlegung
             .anhaenge
             .into_iter()
@@ -202,6 +216,7 @@ pub(crate) fn vorlage(
         // Setzt der Kern ein, der das Konto kennt.
         signatur: None,
         html_signatur: false,
+        formatiert: true,
         bezug_nachricht_id: None,
         an: Vec::new(),
         kopie: Vec::new(),
@@ -268,6 +283,7 @@ pub(crate) fn vorlage(
         Schreibart::Weiterleiten => kopf.text.trim_end().to_owned(),
         _ => einruecken(&kopf.text),
     };
+    let dokument = zitierbar(kopf);
 
     Schreibvorlage {
         bezug_nachricht_id: Some(nachricht_id.to_owned()),
@@ -281,6 +297,7 @@ pub(crate) fn vorlage(
             betreff: kopf.betreff.clone(),
             gesendet_am: kopf.gesendet_am,
             text,
+            dokument,
         }),
         anhaenge: if art == Schreibart::Weiterleiten {
             kopf.anhaenge.clone()
@@ -289,6 +306,33 @@ pub(crate) fn vorlage(
         },
         ..leer
     }
+}
+
+/// Das Original als Dokument. Bilder des Originals gehen nicht mit (ihre
+/// Teile gehören zur anderen Mail); an ihrer Stelle steht ihr Alt-Text.
+fn zitierbar(kopf: &Kopf) -> crate::schreibdokument::Schreibdokument {
+    use crate::schreibdokument::{Lauf, Schreibdokument};
+    let mut dokument = match kopf.html.as_deref().filter(|html| !html.trim().is_empty()) {
+        Some(html) => crate::schreibdokument::aus_html(html),
+        None => Schreibdokument::aus_text(&kopf.text),
+    };
+    for block in &mut dokument.bloecke {
+        for lauf in &mut block.laeufe {
+            if let Some(bild) = lauf.bild.take() {
+                let alt = bild.alt.trim();
+                *lauf = Lauf {
+                    text: if alt.is_empty() {
+                        String::new()
+                    } else {
+                        format!("[{alt}]")
+                    },
+                    ..lauf.clone()
+                };
+            }
+        }
+    }
+    dokument.ordnen();
+    dokument
 }
 
 fn gleich(links: &str, rechts: &str) -> bool {
@@ -566,17 +610,6 @@ pub(crate) fn beilagen(rohdaten: &[u8]) -> Vec<Beilage> {
     })
 }
 
-/// Alle Anhänge, auch die eingebetteten Bilder — ausser denen der eigenen
-/// Signatur (Content-ID `signatur.…@rustymail`).
-pub(crate) fn alle_beilagen_ohne_signatur(rohdaten: &[u8]) -> Vec<Beilage> {
-    beilagen_wenn(rohdaten, |teil| {
-        !teil.content_id().is_some_and(|kennung| {
-            let kennung = kennung.trim().trim_start_matches('<').trim_end_matches('>');
-            kennung.starts_with(crate::signatur::CID_PRAEFIX) && kennung.ends_with("@rustymail")
-        })
-    })
-}
-
 fn beilagen_wenn(
     rohdaten: &[u8],
     nimm: impl Fn(&mail_parser::MessagePart<'_>) -> bool,
@@ -624,6 +657,11 @@ pub(crate) struct Ausgang<'a> {
     /// `multipart/alternative` mit einem HTML-Teil, ihre Bilder gehen als
     /// `multipart/related`.
     pub signatur: Option<&'a crate::signatur::Signaturteil>,
+    /// Formatiert geschrieben: Dann gilt das Dokument und nicht `text`, und
+    /// die Mail hat immer einen HTML-Teil.
+    pub dokument: Option<&'a crate::schreibdokument::Schreibdokument>,
+    /// Die Bilder im Text des Dokuments. Mit geht nur, worauf es zeigt.
+    pub bilder: &'a [crate::schreibdokument::Bild],
 }
 
 /// Baut die fertige Nachricht und gibt sie samt Message-Id zurück.
@@ -681,9 +719,10 @@ pub(crate) fn bauen_mit_kennung(
         .subject(ausgang.betreff)
         .message_id(eigene_kennung.to_owned())
         .date(ausgang.gesendet_am / 1000);
-    bauer = match ausgang.signatur {
-        None => bauer.text_body(ausgang.text),
-        Some(signatur) => bauer.body(koerper_mit_signatur(ausgang, signatur)),
+    bauer = match (ausgang.dokument, ausgang.signatur) {
+        (Some(dokument), signatur) => bauer.body(koerper_formatiert(ausgang, dokument, signatur)),
+        (None, None) => bauer.text_body(ausgang.text),
+        (None, Some(signatur)) => bauer.body(koerper_mit_signatur(ausgang, signatur)),
     };
 
     if !ausgang.an.is_empty() {
@@ -701,7 +740,7 @@ pub(crate) fn bauen_mit_kennung(
     if !kette.is_empty() {
         bauer = bauer.references(kette);
     }
-    if ausgang.signatur.is_none() {
+    if ausgang.signatur.is_none() && ausgang.dokument.is_none() {
         for beilage in ausgang.beilagen {
             bauer = bauer.attachment(
                 beilage.medientyp.clone(),
@@ -769,6 +808,161 @@ fn koerper_mit_signatur<'a>(
     MimePart::new("multipart/mixed", teile)
 }
 
+/// Der Körper einer formatiert geschriebenen Mail.
+///
+/// ```text
+/// multipart/mixed              (nur mit Anhängen)
+/// ├─ multipart/alternative
+/// │  ├─ text/plain             Textfassung des Dokuments (+ „-- " + Signatur)
+/// │  └─ multipart/related      (nur mit Bildern)
+/// │     ├─ text/html           Dokument, Signatur über dem Zitat
+/// │     └─ image/…             Bilder im Text und der Signatur, je mit Content-ID
+/// └─ Anhänge
+/// ```
+fn koerper_formatiert<'a>(
+    ausgang: &'a Ausgang<'_>,
+    dokument: &'a crate::schreibdokument::Schreibdokument,
+    signatur: Option<&'a crate::signatur::Signaturteil>,
+) -> mail_builder::mime::MimePart<'a> {
+    use crate::schreibdokument::{Schreibdokument, bloecke_als_html, html_rahmen};
+    use mail_builder::mime::MimePart;
+
+    let grenze = dokument.zitat_beginn();
+    let (eigen, zitat) = dokument.bloecke.split_at(grenze);
+    let mut koerper = bloecke_als_html(eigen);
+    let mut text = Schreibdokument {
+        bloecke: eigen.to_vec(),
+    }
+    .als_text();
+    if let Some(signatur) = signatur {
+        koerper.push_str(&format!(
+            "<div class=\"rustymail-signatur\" {}=\"1\">\n{}\n</div>\n",
+            crate::signatur::MARKE,
+            crate::signatur::bilder_schmal(&signatur.html)
+        ));
+        text = text.trim_end().to_owned();
+        text.push_str("\n\n-- \n");
+        text.push_str(&signatur.textfassung);
+    }
+    if !zitat.is_empty() {
+        if signatur.is_some() {
+            koerper.push_str("<div><br></div>\n");
+        }
+        koerper.push_str(&bloecke_als_html(zitat));
+        let zitattext = Schreibdokument {
+            bloecke: zitat.to_vec(),
+        }
+        .als_text();
+        text = text.trim_end().to_owned();
+        text.push_str("\n\n");
+        text.push_str(&zitattext);
+    }
+    text.push('\n');
+
+    let benutzt: std::collections::HashSet<&str> = dokument
+        .bilder()
+        .into_iter()
+        .map(|bild| bild.content_id.as_str())
+        .collect();
+    let mut bilder: Vec<MimePart<'a>> = Vec::new();
+    let mut schon: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for bild in ausgang.bilder {
+        if benutzt.contains(bild.content_id.as_str()) && schon.insert(bild.content_id.as_str()) {
+            bilder.push(
+                MimePart::new(bild.medientyp.as_str(), bild.inhalt.as_slice())
+                    .inline()
+                    .cid(bild.content_id.clone()),
+            );
+        }
+    }
+    for bild in signatur.map(|s| s.bilder.as_slice()).unwrap_or_default() {
+        bilder.push(
+            MimePart::new(bild.medientyp.as_str(), bild.inhalt.as_slice())
+                .inline()
+                .cid(bild.content_id.clone()),
+        );
+    }
+
+    let text = MimePart::new("text/plain", std::borrow::Cow::<str>::Owned(text));
+    let html = MimePart::new(
+        "text/html",
+        std::borrow::Cow::<str>::Owned(html_rahmen(&koerper)),
+    );
+    let html = if bilder.is_empty() {
+        html
+    } else {
+        let mut teile = vec![html];
+        teile.extend(bilder);
+        MimePart::new("multipart/related", teile)
+    };
+    let alternative = MimePart::new("multipart/alternative", vec![text, html]);
+    if ausgang.beilagen.is_empty() {
+        return alternative;
+    }
+    let mut teile = vec![alternative];
+    for beilage in ausgang.beilagen {
+        teile.push(
+            MimePart::new(beilage.medientyp.as_str(), beilage.inhalt.as_slice())
+                .attachment(beilage.dateiname.clone()),
+        );
+    }
+    MimePart::new("multipart/mixed", teile)
+}
+
+/// Die eingebetteten Bilder einer Nachricht, deren Content-ID in `cids`
+/// steht — beim Wiederöffnen eines formatierten Entwurfs.
+pub(crate) fn inline_bilder(
+    rohdaten: &[u8],
+    cids: &std::collections::HashSet<String>,
+) -> Vec<crate::schreibdokument::Bild> {
+    let Some(nachricht) = MessageParser::default().parse(rohdaten) else {
+        return Vec::new();
+    };
+    nachricht
+        .attachments()
+        .filter_map(|teil| {
+            let kennung = teil
+                .content_id()?
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_owned();
+            if !cids.contains(&kennung) {
+                return None;
+            }
+            Some(crate::schreibdokument::Bild {
+                dateiname: teil
+                    .attachment_name()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "bild".to_owned()),
+                medientyp: teil
+                    .content_type()
+                    .map(|typ| match typ.subtype() {
+                        Some(untertyp) => format!("{}/{}", typ.ctype(), untertyp),
+                        None => typ.ctype().to_owned(),
+                    })
+                    .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                inhalt: teil.decoded().into_owned(),
+                content_id: kennung,
+            })
+        })
+        .collect()
+}
+
+/// Alle Anhänge ausser den Bildern der eigenen Signatur und denen in `cids`.
+pub(crate) fn beilagen_ausser(
+    rohdaten: &[u8],
+    cids: &std::collections::HashSet<String>,
+) -> Vec<Beilage> {
+    beilagen_wenn(rohdaten, |teil| {
+        !teil.content_id().is_some_and(|kennung| {
+            let kennung = kennung.trim().trim_start_matches('<').trim_end_matches('>');
+            (kennung.starts_with(crate::signatur::CID_PRAEFIX) && kennung.ends_with("@rustymail"))
+                || cids.contains(kennung)
+        })
+    })
+}
+
 fn liste(adressen: &[Adresse]) -> Kopfadresse<'_> {
     Kopfadresse::new_list(
         adressen
@@ -800,6 +994,7 @@ mod tests {
             betreff: betreff.to_owned(),
             gesendet_am: 1_700_000_000_000,
             message_id: Some("<zweite@beispiel.de>".into()),
+            html: None,
             references: vec!["<erste@beispiel.de>".into()],
             text: "Hallo\n\nGruss".into(),
             anhaenge: Vec::new(),
@@ -832,6 +1027,8 @@ mod tests {
             beilagen: &[],
             gesendet_am: 1_797_000_000_000,
             signatur: None,
+            dokument: None,
+            bilder: &[],
         };
         let (roh, _) = bauen(&ausgang, false);
         let text = String::from_utf8_lossy(&roh);
@@ -988,6 +1185,8 @@ mod tests {
             beilagen: &[],
             gesendet_am: 1_700_000_000_000,
             signatur: None,
+            dokument: None,
+            bilder: &[],
         }
     }
 

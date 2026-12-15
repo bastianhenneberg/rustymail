@@ -22,13 +22,15 @@
 use mail_parser::MessageParser;
 use mail_proto::{Flagge, Fundort, Kontobackend, Protokollfehler};
 use mail_store::{
-    Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile, Gespeichert,
+    Entwurfsbild, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
+    Gespeichert,
 };
 
 use crate::ansicht::{AnhangAnsicht, ThreadZeile};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kern::{Kern, jetzt_ms, kennung_zerlegen, ordner_mit_rolle, speicherfehler, zerlege};
 use crate::koerper;
+use crate::schreibdokument::{self, Bild, Schreibdokument};
 use crate::schreiben::{self, Beilage, Datei, Schreibart};
 
 /// So steht ein eigener Entwurf in der Liste (`ThreadZeile::thread_id`).
@@ -64,6 +66,11 @@ pub struct Entwurfsinhalt {
     /// `Schreibvorlage::html_signatur`; die Maske kann sie je Mail abschalten.
     /// Bei einer Klartext-Signatur `false` — die steht im Text.
     pub mit_signatur: bool,
+    /// Formatiert geschrieben: das Dokument. Dann gilt es und nicht `text`
+    /// (den die Oberfläche trotzdem mitgeben darf, etwa für die Prüfung auf
+    /// eigenen Inhalt). `None` heißt „Nur Text“ — die Mail geht als
+    /// `text/plain`.
+    pub dokument: Option<Schreibdokument>,
 }
 
 /// Ein Entwurf zum Weiterschreiben.
@@ -75,9 +82,12 @@ pub struct Entwurf {
     pub stand: i64,
     pub inhalt: Entwurfsinhalt,
     pub anhaenge: Vec<AnhangAnsicht>,
-    /// Er kam mit Formatierung aus einem anderen Programm. Hier gibt es nur
-    /// reinen Text; ab der ersten Änderung ist die Formatierung auch beim
-    /// Server weg. Die Oberfläche soll das sagen.
+    /// Die Bilder im Text des Dokuments, zum Zeichnen.
+    pub bilder: Vec<Bild>,
+    /// Er kam mit Formatierung, die hier verloren geht. Seit es den
+    /// formatierten Editor gibt (#11452), bleibt sie erhalten — was der
+    /// Editor nicht kann, steht als bewahrter Block da. Bleibt für die
+    /// Oberflächen im Vertrag und ist `false`.
     pub verliert_formatierung: bool,
     /// Ein früherer Versand brach ab (die App starb dabei), und ob die Mail
     /// draussen ist, steht nicht fest: Zeitpunkt des Versuchs. Die
@@ -137,8 +147,15 @@ impl Kern {
                     kopie: inhalt.kopie,
                     blindkopie: inhalt.blindkopie,
                     betreff: inhalt.betreff,
-                    text: inhalt.text,
+                    text: match &inhalt.dokument {
+                        Some(dokument) => dokument.als_text(),
+                        None => inhalt.text,
+                    },
                     mit_signatur: inhalt.mit_signatur,
+                    html: inhalt
+                        .dokument
+                        .as_ref()
+                        .map(schreibdokument::als_html_koerper),
                 },
                 stand,
                 jetzt_ms(),
@@ -180,6 +197,34 @@ impl Kern {
             return Err(nicht_da(&entwurf_id));
         }
         self.entwurf_anhaenge(&entwurf_id)
+    }
+
+    /// Legt Bilder für den Text eines gespeicherten Entwurfs ab — vor der
+    /// Speicherung des Dokuments, das auf sie zeigt. Ein Bild, das es unter
+    /// seiner Content-ID schon gibt, bleibt. Mit geht beim Senden nur, worauf
+    /// das Dokument dann zeigt.
+    pub async fn entwurf_bilder_ablegen(
+        &self,
+        entwurf_id: String,
+        bilder: Vec<Bild>,
+    ) -> Ergebnis<()> {
+        let zeilen: Vec<Entwurfsbild> = bilder
+            .into_iter()
+            .map(|bild| Entwurfsbild {
+                content_id: bild.content_id,
+                dateiname: crate::anhang::dateiname_sicher(&bild.dateiname),
+                medientyp: bild.medientyp,
+                inhalt: bild.inhalt,
+            })
+            .collect();
+        let da = self
+            .speicher()?
+            .entwurf_bilder_dazu(&entwurf_id, &zeilen)
+            .map_err(speicherfehler)?;
+        if !da {
+            return Err(nicht_da(&entwurf_id));
+        }
+        Ok(())
     }
 
     pub async fn entwurf_anhang_entfernen(
@@ -347,6 +392,7 @@ impl Kern {
                         gelesen.antwort_auf.as_deref(),
                         &kette_schreiben(&gelesen.kette),
                         &als_dateien(gelesen.beilagen),
+                        &gelesen.bilder,
                         &ordner_id,
                         &kennung,
                         gelesen.gesendet_am,
@@ -356,7 +402,7 @@ impl Kern {
             }
         };
         drop(speicher);
-        self.entwurf_ansicht(&id, gelesen.formatiert)
+        self.entwurf_ansicht(&id, false)
     }
 
     /// Verwirft einen Entwurf, auch einen nie gespeicherten. Hier ist er
@@ -479,6 +525,7 @@ impl Kern {
         };
         let konto = self.konto_zeile(konto_id)?;
         let signatur = self.signaturteil(konto_id, entwurf.felder.mit_signatur)?;
+        let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
         let jetzt = jetzt_ms();
         let message_id = format!("entwurf.{id}.{}@rustymail", uuid::Uuid::new_v4().simple());
         let kette = kette_lesen(&entwurf.kette_json);
@@ -498,6 +545,8 @@ impl Kern {
                 // Dieselbe Form wie beim Versand: Wer den Entwurf in einem
                 // anderen Programm öffnet, sieht die Signatur mit Logo.
                 signatur: signatur.as_ref(),
+                dokument: dokument.as_ref(),
+                bilder: &bilder,
             },
             // Die Blindkopie gehört in den Entwurf: Er geht an niemanden,
             // und ohne sie fehlte sie auf dem anderen Gerät.
@@ -613,8 +662,40 @@ impl Kern {
             .collect())
     }
 
+    /// Das Dokument eines formatierten Entwurfs und die Bilder, auf die es
+    /// zeigt. Bei „Nur Text“ nichts.
+    pub(crate) fn dokument_und_bilder(
+        &self,
+        entwurf: &Entwurfszeile,
+    ) -> Ergebnis<(Option<Schreibdokument>, Vec<Bild>)> {
+        let Some(html) = entwurf.felder.html.as_deref() else {
+            return Ok((None, Vec::new()));
+        };
+        let dokument = schreibdokument::aus_html(html);
+        let benutzt: std::collections::HashSet<&str> = dokument
+            .bilder()
+            .into_iter()
+            .map(|bild| bild.content_id.as_str())
+            .collect();
+        let bilder = self
+            .speicher()?
+            .entwurf_bilder(&entwurf.id)
+            .map_err(speicherfehler)?
+            .into_iter()
+            .filter(|bild| benutzt.contains(bild.content_id.as_str()))
+            .map(|bild| Bild {
+                content_id: bild.content_id,
+                dateiname: bild.dateiname,
+                medientyp: bild.medientyp,
+                inhalt: bild.inhalt,
+            })
+            .collect();
+        Ok((Some(dokument), bilder))
+    }
+
     fn entwurf_ansicht(&self, id: &str, verliert_formatierung: bool) -> Ergebnis<Entwurf> {
         let entwurf = self.entwurf_zeile(id)?;
+        let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
         Ok(Entwurf {
             id: entwurf.id,
             stand: entwurf.stand,
@@ -628,8 +709,10 @@ impl Kern {
                 betreff: entwurf.felder.betreff,
                 text: entwurf.felder.text,
                 mit_signatur: entwurf.felder.mit_signatur,
+                dokument,
             },
             anhaenge: self.entwurf_anhaenge(id)?,
+            bilder,
             verliert_formatierung,
             versand_unklar_seit: entwurf.versand.map(|versand| versand.am),
         })
@@ -668,8 +751,8 @@ struct Gelesen {
     antwort_auf: Option<String>,
     kette: Vec<String>,
     beilagen: Vec<Beilage>,
+    bilder: Vec<Entwurfsbild>,
     gesendet_am: i64,
-    formatiert: bool,
 }
 
 fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
@@ -683,13 +766,30 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
     let mit_signatur = html
         .as_deref()
         .is_some_and(|html| html.contains(crate::signatur::MARKE));
-    let formatiert = html.is_some() && !mit_signatur;
+    // Formatiert ist er, wenn sein HTML mehr ist als der Text in `<p>` plus
+    // die eigene Signatur — also alles, was nicht aus `html_mit_signatur`
+    // (Klartext mit HTML-Signatur, vor #11452) stammt. Das Dokument liest
+    // die Signatur nicht mit (`aus_html` lässt die Marke aus).
+    let dokument = html
+        .as_deref()
+        .filter(|html| !(mit_signatur && aus_klartext_gebaut(html)))
+        .map(schreibdokument::aus_html);
     let text = kopf.text.replace("\r\n", "\n");
-    let text = if mit_signatur {
-        crate::signatur::signatur_aus_text_nehmen(&text)
-    } else {
-        text
+    let text = match &dokument {
+        Some(dokument) => dokument.als_text(),
+        None if mit_signatur => crate::signatur::signatur_aus_text_nehmen(&text),
+        None => text,
     };
+    let cids: std::collections::HashSet<String> = dokument
+        .as_ref()
+        .map(|dokument| {
+            dokument
+                .bilder()
+                .into_iter()
+                .map(|bild| bild.content_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let antwort_auf = nachricht
         .in_reply_to()
         .and_then(|liste| liste.iter().next().map(|id| id.to_string()));
@@ -706,20 +806,37 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
             betreff: kopf.betreff,
             text,
             mit_signatur,
+            html: dokument.as_ref().map(schreibdokument::als_html_koerper),
         },
         antwort_auf,
         kette: kopf.references,
         // Alle, auch eingebettete Bilder: Was hier fehlte, fehlte nach dem
         // ersten Speichern auch beim Server. Ausser den Bildern der eigenen
         // Signatur — die setzt das nächste Bauen wieder ein.
-        beilagen: schreiben::alle_beilagen_ohne_signatur(roh),
+        beilagen: schreiben::beilagen_ausser(roh, &cids),
+        bilder: schreiben::inline_bilder(roh, &cids)
+            .into_iter()
+            .map(|bild| Entwurfsbild {
+                content_id: bild.content_id,
+                dateiname: bild.dateiname,
+                medientyp: bild.medientyp,
+                inhalt: bild.inhalt,
+            })
+            .collect(),
         gesendet_am: if kopf.gesendet_am > 0 {
             kopf.gesendet_am
         } else {
             jetzt_ms()
         },
-        formatiert,
     })
+}
+
+/// Stammt dieses HTML aus `signatur::html_mit_signatur`, also aus Klartext
+/// mit eingesetzter HTML-Signatur (vor #11452 oder „Nur Text“)? Dann ist es
+/// kein formatierter Entwurf. Formatiert gebaute Mails tragen die Marke am
+/// `<body>` (`schreibdokument::html_rahmen`).
+fn aus_klartext_gebaut(html: &str) -> bool {
+    !html.contains(schreibdokument::FORMATIERT_MARKE)
 }
 
 pub(crate) fn nicht_da(id: &str) -> Fehler {
@@ -869,6 +986,7 @@ mod tests {
             betreff: "Angebot".into(),
             text: text.into(),
             mit_signatur: false,
+            dokument: None,
         }
     }
 
@@ -1067,7 +1185,15 @@ mod tests {
         assert_eq!(offen.inhalt.blindkopie, "chef@beispiel.de");
         assert_eq!(offen.inhalt.art, Schreibart::Antworten);
         assert!(offen.inhalt.text.contains("Guten Tag"));
-        assert!(offen.verliert_formatierung);
+        // Seit #11452 bleibt die Formatierung erhalten (vorher: verloren).
+        assert!(!offen.verliert_formatierung);
+        let dokument = offen.inhalt.dokument.clone().expect("formatiert");
+        assert!(
+            dokument.bloecke[0]
+                .laeufe
+                .iter()
+                .any(|lauf| lauf.fett && lauf.text == "Tag")
+        );
         let zeile = kern.entwurf_zeile(&offen.id).expect("Zeile");
         assert_eq!(zeile.antwort_auf.as_deref(), Some("m1@beispiel.de"));
 
@@ -1107,6 +1233,8 @@ mod tests {
                 beilagen: &[],
                 gesendet_am: 1_797_000_000_000,
                 signatur: None,
+                dokument: None,
+                bilder: &[],
             },
             true,
             "entwurf.e.1@rustymail",
@@ -1118,7 +1246,7 @@ mod tests {
         assert_eq!(gelesen.felder.an, "Max <max@beispiel.de>");
         assert_eq!(gelesen.felder.blindkopie, "chef@beispiel.de");
         assert_eq!(gelesen.antwort_auf.as_deref(), Some("m1@beispiel.de"));
-        assert!(!gelesen.formatiert);
+        assert!(gelesen.felder.html.is_none());
     }
 
     #[tokio::test]
@@ -1239,7 +1367,10 @@ mod tests {
         let cid = signatur.bilder[0].content_id.clone();
         let html = signatur.html.clone().expect("HTML");
         assert!(html.contains(&format!("src=\"cid:{cid}\"")), "{html}");
-        assert!(html.contains("width=\"600\" height=\"200\""), "Retina halbiert: {html}");
+        assert!(
+            html.contains("width=\"600\" height=\"200\""),
+            "Retina halbiert: {html}"
+        );
         assert_eq!(
             signatur.textfassung,
             "Bastian Henneberg\nPeppermint Digital"
@@ -1269,7 +1400,11 @@ mod tests {
             .signaturteil(&konto_id, true)
             .expect("lesen")
             .expect("da");
-        assert!(kern.signaturteil(&konto_id, false).expect("lesen").is_none());
+        assert!(
+            kern.signaturteil(&konto_id, false)
+                .expect("lesen")
+                .is_none()
+        );
         let text = "Danke!\n\nAm 13.12.2026 um 10:00 schrieb k@beispiel.de:\n> Hallo";
         let an = schreiben::adressen_soweit_gueltig("max@beispiel.de");
         let beilagen = vec![Beilage {
@@ -1291,6 +1426,8 @@ mod tests {
                 beilagen: &beilagen,
                 gesendet_am: 1_797_000_000_000,
                 signatur: Some(&teil),
+                dokument: None,
+                bilder: &[],
             },
             true,
             "entwurf.e.2@rustymail",
@@ -1319,7 +1456,9 @@ mod tests {
         let nachricht = MessageParser::default().parse(&roh).expect("zerlegbar");
         let html_teil = nachricht.body_html(0).expect("HTML-Teil");
         assert!(html_teil.contains(&format!("cid:{cid}")), "{html_teil}");
-        let sig = html_teil.find("Bastian Henneberg").expect("Signatur im HTML");
+        let sig = html_teil
+            .find("Bastian Henneberg")
+            .expect("Signatur im HTML");
         assert!(html_teil.find("Danke!").expect("Text") < sig);
         assert!(sig < html_teil.find("<blockquote").expect("Zitat"));
         let klartext = nachricht.body_text(0).expect("Textteil");
@@ -1341,7 +1480,10 @@ mod tests {
         let gelesen = entwurf_lesen(&roh).expect("lesen");
         assert_eq!(gelesen.felder.text, text);
         assert!(gelesen.felder.mit_signatur);
-        assert!(!gelesen.formatiert, "die eigene Signatur ist keine Formatierung");
+        assert!(
+            gelesen.felder.html.is_none(),
+            "die eigene Signatur ist keine Formatierung"
+        );
         assert_eq!(gelesen.beilagen.len(), 1);
         assert_eq!(gelesen.beilagen[0].dateiname, "angebot.pdf");
 
@@ -1365,5 +1507,374 @@ mod tests {
             Some("-- \nBastian")
         );
         assert_eq!(schreiben::signaturblock("-- "), None);
+    }
+
+    /// Ein formatiertes Dokument mit Liste, Verweis und Bild im Text.
+    fn formatiertes_dokument(bild: &schreibdokument::Inlinebild) -> Schreibdokument {
+        use schreibdokument::{Blockart, Lauf, Schreibblock};
+        let punkt = |text: &str| Schreibblock {
+            art: Blockart::Aufzaehlung { ebene: 0 },
+            ..Schreibblock::absatz(vec![Lauf::text(text)])
+        };
+        Schreibdokument {
+            bloecke: vec![
+                Schreibblock::absatz(vec![
+                    Lauf::text("Hallo "),
+                    Lauf {
+                        fett: true,
+                        ..Lauf::text("Welt")
+                    },
+                ]),
+                punkt("erstens"),
+                punkt("zweitens"),
+                Schreibblock::absatz(vec![
+                    Lauf {
+                        verweis: Some("https://peppermint.de".into()),
+                        ..Lauf::text("unsere Seite")
+                    },
+                    Lauf::text(" "),
+                    Lauf::bild(bild.clone()),
+                ]),
+            ],
+        }
+    }
+
+    fn formatiert(konto_id: &str, dokument: Schreibdokument, mit_signatur: bool) -> Entwurfsinhalt {
+        Entwurfsinhalt {
+            konto_id: konto_id.into(),
+            art: Schreibart::Neu,
+            bezug_nachricht_id: None,
+            an: "max@beispiel.de".into(),
+            kopie: String::new(),
+            blindkopie: String::new(),
+            betreff: "Formatiert".into(),
+            text: String::new(),
+            mit_signatur,
+            dokument: Some(dokument),
+        }
+    }
+
+    /// Baut einen gespeicherten Entwurf so, wie Versand und Server-Kopie es
+    /// tun.
+    async fn gebaut(kern: &Kern, entwurf_id: &str) -> Vec<u8> {
+        let zeile = kern.entwurf_zeile(entwurf_id).expect("Zeile");
+        let (dokument, bilder) = kern.dokument_and_bilder_fuer_test(&zeile);
+        let signatur = kern
+            .signaturteil(&zeile.konto_id, zeile.felder.mit_signatur)
+            .expect("Signatur");
+        let beilagen = als_beilagen(
+            kern.speicher()
+                .expect("Speicher")
+                .entwurf_dateiinhalte(entwurf_id)
+                .expect("Dateien"),
+        );
+        let an = schreiben::adressen_soweit_gueltig(&zeile.felder.an);
+        schreiben::bauen_mit_kennung(
+            &schreiben::Ausgang {
+                von_name: None,
+                von_adresse: "ich@beispiel.de",
+                an: &an,
+                kopie: &[],
+                blindkopie: &[],
+                betreff: &zeile.felder.betreff,
+                text: &zeile.felder.text,
+                bezug: None,
+                references: &[],
+                beilagen: &beilagen,
+                gesendet_am: 1_797_000_000_000,
+                signatur: signatur.as_ref(),
+                dokument: dokument.as_ref(),
+                bilder: &bilder,
+            },
+            true,
+            &format!("entwurf.{entwurf_id}.1@rustymail"),
+        )
+    }
+
+    impl Kern {
+        fn dokument_and_bilder_fuer_test(
+            &self,
+            zeile: &Entwurfszeile,
+        ) -> (Option<Schreibdokument>, Vec<Bild>) {
+            self.dokument_und_bilder(zeile).expect("Dokument")
+        }
+    }
+
+    /// Formatiert geschrieben, mit Bild im Text, Signatur mit Logo und
+    /// Anhang: der Aufbau der Mail, die Content-IDs, die Textfassung — und
+    /// der Entwurf kommt lokal wie vom Server als dasselbe Dokument zurück,
+    /// ohne doppelte Signatur.
+    #[tokio::test]
+    async fn formatiert_mit_bild_signaturlogo_und_anhang() {
+        let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+        let kern = kern_in(verzeichnis.path());
+        let konto_id = konto(&kern).await;
+        kern.html_signatur_setzen(
+            konto_id.clone(),
+            "<p><b>Bastian</b> · Peppermint</p>".into(),
+        )
+        .await
+        .expect("Signatur");
+        let signatur = kern
+            .signatur_bild_einfuegen(
+                konto_id.clone(),
+                Datei {
+                    dateiname: "logo.png".into(),
+                    medientyp: None,
+                    inhalt: png(120, 40),
+                },
+            )
+            .await
+            .expect("Logo");
+        let logo_cid = signatur.bilder[0].content_id.clone();
+        let vorlage = kern
+            .schreibvorlage(konto_id.clone(), Schreibart::Neu, None)
+            .await
+            .expect("Vorlage");
+        assert!(vorlage.formatiert && vorlage.html_signatur);
+
+        let eingebettet = schreibdokument::bild_vorbereiten(Datei {
+            dateiname: "diagramm.png".into(),
+            medientyp: None,
+            inhalt: png(800, 400),
+        })
+        .expect("Bild");
+        let bild_cid = eingebettet.bild.content_id.clone();
+        let dokument = formatiertes_dokument(&eingebettet.inline);
+        // Erst speichern, dann das Bild ablegen, dann das Dokument mit Bild.
+        kern.entwurf_speichern(
+            "f".into(),
+            1,
+            formatiert(&konto_id, Schreibdokument::default(), true),
+        )
+        .await
+        .expect("anlegen");
+        kern.entwurf_bilder_ablegen("f".into(), vec![eingebettet.bild.clone()])
+            .await
+            .expect("Bild ablegen");
+        kern.entwurf_speichern("f".into(), 2, formatiert(&konto_id, dokument.clone(), true))
+            .await
+            .expect("speichern");
+        let anhaenge = kern
+            .entwurf_anhaengen(
+                "f".into(),
+                vec![Datei {
+                    dateiname: "angebot.pdf".into(),
+                    medientyp: None,
+                    inhalt: b"%PDF-1.4".to_vec(),
+                }],
+            )
+            .await
+            .expect("Anhang");
+        assert_eq!(anhaenge.len(), 1, "Das Bild im Text ist kein Anhang");
+
+        let roh = gebaut(&kern, "f").await;
+        let quelle = String::from_utf8_lossy(&roh).into_owned();
+        let stelle = |was: &str| {
+            quelle
+                .find(was)
+                .unwrap_or_else(|| panic!("{was} fehlt:\n{quelle}"))
+        };
+        let reihenfolge = [
+            stelle("Content-Type: multipart/mixed"),
+            stelle("Content-Type: multipart/alternative"),
+            stelle("Content-Type: text/plain"),
+            stelle("Content-Type: multipart/related"),
+            stelle("Content-Type: text/html"),
+            stelle(&format!("Content-ID: <{bild_cid}>")),
+            stelle(&format!("Content-ID: <{logo_cid}>")),
+            stelle("Content-Type: application/pdf"),
+        ];
+        assert!(
+            reihenfolge.windows(2).all(|paar| paar[0] < paar[1]),
+            "Aufbau stimmt nicht: {reihenfolge:?}\n{quelle}"
+        );
+        let nachricht = MessageParser::default().parse(&roh).expect("zerlegbar");
+        let html = nachricht.body_html(0).expect("HTML-Teil");
+        for teil in [
+            "<b>Welt</b>",
+            "<li>erstens",
+            "<a href=\"https://peppermint.de\">unsere Seite</a>",
+            &format!("src=\"cid:{bild_cid}\""),
+            &format!("cid:{logo_cid}"),
+        ] {
+            assert!(html.contains(teil), "{teil} fehlt:\n{html}");
+        }
+        let text = nachricht
+            .body_text(0)
+            .expect("Textteil")
+            .replace("\r\n", "\n");
+        assert!(
+            text.contains(
+                "Hallo Welt\n- erstens\n- zweitens\nunsere Seite <https://peppermint.de> [diagramm]\n\n-- \nBastian · Peppermint"
+            ),
+            "{text:?}"
+        );
+        // Beim Empfänger: ein Anhang, zwei eingebettete Bilder.
+        let zerlegung = koerper::zerlegen(&roh, "n").expect("zerlegt");
+        let sichtbar: Vec<_> = zerlegung.anhaenge.iter().filter(|a| !a.inline).collect();
+        assert_eq!(sichtbar.len(), 1, "{:?}", zerlegung.anhaenge);
+
+        // Lokal wieder öffnen: dasselbe Dokument, das Bild zum Zeichnen.
+        let offen = kern
+            .entwurf_oeffnen(format!("{konto_id}/Drafts"), format!("{EIGENER}f"))
+            .await
+            .expect("öffnen");
+        assert_eq!(offen.inhalt.dokument.as_ref(), Some(&dokument));
+        assert_eq!(offen.bilder.len(), 1);
+        assert_eq!(offen.bilder[0].content_id, bild_cid);
+        assert!(offen.inhalt.mit_signatur);
+
+        // Vom Server wieder öffnen: dasselbe Dokument, ohne Signatur darin,
+        // das Bild als Bild, das Logo gar nicht, die PDF als Anhang.
+        let gelesen = entwurf_lesen(&roh).expect("lesen");
+        assert!(gelesen.felder.mit_signatur);
+        let html = gelesen.felder.html.as_deref().expect("formatiert");
+        assert_eq!(schreibdokument::aus_html(html), dokument);
+        assert!(
+            !gelesen.felder.text.contains("Bastian"),
+            "{}",
+            gelesen.felder.text
+        );
+        assert_eq!(gelesen.bilder.len(), 1);
+        assert_eq!(gelesen.bilder[0].content_id, bild_cid);
+        assert_eq!(gelesen.beilagen.len(), 1);
+        assert_eq!(gelesen.beilagen[0].dateiname, "angebot.pdf");
+
+        // Noch einmal gebaut steht die Signatur genau einmal darin.
+        let nachricht_id = nachricht_ablegen(
+            &kern,
+            &konto_id,
+            "Drafts",
+            "9",
+            &quelle
+                .replace("\r\n", "\n")
+                .replace("entwurf.f.1@rustymail", "fremd.1@beispiel.de"),
+        );
+        let wieder = kern
+            .entwurf_oeffnen(format!("{konto_id}/Drafts"), nachricht_id)
+            .await
+            .expect("vom Server");
+        assert_eq!(wieder.inhalt.dokument.as_ref(), Some(&dokument));
+        let roh2 = gebaut(&kern, &wieder.id).await;
+        let html2 = MessageParser::default()
+            .parse(&roh2)
+            .expect("zerlegbar")
+            .body_html(0)
+            .expect("HTML")
+            .into_owned();
+        assert_eq!(html2.matches(crate::signatur::MARKE).count(), 1, "{html2}");
+        assert_eq!(html2.matches("Bastian").count(), 1, "{html2}");
+    }
+
+    /// Eine Antwort zitiert das HTML-Original formatiert: Fettes bleibt
+    /// fett, eine Liste eine Liste, eine Tabelle bewahrt — und Skripte
+    /// kommen nicht mit.
+    #[tokio::test]
+    async fn eine_antwort_zitiert_das_html_original() {
+        use schreibdokument::Blockart;
+        let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+        let kern = kern_in(verzeichnis.path());
+        let konto_id = konto(&kern).await;
+        let original = nachricht_ablegen(
+            &kern,
+            &konto_id,
+            "INBOX",
+            "3",
+            "From: kunde@beispiel.de\nTo: ich@beispiel.de\nSubject: Angebot\n\
+             Message-ID: <h1@beispiel.de>\nMIME-Version: 1.0\n\
+             Content-Type: text/html; charset=utf-8\n\n\
+             <p>Bitte <b>bis Freitag</b>:</p><ul><li>Preis</li><li>Termin</li></ul>\
+             <table><tr><td>Zeile</td></tr></table><script>alert(1)</script>\
+             <img src=\"cid:fremd@x\" alt=\"Logo\">\n",
+        );
+        let vorlage = kern
+            .schreibvorlage(konto_id.clone(), Schreibart::Antworten, Some(original))
+            .await
+            .expect("Vorlage");
+        let zitat = vorlage.zitat.expect("Zitat");
+        let dokument = schreibdokument::zitat_dokument(
+            true,
+            vorlage.signatur.clone(),
+            "Am 15.12.2026 um 10:00 schrieb kunde@beispiel.de:".into(),
+            zitat.dokument.clone(),
+        );
+        let beginn = dokument.zitat_beginn();
+        assert!(dokument.bloecke[beginn].text().ends_with(':'));
+        let zitiert = &dokument.bloecke[beginn + 1..];
+        assert!(zitiert.iter().all(|block| block.zitat == 1), "{zitiert:#?}");
+        assert!(
+            zitiert
+                .iter()
+                .any(|b| b.laeufe.iter().any(|l| l.fett && l.text == "bis Freitag"))
+        );
+        assert!(
+            zitiert
+                .iter()
+                .any(|b| b.art == Blockart::Aufzaehlung { ebene: 0 })
+        );
+        assert!(zitiert.iter().any(|b| b.ist_bewahrt()));
+        assert!(
+            zitiert
+                .iter()
+                .all(|b| b.laeufe.iter().all(|l| l.bild.is_none())),
+            "Bilder des Originals gehen nicht mit"
+        );
+
+        let mut inhalt = formatiert(&konto_id, dokument, vorlage.html_signatur);
+        inhalt.art = Schreibart::Antworten;
+        kern.entwurf_speichern("z".into(), 1, inhalt)
+            .await
+            .expect("speichern");
+        let roh = gebaut(&kern, "z").await;
+        let nachricht = MessageParser::default().parse(&roh).expect("zerlegbar");
+        let html = nachricht.body_html(0).expect("HTML");
+        assert!(html.contains("<blockquote type=\"cite\""), "{html}");
+        assert!(html.contains("<b>bis Freitag</b>"), "{html}");
+        assert!(html.contains("<table>"), "{html}");
+        assert!(!html.contains("alert"), "{html}");
+        let text = nachricht.body_text(0).expect("Text").replace("\r\n", "\n");
+        assert!(
+            text.contains("> Bitte bis Freitag:\n>\n> - Preis\n> - Termin\n> Zeile\n> [Logo]"),
+            "{text}"
+        );
+    }
+
+    /// „Nur Text“ als Grundeinstellung: Die Vorlage trägt die HTML-Signatur
+    /// als Text, und die Mail geht als reiner `text/plain`.
+    #[tokio::test]
+    async fn nur_text_geht_als_reiner_text() {
+        let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+        let kern = kern_in(verzeichnis.path());
+        let konto_id = konto(&kern).await;
+        kern.html_signatur_setzen(konto_id.clone(), "<p><b>Bastian</b></p>".into())
+            .await
+            .expect("Signatur");
+        assert!(kern.schreibweise(konto_id.clone()).await.expect("lesen"));
+        kern.schreibweise_setzen(konto_id.clone(), false)
+            .await
+            .expect("Nur Text");
+        let vorlage = kern
+            .schreibvorlage(konto_id.clone(), Schreibart::Neu, None)
+            .await
+            .expect("Vorlage");
+        assert!(!vorlage.formatiert);
+        assert!(!vorlage.html_signatur);
+        assert_eq!(vorlage.signatur.as_deref(), Some("-- \nBastian"));
+        let mut inhalt = formatiert(&konto_id, Schreibdokument::default(), false);
+        inhalt.dokument = None;
+        inhalt.text = format!("Hallo\n\n{}", vorlage.signatur.unwrap_or_default());
+        kern.entwurf_speichern("t".into(), 1, inhalt)
+            .await
+            .expect("speichern");
+        let quelle = String::from_utf8_lossy(&gebaut(&kern, "t").await).into_owned();
+        assert!(quelle.contains("Content-Type: text/plain"), "{quelle}");
+        assert!(!quelle.contains("multipart"), "{quelle}");
+        assert!(!quelle.contains("text/html"), "{quelle}");
+        assert!(
+            kern.schreibweise_setzen("gibt-es-nicht".into(), true)
+                .await
+                .is_err()
+        );
     }
 }

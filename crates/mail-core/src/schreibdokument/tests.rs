@@ -16,6 +16,7 @@ fn block(art: Blockart, laeufe: Vec<Lauf>) -> Schreibblock {
         art,
         zitat: 0,
         groesse: Schriftgroesse::Normal,
+        ausrichtung: Ausrichtung::Links,
         laeufe,
     }
 }
@@ -36,6 +37,7 @@ fn alles() -> Schreibdokument {
         vec![lauf("Große Ansage")],
     );
     gross.groesse = Schriftgroesse::Gross;
+    gross.ausrichtung = Ausrichtung::Mitte;
     Schreibdokument {
         bloecke: vec![
             block(
@@ -336,7 +338,7 @@ fn tippen_loeschen_teilen_verbinden() {
     let mut marke = ersetzen(&mut d, s(0, 0), s(0, 0), "Grüße", &Auszeichnung::default());
     assert_eq!(marke, s(0, "Grüße".len()));
     marke = teilen(&mut d, marke);
-    marke = ersetzen(&mut d, marke, marke, "Welt", &Auszeichnung::default());
+    ersetzen(&mut d, marke, marke, "Welt", &Auszeichnung::default());
     assert_eq!(texte(&d), ["Grüße", "Welt"]);
     // Mitten im Wort teilen.
     let marke2 = teilen(&mut d, s(0, 3));
@@ -562,6 +564,49 @@ fn bild_vorbereiten_prueft() {
             inhalt: b"%PDF-1.4".to_vec(),
         })
         .is_err()
+    );
+}
+
+#[test]
+fn ausrichtung_hin_und_zurueck() {
+    let mut d = Schreibdokument {
+        bloecke: vec![
+            Schreibblock::absatz(vec![lauf("Logo")]),
+            Schreibblock::absatz(vec![lauf("Gruß")]),
+        ],
+    };
+    ausrichtung_setzen(&mut d, s(0, 0), s(1, 1), Ausrichtung::Mitte);
+    d.bloecke[1].ausrichtung = Ausrichtung::Rechts;
+    let html = als_html_koerper(&d);
+    assert!(
+        html.contains("<div style=\"text-align:center\">Logo</div>"),
+        "{html}"
+    );
+    assert!(html.contains("text-align:right"), "{html}");
+    assert_eq!(aus_html(&html), d);
+    // Fremde Schreibweisen: `align`, `<center>`, Stil am `<p>`.
+    let fremd = aus_html(
+        "<div align=\"center\">A</div><center>B</center>\
+         <p style=\"margin:0;text-align: right\">C</p><div>D</div>",
+    );
+    let richtungen: Vec<_> = fremd.bloecke.iter().map(|b| b.ausrichtung).collect();
+    assert_eq!(
+        richtungen,
+        [
+            Ausrichtung::Mitte,
+            Ausrichtung::Mitte,
+            Ausrichtung::Rechts,
+            Ausrichtung::Links
+        ]
+    );
+    // Eingabe übernimmt die Ausrichtung, „Formatierung entfernen" nimmt sie.
+    let ende = teilen(&mut d, s(0, 4));
+    assert_eq!(d.bloecke[ende.block].ausrichtung, Ausrichtung::Mitte);
+    formatierung_entfernen(&mut d, s(0, 0), s(2, 0));
+    assert!(
+        d.bloecke
+            .iter()
+            .all(|b| b.ausrichtung == Ausrichtung::Links)
     );
 }
 

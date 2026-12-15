@@ -111,6 +111,7 @@ impl Schreibmaske {
             betreff: self.betreff.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
             mit_signatur: self.mit_signatur,
+            dokument: None,
         }
     }
 
@@ -744,6 +745,7 @@ mod tests {
             betreff: "B".into(),
             text: text.into(),
             mit_signatur: false,
+            dokument: None,
         }
     }
 

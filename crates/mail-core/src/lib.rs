@@ -60,8 +60,8 @@ pub use signatur::{
     SIGNATURBILD_HOECHSTENS, SIGNATURBILD_PIXEL_HOECHSTENS, Signatur, Signaturart, Signaturbild,
 };
 pub use schreibdokument::{
-    Auszeichnung, Bild, Blockart, Eingebettet, Einfuegung, Inlinebild, Lauf, Schreibblock,
-    Schreibdokument, Schriftgroesse,
+    Ausrichtung, Auszeichnung, Bild, Blockart, Eingebettet, Einfuegung, Inlinebild, Lauf,
+    Schreibblock, Schreibdokument, Schriftgroesse,
 };
 pub use tresor::Tresor;
 pub use ziehen::Verschiebung;
