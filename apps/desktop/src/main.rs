@@ -14,6 +14,7 @@
 mod browseranmeldung;
 mod entwuerfe;
 mod lauscher;
+mod tresor;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -398,9 +399,11 @@ fn schrift_mit_fettschnitt_waehlen(cx: &mut App) {
 
 /// Zugangsdaten auf dem Desktop: Apple Keychain, Windows Credential Manager,
 /// oder der Secret Service über D-Bus. Welcher es ist, entscheidet `keyring`
-/// anhand des Betriebssystems — hier steht kein `cfg`.
+/// anhand des Betriebssystems. Auf Windows gilt die Umsetzung in `tresor.rs`:
+/// Dort passt ein langes Token nicht in einen Eintrag (Bug #1841).
 struct Schluesselbund;
 
+#[cfg(not(windows))]
 impl Tresor for Schluesselbund {
     fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
         match eintrag(&kennung)?.get_password() {
@@ -431,6 +434,7 @@ impl Tresor for Schluesselbund {
     }
 }
 
+#[cfg(not(windows))]
 fn eintrag(kennung: &str) -> mail_core::Ergebnis<keyring::Entry> {
     keyring::Entry::new(DIENST, kennung).map_err(|fehler| mail_core::Fehler::Speicher {
         grund: format!("kein Tresor erreichbar: {fehler}"),
@@ -4478,6 +4482,7 @@ impl Postfach {
             .w_full()
             .px_8()
             .py_6()
+            .children(self.versand_hinweis(cx))
             .child(leise(absender, cx))
             .child(zeile("An", &maske.an, cx));
 

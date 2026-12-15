@@ -1,0 +1,311 @@
+//! Senden ohne Doppelversand (Bug #1851).
+//!
+//! Einen Entwurf senden heisst: einliefern, in „Gesendet" ablegen, den
+//! Entwurf beenden. Stirbt die App mitten darin, weiss niemand, wie weit sie
+//! kam — und ein zweites Senden verschickt die Mail womöglich zweimal.
+//!
+//! Deshalb steht VOR dem Einliefern in der Datenbank, unter welcher
+//! Message-Id der Entwurf hinausgeht (`versand_message_id`). Diese Kennung
+//! trägt auch die Kopie in „Gesendet". Wer einen solchen Entwurf wiederfindet
+//! — der nächste Abgleich oder ein neuer Druck auf „Senden" —, sieht dort
+//! nach:
+//!
+//! - **Liegt sie in „Gesendet":** Die Mail ist draussen. Der Entwurf wird
+//!   beendet, als wäre nichts gewesen.
+//! - **Liegt sie dort nicht:** Entweder kam die App nie zum Einliefern, oder
+//!   sie starb zwischen Einliefern und Ablegen. Unterscheiden lässt sich das
+//!   nicht. Der Entwurf bleibt, trägt einen Hinweis, und die Person
+//!   entscheidet (`entwurf_versand_klaeren`). Still noch einmal gesendet wird
+//!   nie.
+//!
+//! Solange in DIESEM Prozess gesendet wird, hält `entwurf_senden` eine
+//! Sperre je Entwurf. Ein Abgleich, der währenddessen vorbeikommt, lässt den
+//! Versuch in Ruhe — er ist kein abgebrochener, sondern ein laufender.
+
+use mail_proto::Kontobackend;
+use mail_store::Versand;
+
+use crate::entwurf::{EIGENER, als_beilagen, kette_lesen, nicht_da};
+use crate::fehler::{Ergebnis, Fehler};
+use crate::kern::{Kern, jetzt_ms, ordner_mit_rolle, speicherfehler};
+use crate::schreiben;
+
+/// Die Stellen des Sendewegs, an denen ein Test die App „sterben" lässt
+/// (`absturz_vormerken`, nur mit `test-support`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sendestelle {
+    /// Der Versuch ist vermerkt, eingeliefert ist noch nichts.
+    Vorgemerkt,
+    /// Der Server hat die Mail angenommen; „Gesendet" kennt sie noch nicht.
+    Eingeliefert,
+    /// Sie liegt in „Gesendet"; der Entwurf steht noch.
+    Abgelegt,
+}
+
+#[cfg(feature = "test-support")]
+static ABSTURZ: std::sync::Mutex<Vec<(String, Sendestelle)>> = std::sync::Mutex::new(Vec::new());
+
+/// Nur für Tests: Beim nächsten Senden dieses Entwurfs bricht der Kern an
+/// `stelle` ab, ohne irgendetwas aufzuräumen — wie ein Absturz. Danach gilt
+/// der Haken nicht mehr.
+#[cfg(feature = "test-support")]
+pub fn absturz_vormerken(entwurf_id: &str, stelle: Sendestelle) {
+    ABSTURZ
+        .lock()
+        .expect("Absturzhaken")
+        .push((entwurf_id.to_owned(), stelle));
+}
+
+/// Gibt `Err` zurück, wenn ein Test an dieser Stelle einen Absturz verlangt.
+/// Ohne `test-support` tut es nichts.
+#[allow(unused_variables)]
+pub(crate) fn haken(kennung: &str, stelle: Sendestelle) -> Ergebnis<()> {
+    #[cfg(feature = "test-support")]
+    {
+        let mut vorgemerkt = ABSTURZ.lock().expect("Absturzhaken");
+        if let Some(stelle_im_haken) = vorgemerkt
+            .iter()
+            .position(|(id, wo)| *wo == stelle && kennung.starts_with(&format!("versand.{id}.")))
+        {
+            vorgemerkt.remove(stelle_im_haken);
+            return Err(Fehler::Speicher {
+                grund: format!("Absturz nachgestellt: {stelle:?}"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Die Message-Id eines Sendeversuchs, ohne spitze Klammern. Je Versuch
+/// einmalig; der Entwurf steckt darin, damit ein Test seinen Haken findet.
+fn kennung(entwurf_id: &str, am: i64) -> String {
+    format!("versand.{entwurf_id}.{am}@rustymail")
+}
+
+fn sperre_fuer(entwurf_id: &str) -> String {
+    format!("versand:{entwurf_id}")
+}
+
+/// Was die Suche in „Gesendet" ergab.
+enum Befund {
+    Gesendet,
+    Unklar,
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+impl Kern {
+    /// Schickt einen gespeicherten Entwurf ab. Danach gibt es ihn nicht mehr;
+    /// scheitert der Versand, bleibt er, wie er war. Die Kopie beim Server
+    /// räumt das nächste `entwuerfe_abgleichen` weg.
+    ///
+    /// Steht von einem früheren Versuch noch offen, ob die Mail draussen ist
+    /// (die App starb dabei), sendet er NICHT: Liegt sie in „Gesendet", wird
+    /// der Entwurf still beendet und `Ok` zurückgegeben; sonst kommt
+    /// `Fehler::VersandUnklar`, und die Person entscheidet über
+    /// `entwurf_versand_klaeren`.
+    pub async fn entwurf_senden(&self, entwurf_id: String) -> Ergebnis<()> {
+        let sperre = self.abgleich_sperre(&sperre_fuer(&entwurf_id))?;
+        let Ok(_sendet) = sperre.try_lock() else {
+            return Err(Fehler::Eingabe {
+                grund: "Diese Mail wird gerade gesendet.".into(),
+            });
+        };
+
+        self.bezug_uebernehmen(&entwurf_id, true).await?;
+        let entwurf = self.entwurf_zeile(&entwurf_id)?;
+        if let Some(versand) = &entwurf.versand {
+            return match self.nachsehen(&entwurf.konto_id, versand).await? {
+                Befund::Gesendet => self.als_gesendet_beenden(&entwurf_id),
+                Befund::Unklar => Err(Fehler::VersandUnklar { seit: versand.am }),
+            };
+        }
+
+        let an = schreiben::adressen_lesen(&entwurf.felder.an)?;
+        let kopie = schreiben::adressen_lesen(&entwurf.felder.kopie)?;
+        let blindkopie = schreiben::adressen_lesen(&entwurf.felder.blindkopie)?;
+        if an.is_empty() && kopie.is_empty() && blindkopie.is_empty() {
+            return Err(Fehler::Eingabe {
+                grund: "Die Mail hat noch keinen Empfänger.".into(),
+            });
+        }
+        let beilagen = als_beilagen(
+            self.speicher()?
+                .entwurf_dateiinhalte(&entwurf_id)
+                .map_err(speicherfehler)?,
+        );
+        schreiben::groesse_pruefen(&beilagen)?;
+        let konto = self.konto_zeile(&entwurf.konto_id)?;
+        let kette = kette_lesen(&entwurf.kette_json);
+
+        let am = jetzt_ms();
+        let kennung = kennung(&entwurf_id, am);
+        if !self
+            .speicher()?
+            .entwurf_versand_vormerken(&entwurf_id, &kennung, am)
+            .map_err(speicherfehler)?
+        {
+            return Err(nicht_da(&entwurf_id));
+        }
+        haken(&kennung, Sendestelle::Vorgemerkt)?;
+
+        let eingeliefert = self
+            .einliefern_als(
+                &konto,
+                &schreiben::Ausgang {
+                    von_name: konto.absendername.as_deref(),
+                    von_adresse: &konto.adresse,
+                    an: &an,
+                    kopie: &kopie,
+                    blindkopie: &blindkopie,
+                    betreff: &entwurf.felder.betreff,
+                    text: &entwurf.felder.text,
+                    bezug: entwurf.antwort_auf.as_deref(),
+                    references: &kette,
+                    beilagen: &beilagen,
+                    gesendet_am: am,
+                },
+                &kennung,
+            )
+            .await;
+        if let Err(fehler) = eingeliefert {
+            // Nachgestellter Absturz: nichts aufräumen, wie im echten Fall.
+            #[cfg(feature = "test-support")]
+            if matches!(&fehler, Fehler::Speicher { grund } if grund.starts_with("Absturz nachgestellt"))
+            {
+                return Err(fehler);
+            }
+            // Der Server hat abgelehnt oder war nicht da: Die Person sieht
+            // den Fehler und sendet, wenn sie will, selbst noch einmal.
+            self.speicher()?
+                .entwurf_versand_vergessen(&entwurf_id)
+                .map_err(speicherfehler)?;
+            return Err(fehler);
+        }
+        haken(&kennung, Sendestelle::Abgelegt)?;
+        self.als_gesendet_beenden(&entwurf_id)
+    }
+
+    /// Die Antwort der Person auf `Fehler::VersandUnklar`. `gesendet`: Die
+    /// Mail ist angekommen — der Entwurf wird beendet. Sonst wird er wieder
+    /// ein gewöhnlicher Entwurf und kann gesendet werden.
+    pub async fn entwurf_versand_klaeren(
+        &self,
+        entwurf_id: String,
+        gesendet: bool,
+    ) -> Ergebnis<()> {
+        let sperre = self.abgleich_sperre(&sperre_fuer(&entwurf_id))?;
+        let Ok(_frei) = sperre.try_lock() else {
+            return Err(Fehler::Eingabe {
+                grund: "Diese Mail wird gerade gesendet.".into(),
+            });
+        };
+        if gesendet {
+            self.als_gesendet_beenden(&entwurf_id)
+        } else {
+            self.speicher()?
+                .entwurf_versand_vergessen(&entwurf_id)
+                .map_err(speicherfehler)
+        }
+    }
+}
+
+impl Kern {
+    /// `abgebrochene_versuche_klaeren`, und die Oberfläche erfährt, welche
+    /// Entwürfe damit aus der Liste gehen.
+    pub(crate) async fn abgebrochene_versuche_melden(&self, konto_id: &str) -> Ergebnis<()> {
+        let beendet = self.abgebrochene_versuche_klaeren(konto_id).await?;
+        if beendet.is_empty() {
+            return Ok(());
+        }
+        let ordner = self.backend(konto_id)?.ordner().await?;
+        if let Some(pfad) = ordner_mit_rolle(&ordner, "drafts") {
+            self.hoerer.hoere(crate::ereignis::Ereignis::ZeilenWeg {
+                ordner_id: format!("{konto_id}/{pfad}"),
+                thread_ids: beendet
+                    .into_iter()
+                    .map(|id| format!("{EIGENER}{id}"))
+                    .collect(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Für jeden Abgleich: Versuche, die ein früherer Lauf der App nicht zu
+    /// Ende brachte. Liegt die Mail in „Gesendet", ist der Entwurf fertig;
+    /// sonst bleibt er mit seinem Hinweis stehen. Gibt die beendeten zurück.
+    pub(crate) async fn abgebrochene_versuche_klaeren(
+        &self,
+        konto_id: &str,
+    ) -> Ergebnis<Vec<String>> {
+        let offen = self
+            .speicher()?
+            .entwuerfe_im_versand(konto_id)
+            .map_err(speicherfehler)?;
+        let mut beendet = Vec::new();
+        for (id, versand) in offen {
+            let sperre = self.abgleich_sperre(&sperre_fuer(&id))?;
+            // Läuft gerade: kein abgebrochener Versuch.
+            let Ok(_frei) = sperre.try_lock() else {
+                continue;
+            };
+            // Nachsehen, ob der Versuch noch steht: Zwischen Liste und Sperre
+            // kann er zu Ende gegangen sein.
+            let noch = self
+                .speicher()?
+                .entwurf(&id)
+                .map_err(speicherfehler)?
+                .and_then(|zeile| zeile.versand);
+            if noch.as_ref() != Some(&versand) {
+                continue;
+            }
+            if let Befund::Gesendet = self.nachsehen(konto_id, &versand).await? {
+                tracing::info!(entwurf = %id, "abgebrochener Versand war angekommen");
+                self.als_gesendet_beenden(&id)?;
+                beendet.push(id);
+            }
+        }
+        Ok(beendet)
+    }
+
+    /// Liegt die Mail dieses Versuchs in „Gesendet"? Gmail und Microsoft
+    /// legen selbst ab, alle anderen tut es der Kern — in beiden Fällen
+    /// unter der Message-Id des Versuchs.
+    async fn nachsehen(&self, konto_id: &str, versand: &Versand) -> Ergebnis<Befund> {
+        let backend = self.backend(konto_id)?;
+        let ordner = backend.ordner().await?;
+        let Some(gesendet) = ordner_mit_rolle(&ordner, "sent") else {
+            return Ok(Befund::Unklar);
+        };
+        let gefunden = gefunden_in(backend.as_ref(), &gesendet, &versand.message_id).await?;
+        Ok(if gefunden {
+            Befund::Gesendet
+        } else {
+            Befund::Unklar
+        })
+    }
+
+    fn als_gesendet_beenden(&self, entwurf_id: &str) -> Ergebnis<()> {
+        // Ab hier ist die Mail weg. Ein Fehler beim Aufräumen darf daraus
+        // keinen gescheiterten Versand machen — sonst sendet jemand zweimal.
+        // Der Vermerk bleibt dann stehen, und der nächste Abgleich findet
+        // die Mail in „Gesendet".
+        let beendet = self.speicher().and_then(|mut speicher| {
+            speicher
+                .entwurf_beenden(entwurf_id, jetzt_ms())
+                .map_err(speicherfehler)
+        });
+        if let Err(fehler) = beendet {
+            tracing::error!(%entwurf_id, %fehler, "Gesendeter Entwurf blieb stehen");
+            self.hoerer.hoere(crate::ereignis::Ereignis::Stoerung {
+                text: "Die Mail ist gesendet, ihr Entwurf ließ sich aber nicht entfernen. \
+                       Bitte nicht noch einmal senden."
+                    .into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+async fn gefunden_in(backend: &dyn Kontobackend, pfad: &str, message_id: &str) -> Ergebnis<bool> {
+    Ok(!backend.nach_message_id(pfad, message_id).await?.is_empty())
+}
