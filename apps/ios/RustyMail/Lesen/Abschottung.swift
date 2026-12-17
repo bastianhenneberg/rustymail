@@ -32,6 +32,13 @@ enum Abschottung {
 
     /// Das bereinigte HTML des Kerns, fertig für die WebView: Inline-Bilder
     /// umgeschrieben, fremde nur mit Zustimmung, eine CSP im Kopf.
+    ///
+    /// Der Kopf mit der CSP steht vor allem, was aus der Mail kommt (nur ihr
+    /// Doctype bleibt davor, sonst fiele sie in den Quirks-Modus). Ihn im HTML
+    /// der Mail zu suchen, ginge nicht: Bei `<head title=">">` landete die CSP
+    /// im Attributwert, und dort gilt sie nicht. Der `<head>` der Mail kommt
+    /// danach in den Modus „nach dem Kopf“; ihre `<style>` und `<title>` hängt
+    /// der Parser trotzdem in den echten Kopf, die Darstellung bleibt.
     static func vorbereiten(_ html: String, fremdeErlaubt: Bool) -> String {
         var text = ersetzen(cid, in: html) { treffer, quelle in
             "\(cidSchema):" + kodiert(quelle.substring(with: treffer.range(at: 1)))
@@ -43,11 +50,7 @@ enum Abschottung {
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         // Die CSP gilt nur im <head>; ausserhalb wird sie verworfen.
         let ns = text as NSString
-        let ganz = NSRange(location: 0, length: ns.length)
-        if let kopf = kopf.firstMatch(in: text, range: ganz) {
-            return ns.replacingCharacters(in: NSRange(location: NSMaxRange(kopf.range), length: 0), with: meta)
-        }
-        let davor = wurzel.firstMatch(in: text, range: ganz) ?? doctype.firstMatch(in: text, range: ganz)
+        let davor = doctype.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))
         let stelle = davor.map { NSMaxRange($0.range) } ?? 0
         return ns.replacingCharacters(in: NSRange(location: stelle, length: 0), with: "<head>\(meta)</head>")
     }
@@ -105,9 +108,11 @@ enum Abschottung {
     private static let stil = muster(#"(?i)(url\(\s*["']?\s*)(https?://[^"')\s]+)"#)
     private static let srcset = muster(#"(?i)(\bsrcset\s*=\s*)("[^"]*"|'[^']*')"#)
     private static let adresse = muster(#"(?i)https?://[^\s,"']+"#)
-    private static let kopf = muster(#"(?i)<head\b[^>]*>"#)
-    private static let wurzel = muster(#"(?i)<html\b[^>]*>"#)
-    private static let doctype = muster(#"(?i)^\s*<!doctype[^>]*>"#)
+    /// Ein Doctype ganz vorn. Davor nur, was der HTML-Parser als Leerraum
+    /// überliest — `\s` kennte auch den vertikalen Tab, und der ist Text: Danach
+    /// zählte der Doctype nicht mehr, und unser `<head>` stünde im `<body>`. Der
+    /// Doctype endet am ersten `>`, auch in Anführungszeichen.
+    private static let doctype = muster(#"(?i)^[\t\n\f\r ]*<!doctype[^>]*>"#)
 
     /// Fremde Bildadressen auf `rm-fremd:` — nur in Bild-Zusammenhängen, nie im
     /// Text, damit eine geschriebene Adresse so stehen bleibt, wie sie ist.
