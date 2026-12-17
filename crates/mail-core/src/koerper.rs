@@ -173,89 +173,438 @@ pub(crate) fn adressen(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Adres
 
 /// Was aus dem HTML entfernt wird, bevor es irgendwo landet.
 ///
-/// Dies ist **kein** vollständiger Bereiniger — ein solcher gehört mit dem
-/// Zeichner zusammen (#9869) und braucht einen HTML-Parser statt
-/// Zeichenkettensuche. Was hier passiert, ist der Riegel davor: Die
-/// gefährlichsten Elemente verschwinden schon beim Zerlegen, damit sie gar
-/// nicht erst in die Datenbank kommen. Was in der Datenbank liegt, taucht
-/// sonst in einem Jahr in einer Suche, einem Export oder einem Vorschautext
-/// wieder auf — an einer Stelle, an die bei der Anzeige niemand gedacht hat.
+/// Das ist der Riegel vor jeder Anzeige: Die gefährlichsten Elemente und
+/// Attribute verschwinden schon beim Zerlegen, damit sie gar nicht erst in
+/// die Datenbank kommen. Was in der Datenbank liegt, taucht sonst in einem
+/// Jahr in einer Suche, einem Export oder einem Vorschautext wieder auf — an
+/// einer Stelle, an die bei der Anzeige niemand gedacht hat.
+///
+/// Marken werden nach den Zuständen des HTML-Tokenizers gelesen (WHATWG
+/// 13.2.5), nicht mit „bis zum ersten `>`“: Ein `>` in Anführungszeichen
+/// beendet keine Marke, `/` trennt Attribute wie ein Leerzeichen, eine Marke
+/// ohne Ende gilt nicht (#11524, Bug #1892). Wichtig ist, dass dieser Leser
+/// an jeder Stelle dasselbe sieht wie der Browser, der das Ergebnis zeigt —
+/// jede Abweichung ist eine Lücke. Deshalb fallen auch die Marken weg, hinter
+/// denen ein Browser anders liest als hier: `<svg>` und `<math>` (dort ist
+/// `<style>` kein Rohtext), `<noscript>` (mit Skripten Rohtext), `<xmp>`,
+/// `<noembed>`, `<noframes>`, `<plaintext>`.
+///
+/// Kein Baum mit html5ever und Neuschreiben: Das schriebe jede Mail um
+/// (Anführungszeichen, ergänzte `<html>`/`<body>`), und das Zurückschreiben
+/// und erneute Zerlegen ist selbst eine bekannte Quelle für Lücken. So bleibt
+/// jede Marke, an der nichts zu entfernen ist, Byte für Byte stehen.
 pub(crate) fn bereinigen(html: &str) -> String {
     let mut sauber = String::with_capacity(html.len());
     let mut rest = html;
-    // Zwischen `<style>` und `</style>`: Dort ist `<!--` kein Kommentar,
-    // sondern CSS-Text. Word und Outlook wickeln ihr ganzes Stylesheet darin
-    // ein; fiele es als Kommentar weg, verlöre die Mail jede Formatierung.
-    let mut im_stil = false;
 
-    while let Some(start) = finde_ohne_gross(rest, '<') {
+    while let Some(start) = rest.find('<') {
         sauber.push_str(&rest[..start]);
         rest = &rest[start..];
+        let bytes = rest.as_bytes();
 
-        // Kommentare fallen ganz weg: Ein Browser zeigt sie nicht, und
-        // `<!--[if mso]>` gilt nur für Outlook unter Windows. Früher liefen
-        // sie durch `ereignisse_entfernen` wie eine Marke bis zum ersten
-        // `>` — „<!-- Outlook chokes on web fonts -->“ verlor dabei ab „ on“
-        // alles samt dem `--`, der Kommentar blieb offen und verschluckte
-        // die halbe Mail (#11523, Cerberus-Vorlagen). Wegwerfen ist die
-        // sichere Richtung: Was fehlt, kann nichts ausführen.
-        if rest.starts_with("<!--") {
-            if im_stil {
-                sauber.push_str("<!--");
-                rest = &rest[4..];
-            } else {
+        match bytes.get(1).copied() {
+            // Kommentare fallen ganz weg: Ein Browser zeigt sie nicht, und
+            // `<!--[if mso]>` gilt nur für Outlook unter Windows. Früher liefen
+            // sie durch die Ereignis-Suche wie eine Marke bis zum ersten
+            // `>` — „<!-- Outlook chokes on web fonts -->“ verlor dabei ab „ on“
+            // alles samt dem `--`, der Kommentar blieb offen und verschluckte
+            // die halbe Mail (#11523, Cerberus-Vorlagen). Wegwerfen ist die
+            // sichere Richtung: Was fehlt, kann nichts ausführen.
+            Some(b'!') if rest.starts_with("<!--") => {
                 rest = &rest[kommentar_ende(rest)..];
             }
-            continue;
-        }
-
-        let mut geschnitten = false;
-        for element in [
-            "script", "iframe", "object", "embed", "link", "meta", "base", "frameset", "frame",
-            "select", "textarea",
-        ] {
-            if beginnt_mit_element(rest, element) {
-                rest = ueberspringe_element(rest, element);
-                geschnitten = true;
-                break;
+            // `<!DOCTYPE …>` und falsche Kommentare (`<!x`, `<![CDATA[`,
+            // `<?x`, `</1`) enden für den Browser am ersten `>`, auch mitten in
+            // Anführungszeichen. Nur der Doctype bleibt.
+            Some(b'!' | b'?') => {
+                let ende = rest.find('>').map(|stelle| stelle + 1);
+                if let Some(ende) = ende
+                    && bytes.len() >= 9
+                    && bytes[2..9].eq_ignore_ascii_case(b"doctype")
+                {
+                    sauber.push_str(&rest[..ende]);
+                }
+                rest = &rest[ende.unwrap_or(rest.len())..];
+            }
+            Some(b'/') => match bytes.get(2).copied() {
+                Some(zeichen) if zeichen.is_ascii_alphabetic() => {
+                    rest = marke_bereinigen(rest, &mut sauber);
+                }
+                // `</>` übergeht der Browser.
+                Some(b'>') => rest = &rest[3..],
+                // `</` am Schluss ist Text.
+                None => {
+                    sauber.push_str("</");
+                    rest = "";
+                }
+                Some(_) => {
+                    let ende = rest.find('>').map_or(rest.len(), |stelle| stelle + 1);
+                    rest = &rest[ende..];
+                }
+            },
+            Some(zeichen) if zeichen.is_ascii_alphabetic() => {
+                rest = marke_bereinigen(rest, &mut sauber);
+            }
+            // Ein einzelnes `<` ohne Element ist Text und darf stehen bleiben.
+            _ => {
+                sauber.push('<');
+                rest = &rest[1..];
             }
         }
-        if geschnitten {
-            continue;
-        }
-
-        // Formulare: Nur die Marken fallen weg, ihr Inhalt bleibt. Manche
-        // Vorlagen schliessen die ganze Mail in ein `<form>` ein; mit dem
-        // Element verschwände der Text. Ein Feld oder Knopf in einer Mail
-        // dient nur einem Zweck — etwas an einen Fremden zu schicken.
-        if ["form", "input", "button"].iter().any(|element| {
-            beginnt_mit_element(rest, element) || beginnt_mit_element(rest, &format!("/{element}"))
-        }) {
-            let ende = rest
-                .find('>')
-                .map(|stelle| stelle + 1)
-                .unwrap_or(rest.len());
-            rest = &rest[ende..];
-            continue;
-        }
-
-        if beginnt_mit_element(rest, "style") {
-            im_stil = true;
-        } else if beginnt_mit_element(rest, "/style") {
-            im_stil = false;
-        }
-
-        // Ein einzelnes `<` ohne Element ist Text und darf stehen bleiben.
-        let ende = rest
-            .find('>')
-            .map(|stelle| stelle + 1)
-            .unwrap_or(rest.len());
-        let marke = &rest[..ende];
-        sauber.push_str(&ereignisse_entfernen(marke));
-        rest = &rest[ende..];
     }
     sauber.push_str(rest);
     sauber
+}
+
+/// Elemente, die samt Inhalt verschwinden. Ohne Schlussmarke wirft
+/// `<script>` den ganzen Rest weg, die übrigen nur sich selbst.
+const SAMT_INHALT: [&str; 6] = [
+    "script", "iframe", "object", "frameset", "select", "textarea",
+];
+
+/// Leere Elemente, die eine fremde Adresse laden oder die Seite umlenken.
+const LEER_UND_WEG: [&str; 5] = ["embed", "link", "meta", "base", "frame"];
+
+/// Elemente, deren Marken wegfallen, deren Inhalt aber bleibt. Formulare:
+/// Manche Vorlagen schliessen die ganze Mail in ein `<form>` ein; mit dem
+/// Element verschwände der Text. Ein Feld oder Knopf in einer Mail dient nur
+/// einem Zweck — etwas an einen Fremden zu schicken. Die übrigen sind die,
+/// hinter denen ein Browser anders zerlegt als dieser Leser (siehe
+/// [`bereinigen`]); ohne ihre Marke liest der Browser den Inhalt wie hier.
+const NUR_MARKE: [&str; 10] = [
+    "form",
+    "input",
+    "button",
+    "svg",
+    "math",
+    "noscript",
+    "xmp",
+    "noembed",
+    "noframes",
+    "plaintext",
+];
+
+/// Elemente, deren Inhalt der Browser als Text liest, bis zur Schlussmarke.
+/// Dort ist `<!--` kein Kommentar, sondern CSS-Text: Word und Outlook
+/// wickeln ihr ganzes Stylesheet darin ein; fiele es als Kommentar weg,
+/// verlöre die Mail jede Formatierung.
+const ROHTEXT: [&str; 2] = ["style", "title"];
+
+/// Eine Marke am Anfang von `rest` lesen, bereinigt an `sauber` hängen und
+/// zurückgeben, was danach kommt.
+fn marke_bereinigen<'a>(rest: &'a str, sauber: &mut String) -> &'a str {
+    // Ohne `>` bis zum Schluss verwirft der Browser die Marke ganz.
+    let Some(marke) = Marke::lesen(rest) else {
+        return "";
+    };
+    let name = marke.name.to_ascii_lowercase();
+    let danach = &rest[marke.ende..];
+
+    if marke.schluss {
+        if !(SAMT_INHALT.contains(&name.as_str())
+            || LEER_UND_WEG.contains(&name.as_str())
+            || NUR_MARKE.contains(&name.as_str()))
+        {
+            marke.schreiben(rest, sauber);
+        }
+        return danach;
+    }
+
+    if SAMT_INHALT.contains(&name.as_str()) {
+        return match schlussmarke_finden(danach, &name) {
+            Some(stelle) => {
+                let schluss = &danach[stelle..];
+                Marke::lesen(schluss).map_or("", |ende| &schluss[ende.ende..])
+            }
+            // Kein Schlusszeichen: Dann gehört der Rest zum Element. Lieber
+            // zu viel wegwerfen als ein offenes `<script>` stehen lassen.
+            None if name == "script" => "",
+            None => danach,
+        };
+    }
+    if LEER_UND_WEG.contains(&name.as_str()) || NUR_MARKE.contains(&name.as_str()) {
+        return danach;
+    }
+
+    marke.schreiben(rest, sauber);
+    if ROHTEXT.contains(&name.as_str()) {
+        let stelle = schlussmarke_finden(danach, &name).unwrap_or(danach.len());
+        sauber.push_str(&danach[..stelle]);
+        return &danach[stelle..];
+    }
+    danach
+}
+
+/// Wo in `text` die Schlussmarke `</name` steht, so wie der Tokenizer sie
+/// erkennt: Gross und klein gleich, danach Leerraum, `/` oder `>`.
+fn schlussmarke_finden(text: &str, name: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let laenge = name.len();
+    let mut ab = 0;
+    while let Some(fund) = text[ab..].find("</") {
+        let stelle = ab + fund;
+        let nach = stelle + 2 + laenge;
+        if bytes.len() > nach
+            && bytes[stelle + 2..nach].eq_ignore_ascii_case(name.as_bytes())
+            && (ist_leerraum(bytes[nach]) || bytes[nach] == b'/' || bytes[nach] == b'>')
+        {
+            return Some(stelle);
+        }
+        ab = stelle + 2;
+    }
+    None
+}
+
+/// Leerraum zwischen Attributen: Tab, Zeilenvorschub, Seitenvorschub,
+/// Leerzeichen — und Wagenrücklauf, den der Browser vorher in einen
+/// Zeilenvorschub verwandelt. Der senkrechte Tab gehört nicht dazu.
+fn ist_leerraum(zeichen: u8) -> bool {
+    matches!(zeichen, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+/// Eine gelesene Marke: Stellen in der Eingabe, nichts kopiert. Alle
+/// Trennzeichen sind ASCII, deshalb liegt jede Stelle auf einer
+/// Zeichengrenze.
+struct Marke<'a> {
+    schluss: bool,
+    name: &'a str,
+    /// Hinter dem Namen, vor dem ersten Attribut.
+    name_ende: usize,
+    attribute: Vec<Attribut<'a>>,
+    /// Hinter dem `>`.
+    ende: usize,
+}
+
+struct Attribut<'a> {
+    name: &'a str,
+    /// Der Wert, wie er in der Quelle steht (Entities nicht aufgelöst).
+    wert: Option<&'a str>,
+    von: usize,
+    bis: usize,
+}
+
+impl<'a> Marke<'a> {
+    /// Liest die Marke am Anfang von `text` (`<a…` oder `</a…`). `None`,
+    /// wenn sie vor dem Schluss des Textes nicht endet.
+    fn lesen(text: &'a str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let schluss = bytes.get(1) == Some(&b'/');
+        let name_anfang = if schluss { 2 } else { 1 };
+        let mut stelle = name_anfang;
+        while stelle < bytes.len()
+            && !ist_leerraum(bytes[stelle])
+            && bytes[stelle] != b'/'
+            && bytes[stelle] != b'>'
+        {
+            stelle += 1;
+        }
+        let name = &text[name_anfang..stelle];
+        let name_ende = stelle;
+        let mut attribute = Vec::new();
+
+        loop {
+            // Vor einem Attributnamen: `/` ohne folgendes `>` trennt wie
+            // ein Leerzeichen.
+            while stelle < bytes.len() && (ist_leerraum(bytes[stelle]) || bytes[stelle] == b'/') {
+                stelle += 1;
+            }
+            match bytes.get(stelle) {
+                None => return None,
+                Some(b'>') => {
+                    return Some(Marke {
+                        schluss,
+                        name,
+                        name_ende,
+                        attribute,
+                        ende: stelle + 1,
+                    });
+                }
+                Some(_) => {}
+            }
+
+            // Der Attributname: Das erste Zeichen gehört immer dazu, auch
+            // ein `=`; `"`, `'` und `<` gehören ebenfalls zum Namen.
+            let von = stelle;
+            stelle += 1;
+            while stelle < bytes.len()
+                && !ist_leerraum(bytes[stelle])
+                && !matches!(bytes[stelle], b'/' | b'>' | b'=')
+            {
+                stelle += 1;
+            }
+            let attributname = &text[von..stelle];
+            let name_bis = stelle;
+
+            let mut lauf = stelle;
+            while lauf < bytes.len() && ist_leerraum(bytes[lauf]) {
+                lauf += 1;
+            }
+            if bytes.get(lauf) != Some(&b'=') {
+                attribute.push(Attribut {
+                    name: attributname,
+                    wert: None,
+                    von,
+                    bis: name_bis,
+                });
+                continue;
+            }
+            lauf += 1;
+            while lauf < bytes.len() && ist_leerraum(bytes[lauf]) {
+                lauf += 1;
+            }
+            match bytes.get(lauf).copied() {
+                None => return None,
+                Some(zeichen @ (b'"' | b'\'')) => {
+                    let ende = lauf + 1 + text[lauf + 1..].find(zeichen as char)?;
+                    attribute.push(Attribut {
+                        name: attributname,
+                        wert: Some(&text[lauf + 1..ende]),
+                        von,
+                        bis: ende + 1,
+                    });
+                    stelle = ende + 1;
+                }
+                // `a=>`: Der Wert fehlt, die Marke endet.
+                Some(b'>') => {
+                    attribute.push(Attribut {
+                        name: attributname,
+                        wert: Some(""),
+                        von,
+                        bis: name_bis,
+                    });
+                    stelle = lauf;
+                }
+                Some(_) => {
+                    let mut ende = lauf;
+                    while ende < bytes.len() && !ist_leerraum(bytes[ende]) && bytes[ende] != b'>' {
+                        ende += 1;
+                    }
+                    attribute.push(Attribut {
+                        name: attributname,
+                        wert: Some(&text[lauf..ende]),
+                        von,
+                        bis: ende,
+                    });
+                    stelle = ende;
+                }
+            }
+        }
+    }
+
+    /// Die Marke ohne gefährliche Attribute an `sauber` hängen. Fällt keins
+    /// weg, steht sie unverändert da.
+    fn schreiben(&self, text: &str, sauber: &mut String) {
+        let bleibt: Vec<bool> = self.attribute.iter().map(Attribut::ist_harmlos).collect();
+        if bleibt.iter().all(|&ja| ja) {
+            sauber.push_str(&text[..self.ende]);
+            return;
+        }
+        sauber.push_str(&text[..self.name_ende]);
+        for (attribut, _) in self.attribute.iter().zip(&bleibt).filter(|(_, ja)| **ja) {
+            sauber.push(' ');
+            sauber.push_str(&text[attribut.von..attribut.bis]);
+        }
+        sauber.push('>');
+    }
+}
+
+impl Attribut<'_> {
+    fn ist_harmlos(&self) -> bool {
+        let name = self.name.to_ascii_lowercase();
+        // `onclick`, `onerror`, `onload` … — der Browser schreibt den Namen
+        // klein, also hier auch.
+        if name.starts_with("on") {
+            return false;
+        }
+        let Some(wert) = self.wert else {
+            return true;
+        };
+        let schema = adress_schema(wert);
+        if ["javascript", "vbscript", "livescript"].contains(&schema.as_str()) {
+            return false;
+        }
+        // `data:text/html` als Ziel eines Verweises öffnet eine Seite mit
+        // Skript. Bilder mit `data:` bleiben.
+        !(name == "href" && schema == "data")
+    }
+}
+
+/// Das Schema einer Adresse, so wie der Browser es sieht: Entities
+/// aufgelöst (`&#106;`, `&colon;`, `&Tab;` …), Tab und Zeilenumbruch
+/// überall entfernt, Steuerzeichen und Leerzeichen am Anfang weg, klein
+/// geschrieben. Leer, wenn es keins gibt. Im Zweifel wird eher zu viel
+/// aufgelöst — das kostet höchstens ein harmloses Attribut.
+fn adress_schema(wert: &str) -> String {
+    let mut schema = String::new();
+    let mut zeichen = wert.char_indices().peekable();
+    let mut angefangen = false;
+
+    while let Some((stelle, mut eines)) = zeichen.next() {
+        if eines == '&'
+            && let Some((aufgeloest, laenge)) = entitaet_lesen(&wert[stelle..])
+        {
+            eines = aufgeloest;
+            // Das `&` ist schon gelesen.
+            for _ in 1..laenge {
+                zeichen.next();
+            }
+        }
+        match eines {
+            '\t' | '\n' | '\r' => continue,
+            _ if !angefangen && eines <= ' ' => continue,
+            ':' => return schema.to_ascii_lowercase(),
+            _ if eines.is_ascii_alphanumeric() || matches!(eines, '+' | '-' | '.') => {
+                angefangen = true;
+                schema.push(eines);
+            }
+            _ => return String::new(),
+        }
+        // Längere Schemata gibt es nicht; das spart die Arbeit bei langen
+        // Werten wie `style`.
+        if schema.len() > 32 {
+            return String::new();
+        }
+    }
+    String::new()
+}
+
+/// Liest eine Entity am Anfang von `text` (`&#106;`, `&#x6A`, `&colon;` …)
+/// und gibt das Zeichen und die Zahl der gelesenen Zeichen zurück. Nur die,
+/// aus denen ein Schema entstehen kann; das Semikolon darf fehlen.
+fn entitaet_lesen(text: &str) -> Option<(char, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.get(1) == Some(&b'#') {
+        let hex = matches!(bytes.get(2), Some(b'x' | b'X'));
+        let anfang = if hex { 3 } else { 2 };
+        let mut ende = anfang;
+        while ende < bytes.len()
+            && (if hex {
+                bytes[ende].is_ascii_hexdigit()
+            } else {
+                bytes[ende].is_ascii_digit()
+            })
+        {
+            ende += 1;
+        }
+        if ende == anfang {
+            return None;
+        }
+        let ziffern = text[anfang..ende].trim_start_matches('0');
+        // Mehr als acht Ziffern sind ohnehin kein gültiges Zeichen.
+        let zeichen = (ziffern.len() <= 8)
+            .then(|| u32::from_str_radix(ziffern, if hex { 16 } else { 10 }).unwrap_or(0))
+            .and_then(char::from_u32)
+            .unwrap_or('\u{fffd}');
+        let laenge = ende + usize::from(bytes.get(ende) == Some(&b';'));
+        return Some((zeichen, laenge));
+    }
+    for (name, zeichen) in [("colon", ':'), ("tab", '\t'), ("newline", '\n')] {
+        if bytes.len() > name.len() && bytes[1..=name.len()].eq_ignore_ascii_case(name.as_bytes()) {
+            let ende = 1 + name.len();
+            return Some((zeichen, ende + usize::from(bytes.get(ende) == Some(&b';'))));
+        }
+    }
+    None
 }
 
 /// Wo ein Kommentar endet, der am Anfang von `rest` beginnt — nach den
@@ -278,98 +627,6 @@ fn kommentar_ende(rest: &str) -> usize {
         (a, b) => a.or(b),
     };
     frueher.map_or(rest.len(), |ende| 4 + ende)
-}
-
-fn finde_ohne_gross(text: &str, zeichen: char) -> Option<usize> {
-    text.find(zeichen)
-}
-
-/// Nur den Anfang vergleichen, nicht `rest.to_lowercase()`: Das wandelte
-/// bei JEDER Marke den ganzen Rest des Dokuments um — bei einem Newsletter
-/// mit 100 kB und tausenden Marken quadratisch viel Arbeit, und das bei
-/// jedem Öffnen, seit der Kern beim Lesen noch einmal bereinigt.
-fn beginnt_mit_element(rest: &str, element: &str) -> bool {
-    let bytes = rest.as_bytes();
-    let laenge = element.len();
-    bytes.len() > laenge
-        && bytes[0] == b'<'
-        && bytes[1..=laenge].eq_ignore_ascii_case(element.as_bytes())
-        && bytes.get(laenge + 1).is_none_or(|zeichen| {
-            zeichen.is_ascii_whitespace() || *zeichen == b'>' || *zeichen == b'/'
-        })
-}
-
-fn ueberspringe_element<'a>(rest: &'a str, element: &str) -> &'a str {
-    let klein = rest.to_lowercase();
-    let schluss = format!("</{element}>");
-    match klein.find(&schluss) {
-        Some(stelle) => &rest[stelle + schluss.len()..],
-        // Kein Schlusszeichen: Dann gehört der Rest zum Element. Lieber zu
-        // viel wegwerfen als ein offenes `<script>` stehen lassen.
-        None => match rest.find('>') {
-            Some(stelle) if !klein.starts_with("<script") => &rest[stelle + 1..],
-            _ => "",
-        },
-    }
-}
-
-/// `onclick=…`, `onerror=…` und `javascript:` aus einer Marke entfernen.
-fn ereignisse_entfernen(marke: &str) -> String {
-    let klein = marke.to_lowercase();
-    if !klein.contains(" on") && !klein.contains("javascript:") {
-        return marke.to_owned();
-    }
-
-    let mut sauber = String::with_capacity(marke.len());
-    let zeichen: Vec<char> = marke.chars().collect();
-    let kleinbuchstaben: Vec<char> = klein.chars().collect();
-    let mut stelle = 0;
-
-    while stelle < zeichen.len() {
-        let beginnt_ereignis = kleinbuchstaben[stelle].is_whitespace()
-            && kleinbuchstaben
-                .get(stelle + 1..stelle + 3)
-                .is_some_and(|paar| paar == ['o', 'n']);
-
-        if beginnt_ereignis {
-            // Bis zum Ende des Attributwerts springen.
-            let mut lauf = stelle + 1;
-            while lauf < zeichen.len() && zeichen[lauf] != '=' && zeichen[lauf] != '>' {
-                lauf += 1;
-            }
-            if lauf < zeichen.len() && zeichen[lauf] == '=' {
-                lauf += 1;
-                while lauf < zeichen.len() && zeichen[lauf].is_whitespace() {
-                    lauf += 1;
-                }
-                let anfuehrung = zeichen.get(lauf).copied();
-                match anfuehrung {
-                    Some(zeichen_auf @ ('"' | '\'')) => {
-                        lauf += 1;
-                        while lauf < zeichen.len() && zeichen[lauf] != zeichen_auf {
-                            lauf += 1;
-                        }
-                        lauf += 1;
-                    }
-                    _ => {
-                        while lauf < zeichen.len()
-                            && !zeichen[lauf].is_whitespace()
-                            && zeichen[lauf] != '>'
-                        {
-                            lauf += 1;
-                        }
-                    }
-                }
-            }
-            stelle = lauf;
-            continue;
-        }
-
-        sauber.push(zeichen[stelle]);
-        stelle += 1;
-    }
-
-    sauber.replace("javascript:", "entschaerft:")
 }
 
 /// Aus HTML einen lesbaren Text gewinnen.
@@ -629,6 +886,249 @@ mod tests {
         // Sicherheitsmassnahme auf, sondern als kaputte Anzeige.
         let roh = r#"<table width="100%"><tr><td style="color:#333">Angebot <b>1147</b></td></tr></table>"#;
         assert_eq!(bereinigen(roh), roh);
+    }
+
+    /// #11524 / Bug #1892: Ein `>` in einem Attributwert beendet die Marke
+    /// nicht. Der alte Bereiniger schnitt dort ab und liess `onclick` stehen.
+    #[test]
+    fn spitze_klammer_in_anfuehrungszeichen_beendet_die_marke_nicht() {
+        let sauber = bereinigen(r#"<a title="x>y" onclick="boese()">k</a>"#);
+        assert!(!sauber.to_ascii_lowercase().contains("onclick"), "{sauber}");
+        assert_eq!(sauber, r#"<a title="x>y">k</a>"#);
+    }
+
+    /// Was ein Browser aus dem bereinigten HTML macht: html5ever zerlegt es
+    /// wie ein Browser, einmal mit und einmal ohne Skripte (mit Skripten
+    /// ist `<noscript>` Rohtext, ohne nicht). Gezählt wird alles, was etwas
+    /// ausführen könnte.
+    fn ausfuehrbares(html: &str) -> Vec<String> {
+        use html5ever::tendril::TendrilSink;
+        use markup5ever_rcdom::{Handle, NodeData, RcDom};
+
+        fn ist_ausfuehrbare_adresse(wert: &str) -> bool {
+            let ohne: String = wert
+                .chars()
+                .filter(|zeichen| !matches!(zeichen, '\t' | '\n' | '\r'))
+                .collect();
+            let ohne = ohne
+                .trim_start_matches(|zeichen: char| zeichen <= ' ')
+                .to_ascii_lowercase();
+            ["javascript:", "vbscript:", "livescript:"]
+                .iter()
+                .any(|schema| ohne.starts_with(schema))
+        }
+
+        fn ablaufen(knoten: &Handle, funde: &mut Vec<String>) {
+            if let NodeData::Element {
+                name,
+                attrs,
+                template_contents,
+                ..
+            } = &knoten.data
+            {
+                let element = name.local.to_ascii_lowercase().to_string();
+                if &*name.ns != "http://www.w3.org/1999/xhtml" {
+                    funde.push(format!("fremder Namensraum: {element}"));
+                }
+                if [
+                    "script", "iframe", "object", "embed", "frame", "frameset", "base", "meta",
+                    "link", "form", "input", "button", "textarea", "select", "svg", "math",
+                ]
+                .contains(&element.as_str())
+                {
+                    funde.push(format!("Element {element}"));
+                }
+                for attribut in attrs.borrow().iter() {
+                    let attributname = attribut.name.local.to_ascii_lowercase().to_string();
+                    if attributname.starts_with("on") {
+                        funde.push(format!("{element} {attributname}={}", attribut.value));
+                    }
+                    if ist_ausfuehrbare_adresse(&attribut.value) {
+                        funde.push(format!("{element} {attributname}={}", attribut.value));
+                    }
+                    if &*attributname == "href" && attribut.value.trim_start().starts_with("data:")
+                    {
+                        funde.push(format!("{element} href={}", attribut.value));
+                    }
+                }
+                if let Some(inhalt) = template_contents.borrow().as_ref() {
+                    ablaufen(inhalt, funde);
+                }
+            }
+            for kind in knoten.children.borrow().iter() {
+                ablaufen(kind, funde);
+            }
+        }
+
+        let mut funde = Vec::new();
+        for skripte in [false, true] {
+            let einstellungen = html5ever::ParseOpts {
+                tree_builder: html5ever::tree_builder::TreeBuilderOpts {
+                    scripting_enabled: skripte,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let dom = html5ever::parse_document(RcDom::default(), einstellungen)
+                .from_utf8()
+                .read_from(&mut html.as_bytes())
+                .expect("aus dem Speicher lesen schlägt nicht fehl");
+            ablaufen(&dom.document, &mut funde);
+        }
+        funde
+    }
+
+    /// Angriffe auf den Marken-Leser: Anführungszeichen, Trenner,
+    /// Schreibweisen, Entities, Rohtext-Elemente, Kommentare, unbeendete
+    /// Marken. Nach dem Bereinigen darf ein Browser darin nichts finden,
+    /// das ausgeführt werden kann.
+    #[test]
+    fn angriffe_auf_den_markenleser_bleiben_wirkungslos() {
+        let angriffe = [
+            // `>` und `<` in Werten
+            r#"<a title="x>y" onclick="boese()">k</a>"#,
+            r#"<a title='x>y' onclick='boese()'>k</a>"#,
+            r#"<a title=x>y onclick=boese()>k</a>"#,
+            r#"<a title="x<y" onclick="boese()">k</a>"#,
+            r#"<a title='x<y' onclick='boese()'>k</a>"#,
+            r#"<a title=x<y onclick=boese()>k</a>"#,
+            r#"<a title="a>b" href="https://ok.de" onmouseover='c' onfocus=d>k</a>"#,
+            r#"<img alt="1 > 0" src="x" onerror="boese()">"#,
+            // ohne Wert, Grossschreibung, `/` als Trenner
+            r#"<img src=x onerror>"#,
+            r#"<IMG SRC=x ONERROR=boese()>"#,
+            r#"<img src=x OnErRoR=boese()>"#,
+            r#"<img/onerror=boese() src=x>"#,
+            r#"<img src="x"/onerror=boese()>"#,
+            r#"<img src="x"onerror="boese()">"#,
+            r#"<a onclick="boese()"href="https://ok.de">k</a>"#,
+            r#"<a on/click=x onclick=boese()>k</a>"#,
+            "<img\tsrc=x\tonerror=boese()>",
+            "<img\nsrc=x\nonerror=boese()>",
+            "<img\rsrc=x\ronerror=boese()>",
+            "<img\x0csrc=x\x0conerror=boese()>",
+            "<img src=x\x0bonerror=boese()>",
+            "<img src=x onerror\n=\n\"boese()\">",
+            // javascript: mit Entities, Leerzeichen, Schreibweisen
+            r#"<a href="javascript:boese()">k</a>"#,
+            r#"<a href="JaVaScRiPt:boese()">k</a>"#,
+            r#"<a href=" javascript:boese()">k</a>"#,
+            "<a href=\"\x01javascript:boese()\">k</a>",
+            "<a href=\"java\tscript:boese()\">k</a>",
+            "<a href=\"java\nscript:boese()\">k</a>",
+            r#"<a href="java&#x09;script:boese()">k</a>"#,
+            r#"<a href="java&Tab;script:boese()">k</a>"#,
+            r#"<a href="java&NewLine;script:boese()">k</a>"#,
+            r#"<a href="&#106;avascript:boese()">k</a>"#,
+            r#"<a href="&#x6A;avascript:boese()">k</a>"#,
+            r#"<a href="&#X6a;avascript:boese()">k</a>"#,
+            r#"<a href="&#0000106avascript:boese()">k</a>"#,
+            r#"<a href="javascript&colon;boese()">k</a>"#,
+            r#"<a href="javascript&#58;boese()">k</a>"#,
+            r#"<a href="javascript&#x3a;boese()">k</a>"#,
+            r#"<a href=javascript:boese()>k</a>"#,
+            r#"<a href="vbscript:boese()">k</a>"#,
+            r#"<a href="data:text/html,<script>boese()</script>">k</a>"#,
+            r##"<a href="#" HREF="javascript:boese()">k</a>"##,
+            r#"<a title="x>y" href="javascript:boese()">k</a>"#,
+            // SVG und MathML: dort ist <style> kein Rohtext
+            r#"<svg onload=boese()>"#,
+            r#"<svg/onload=boese()>"#,
+            r#"<svg><script>boese()</script></svg>"#,
+            r#"<svg><style><img src=x onerror=boese()></style></svg>"#,
+            r#"<svg><a xlink:href="javascript:boese()"><text>k</text></a></svg>"#,
+            r#"<math><mtext><table><mglyph><style><img src=x onerror=boese()>"#,
+            r#"<math><mi xlink:href="javascript:boese()">k</mi></math>"#,
+            // verschachtelte und verstellte Skripte
+            r#"<scr<script>ipt>boese()</script>"#,
+            r#"<scr<script>ipt>boese()</scr</script>ipt>"#,
+            r#"<script>boese()</script ><p>x</p>"#,
+            r#"<SCRIPT>boese()</SCRIPT>"#,
+            r#"<script title=">">boese()</script>"#,
+            r#"<script><!--<script></script><img src=x onerror=boese()>--></script>"#,
+            "<p>\u{130}\u{130}\u{130}</p><script>boese()</script><img src=x onerror=boese()>",
+            // unbeendete Marke am Ende
+            r#"<p>a</p><img src=x onerror=boese()"#,
+            r#"<p>a</p><img src=x onerror="boese()"#,
+            r#"<p>a</p><a title="x>y" onclick=boese()"#,
+            r#"<p>a</p><a href="javascript:boese()"#,
+            // <style>, <title> und Kommentare
+            r#"<style><!-- </style><img src=x onerror=boese()>"#,
+            r#"<style>a{}</style ><img src=x onerror=boese()>"#,
+            r#"<style>/*</style>*/<img src=x onerror=boese()></style>"#,
+            r#"<style>a[title="</style><img src=x onerror=boese()>"]{}</style>"#,
+            r#"<style><img src=x onerror=boese()></style>"#,
+            r#"<STYLE><!--</STYLE><img src=x onerror=boese()>-->"#,
+            r#"<title><p title="</title><img src=x onerror=boese()>"></title>"#,
+            r#"<!-- <img src=x onerror=boese()> -->"#,
+            r#"<!--><img src=x onerror=boese()>-->"#,
+            r#"<!-- a --!><img src=x onerror=boese()>-->"#,
+            r#"<!-- a -- ><img src=x onerror=boese()>-->"#,
+            r#"<!--[if mso]><img src=x onerror=boese()><![endif]-->"#,
+            r#"<![endif]--><img src=x onerror=boese()>"#,
+            // Falsche Kommentare enden am ersten `>`, auch in Anführungszeichen
+            r#"<!x title="><img src=x onerror=boese()>">"#,
+            r#"<?x title="><img src=x onerror=boese()>">"#,
+            r#"</1 title="><img src=x onerror=boese()>">"#,
+            r#"<![CDATA[><img src=x onerror=boese()>]]>"#,
+            r#"<!DOCTYPE html title="><img src=x onerror=boese()>">"#,
+            r#"</a title="><img src=x onerror=boese()>">"#,
+            r#"</a onclick=boese()>"#,
+            // Rohtext-Elemente, die ein Browser anders liest
+            r#"<noscript><p title="</noscript><img src=x onerror=boese()>"></noscript>"#,
+            r#"<xmp><p title="</xmp><img src=x onerror=boese()>"></xmp>"#,
+            r#"<noembed><p title="</noembed><img src=x onerror=boese()>"></noembed>"#,
+            r#"<noframes><p title="</noframes><img src=x onerror=boese()>"></noframes>"#,
+            r#"<iframe><p title="</iframe><img src=x onerror=boese()>"></iframe>"#,
+            r#"<textarea><p title="</textarea><img src=x onerror=boese()>"></textarea>"#,
+            r#"<plaintext><img src=x onerror=boese()>"#,
+            r#"<template><img src=x onerror=boese()></template>"#,
+            // Formulare und Einbindungen mit `>` in Werten
+            r#"<form action="javascript:boese()"><button formaction="x>y" onclick=boese()>k</button></form>"#,
+            r#"<input title=">" onfocus=boese() autofocus>"#,
+            r#"<iframe title=">" src="javascript:boese()"></iframe>"#,
+            r#"<object data="javascript:boese()"></object>"#,
+            r#"<embed title=">" src="javascript:boese()">"#,
+            r#"<meta title=">" http-equiv="refresh" content="0;url=javascript:boese()">"#,
+            r#"<details open ontoggle=boese()>"#,
+            r#"<a =onclick=boese()>k</a>"#,
+        ];
+        let mut fehler = Vec::new();
+        for roh in angriffe {
+            let sauber = bereinigen(roh);
+            let funde = ausfuehrbares(&sauber);
+            if !funde.is_empty() {
+                fehler.push(format!("{roh:?}\n  → {sauber:?}\n  → {funde:?}"));
+            }
+            // Bereinigen ist idempotent: Der Kern bereinigt beim Lesen noch
+            // einmal, und sauberes HTML darf sich dabei nicht ändern.
+            if bereinigen(&sauber) != sauber {
+                fehler.push(format!("nicht idempotent: {roh:?} → {sauber:?}"));
+            }
+        }
+        assert!(fehler.is_empty(), "{}", fehler.join("\n"));
+    }
+
+    /// Die andere Hälfte: Was nichts ausführen kann, bleibt Byte für Byte,
+    /// auch mit `>`, `<` und Anführungszeichen in Werten.
+    #[test]
+    fn harmlose_marken_bleiben_bytegleich() {
+        for roh in [
+            r#"<a title="x>y" href="https://beispiel.de/?a=1&amp;b=2">k</a>"#,
+            r#"<a title='x<y' href='mailto:a@beispiel.de'>k</a>"#,
+            r#"<p class=MsoNormal style='margin:0cm;font-family:"Calibri",sans-serif'>Text<o:p></o:p></p>"#,
+            r#"<img src="cid:image001.png@01D" alt="Logo > Text" width=100 height="40" border=0>"#,
+            r##"<a href="#oben">hoch</a> <a href="/relativ">r</a> <a href="tel:+49301234">t</a>"##,
+            r#"<td valign="top"
+    style="padding:0 10px"
+    class="spalte">a</td>"#,
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Rechnung &amp; Lieferung</title><style type=\"text/css\">a[title=\"<b>\"] > b { color: red }</style></head><body><p>a < b, 3>2</p><br/><hr /></body></html>",
+            "<p>Preis: 5 < 7 &lt; 9</p><p>x<3</p>",
+            r#"<a title="Anmeldung onclick" href="https://online.de">on</a>"#,
+            r#"<div data-only="1" class="online">online</div>"#,
+        ] {
+            assert_eq!(bereinigen(roh), roh);
+        }
     }
 
     #[test]
