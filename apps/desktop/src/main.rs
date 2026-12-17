@@ -1052,8 +1052,6 @@ struct Gezeichnet {
     kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
     /// Was das HTML laden wollte und nicht bekam.
     fehlende: Vec<String>,
-    /// In der eigenen dunklen Fassung der Mail gezeichnet.
-    dunkel: bool,
 }
 
 struct Postfach {
@@ -2883,7 +2881,6 @@ impl Postfach {
             };
             let dauer = darstellung.dauer;
             let skala = darstellung.skala;
-            let dunkel = darstellung.dunkel;
             let kacheln = cx
                 .background_spawn(async move {
                     darstellung
@@ -2905,7 +2902,6 @@ impl Postfach {
                 hoehe: darstellung.hoehe,
                 kacheln,
                 fehlende: darstellung.fehlende,
-                dunkel,
             };
             dies.update_in(cx, |dies, window, cx| {
                 dies.original_fertig(nachricht_id, gezeichnet, dauer, seit, window, cx)
@@ -4207,22 +4203,21 @@ impl Postfach {
                     .on_click(cx.listener(|dies, _, _window, cx| dies.zurueck(cx))),
             );
 
-        let mut inhalt = v_flex()
-            .w_full()
-            .px_8()
-            .pt_6()
-            .pb_10()
-            .child(
-                div()
-                    .pb_4()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .whitespace_normal()
-                    .child(betreff),
-            );
+        // Kein Innenabstand an der Spalte: Die Originalansicht einer Mail
+        // reicht bis an die Kanten (wie in Outlook und Thunderbird). Den
+        // Abstand tragen Betreff, Köpfe und Texte selbst.
+        let mut inhalt = v_flex().w_full().pt_6().pb_10().child(
+            div()
+                .px_8()
+                .pb_4()
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_normal()
+                .child(betreff),
+        );
 
         if self.nachrichten.is_empty() {
-            inhalt = inhalt.child(leise(
+            inhalt = inhalt.child(div().px_8().child(leise(
                 if self.gespraech_laedt {
                     "lädt…"
                 } else {
@@ -4232,7 +4227,7 @@ impl Postfach {
                     "Keine Nachrichten in diesem Gespräch."
                 },
                 cx,
-            ));
+            )));
         }
 
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
@@ -4245,13 +4240,16 @@ impl Postfach {
                 )
                 .into_any_element()
             } else {
-                self.karte_zu(stelle, nachricht, cx).into_any_element()
+                div()
+                    .px_8()
+                    .child(self.karte_zu(stelle, nachricht, cx))
+                    .into_any_element()
             };
             inhalt = inhalt.child(karte);
         }
 
         if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(div().pt_3().child(leise(hinweis.clone(), cx)));
+            inhalt = inhalt.child(div().px_8().pt_3().child(leise(hinweis.clone(), cx)));
         }
 
         let dies = cx.entity().downgrade();
@@ -4408,7 +4406,29 @@ impl Postfach {
             empfaenger.push(format!("Kopie {}", adressfeld(&nachricht.kopie)));
         }
 
+        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
+        // Form vorliegt, hat der Kern entschieden. Der Umschalter steht im
+        // Kopf bei Datum und Knöpfen, nicht über der Mail.
+        let ist_html = matches!(nachricht.koerper, mail_core::Koerper::Html { .. });
+        let im_original = ist_html && self.originalansicht;
+        let ansichtsknopf = Button::new(("ansicht", stelle))
+            .ghost()
+            .xsmall()
+            .label(if self.originalansicht {
+                "Schlichte Ansicht"
+            } else {
+                "Originalansicht"
+            })
+            .on_click(cx.listener(|dies, _, _window, cx| {
+                dies.originalansicht = !dies.originalansicht;
+                cx.notify();
+            }));
+
+        // Wird die Spalte zu schmal für Name, Datum und Knöpfe nebeneinander,
+        // rutschen Datum und Knöpfe in eine eigene Zeile, statt den Namen auf
+        // nichts zu drücken.
         let kopf = h_flex()
+            .flex_wrap()
             .gap_3()
             .items_start()
             .child(absenderbild(
@@ -4420,16 +4440,20 @@ impl Postfach {
                 v_flex()
                     .id(("kopf", stelle))
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(120.0))
                     .gap_0p5()
                     .cursor_pointer()
                     .child(
                         h_flex()
                             .gap_2()
                             .items_baseline()
+                            // Kürzen statt überlaufen: In einer schmalen
+                            // Spalte schöbe sich der Name sonst unter Datum
+                            // und Knöpfe.
                             .child(
                                 div()
-                                    .flex_shrink_0()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(name_oder_adresse(&nachricht.von)),
@@ -4461,8 +4485,10 @@ impl Postfach {
             .child(
                 h_flex()
                     .flex_shrink_0()
+                    .ml_auto()
                     .gap_1()
                     .items_center()
+                    .when(ist_html, |gruppe| gruppe.child(ansichtsknopf))
                     .child(
                         div()
                             .pr_1()
@@ -4473,14 +4499,22 @@ impl Postfach {
                     .child(self.nachrichtenknoepfe(stelle, nachricht, cx)),
             );
 
-        // Der Text steht unter dem Namen, nicht unter dem Bild — so bildet
-        // die linke Kante des Textes eine Linie über alle Nachrichten.
-        let mut koerper = v_flex().gap_3().pl(px(AVATAR + 12.0));
+        // Aufbau wie die Leseansicht von Outlook und Thunderbird: oben der
+        // Kopf (Absender, Empfänger, Datum, Knöpfe, Anhänge) mit Abstand zum
+        // Rand, darunter die Mail. Ihre Originalansicht reicht bis an die
+        // Kanten der Spalte — kein Blatt, keine Rundung —, ihr eigener
+        // Hintergrund ist die Fläche. Text und schlichte Ansicht stehen
+        // unter dem Namen, nicht unter dem Bild: So bildet die linke Kante
+        // des Textes eine Linie über alle Nachrichten.
+        let eingerueckt = || div().px_8().pl(px(32.0 + AVATAR + 12.0));
+        let mut vorspann = v_flex().gap_3();
+        let mut vorspann_leer = true;
 
         // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
         // sonst steht zwölfmal dasselbe untereinander.
         if self.gespraechsbetreff() != Some(nachricht.betreff.as_str()) {
-            koerper = koerper.child(
+            vorspann_leer = false;
+            vorspann = vorspann.child(
                 div()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -4488,78 +4522,10 @@ impl Postfach {
             );
         }
 
-        // Externe Bilder: erst auf Wunsch. Inline-Bilder zählen nicht.
-        let fremde = self.fremde_bildquellen(nachricht).len();
-        if fremde > 0 && !self.fremdbilder.contains(&nachricht.id) {
-            let id = nachricht.id.clone();
-            koerper = koerper.child(
-                h_flex()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .items_center()
-                    .rounded_md()
-                    .bg(theme.secondary)
-                    .child(
-                        div().flex_1().whitespace_normal().child(leise(
-                            if fremde == 1 {
-                                "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
-                            } else {
-                                format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
-                            },
-                            cx,
-                        )),
-                    )
-                    .child(
-                        Button::new(("bilder", stelle))
-                            .outline()
-                            .xsmall()
-                            .label("Bilder laden")
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                dies.fremdbilder_erlauben(id.clone(), window, cx)
-                            })),
-                    ),
-            );
-        }
-
-        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
-        // Form vorliegt, hat der Kern entschieden.
-        if matches!(nachricht.koerper, mail_core::Koerper::Html { .. }) {
-            koerper = koerper.child(
-                h_flex().justify_end().child(
-                    Button::new(("ansicht", stelle))
-                        .ghost()
-                        .xsmall()
-                        .label(if self.originalansicht {
-                            "Schlichte Ansicht"
-                        } else {
-                            "Originalansicht"
-                        })
-                        .on_click(cx.listener(|dies, _, _window, cx| {
-                            dies.originalansicht = !dies.originalansicht;
-                            cx.notify();
-                        })),
-                ),
-            );
-        }
-        koerper = match &nachricht.koerper {
-            mail_core::Koerper::Text { inhalt } => {
-                koerper.child(self.text_zeichnen(stelle, &nachricht.id, inhalt, zitate_zeigen, cx))
-            }
-            mail_core::Koerper::Html { .. } if self.originalansicht => {
-                koerper.child(self.original_zeichnen(stelle, &nachricht.id, cx))
-            }
-            mail_core::Koerper::Html { dokument, .. } => koerper.child(self.dokument_zeichnen(
-                stelle,
-                &nachricht.id,
-                dokument,
-                zitate_zeigen,
-                cx,
-            )),
-        };
-
+        // Anhänge gehören zum Kopf (Outlook): Unter einer langen Mail sähe
+        // sie niemand.
         if !nachricht.anhaenge.is_empty() {
-            let mut ablage = h_flex().gap_2().flex_wrap().pt_1();
+            let mut ablage = h_flex().gap_2().flex_wrap();
             for (nummer, anhang) in nachricht.anhaenge.iter().enumerate() {
                 let zum_oeffnen = anhang.clone();
                 let zum_speichern = anhang.clone();
@@ -4613,22 +4579,82 @@ impl Postfach {
                         ),
                 );
             }
-            koerper = koerper.child(ablage);
+            vorspann_leer = false;
+            vorspann = vorspann.child(ablage);
         }
 
-        // Unter der letzten Nachricht die Antwort als Knöpfe mit Text: Dort
-        // endet das Lesen, und dort fängt das Antworten an.
-        if ist_letzte {
-            koerper = koerper.child(self.antwortknoepfe(stelle, nachricht, cx));
-        }
+        // Externe Bilder: erst auf Wunsch. Inline-Bilder zählen nicht. Die
+        // Leiste geht über die ganze Breite, wie die Inhaltsleiste in
+        // Thunderbird und Outlook.
+        let fremde = self.fremde_bildquellen(nachricht).len();
+        let bilderleiste = (fremde > 0 && !self.fremdbilder.contains(&nachricht.id)).then(|| {
+            let id = nachricht.id.clone();
+            h_flex()
+                .w_full()
+                .gap_3()
+                .px_8()
+                .py_2()
+                .items_center()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div().flex_1().min_w_0().whitespace_normal().child(leise(
+                        if fremde == 1 {
+                            "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
+                        } else {
+                            format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
+                        },
+                        cx,
+                    )),
+                )
+                .child(
+                    Button::new(("bilder", stelle))
+                        .outline()
+                        .xsmall()
+                        .label("Bilder laden")
+                        .on_click(cx.listener(move |dies, _, window, cx| {
+                            dies.fremdbilder_erlauben(id.clone(), window, cx)
+                        })),
+                )
+        });
+
+        let mail = match &nachricht.koerper {
+            mail_core::Koerper::Html { .. } if im_original => div()
+                .w_full()
+                .border_t_1()
+                .border_color(theme.border)
+                .child(self.original_zeichnen(stelle, &nachricht.id, cx)),
+            mail_core::Koerper::Text { inhalt } => eingerueckt().child(self.text_zeichnen(
+                stelle,
+                &nachricht.id,
+                inhalt,
+                zitate_zeigen,
+                cx,
+            )),
+            mail_core::Koerper::Html { dokument, .. } => eingerueckt()
+                .child(self.dokument_zeichnen(stelle, &nachricht.id, dokument, zitate_zeigen, cx)),
+        };
 
         v_flex()
-            .gap_3()
-            .py_4()
             .border_t_1()
             .border_color(theme.border)
-            .child(kopf)
-            .child(koerper)
+            .child(div().px_8().pt_4().pb_3().child(kopf))
+            .when(!vorspann_leer, |karte| {
+                karte.child(eingerueckt().pb_3().child(vorspann))
+            })
+            .children(bilderleiste)
+            .child(mail)
+            // Unter der letzten Nachricht die Antwort als Knöpfe mit Text:
+            // Dort endet das Lesen, und dort fängt das Antworten an.
+            .when(ist_letzte, |karte| {
+                karte.child(
+                    eingerueckt()
+                        .pt_4()
+                        .child(self.antwortknoepfe(stelle, nachricht, cx)),
+                )
+            })
+            .when(!im_original || !ist_letzte, |karte| karte.pb_4())
     }
 
     /// Ein Klappknopf für zitierte Zeilen.
@@ -5071,7 +5097,6 @@ impl Postfach {
             .relative()
             .w_full()
             .overflow_hidden()
-            .rounded_md()
             .child(messung)
             // Hand über Verweisen, Schreibmarke über Text (#734).
             .when(zeiger.is_some_and(|ort| ort.verweis.is_some()), |f| {
@@ -5087,13 +5112,10 @@ impl Postfach {
                     dies.original_maus_runter(id.clone(), ereignis, window, cx)
                 }),
             );
-        // Im Dunkeln steht eine helle Mail auf einem eigenen Blatt: weiss,
-        // mit Rand und Rundung, damit sie als Mail liest und nicht als
-        // greller Block, der die Spalte sprengt. Solange nichts gezeichnet
-        // ist, gilt die Annahme „hell“ — fast keine Mail hat eine dunkle
-        // Fassung, und so springt die Breite nur bei den wenigen.
-        let papier =
-            cx.theme().is_dark() && !gezeichnet.is_some_and(|gezeichnet| gezeichnet.dunkel);
+        // Die Mail füllt die Spalte bis an die Kanten, auf ihrem eigenen
+        // Hintergrund (#11523, früher ein abgerundetes Blatt mit Rand: „lenkt
+        // ab“). Im Dunkeln steht eine helle Mail damit als helle Fläche unter
+        // dem dunklen Kopf — wie in Outlook und Thunderbird.
         flaeche = match gezeichnet {
             Some(gezeichnet) => {
                 let mut flaeche = flaeche.h(px(gezeichnet.hoehe));
@@ -5109,25 +5131,13 @@ impl Postfach {
                 }
                 flaeche
             }
-            // Auf dem weissen Blatt das gedämpfte Grau der hellen Palette:
-            // Das der dunklen stünde dort bei gut 2,6:1.
-            None => flaeche.h(px(120.0)).child(
-                leise("Wird gezeichnet …".to_owned(), cx)
-                    .when(papier, |text| text.text_color(gpui_kit::rgb(0x5c626c))),
-            ),
+            None => flaeche
+                .h(px(120.0))
+                .px_8()
+                .py_3()
+                .child(leise("Wird gezeichnet …".to_owned(), cx)),
         };
-        if papier {
-            div()
-                .w_full()
-                .p_3()
-                .rounded_lg()
-                .bg(gpui_kit::white())
-                .shadow_md()
-                .child(flaeche)
-                .into_any_element()
-        } else {
-            flaeche.into_any_element()
-        }
+        flaeche.into_any_element()
     }
 
     fn dokument_zeichnen(
