@@ -77,7 +77,8 @@ class AbschottungTest {
     @Test
     fun die_richtlinie_steht_im_kopf_und_sperrt_skript_und_fremdes() {
         val mitKopf = Abschottung.vorbereiten("<html><head><title>x</title></head><body>a</body></html>", false)
-        assertTrue(mitKopf, mitKopf.startsWith("<html><head><meta http-equiv=\"Content-Security-Policy\""))
+        assertTrue(mitKopf, mitKopf.startsWith("<head><meta http-equiv=\"Content-Security-Policy\""))
+        assertTrue(mitKopf, mitKopf.endsWith("</head><html><head><title>x</title></head><body>a</body></html>"))
         assertTrue(mitKopf.contains("script-src 'none'"))
         assertTrue(mitKopf.contains("img-src data: https://cid.rustymail.invalid;"))
         val nurKoerper = Abschottung.vorbereiten("<p>Hallo</p>", true)
@@ -85,6 +86,42 @@ class AbschottungTest {
         assertTrue(nurKoerper.contains("img-src https: http: data:"))
         val mitDoctype = Abschottung.vorbereiten("<!DOCTYPE html><body>b</body>", false)
         assertTrue(mitDoctype, mitDoctype.startsWith("<!DOCTYPE html><head><meta"))
+    }
+
+    /**
+     * Ein `>` in einem Attributwert beendet die Marke nicht. Wer `<head>` mit
+     * einem Muster sucht, setzt die CSP in den Wert — und dort gilt sie nicht.
+     * Deshalb steht unser Kopf vor allem, was aus der Mail kommt; davor nur
+     * ein Doctype, damit die Mail nicht in den Quirks-Modus fällt.
+     */
+    @Test
+    fun die_mail_kann_die_richtlinie_nicht_aus_dem_kopf_schieben() {
+        val praepariert =
+            listOf(
+                """<head title=">"><body><img src="https://tracker.example/p.gif"></body>""",
+                "<html><head title='>'><title>x</title></head><body>a</body></html>",
+                """<!DOCTYPE html><html lang="de"><head data-x="<head>"><body>b</body></html>""",
+                "<!doctype html>\n<HEAD\ttitle='>'>c",
+                // Ein vertikaler Tab ist für HTML kein Leerzeichen: Text vor dem
+                // Doctype, der Doctype zählt dann nicht mehr.
+                "\u000B<!DOCTYPE html><head title=\">\">d",
+            )
+        val erwartet =
+            Regex(
+                """^(?:<!doctype[^>]*>)?<head><meta http-equiv="Content-Security-Policy" content="[^"]*">""",
+                RegexOption.IGNORE_CASE,
+            )
+        for (html in praepariert) {
+            val dokument = Abschottung.vorbereiten(html, fremdeErlaubt = false)
+            assertTrue(dokument, erwartet.containsMatchIn(dokument))
+            assertTrue(dokument, dokument.contains("img-src data: https://cid.rustymail.invalid;"))
+        }
+        // Der Doctype der Mail bleibt vorn — sonst ändert sich das Layout.
+        val mitDoctype =
+            Abschottung.vorbereiten("<!DOCTYPE html><html><head title=\">\"></head><body>e</body></html>", false)
+        assertTrue(mitDoctype, mitDoctype.startsWith("<!DOCTYPE html><head><meta http-equiv="))
+        val ohneDoctype = Abschottung.vorbereiten("\u000B<!DOCTYPE html><p>f</p>", false)
+        assertTrue(ohneDoctype, ohneDoctype.startsWith("<head><meta http-equiv="))
     }
 
     @Test

@@ -171,7 +171,8 @@ internal fun Mailblatt(
 
 /**
  * Beantwortet jede Anfrage selbst — nie `null`, denn das hiesse „lade selbst".
- * Links öffnet nicht die WebView, sondern die Rückfrage der App.
+ * Links öffnet nicht die WebView, sondern die Rückfrage der App — und die
+ * bekommt nur Web und Mail ([Abschottung.oeffenbar]).
  */
 internal class Wand(
     private val anfrage: (String) -> Abschottung.Antwort,
@@ -211,7 +212,8 @@ internal class Wand(
         view: WebView?,
         request: WebResourceRequest,
     ): Boolean {
-        verweis(request.url.toString())
+        val ziel = request.url.toString()
+        if (Abschottung.oeffenbar(ziel)) verweis(ziel)
         return true
     }
 
