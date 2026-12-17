@@ -490,6 +490,7 @@ impl Seite {
 
         let mut dokument = als_html_zerlegen(&html, konfiguration);
         grundfarben_ausschreiben(&mut dokument);
+        platzhalter_markieren(&mut dokument, &bilder);
         if !markiert.is_empty() {
             let mut aenderung = dokument.mutate();
             for (knoten, merkmal, wert) in &markiert {
@@ -949,6 +950,7 @@ type Markierung = (NodeId, &'static str, String);
 const STAPEL: &str = "data-rustymail-stapel";
 const ZELLE: &str = "data-rustymail-zelle";
 const HOEHE: &str = "data-rustymail-hoehe";
+const OHNE_BILD: &str = "data-rustymail-ohne-bild";
 
 /// Das UA-Stylesheet zu `tabellen_retten`. UA-Regeln mit `!important`
 /// stehen in der Kaskade über allem, was die Mail selbst sagt.
@@ -957,7 +959,8 @@ fn tabellenhilfe() -> &'static UserAgentStylesheet {
         UserAgentStylesheet::parse(&format!(
             "[{STAPEL}] {{ display: block !important; }}\n\
              [{ZELLE}] {{ display: table-cell !important; }}\n\
-             [{HOEHE}] {{ height: auto !important; }}"
+             [{HOEHE}] {{ height: auto !important; }}\n\
+             img[{OHNE_BILD}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}"
         ))
     });
     &BLATT
@@ -995,6 +998,48 @@ fn grundfarben_ausschreiben(dokument: &mut BaseDocument) {
             name.clone(),
             &format!("#{rot:02x}{gruen:02x}{blau:02x}"),
         );
+    }
+}
+
+/// Bilder, die nicht gezeigt werden (fremde vor der Zustimmung, fehlende
+/// `cid:`), behalten den Platz, den die Mail ihnen gibt — so wie in jedem
+/// Mailprogramm. Ohne Rahmen bliebe dort eine namenlose weisse Fläche;
+/// Chromium und Outlook zeichnen einen Kasten. Markiert wird nur, was
+/// selbst eine Breite und Höhe ab 16 Punkten nennt: Zählpixel und Bilder
+/// ohne Grösse bleiben unsichtbar, statt als Punkt zu erscheinen.
+fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, Arc<Vec<u8>>>) {
+    let mut gefunden = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "img", &mut gefunden);
+    let mass = |element: &blitz_dom::ElementData, name: &str| {
+        element
+            .attr(merkmalname(name).local)
+            .and_then(|wert| wert.trim().trim_end_matches("px").parse::<f32>().ok())
+            .is_some_and(|wert| wert >= 16.0)
+    };
+    let ohne: Vec<NodeId> = gefunden
+        .into_iter()
+        .filter(|&bild| {
+            dokument
+                .get_node(bild)
+                .and_then(|knoten| knoten.element_data())
+                .is_some_and(|element| {
+                    let quelle = element
+                        .attr(merkmalname("src").local)
+                        .unwrap_or_default()
+                        .trim();
+                    !quelle.starts_with("data:")
+                        && !bilder.contains_key(quelle)
+                        && mass(element, "width")
+                        && mass(element, "height")
+                })
+        })
+        .collect();
+    if ohne.is_empty() {
+        return;
+    }
+    let mut aenderung = dokument.mutate();
+    for bild in ohne {
+        aenderung.set_attribute(bild, merkmalname(OHNE_BILD), "");
     }
 }
 
@@ -1214,7 +1259,17 @@ fn schriften() -> FontContext {
 /// bekommt Liberation Sans; Blitz (fontique) kennt diese Ersatzregeln
 /// nicht und nimmt die Vorgabe, eine Serifenschrift. Dann steht ein
 /// Newsletter in Times da, der in Thunderbird und Outlook serifenlos ist.
-const ERSATZ: [(parley::fontique::GenericFamily, &[&str]); 3] = {
+///
+/// Je Gattung: die Namen, die Ersatz bekommen, und verbreitete freie
+/// Schriften dieser Gattung als Rückfall, falls das System für die Gattung
+/// selbst nichts meldet. Nur Schriften derselben Gattung — eine Arial wird
+/// lieber gar nicht ersetzt als durch eine Serifenschrift.
+type Ersatzregel = (
+    parley::fontique::GenericFamily,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const ERSATZ: [Ersatzregel; 3] = {
     use parley::fontique::GenericFamily;
     [
         (
@@ -1240,6 +1295,18 @@ const ERSATZ: [(parley::fontique::GenericFamily, &[&str]); 3] = {
                 "-apple-system",
                 "BlinkMacSystemFont",
             ],
+            &[
+                "Liberation Sans",
+                "Arimo",
+                "DejaVu Sans",
+                "Noto Sans",
+                "Cantarell",
+                "Ubuntu",
+                "Roboto",
+                "Open Sans",
+                "Inter",
+                "FreeSans",
+            ],
         ),
         (
             GenericFamily::Serif,
@@ -1254,6 +1321,13 @@ const ERSATZ: [(parley::fontique::GenericFamily, &[&str]); 3] = {
                 "Book Antiqua",
                 "Baskerville",
             ],
+            &[
+                "Liberation Serif",
+                "Tinos",
+                "DejaVu Serif",
+                "Noto Serif",
+                "FreeSerif",
+            ],
         ),
         (
             GenericFamily::Monospace,
@@ -1265,16 +1339,37 @@ const ERSATZ: [(parley::fontique::GenericFamily, &[&str]); 3] = {
                 "Monaco",
                 "Menlo",
             ],
+            &[
+                "Liberation Mono",
+                "Cousine",
+                "DejaVu Sans Mono",
+                "Noto Sans Mono",
+                "FreeMono",
+            ],
         ),
     ]
 };
 
 /// Trägt jede fehlende Schrift aus [`ERSATZ`] unter ihrem Namen ein, mit den
-/// Dateien der Systemschrift ihrer Gattung — so wie fontconfig es für einen
-/// Browser tut. Was installiert ist, bleibt unberührt.
+/// Dateien einer vorhandenen Schrift ihrer Gattung — so wie fontconfig es
+/// für einen Browser tut. Was installiert ist, bleibt unberührt.
 fn ersatzschriften(sammlung: &mut parley::fontique::Collection) {
-    use parley::fontique::{Blob, FontInfoOverride, SourceKind};
-    for (gattung, namen) in ERSATZ {
+    ersatzschriften_mit(sammlung, |sammlung, gattung| {
+        sammlung.generic_families(gattung).collect()
+    });
+}
+
+/// [`ersatzschriften`] mit eigener Antwort auf „welche Schriften hat die
+/// Gattung?“ — der Test spielt damit ein System, das nichts meldet.
+fn ersatzschriften_mit(
+    sammlung: &mut parley::fontique::Collection,
+    gattung_melden: impl Fn(
+        &mut parley::fontique::Collection,
+        parley::fontique::GenericFamily,
+    ) -> Vec<parley::fontique::FamilyId>,
+) {
+    use parley::fontique::FontInfoOverride;
+    for (gattung, namen, rueckfall) in ERSATZ {
         let fehlend: Vec<&str> = namen
             .iter()
             .copied()
@@ -1283,27 +1378,17 @@ fn ersatzschriften(sammlung: &mut parley::fontique::Collection) {
         if fehlend.is_empty() {
             continue;
         }
-        let kennung = sammlung.generic_families(gattung).next();
-        let Some(familie) = kennung.and_then(|kennung| sammlung.family(kennung)) else {
+        // Erst, was das System für die Gattung meldet, dann die bekannten
+        // freien Schriften. Genommen wird die erste mit lesbaren Dateien.
+        let mut kandidaten = gattung_melden(sammlung, gattung);
+        kandidaten.extend(rueckfall.iter().filter_map(|name| sammlung.family_id(name)));
+        let Some(dateien) = kandidaten
+            .into_iter()
+            .map(|kennung| schriftdateien(sammlung, kennung))
+            .find(|dateien| !dateien.is_empty())
+        else {
             continue;
         };
-        // Jede Datei einmal lesen, auch wenn sie mehrere Schnitte trägt.
-        let mut gelesen = HashSet::new();
-        let mut dateien: Vec<Blob<u8>> = Vec::new();
-        for schnitt in familie.fonts() {
-            let quelle = schnitt.source();
-            if !gelesen.insert(quelle.id) {
-                continue;
-            }
-            match quelle.kind() {
-                SourceKind::Memory(daten) => dateien.push(daten.clone()),
-                SourceKind::Path(pfad) => {
-                    if let Ok(daten) = std::fs::read(pfad) {
-                        dateien.push(Blob::new(Arc::new(daten)));
-                    }
-                }
-            }
-        }
         for name in fehlend {
             for daten in &dateien {
                 sammlung.register_fonts(
@@ -1316,6 +1401,34 @@ fn ersatzschriften(sammlung: &mut parley::fontique::Collection) {
             }
         }
     }
+}
+
+/// Die Dateien einer Schriftfamilie, jede einmal gelesen.
+fn schriftdateien(
+    sammlung: &mut parley::fontique::Collection,
+    kennung: parley::fontique::FamilyId,
+) -> Vec<parley::fontique::Blob<u8>> {
+    use parley::fontique::{Blob, SourceKind};
+    let Some(familie) = sammlung.family(kennung) else {
+        return Vec::new();
+    };
+    let mut gelesen = HashSet::new();
+    let mut dateien = Vec::new();
+    for schnitt in familie.fonts() {
+        let quelle = schnitt.source();
+        if !gelesen.insert(quelle.id) {
+            continue;
+        }
+        match quelle.kind() {
+            SourceKind::Memory(daten) => dateien.push(daten.clone()),
+            SourceKind::Path(pfad) => {
+                if let Ok(daten) = std::fs::read(pfad) {
+                    dateien.push(Blob::new(Arc::new(daten)));
+                }
+            }
+        }
+    }
+    dateien
 }
 
 /// Ein `NetProvider` ohne Netz.
@@ -1991,6 +2104,21 @@ mod tests {
         );
     }
 
+    /// Ein nicht geladenes Bild mit Grösse steht als Kasten da, nicht als
+    /// leere Fläche; ein Zählpixel bleibt unsichtbar.
+    #[test]
+    fn nicht_geladenes_bild_zeigt_einen_rahmen() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><img src="https://fremd.example/held.jpg" width="200" height="100" style="display:block"><img src="https://fremd.example/zaehler.gif" width="1" height="1"></body>"#,
+            300.0,
+        );
+        let [r, g, b, _] = pixel(&darstellung, 100, 0);
+        assert!(r < 230 && r == g && g == b, "kein Rahmen oben: {r} {g} {b}");
+        assert_eq!(pixel(&darstellung, 100, 50), [255, 255, 255, 255]);
+        let [r, _, _, _] = pixel(&darstellung, 199, 50);
+        assert!(r < 230, "kein Rahmen rechts");
+    }
+
     /// Mails nennen Arial, Helvetica, Verdana — meist ohne `sans-serif`
     /// dahinter. Ohne Ersatz zeichnete Blitz sie in einer Serifenschrift.
     #[test]
@@ -2006,6 +2134,37 @@ mod tests {
             assert!(
                 kontext.collection.family_id(name).is_some(),
                 "{name} unbekannt"
+            );
+        }
+    }
+
+    /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
+    /// andere vorhandene serifenlose Schrift — nie die Serifenschrift.
+    #[test]
+    fn ersatz_ohne_gattungsschrift_bleibt_serifenlos() {
+        use parley::fontique::{Collection, CollectionOptions, GenericFamily};
+        let mut sammlung = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: true,
+        });
+        let serif = sammlung.generic_families(GenericFamily::Serif).next();
+        let serif = serif
+            .map(|kennung| schriftdateien(&mut sammlung, kennung))
+            .unwrap_or_default();
+        ersatzschriften_mit(&mut sammlung, |sammlung, gattung| {
+            if gattung == GenericFamily::SansSerif {
+                Vec::new()
+            } else {
+                sammlung.generic_families(gattung).collect()
+            }
+        });
+        let arial = sammlung.family_id("Arial").expect("Arial ersetzt");
+        let ersatz = schriftdateien(&mut sammlung, arial);
+        assert!(!ersatz.is_empty());
+        for datei in &ersatz {
+            assert!(
+                serif.iter().all(|s| s.data() != datei.data()),
+                "Arial liegt auf der Serifenschrift"
             );
         }
     }
