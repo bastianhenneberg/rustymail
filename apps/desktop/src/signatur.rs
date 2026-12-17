@@ -291,7 +291,7 @@ impl Postfach {
                     hoehe,
                     kacheln,
                     fehlende,
-                    dunkel: false,
+                    grund: None,
                 };
                 match dies.signaturen.vorschau.get_mut(&konto_id) {
                     Some(vorschau) if vorschau.fuer == fuer => {

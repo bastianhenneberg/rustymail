@@ -634,13 +634,24 @@ impl Kern {
             // Empfänger stehen nicht in eigenen Spalten, aber in der
             // Rohfassung, die mit dem Körper abgelegt wurde. Fehlt sie, bleibt
             // es beim Absender aus den Kopfzeilen des Abgleichs.
-            let (von, an, kopie) = speicher
+            let rohdaten = speicher
                 .rohfassung(&zeile.id)
                 .ok()
                 .flatten()
-                .and_then(|(_, rohdaten)| rohdaten)
-                .and_then(|rohdaten| schreiben::beteiligte(&rohdaten))
+                .and_then(|(_, rohdaten)| rohdaten);
+            let (von, an, kopie) = rohdaten
+                .as_deref()
+                .and_then(schreiben::beteiligte)
                 .unwrap_or_default();
+            // Das HTML frisch aus der Rohfassung: Abgelegt ist es so, wie der
+            // Bereiniger es beim Abholen hinterliess. Behebt eine neuere
+            // Fassung einen Fehler darin (#11523: Kommentare verschluckten
+            // Teile der Mail), gilt das sonst nur für neue Post.
+            let html = rohdaten
+                .as_deref()
+                .and_then(|rohdaten| koerper::zerlegen(rohdaten, &zeile.id))
+                .and_then(|zerlegung| zerlegung.html)
+                .or(zeile.html);
             let von = von
                 .filter(|adresse| !adresse.adresse.is_empty())
                 .unwrap_or(Adresse {
@@ -658,7 +669,7 @@ impl Kern {
                 blindkopie: Vec::new(),
                 gesendet_am: zeile.gesendet_am,
                 ungelesen: !zeile.gelesen,
-                koerper: koerper::als_koerper(zeile.text, zeile.html),
+                koerper: koerper::als_koerper(zeile.text, html),
                 anhaenge: anhaenge
                     .into_iter()
                     // Inline-Bilder stehen im Text, nicht in der Liste
@@ -2704,6 +2715,59 @@ mod tests {
 
         let konten = kern.konten().await.expect("auflisten");
         assert_eq!(konten[0].beschriftung, "post@beispiel.de");
+    }
+
+    /// #11523: Abgelegtes HTML stammt vom Bereiniger zur Zeit des Abholens.
+    /// Hatte der einen Fehler, heilt das Öffnen die Mail aus der Rohfassung.
+    #[tokio::test]
+    async fn gespraech_bereinigt_html_frisch_aus_der_rohfassung() {
+        let (kern, _verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let mut ohne_netz = entwurf();
+        ohne_netz.verbindung.host = "127.0.0.1".into();
+        ohne_netz.verbindung.port = 1;
+        let konto = kern.konto_anlegen(ohne_netz).await.expect("anlegen");
+        let ordner = format!("{konto}/INBOX");
+        {
+            let mut speicher = kern.speicher().expect("Speicher");
+            speicher
+                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .expect("Ordner");
+            let zeile = mail_store::Nachrichtenzeile {
+                id: format!("{ordner}/1"),
+                konto_id: konto.clone(),
+                ordner_id: ordner.clone(),
+                server_kennung: "1".into(),
+                message_id: None,
+                thread_schluessel: "t".into(),
+                betreff: "Versand".into(),
+                betreff_normalisiert: "versand".into(),
+                von_name: None,
+                von_adresse: "a@beispiel.de".into(),
+                gesendet_am: 1,
+                groesse: 1,
+                flaggen: String::new(),
+                gelesen: false,
+                markiert: false,
+                hat_anhang: false,
+            };
+            speicher.nachrichten_schreiben(&[zeile]).expect("schreiben");
+            let roh = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
+                       Content-Type: text/html; charset=utf-8\r\n\r\n\
+                       <p>Davor</p><!-- chokes on web fonts --><p>Zustellung morgen</p>\r\n";
+            // So hat es der alte Bereiniger abgelegt: Kommentar ohne Ende.
+            let alt = "<p>Davor</p><!-- chokes><p>Zustellung morgen</p>";
+            speicher
+                .koerper_schreiben(&format!("{ordner}/1"), None, Some(alt), roh.as_bytes())
+                .expect("Körper");
+        }
+        let gespraech = kern
+            .gespraech(ordner.clone(), "t".into())
+            .await
+            .expect("Gespräch");
+        let crate::ansicht::Koerper::Html { html, .. } = &gespraech[0].koerper else {
+            panic!("HTML erwartet");
+        };
+        assert_eq!(html.trim(), "<p>Davor</p><p>Zustellung morgen</p>");
     }
 
     /// Ohne Netz: Nur die genannte Nachricht wird gelesen, und genau ein

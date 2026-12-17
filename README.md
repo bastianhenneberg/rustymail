@@ -389,15 +389,30 @@ Die **Originalansicht** (seit Dezember 2026, `crates/mail-html`) zeichnet
 HTML-Mails so, wie der Absender sie gemeint hat — mit Blitz, also ohne
 Skript-Laufzeit und **ohne Netz**: Blitz' `NetProvider` antwortet nur aus
 mitgegebenen Bytes (`cid:`-Bilder aus der Mail, fremde Bilder erst nach
-„Bilder laden“). Sie bekommt nur das HTML, das der Kern bereinigt hat. Die
-schlichte Ansicht aus dem flachen Dokument bleibt als Umschalter.
+„Bilder laden“). Sie bekommt nur das HTML, das der Kern bereinigt hat — beim
+Lesen frisch aus der gespeicherten Rohfassung, damit ein besserer Bereiniger
+auch alte Mails erreicht. Die schlichte Ansicht aus dem flachen Dokument
+bleibt als Umschalter.
+
+Massstab ist Chromium ohne Netz in derselben Breite (#11523). Wo Blitz anders
+rechnet als ein Browser, gleicht `mail-html` vorab aus: HTML wird immer als
+HTML zerlegt, auch mit XHTML-Doctype; Prozenthöhen ohne feste Kette gelten
+als `auto`; Prozentbreiten von Zellen bleiben erhalten; Arial, Helvetica,
+Times & Co. bekommen eine vorhandene Schrift derselben Gattung (nie Serif für
+Sans); nicht geladene Bilder mit Grösse behalten ihren Kasten samt Rahmen.
+Werkzeug zum Nachsehen: `cargo run -p mail-html --example abbild -- <datei>
+<breite> <ziel.png>`.
+
+Die Leseansicht ist aufgebaut wie in Outlook und Thunderbird: oben der Kopf
+(Absender, Empfänger, Umschalter, Datum, Knöpfe, Anhänge), darunter die Mail
+randlos bis an die Kanten der Spalte, auf ihrem eigenen Hintergrund.
 
 **Hell und dunkel** (Einstellungen → Darstellung: Hell / Dunkel / Wie das
 System) gilt sofort und für das Gerät, nicht das Konto; gespeichert als ein
 Wort in `<Datenverzeichnis>/darstellung`, nicht in der Datenbank. Im Dunkeln
 erscheint eine HTML-Mail nur dann dunkel, wenn sie selbst eine dunkle Fassung
 mitbringt (`prefers-color-scheme: dark` oder `color-scheme` mit `dark`). Alle
-anderen bleiben hell auf einem eigenen Blatt: Ihre Farben umzudrehen macht
+anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzudrehen macht
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 

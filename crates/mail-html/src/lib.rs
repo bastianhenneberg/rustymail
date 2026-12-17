@@ -38,7 +38,7 @@ use blitz_dom::CopyStyleGetters;
 use blitz_dom::{
     BaseDocument, DocumentConfig, FontContext, LocalName, NodeId, QualName, UserAgentStylesheet, ns,
 };
-use blitz_html::HtmlDocument;
+use blitz_html::DocumentHtmlParser;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use style::values::computed::Display;
@@ -432,10 +432,11 @@ struct Seite {
     /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
     hoehe_px: u32,
     zuletzt: u64,
-    /// Was `tabellen_pruefen` hat markieren lassen. Ein markiertes Dokument
+    /// Was die Prüfungen (`tabellen_pruefen`, `hoehen_pruefen`,
+    /// `breiten_pruefen`) haben markieren lassen. Ein markiertes Dokument
     /// taugt nicht zum Prüfen (die Markierung überdeckt, was die Mail
     /// will), deshalb wird es bei neuer Breite frisch gebaut.
-    markiert: Vec<(NodeId, &'static str)>,
+    markiert: Vec<Markierung>,
 }
 
 impl Seite {
@@ -463,7 +464,7 @@ impl Seite {
         breite_px: u32,
         skala: f32,
         dunkel_gewuenscht: bool,
-        markiert: Vec<(NodeId, &'static str)>,
+        markiert: Vec<Markierung>,
     ) -> Self {
         let dunkel = dunkel_gewuenscht && kuendigt_dunkel_an(&html);
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
@@ -487,12 +488,13 @@ impl Seite {
             ..DocumentConfig::default()
         };
 
-        let mut dokument = HtmlDocument::from_html(&html, konfiguration).into_inner();
+        let mut dokument = als_html_zerlegen(&html, konfiguration);
         grundfarben_ausschreiben(&mut dokument);
+        platzhalter_markieren(&mut dokument, &bilder);
         if !markiert.is_empty() {
             let mut aenderung = dokument.mutate();
-            for (knoten, merkmal) in &markiert {
-                aenderung.set_attribute(*knoten, merkmalname(merkmal), "");
+            for (knoten, merkmal, wert) in &markiert {
+                aenderung.set_attribute(*knoten, merkmalname(merkmal), wert);
             }
         }
         // Der Anbieter antwortet sofort; die Antworten liegen danach in der
@@ -525,13 +527,15 @@ impl Seite {
     /// wird trotzdem am Namen jedes markierten Knotens nachgeprüft.
     fn retten(&mut self) {
         debug_assert!(self.markiert.is_empty());
-        let markieren = tabellen_pruefen(&self.dokument);
+        let mut markieren = tabellen_pruefen(&self.dokument);
+        markieren.extend(hoehen_pruefen(&self.dokument));
+        markieren.extend(breiten_pruefen(&self.dokument));
         if markieren.is_empty() {
             return;
         }
         let namen: Vec<Option<String>> = markieren
             .iter()
-            .map(|(knoten, _)| tagname(&self.dokument, *knoten))
+            .map(|(knoten, _, _)| tagname(&self.dokument, *knoten))
             .collect();
         let zuletzt = self.zuletzt;
         let neu = Self::bauen(
@@ -545,7 +549,7 @@ impl Seite {
         let gleich = markieren
             .iter()
             .zip(&namen)
-            .all(|((knoten, _), name)| tagname(&neu.dokument, *knoten) == *name);
+            .all(|((knoten, _, _), name)| tagname(&neu.dokument, *knoten) == *name);
         if gleich {
             *self = neu;
             self.zuletzt = zuletzt;
@@ -684,7 +688,7 @@ impl Seite {
 ///   wie im Browser.
 /// - Sonst bleibt die umgestellte Zelle eine Zelle: Der Inhalt ist da, nur
 ///   nicht gestapelt.
-fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<(NodeId, &'static str)> {
+fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
     let kinder = |knoten: NodeId| {
         dokument
             .get_node(knoten)
@@ -737,25 +741,226 @@ fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<(NodeId, &'static str)> {
             continue;
         }
         if verloren.len() == sichtbar {
-            markieren.push((tabelle, STAPEL));
-            markieren.extend(gruppen.iter().map(|&gruppe| (gruppe, STAPEL)));
-            markieren.extend(zeilen.iter().map(|&zeile| (zeile, STAPEL)));
+            markieren.push((tabelle, STAPEL, String::new()));
+            markieren.extend(
+                gruppen
+                    .iter()
+                    .map(|&gruppe| (gruppe, STAPEL, String::new())),
+            );
+            markieren.extend(zeilen.iter().map(|&zeile| (zeile, STAPEL, String::new())));
         } else {
-            markieren.extend(verloren.iter().map(|&zelle| (zelle, ZELLE)));
+            markieren.extend(verloren.iter().map(|&zelle| (zelle, ZELLE, String::new())));
         }
     }
     markieren
 }
 
+/// Zerlegt die Mail als **HTML**, immer.
+///
+/// `blitz_html::HtmlDocument::from_html` schnuppert: Steht oben ein
+/// XHTML-Doctype oder trägt `<html>` den XHTML-Namensraum, nimmt es den
+/// XML-Zerleger. Das ist bei Mails die Regel (Vorlagen von UPS, Mailchimp &
+/// Co.) — und ihr Markup ist kein gültiges XML: `<br>` und `<hr>` bleiben
+/// offen und schlucken alles, was folgt. Ein Browser und jedes Mailprogramm
+/// zerlegen `text/html` als HTML, gleich was im Doctype steht. Die
+/// Einstellungen sind dieselben wie in blitz-html.
+fn als_html_zerlegen(html: &str, konfiguration: DocumentConfig) -> BaseDocument {
+    use html5ever::tendril::TendrilSink;
+    use html5ever::tree_builder::{QuirksMode, TreeBuilderOpts};
+    let mut dokument = BaseDocument::new(konfiguration);
+    {
+        let mut aenderung = dokument.mutate();
+        let senke = DocumentHtmlParser::new(&mut aenderung);
+        let einstellungen = html5ever::ParseOpts {
+            tree_builder: TreeBuilderOpts {
+                scripting_enabled: false,
+                drop_doctype: true,
+                quirks_mode: QuirksMode::NoQuirks,
+                ..TreeBuilderOpts::default()
+            },
+            ..html5ever::ParseOpts::default()
+        };
+        // Aus einem Byte-Slice zu lesen schlägt nicht fehl.
+        let _ = html5ever::parse_document(senke, einstellungen)
+            .from_utf8()
+            .read_from(&mut html.as_bytes());
+    }
+    dokument
+}
+
+/// Prozent-Höhen, die ein Browser als `auto` behandelt, Blitz aber nicht.
+///
+/// Eine Höhe in Prozent bezieht sich auf die Höhe des Elternteils — aber nur,
+/// wenn die feststeht. Steht sie nicht fest (das Elternteil richtet sich
+/// nach seinem Inhalt), gilt nach CSS `auto`. Mails schreiben `height:100%`
+/// gern auf `html`, `body` und jede Tabelle der Kette; im Browser ist das
+/// folgenlos, weil am Anfang der Kette keine feste Höhe steht.
+///
+/// Blitz (0.3.0-beta.7) löst sie in Tabellenzellen trotzdem auf, gegen die
+/// gestreckte Höhe der Zelle: Die erste Tabelle wird so hoch wie die ganze
+/// Mail, alles darunter rutscht um diese Höhe nach unten, und zu sehen ist
+/// nur der Kopf (#11523, die UPS-Versandbenachrichtigung).
+///
+/// Gibt die Elemente zurück, deren Prozent-Höhe ins Leere zeigt. Die
+/// Kette beginnt unbestimmt: Eine Mail hat keine Fensterhöhe, sie ist so
+/// hoch wie ihr Inhalt — `html { height:100% }` füllt hier nichts auf.
+fn hoehen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+    use style::values::computed::Size;
+    let mut markieren = Vec::new();
+    // (Knoten, steht die Höhe des Elternteils fest?)
+    let mut offen = vec![(dokument.root_node().id, false)];
+    while let Some((knoten, bestimmt)) = offen.pop() {
+        let Some(aktuell) = dokument.get_node(knoten) else {
+            continue;
+        };
+        let mut fuer_kinder = bestimmt;
+        if aktuell.is_element() {
+            fuer_kinder = match aktuell
+                .primary_styles()
+                .map(|stil| stil.get_position().height.clone())
+            {
+                Some(Size::LengthPercentage(wert)) if wert.0.has_percentage() => {
+                    if !bestimmt {
+                        markieren.push((knoten, HOEHE, String::new()));
+                    }
+                    bestimmt
+                }
+                Some(Size::LengthPercentage(_)) => true,
+                _ => false,
+            };
+        }
+        offen.extend(aktuell.children.iter().map(|&kind| (kind, fuer_kinder)));
+    }
+    markieren
+}
+
+/// Prozent-Breiten von Zellen in Tabellen mit automatischem Layout.
+///
+/// Ein Browser gibt einer Zelle mit `width="40%"` 40 % der Tabelle (oder
+/// mehr, wenn ihr Inhalt es braucht). Blitz (0.3.0-beta.7) wirft solche
+/// Breiten im automatischen Layout weg und verteilt den Platz nach Inhalt —
+/// die Werte einer Tabelle „Bezeichnung | Wert“ springen dann von Zeile zu
+/// Zeile, ein „Gesamt“ mit 80 % landet links statt rechts (UPS, Postmark).
+///
+/// `calc()` reicht Blitz dagegen an das Layout durch, aufgelöst gegen die
+/// Breite der Tabelle. Die Markierung schreibt deshalb dieselbe Breite als
+/// `calc(40% + 0.01px)` ins Stilattribut; ohne den winzigen Längenanteil
+/// fasste Stylo es wieder zu reinen 40 % zusammen.
+///
+/// Nicht angefasst wird, was ein Browser anders auflösen würde, als Blitz es
+/// mit einer festen Spur kann: Zellen mit `nowrap` (der Kniff „1 % und kein
+/// Umbruch“ heisst: so schmal wie der Inhalt), Zeilen, deren Prozente
+/// zusammen über 100 gehen, und Tabellen ohne eigene Breite.
+fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+    use style::computed_values::table_layout::T as Tabellenlayout;
+    use style::values::computed::Size;
+    use style::values::specified::text::TextWrapMode;
+    let mut tabellen = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
+    let mut markieren = Vec::new();
+    for tabelle in tabellen {
+        let Some(stil) = dokument
+            .get_node(tabelle)
+            .and_then(|knoten| knoten.primary_styles())
+        else {
+            continue;
+        };
+        if stil.clone_table_layout() != Tabellenlayout::Auto
+            || !matches!(stil.get_position().width, Size::LengthPercentage(_))
+        {
+            continue;
+        }
+        for zeile in tabellenzeilen(dokument, tabelle) {
+            let mut zellen = Vec::new();
+            let mut summe = 0.0;
+            let mut zellen_der_zeile = dokument
+                .get_node(zeile)
+                .map(|knoten| knoten.children.to_vec())
+                .unwrap_or_default();
+            zellen_der_zeile
+                .retain(|&zelle| matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")));
+            for zelle in zellen_der_zeile {
+                let Some(knoten) = dokument.get_node(zelle) else {
+                    continue;
+                };
+                let Some(stil) = knoten.primary_styles() else {
+                    continue;
+                };
+                let Size::LengthPercentage(breite) = &stil.get_position().width else {
+                    continue;
+                };
+                let Some(anteil) = breite.0.to_percentage() else {
+                    continue;
+                };
+                summe += anteil.0;
+                if stil.get_inherited_text().text_wrap_mode == TextWrapMode::Nowrap
+                    || anteil.0 <= 0.0
+                    || anteil.0 >= 1.0
+                {
+                    continue;
+                }
+                let bisher = knoten
+                    .element_data()
+                    .and_then(|element| element.attr(merkmalname("style").local))
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_end_matches(';')
+                    .to_owned();
+                let neu = format!(
+                    "{bisher}{}width: calc({}% + 0.01px) !important",
+                    if bisher.is_empty() { "" } else { "; " },
+                    anteil.0 * 100.0
+                );
+                zellen.push((zelle, "style", neu));
+            }
+            if summe <= 1.005 {
+                markieren.extend(zellen);
+            }
+        }
+    }
+    markieren
+}
+
+/// Die Zeilen einer Tabelle: direkt darin oder in `thead`/`tbody`/`tfoot`.
+fn tabellenzeilen(dokument: &BaseDocument, tabelle: NodeId) -> Vec<NodeId> {
+    let kinder = |knoten: NodeId| {
+        dokument
+            .get_node(knoten)
+            .map(|knoten| knoten.children.to_vec())
+            .unwrap_or_default()
+    };
+    let mut zeilen = Vec::new();
+    for kind in kinder(tabelle) {
+        match tagname(dokument, kind).as_deref() {
+            Some("tr") => zeilen.push(kind),
+            Some("thead" | "tbody" | "tfoot") => zeilen.extend(
+                kinder(kind)
+                    .into_iter()
+                    .filter(|enkel| tagname(dokument, *enkel).as_deref() == Some("tr")),
+            ),
+            _ => {}
+        }
+    }
+    zeilen
+}
+
+/// Knoten, Name des Merkmals, Wert. Gesetzt wird es vor dem ersten Layout.
+type Markierung = (NodeId, &'static str, String);
+
 const STAPEL: &str = "data-rustymail-stapel";
 const ZELLE: &str = "data-rustymail-zelle";
+const HOEHE: &str = "data-rustymail-hoehe";
+const OHNE_BILD: &str = "data-rustymail-ohne-bild";
 
 /// Das UA-Stylesheet zu `tabellen_retten`. UA-Regeln mit `!important`
 /// stehen in der Kaskade über allem, was die Mail selbst sagt.
 fn tabellenhilfe() -> &'static UserAgentStylesheet {
     static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
         UserAgentStylesheet::parse(&format!(
-            "[{STAPEL}] {{ display: block !important; }}\n[{ZELLE}] {{ display: table-cell !important; }}"
+            "[{STAPEL}] {{ display: block !important; }}\n\
+             [{ZELLE}] {{ display: table-cell !important; }}\n\
+             [{HOEHE}] {{ height: auto !important; }}\n\
+             img[{OHNE_BILD}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}"
         ))
     });
     &BLATT
@@ -793,6 +998,51 @@ fn grundfarben_ausschreiben(dokument: &mut BaseDocument) {
             name.clone(),
             &format!("#{rot:02x}{gruen:02x}{blau:02x}"),
         );
+    }
+}
+
+/// Bilder, die nicht gezeigt werden (fremde vor der Zustimmung, fehlende
+/// `cid:`), behalten den Platz, den die Mail ihnen gibt — so wie in jedem
+/// Mailprogramm. Ohne Rahmen bliebe dort eine namenlose weisse Fläche;
+/// Chromium und Outlook zeichnen einen Kasten. Markiert wird nur, was
+/// selbst eine Breite und Höhe ab 16 Punkten nennt: Zählpixel und Bilder
+/// ohne Grösse bleiben unsichtbar, statt als Punkt zu erscheinen.
+fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, Arc<Vec<u8>>>) {
+    let mut gefunden = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "img", &mut gefunden);
+    let mass = |element: &blitz_dom::ElementData, name: &str| {
+        element
+            .attr(merkmalname(name).local)
+            .and_then(|wert| wert.trim().trim_end_matches("px").parse::<f32>().ok())
+            .filter(|wert| *wert >= 16.0)
+    };
+    // Die Seitenverhältnis-Regel der Browser: Aus `width`/`height` wird
+    // `aspect-ratio: auto w / h`. Ohne sie fällt ein Bild mit `style=
+    // "height:auto"` (Cerberus, viele Vorlagen) ohne Inhalt auf einen Strich
+    // zusammen; Chromium hält den Kasten in voller Grösse.
+    let ohne: Vec<(NodeId, String)> = gefunden
+        .into_iter()
+        .filter_map(|bild| {
+            let element = dokument.get_node(bild)?.element_data()?;
+            let quelle = element
+                .attr(merkmalname("src").local)
+                .unwrap_or_default()
+                .trim();
+            if quelle.starts_with("data:") || bilder.contains_key(quelle) {
+                return None;
+            }
+            let (breite, hoehe) = (mass(element, "width")?, mass(element, "height")?);
+            let stil = element.attr(merkmalname("style").local).unwrap_or_default();
+            Some((bild, format!("{stil}; aspect-ratio: {breite} / {hoehe}")))
+        })
+        .collect();
+    if ohne.is_empty() {
+        return;
+    }
+    let mut aenderung = dokument.mutate();
+    for (bild, stil) in ohne {
+        aenderung.set_attribute(bild, merkmalname(OHNE_BILD), "");
+        aenderung.set_attribute(bild, merkmalname("style"), &stil);
     }
 }
 
@@ -996,10 +1246,192 @@ fn kachel(
 fn schriften() -> FontContext {
     static SCHRIFTEN: OnceLock<Mutex<FontContext>> = OnceLock::new();
     SCHRIFTEN
-        .get_or_init(|| Mutex::new(FontContext::default()))
+        .get_or_init(|| {
+            let mut kontext = FontContext::default();
+            ersatzschriften(&mut kontext.collection);
+            Mutex::new(kontext)
+        })
         .lock()
         .map(|kontext| kontext.clone())
         .unwrap_or_default()
+}
+
+/// Schriften, die Mails beim Namen nennen und die es auf Linux meist nicht
+/// gibt — nach ihrer Gattung. Eine Mail schreibt oft nur `font-family:
+/// Arial` ohne `sans-serif` dahinter. Ein Browser fragt fontconfig und
+/// bekommt Liberation Sans; Blitz (fontique) kennt diese Ersatzregeln
+/// nicht und nimmt die Vorgabe, eine Serifenschrift. Dann steht ein
+/// Newsletter in Times da, der in Thunderbird und Outlook serifenlos ist.
+///
+/// Je Gattung: die Namen, die Ersatz bekommen, und verbreitete freie
+/// Schriften dieser Gattung als Rückfall, falls das System für die Gattung
+/// selbst nichts meldet. Nur Schriften derselben Gattung — eine Arial wird
+/// lieber gar nicht ersetzt als durch eine Serifenschrift.
+type Ersatzregel = (
+    parley::fontique::GenericFamily,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const ERSATZ: [Ersatzregel; 3] = {
+    use parley::fontique::GenericFamily;
+    [
+        (
+            GenericFamily::SansSerif,
+            &[
+                "Arial",
+                "Helvetica",
+                "Helvetica Neue",
+                "Verdana",
+                "Tahoma",
+                "Segoe UI",
+                "Calibri",
+                "Aptos",
+                "Trebuchet MS",
+                "Lucida Grande",
+                "Lucida Sans Unicode",
+                "Geneva",
+                "Candara",
+                "Corbel",
+                "Century Gothic",
+                "Franklin Gothic Medium",
+                "Gill Sans",
+                "-apple-system",
+                "BlinkMacSystemFont",
+            ],
+            &[
+                "Liberation Sans",
+                "Arimo",
+                "DejaVu Sans",
+                "Noto Sans",
+                "Cantarell",
+                "Ubuntu",
+                "Roboto",
+                "Open Sans",
+                "Inter",
+                "FreeSans",
+            ],
+        ),
+        (
+            GenericFamily::Serif,
+            &[
+                "Times New Roman",
+                "Times",
+                "Georgia",
+                "Cambria",
+                "Garamond",
+                "Palatino",
+                "Palatino Linotype",
+                "Book Antiqua",
+                "Baskerville",
+            ],
+            &[
+                "Liberation Serif",
+                "Tinos",
+                "DejaVu Serif",
+                "Noto Serif",
+                "FreeSerif",
+            ],
+        ),
+        (
+            GenericFamily::Monospace,
+            &[
+                "Courier New",
+                "Courier",
+                "Consolas",
+                "Lucida Console",
+                "Monaco",
+                "Menlo",
+            ],
+            &[
+                "Liberation Mono",
+                "Cousine",
+                "DejaVu Sans Mono",
+                "Noto Sans Mono",
+                "FreeMono",
+            ],
+        ),
+    ]
+};
+
+/// Trägt jede fehlende Schrift aus [`ERSATZ`] unter ihrem Namen ein, mit den
+/// Dateien einer vorhandenen Schrift ihrer Gattung — so wie fontconfig es
+/// für einen Browser tut. Was installiert ist, bleibt unberührt.
+fn ersatzschriften(sammlung: &mut parley::fontique::Collection) {
+    ersatzschriften_mit(sammlung, |sammlung, gattung| {
+        sammlung.generic_families(gattung).collect()
+    });
+}
+
+/// [`ersatzschriften`] mit eigener Antwort auf „welche Schriften hat die
+/// Gattung?“ — der Test spielt damit ein System, das nichts meldet.
+fn ersatzschriften_mit(
+    sammlung: &mut parley::fontique::Collection,
+    gattung_melden: impl Fn(
+        &mut parley::fontique::Collection,
+        parley::fontique::GenericFamily,
+    ) -> Vec<parley::fontique::FamilyId>,
+) {
+    use parley::fontique::FontInfoOverride;
+    for (gattung, namen, rueckfall) in ERSATZ {
+        let fehlend: Vec<&str> = namen
+            .iter()
+            .copied()
+            .filter(|name| sammlung.family_id(name).is_none())
+            .collect();
+        if fehlend.is_empty() {
+            continue;
+        }
+        // Erst, was das System für die Gattung meldet, dann die bekannten
+        // freien Schriften. Genommen wird die erste mit lesbaren Dateien.
+        let mut kandidaten = gattung_melden(sammlung, gattung);
+        kandidaten.extend(rueckfall.iter().filter_map(|name| sammlung.family_id(name)));
+        let Some(dateien) = kandidaten
+            .into_iter()
+            .map(|kennung| schriftdateien(sammlung, kennung))
+            .find(|dateien| !dateien.is_empty())
+        else {
+            continue;
+        };
+        for name in fehlend {
+            for daten in &dateien {
+                sammlung.register_fonts(
+                    daten.clone(),
+                    Some(FontInfoOverride {
+                        family_name: Some(name),
+                        ..FontInfoOverride::default()
+                    }),
+                );
+            }
+        }
+    }
+}
+
+/// Die Dateien einer Schriftfamilie, jede einmal gelesen.
+fn schriftdateien(
+    sammlung: &mut parley::fontique::Collection,
+    kennung: parley::fontique::FamilyId,
+) -> Vec<parley::fontique::Blob<u8>> {
+    use parley::fontique::{Blob, SourceKind};
+    let Some(familie) = sammlung.family(kennung) else {
+        return Vec::new();
+    };
+    let mut gelesen = HashSet::new();
+    let mut dateien = Vec::new();
+    for schnitt in familie.fonts() {
+        let quelle = schnitt.source();
+        if !gelesen.insert(quelle.id) {
+            continue;
+        }
+        match quelle.kind() {
+            SourceKind::Memory(daten) => dateien.push(daten.clone()),
+            SourceKind::Path(pfad) => {
+                if let Ok(daten) = std::fs::read(pfad) {
+                    dateien.push(Blob::new(Arc::new(daten)));
+                }
+            }
+        }
+    }
+    dateien
 }
 
 /// Ein `NetProvider` ohne Netz.
@@ -1573,6 +2005,178 @@ mod tests {
         let seite = Seite::neu(&auftrag(false));
         assert!(seite.passt(&auftrag(false)));
         assert!(!seite.passt(&auftrag(true)));
+    }
+
+    /// #11523, die UPS-Versandbenachrichtigung: zu sehen war nur der Kopf,
+    /// darunter weiss. Die Probe ist eine erfundene Nachbildung mit
+    /// demselben Aufbau (XHTML, `height:100%` in der ganzen Kette).
+    #[test]
+    fn versandbenachrichtigung_zeigt_ihren_inhalt() {
+        let darstellung = darstellen(
+            include_str!("../proben/versandbenachrichtigung.html"),
+            800.0,
+        );
+        // Gleich unter dem braunen Kopf (bis y=70) beginnt die graue Fläche
+        // mit den Sendungsdetails — nicht 1000 Punkte tiefer.
+        assert_eq!(pixel(&darstellung, 400, 75), [0xe8, 0xe8, 0xe6, 255]);
+        assert_eq!(pixel(&darstellung, 400, 260), [0xe8, 0xe8, 0xe6, 255]);
+        // So hoch wie im Browser (dort 293), nicht so hoch wie das Fenster.
+        assert!(
+            (280.0..320.0).contains(&darstellung.hoehe),
+            "{}",
+            darstellung.hoehe
+        );
+    }
+
+    /// Eine Mail mit XHTML-Doctype wird als HTML zerlegt: `<br>` und `<hr>`
+    /// bleiben leer, statt alles Folgende als Kinder zu schlucken.
+    #[test]
+    fn xhtml_wird_als_html_zerlegt() {
+        let (seite, _) = darstellen_mit(
+            r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><body><p>a<br>b</p><hr><p>c</p></body></html>"#,
+            400.0,
+            HashMap::new(),
+        );
+        for name in ["br", "hr"] {
+            let mut funde = Vec::new();
+            elemente_mit(
+                &seite.dokument,
+                seite.dokument.root_node().id,
+                name,
+                &mut funde,
+            );
+            assert_eq!(funde.len(), 1, "{name}");
+            let kinder = &seite.dokument.get_node(funde[0]).unwrap().children;
+            assert!(kinder.is_empty(), "{name} hat {} Kinder", kinder.len());
+        }
+    }
+
+    /// Prozent-Höhen ohne feste Höhe in der Kette sind `auto` — auch in
+    /// einer Tabellenzelle. Mit fester Höhe darüber gelten sie.
+    #[test]
+    fn prozent_hoehen_gelten_nur_mit_fester_kette() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0;height:100%"><table height="100%" width="100%" cellpadding="0" cellspacing="0"><tr><td>
+               <table height="100%" width="100%" cellpadding="0" cellspacing="0" style="background:#ff0000"><tr><td style="height:20px"></td></tr></table>
+               <div style="background:#0000ff;height:20px"></div></td></tr></table>
+               <div style="height:200px"><div style="height:50%;background:#00ff00"></div></div></body>"#,
+            300.0,
+        );
+        assert_eq!(pixel(&darstellung, 150, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 150, 30), [0, 0, 255, 255]);
+        // 50 % von 200: grün bis 140, darunter weiss.
+        assert_eq!(pixel(&darstellung, 150, 135), [0, 255, 0, 255]);
+        assert_eq!(pixel(&darstellung, 150, 145), [255, 255, 255, 255]);
+        assert!(darstellung.hoehe < 260.0, "{}", darstellung.hoehe);
+    }
+
+    /// Eine Zelle mit `width:40%` bekommt 40 % der Tabelle, auch im
+    /// automatischen Tabellenlayout — wie im Browser.
+    #[test]
+    fn prozent_breiten_von_zellen_gelten() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><table width="600" cellpadding="0" cellspacing="0"><tr>
+               <td style="width:40%;background:#ff0000;height:20px">&nbsp;</td><td style="background:#0000ff">&nbsp;</td></tr></table>
+               <table style="width:100%" cellpadding="0" cellspacing="0"><tr>
+               <td width="80%" valign="top" style="background:#ff0000;height:50px;font-size:12px">Gesamt</td><td valign="top" style="background:#0000ff;font-size:12px">{{summe}}</td></tr></table></body>"#,
+            600.0,
+        );
+        assert_eq!(pixel(&darstellung, 235, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 245, 10), [0, 0, 255, 255]);
+        // Unter der Textzeile der zweiten Tabelle (y 20 … 70).
+        assert_eq!(pixel(&darstellung, 475, 60), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 485, 60), [0, 0, 255, 255]);
+    }
+
+    /// Der Kniff „1 % und kein Umbruch“ heisst im Browser: so schmal wie der
+    /// Inhalt. Diese Zelle bleibt unangetastet, ihr Text läuft nicht über.
+    #[test]
+    fn schmale_zelle_ohne_umbruch_bleibt_so_breit_wie_ihr_inhalt() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font-size:16px"><table width="100%"><tr>
+               <td width="1%" nowrap>Bezeichnung:</td><td>Wert</td></tr></table></body>"#,
+            600.0,
+            HashMap::new(),
+        );
+        assert!(
+            seite
+                .markiert
+                .iter()
+                .all(|(_, merkmal, _)| *merkmal != "style"),
+            "nowrap-Zelle wurde umgestellt"
+        );
+    }
+
+    /// Ein nicht geladenes Bild mit Grösse steht als Kasten da, nicht als
+    /// leere Fläche; ein Zählpixel bleibt unsichtbar.
+    #[test]
+    fn nicht_geladenes_bild_zeigt_einen_rahmen() {
+        // Das zweite Bild sagt `height:auto` (Cerberus): Ohne Seitenverhältnis
+        // aus den Attributen wäre es ein Strich.
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><img src="https://fremd.example/held.jpg" width="200" height="100" style="display:block"><img src="https://fremd.example/logo.png" width="200" height="50" style="display:block;height:auto"><img src="https://fremd.example/zaehler.gif" width="1" height="1"></body>"#,
+            300.0,
+        );
+        let [r, g, b, _] = pixel(&darstellung, 100, 0);
+        assert!(r < 230 && r == g && g == b, "kein Rahmen oben: {r} {g} {b}");
+        assert_eq!(pixel(&darstellung, 100, 50), [255, 255, 255, 255]);
+        let [r, _, _, _] = pixel(&darstellung, 199, 50);
+        assert!(r < 230, "kein Rahmen rechts");
+        assert!(
+            (140..=160).any(|y| pixel(&darstellung, 100, y)[0] < 230),
+            "das Logo ist kein volles Rechteck"
+        );
+        assert_eq!(pixel(&darstellung, 100, 125), [255, 255, 255, 255]);
+    }
+
+    /// Mails nennen Arial, Helvetica, Verdana — meist ohne `sans-serif`
+    /// dahinter. Ohne Ersatz zeichnete Blitz sie in einer Serifenschrift.
+    #[test]
+    fn gaengige_schriften_haben_einen_ersatz() {
+        let mut kontext = schriften();
+        for name in [
+            "Arial",
+            "Helvetica",
+            "Verdana",
+            "Times New Roman",
+            "Courier New",
+        ] {
+            assert!(
+                kontext.collection.family_id(name).is_some(),
+                "{name} unbekannt"
+            );
+        }
+    }
+
+    /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
+    /// andere vorhandene serifenlose Schrift — nie die Serifenschrift.
+    #[test]
+    fn ersatz_ohne_gattungsschrift_bleibt_serifenlos() {
+        use parley::fontique::{Collection, CollectionOptions, GenericFamily};
+        let mut sammlung = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: true,
+        });
+        let serif = sammlung.generic_families(GenericFamily::Serif).next();
+        let serif = serif
+            .map(|kennung| schriftdateien(&mut sammlung, kennung))
+            .unwrap_or_default();
+        ersatzschriften_mit(&mut sammlung, |sammlung, gattung| {
+            if gattung == GenericFamily::SansSerif {
+                Vec::new()
+            } else {
+                sammlung.generic_families(gattung).collect()
+            }
+        });
+        let arial = sammlung.family_id("Arial").expect("Arial ersetzt");
+        let ersatz = schriftdateien(&mut sammlung, arial);
+        assert!(!ersatz.is_empty());
+        for datei in &ersatz {
+            assert!(
+                serif.iter().all(|s| s.data() != datei.data()),
+                "Arial liegt auf der Serifenschrift"
+            );
+        }
     }
 
     #[test]

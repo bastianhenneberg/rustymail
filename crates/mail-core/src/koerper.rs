@@ -183,10 +183,31 @@ pub(crate) fn adressen(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Adres
 pub(crate) fn bereinigen(html: &str) -> String {
     let mut sauber = String::with_capacity(html.len());
     let mut rest = html;
+    // Zwischen `<style>` und `</style>`: Dort ist `<!--` kein Kommentar,
+    // sondern CSS-Text. Word und Outlook wickeln ihr ganzes Stylesheet darin
+    // ein; fiele es als Kommentar weg, verlöre die Mail jede Formatierung.
+    let mut im_stil = false;
 
     while let Some(start) = finde_ohne_gross(rest, '<') {
         sauber.push_str(&rest[..start]);
         rest = &rest[start..];
+
+        // Kommentare fallen ganz weg: Ein Browser zeigt sie nicht, und
+        // `<!--[if mso]>` gilt nur für Outlook unter Windows. Früher liefen
+        // sie durch `ereignisse_entfernen` wie eine Marke bis zum ersten
+        // `>` — „<!-- Outlook chokes on web fonts -->“ verlor dabei ab „ on“
+        // alles samt dem `--`, der Kommentar blieb offen und verschluckte
+        // die halbe Mail (#11523, Cerberus-Vorlagen). Wegwerfen ist die
+        // sichere Richtung: Was fehlt, kann nichts ausführen.
+        if rest.starts_with("<!--") {
+            if im_stil {
+                sauber.push_str("<!--");
+                rest = &rest[4..];
+            } else {
+                rest = &rest[kommentar_ende(rest)..];
+            }
+            continue;
+        }
 
         let mut geschnitten = false;
         for element in [
@@ -218,6 +239,12 @@ pub(crate) fn bereinigen(html: &str) -> String {
             continue;
         }
 
+        if beginnt_mit_element(rest, "style") {
+            im_stil = true;
+        } else if beginnt_mit_element(rest, "/style") {
+            im_stil = false;
+        }
+
         // Ein einzelnes `<` ohne Element ist Text und darf stehen bleiben.
         let ende = rest
             .find('>')
@@ -229,6 +256,28 @@ pub(crate) fn bereinigen(html: &str) -> String {
     }
     sauber.push_str(rest);
     sauber
+}
+
+/// Wo ein Kommentar endet, der am Anfang von `rest` beginnt — nach den
+/// Regeln des HTML-Tokenizers, damit nichts als Kommentar wegfällt, was ein
+/// Browser schon wieder als Markup liest, und umgekehrt: `<!-->` und
+/// `<!--->` sind sofort zu Ende, sonst das erste `-->` oder `--!>`. Ohne
+/// Ende reicht der Kommentar bis zum Schluss des Dokuments.
+fn kommentar_ende(rest: &str) -> usize {
+    let nach = &rest[4..];
+    if nach.starts_with('>') {
+        return 5;
+    }
+    if nach.starts_with("->") {
+        return 6;
+    }
+    let regulaer = nach.find("-->").map(|stelle| stelle + 3);
+    let mit_ausrufe = nach.find("--!>").map(|stelle| stelle + 4);
+    let frueher = match (regulaer, mit_ausrufe) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    frueher.map_or(rest.len(), |ende| 4 + ende)
 }
 
 fn finde_ohne_gross(text: &str, zeichen: char) -> Option<usize> {
@@ -510,6 +559,67 @@ mod tests {
         let sauber = bereinigen(r#"<a href="javascript:boese()">klick</a>"#);
         assert!(!sauber.contains("javascript:"), "{sauber}");
         assert!(sauber.contains("klick"));
+    }
+
+    /// #11523: Ein Kommentar mit „ on“ darin verlor sein `-->` und
+    /// verschluckte alles bis zum nächsten Kommentarende (Cerberus-Vorlage:
+    /// „Desktop Outlook chokes on web font references …“).
+    #[test]
+    fn kommentar_mit_on_verschluckt_nichts() {
+        let roh = "<p>Davor</p><!-- Outlook chokes on web fonts --><p>Mitte</p><!-- zweiter --><p>Danach</p>";
+        let sauber = bereinigen(roh);
+        assert!(!sauber.contains("<!--"), "{sauber}");
+        let text = crate::dokument::aus_html(&sauber).als_text();
+        for teil in ["Davor", "Mitte", "Danach"] {
+            assert!(text.contains(teil), "{teil} fehlt in {text:?}");
+        }
+    }
+
+    /// Endet ein Kommentar für den Browser früher als gedacht, darf nichts
+    /// dahinter als harmloser Kommentar durchrutschen.
+    #[test]
+    fn kommentare_enden_wie_im_browser() {
+        for roh in [
+            "<!--><script>alert(1)</script>-->",
+            "<!---><script>alert(1)</script>-->",
+            "<!-- x --!><script>alert(1)</script>-->",
+        ] {
+            let sauber = bereinigen(roh);
+            assert!(!sauber.contains("alert"), "{roh} → {sauber}");
+        }
+        // Bedingte Kommentare: der Teil für alle ausser Outlook bleibt.
+        let sauber = bereinigen(
+            "<!--[if mso]><p>nur Outlook</p><![endif]--><!--[if !mso]><!--><p>alle</p><!--<![endif]-->",
+        );
+        assert_eq!(sauber, "<p>alle</p>");
+    }
+
+    /// Word und Outlook wickeln ihr Stylesheet in `<!-- … -->`. Dort ist es
+    /// CSS, kein Kommentar — und „ only“ ist kein Ereignis-Attribut.
+    #[test]
+    fn stylesheet_im_kommentar_bleibt() {
+        let roh = "<style><!--\n@media only screen and (max-width:600px) { p { margin:0 } }\np.MsoNormal { font-family:Calibri }\n--></style><p class=MsoNormal>Text</p>";
+        let sauber = bereinigen(roh);
+        assert_eq!(sauber, roh);
+        // Nach dem Stylesheet gilt wieder: Kommentare fallen weg.
+        let sauber = bereinigen(&format!("{roh}<!-- weg -->"));
+        assert_eq!(sauber, roh);
+    }
+
+    /// Ein offenes `<!--` im Stylesheet darf das Ende des Stylesheets nicht
+    /// verdecken: Hinter `</style>` wird wieder bereinigt, auch bei Marken
+    /// in Grossbuchstaben.
+    #[test]
+    fn offener_kommentar_im_stylesheet_schuetzt_keine_ereignisse() {
+        for stil in ["style", "STYLE", "Style"] {
+            let roh = format!("<{stil}><!-- </{stil}><img src=x onerror=alert(1)><p>x</p>");
+            let sauber = bereinigen(&roh);
+            assert!(
+                !sauber.to_ascii_lowercase().contains("onerror"),
+                "{stil}: {sauber}"
+            );
+            assert!(sauber.contains("<p>x</p>"), "{stil}: {sauber}");
+        }
     }
 
     #[test]
