@@ -1014,32 +1014,35 @@ fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, A
         element
             .attr(merkmalname(name).local)
             .and_then(|wert| wert.trim().trim_end_matches("px").parse::<f32>().ok())
-            .is_some_and(|wert| wert >= 16.0)
+            .filter(|wert| *wert >= 16.0)
     };
-    let ohne: Vec<NodeId> = gefunden
+    // Die Seitenverhältnis-Regel der Browser: Aus `width`/`height` wird
+    // `aspect-ratio: auto w / h`. Ohne sie fällt ein Bild mit `style=
+    // "height:auto"` (Cerberus, viele Vorlagen) ohne Inhalt auf einen Strich
+    // zusammen; Chromium hält den Kasten in voller Grösse.
+    let ohne: Vec<(NodeId, String)> = gefunden
         .into_iter()
-        .filter(|&bild| {
-            dokument
-                .get_node(bild)
-                .and_then(|knoten| knoten.element_data())
-                .is_some_and(|element| {
-                    let quelle = element
-                        .attr(merkmalname("src").local)
-                        .unwrap_or_default()
-                        .trim();
-                    !quelle.starts_with("data:")
-                        && !bilder.contains_key(quelle)
-                        && mass(element, "width")
-                        && mass(element, "height")
-                })
+        .filter_map(|bild| {
+            let element = dokument.get_node(bild)?.element_data()?;
+            let quelle = element
+                .attr(merkmalname("src").local)
+                .unwrap_or_default()
+                .trim();
+            if quelle.starts_with("data:") || bilder.contains_key(quelle) {
+                return None;
+            }
+            let (breite, hoehe) = (mass(element, "width")?, mass(element, "height")?);
+            let stil = element.attr(merkmalname("style").local).unwrap_or_default();
+            Some((bild, format!("{stil}; aspect-ratio: {breite} / {hoehe}")))
         })
         .collect();
     if ohne.is_empty() {
         return;
     }
     let mut aenderung = dokument.mutate();
-    for bild in ohne {
+    for (bild, stil) in ohne {
         aenderung.set_attribute(bild, merkmalname(OHNE_BILD), "");
+        aenderung.set_attribute(bild, merkmalname("style"), &stil);
     }
 }
 
@@ -2108,8 +2111,10 @@ mod tests {
     /// leere Fläche; ein Zählpixel bleibt unsichtbar.
     #[test]
     fn nicht_geladenes_bild_zeigt_einen_rahmen() {
+        // Das zweite Bild sagt `height:auto` (Cerberus): Ohne Seitenverhältnis
+        // aus den Attributen wäre es ein Strich.
         let darstellung = darstellen(
-            r#"<body style="margin:0"><img src="https://fremd.example/held.jpg" width="200" height="100" style="display:block"><img src="https://fremd.example/zaehler.gif" width="1" height="1"></body>"#,
+            r#"<body style="margin:0"><img src="https://fremd.example/held.jpg" width="200" height="100" style="display:block"><img src="https://fremd.example/logo.png" width="200" height="50" style="display:block;height:auto"><img src="https://fremd.example/zaehler.gif" width="1" height="1"></body>"#,
             300.0,
         );
         let [r, g, b, _] = pixel(&darstellung, 100, 0);
@@ -2117,6 +2122,11 @@ mod tests {
         assert_eq!(pixel(&darstellung, 100, 50), [255, 255, 255, 255]);
         let [r, _, _, _] = pixel(&darstellung, 199, 50);
         assert!(r < 230, "kein Rahmen rechts");
+        assert!(
+            (140..=160).any(|y| pixel(&darstellung, 100, y)[0] < 230),
+            "das Logo ist kein volles Rechteck"
+        );
+        assert_eq!(pixel(&darstellung, 100, 125), [255, 255, 255, 255]);
     }
 
     /// Mails nennen Arial, Helvetica, Verdana — meist ohne `sans-serif`
