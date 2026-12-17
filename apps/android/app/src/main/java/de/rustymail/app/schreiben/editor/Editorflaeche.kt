@@ -9,6 +9,7 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,16 +29,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -67,12 +72,37 @@ fun Editorflaeche(
         ablage?.addPrimaryClipChangedListener(horcher)
         onDispose { ablage?.removePrimaryClipChangedListener(horcher) }
     }
+    // Das Feld, das nach einem Tipp unter den Text den Fokus bekommt. Erst nach
+    // dem Zeichnen: Ein Absatz unter einer Tabelle entsteht mit dem Tipp.
+    var fokusFuer by remember(editor) { mutableStateOf<Formatfeld?>(null) }
+    val fokus = remember(editor) { FocusRequester() }
     Column(modifier) {
         for (teil in editor.teile) {
             when (teil) {
-                is Editorteil.Feld -> Textteil(editor, teil.feld, beiHtml, beschriftung)
-                is Editorteil.Bewahrt -> Bewahrtteil(editor, teil)
+                is Editorteil.Feld -> {
+                    val zielFokus = fokus.takeIf { teil.feld === fokusFuer }
+                    Textteil(editor, teil.feld, beiHtml, beschriftung, zielFokus)
+                }
+
+                is Editorteil.Bewahrt -> {
+                    Bewahrtteil(editor, teil)
+                }
             }
+        }
+        // Der Rest der Fläche unter dem Text: Ein Tipp dorthin schreibt am Ende
+        // weiter, wie in jedem Textfeld. Für Bildschirmleser nichts Eigenes — das
+        // Textfeld ist selbst erreichbar.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .pointerInput(editor) { detectTapGestures { fokusFuer = editor.ansEnde() } },
+        )
+    }
+    LaunchedEffect(fokusFuer) {
+        if (fokusFuer != null) {
+            fokus.requestFocus()
+            fokusFuer = null
         }
     }
 }
@@ -115,6 +145,7 @@ private fun Textteil(
     feld: Formatfeld,
     beiHtml: (String) -> Unit,
     beschriftung: String,
+    fokus: FocusRequester?,
 ) {
     val farben = MaterialTheme.colorScheme
     val dunkel = isSystemInDarkTheme()
@@ -161,6 +192,7 @@ private fun Textteil(
                 .heightIn(min = 48.dp)
                 .padding(vertical = 4.dp)
                 .onSizeChanged { breiteDp = it.width / dichte.density }
+                .then(if (fokus != null) Modifier.focusRequester(fokus) else Modifier)
                 .onFocusChanged { if (it.isFocused) editor.aktiv = feld }
                 .contentReceiver(einfuegen)
                 .semantics { contentDescription = beschriftung },

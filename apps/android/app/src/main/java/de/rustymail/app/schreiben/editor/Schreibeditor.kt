@@ -235,6 +235,19 @@ class Schreibeditor(
         geaendert()
     }
 
+    /**
+     * Ein Tipp unter den Text: die Schreibmarke ans Ende des letzten Felds.
+     * Endet der Editor mit einem bewahrten Block, kommt erst ein Absatz danach.
+     * Gibt das Feld zurück, das den Fokus bekommen soll.
+     */
+    fun ansEnde(): Formatfeld? {
+        (teile.lastOrNull() as? Editorteil.Bewahrt)?.let(::absatzDanach)
+        val feld = (teile.lastOrNull() as? Editorteil.Feld)?.feld ?: return null
+        aktiv = feld
+        feld.zustand.edit { selection = TextRange(length) }
+        return feld
+    }
+
     // --- Rückgängig ---------------------------------------------------------
 
     val kannZurueck: Boolean get() = fassung >= 0 && zurueck.isNotEmpty()
