@@ -1052,6 +1052,9 @@ struct Gezeichnet {
     kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
     /// Was das HTML laden wollte und nicht bekam.
     fehlende: Vec<String>,
+    /// Farbe unten links im letzten Streifen, als `0xRRGGBB`: der Grund, auf
+    /// dem die Mail endet. Mit ihm wird die Fläche darunter gefüllt.
+    grund: Option<u32>,
 }
 
 struct Postfach {
@@ -2881,6 +2884,11 @@ impl Postfach {
             };
             let dauer = darstellung.dauer;
             let skala = darstellung.skala;
+            let grund = darstellung.kacheln.last().and_then(|kachel| {
+                let stelle = (kachel.hoehe.checked_sub(1)? * kachel.breite * 4) as usize;
+                let farbe = kachel.rgba.get(stelle..stelle + 3)?;
+                Some(u32::from_be_bytes([0, farbe[0], farbe[1], farbe[2]]))
+            });
             let kacheln = cx
                 .background_spawn(async move {
                     darstellung
@@ -2902,6 +2910,7 @@ impl Postfach {
                 hoehe: darstellung.hoehe,
                 kacheln,
                 fehlende: darstellung.fehlende,
+                grund,
             };
             dies.update_in(cx, |dies, window, cx| {
                 dies.original_fertig(nachricht_id, gezeichnet, dauer, seit, window, cx)
@@ -4206,15 +4215,25 @@ impl Postfach {
         // Kein Innenabstand an der Spalte: Die Originalansicht einer Mail
         // reicht bis an die Kanten (wie in Outlook und Thunderbird). Den
         // Abstand tragen Betreff, Köpfe und Texte selbst.
-        let mut inhalt = v_flex().w_full().pt_6().pb_10().child(
-            div()
-                .px_8()
-                .pb_4()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_normal()
-                .child(betreff),
-        );
+        let endet_im_original = self.originalansicht
+            && self.nachrichten.last().is_some_and(|letzte| {
+                self.aufgeklappt.contains(&letzte.id)
+                    && matches!(letzte.koerper, mail_core::Koerper::Html { .. })
+            });
+        let mut inhalt = v_flex()
+            .w_full()
+            .min_h_full()
+            .pt_6()
+            .when(!endet_im_original, |inhalt| inhalt.pb_10())
+            .child(
+                div()
+                    .px_8()
+                    .pb_4()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_normal()
+                    .child(betreff),
+            );
 
         if self.nachrichten.is_empty() {
             inhalt = inhalt.child(div().px_8().child(leise(
@@ -4240,10 +4259,7 @@ impl Postfach {
                 )
                 .into_any_element()
             } else {
-                div()
-                    .px_8()
-                    .child(self.karte_zu(stelle, nachricht, cx))
-                    .into_any_element()
+                self.karte_zu(stelle, nachricht, cx).into_any_element()
             };
             inhalt = inhalt.child(karte);
         }
@@ -4325,7 +4341,7 @@ impl Postfach {
         // steht am Rand, damit die Absender untereinander bleiben.
         let punkt = h_flex()
             .absolute()
-            .left(px(-8.0))
+            .left(px(14.0))
             .top_0()
             .bottom_0()
             .items_center()
@@ -4336,10 +4352,8 @@ impl Postfach {
             .when(nachricht.ungelesen, |karte| karte.child(punkt))
             .gap_3()
             .py_3()
-            .px_2()
-            .mx_neg_2()
+            .px_8()
             .items_center()
-            .rounded_md()
             .border_t_1()
             .border_color(theme.border)
             .hover(|stil| stil.bg(theme.list_hover))
@@ -4624,6 +4638,13 @@ impl Postfach {
                 .w_full()
                 .border_t_1()
                 .border_color(theme.border)
+                .when(ist_letzte, |flaeche| {
+                    flaeche
+                        .flex_1()
+                        .when_some(self.grund_der_mail(&nachricht.id), |flaeche, grund| {
+                            flaeche.bg(grund)
+                        })
+                })
                 .child(self.original_zeichnen(stelle, &nachricht.id, cx)),
             mail_core::Koerper::Text { inhalt } => eingerueckt().child(self.text_zeichnen(
                 stelle,
@@ -4644,16 +4665,13 @@ impl Postfach {
                 karte.child(eingerueckt().pb_3().child(vorspann))
             })
             .children(bilderleiste)
+            // Endet das Gespräch mit dieser Mail im Original, reicht ihr
+            // Grund bis an den unteren Rand der Spalte (Outlook, Thunderbird)
+            // — sonst endete eine kurze Mail als Fläche mitten in der Spalte,
+            // und die Ansicht läse wieder wie eine Karte. Antworten steht im
+            // Kopf und in der Werkzeugleiste, nicht noch einmal darunter.
+            .when(im_original && ist_letzte, |karte| karte.flex_1())
             .child(mail)
-            // Unter der letzten Nachricht die Antwort als Knöpfe mit Text:
-            // Dort endet das Lesen, und dort fängt das Antworten an.
-            .when(ist_letzte, |karte| {
-                karte.child(
-                    eingerueckt()
-                        .pt_4()
-                        .child(self.antwortknoepfe(stelle, nachricht, cx)),
-                )
-            })
             .when(!im_original || !ist_letzte, |karte| karte.pb_4())
     }
 
@@ -4780,57 +4798,6 @@ impl Postfach {
             })
             .child(knopf(
                 "weiterleiten-an",
-                Symbol::Forward,
-                "Weiterleiten",
-                Schreibart::Weiterleiten,
-                cx,
-            ))
-    }
-
-    /// Dieselben drei als beschriftete Knöpfe, unter der letzten Nachricht.
-    fn antwortknoepfe(
-        &self,
-        stelle: usize,
-        nachricht: &NachrichtAnsicht,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let knopf = |name: &'static str,
-                     symbol: Symbol,
-                     beschriftung: &'static str,
-                     art: Schreibart,
-                     cx: &mut Context<Self>| {
-            let id = nachricht.id.clone();
-            Button::new((name, stelle))
-                .outline()
-                .small()
-                .icon(symbol)
-                .label(beschriftung)
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.schreiben_oeffnen(art, Some(id.clone()), None, window, cx)
-                }))
-        };
-        let mehrere = nachricht.an.len() + nachricht.kopie.len() > 1;
-        h_flex()
-            .pt_3()
-            .gap_2()
-            .child(knopf(
-                "antworten-unten",
-                Symbol::Reply,
-                "Antworten",
-                Schreibart::Antworten,
-                cx,
-            ))
-            .when(mehrere, |leiste| {
-                leiste.child(knopf(
-                    "allen-unten",
-                    Symbol::ReplyAll,
-                    "Allen antworten",
-                    Schreibart::AllenAntworten,
-                    cx,
-                ))
-            })
-            .child(knopf(
-                "weiterleiten-unten",
                 Symbol::Forward,
                 "Weiterleiten",
                 Schreibart::Weiterleiten,
@@ -5017,6 +4984,16 @@ impl Postfach {
     /// Die Originalansicht: gerasterte Kacheln untereinander, darüber eine
     /// unsichtbare Messfläche. Ändert sich die Breite der Spalte, fordert
     /// die Messung neu an; bis das neue Bild da ist, steht das alte.
+    /// Die Farbe, mit der die gezeichnete Mail unten endet — ihr Grund.
+    fn grund_der_mail(&self, nachricht_id: &str) -> Option<Rgba> {
+        self.originale
+            .get(nachricht_id)?
+            .gezeichnet
+            .as_ref()?
+            .grund
+            .map(gpui_kit::rgb)
+    }
+
     fn original_zeichnen(
         &self,
         stelle: usize,
