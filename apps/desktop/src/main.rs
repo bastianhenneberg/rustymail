@@ -15,7 +15,6 @@ mod benachrichtigung;
 mod browseranmeldung;
 mod editor;
 mod entwuerfe;
-mod lauscher;
 mod lesetext;
 mod markieren;
 mod signatur;

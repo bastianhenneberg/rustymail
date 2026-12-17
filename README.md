@@ -192,11 +192,22 @@ und einmal, wenn der Server ein Token ablehnt. Sagt der Anbieter, der Zugriff
 sei widerrufen, steht das Konto auf `Gesundheit::AnmeldungNoetig`, und die
 Oberfläche zeigt „Neu anmelden".
 
-**Mobil:** Der Kern liefert die Anmelde-Adresse (`Kern::anmeldung_beginnen`)
-und nimmt die Rückkehr-Adresse entgegen (`Kern::anmeldung_abschliessen`). Der
-Lauscher (`apps/desktop/src/lauscher.rs`) gehört dem Desktop; iOS und Android
-geben stattdessen ihre eigene Umleitung mit (Schema oder App-Link) und
-brauchen bei beiden Anbietern einen eigenen Client.
+**Auf allen Plattformen derselbe Weg.** Der Kern liefert die Anmelde-Adresse
+(`Kern::anmeldung_beginnen`), lauscht mit `Rueckweg` kurz auf dem eigenen
+Gerät und nimmt die Rückkehr-Adresse entgegen (`Kern::anmeldung_abschliessen`).
+Auch Android und iOS kehren über `http://localhost:<port>` bzw.
+`http://127.0.0.1:<port>` zurück — deshalb reicht bei Microsoft die eine
+Umleitung `http://localhost` und bei Google der eine Client „Desktop-App".
+Ein eigenes Adress-Schema gibt es auf den Handys nur, um die App danach
+wieder nach vorn zu holen (Android: Custom Tab, iOS:
+`ASWebAuthenticationSession`); den Code trägt es nicht. Eigene Android-/iOS-
+Clients ginge es bei Google nur noch über deren SDK: Für Android hat Google
+eigene Schemata und Loopback abgeschaltet, Desktop-Clients behalten Loopback
+(https://developers.google.com/identity/protocols/oauth2/native-app).
+
+Im Testbau der Handys (`test-support`) stellt eine Datei `testanbieter.json`
+im Datenverzeichnis beide Anbieter auf `docs/oauth_testanbieter.py` um:
+`{"dienst": "http://10.0.2.2:4790", "imap": ["10.0.2.2", 3993], "smtp": ["10.0.2.2", 3465], "benutzer": "original"}`.
 
 **Ohne Registrierung durchspielen:** `docs/oauth_testanbieter.py` ahmt den
 Anbieter nach, das Postfach ist GreenMail. Nur mit `--features test-support`.

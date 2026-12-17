@@ -7,10 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Anbieter, Angemeldet};
+use mail_core::{Anbieter, Angemeldet, Rueckweg};
 use tokio::sync::oneshot;
 
-use crate::lauscher::Lauscher;
 use crate::{Einstellungen, Postfach, leise};
 
 /// So lange wartet die App auf den Browser. Passwort suchen, zweiter Faktor,
@@ -61,11 +60,10 @@ impl Postfach {
             window,
             cx,
             async move {
-                let lauscher = Lauscher::neu()
-                    .await
-                    .map_err(|fehler| format!("Kein freier Port für die Rückkehr: {fehler}"))?;
+                // Ohne Adresse der App: Der Browser zeigt „Zurück zu RustyMail".
+                let lauscher = Rueckweg::oeffnen(None).map_err(|fehler| fehler.to_string())?;
                 let beginn = kern
-                    .anmeldung_beginnen(anbieter, anbieter.umleitung(lauscher.port()), konto_id)
+                    .anmeldung_beginnen(anbieter, lauscher.umleitung(anbieter), konto_id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 Ok::<_, String>((kern, lauscher, beginn))

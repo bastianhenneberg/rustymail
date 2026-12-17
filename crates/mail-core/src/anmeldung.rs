@@ -2,9 +2,9 @@
 //!
 //! **Der Schnitt zur Plattform.** Der Kern liefert die Adresse für den Browser
 //! (`anmeldung_beginnen`) und nimmt die Adresse entgegen, mit der der Browser
-//! zurückkommt (`anmeldung_abschliessen`). Wie sie zurückkommt, ist Sache der
-//! Hülle: Auf dem Desktop lauscht sie kurz auf dem eigenen Rechner, auf iOS
-//! und Android kommt sie über ein eigenes Adress-Schema oder einen App-Link.
+//! zurückkommt (`anmeldung_abschliessen`). Dazwischen lauscht auf allen drei
+//! Plattformen derselbe `Rueckweg` kurz auf dem eigenen Gerät (RFC 8252 §7.3);
+//! die Hülle öffnet nur den Browser und reicht die Adresse weiter.
 //!
 //! **Wo was liegt.** Im Tresor steht bei diesen Konten das Refresh-Token — das
 //! Dauerhafte. Das Zugriffstoken (eine Stunde) gibt es nur hier im Speicher;
@@ -288,6 +288,52 @@ impl Kern {
         aendern(&mut profil);
         sperren(&self.anmeldungen.ersatz)?.insert(anbieter, profil);
         Ok(())
+    }
+
+    /// Liest `testanbieter.json` aus dem Datenverzeichnis und stellt damit
+    /// Google UND Microsoft auf einen nachgeahmten Dienst um
+    /// (`docs/oauth_testanbieter.py`). Für die Testbauten der Handy-Apps: Dort
+    /// gibt es keine Umgebungsvariablen, und so braucht weder Kotlin noch
+    /// Swift Testcode — die Datei legt der Prüfende ins Datenverzeichnis
+    /// (`adb shell run-as …`, `xcrun simctl get_app_container …`).
+    ///
+    /// Nur im Test-Bau vorhanden; im ausgelieferten Programm liest niemand
+    /// diese Datei.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn testanbieter_laden(&self, verzeichnis: &std::path::Path) {
+        #[derive(serde::Deserialize)]
+        struct Testanbieter {
+            dienst: String,
+            imap: (String, u16),
+            smtp: (String, u16),
+            benutzer: Option<String>,
+        }
+        let datei = verzeichnis.join("testanbieter.json");
+        let Ok(text) = std::fs::read_to_string(&datei) else {
+            return;
+        };
+        let angaben: Testanbieter = match serde_json::from_str(&text) {
+            Ok(angaben) => angaben,
+            Err(fehler) => {
+                tracing::error!(%fehler, datei = %datei.display(), "Testanbieter nicht lesbar");
+                return;
+            }
+        };
+        for anbieter in [Anbieter::Google, Anbieter::Microsoft] {
+            let ersetzt = self.anbieter_ersetzen(anbieter, |profil| {
+                profil.oauth.kennung = "test-kennung".to_owned();
+                profil.oauth.anmelde_adresse = format!("{}/anmelden", angaben.dienst);
+                profil.oauth.token_adresse = format!("{}/token", angaben.dienst);
+                profil.imap = angaben.imap.clone();
+                profil.smtp = angaben.smtp.clone();
+                profil.smtp_persoenlich = None;
+                profil.benutzer = angaben.benutzer.clone();
+            });
+            if let Err(fehler) = ersetzt {
+                tracing::error!(%fehler, "Testanbieter nicht eingesetzt");
+            }
+        }
+        tracing::warn!(dienst = %angaben.dienst, "Browser-Anmeldung geht an den Testanbieter");
     }
 
     /// Die Tokenquelle für das Backend eines Kontos. Hält den Kern nur
