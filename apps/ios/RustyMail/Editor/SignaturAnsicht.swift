@@ -8,6 +8,11 @@ struct SignaturAnsicht: UIViewRepresentable {
     let signatur: Signatur
 
     func makeUIView(context: Context) -> WKWebView {
+        Self.webAnsicht()
+    }
+
+    /// Die WebView der Vorschau, ohne SwiftUI-Kontext — damit sie sich prüfen lässt.
+    static func webAnsicht() -> WKWebView {
         let einstellung = WKWebViewConfiguration()
         einstellung.defaultWebpagePreferences.allowsContentJavaScript = false
         einstellung.websiteDataStore = .nonPersistent()
