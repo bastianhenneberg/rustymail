@@ -8,6 +8,12 @@ rust-version = "1.96"
 [dependencies]
 blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts", "svg", "woff", "floats"] }
 blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+# Dieselbe Fassung, die blitz-html mitbringt: Wir rufen den HTML-Zerleger
+# selbst auf, weil blitz-html XHTML-Mails sonst als XML zerlegt.
+html5ever.workspace = true
+# Dieselbe Fassung, die Blitz mitbringt; nur für die Schriftsammlung
+# (Ersatz für Arial, Helvetica & Co., siehe `ersatzschriften`).
+parley = { version = "0.14", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
 blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
 anyrender_vello_cpu = { version = "0.20", default-features = false }
