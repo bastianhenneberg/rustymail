@@ -606,6 +606,22 @@ mod tests {
         assert_eq!(sauber, roh);
     }
 
+    /// Ein offenes `<!--` im Stylesheet darf das Ende des Stylesheets nicht
+    /// verdecken: Hinter `</style>` wird wieder bereinigt, auch bei Marken
+    /// in Grossbuchstaben.
+    #[test]
+    fn offener_kommentar_im_stylesheet_schuetzt_keine_ereignisse() {
+        for stil in ["style", "STYLE", "Style"] {
+            let roh = format!("<{stil}><!-- </{stil}><img src=x onerror=alert(1)><p>x</p>");
+            let sauber = bereinigen(&roh);
+            assert!(
+                !sauber.to_ascii_lowercase().contains("onerror"),
+                "{stil}: {sauber}"
+            );
+            assert!(sauber.contains("<p>x</p>"), "{stil}: {sauber}");
+        }
+    }
+
     #[test]
     fn gewoehnliches_html_bleibt_unangetastet() {
         // Der wichtigere Prüfpunkt: Ein Bereiniger, der zu viel wegnimmt,
