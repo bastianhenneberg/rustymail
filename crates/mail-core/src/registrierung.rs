@@ -22,7 +22,7 @@ const GOOGLE_KENNUNG: &str = oder(option_env!("RUSTYMAIL_GOOGLE_KENNUNG"), "");
 /// Ebenda: das „Client-Secret".
 const GOOGLE_GEHEIMNIS: &str = oder(option_env!("RUSTYMAIL_GOOGLE_GEHEIMNIS"), "");
 /// Microsoft Entra → App-Registrierungen: die „Anwendungs-ID (Client)".
-const MICROSOFT_KENNUNG: &str = oder(option_env!("RUSTYMAIL_MICROSOFT_KENNUNG"), "");
+const MICROSOFT_KENNUNG: &str = oder(option_env!("RUSTYMAIL_MICROSOFT_KENNUNG"), "239b442e-39ae-41ed-a6a5-c5278165ba05");
 
 const fn oder(umgebung: Option<&'static str>, eingetragen: &'static str) -> &'static str {
     match umgebung {
