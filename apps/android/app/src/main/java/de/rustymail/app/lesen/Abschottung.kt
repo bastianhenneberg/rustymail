@@ -33,17 +33,39 @@ object Abschottung {
             """(?i)(?:\b(?:src|background|poster)\s*=\s*["']?\s*""" +
                 """|url\(\s*["']?\s*|\bsrcset\s*=\s*["']?[^"']*?)https?://""",
         )
-    private val KOPF = Regex("""(?i)<head\b[^>]*>""")
-    private val HTML = Regex("""(?i)<html\b[^>]*>""")
-    private val DOCTYPE = Regex("""(?i)^\s*<!doctype[^>]*>""")
+
+    /**
+     * Ein Doctype ganz vorn. Davor nur, was der HTML-Parser als Leerraum
+     * überliest — `\s` kennte auch den vertikalen Tab, und der ist Text:
+     * Danach zählte der Doctype nicht mehr, und unser `<head>` stünde im
+     * `<body>`. Der Doctype endet am ersten `>`, auch in Anführungszeichen.
+     */
+    private val DOCTYPE = Regex("""^[\t\n\u000C\r ]*<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
+
+    /** Was die App bei einem angetippten Link überhaupt öffnet — wie unter iOS. */
+    private val OEFFENBAR = setOf("http", "https", "mailto")
 
     /** Ob das HTML Bilder oder Hintergründe von fremden Servern lädt. */
     fun hatFremdes(html: String): Boolean = FREMD.containsMatchIn(html)
 
     /**
+     * Ob ein angetippter Link die App verlassen darf: nur Web und Mail.
+     * `intent:`, `file:`, `content:` und alles andere öffnet die App nicht —
+     * auch nicht nach Rückfrage.
+     */
+    fun oeffenbar(ziel: String): Boolean = ziel.substringBefore(':', "").lowercase() in OEFFENBAR
+
+    /**
      * Das bereinigte HTML des Kerns, fertig für die WebView: Inline-Bilder
      * umgeschrieben, eine CSP im Kopf. Ohne Zustimmung lässt die CSP nur
      * Inline-Bilder und `data:` zu.
+     *
+     * Der Kopf mit der CSP steht vor allem, was aus der Mail kommt (nur ihr
+     * Doctype bleibt davor, sonst fiele sie in den Quirks-Modus). Ihn im
+     * HTML der Mail zu suchen, ginge nicht: Bei `<head title=">">` landete
+     * die CSP im Attributwert, und dort gilt sie nicht. Der `<head>` der Mail
+     * kommt danach in den Modus „nach dem Kopf"; ihre `<style>` und `<title>`
+     * hängt der Parser trotzdem in den echten Kopf, die Darstellung bleibt.
      */
     fun vorbereiten(
         html: String,
@@ -57,11 +79,13 @@ object Abschottung {
                 "https://$CID_HOST/" + URLEncoder.encode(treffer.groupValues[1], UTF8)
             }
         // Die CSP gilt nur im <head>; ausserhalb verwirft die WebView sie.
-        val kopf = KOPF.find(umgeschrieben)
-        val davor = kopf ?: HTML.find(umgeschrieben) ?: DOCTYPE.find(umgeschrieben)
-        val einschub = if (kopf != null) meta else "<head>$meta</head>"
-        val stelle = davor?.range?.last?.plus(1) ?: 0
-        return umgeschrieben.replaceRange(stelle, stelle, einschub)
+        val stelle =
+            DOCTYPE
+                .find(umgeschrieben)
+                ?.range
+                ?.last
+                ?.plus(1) ?: 0
+        return umgeschrieben.replaceRange(stelle, stelle, "<head>$meta</head>")
     }
 
     /** Ohne Zustimmung nur Inline-Bilder und `data:`; Skript, Schriften, Formulare nie. */

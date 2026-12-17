@@ -156,6 +156,31 @@ struct AbschottungTests {
         #expect(Abschottung.nurBild(Anhanginhalt(dateiname: "a", medientyp: "image/png", inhalt: Data([1]))) != nil)
     }
 
+    /// Ein `>` in einem Attributwert beendet die Marke nicht: Wer den `<head>`
+    /// der Mail mit einem Muster sucht, setzt die CSP in den Wert. Unser Kopf
+    /// steht deshalb vor allem aus der Mail, davor höchstens ihr Doctype.
+    @Test func dieMailSchiebtDieRichtlinieNichtAusDemKopf() throws {
+        let erwartet = try NSRegularExpression(
+            pattern: #"(?i)^(?:<!doctype[^>]*>)?<head><meta http-equiv="Content-Security-Policy" content="[^"]*">"#
+        )
+        let mails = [
+            #"<head title=">"><body><img src="https://tracker.example/p.gif"></body>"#,
+            #"<html><head title='>'><title>x</title></head><body>a</body></html>"#,
+            #"<!DOCTYPE html><html lang="de"><head data-x="<head>"><body>b</body></html>"#,
+            "<!doctype html>\n<HEAD\ttitle='>'>c",
+            // Ein vertikaler Tab ist für HTML Text, kein Leerraum: Der Doctype zählt dann nicht.
+            "\u{0B}<!DOCTYPE html><head title='>'>d",
+        ]
+        for mail in mails {
+            let dokument = Abschottung.vorbereiten(mail, fremdeErlaubt: false)
+            let ganz = NSRange(location: 0, length: (dokument as NSString).length)
+            #expect(erwartet.firstMatch(in: dokument, range: ganz) != nil, "\(dokument)")
+        }
+        let mitDoctype = Abschottung.vorbereiten(#"<!DOCTYPE html><html><head title=">"></head><body>e</body></html>"#, fremdeErlaubt: false)
+        #expect(mitDoctype.hasPrefix("<!DOCTYPE html><head><meta http-equiv="))
+        #expect(Abschottung.vorbereiten("\u{0B}<!DOCTYPE html><p>f</p>", fremdeErlaubt: false).hasPrefix("<head><meta http-equiv="))
+    }
+
     @Test func regellisteIstJson() throws {
         let liste = try JSONSerialization.jsonObject(with: Data(Abschottung.regelliste.utf8)) as? [[String: Any]]
         #expect(liste?.count == 6)

@@ -160,12 +160,20 @@ private val ANTWORTARTEN =
         Schreibart.WEITERLEITEN to "Weiterleiten",
     )
 
-/** Ein Link verlässt die App erst nach Rückfrage, mit dem Ziel vor Augen. */
+/**
+ * Ein Link verlässt die App erst nach Rückfrage, mit dem Ziel vor Augen — und
+ * nur zu Web und Mail. Alles andere (`intent:`, `file:` …) bleibt ohne
+ * Rückfrage ungeöffnet, wie unter iOS.
+ */
 @Composable
 internal fun LinkRueckfrage(
     ziel: String,
     schliessen: () -> Unit,
 ) {
+    if (!Abschottung.oeffenbar(ziel)) {
+        LaunchedEffect(ziel) { schliessen() }
+        return
+    }
     val oeffner = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = schliessen,

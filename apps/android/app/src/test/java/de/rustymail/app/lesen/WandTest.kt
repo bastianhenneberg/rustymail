@@ -51,6 +51,27 @@ class WandTest {
         assertEquals(listOf("https://example.org/"), geoeffnet)
     }
 
+    /** Wie unter iOS: Nur Web und Mail verlassen die App; alles andere bleibt ungeöffnet, ohne Rückfrage. */
+    @Test
+    fun links_mit_fremdem_schema_gehen_nicht_an_die_rueckfrage() {
+        val fremde =
+            listOf(
+                "intent://scan/#Intent;scheme=zxing;package=com.example;end",
+                "file:///sdcard/Download/x.html",
+                "content://com.android.contacts/contacts",
+                "javascript:alert(1)",
+                "tel:+491234",
+                "market://details?id=com.example",
+                "data:text/html,x",
+            )
+        for (adresse in fremde) assertTrue(adresse, wand.shouldOverrideUrlLoading(null, anfrage(adresse)))
+        assertEquals(emptyList<String>(), geoeffnet)
+        for (adresse in listOf("http://example.org/", "HTTPS://example.org/a", "mailto:a@example.org")) {
+            assertTrue(wand.shouldOverrideUrlLoading(null, anfrage(adresse)))
+        }
+        assertEquals(listOf("http://example.org/", "HTTPS://example.org/a", "mailto:a@example.org"), geoeffnet)
+    }
+
     @Test
     fun das_dokument_kommt_nur_als_hauptseite_unter_der_basis_mit_csp_im_kopf() {
         // Vor dem Setzen: auch die Basis abgelehnt.
