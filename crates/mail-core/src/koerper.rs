@@ -1131,6 +1131,26 @@ mod tests {
         }
     }
 
+    /// Eine Marke ohne `>` verwirft der Browser am Schluss des Dokuments —
+    /// aber das bereinigte HTML bleibt nicht immer am Schluss: Ein Zitat in
+    /// der Antwort oder eine Signatur dahinter schliesst die offene Marke,
+    /// und ihr `onerror` gälte.
+    #[test]
+    fn eine_unbeendete_marke_verschwindet() {
+        for roh in [
+            r#"<p>a</p><img src=x onerror=boese()"#,
+            r#"<p>a</p><img src=x onerror="boese()"#,
+            r#"<p>a</p><a title="x>y" onclick=boese()"#,
+        ] {
+            let sauber = bereinigen(roh);
+            assert_eq!(sauber, "<p>a</p>", "{roh}");
+            for dahinter in [">", "\">", "<p>Zitat</p>"] {
+                let zusammen = format!("{sauber}{dahinter}");
+                assert!(ausfuehrbares(&zusammen).is_empty(), "{zusammen}");
+            }
+        }
+    }
+
     #[test]
     fn aus_html_wird_lesbarer_text() {
         let text = text_aus_html("<p>Guten Tag,</p><p>anbei das <b>Angebot</b>.</p>");
