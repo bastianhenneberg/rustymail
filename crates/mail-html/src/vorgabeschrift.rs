@@ -16,25 +16,61 @@
 //! 2. Nach dem Stil-Lauf bekommt jedes Element, dessen Liste keine Gattung
 //!    nennt, dieselbe Liste mit `sans-serif` dahinter ins Stilattribut.
 //!    Gibt es eine der genannten Schriften, ändert das nichts.
-
-use std::sync::LazyLock;
+//!
+//! Gattung und Schrift sind wählbar ([`Vorgabeschrift`], #11585): Wer es
+//! wie Firefox will, stellt „Mit Serifen“ ein.
 
 use blitz_dom::{BaseDocument, NodeId, UserAgentStylesheet};
 use style::values::computed::font::SingleFontFamily;
 
 use crate::{merkmalname, stil_mit};
 
-/// Schritt 1: die Vorgabeschrift für Elemente, die keine Schrift erben.
-pub(crate) fn blatt() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> =
-        LazyLock::new(|| UserAgentStylesheet::parse("html { font-family: sans-serif; }"));
-    &BLATT
+/// Die Gattung der Vorgabeschrift.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Gattung {
+    /// Wie Thunderbird (`font.default`).
+    #[default]
+    Serifenlos,
+    /// Wie Firefox und Blitz von sich aus.
+    MitSerifen,
 }
 
-/// Schritt 2: Listen ohne Gattung enden auf `sans-serif`. Braucht die
-/// Stile, kein Layout. Gibt zurück, ob sich etwas geändert hat — dann
+/// Die Schrift für Mails, die keine nennen — die Wahl aus den Einstellungen,
+/// wie in Thunderbird unter „Schriften“: eine Gattung, auf Wunsch eine
+/// bestimmte Schrift. Ohne Schrift gilt, was das System für die Gattung
+/// meldet (fontconfig).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Vorgabeschrift {
+    pub gattung: Gattung,
+    /// Familienname einer installierten Schrift ([`crate::installierte_schriften`]).
+    /// Fehlt sie, gilt die Gattung.
+    pub schrift: Option<String>,
+}
+
+impl Vorgabeschrift {
+    /// Die Liste als CSS, etwa `"Inter", sans-serif`.
+    fn liste(&self) -> String {
+        let gattung = match self.gattung {
+            Gattung::Serifenlos => "sans-serif",
+            Gattung::MitSerifen => "serif",
+        };
+        match self.schrift.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => format!("{}, {gattung}", als_zeichenkette(name)),
+            _ => gattung.to_owned(),
+        }
+    }
+}
+
+/// Schritt 1: die Vorgabeschrift für Elemente, die keine Schrift erben.
+pub(crate) fn blatt(vorgabe: &Vorgabeschrift) -> UserAgentStylesheet {
+    UserAgentStylesheet::parse(&format!("html {{ font-family: {}; }}", vorgabe.liste()))
+}
+
+/// Schritt 2: Listen ohne Gattung enden auf die Vorgabeschrift. Braucht
+/// die Stile, kein Layout. Gibt zurück, ob sich etwas geändert hat — dann
 /// müssen die Stile neu berechnet werden.
-pub(crate) fn gattung_nachtragen(dokument: &mut BaseDocument) -> bool {
+pub(crate) fn gattung_nachtragen(dokument: &mut BaseDocument, vorgabe: &Vorgabeschrift) -> bool {
+    let vorgabe = vorgabe.liste();
     let mut stile: Vec<(NodeId, String)> = Vec::new();
     for (knoten, inhalt) in dokument.tree().iter() {
         if !inhalt.is_element() {
@@ -59,8 +95,8 @@ pub(crate) fn gattung_nachtragen(dokument: &mut BaseDocument) -> bool {
             .collect();
         // `!important`: Sagt ein Blatt der Mail die Schrift mit
         // `!important`, schlägt nur ein ebenso wichtiges Stilattribut es.
-        // Die Liste ist dieselbe, nur mit der Gattung am Ende.
-        let zusatz = format!("font-family: {}, sans-serif !important", namen.join(", "));
+        // Die Liste ist dieselbe, nur mit der Vorgabe am Ende.
+        let zusatz = format!("font-family: {}, {vorgabe} !important", namen.join(", "));
         stile.push((knoten, stil_mit(dokument, knoten, &zusatz)));
     }
     if stile.is_empty() {
@@ -96,7 +132,22 @@ fn als_zeichenkette(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::als_zeichenkette;
+    use super::{Gattung, Vorgabeschrift, als_zeichenkette};
+
+    #[test]
+    fn vorgabe_als_liste() {
+        assert_eq!(Vorgabeschrift::default().liste(), "sans-serif");
+        let serif = Vorgabeschrift {
+            gattung: Gattung::MitSerifen,
+            schrift: Some("Noto Serif".to_owned()),
+        };
+        assert_eq!(serif.liste(), r#""Noto Serif", serif"#);
+        let leer = Vorgabeschrift {
+            gattung: Gattung::Serifenlos,
+            schrift: Some(" ".to_owned()),
+        };
+        assert_eq!(leer.liste(), "sans-serif");
+    }
 
     #[test]
     fn namen_werden_zu_zeichenketten() {

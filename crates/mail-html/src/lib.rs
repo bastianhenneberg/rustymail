@@ -23,6 +23,8 @@
 mod auswahl;
 mod hinting;
 mod vorgabeschrift;
+
+pub use vorgabeschrift::{Gattung, Vorgabeschrift};
 mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
@@ -84,6 +86,8 @@ pub struct Auftrag {
     /// links und rechts kleiner, bis sie passt ([`Seite::rand_einpassen`]) — ein Abstand soll
     /// nie der Grund für waagerechtes Rollen sein.
     pub rand: f32,
+    /// Die Schrift für Mails, die keine nennen (Einstellung, #11585).
+    pub vorgabeschrift: Vorgabeschrift,
 }
 
 /// Ein Streifen fertiger Pixel.
@@ -439,6 +443,13 @@ struct Abstand {
     seitlich: f32,
 }
 
+/// Was die Oberfläche für eine Seite wünscht ([`Auftrag::dunkel`],
+/// [`Auftrag::vorgabeschrift`]).
+struct Wunsch {
+    dunkel: bool,
+    vorgabeschrift: Vorgabeschrift,
+}
+
 /// Ein zerlegtes, gelayoutetes Dokument samt dem, woraus es entstand.
 struct Seite {
     dokument: BaseDocument,
@@ -457,6 +468,8 @@ struct Seite {
     rand: f32,
     /// Was die Oberfläche wollte ([`Auftrag::rand`]).
     rand_gewuenscht: f32,
+    /// Die Schrift für Mails ohne Schriftangabe ([`Auftrag::vorgabeschrift`]).
+    vorgabeschrift: Vorgabeschrift,
     fehlende: Vec<String>,
     /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
     hoehe_px: u32,
@@ -480,7 +493,10 @@ impl Seite {
             auftrag.bilder.clone(),
             breite_px(auftrag.breite, skala),
             skala,
-            auftrag.dunkel,
+            Wunsch {
+                dunkel: auftrag.dunkel,
+                vorgabeschrift: auftrag.vorgabeschrift.clone(),
+            },
             Vec::new(),
             Abstand {
                 gewuenscht: rand,
@@ -499,7 +515,7 @@ impl Seite {
             self.bilder.clone(),
             self.breite_px,
             self.skala,
-            self.dunkel_gewuenscht,
+            self.wunsch(),
             Vec::new(),
             Abstand {
                 gewuenscht: self.rand_gewuenscht,
@@ -577,10 +593,14 @@ impl Seite {
         bilder: HashMap<String, Arc<Vec<u8>>>,
         breite_px: u32,
         skala: f32,
-        dunkel_gewuenscht: bool,
+        wunsch: Wunsch,
         markiert: Vec<Markierung>,
         abstand: Abstand,
     ) -> Self {
+        let Wunsch {
+            dunkel: dunkel_gewuenscht,
+            vorgabeschrift: vorgabe,
+        } = wunsch;
         let Abstand {
             gewuenscht: rand_gewuenscht,
             seitlich: rand,
@@ -589,7 +609,7 @@ impl Seite {
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
         let mut blaetter = vec![
             UserAgentStylesheet::default_sheet(),
-            vorgabeschrift::blatt().clone(),
+            vorgabeschrift::blatt(&vorgabe),
             tabellenhilfe().clone(),
             ausrichtung().clone(),
             dunkle_vorgaben().clone(),
@@ -630,7 +650,7 @@ impl Seite {
         dokument.resolve_stylist(0.0);
         // Schrift wie in Thunderbird: Listen ohne Gattung enden serifenlos.
         // Die Zeilenhöhe hängt an der Schrift, also vorher neu berechnen.
-        if vorgabeschrift::gattung_nachtragen(&mut dokument) {
+        if vorgabeschrift::gattung_nachtragen(&mut dokument, &vorgabe) {
             dokument.resolve_stylist(0.0);
         }
         zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
@@ -645,11 +665,20 @@ impl Seite {
             dunkel_gewuenscht,
             rand,
             rand_gewuenscht,
+            vorgabeschrift: vorgabe,
             fehlende: anbieter.fehlende(),
             hoehe_px: 0,
             zeichen_px: 0,
             zuletzt: 0,
             markiert,
+        }
+    }
+
+    /// Was die Oberfläche wollte, für einen Neubau.
+    fn wunsch(&self) -> Wunsch {
+        Wunsch {
+            dunkel: self.dunkel_gewuenscht,
+            vorgabeschrift: self.vorgabeschrift.clone(),
         }
     }
 
@@ -659,6 +688,7 @@ impl Seite {
             && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
             && self.dunkel_gewuenscht == auftrag.dunkel
             && self.rand_gewuenscht == randbreite(auftrag.rand)
+            && self.vorgabeschrift == auftrag.vorgabeschrift
     }
 
     /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
@@ -703,7 +733,7 @@ impl Seite {
             self.bilder.clone(),
             self.breite_px,
             self.skala,
-            self.dunkel_gewuenscht,
+            self.wunsch(),
             markieren.clone(),
             Abstand {
                 gewuenscht: self.rand_gewuenscht,
@@ -747,7 +777,7 @@ impl Seite {
                     self.bilder.clone(),
                     breite_px,
                     skala,
-                    self.dunkel_gewuenscht,
+                    self.wunsch(),
                     Vec::new(),
                     Abstand {
                         gewuenscht: self.rand_gewuenscht,
@@ -1872,12 +1902,30 @@ fn schriften() -> FontContext {
     SCHRIFTEN
         .get_or_init(|| {
             let mut kontext = FontContext::default();
+            let mut namen: Vec<String> = kontext
+                .collection
+                .family_names()
+                .map(str::to_owned)
+                .collect();
+            namen.sort_by_key(|name| name.to_lowercase());
+            namen.dedup();
+            let _ = INSTALLIERT.set(namen);
             ersatzschriften(&mut kontext.collection);
             Mutex::new(kontext)
         })
         .lock()
         .map(|kontext| kontext.clone())
         .unwrap_or_default()
+}
+
+static INSTALLIERT: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Die Familiennamen der installierten Schriften, nach dem Alphabet — zur
+/// Wahl der [`Vorgabeschrift`]. Ohne die Ersatznamen (Arial, Calibri …),
+/// die es nur in der Mailansicht gibt.
+pub fn installierte_schriften() -> &'static [String] {
+    drop(schriften());
+    INSTALLIERT.get().map_or(&[], Vec::as_slice)
 }
 
 /// Schriften, die Mails beim Namen nennen und die es auf Linux meist nicht
@@ -2117,6 +2165,7 @@ mod tests {
             bilder,
             dunkel: false,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag);
         let darstellung = seite.darstellen(&auftrag);
@@ -2210,6 +2259,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel: false,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         // Dieselbe Seite, nur neu ausgelegt — wie beim Ziehen am Fenster.
@@ -2254,6 +2304,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel: false,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         let schmal = seite.darstellen(&auftrag(300.0));
@@ -2542,6 +2593,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         Seite::neu(&auftrag).darstellen(&auftrag)
     }
@@ -2630,6 +2682,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let seite = Seite::neu(&auftrag(false));
         assert!(seite.passt(&auftrag(false)));
@@ -2849,6 +2902,85 @@ mod tests {
         assert!(schrift("Vorformatiert") == mono, "pre nicht dicktengleich");
     }
 
+    /// Die Wahl aus den Einstellungen kommt an (#11585): „Mit Serifen“
+    /// setzt Mails ohne Schriftangabe in Serif, eine gewählte Schrift geht
+    /// vor. Was die Mail selbst nennt, bleibt.
+    #[test]
+    fn vorgabeschrift_aus_dem_auftrag() {
+        use parley::fontique::GenericFamily;
+        let html = r#"<body><p>Ohneangabe</p><p style="font-family:Unbekannt">Unbekannt</p>
+            <p style="font-family:sans-serif">Gattungsans</p>
+            <p style="font-family:serif">Gattungserif</p>
+            <p style="font-family:monospace">Gattungmono</p></body>"#;
+        let mit = |vorgabe: Vorgabeschrift| {
+            let auftrag = Auftrag {
+                html: Arc::from(html),
+                breite: 600.0,
+                skala: 1.0,
+                bilder: HashMap::new(),
+                dunkel: false,
+                rand: 0.0,
+                vorgabeschrift: vorgabe,
+            };
+            let mut seite = Seite::neu(&auftrag);
+            seite.darstellen(&auftrag);
+            schrift_je_wort(&seite)
+        };
+        let serif = mit(Vorgabeschrift {
+            gattung: Gattung::MitSerifen,
+            schrift: None,
+        });
+        assert!(serif["Ohneangabe"] == serif["Gattungserif"]);
+        assert!(serif["Unbekannt"] == serif["Gattungserif"]);
+        assert!(serif["Gattungsans"] != serif["Gattungserif"]);
+
+        // Eine bestimmte Schrift: die dicktengleiche des Systems, damit sie
+        // sich von beiden Gattungen unterscheidet.
+        let mut kontext = schriften();
+        let kennung = kontext
+            .collection
+            .generic_families(GenericFamily::Monospace)
+            .next()
+            .expect("eine dicktengleiche Schrift");
+        let name = kontext
+            .collection
+            .family_name(kennung)
+            .expect("Name")
+            .to_owned();
+        assert!(installierte_schriften().contains(&name));
+        let gewaehlt = mit(Vorgabeschrift {
+            gattung: Gattung::Serifenlos,
+            schrift: Some(name),
+        });
+        assert!(gewaehlt["Ohneangabe"] == gewaehlt["Gattungmono"]);
+        assert!(gewaehlt["Unbekannt"] == gewaehlt["Gattungmono"]);
+        assert!(gewaehlt["Gattungsans"] != gewaehlt["Gattungmono"]);
+    }
+
+    /// Ändert sich nur die Vorgabeschrift, wird die Seite neu gebaut — die
+    /// offene Mail folgt der Einstellung sofort.
+    #[test]
+    fn neue_vorgabeschrift_baut_neu() {
+        let auftrag = Auftrag {
+            html: Arc::from("<p>x</p>"),
+            breite: 200.0,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
+        };
+        let seite = Seite::neu(&auftrag);
+        assert!(seite.passt(&auftrag));
+        assert!(!seite.passt(&Auftrag {
+            vorgabeschrift: Vorgabeschrift {
+                gattung: Gattung::MitSerifen,
+                schrift: None,
+            },
+            ..auftrag.clone()
+        }));
+    }
+
     /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
     /// (#11545): Bei Liberation Sans (Ersatz für Arial) in 16 px 19 statt
     /// 18 Punkte, in 10 px 13 statt 11. Auch eine Leerzeile aus einem
@@ -2934,6 +3066,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel: false,
             rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let darstellung =
             futures_executor::block_on(zeichner.zeichnen("n1".to_owned(), auftrag)).unwrap();
@@ -3138,6 +3271,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel: false,
             rand,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag);
         let darstellung = seite.darstellen(&auftrag);
@@ -3348,6 +3482,7 @@ mod tests {
             bilder: HashMap::new(),
             dunkel: false,
             rand: RAND,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag(610.0));
         assert_eq!(

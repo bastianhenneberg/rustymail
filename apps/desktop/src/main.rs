@@ -16,6 +16,7 @@ mod browseranmeldung;
 mod editor;
 mod entwuerfe;
 mod lesetext;
+mod mailschrift;
 mod markieren;
 mod signatur;
 mod tresor;
@@ -33,6 +34,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::select::{Select, SelectEvent};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
@@ -1137,6 +1139,11 @@ struct Postfach {
     hinweis: Option<String>,
     /// Hell, Dunkel oder wie das System.
     farbmodus: Farbmodus,
+    /// Die Schrift für Mails ohne Schriftangabe (`mailschrift.rs`).
+    mailschrift: mail_html::Vorgabeschrift,
+    /// Die Schriftauswahl der Einstellungen, angelegt beim ersten Öffnen
+    /// (die Liste der Schriften braucht einen Suchlauf), samt Abo.
+    schriftauswahl: Option<(Entity<mailschrift::Schriftauswahl>, Subscription)>,
     /// Systembenachrichtigung bei neuer Post, an oder aus.
     benachrichtigungen: benachrichtigung::Benachrichtigungen,
     /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
@@ -1254,6 +1261,8 @@ impl Postfach {
             einstellungen: None,
             hinweis,
             farbmodus: Farbmodus::gespeichert(),
+            mailschrift: mailschrift::lesen_aus(&mailschrift::datei(&datenverzeichnis())),
+            schriftauswahl: None,
             benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
                 &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
             ),
@@ -1697,6 +1706,43 @@ impl Postfach {
             ));
         }
         cx.notify();
+    }
+
+    /// Die Schriftwahl aus den Einstellungen (#11585): sofort anwenden — die
+    /// offenen Originale werden neu angefordert —, dann merken.
+    fn mailschrift_waehlen(&mut self, vorgabe: mail_html::Vorgabeschrift, cx: &mut Context<Self>) {
+        if self.mailschrift == vorgabe {
+            return;
+        }
+        self.mailschrift = vorgabe;
+        for original in self.originale.values_mut() {
+            original.angefordert = Default::default();
+        }
+        if let Err(fehler) =
+            mailschrift::speichern_in(&self.mailschrift, &mailschrift::datei(&datenverzeichnis()))
+        {
+            tracing::warn!(%fehler, "Mailschrift nicht gespeichert");
+            self.hinweis = Some(format!(
+                "Schrift gilt bis zum Beenden — speichern ging nicht: {fehler}"
+            ));
+        }
+        cx.notify();
+    }
+
+    fn schriftauswahl_anlegen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.schriftauswahl.is_some() {
+            return;
+        }
+        let auswahl = mailschrift::auswahl(&self.mailschrift, window, cx);
+        let abo = cx.subscribe(&auswahl, |dies, _, ereignis, cx| {
+            let SelectEvent::Confirm(wert) = ereignis;
+            let vorgabe = mail_html::Vorgabeschrift {
+                gattung: dies.mailschrift.gattung,
+                schrift: mailschrift::schrift_aus_auswahl(wert.as_ref()),
+            };
+            dies.mailschrift_waehlen(vorgabe, cx);
+        });
+        self.schriftauswahl = Some((auswahl, abo));
     }
 
     /// Liest die Ereignisse des Kerns im Faden der Oberfläche. Kommen mehrere
@@ -2897,15 +2943,7 @@ impl Postfach {
 
         let empfang = self.zeichner.zeichnen(
             nachricht_id.clone(),
-            mail_html::Auftrag {
-                html: Arc::from(html),
-                breite,
-                skala,
-                bilder,
-                dunkel,
-                // Abstand zur Kante der Spalte wie im Webmailer (#11580).
-                rand: mail_html::RAND,
-            },
+            original_auftrag(html, breite, skala, bilder, dunkel, &self.mailschrift),
         );
         cx.spawn_in(window, async move |dies, cx| {
             // Abgebrochen heisst: ein neuerer Auftrag hat diesen überholt.
@@ -3078,6 +3116,7 @@ impl Postfach {
         // Wird gerade gesendet, bleibt die Maske dahinter stehen.
         self.schreiben_schliessen(window, cx);
         self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
+        self.schriftauswahl_anlegen(window, cx);
         self.signaturformular.leeren(window, cx);
         let Some(konto_id) = konto_id else {
             self.felder.leeren(window, cx);
@@ -5478,6 +5517,56 @@ impl Postfach {
         }
         liste = liste.child(darstellung);
 
+        // Schrift für Mails ohne Schriftangabe (#11585): wie Thunderbird
+        // unter „Schriften“ — Gattung, auf Wunsch eine bestimmte Schrift.
+        let mut schrift = v_flex()
+            .gap_1()
+            .mt_4()
+            .pt_4()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(ueberschrift("Schrift in Mails", cx));
+        for (nummer, (gattung, beschriftung)) in [
+            (mail_html::Gattung::Serifenlos, "Serifenlos"),
+            (mail_html::Gattung::MitSerifen, "Mit Serifen"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            schrift = schrift.child(
+                h_flex().child(
+                    Button::new(("mailschrift", nummer))
+                        .ghost()
+                        .small()
+                        .selected(self.mailschrift.gattung == gattung)
+                        .label(beschriftung)
+                        .on_click(cx.listener(move |dies, _, _window, cx| {
+                            let vorgabe = mail_html::Vorgabeschrift {
+                                gattung,
+                                schrift: dies.mailschrift.schrift.clone(),
+                            };
+                            dies.mailschrift_waehlen(vorgabe, cx)
+                        })),
+                ),
+            );
+        }
+        if let Some((auswahl, _)) = &self.schriftauswahl {
+            schrift = schrift.child(
+                div().pt_1().max_w(px(260.0)).child(
+                    Select::new(auswahl)
+                        .small()
+                        .placeholder(mailschrift::SYSTEMSTANDARD)
+                        .menu_width(px(320.0))
+                        .search_placeholder("Schrift suchen"),
+                ),
+            );
+        }
+        schrift = schrift.child(leise(
+            "Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos.",
+            cx,
+        ));
+        liste = liste.child(schrift);
+
         // Benachrichtigungen: wie die Darstellung Sache des Geräts.
         let mut benachrichtigungen = v_flex()
             .gap_1()
@@ -6381,6 +6470,28 @@ fn tabellenzeile(zellen: &[String], kopfzeile: bool) -> Div {
 /// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
 /// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
 /// Kern es als Parameter nimmt und nie selbst bestimmt.
+/// Der Auftrag an den Zeichner für die Originalansicht einer Mail.
+fn original_auftrag(
+    html: String,
+    breite: f32,
+    skala: f32,
+    bilder: HashMap<String, Arc<Vec<u8>>>,
+    dunkel: bool,
+    mailschrift: &mail_html::Vorgabeschrift,
+) -> mail_html::Auftrag {
+    mail_html::Auftrag {
+        html: Arc::from(html),
+        breite,
+        skala,
+        bilder,
+        dunkel,
+        // Abstand zur Kante der Spalte wie im Webmailer (#11580).
+        rand: mail_html::RAND,
+        // Die Wahl aus den Einstellungen (#11585).
+        vorgabeschrift: mailschrift.clone(),
+    }
+}
+
 fn datenverzeichnis() -> String {
     std::env::var("XDG_DATA_HOME")
         .map(|basis| format!("{basis}/rustymail"))
@@ -6416,6 +6527,26 @@ mod tests {
         ] {
             assert!(!aus_dem_netz(quelle), "{quelle}");
         }
+    }
+
+    /// Die Schriftwahl aus den Einstellungen geht mit jedem Auftrag an den
+    /// Zeichner (#11585).
+    #[test]
+    fn original_auftrag_traegt_die_mailschrift() {
+        let vorgabe = mail_html::Vorgabeschrift {
+            gattung: mail_html::Gattung::MitSerifen,
+            schrift: Some("Noto Serif".to_owned()),
+        };
+        let auftrag = original_auftrag(
+            "<p>x</p>".to_owned(),
+            300.0,
+            1.0,
+            HashMap::new(),
+            false,
+            &vorgabe,
+        );
+        assert_eq!(auftrag.vorgabeschrift, vorgabe);
+        assert_eq!(auftrag.rand, mail_html::RAND);
     }
 
     #[test]
