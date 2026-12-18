@@ -135,6 +135,14 @@ pub(crate) fn zahl_ungelesen(theme: &Theme) -> Hsla {
     }
 }
 
+/// Die Schrift eines Suchtreffers auf seiner getönten Fläche. In
+/// „Bienenstock“ die volle Schriftfarbe: Im Ausschnitt ist der Text gedämpft,
+/// und gedämpft hält er dort den Kontrast nicht. In „Standard“ wie bisher die
+/// des umgebenden Textes.
+pub(crate) fn trefferschrift(theme: &Theme) -> Option<Hsla> {
+    ist_bienenstock(theme).then_some(theme.foreground)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,8 +242,12 @@ mod tests {
                 t.secondary_active,
                 4.5,
             ));
-            let treffer = t.background.blend(t.warning.opacity(0.28));
-            paare.push(("Suchtreffer".into(), t.foreground, treffer, 4.5));
+            // Ohne eigene Farbe stünde der Treffer im Ausschnitt gedämpft da.
+            let treffer = trefferschrift(&t).unwrap_or(t.muted_foreground);
+            for (zeile, hinten) in [("", t.background), (", offene Zeile", aktiv(t.background))] {
+                let grund = hinten.blend(t.warning.opacity(0.28));
+                paare.push((format!("Suchtreffer{zeile}"), treffer, grund, 4.5));
+            }
             let markiert = t.background.blend(t.selection);
             paare.push(("markierter Text".into(), t.foreground, markiert, 4.5));
             for (flaeche, hinten) in flaechen {

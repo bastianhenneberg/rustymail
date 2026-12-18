@@ -3968,6 +3968,7 @@ impl Postfach {
         let theme = cx.theme();
         let hervorhebung = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
+            color: farbschema::trefferschrift(theme),
             background_color: Some(theme.warning.opacity(0.28)),
             ..Default::default()
         };
