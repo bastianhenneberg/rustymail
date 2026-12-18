@@ -1,8 +1,11 @@
 package de.rustymail.app
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import de.rustymail.app.aktualisierung.Aktualisierung
+import de.rustymail.app.aktualisierung.releaseListe
 import de.rustymail.app.kern.AnmeldeDienst
 import de.rustymail.app.kern.Benachrichtigungen
 import de.rustymail.app.kern.Browserlauf
@@ -70,6 +73,18 @@ class AppGraph(
     val quittungen = Quittungen()
 
     val bereich = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Ob es bei GitHub eine neuere Fassung der App gibt. */
+    val aktualisierung =
+        Aktualisierung(
+            app =
+                kontext.packageManager
+                    .getPackageInfo(kontext.packageName, 0)
+                    .versionName
+                    .orEmpty(),
+            bereich = bereich,
+            uhr = SystemClock::elapsedRealtime,
+        ) { releaseListe(io) }
 
     /** Ob neue Post sich meldet — wie die Darstellung eine eigene Datei. */
     val benachrichtigungen = Benachrichtigungen(File(kontext.filesDir, "benachrichtigungen"))

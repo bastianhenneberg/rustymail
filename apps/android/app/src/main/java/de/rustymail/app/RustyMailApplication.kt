@@ -21,6 +21,7 @@ class RustyMailApplication : Application() {
                     graph.vorn = true
                     graph.postmelder.gesehen()
                     graph.wache.vordergrund()
+                    graph.aktualisierung.nachsehen()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {

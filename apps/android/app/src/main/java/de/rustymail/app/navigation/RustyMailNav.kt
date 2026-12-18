@@ -162,6 +162,7 @@ private fun Postfach(
             PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
+    val neuere by graph.aktualisierung.neuere.collectAsStateWithLifecycle()
     navigation.eingangWunsch?.let { ziel ->
         LaunchedEffect(ziel) {
             postfach.eingangZeigen(ziel.kontoId, ziel.ordnerId)
@@ -237,7 +238,7 @@ private fun Postfach(
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
             }
         }
-    PostfachScreen(zustand, aktionen)
+    PostfachScreen(zustand, aktionen, neuere)
 }
 
 @Composable
