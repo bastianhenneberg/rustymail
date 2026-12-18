@@ -1202,6 +1202,11 @@ fn hoehen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
 /// 5. **`width:100%` an einer Zelle** heisst im Browser: den ganzen Rest. Die
 ///    anderen Spalten werden so schmal, wie ihr Inhalt es zulässt. Blitz
 ///    verteilte stattdessen nach Inhalt (GitHub, Spalte „Job“).
+/// 6. **Die Tabelle hat das letzte Wort.** Nennt sie `width:580px` und ihre
+///    Zelle 564 samt zweimal 16 Punkten Polster, bleibt es im Browser bei 580;
+///    die Zelle gibt nach. Bei Blitz wurden es 596 (Foundation-Vorlage von
+///    Hetzner, Bug #1911); dasselbe gilt für eine Tabelle mit `width:100%`. Jede Spalte gibt anteilig nach, keine unter ihre
+///    Mindestbreite.
 ///
 /// Gesetzt wird jeweils die Zelle der ERSTEN Zeile; nur die liest Blitz.
 /// Nicht angefasst wird, was ein Browser anders auflösen würde, als Blitz es
@@ -1322,6 +1327,38 @@ fn breiten_pruefen(
             }
         }
 
+        // Feste Spalten, die zusammen mehr wollen, als die Tabelle sich gibt.
+        if let Some(mindest) = mindest
+            && eigene_breite
+            && prozent.iter().all(|&anteil| anteil == 0.0)
+            && erste.len() == spalten
+            && erste
+                .iter()
+                .all(|zelle| matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0))
+        {
+            let wunsch: Vec<f32> = erste
+                .iter()
+                .map(|zelle| (laenge[zelle.spalte] + zelle.zugabe).max(mindest[zelle.spalte]))
+                .collect();
+            let summe: f32 = wunsch.iter().sum();
+            let enge: f32 = mindest.iter().sum();
+            let innen = zustehende_breite(dokument, tabelle) - abstaende;
+            if innen > 0.0 && summe > innen + 0.5 && enge <= innen && summe > enge {
+                let teil = (innen - enge) / (summe - enge);
+                for (zelle, wunsch) in erste.iter().zip(&wunsch) {
+                    let eng = mindest[zelle.spalte];
+                    let anteil = (eng + (wunsch - eng) * teil) / innen;
+                    let breite = prozentbreite(anteil, abstaende);
+                    markieren.push((
+                        zelle.knoten,
+                        "style",
+                        stil_mit(dokument, zelle.knoten, &breite),
+                    ));
+                }
+                continue;
+            }
+        }
+
         if eigene_breite && prozent.iter().any(|&anteil| anteil > 0.0) {
             // Gehen die grössten Werte je Spalte über 100 %, zählt wie bisher
             // die erste Zeile allein, wenn sie für sich aufgeht.
@@ -1439,6 +1476,67 @@ fn messtabellen(dokument: &BaseDocument) -> Vec<NodeId> {
         fest || (mehrspaltig && ganz)
     });
     tabellen
+}
+
+/// Wie breit der Inhalt einer Tabelle sein darf, von aussen gesehen.
+///
+/// Das Layout allein sagt es nicht: Steht eine Tabelle mit `width:100%` in
+/// einer mit 580 Punkten und verlangt ihre Zelle 596, hat Blitz beide schon
+/// gedehnt. Deshalb zählt auf dem Weg nach oben auch jede feste Breite,
+/// abzüglich Polster und Rahmen dazwischen. An einer Zelle neben anderen ist
+/// Schluss: Deren Breite hängt am Inhalt der Nachbarn.
+fn zustehende_breite(dokument: &BaseDocument, tabelle: NodeId) -> f32 {
+    use style::values::computed::Size;
+    let mut schmalste = f32::INFINITY;
+    let mut zugabe = 0.0;
+    let mut naechster = Some(tabelle);
+    while let Some(knoten) = naechster.and_then(|knoten| dokument.get_node(knoten)) {
+        let layout = knoten.unrounded_layout();
+        zugabe +=
+            layout.padding.left + layout.padding.right + layout.border.left + layout.border.right;
+        let name = tagname(dokument, knoten.id);
+        // Zeilen, Zeilengruppen und der Dokumentknoten haben bei Blitz keine
+        // eigene Grösse (0).
+        if layout.size.width > 0.0 {
+            schmalste = schmalste.min(layout.size.width - zugabe);
+        }
+        let breite = knoten
+            .primary_styles()
+            .map(|stil| stil.get_position().width.clone());
+        match (name.as_deref(), breite) {
+            (Some("td" | "th"), _) => {
+                let allein = knoten
+                    .parent
+                    .and_then(|zeile| dokument.get_node(zeile))
+                    .is_some_and(|zeile| {
+                        zeile
+                            .children
+                            .iter()
+                            .filter(|&&kind| {
+                                dokument.get_node(kind).is_some_and(|k| k.is_element())
+                            })
+                            .count()
+                            == 1
+                    });
+                if !allein {
+                    break;
+                }
+            }
+            // Vorgabe für Tabellen ist `border-box`: Polster und Rahmen
+            // stecken in der Breite.
+            (Some("table"), Some(Size::LengthPercentage(wert))) => {
+                if let Some(laenge) = wert.0.to_length() {
+                    schmalste = schmalste.min(laenge.px() - zugabe);
+                    break;
+                }
+            }
+            // Eine Tabelle ohne Breite richtet sich nach ihrem Inhalt.
+            (Some("table"), _) => break,
+            _ => {}
+        }
+        naechster = knoten.parent;
+    }
+    schmalste
 }
 
 /// `width` für eine Zelle, die aussen so breit sein soll.
@@ -3630,6 +3728,44 @@ mod tests {
         let zellen = zellen(&seite);
         assert!(zellen[1].1 > 80.0, "{zellen:?}");
         assert!(zellen[0].1 >= zellen[1].1 + 10.0, "{zellen:?}");
+    }
+
+    /// Foundation (Hetzner): Die Tabelle sagt 580, ihre Zelle 564 samt zweimal
+    /// 16 Punkten Polster. Im Browser gilt die Tabelle (Bug #1911).
+    #[test]
+    fn feste_zellen_sprengen_die_feste_tabelle_nicht() {
+        // Genau so steht es bei Hetzner: 100 % in einer Zelle, die allein in
+        // einer Tabelle mit 580 Punkten steht.
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table style="width:580px;border:1px solid;border-collapse:collapse"><tr><td style="padding:0">
+               <table style="width:100%;border-collapse:collapse"><tr><th style="width:564px;padding:16px">Wort</th></tr></table></td></tr></table></body>"#,
+            700.0,
+            HashMap::new(),
+        );
+        assert!(
+            zellen(&seite).iter().all(|(_, breite)| *breite == 578.0),
+            "{:?}",
+            zellen(&seite)
+        );
+        for (tabelle, zellbreiten, erwartet) in [
+            ("580px", &[564][..], &[580.0][..]),
+            ("580px", &[400, 400], &[290.0, 290.0]),
+            ("100%", &[564], &[580.0]),
+        ] {
+            let zeile: String = zellbreiten
+                .iter()
+                .map(|breite| format!(r#"<th style="width:{breite}px;padding:16px">Wort</th>"#))
+                .collect();
+            let (seite, _) = darstellen_mit(
+                &format!(
+                    r#"<body style="margin:0;font:16px/20px Arial"><div style="width:580px"><table style="width:{tabelle};border-collapse:collapse"><tr>{zeile}</tr></table></div></body>"#
+                ),
+                700.0,
+                HashMap::new(),
+            );
+            let breiten: Vec<f32> = zellen(&seite).iter().map(|(_, breite)| *breite).collect();
+            assert_eq!(breiten, erwartet);
+        }
     }
 
     /// Eine feste Breite, in die ihr Inhalt passt, bleibt, wie sie ist.
