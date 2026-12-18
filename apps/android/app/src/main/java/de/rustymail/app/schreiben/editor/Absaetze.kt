@@ -6,6 +6,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -75,7 +76,7 @@ internal fun absaetzeDarstellen(
     // leeren letzten Zeile bleibt der Umbruch: Er setzt die Zeile, in der
     // dann die Marke steht.
     val letzteLeer = zeilen > 1 && orte[zeilen - 1].ende == orte[zeilen - 1].anfang
-    val absatzstile = Array(zeilen) { absatzstil(formtext.bloecke[it], orte[it], stil) }
+    val absatzstile = Array(zeilen) { absatzstil(formtext.bloecke[it], orte[it], stil, mitBild(formtext, orte[it])) }
     var erste = 0
     while (erste < zeilen) {
         var letzte = erste
@@ -93,11 +94,24 @@ internal fun absaetzeDarstellen(
 /** Steht in der Darstellung für den Umbruch zwischen zwei Absätzen. */
 internal const val UNSICHTBAR = "\u200B"
 
-/** Einzug und Ausrichtung einer Zeile — gleiche Zeilen teilen sich einen Absatzstil. */
+/** Steht in der Zeile ein Bild? */
+private fun mitBild(
+    formtext: Formtext,
+    ort: Zeile,
+): Boolean = (ort.anfang until ort.ende).any { formtext.formen[it].bild != null }
+
+/**
+ * Einzug, Ausrichtung und Zeilenhöhe einer Zeile — gleiche Zeilen teilen
+ * sich einen Absatzstil. Eine Zeile [mitBild] bekommt keine feste Höhe:
+ * Compose setzt sie für jede Zeile des Absatzes gleich, und das Bild
+ * (ein Zeichen mit großer Schrift, siehe [darstellen]) läge über den
+ * nächsten Zeilen. Ohne sie wird die Zeile so hoch wie ihr Inhalt.
+ */
 private fun absatzstil(
     block: Blockform,
     ort: Zeile,
     stil: Feldstil,
+    mitBild: Boolean,
 ): ParagraphStyle {
     val einzugDp = block.zitat.toFloat() * ZITATEINZUG_DP + (block.listenebene?.toFloat() ?: 0f) * LISTENEINZUG_DP
     val ausrichtung =
@@ -112,6 +126,7 @@ private fun absatzstil(
     return ParagraphStyle(
         textAlign = ausrichtung,
         textIndent = TextIndent(firstLine = ersteZeile.sp, restLine = (ersteZeile + haengend).sp),
+        lineHeight = if (mitBild) TextUnit.Unspecified else stil.zeilenhoehe,
     )
 }
 

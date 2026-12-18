@@ -2,11 +2,14 @@ package de.rustymail.app.schreiben.editor
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 
 /** Was die Darstellung vom Bildschirm wissen muss. */
 data class Feldstil(
     /** Grundschrift in sp. */
     val schrift: Float,
+    /** Zeilenhöhe der Grundschrift; gilt für jeden Absatz ohne Bild. */
+    val zeilenhoehe: TextUnit = TextUnit.Unspecified,
     val dichte: Density,
     val verweisfarbe: Color,
     val markenfarbe: Color,

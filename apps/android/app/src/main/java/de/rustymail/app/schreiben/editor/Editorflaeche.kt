@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Abschottung
 import de.rustymail.app.lesen.Mailblatt
@@ -158,16 +159,20 @@ private fun Textteil(
     val schrift = MaterialTheme.typography.bodyLarge
     val html by rememberUpdatedState(beiHtml)
     var breiteDp by remember(feld) { mutableFloatStateOf(0f) }
+    // Hier gelesen, nicht erst im SideEffect: Nur so setzt eine neue Breite
+    // den Stil neu (dort gelesen beobachtet Compose sie nicht).
+    val breite = breiteDp
     SideEffect {
         val stil =
             Feldstil(
                 schrift = schrift.fontSize.value,
+                zeilenhoehe = schrift.lineHeight,
                 dichte = dichte,
                 verweisfarbe = farben.primary,
                 markenfarbe = farben.onSurfaceVariant,
                 textfarbe = farben.onSurface,
                 dunkel = dunkel,
-                breiteDp = breiteDp,
+                breiteDp = breite,
                 bildmasse = editor::bildmasse,
             )
         if (feld.stil != stil) feld.stil = stil
@@ -184,7 +189,9 @@ private fun Textteil(
         state = feld.zustand,
         inputTransformation = feld.eingabe,
         outputTransformation = feld.darstellung,
-        textStyle = schrift.copy(color = farben.onSurface),
+        // Die Zeilenhöhe steht in den Absätzen (siehe absaetzeDarstellen): Hier
+        // gesetzt, zwänge Compose auch eine Zeile mit Bild auf sie.
+        textStyle = schrift.copy(color = farben.onSurface, lineHeight = TextUnit.Unspecified),
         cursorBrush = SolidColor(farben.primary),
         onTextLayout = { ergebnis -> feld.layout = ergebnis },
         decorator =
