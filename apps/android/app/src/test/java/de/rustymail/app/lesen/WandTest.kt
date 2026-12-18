@@ -18,23 +18,6 @@ class WandTest {
             verweis = { geoeffnet += it },
         )
 
-    private fun anfrage(
-        adresse: String,
-        hauptseite: Boolean = false,
-    ) = object : WebResourceRequest {
-        override fun getUrl(): Uri = Uri.parse(adresse)
-
-        override fun isForMainFrame() = hauptseite
-
-        override fun isRedirect() = false
-
-        override fun hasGesture() = false
-
-        override fun getMethod() = "GET"
-
-        override fun getRequestHeaders() = emptyMap<String, String>()
-    }
-
     @Test
     fun jede_anfrage_bekommt_eine_antwort_unbekanntes_eine_leere_403() {
         for (adresse in listOf("https://example.org/x.png", "file:///etc/hosts", "content://a/b", "data:,x")) {
@@ -98,5 +81,24 @@ class WandTest {
             403,
             wand.shouldInterceptRequest(null, anfrage("https://example.org/", hauptseite = true)).statusCode,
         )
+    }
+
+    companion object {
+        fun anfrage(
+            adresse: String,
+            hauptseite: Boolean = false,
+        ) = object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(adresse)
+
+            override fun isForMainFrame() = hauptseite
+
+            override fun isRedirect() = false
+
+            override fun hasGesture() = false
+
+            override fun getMethod() = "GET"
+
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
     }
 }

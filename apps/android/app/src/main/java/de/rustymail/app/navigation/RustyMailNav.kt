@@ -41,9 +41,6 @@ import de.rustymail.app.kern.Ziel
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
-import de.rustymail.app.lesen.OriginalAktionen
-import de.rustymail.app.lesen.OriginalScreen
-import de.rustymail.app.lesen.OriginalViewModel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -86,7 +83,6 @@ fun RustyMailNav(
                 entry<Route.Gespraech> { route -> Gespraech(graph, navigation, route) }
                 entry<Route.Schreiben> { route -> Schreiben(graph, navigation, route) }
                 entry<Route.Suche> { route -> Suche(graph, navigation, route) }
-                entry<Route.Original> { route -> Original(graph, navigation, route) }
                 entry<Route.Einstellungen> { Einstellungen(graph, navigation) }
                 entry<Route.Konto> { route -> Konto(graph, navigation, route) }
             },
@@ -278,13 +274,10 @@ private fun Gespraech(
 
                 override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
 
-                override fun original(nachricht: NachrichtAnsicht) =
-                    navigation.oeffnen(Route.Original(route.ordnerId, route.threadId, nachricht.id, nachricht.betreff))
-
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
             }
         }
-    GespraechScreen(route.betreff, zustand, aktionen)
+    GespraechScreen(route.betreff, zustand, aktionen, gespraech.bilder)
 }
 
 @Composable
@@ -347,29 +340,6 @@ private fun Suche(
             }
         }
     SucheScreen(zustand, aktionen)
-}
-
-@Composable
-private fun Original(
-    graph: AppGraph,
-    navigation: AppViewModel,
-    route: Route.Original,
-) {
-    val original = viewModel { OriginalViewModel(graph.kern, route.ordnerId, route.threadId, route.nachrichtId) }
-    val zustand by original.zustand.collectAsStateWithLifecycle()
-    val aktionen =
-        remember(original) {
-            object : OriginalAktionen {
-                override fun zurueck() = navigation.zurueck()
-
-                override fun fremdeLaden() = original.fremdeLaden()
-
-                override fun meldungGezeigt() = original.meldungGezeigt()
-
-                override fun anfrage(adresse: String) = original.anfrage(adresse)
-            }
-        }
-    OriginalScreen(route.betreff, zustand, aktionen)
 }
 
 @Composable

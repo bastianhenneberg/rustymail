@@ -50,6 +50,8 @@ class GespraechViewModel(
     private val zustandFluss = MutableStateFlow(GespraechZustand(markiert = markiert))
     val zustand: StateFlow<GespraechZustand> = zustandFluss.asStateFlow()
 
+    val bilder = Mailbilder(quelle)
+
     init {
         viewModelScope.launch {
             versuchen {
