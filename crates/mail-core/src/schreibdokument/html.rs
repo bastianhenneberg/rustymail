@@ -12,7 +12,8 @@
 //! (`koerper::bereinigen`, beim Einfügen `signatur_bereinigen`); hier fällt
 //! zusätzlich weg, was ein Verweisziel sein könnte und keines sein darf
 //! (`javascript:`, `data:`). Was sich nicht abbilden lässt (Tabellen),
-//! bleibt als `Blockart::Bewahrt`.
+//! bleibt als `Blockart::Bewahrt` — dessen HTML wird herein und hinaus
+//! noch einmal mit `koerper::bereinigen` gefasst (#11537).
 //!
 //! Zusicherung, von den Tests gehalten: Dokument → HTML → Dokument ergibt
 //! dasselbe Dokument.
@@ -128,7 +129,12 @@ pub(crate) fn bloecke_als_html(bloecke: &[Schreibblock]) -> String {
                 }
             }
             Blockart::Bewahrt { html } => {
-                aus.push_str(html.trim());
+                // Noch einmal bereinigen, obwohl es beim Hereinkommen schon
+                // geschah: Ein gespeicherter Entwurf kann von einem älteren,
+                // nachgiebigeren Bereiniger stammen, und über die FFI-Grenze
+                // kommt jedes Dokument. Was hinausgeht, geht an fremde
+                // Mailprogramme (#11537). Harmloses bleibt bytegleich.
+                aus.push_str(crate::koerper::bereinigen(html.trim()).trim());
                 aus.push('\n');
             }
         }
@@ -524,7 +530,10 @@ impl Leser {
                     }
                     "table" | "hr" | "svg" | "video" | "audio" | "iframe" | "object" | "math" => {
                         self.abschliessen();
-                        let html = serialisieren(knoten);
+                        // Das Zurückschreiben aus dem Baum liest anders als
+                        // der Bereiniger davor; also danach bereinigen. Was
+                        // zu Recht bleibt, ändert sich dabei nicht.
+                        let html = crate::koerper::bereinigen(&serialisieren(knoten));
                         if !html.trim().is_empty() {
                             self.bloecke.push(Schreibblock {
                                 art: Blockart::Bewahrt { html },

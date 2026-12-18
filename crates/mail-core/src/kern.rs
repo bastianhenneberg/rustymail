@@ -2022,9 +2022,22 @@ impl Kern {
         nachricht_id: &str,
     ) -> Ergebnis<schreiben::Kopf> {
         let rohdaten = self.rohfassung_lesen(konto_id, nachricht_id).await?;
-        schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
-            grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
-        })
+        let mut kopf =
+            schreiben::kopf_lesen(&rohdaten, nachricht_id).ok_or_else(|| Fehler::Speicher {
+                grund: format!("Nachricht {nachricht_id} ist nicht zerlegbar"),
+            })?;
+        // Ohne `Date:` stünde im Zitat „Am 01.01.1970“. Dann das Datum, das
+        // auch die Liste und die Leseansicht zeigen: der Eingang beim
+        // Server (#11537).
+        if kopf.gesendet_am <= 0
+            && let Some(am) = self
+                .speicher()?
+                .gesendet_am(nachricht_id)
+                .map_err(speicherfehler)?
+        {
+            kopf.gesendet_am = am;
+        }
+        Ok(kopf)
     }
 }
 
@@ -3038,6 +3051,115 @@ mod tests {
             "{ergebnis:?}"
         );
         assert!(server.geholt.lock().unwrap().is_empty());
+    }
+
+    /// Eine Nachricht im Eingang, mit Körper; `gesendet_am` wie beim
+    /// Abgleich (ohne `Date:` das Eingangsdatum des Servers).
+    async fn eine_nachricht(
+        roh: &str,
+        gesendet_am: i64,
+    ) -> (Arc<Kern>, String, String, tempfile::TempDir) {
+        let (kern, verzeichnis) = kern(Arc::new(Taschentresor::default()));
+        let konto = kern.konto_anlegen(entwurf()).await.expect("anlegen");
+        let ordner = format!("{konto}/INBOX");
+        let id = format!("{ordner}/1");
+        let mut speicher = kern.speicher().expect("Speicher");
+        speicher
+            .ordner_sichern(&ordner, &konto, "INBOX", '/')
+            .expect("Ordner");
+        speicher
+            .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+                id: id.clone(),
+                konto_id: konto.clone(),
+                ordner_id: ordner.clone(),
+                server_kennung: "1".into(),
+                message_id: None,
+                thread_schluessel: "t1".into(),
+                betreff: "Angebot".into(),
+                betreff_normalisiert: "angebot".into(),
+                von_name: None,
+                von_adresse: "kunde@beispiel.de".into(),
+                gesendet_am,
+                groesse: 1,
+                flaggen: String::new(),
+                gelesen: true,
+                markiert: false,
+                hat_anhang: false,
+            }])
+            .expect("schreiben");
+        speicher
+            .koerper_schreiben(&id, None, None, roh.as_bytes())
+            .expect("Körper");
+        drop(speicher);
+        (kern, konto, id, verzeichnis)
+    }
+
+    /// #11537: Fehlt `Date:`, nimmt das Zitat das Eingangsdatum wie die
+    /// Leseansicht — nicht den 01.01.1970. Mit `Date:` gilt weiter `Date:`.
+    #[tokio::test]
+    async fn zitat_ohne_date_nimmt_das_eingangsdatum() {
+        const EINGANG: i64 = 1_765_706_400_000;
+        let ohne = "From: kunde@beispiel.de\r\nTo: ich@beispiel.de\r\nSubject: Angebot\r\n\
+                    Content-Type: text/plain; charset=utf-8\r\n\r\nHallo\r\n";
+        let (kern, konto, id, _verzeichnis) = eine_nachricht(ohne, EINGANG).await;
+        let vorlage = kern
+            .schreibvorlage(konto, Schreibart::Antworten, Some(id))
+            .await
+            .expect("Vorlage");
+        assert_eq!(vorlage.zitat.expect("Zitat").gesendet_am, EINGANG);
+
+        let mit = format!("Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n{ohne}");
+        let (kern, konto, id, _verzeichnis) = eine_nachricht(&mit, EINGANG).await;
+        let vorlage = kern
+            .schreibvorlage(konto, Schreibart::Antworten, Some(id))
+            .await
+            .expect("Vorlage");
+        assert_eq!(vorlage.zitat.expect("Zitat").gesendet_am, 1_700_000_000_000);
+    }
+
+    /// #11537: Das Zitat einer Mail mit `javascript:`, `on*` und `<script>`
+    /// in einer Tabelle (bewahrter Block) trägt davon nichts — weder in der
+    /// Vorlage noch in der Mail, die daraus gebaut wird. Gewöhnliche
+    /// Verweise bleiben.
+    #[tokio::test]
+    async fn zitat_traegt_nichts_ausfuehrbares_weiter() {
+        let roh = "From: kunde@beispiel.de\r\nTo: ich@beispiel.de\r\nSubject: Angebot\r\n\
+                   Content-Type: text/html; charset=utf-8\r\n\r\n\
+                   <table><tr><td><a href=\"https://beispiel.de/web\">Web</a> \
+                   <a href=\"javascript:alert(1)\" onclick=\"boese()\">J</a> \
+                   <a href=\"mailto:k@beispiel.de\">Mail</a>\
+                   <img src=\"cid:x\" onerror=\"boese()\"><script>boese()</script></td></tr></table>\r\n";
+        let (kern, konto, id, _verzeichnis) = eine_nachricht(roh, 1).await;
+        for art in [
+            Schreibart::Antworten,
+            Schreibart::AllenAntworten,
+            Schreibart::Weiterleiten,
+        ] {
+            let zitat = kern
+                .schreibvorlage(konto.clone(), art, Some(id.clone()))
+                .await
+                .expect("Vorlage")
+                .zitat
+                .expect("Zitat");
+            let Some(crate::schreibdokument::Blockart::Bewahrt { html }) =
+                zitat.dokument.bloecke.first().map(|block| &block.art)
+            else {
+                panic!("Tabelle nicht bewahrt: {:?}", zitat.dokument);
+            };
+            let gebaut = crate::schreibdokument::als_html(&zitat.dokument);
+            for html in [html.as_str(), gebaut.as_str()] {
+                let klein = html.to_ascii_lowercase();
+                for boese in ["javascript:", "onclick", "onerror", "<script"] {
+                    assert!(!klein.contains(boese), "{art:?}: {boese} in {html}");
+                }
+                for bleibt in [
+                    r#"href="https://beispiel.de/web""#,
+                    r#"href="mailto:k@beispiel.de""#,
+                ] {
+                    assert!(html.contains(bleibt), "{art:?}: {bleibt} fehlt in {html}");
+                }
+            }
+        }
     }
 
     /// Der Nachbau auf einem Gerät mit Bestand von vor dem Index: in
