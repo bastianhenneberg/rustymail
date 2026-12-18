@@ -15,6 +15,7 @@ mod benachrichtigung;
 mod browseranmeldung;
 mod editor;
 mod entwuerfe;
+mod konto_einrichten;
 mod lesetext;
 mod mailschrift;
 mod markieren;
@@ -138,7 +139,7 @@ impl AssetSource for Bestand {
 /// Ein Symbol aus dem Lucide-Satz.
 type Symbol = gpui_kit::assets::IconName;
 
-fn main() {
+fn main() -> std::process::ExitCode {
     // Wie `fmt::init()`, aber mit dem festen Filter des Kerns: Die Kisten,
     // die mit dem Server sprechen, melden höchstens `debug`, auch bei
     // RUST_LOG=trace. Auf `trace` stünde dort die Anmeldung mit Passwort.
@@ -169,6 +170,13 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Der einzige Unterbefehl: braucht kein Fenster, also entscheidet er sich
+    // vor GPUI.
+    let mut argumente = std::env::args_os().skip(1);
+    if argumente.next().as_deref() == Some(konto_einrichten::BEFEHL.as_ref()) {
+        return konto_einrichten::ausfuehren(argumente, &laufzeit);
+    }
+
     let griff = laufzeit.handle().clone();
     // `Kern::neu` läuft im Hauptfaden; was es an tokio-Teilen anlegt, soll
     // die Laufzeit oben finden.
@@ -224,6 +232,7 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
+    std::process::ExitCode::SUCCESS
 }
 
 /// Hell, Dunkel oder wie das System — die Wahl in den Einstellungen.
