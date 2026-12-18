@@ -2903,6 +2903,8 @@ impl Postfach {
                 skala,
                 bilder,
                 dunkel,
+                // Abstand zur Kante der Spalte wie im Webmailer (#11580).
+                rand: mail_html::RAND,
             },
         );
         cx.spawn_in(window, async move |dies, cx| {

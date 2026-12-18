@@ -1,7 +1,9 @@
 //! Zeichnet eine HTML-Datei wie die Originalansicht und schreibt ein PNG —
 //! zum Vergleich mit einem Browser bei gleicher Breite.
 //!
-//! `cargo run -p mail-html --example abbild -- <datei.html> <breite> <ziel.png> [skala]`
+//! `cargo run -p mail-html --example abbild -- <datei.html> <breite> <ziel.png> [skala] [rand]`
+//!
+//! Ohne `rand` ohne Abstand (wie ein Browserfenster); `16` wie die Leseansicht.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,12 +11,13 @@ use std::sync::Arc;
 fn main() {
     let argumente: Vec<String> = std::env::args().collect();
     let [_, datei, breite, ziel, rest @ ..] = argumente.as_slice() else {
-        eprintln!("Aufruf: abbild <datei.html> <breite> <ziel.png> [skala]");
+        eprintln!("Aufruf: abbild <datei.html> <breite> <ziel.png> [skala] [rand]");
         std::process::exit(2);
     };
     let html = std::fs::read_to_string(datei).expect("HTML lesen");
     let breite: f32 = breite.parse().expect("Breite");
     let skala: f32 = rest.first().map_or(1.0, |s| s.parse().expect("Skala"));
+    let rand: f32 = rest.get(1).map_or(0.0, |s| s.parse().expect("Rand"));
     let zeichner = mail_html::Zeichner::starten();
     let darstellung = futures_executor::block_on(zeichner.zeichnen(
         "abbild".to_owned(),
@@ -24,6 +27,7 @@ fn main() {
             skala,
             bilder: HashMap::new(),
             dunkel: false,
+            rand,
         },
     ))
     .expect("Darstellung");
