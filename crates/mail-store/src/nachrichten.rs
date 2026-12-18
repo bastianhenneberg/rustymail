@@ -992,6 +992,21 @@ impl Speicher {
         Ok(treffer.flatten())
     }
 
+    /// Das Datum, unter dem eine Nachricht in der Liste steht: ihr `Date:`,
+    /// ohne den das Eingangsdatum des Servers. `None`, wenn es die Nachricht
+    /// nicht gibt oder sie keines hat.
+    pub fn gesendet_am(&self, nachricht_id: &str) -> Ergebnis<Option<i64>> {
+        let treffer = self
+            .verbindung()
+            .query_row(
+                "SELECT gesendet_am FROM nachrichten WHERE id = ?1",
+                [nachricht_id],
+                |zeile| zeile.get::<_, i64>(0),
+            )
+            .optional()?;
+        Ok(treffer.filter(|am| *am > 0))
+    }
+
     /// Ob dieselbe Nachricht (gleiche Message-ID) im selben Konto schon in
     /// einem ANDEREN Ordner liegt — etwa weil ein anderes Gerät sie aus dem
     /// Archiv zurück in den Eingang geschoben hat. Ohne Message-ID: nein.
