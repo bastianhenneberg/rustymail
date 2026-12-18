@@ -32,7 +32,8 @@ mail-store.workspace = true
 mail-sync.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+# `net` und `io-util` für den Lauscher der Browser-Rückkehr (`rueckweg.rs`).
+tokio = { workspace = true, features = ["net", "io-util"] }
 tracing.workspace = true
 uniffi = { workspace = true, features = ["tokio"], optional = true }
 

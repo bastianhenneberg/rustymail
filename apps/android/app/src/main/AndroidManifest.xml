@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Neue Post, solange die App läuft, aber nicht vorn ist (ab Android 13 zu erfragen). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Wach bleiben, solange die Anmeldeseite im Browser offen ist (AnmeldeDienst). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Keine Sicherung und kein Umzug: Die Zugangsdaten sind mit einem
          Schlüssel verschlüsselt, der den Keystore dieses Geräts nie verlässt. -->
     <application
@@ -20,6 +22,27 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".kern.AnmeldeDienst"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+        <!-- Rückkehr aus der Browser-Anmeldung (Google, Microsoft). Das Schema
+             ist die App-Kennung: Der Testbau (.testserver) hat sein eigenes. -->
+        <activity
+            android:name=".RueckkehrActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="anmeldung"
+                    android:scheme="${applicationId}" />
             </intent-filter>
         </activity>
     </application>

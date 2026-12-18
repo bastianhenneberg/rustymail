@@ -27,9 +27,7 @@ image = { version = "0.25", default-features = false }
 # Grenze zu überbrücken.
 mail-core.workspace = true
 keyring.workspace = true
-# `net` und `io-util` für den Lauscher, zu dem der Browser nach der Anmeldung
-# bei Google oder Microsoft zurückkehrt.
-tokio = { workspace = true, features = ["net", "io-util"] }
+tokio.workspace = true
 tracing.workspace = true
 # Zerlegen und IDNA der Verweisziele in der Rückfrage (verweis.rs) — wie im
 # Browser, nicht von Hand. Beide liegen über reqwest schon im Baum.

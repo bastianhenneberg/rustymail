@@ -29,6 +29,7 @@ pub mod koerper;
 pub mod konto;
 mod neue_post;
 pub mod registrierung;
+pub mod rueckweg;
 pub mod schlummern;
 pub mod schreiben;
 pub mod schreibdokument;
@@ -51,6 +52,7 @@ pub use konto::{
     Verschluesselung,
 };
 pub use registrierung::Anbieter;
+pub use rueckweg::Rueckweg;
 pub use schreiben::{
     ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_als_feld,
     adressen_lesen,

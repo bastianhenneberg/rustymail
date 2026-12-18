@@ -1,5 +1,9 @@
 package de.rustymail.app.einrichten
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,16 +32,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Protokoll
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,7 +50,10 @@ fun EinrichtenScreen(
     zustand: EinrichtenZustand,
     aktionen: EinrichtenAktionen,
 ) {
-    var anbieterHinweis: String? by remember { mutableStateOf(null) }
+    val kontext = LocalContext.current
+    zustand.browserOeffnen?.let { adresse ->
+        LaunchedEffect(adresse) { aktionen.browserGeoeffnet(fehlt = !anmeldeseiteOeffnen(kontext, adresse)) }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -71,7 +77,15 @@ fun EinrichtenScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Anbieter { anbieterHinweis = it }
+            val imBrowser = zustand.imBrowser
+            if (imBrowser == null) {
+                AnbieterKnoepfe(gesperrt = zustand.laeuft, gewaehlt = aktionen::mitAnbieter)
+            } else {
+                ImBrowser(imBrowser, aktionen)
+            }
+            zustand.anbieterMeldung?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
             HorizontalDivider()
             Text("Mit Server und Passwort", style = MaterialTheme.typography.titleMedium)
             Kontofelder(zustand.formular, passwortBeschriftung = "Passwort", aendern = aktionen::aendern)
@@ -80,7 +94,7 @@ fun EinrichtenScreen(
             }
             Button(
                 onClick = aktionen::anlegen,
-                enabled = !zustand.laeuft,
+                enabled = !zustand.laeuft && zustand.imBrowser == null,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (zustand.laeuft) {
@@ -91,40 +105,79 @@ fun EinrichtenScreen(
             }
         }
     }
-    anbieterHinweis?.let { AnbieterHinweis(it) { anbieterHinweis = null } }
 }
 
-/** Google und Microsoft: noch Platzhalter, sie erklären nur. */
+internal val Anbieter.anzeigename: String
+    get() =
+        when (this) {
+            Anbieter.GOOGLE -> "Google"
+            Anbieter.MICROSOFT -> "Microsoft"
+        }
+
+/** Google und Microsoft: Anmeldung im Browser, ohne Server und Passwort. */
 @Composable
-private fun Anbieter(gewaehlt: (String) -> Unit) {
+private fun AnbieterKnoepfe(
+    gesperrt: Boolean,
+    gewaehlt: (Anbieter) -> Unit,
+) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (anbieter in listOf("Google", "Microsoft")) {
-            OutlinedButton(onClick = { gewaehlt(anbieter) }, modifier = Modifier.weight(1f)) {
-                Text("Mit $anbieter")
+        for (anbieter in listOf(Anbieter.GOOGLE, Anbieter.MICROSOFT)) {
+            OutlinedButton(
+                onClick = { gewaehlt(anbieter) },
+                enabled = !gesperrt,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Mit ${anbieter.anzeigename}")
             }
         }
     }
 }
 
+/** Solange die Anmeldeseite offen ist: was passiert, und der Weg zurück. */
 @Composable
-private fun AnbieterHinweis(
-    anbieter: String,
-    schliessen: () -> Unit,
+private fun ImBrowser(
+    anbieter: Anbieter,
+    aktionen: EinrichtenAktionen,
 ) {
-    AlertDialog(
-        onDismissRequest = schliessen,
-        confirmButton = { TextButton(onClick = schliessen) { Text("Verstanden") } },
-        title = { Text("Anmeldung mit $anbieter") },
-        text = {
-            Text(
-                "Die Anmeldung über $anbieter kommt in einem späteren Schritt: Die App öffnet dann " +
-                    "die Anmeldeseite im Browser und nimmt die Rückkehr über eine eigene Adresse " +
-                    "entgegen. Bis dahin geht es mit Server und Passwort — bei $anbieter mit einem " +
-                    "App-Passwort, sofern das Konto es erlaubt.",
-            )
-        },
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text("Anmeldung bei ${anbieter.anzeigename} im Browser …", style = MaterialTheme.typography.bodyLarge)
+        }
+        Text(
+            "Nach der Zustimmung geht es hier von selbst weiter.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = aktionen::browserNochEinmal) { Text("Seite wieder öffnen") }
+            TextButton(onClick = aktionen::browserAbbrechen) { Text("Abbrechen") }
+        }
+    }
 }
+
+/**
+ * Öffnet die Anmeldeseite als Custom Tab — ohne androidx.browser: Das
+ * Extra `SESSION` (auch leer) ist der ganze Vertrag, den Browser dafür
+ * erwarten. Wer keine Custom Tabs kann, zeigt die Seite normal. Nie in
+ * einer WebView: Google lehnt die ab, und niemand sähe, wem er sein Passwort
+ * gibt. `false`, wenn es keinen Browser gibt.
+ */
+private fun anmeldeseiteOeffnen(
+    kontext: Context,
+    adresse: String,
+): Boolean {
+    val absicht =
+        Intent(Intent.ACTION_VIEW, adresse.toUri())
+            .putExtras(Bundle().apply { putBinder(CUSTOM_TAB_SITZUNG, null) })
+    return try {
+        kontext.startActivity(absicht)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+}
+
+private const val CUSTOM_TAB_SITZUNG = "android.support.customtabs.extra.SESSION"
 
 /** Die Felder eines Kontos — beim Einrichten und beim Bearbeiten dieselben. */
 @Composable

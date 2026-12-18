@@ -2,8 +2,10 @@ package de.rustymail.app.einrichten
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
+import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Anmeldeart
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.Gesundheit
@@ -13,6 +15,7 @@ import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Protokoll
 import de.rustymail.kern.Verbindungsdaten
 import de.rustymail.kern.Verschluesselung
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +46,21 @@ data class EinrichtenZustand(
     val meldung: String? = null,
     /** Angelegt: Die Oberfläche geht zum Postfach. */
     val fertig: Boolean = false,
+    /** Die Anmeldung im Browser läuft bei diesem Anbieter. */
+    val imBrowser: Anbieter? = null,
+    /**
+     * Diese Anmeldeseite soll die Oberfläche öffnen (Custom Tab). Sie meldet
+     * mit [EinrichtenViewModel.browserGeoeffnet] zurück; die Adresse bleibt
+     * für „Noch einmal öffnen“ in [anmeldeseite].
+     */
+    val browserOeffnen: String? = null,
+    val anmeldeseite: String? = null,
+    /**
+     * Was bei der Anmeldung im Browser schiefging. Eigenes Feld, weil es unter
+     * den Anbieter-Knöpfen steht: [meldung] steht beim Passwort-Formular, nach
+     * der Rückkehr aus dem Browser weit außer Sicht (so im Emulator gesehen).
+     */
+    val anbieterMeldung: String? = null,
 )
 
 /**
@@ -52,9 +70,48 @@ data class EinrichtenZustand(
  */
 class EinrichtenViewModel(
     private val quelle: KernQuelle,
+    private val browserlauf: Browserlauf? = null,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(EinrichtenZustand())
     val zustand: StateFlow<EinrichtenZustand> = zustandFluss.asStateFlow()
+    private var imBrowser: Job? = null
+
+    /**
+     * „Mit Google“ / „Mit Microsoft“: Anmeldung im Browser. Gab es das Konto
+     * schon, erneuert der Kern nur dessen Zugriff — so kommt ein Konto
+     * zurück, dessen Anmeldung abgelaufen ist.
+     */
+    fun mitAnbieter(anbieter: Anbieter) {
+        val lauf = browserlauf ?: return
+        if (imBrowser?.isActive == true) return
+        zustandFluss.update { it.copy(imBrowser = anbieter, anbieterMeldung = null) }
+        imBrowser =
+            viewModelScope.launch {
+                try {
+                    lauf.anmelden(anbieter, kontoId = null) { adresse ->
+                        zustandFluss.update { it.copy(browserOeffnen = adresse, anmeldeseite = adresse) }
+                    }
+                    // Auch wenn das Postfach gerade nicht antwortet: Das Konto
+                    // steht, und das Postfach sagt selbst, was los ist.
+                    zustandFluss.update { it.copy(fertig = true) }
+                } catch (fehler: Fehler) {
+                    zustandFluss.update { it.copy(anbieterMeldung = fehler.alsMeldung()) }
+                } finally {
+                    zustandFluss.update { it.copy(imBrowser = null, browserOeffnen = null, anmeldeseite = null) }
+                }
+            }
+    }
+
+    fun browserGeoeffnet() = zustandFluss.update { it.copy(browserOeffnen = null) }
+
+    /** Die Anmeldeseite noch einmal — etwa nachdem der Tab weggewischt wurde. */
+    fun browserNochEinmal() = zustandFluss.update { it.copy(browserOeffnen = it.anmeldeseite) }
+
+    /** Ließ sich kein Browser öffnen, wartet auch niemand mehr auf ihn. */
+    fun browserAbbrechen(grund: String? = null) {
+        imBrowser?.cancel()
+        grund?.let { text -> zustandFluss.update { it.copy(anbieterMeldung = text) } }
+    }
 
     fun aendern(aenderung: (Kontoformular) -> Kontoformular) =
         zustandFluss.update { it.copy(formular = vorbelegen(it.formular, aenderung(it.formular)), meldung = null) }

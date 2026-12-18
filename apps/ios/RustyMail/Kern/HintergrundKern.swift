@@ -78,6 +78,10 @@ final class HintergrundKern: KernDienst {
         try await kern.anmeldungBeginnen(anbieter: anbieter, umleitung: umleitung, kontoId: kontoId)
     }
 
+    @concurrent func anmeldungAbschliessen(rueckkehr: String) async throws -> Angemeldet {
+        try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr)
+    }
+
     @concurrent func ordner(kontoId: String) async throws -> [OrdnerAnsicht] {
         try await kern.ordner(kontoId: kontoId)
     }

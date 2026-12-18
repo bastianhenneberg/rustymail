@@ -100,7 +100,7 @@ impl Kern {
             tracing::warn!(%fehler, "Alte Entwürfe nicht aufgeräumt");
         }
 
-        Ok(Arc::new_cyclic(|selbst| Self {
+        let kern = Arc::new_cyclic(|selbst| Self {
             speicher: Mutex::new(speicher),
             backends: Mutex::new(HashMap::new()),
             tresor,
@@ -110,7 +110,10 @@ impl Kern {
             abgleich_sperren: Mutex::new(HashMap::new()),
             schlummer_blick: Mutex::new(HashMap::new()),
             postbuch: Default::default(),
-        }))
+        });
+        #[cfg(feature = "test-support")]
+        kern.testanbieter_laden(&verzeichnis);
+        Ok(kern)
     }
 
     pub async fn konten(&self) -> Ergebnis<Vec<KontoAnsicht>> {

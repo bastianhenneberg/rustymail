@@ -1,9 +1,11 @@
+import AuthenticationServices
 import SwiftUI
 @preconcurrency import RustyMailKern
 
 /// Ein Konto einrichten. `erstes`: Es gibt noch keins, also auch kein Zurück.
 struct EinrichtenBildschirm: View {
     @State private var modell: EinrichtenModell
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     let fertig: () -> Void
 
     init(quelle: any KernQuelle, fertig: @escaping () -> Void) {
@@ -14,14 +16,29 @@ struct EinrichtenBildschirm: View {
     var body: some View {
         Form {
             Section {
-                HStack {
-                    ForEach([Anbieter.google, .microsoft], id: \.self) { anbieter in
-                        Button(anbieter == .google ? "Mit Google" : "Mit Microsoft") {
-                            Task { await modell.mitAnbieter(anbieter) }
-                        }
-                        .buttonStyle(.bordered)
-                        .frame(maxWidth: .infinity)
+                if let anbieter = modell.imBrowser {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Anmeldung bei \(name(anbieter)) im Browser …")
                     }
+                    .accessibilityIdentifier("imBrowser")
+                } else {
+                    HStack {
+                        ForEach([Anbieter.google, .microsoft], id: \.self) { anbieter in
+                            Button("Mit \(name(anbieter))") {
+                                Task { await modell.mitAnbieter(anbieter, browser: anmeldeseiteZeigen) }
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+                            .disabled(modell.laeuft)
+                            .accessibilityIdentifier(anbieter == .google ? "mitGoogle" : "mitMicrosoft")
+                        }
+                    }
+                }
+                if let meldung = modell.anbieterMeldung {
+                    Text(meldung)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("anbieterMeldung")
                 }
             } footer: {
                 Text("Oder mit Server und Passwort:")
@@ -71,7 +88,7 @@ struct EinrichtenBildschirm: View {
                         }
                     }
                 }
-                .disabled(modell.laeuft)
+                .disabled(modell.laeuft || modell.imBrowser != nil)
                 .accessibilityIdentifier("anlegen")
             } footer: {
                 if let meldung = modell.meldung {
@@ -82,16 +99,30 @@ struct EinrichtenBildschirm: View {
             }
         }
         .navigationTitle("Konto einrichten")
-        .alert(
-            "Browser-Anmeldung",
-            isPresented: Binding(get: { modell.anbieterHinweis != nil }, set: { if !$0 { modell.anbieterHinweis = nil } })
-        ) {
-            Button("Verstanden") { modell.anbieterHinweis = nil }
-        } message: {
-            Text(modell.anbieterHinweis ?? "")
-        }
         .onChange(of: modell.fertig) { _, ist in
             if ist { fertig() }
+        }
+    }
+
+    private func name(_ anbieter: Anbieter) -> String {
+        anbieter == .google ? "Google" : "Microsoft"
+    }
+
+    /// Die Anmeldeseite in der `ASWebAuthenticationSession` — dem Browser des
+    /// Systems, nicht einer eingebetteten WebView: Google lehnt die ab, und
+    /// niemand sähe, wem er sein Passwort gibt. Flüchtig: keine Cookies aus
+    /// Safari, also auch keine Rückfrage „… möchte sich anmelden“, und
+    /// Microsoft fragt ohnehin nach dem Konto.
+    private func anmeldeseiteZeigen(_ seite: URL) async throws {
+        do {
+            _ = try await webAuthenticationSession.authenticate(
+                using: seite,
+                callback: .customScheme(Rueckkehr.schema),
+                preferredBrowserSession: .ephemeral,
+                additionalHeaderFields: [:]
+            )
+        } catch let fehler as ASWebAuthenticationSessionError where fehler.code == .canceledLogin {
+            throw CancellationError()
         }
     }
 
