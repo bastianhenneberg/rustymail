@@ -29,13 +29,21 @@ impl Postfach {
     /// auf die Fläche begrenzt — beim Ziehen über den Rand hinaus zählt die
     /// nächste Stelle am Rand.
     fn stelle_im_original(&self, nachricht_id: &str, stelle: Point<Pixels>) -> Option<(f32, f32)> {
-        let flaeche = self.originale.get(nachricht_id)?.flaeche.get();
-        let breite = f32::from(flaeche.size.width);
+        let original = self.originale.get(nachricht_id)?;
+        let flaeche = original.flaeche.get();
+        // Rollt die Mail waagerecht, ist sie breiter als die Fläche, und der
+        // gerollte Teil liegt links ausserhalb.
+        let breite = original
+            .gezeichnet
+            .as_ref()
+            .map_or(0.0, |gezeichnet| gezeichnet.breite)
+            .max(f32::from(flaeche.size.width));
         let hoehe = f32::from(flaeche.size.height);
         if breite < 1.0 || hoehe < 1.0 {
             return None;
         }
-        let x = f32::from(stelle.x - flaeche.origin.x).clamp(0.0, breite - 1.0);
+        let x =
+            (f32::from(stelle.x - flaeche.origin.x) + original.gerollt()).clamp(0.0, breite - 1.0);
         let y = f32::from(stelle.y - flaeche.origin.y).clamp(0.0, hoehe - 1.0);
         Some((x, y))
     }
@@ -179,7 +187,7 @@ impl Postfach {
         if !flaeche.contains(&ereignis.position) {
             return;
         }
-        let x = f32::from(ereignis.position.x - flaeche.origin.x);
+        let x = f32::from(ereignis.position.x - flaeche.origin.x) + original.gerollt();
         let y = f32::from(ereignis.position.y - flaeche.origin.y);
         let empfang = self.zeichner.verweis_bei(nachricht_id, x, y);
         cx.spawn_in(window, async move |dies, cx| {

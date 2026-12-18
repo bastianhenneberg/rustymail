@@ -431,6 +431,9 @@ struct Seite {
     fehlende: Vec<String>,
     /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
     hoehe_px: u32,
+    /// Breite der letzten Darstellung in Bildpunkten: die Spalte, oder mehr,
+    /// wenn die Mail breiter ist (0: noch keine).
+    zeichen_px: u32,
     zuletzt: u64,
     /// Was die Prüfungen (`tabellen_pruefen`, `hoehen_pruefen`,
     /// `breiten_pruefen`) haben markieren lassen. Ein markiertes Dokument
@@ -484,6 +487,7 @@ impl Seite {
                 tabellenhilfe().clone(),
                 dunkle_vorgaben().clone(),
                 umbruch().clone(),
+                linien().clone(),
             ],
             ..DocumentConfig::default()
         };
@@ -510,6 +514,7 @@ impl Seite {
             dunkel_gewuenscht,
             fehlende: anbieter.fehlende(),
             hoehe_px: 0,
+            zeichen_px: 0,
             zuletzt: 0,
             markiert,
         }
@@ -525,14 +530,35 @@ impl Seite {
     /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
     /// neu. Dieselbe HTML-Zerlegung ergibt dieselben Knotennummern; das
     /// wird trotzdem am Namen jedes markierten Knotens nachgeprüft.
+    ///
+    /// Zuerst, was die Stile schon sagen; danach, was erst das fertige
+    /// Layout zeigt: Tabellen, deren Inhalt breiter ist als sie selbst. Eine
+    /// gewachsene innere Tabelle kann die äussere sprengen — deshalb in
+    /// Runden, höchstens drei.
     fn retten(&mut self) {
         debug_assert!(self.markiert.is_empty());
         let mut markieren = tabellen_pruefen(&self.dokument);
         markieren.extend(hoehen_pruefen(&self.dokument));
         markieren.extend(breiten_pruefen(&self.dokument));
-        if markieren.is_empty() {
+        if !markieren.is_empty() && !self.markiert_bauen(markieren) {
             return;
         }
+        for _ in 0..3 {
+            let mehr = ueberlauf_pruefen(&self.dokument);
+            if mehr.is_empty() {
+                break;
+            }
+            let mut alle = self.markiert.clone();
+            alle.extend(mehr);
+            if !self.markiert_bauen(alle) {
+                break;
+            }
+        }
+    }
+
+    /// Baut das Dokument mit diesen Markierungen neu. Falsch, wenn die
+    /// Knoten nicht mehr dieselben sind — dann bleibt alles, wie es war.
+    fn markiert_bauen(&mut self, markieren: Vec<Markierung>) -> bool {
         let namen: Vec<Option<String>> = markieren
             .iter()
             .map(|(knoten, _, _)| tagname(&self.dokument, *knoten))
@@ -554,6 +580,7 @@ impl Seite {
             *self = neu;
             self.zuletzt = zuletzt;
         }
+        gleich
     }
 
     fn darstellen(&mut self, auftrag: &Auftrag) -> Darstellung {
@@ -603,15 +630,17 @@ impl Seite {
             .height
             .max(1.0);
         let hoehe_px = ((inhalt * skala).ceil() as u32).clamp(1, HOECHSTE_HOEHE);
+        let zeichen_px = zeichenbreite(&self.dokument, breite_px, skala);
 
         self.hoehe_px = hoehe_px;
+        self.zeichen_px = zeichen_px;
         let mut kacheln = Vec::new();
         let mut oben = 0;
         while oben < hoehe_px {
             let hoehe = KACHELHOEHE.min(hoehe_px - oben);
             kacheln.push(kachel(
                 &mut self.dokument,
-                breite_px,
+                zeichen_px,
                 oben,
                 hoehe,
                 skala,
@@ -624,7 +653,7 @@ impl Seite {
 
         Darstellung {
             hoehe: hoehe_px as f32 / skala,
-            breite: breite_px as f32 / skala,
+            breite: zeichen_px as f32 / skala,
             skala,
             kacheln,
             fehlende: self.fehlende.clone(),
@@ -655,7 +684,7 @@ impl Seite {
                 if kachel_oben <= unten_px && oben_px < kachel_oben + hoehe {
                     kacheln.push(kachel(
                         &mut self.dokument,
-                        self.breite_px,
+                        self.zeichen_px,
                         kachel_oben,
                         hoehe,
                         self.skala,
@@ -699,6 +728,21 @@ fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
     elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
     let mut markieren = Vec::new();
     for tabelle in tabellen {
+        // Bei `border-collapse: collapse` zeichnet Blitz (0.3.0-beta.7) den
+        // linken Rahmen der Tabelle nicht und die Rahmen der Zellen gar
+        // nicht; Mailchimp setzt es für jede Tabelle (#11530). Getrennt und
+        // ohne Abstand stehen alle Rahmen da. Wo zwei Zellen aneinander
+        // Rahmen haben, liegen sie nebeneinander statt übereinander — näher
+        // am Browser als gar keiner.
+        let zusammen = dokument
+            .get_node(tabelle)
+            .and_then(|knoten| knoten.primary_styles())
+            .is_some_and(|stil| {
+                stil.clone_border_collapse() == style::computed_values::border_collapse::T::Collapse
+            });
+        if zusammen {
+            markieren.push((tabelle, GETRENNT, String::new()));
+        }
         let mut gruppen = Vec::new();
         let mut zeilen = Vec::new();
         for kind in kinder(tabelle) {
@@ -834,27 +878,38 @@ fn hoehen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
     markieren
 }
 
-/// Prozent-Breiten von Zellen in Tabellen mit automatischem Layout.
+/// Spaltenbreiten in Tabellen mit automatischem Layout, so wie ein Browser
+/// sie liest.
 ///
-/// Ein Browser gibt einer Zelle mit `width="40%"` 40 % der Tabelle (oder
-/// mehr, wenn ihr Inhalt es braucht). Blitz (0.3.0-beta.7) wirft solche
-/// Breiten im automatischen Layout weg und verteilt den Platz nach Inhalt —
-/// die Werte einer Tabelle „Bezeichnung | Wert“ springen dann von Zeile zu
-/// Zeile, ein „Gesamt“ mit 80 % landet links statt rechts (UPS, Postmark).
+/// Blitz (0.3.0-beta.7, `layout/table.rs`) weicht an drei Stellen ab:
 ///
-/// `calc()` reicht Blitz dagegen an das Layout durch, aufgelöst gegen die
-/// Breite der Tabelle. Die Markierung schreibt deshalb dieselbe Breite als
-/// `calc(40% + 0.01px)` ins Stilattribut; ohne den winzigen Längenanteil
-/// fasste Stylo es wieder zu reinen 40 % zusammen.
+/// 1. **Nur die erste Zeile zählt.** Die Breite einer Spalte nimmt Blitz
+///    allein aus der ersten Zeile; was spätere Zellen sagen, fällt weg. Ein
+///    Browser nimmt das Grösste, was eine Zelle der Spalte verlangt. Bei
+///    Postmark steht oben eine Kopfzeile ohne Breiten, darunter „Gesamt“ mit
+///    80 % — Blitz verteilte nach Inhalt, und „Gesamt“ stand 80 Punkte zu
+///    weit links (#11530).
+/// 2. **Prozente fallen weg.** Prozentbreiten von Zellen verwirft Blitz im
+///    automatischen Layout. `calc()` reicht es dagegen an das Layout durch,
+///    aufgelöst gegen die Breite der Tabelle. Die Markierung schreibt deshalb
+///    dieselbe Breite als `calc(40% + 0.01px)` ins Stilattribut; ohne den
+///    winzigen Längenanteil fasste Stylo es wieder zu reinen 40 % zusammen.
+/// 3. **Feste Breiten schrumpfen nicht.** Eine Zelle mit `width:150pt` wird
+///    bei Blitz eine Spur von genau dieser Breite. Ein Browser liest sie in
+///    einer Tabelle ohne eigene Breite als Wunsch: Ist die Spalte schmaler,
+///    schrumpft die Tabelle (Word, Outlook). Die Markierung gibt der Tabelle
+///    `min(Summe, 100%)` und den Zellen ihren Anteil daran in Prozent —
+///    dieselbe Breite, wo Platz ist, und anteilig weniger, wo nicht.
 ///
+/// Gesetzt wird jeweils die Zelle der ERSTEN Zeile; nur die liest Blitz.
 /// Nicht angefasst wird, was ein Browser anders auflösen würde, als Blitz es
-/// mit einer festen Spur kann: Zellen mit `nowrap` (der Kniff „1 % und kein
-/// Umbruch“ heisst: so schmal wie der Inhalt), Zeilen, deren Prozente
-/// zusammen über 100 gehen, und Tabellen ohne eigene Breite.
+/// mit einer festen Spur kann: Zellen mit `nowrap` und Prozent (der Kniff
+/// „1 % und kein Umbruch“ heisst: so schmal wie der Inhalt), Spalten, deren
+/// Prozente zusammen über 100 gehen, Prozente in Tabellen ohne eigene
+/// Breite, und eine erste Zeile mit `colspan` an der Stelle.
 fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
     use style::computed_values::table_layout::T as Tabellenlayout;
     use style::values::computed::Size;
-    use style::values::specified::text::TextWrapMode;
     let mut tabellen = Vec::new();
     elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
     let mut markieren = Vec::new();
@@ -865,60 +920,337 @@ fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
         else {
             continue;
         };
-        if stil.clone_table_layout() != Tabellenlayout::Auto
-            || !matches!(stil.get_position().width, Size::LengthPercentage(_))
-        {
+        if stil.clone_table_layout() != Tabellenlayout::Auto {
             continue;
         }
-        for zeile in tabellenzeilen(dokument, tabelle) {
-            let mut zellen = Vec::new();
-            let mut summe = 0.0;
-            let mut zellen_der_zeile = dokument
-                .get_node(zeile)
-                .map(|knoten| knoten.children.to_vec())
-                .unwrap_or_default();
-            zellen_der_zeile
-                .retain(|&zelle| matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")));
-            for zelle in zellen_der_zeile {
-                let Some(knoten) = dokument.get_node(zelle) else {
-                    continue;
-                };
-                let Some(stil) = knoten.primary_styles() else {
-                    continue;
-                };
-                let Size::LengthPercentage(breite) = &stil.get_position().width else {
-                    continue;
-                };
-                let Some(anteil) = breite.0.to_percentage() else {
-                    continue;
-                };
-                summe += anteil.0;
-                if stil.get_inherited_text().text_wrap_mode == TextWrapMode::Nowrap
-                    || anteil.0 <= 0.0
-                    || anteil.0 >= 1.0
-                {
+        let eigene_breite = match stil.get_position().width {
+            Size::LengthPercentage(_) => true,
+            Size::Auto => false,
+            _ => continue,
+        };
+        let raster = tabellenraster(dokument, tabelle);
+        let Some(erste) = raster.first() else {
+            continue;
+        };
+        let spalten = raster
+            .iter()
+            .flatten()
+            .map(|zelle| zelle.spalte + zelle.spanne)
+            .max()
+            .unwrap_or(0);
+        // Je Spalte: grösster Prozentwert, grösste feste Breite, und ob eine
+        // Zelle mit Prozent den Umbruch verbietet.
+        let mut prozent = vec![0.0f32; spalten];
+        let mut laenge = vec![0.0f32; spalten];
+        let mut gesperrt = vec![false; spalten];
+        for zelle in raster.iter().flatten().filter(|zelle| zelle.spanne == 1) {
+            match zelle.breite {
+                Zellbreite::Prozent(anteil) => {
+                    prozent[zelle.spalte] = prozent[zelle.spalte].max(anteil);
+                    gesperrt[zelle.spalte] |= zelle.ohne_umbruch || anteil >= 1.0;
+                }
+                Zellbreite::Laenge(px) => laenge[zelle.spalte] = laenge[zelle.spalte].max(px),
+                Zellbreite::Keine => {}
+            }
+        }
+        // Prozente beziehen sich im Browser auf die Breite OHNE die Abstände
+        // zwischen den Spalten; Taffy rechnet sie gegen die Breite samt
+        // Abständen. Abgezogen wird wie in Blitz' festem Layout:
+        // `calc(p% - p · Abstände)`.
+        let abstaende = match stil.clone_border_collapse() {
+            style::computed_values::border_collapse::T::Separate => {
+                stil.clone_border_spacing().0.width.px() * spalten.saturating_sub(1) as f32
+            }
+            style::computed_values::border_collapse::T::Collapse => 0.0,
+        };
+        let erste_zelle = |spalte: usize| {
+            erste
+                .iter()
+                .find(|zelle| zelle.spalte == spalte && zelle.spanne == 1)
+        };
+
+        if eigene_breite && prozent.iter().any(|&anteil| anteil > 0.0) {
+            // Gehen die grössten Werte je Spalte über 100 %, zählt wie bisher
+            // die erste Zeile allein, wenn sie für sich aufgeht.
+            let summe: f32 = prozent.iter().sum();
+            let anteile: Vec<(usize, f32)> = if summe <= 1.005 {
+                prozent
+                    .iter()
+                    .enumerate()
+                    .map(|(spalte, &anteil)| (spalte, anteil))
+                    .collect()
+            } else {
+                let eigene: Vec<(usize, f32)> = erste
+                    .iter()
+                    .filter_map(|zelle| match zelle.breite {
+                        Zellbreite::Prozent(anteil) => Some((zelle.spalte, anteil)),
+                        _ => None,
+                    })
+                    .collect();
+                if eigene.iter().map(|(_, anteil)| anteil).sum::<f32>() > 1.005 {
                     continue;
                 }
-                let bisher = knoten
-                    .element_data()
-                    .and_then(|element| element.attr(merkmalname("style").local))
-                    .unwrap_or_default()
-                    .trim()
-                    .trim_end_matches(';')
-                    .to_owned();
-                let neu = format!(
-                    "{bisher}{}width: calc({}% + 0.01px) !important",
-                    if bisher.is_empty() { "" } else { "; " },
-                    anteil.0 * 100.0
-                );
-                zellen.push((zelle, "style", neu));
+                eigene
+            };
+            for (spalte, anteil) in anteile {
+                if anteil <= 0.0 || gesperrt[spalte] {
+                    continue;
+                }
+                let Some(zelle) = erste_zelle(spalte) else {
+                    continue;
+                };
+                if matches!(zelle.breite, Zellbreite::Laenge(_)) {
+                    continue;
+                }
+                markieren.push((
+                    zelle.knoten,
+                    "style",
+                    stil_mit(dokument, zelle.knoten, &prozentbreite(anteil, abstaende)),
+                ));
             }
-            if summe <= 1.005 {
-                markieren.extend(zellen);
+        } else if !eigene_breite
+            // Eine Tabelle mit `display:inline-block` (Knöpfe bei UPS) ist
+            // keine Tabelle mehr; ihre Zellen haben nichts, wogegen sich
+            // Prozente auflösen liessen.
+            && stil.clone_display() == Display::Table
+            && spalten > 0
+            && prozent.iter().all(|&anteil| anteil == 0.0)
+            && laenge.iter().all(|&px| px > 0.0)
+            && erste.len() == spalten
+            && erste.iter().all(|zelle| zelle.spanne == 1)
+        {
+            // Die Aussenbreite je Spalte: Inhalt plus Polster und Rahmen der
+            // Zelle der ersten Zeile.
+            let aussen: Vec<(NodeId, f32)> = erste
+                .iter()
+                .map(|zelle| (zelle.knoten, laenge[zelle.spalte] + zelle.zugabe))
+                .collect();
+            let summe: f32 = aussen.iter().map(|(_, px)| px).sum();
+            if summe <= 0.0 {
+                continue;
+            }
+            markieren.push((
+                tabelle,
+                "style",
+                stil_mit(
+                    dokument,
+                    tabelle,
+                    &format!("width: min({summe:.2}px, 100%) !important"),
+                ),
+            ));
+            for (knoten, px) in aussen {
+                markieren.push((
+                    knoten,
+                    "style",
+                    stil_mit(dokument, knoten, &prozentbreite(px / summe, abstaende)),
+                ));
             }
         }
     }
     markieren
+}
+
+/// Tabellen mit eigener Breite, deren Inhalt breiter ist als sie.
+///
+/// Ein Browser liest die Breite einer Tabelle als Mindestmass: Verlangt
+/// ihr Inhalt mehr, wird sie breiter. Blitz (0.3.0-beta.7) hält sie fest,
+/// und der Inhalt läuft über den Rand. Bei Mailchimp steht eine Tabelle mit
+/// `width="600"` in einer mit `width="600"` und Rahmen: Der rechte Rahmen
+/// lag unter dem Inhalt (#11530). Bei UPS steht die feste 600er-Tabelle in
+/// einer mit 100 %: In einer schmalen Spalte wird die äussere so breit wie
+/// die innere, und die Mail rollt waagerecht, statt abgeschnitten zu werden.
+///
+/// Gemessen wird am fertigen Layout: Wo die Zellen rechts über den
+/// Inhaltsbereich hinausragen, bekommt die Tabelle die Breite, die sie
+/// braucht. Unter einem Punkt bleibt es, wie es ist — Rundung.
+fn ueberlauf_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+    use style::values::computed::Size;
+    let mut tabellen = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
+    let mut markieren = Vec::new();
+    for tabelle in tabellen {
+        let Some(knoten) = dokument.get_node(tabelle) else {
+            continue;
+        };
+        let eigene_breite = knoten
+            .primary_styles()
+            .is_some_and(|stil| matches!(&stil.get_position().width, Size::LengthPercentage(_)));
+        if !eigene_breite {
+            continue;
+        }
+        let layout = knoten.final_layout();
+        let links = knoten.absolute_position(0.0, 0.0).x;
+        let rechts = tabellenzeilen(dokument, tabelle)
+            .into_iter()
+            .filter_map(|zeile| dokument.get_node(zeile))
+            .flat_map(|zeile| zeile.children.to_vec())
+            .filter(|&zelle| matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")))
+            .filter_map(|zelle| dokument.get_node(zelle))
+            .map(|zelle| zelle.absolute_position(0.0, 0.0).x + zelle.final_layout().size.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        if !rechts.is_finite() {
+            continue;
+        }
+        let noetig = rechts - links + layout.padding.right + layout.border.right;
+        if noetig > layout.size.width + 1.0 {
+            markieren.push((
+                tabelle,
+                "style",
+                stil_mit(
+                    dokument,
+                    tabelle,
+                    &format!("width: {}px !important", noetig.ceil()),
+                ),
+            ));
+        }
+    }
+    markieren
+}
+
+/// `width: calc(p% + 0.01px)`, siehe [`breiten_pruefen`]; abzüglich des
+/// Anteils an den Abständen zwischen den Spalten.
+fn prozentbreite(anteil: f32, abstaende: f32) -> String {
+    format!(
+        "width: calc({}% + {}px) !important",
+        anteil * 100.0,
+        0.01 - anteil * abstaende
+    )
+}
+
+/// Das Stilattribut eines Elements mit einer Angabe mehr.
+fn stil_mit(dokument: &BaseDocument, knoten: NodeId, zusatz: &str) -> String {
+    let bisher = dokument
+        .get_node(knoten)
+        .and_then(|knoten| knoten.element_data())
+        .and_then(|element| element.attr(merkmalname("style").local))
+        .unwrap_or_default()
+        .trim()
+        .trim_end_matches(';')
+        .to_owned();
+    if bisher.is_empty() {
+        zusatz.to_owned()
+    } else {
+        format!("{bisher}; {zusatz}")
+    }
+}
+
+/// Was eine Zelle über ihre Breite sagt.
+#[derive(Clone, Copy, PartialEq)]
+enum Zellbreite {
+    Keine,
+    /// Anteil, 0.4 für 40 %.
+    Prozent(f32),
+    /// Inhaltsbreite in Punkten.
+    Laenge(f32),
+}
+
+/// Eine sichtbare Zelle im Raster ihrer Tabelle.
+struct Rasterzelle {
+    knoten: NodeId,
+    spalte: usize,
+    spanne: usize,
+    breite: Zellbreite,
+    ohne_umbruch: bool,
+    /// Polster und Rahmen links und rechts — was zur Inhaltsbreite dazukommt
+    /// (0 bei `box-sizing: border-box`).
+    zugabe: f32,
+}
+
+/// Die Zellen einer Tabelle, Zeile für Zeile, mit ihrer Spalte — so, wie
+/// ein Browser sie setzt: `colspan` belegt mehrere Spalten, `rowspan`
+/// belegt die Spalte auch in den folgenden Zeilen.
+fn tabellenraster(dokument: &BaseDocument, tabelle: NodeId) -> Vec<Vec<Rasterzelle>> {
+    use style::computed_values::box_sizing::T as Boxmodell;
+    use style::values::computed::Size;
+    use style::values::specified::text::TextWrapMode;
+    let mut belegt: Vec<usize> = Vec::new();
+    let mut raster = Vec::new();
+    for zeile in tabellenzeilen(dokument, tabelle) {
+        for rest in belegt.iter_mut() {
+            *rest = rest.saturating_sub(1);
+        }
+        let mut zellen = Vec::new();
+        let mut spalte = 0;
+        let kinder = dokument
+            .get_node(zeile)
+            .map(|knoten| knoten.children.to_vec())
+            .unwrap_or_default();
+        for zelle in kinder {
+            if !matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")) {
+                continue;
+            }
+            let Some(knoten) = dokument.get_node(zelle) else {
+                continue;
+            };
+            let Some(stil) = knoten.primary_styles() else {
+                continue;
+            };
+            if stil.clone_display() == Display::None {
+                continue;
+            }
+            let zahl = |name: &str, hoechstens: usize| {
+                knoten
+                    .element_data()
+                    .and_then(|element| element.attr(merkmalname(name).local))
+                    .and_then(|wert| wert.trim().parse::<usize>().ok())
+                    .map_or(1, |wert| wert.clamp(1, hoechstens))
+            };
+            let spanne = zahl("colspan", 1000);
+            let zeilen = zahl("rowspan", 65534);
+            while belegt.get(spalte).is_some_and(|&rest| rest > 0) {
+                spalte += 1;
+            }
+            let breite = match &stil.get_position().width {
+                Size::LengthPercentage(wert) => {
+                    if let Some(anteil) = wert.0.to_percentage() {
+                        Zellbreite::Prozent(anteil.0)
+                    } else if let Some(laenge) = wert.0.to_length() {
+                        Zellbreite::Laenge(laenge.px())
+                    } else {
+                        Zellbreite::Keine
+                    }
+                }
+                _ => Zellbreite::Keine,
+            };
+            let zugabe = if stil.get_position().box_sizing == Boxmodell::BorderBox {
+                0.0
+            } else {
+                let polster = stil.get_padding();
+                let rahmen = stil.get_border();
+                let px = |wert: &style::values::computed::LengthPercentage| {
+                    wert.to_length().map_or(0.0, |laenge| laenge.px())
+                };
+                let links = if rahmen.border_left_style.none_or_hidden() {
+                    0.0
+                } else {
+                    rahmen.border_left_width.0.to_f32_px()
+                };
+                let rechts = if rahmen.border_right_style.none_or_hidden() {
+                    0.0
+                } else {
+                    rahmen.border_right_width.0.to_f32_px()
+                };
+                px(&polster.padding_left.0) + px(&polster.padding_right.0) + links + rechts
+            };
+            zellen.push(Rasterzelle {
+                knoten: zelle,
+                spalte,
+                spanne,
+                breite,
+                ohne_umbruch: stil.get_inherited_text().text_wrap_mode == TextWrapMode::Nowrap,
+                zugabe,
+            });
+            if belegt.len() < spalte + spanne {
+                belegt.resize(spalte + spanne, 0);
+            }
+            for rest in &mut belegt[spalte..spalte + spanne] {
+                *rest = zeilen;
+            }
+            spalte += spanne;
+        }
+        raster.push(zellen);
+    }
+    raster
 }
 
 /// Die Zeilen einer Tabelle: direkt darin oder in `thead`/`tbody`/`tfoot`.
@@ -951,6 +1283,9 @@ const STAPEL: &str = "data-rustymail-stapel";
 const ZELLE: &str = "data-rustymail-zelle";
 const HOEHE: &str = "data-rustymail-hoehe";
 const OHNE_BILD: &str = "data-rustymail-ohne-bild";
+const ALT_TEXT: &str = "data-rustymail-alt-text";
+const ERSETZT: &str = "data-rustymail-ersetzt";
+const GETRENNT: &str = "data-rustymail-getrennt";
 
 /// Das UA-Stylesheet zu `tabellen_retten`. UA-Regeln mit `!important`
 /// stehen in der Kaskade über allem, was die Mail selbst sagt.
@@ -960,7 +1295,13 @@ fn tabellenhilfe() -> &'static UserAgentStylesheet {
             "[{STAPEL}] {{ display: block !important; }}\n\
              [{ZELLE}] {{ display: table-cell !important; }}\n\
              [{HOEHE}] {{ height: auto !important; }}\n\
-             img[{OHNE_BILD}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}"
+             img[{OHNE_BILD}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}\n\
+             img[{ERSETZT}] {{ display: none !important; }}\n\
+             table[{GETRENNT}] {{ border-collapse: separate !important; border-spacing: 0 !important; }}\n\
+             [{ALT_TEXT}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; \
+                 height: auto !important; min-height: 0 !important; \
+                 padding: 0 2px !important; overflow: hidden !important; white-space: nowrap !important; \
+                 text-align: center !important; text-decoration: none !important; }}"
         ))
     });
     &BLATT
@@ -1004,9 +1345,14 @@ fn grundfarben_ausschreiben(dokument: &mut BaseDocument) {
 /// Bilder, die nicht gezeigt werden (fremde vor der Zustimmung, fehlende
 /// `cid:`), behalten den Platz, den die Mail ihnen gibt — so wie in jedem
 /// Mailprogramm. Ohne Rahmen bliebe dort eine namenlose weisse Fläche;
-/// Chromium und Outlook zeichnen einen Kasten. Markiert wird nur, was
-/// selbst eine Breite und Höhe ab 16 Punkten nennt: Zählpixel und Bilder
-/// ohne Grösse bleiben unsichtbar, statt als Punkt zu erscheinen.
+/// Chromium und Outlook zeichnen einen Kasten. Markiert wird, was selbst
+/// eine Breite und Höhe ab 16 Punkten nennt.
+///
+/// Ein Bild ohne Höhe hat keinen solchen Kasten und fiele auf nichts
+/// zusammen. Hat es einen Alt-Text, steht an seiner Stelle ein gerahmter
+/// Kasten mit diesem Text in der Breite des Bildes, eine Zeile hoch — wie in
+/// Chromium (#11530). Zählpixel (ein Mass unter 16) und Bilder ohne Alt-Text
+/// bleiben unsichtbar, statt als Punkt zu erscheinen.
 fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, Arc<Vec<u8>>>) {
     let mut gefunden = Vec::new();
     elemente_mit(dokument, dokument.root_node().id, "img", &mut gefunden);
@@ -1014,35 +1360,88 @@ fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, A
         element
             .attr(merkmalname(name).local)
             .and_then(|wert| wert.trim().trim_end_matches("px").parse::<f32>().ok())
-            .filter(|wert| *wert >= 16.0)
     };
     // Die Seitenverhältnis-Regel der Browser: Aus `width`/`height` wird
     // `aspect-ratio: auto w / h`. Ohne sie fällt ein Bild mit `style=
     // "height:auto"` (Cerberus, viele Vorlagen) ohne Inhalt auf einen Strich
     // zusammen; Chromium hält den Kasten in voller Grösse.
-    let ohne: Vec<(NodeId, String)> = gefunden
-        .into_iter()
-        .filter_map(|bild| {
-            let element = dokument.get_node(bild)?.element_data()?;
-            let quelle = element
-                .attr(merkmalname("src").local)
-                .unwrap_or_default()
-                .trim();
-            if quelle.starts_with("data:") || bilder.contains_key(quelle) {
-                return None;
+    let mut kaesten: Vec<(NodeId, String)> = Vec::new();
+    // Bild, Alt-Text, Stil des Ersatzes.
+    let mut texte: Vec<(NodeId, String, String)> = Vec::new();
+    for bild in gefunden {
+        let Some(element) = dokument
+            .get_node(bild)
+            .and_then(|knoten| knoten.element_data())
+        else {
+            continue;
+        };
+        let quelle = element
+            .attr(merkmalname("src").local)
+            .unwrap_or_default()
+            .trim();
+        if quelle.starts_with("data:") || bilder.contains_key(quelle) {
+            continue;
+        }
+        let stil = element.attr(merkmalname("style").local).unwrap_or_default();
+        let (breite, hoehe) = (mass(element, "width"), mass(element, "height"));
+        if breite.is_some_and(|wert| wert < 16.0) || hoehe.is_some_and(|wert| wert < 16.0) {
+            continue;
+        }
+        match (breite, hoehe) {
+            (Some(breite), Some(hoehe)) => {
+                kaesten.push((bild, format!("{stil}; aspect-ratio: {breite} / {hoehe}")));
             }
-            let (breite, hoehe) = (mass(element, "width")?, mass(element, "height")?);
-            let stil = element.attr(merkmalname("style").local).unwrap_or_default();
-            Some((bild, format!("{stil}; aspect-ratio: {breite} / {hoehe}")))
-        })
-        .collect();
-    if ohne.is_empty() {
+            (breite, None) => {
+                let alt = element
+                    .attr(merkmalname("alt").local)
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if alt.is_empty() {
+                    continue;
+                }
+                // Die Breite aus dem Attribut zuerst, damit ein `width` im
+                // Stil der Mail (87,5 %, `max-width`) sie schlägt — wie beim
+                // Bild selbst.
+                let vorne = breite
+                    .map(|px| format!("width: {px}px; "))
+                    .unwrap_or_default();
+                texte.push((
+                    bild,
+                    alt,
+                    format!("display: inline-block; max-width: 100%; {vorne}{stil}"),
+                ));
+            }
+            (None, Some(_)) => {}
+        }
+    }
+    if kaesten.is_empty() && texte.is_empty() {
         return;
     }
     let mut aenderung = dokument.mutate();
-    for (bild, stil) in ohne {
+    for (bild, stil) in kaesten {
         aenderung.set_attribute(bild, merkmalname(OHNE_BILD), "");
         aenderung.set_attribute(bild, merkmalname("style"), &stil);
+    }
+    for (bild, alt, stil) in texte {
+        let ersatz = aenderung.create_element(
+            QualName::new(None, ns!(html), LocalName::from("span")),
+            vec![
+                blitz_dom::Attribute {
+                    name: merkmalname(ALT_TEXT),
+                    value: String::new(),
+                },
+                blitz_dom::Attribute {
+                    name: merkmalname("style"),
+                    value: stil,
+                },
+            ],
+        );
+        let text = aenderung.create_text_node(&alt);
+        aenderung.append_children(ersatz, &[text]);
+        aenderung.insert_nodes_after(bild, &[ersatz]);
+        aenderung.set_attribute(bild, merkmalname(ERSETZT), "");
     }
 }
 
@@ -1146,6 +1545,25 @@ fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
 /// Sonst dehnte eine Tabellenzelle mit langer Adresse die Tabelle über die
 /// Spalte hinaus, und abgeschnitten würde trotzdem. Ohne `!important`:
 /// Was die Mail selbst sagt, gilt.
+/// `<hr>` wie in Chromium (#11530). Blitz zeichnet die Vorgabe `inset` in
+/// Grau oben fast schwarz (#2c2c2c) und unten grau; Chromium oben #9a9a9a
+/// und unten #eeeeee — eine feine helle Linie statt einer dunklen. Regeln
+/// der Mail gehen vor (UA-Blatt).
+///
+/// `size="1"` mit `color` oder `noshade` heisst nach der HTML-Norm: Rahmen
+/// von je 0,5 px. Stylo rundet sie auf 1 px auf, und aus der feinen Linie
+/// werden zwei Zeilen. Chromium zeichnet eine; dafür steht die Regel mit
+/// `!important` über dem Präsentationsattribut.
+fn linien() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+        UserAgentStylesheet::parse(
+            "hr:not([color]):not([noshade]) { border-style: solid; border-color: #9a9a9a #eeeeee #eeeeee #9a9a9a; }\n\
+             hr[size=\"1\"][color], hr[size=\"1\"][noshade] { border-width: 1px 1px 0 1px !important; }",
+        )
+    });
+    &BLATT
+}
+
 fn umbruch() -> &'static UserAgentStylesheet {
     static BLATT: LazyLock<UserAgentStylesheet> =
         LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
@@ -1190,6 +1608,21 @@ fn skala(wert: f32) -> f32 {
     } else {
         1.0
     }
+}
+
+/// Wie breit gezeichnet wird: die Spalte, oder die Mail, wenn sie breiter
+/// ist (feste 600 Punkte in einer schmalen Spalte). Ein Browser schneidet
+/// dort nicht ab, sondern rollt waagerecht; die Oberfläche tut es auch.
+/// Höchstens [`breite_px`] erlaubt (4000 Punkte).
+fn zeichenbreite(dokument: &BaseDocument, breite_px: u32, skala: f32) -> u32 {
+    // `scrollWidth` des Wurzelelements, wie ein Browser es misst.
+    let inhalt = dokument.root_element().scroll_width();
+    let spalte = breite_px as f32 / skala;
+    // Ein Punkt Spielraum: Rundung soll keine Rollleiste erzeugen.
+    if inhalt <= spalte + 1.0 {
+        return breite_px;
+    }
+    breite_px.max(self::breite_px(inhalt.ceil(), skala))
 }
 
 fn breite_px(breite: f32, skala: f32) -> u32 {
@@ -2207,5 +2640,168 @@ mod tests {
         let weg =
             futures_executor::block_on(zeichner.verweis_bei("n1".to_owned(), 10.0, 10.0)).unwrap();
         assert_eq!(weg, None);
+    }
+
+    /// Postmark: Kopfzeile ohne Breiten, darunter „Gesamt“ mit 80 %. Blitz
+    /// liest Spaltenbreiten nur aus der ersten Zeile; ein Browser aus allen.
+    #[test]
+    fn spaltenbreiten_spaeterer_zeilen_gelten() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0;font-size:12px"><table width="600" cellpadding="0" cellspacing="0">
+               <tr><th align="left">Beschreibung</th><th align="right">Betrag</th></tr>
+               <tr><td width="80%" style="background:#ff0000;height:40px">&nbsp;</td><td width="20%" style="background:#0000ff">&nbsp;</td></tr></table></body>"#,
+            600.0,
+        );
+        assert_eq!(pixel(&darstellung, 470, 40), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 490, 40), [0, 0, 255, 255]);
+    }
+
+    /// Mailchimp: In einer Tabelle mit `width="600"` und Rahmen steht eine
+    /// zweite mit `width="600"`. Ein Browser liest die Breite einer Tabelle
+    /// als Mindestmass und macht sie so breit wie ihren Inhalt; Blitz liess
+    /// den Inhalt über den rechten Rahmen laufen.
+    #[test]
+    fn tabelle_waechst_auf_ihren_inhalt() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><table width="300" cellpadding="0" cellspacing="0" style="border:4px solid #ff0000"><tr><td>
+               <table width="300" cellpadding="0" cellspacing="0"><tr><td style="background:#00ff00;height:20px"></td></tr></table>
+               </td></tr></table></body>"#,
+            400.0,
+        );
+        // Wie Chromium: Rahmen 0…3, Inhalt 4…303, Rahmen 304…307.
+        assert_eq!(pixel(&darstellung, 200, 10), [0, 255, 0, 255]);
+        assert_eq!(pixel(&darstellung, 302, 10), [0, 255, 0, 255]);
+        assert_eq!(pixel(&darstellung, 305, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&darstellung, 310, 10), [255, 255, 255, 255]);
+    }
+
+    /// `<hr>` wie in Chromium: oben #9a9a9a, unten #eeeeee. Mit `color` und
+    /// `size="1"` eine einzige Zeile in der Farbe.
+    #[test]
+    fn linien_wie_im_browser() {
+        let darstellung = darstellen(
+            r##"<body style="margin:0;padding:10px"><hr style="margin:0"><div style="height:20px"></div><hr color="#565F73" size="1" noshade style="margin:0"></body>"##,
+            200.0,
+        );
+        assert_eq!(pixel(&darstellung, 100, 10), [0x9a, 0x9a, 0x9a, 255]);
+        assert_eq!(pixel(&darstellung, 100, 11), [0xee, 0xee, 0xee, 255]);
+        assert_eq!(pixel(&darstellung, 100, 32), [0x56, 0x5f, 0x73, 255]);
+        assert_eq!(pixel(&darstellung, 100, 33), [255, 255, 255, 255]);
+    }
+
+    /// Ein nicht geladenes Bild ohne Höhe hat keinen Kasten aus den Massen.
+    /// Statt spurlos zu verschwinden, steht sein Alt-Text da (wie Chromium).
+    /// Ohne Alt-Text bleibt es unsichtbar.
+    #[test]
+    fn bild_ohne_hoehe_zeigt_seinen_alt_text() {
+        let mit = darstellen(
+            r#"<body style="margin:0;font-size:16px"><img src="https://fremd.example/held.png" width="200" alt="Bitte Bilder laden" style="display:block;color:#000000"><div style="background:#0000ff;height:10px"></div></body>"#,
+            300.0,
+        );
+        assert_ne!(
+            pixel(&mit, 100, 5),
+            [0, 0, 255, 255],
+            "kein Platz für den Alt-Text"
+        );
+        assert!(mit.hoehe >= 25.0, "{}", mit.hoehe);
+        let dunkel = (0..20)
+            .flat_map(|y| (2..198).map(move |x| (x, y)))
+            .any(|(x, y)| pixel(&mit, x, y)[0] < 100);
+        assert!(dunkel, "kein Text im Kasten");
+
+        let ohne = darstellen(
+            r#"<body style="margin:0"><img src="https://fremd.example/z.gif" alt="" style="display:block"><div style="background:#0000ff;height:10px"></div></body>"#,
+            300.0,
+        );
+        assert_eq!(pixel(&ohne, 100, 5), [0, 0, 255, 255]);
+    }
+
+    /// Word-Tabelle: Zellen mit `width:150pt`, die Tabelle selbst ohne
+    /// Breite. Ein Browser schrumpft sie, wenn die Spalte schmaler ist; ist
+    /// Platz, bleibt sie so breit, wie die Zellen sagen.
+    #[test]
+    fn feste_zellbreiten_schrumpfen_mit_der_spalte() {
+        let html = r#"<body style="margin:0;font-size:12px"><table border="1" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:none"><tr>
+            <td style="width:150pt;border:solid #000000 1pt;padding:0 5.4pt;background:#ff0000;height:20px">A</td>
+            <td style="width:150pt;border:solid #000000 1pt;border-left:none;padding:0 5.4pt;background:#0000ff">B</td></tr></table></body>"#;
+        let schmal = darstellen(html, 300.0);
+        assert_eq!(schmal.breite, 300.0);
+        // Zwei gleiche Spalten teilen sich die 300 Punkte: Grenze bei ~150
+        // (ungeschrumpft läge sie bei 214, die zweite Spalte endete bei 428).
+        assert_eq!(pixel(&schmal, 130, 12), [255, 0, 0, 255]);
+        assert_eq!(pixel(&schmal, 175, 12), [0, 0, 255, 255]);
+        let breit = darstellen(html, 700.0);
+        assert_eq!(pixel(&breit, 300, 12), [0, 0, 255, 255]);
+        assert_eq!(pixel(&breit, 450, 12), [255, 255, 255, 255]);
+    }
+
+    /// UPS-Knopf: Tabelle mit `display:inline-block`, eine Zelle mit fester
+    /// Breite und zentriertem Text. Das ist keine Tabelle mehr; sie bleibt,
+    /// wie sie ist (sonst stand der Text links).
+    #[test]
+    fn knopf_als_inline_tabelle_bleibt_unangetastet() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0"><table cellpadding="0" cellspacing="0" style="display:inline-block;background:#ffb500"><tr>
+               <td align="center" style="width:182px;padding:15px 5px;text-align:center"><a href="https://x.example/" style="display:block">Weiter</a></td></tr></table></body>"#,
+            600.0,
+            HashMap::new(),
+        );
+        assert!(
+            seite.markiert.is_empty(),
+            "{} Markierungen",
+            seite.markiert.len()
+        );
+    }
+
+    /// UPS: Eine Tabelle mit 100 % hält eine mit `width="600"`. In einer
+    /// schmalen Spalte wird die äussere so breit wie die innere (Chromium:
+    /// `scrollWidth` 600), und gezeichnet wird alles.
+    #[test]
+    fn prozent_tabelle_waechst_mit_fester_innerer() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><table width="100%" cellpadding="0" cellspacing="0" style="background:#0000ff"><tr><td>
+               <table width="600" cellpadding="0" cellspacing="0"><tr><td style="height:20px"></td></tr></table>
+               </td></tr></table></body>"#,
+            300.0,
+        );
+        assert_eq!(darstellung.breite, 600.0);
+        assert_eq!(pixel(&darstellung, 550, 10), [0, 0, 255, 255]);
+    }
+
+    /// Was breiter ist als die Spalte, wird ganz gezeichnet — die Oberfläche
+    /// rollt dann waagerecht (wie Thunderbird), statt abzuschneiden.
+    #[test]
+    fn zu_breite_mail_wird_ganz_gezeichnet() {
+        let breit = darstellen(
+            r#"<body style="margin:0"><div style="width:600px;height:20px;background:#ff0000"></div></body>"#,
+            300.0,
+        );
+        assert_eq!(breit.breite, 600.0);
+        assert_eq!(breit.kacheln[0].breite, 600);
+        assert_eq!(pixel(&breit, 550, 10), [255, 0, 0, 255]);
+        let passend = darstellen(
+            r#"<body style="margin:0"><div style="height:20px;background:#ff0000"></div></body>"#,
+            300.0,
+        );
+        assert_eq!(passend.breite, 300.0);
+    }
+
+    /// Blitz (0.3.0-beta.7) zeichnet bei `border-collapse: collapse` den
+    /// linken Rahmen der Tabelle nicht und die Rahmen der Zellen gar nicht.
+    /// Mailchimp setzt `collapse` für alle Tabellen: Der Rahmen um den
+    /// Inhalt fehlte (#11530).
+    #[test]
+    fn rahmen_zusammenfallender_tabellen_werden_gezeichnet() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0;background:#ffffff"><table style="border-collapse:collapse;border:4px solid #ff0000;width:200px"><tr><td style="height:30px;background:#eeeeee;border-bottom:4px solid #0000ff">x</td><td style="background:#dddddd">y</td></tr><tr><td style="height:30px">z</td><td>w</td></tr></table></body>"#,
+            300.0,
+        );
+        assert_eq!(
+            pixel(&darstellung, 1, 20),
+            [255, 0, 0, 255],
+            "linker Rahmen"
+        );
+        let blau = (30..50).any(|y| pixel(&darstellung, 40, y) == [0, 0, 255, 255]);
+        assert!(blau, "Rahmen der Zelle");
     }
 }

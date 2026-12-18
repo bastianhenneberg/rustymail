@@ -268,6 +268,7 @@ impl Postfach {
             };
             let skala = darstellung.skala;
             let hoehe = darstellung.hoehe;
+            let breite = darstellung.breite;
             let fehlende = darstellung.fehlende;
             let kacheln = cx
                 .background_spawn(async move {
@@ -289,6 +290,7 @@ impl Postfach {
             dies.update_in(cx, |dies, window, cx| {
                 let gezeichnet = Gezeichnet {
                     hoehe,
+                    breite,
                     kacheln,
                     fehlende,
                     grund: None,
