@@ -97,6 +97,8 @@ private struct Trefferzeile: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 2)
+        // Wie die Zeile im Postfach: der ganze Treffer, nicht nur sein Text (#1875).
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 

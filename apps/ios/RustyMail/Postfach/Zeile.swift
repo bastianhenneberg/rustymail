@@ -54,6 +54,11 @@ struct Zeile: View {
             }
         }
         .padding(.vertical, 4)
+        // Die ganze Zeile nimmt den Tipp an, nicht nur ihr Text: Der Knopf
+        // darum hat den Stil `.plain`, und der reagiert sonst nur dort, wo
+        // etwas gezeichnet ist — neben einem kurzen Betreff verpuffte der
+        // Tipp (#1875).
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
