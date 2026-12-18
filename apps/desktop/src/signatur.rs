@@ -260,6 +260,8 @@ impl Postfach {
                 bilder,
                 // Wie beim Empfänger: fast überall hell.
                 dunkel: false,
+                // Die Vorschau hat ihren eigenen Rahmen.
+                rand: 0.0,
             },
         );
         cx.spawn_in(window, async move |dies, cx| {

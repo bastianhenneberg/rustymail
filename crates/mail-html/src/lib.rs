@@ -54,6 +54,11 @@ pub const KACHELHOEHE: u32 = 1024;
 /// sondern ein Angriff auf den Speicher.
 pub const HOECHSTE_HOEHE: u32 = 60_000;
 
+/// Abstand der Mail zum Rand der Lesespalte, ringsum, in logischen Punkten —
+/// wie der Webmailer (`p-4` um den Rahmen der Mail). Ohne ihn klebt die
+/// Mail oben und links an der Kante der Spalte.
+pub const RAND: f32 = 16.0;
+
 /// Was die Oberfläche zum Zeichnen mitgibt.
 #[derive(Clone)]
 pub struct Auftrag {
@@ -71,6 +76,13 @@ pub struct Auftrag {
     /// ([`kuendigt_dunkel_an`]); sonst bleibt sie hell, auf ihrem eigenen
     /// weissen Papier — so, wie sie geschrieben wurde.
     pub dunkel: bool,
+    /// Abstand ringsum in logischen Punkten ([`RAND`] in der Leseansicht,
+    /// 0 für eine Vorschau, die selbst einen Rahmen hat). Der Grund der
+    /// Mail reicht trotzdem bis an die Kanten; nur ihr Inhalt rückt ein.
+    /// Passt die Mail mit dem vollen Abstand nicht in die Spalte, wird er
+    /// links und rechts kleiner, bis sie passt ([`Seite::rand_einpassen`]) — ein Abstand soll
+    /// nie der Grund für waagerechtes Rollen sein.
+    pub rand: f32,
 }
 
 /// Ein Streifen fertiger Pixel.
@@ -418,6 +430,14 @@ impl Befehl {
     }
 }
 
+/// Der Abstand, mit dem eine [`Seite`] gebaut wird: oben und unten der
+/// gewünschte, links und rechts der eingepasste ([`Seite::rand_einpassen`]).
+#[derive(Clone, Copy)]
+struct Abstand {
+    gewuenscht: f32,
+    seitlich: f32,
+}
+
 /// Ein zerlegtes, gelayoutetes Dokument samt dem, woraus es entstand.
 struct Seite {
     dokument: BaseDocument,
@@ -430,6 +450,12 @@ struct Seite {
     dunkel: bool,
     /// Was die Oberfläche wollte — ändert es sich, wird neu gebaut.
     dunkel_gewuenscht: bool,
+    /// Der Abstand links und rechts, mit dem gebaut wurde: der gewünschte,
+    /// oder weniger, wenn die Mail sonst nicht in die Spalte passt. Oben
+    /// und unten gilt immer der gewünschte.
+    rand: f32,
+    /// Was die Oberfläche wollte ([`Auftrag::rand`]).
+    rand_gewuenscht: f32,
     fehlende: Vec<String>,
     /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
     hoehe_px: u32,
@@ -447,6 +473,7 @@ struct Seite {
 impl Seite {
     fn neu(auftrag: &Auftrag) -> Self {
         let skala = skala(auftrag.skala);
+        let rand = randbreite(auftrag.rand);
         let mut seite = Self::bauen(
             auftrag.html.clone(),
             auftrag.bilder.clone(),
@@ -454,9 +481,90 @@ impl Seite {
             skala,
             auftrag.dunkel,
             Vec::new(),
+            Abstand {
+                gewuenscht: rand,
+                seitlich: rand,
+            },
         );
         seite.retten();
+        seite.rand_einpassen();
         seite
+    }
+
+    /// Dasselbe Dokument frisch gebaut und geprüft, mit anderem Abstand.
+    fn mit_rand(&self, rand: f32) -> Self {
+        let mut neu = Self::bauen(
+            self.html.clone(),
+            self.bilder.clone(),
+            self.breite_px,
+            self.skala,
+            self.dunkel_gewuenscht,
+            Vec::new(),
+            Abstand {
+                gewuenscht: self.rand_gewuenscht,
+                seitlich: rand,
+            },
+        );
+        neu.retten();
+        neu.zuletzt = self.zuletzt;
+        neu
+    }
+
+    /// Wie breit die Mail samt Abstand links UND rechts ist. Das
+    /// `scroll_width` der Wurzel taugt dafür nicht allein: Es ist nie kleiner
+    /// als die Spalte und zählt den rechten Innenabstand nicht mit — eine
+    /// Mail, die in ihn hineinragt, stünde rechts an der Kante. Deshalb die
+    /// rechte Kante der Kinder (`body`) und der rechte Abstand dazu.
+    fn noetige_breite(&self) -> f32 {
+        let wurzel = self.dokument.root_element();
+        let kinder = wurzel
+            .children
+            .iter()
+            .filter_map(|&kind| self.dokument.get_node(kind))
+            .filter(|kind| kind.is_element())
+            .map(|kind| kind.absolute_position(0.0, 0.0).x + kind.scroll_width())
+            .fold(0.0, f32::max);
+        (kinder + self.rand).max(wurzel.scroll_width())
+    }
+
+    /// Breiter als die Spalte (ein Punkt Spielraum wie [`zeichenbreite`]).
+    fn zu_breit(&self) -> bool {
+        self.noetige_breite() > self.breite_px as f32 / self.skala + 1.0
+    }
+
+    /// Den Abstand so wählen, dass er kein waagerechtes Rollen erzeugt.
+    ///
+    /// Eine Mail mit fester Breite (600 Punkte) in einer Spalte von 610
+    /// passte ohne Abstand hinein; mit 16 links und rechts nicht mehr. Dann
+    /// gilt seitlich der Abstand, der noch Platz hat. Passt sie auch ohne
+    /// nicht, bleibt es dort bei 0: Gerollt wird dann wie vorher, nur nicht
+    /// wegen des Abstands.
+    ///
+    /// Der Abstand steht in einem UA-Blatt; ändern heisst neu bauen. Das
+    /// trifft nur Mails, die knapp nicht passen.
+    fn rand_einpassen(&mut self) {
+        if self.rand != self.rand_gewuenscht {
+            *self = self.mit_rand(self.rand_gewuenscht);
+        }
+        if self.rand == 0.0 || !self.zu_breit() {
+            return;
+        }
+        // Um so viel ist die Mail mit vollem Abstand zu breit; links und
+        // rechts je die Hälfte weniger.
+        let spalte = self.breite_px as f32 / self.skala;
+        let ueber = self.noetige_breite() - spalte;
+        let ohne = self.mit_rand(0.0);
+        if ohne.zu_breit() {
+            *self = ohne;
+            return;
+        }
+        let rand = (self.rand - (ueber / 2.0).ceil()).clamp(0.0, self.rand_gewuenscht);
+        if rand < 1.0 {
+            *self = ohne;
+            return;
+        }
+        let mit = self.mit_rand(rand);
+        *self = if mit.zu_breit() { ohne } else { mit };
     }
 
     /// Ein frisches Dokument, auf Wunsch schon VOR dem ersten Layout
@@ -470,9 +578,25 @@ impl Seite {
         skala: f32,
         dunkel_gewuenscht: bool,
         markiert: Vec<Markierung>,
+        abstand: Abstand,
     ) -> Self {
+        let Abstand {
+            gewuenscht: rand_gewuenscht,
+            seitlich: rand,
+        } = abstand;
         let dunkel = dunkel_gewuenscht && kuendigt_dunkel_an(&html);
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
+        let mut blaetter = vec![
+            UserAgentStylesheet::default_sheet(),
+            tabellenhilfe().clone(),
+            ausrichtung().clone(),
+            dunkle_vorgaben().clone(),
+            umbruch().clone(),
+            linien().clone(),
+        ];
+        if rand_gewuenscht > 0.0 {
+            blaetter.push(randblatt(rand_gewuenscht, rand));
+        }
         let konfiguration = DocumentConfig {
             viewport: Some(Viewport::new(
                 breite_px,
@@ -484,13 +608,7 @@ impl Seite {
             base_url: Some("about:blank".to_owned()),
             net_provider: Some(anbieter.clone() as Arc<dyn NetProvider>),
             font_ctx: Some(schriften()),
-            ua_stylesheets: vec![
-                UserAgentStylesheet::default_sheet(),
-                tabellenhilfe().clone(),
-                dunkle_vorgaben().clone(),
-                umbruch().clone(),
-                linien().clone(),
-            ],
+            ua_stylesheets: blaetter,
             ..DocumentConfig::default()
         };
 
@@ -518,6 +636,8 @@ impl Seite {
             skala,
             dunkel,
             dunkel_gewuenscht,
+            rand,
+            rand_gewuenscht,
             fehlende: anbieter.fehlende(),
             hoehe_px: 0,
             zeichen_px: 0,
@@ -531,6 +651,7 @@ impl Seite {
         (Arc::ptr_eq(&self.html, &auftrag.html) || *self.html == *auftrag.html)
             && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
             && self.dunkel_gewuenscht == auftrag.dunkel
+            && self.rand_gewuenscht == randbreite(auftrag.rand)
     }
 
     /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
@@ -577,6 +698,10 @@ impl Seite {
             self.skala,
             self.dunkel_gewuenscht,
             markieren.clone(),
+            Abstand {
+                gewuenscht: self.rand_gewuenscht,
+                seitlich: self.rand,
+            },
         );
         let gleich = markieren
             .iter()
@@ -617,12 +742,17 @@ impl Seite {
                     skala,
                     self.dunkel_gewuenscht,
                     Vec::new(),
+                    Abstand {
+                        gewuenscht: self.rand_gewuenscht,
+                        seitlich: self.rand_gewuenscht,
+                    },
                 );
                 self.zuletzt = zuletzt;
             }
             if self.markiert.is_empty() {
                 self.retten();
             }
+            self.rand_einpassen();
         }
         self.dokument
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
@@ -1570,6 +1700,44 @@ fn linien() -> &'static UserAgentStylesheet {
     &BLATT
 }
 
+/// `<table align="center">` mittig, wie es die HTML-Norm vorschreibt
+/// (Abschnitt „Tables“ der Rendering-Regeln: `margin-inline: auto`). Blitz
+/// bringt in seinem Vorgabeblatt nur `left` und `right` mit; eine so
+/// zentrierte Mail stand links an der Kante. Ohne `!important`: Setzt die
+/// Mail selbst einen Rand, gilt der — auch in Chromium und Gecko schlägt er
+/// das Attribut. Gross- und Kleinschreibung zählen nicht (`ALIGN=CENTER`).
+fn ausrichtung() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+        UserAgentStylesheet::parse(
+            "table[align=\"center\" i] { margin-left: auto; margin-right: auto; }",
+        )
+    });
+    &BLATT
+}
+
+/// Der Abstand als Innenabstand des Wurzelelements, oben und unten immer
+/// der volle, links und rechts der, der noch Platz hat
+/// ([`Seite::rand_einpassen`]). Der Grund des Wurzelelements
+/// (oder der des `body`) füllt nach CSS die ganze Fläche, der Inhalt rückt
+/// ein. Die Breite für Media-Queries bleibt die der Spalte. `!important`,
+/// weil viele Mails `html, body { padding: 0 }` setzen; `border-box`, damit
+/// ein `html { width: 100% }` nicht um den Abstand zu breit wird.
+fn randblatt(senkrecht: f32, waagerecht: f32) -> UserAgentStylesheet {
+    UserAgentStylesheet::parse(&format!(
+        "html {{ padding: {senkrecht}px {waagerecht}px !important; box-sizing: border-box !important; }}"
+    ))
+}
+
+/// Ein Abstand, mit dem sich rechnen lässt: endlich, nicht negativ, ganze
+/// Punkte.
+fn randbreite(rand: f32) -> f32 {
+    if rand.is_finite() {
+        rand.clamp(0.0, 64.0).round()
+    } else {
+        0.0
+    }
+}
+
 fn umbruch() -> &'static UserAgentStylesheet {
     static BLATT: LazyLock<UserAgentStylesheet> =
         LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
@@ -1941,6 +2109,7 @@ mod tests {
             skala: 1.0,
             bilder,
             dunkel: false,
+            rand: 0.0,
         };
         let mut seite = Seite::neu(&auftrag);
         let darstellung = seite.darstellen(&auftrag);
@@ -2033,6 +2202,7 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         // Dieselbe Seite, nur neu ausgelegt — wie beim Ziehen am Fenster.
@@ -2076,6 +2246,7 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         let schmal = seite.darstellen(&auftrag(300.0));
@@ -2363,6 +2534,7 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel,
+            rand: 0.0,
         };
         Seite::neu(&auftrag).darstellen(&auftrag)
     }
@@ -2450,6 +2622,7 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel,
+            rand: 0.0,
         };
         let seite = Seite::neu(&auftrag(false));
         assert!(seite.passt(&auftrag(false)));
@@ -2681,6 +2854,7 @@ mod tests {
             skala: 2.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
         };
         let darstellung =
             futures_executor::block_on(zeichner.zeichnen("n1".to_owned(), auftrag)).unwrap();
@@ -2861,5 +3035,253 @@ mod tests {
         );
         let blau = (30..50).any(|y| pixel(&darstellung, 40, y) == [0, 0, 255, 255]);
         assert!(blau, "Rahmen der Zelle");
+    }
+
+    /// Linke Kante und Zeile des ersten roten Bildpunkts (von oben).
+    fn erstes_rot(darstellung: &Darstellung) -> Option<(u32, u32)> {
+        let breite = darstellung.kacheln[0].breite;
+        let hoehe: u32 = darstellung.kacheln.iter().map(|k| k.hoehe).sum();
+        (0..hoehe).find_map(|y| {
+            (0..breite)
+                .find(|&x| {
+                    let [r, g, b, _] = pixel(darstellung, x, y);
+                    r > 200 && g < 60 && b < 60
+                })
+                .map(|x| (x, y))
+        })
+    }
+
+    fn darstellen_mit_rand(html: &str, breite: f32, rand: f32) -> (Seite, Darstellung) {
+        let auftrag = Auftrag {
+            html: Arc::from(html),
+            breite,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand,
+        };
+        let mut seite = Seite::neu(&auftrag);
+        let darstellung = seite.darstellen(&auftrag);
+        (seite, darstellung)
+    }
+
+    /// Jede Art, mit der Mails ihren Inhalt mittig setzen, an der Stelle,
+    /// an der Chromium (headless, 600 breit) den Inhalt zeichnet (#11580).
+    /// Je einmal ohne DOCTYPE (Quirks, wie die meisten Mails) und mit.
+    #[test]
+    fn zentriertes_steht_wo_chromium_es_zeichnet() {
+        const BLOCK: &str = r#"<div style="width:200px;height:40px;background:#ff0000"></div>"#;
+        const ZEILE: &str = r#"<span style="display:inline-block;width:200px;height:40px;background:#ff0000"></span>"#;
+        let tabelle = |merkmale: &str| {
+            format!(
+                r#"<table {merkmale} width="200" cellpadding="0" cellspacing="0"><tr><td style="height:40px;background:#ff0000"></td></tr></table>"#
+            )
+        };
+        let aussen = |zelle: &str, inhalt: &str| {
+            format!(
+                r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><td {zelle}>{inhalt}</td></tr></table>"#
+            )
+        };
+        let t = tabelle("");
+        let faelle: Vec<(&str, String, u32)> = vec![
+            ("table align=center", tabelle(r#"align="center""#), 200),
+            ("TABLE ALIGN=CENTER", tabelle(r#"ALIGN="CENTER""#), 200),
+            (
+                "table align=center, Mail setzt margin-left",
+                tabelle(r#"align="center" style="margin-left:0""#),
+                0,
+            ),
+            (
+                "table align=center in td align=left",
+                aussen(r#"align="left""#, &tabelle(r#"align="center""#)),
+                200,
+            ),
+            (
+                "table align=center in 400er div",
+                format!(
+                    r#"<div style="width:400px">{}</div>"#,
+                    tabelle(r#"align="center""#)
+                ),
+                100,
+            ),
+            ("table align=right", tabelle(r#"align="right""#), 400),
+            ("center > div", format!("<center>{BLOCK}</center>"), 200),
+            ("center > table", format!("<center>{t}</center>"), 200),
+            (
+                "center > inline-block",
+                format!("<center>{ZEILE}</center>"),
+                200,
+            ),
+            (
+                "center > div align=left > table",
+                format!(r#"<center><div align="left">{t}</div></center>"#),
+                0,
+            ),
+            (
+                "div align=center > table",
+                format!(r#"<div align="center">{t}</div>"#),
+                200,
+            ),
+            (
+                "div align=center > div",
+                format!(r#"<div align="center">{BLOCK}</div>"#),
+                200,
+            ),
+            (
+                "div align=center > inline-block",
+                format!(r#"<div align="center">{ZEILE}</div>"#),
+                200,
+            ),
+            (
+                "p align=center > inline-block",
+                format!(r#"<p align="center" style="margin:0">{ZEILE}</p>"#),
+                200,
+            ),
+            (
+                "td align=center > table",
+                aussen(r#"align="center""#, &t),
+                200,
+            ),
+            (
+                "td align=center > div",
+                aussen(r#"align="center""#, BLOCK),
+                200,
+            ),
+            (
+                "td align=center > inline-block",
+                aussen(r#"align="center""#, ZEILE),
+                200,
+            ),
+            (
+                "td align=right > table",
+                aussen(r#"align="right""#, &t),
+                400,
+            ),
+            (
+                "tr align=center > td > table",
+                format!(
+                    r#"<table width="100%" cellpadding="0" cellspacing="0"><tr align="center"><td>{t}</td></tr></table>"#
+                ),
+                200,
+            ),
+            (
+                "th > table",
+                format!(
+                    r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><th>{t}</th></tr></table>"#
+                ),
+                0,
+            ),
+            (
+                "table margin:0 auto",
+                tabelle(r#"style="margin:0 auto""#),
+                200,
+            ),
+            (
+                "div margin:0 auto",
+                r#"<div style="width:200px;height:40px;background:#ff0000;margin:0 auto"></div>"#
+                    .to_owned(),
+                200,
+            ),
+            (
+                "text-align:center > table",
+                format!(r#"<div style="text-align:center">{t}</div>"#),
+                0,
+            ),
+            (
+                "text-align:center > inline-block",
+                format!(r#"<div style="text-align:center">{ZEILE}</div>"#),
+                200,
+            ),
+            (
+                "td text-align:center > table",
+                aussen(r#"style="text-align:center""#, &t),
+                0,
+            ),
+        ];
+        let mut falsch = Vec::new();
+        for (name, inhalt, erwartet) in &faelle {
+            for doctype in ["", "<!DOCTYPE html>"] {
+                let html = format!(
+                    r#"{doctype}<html><body style="margin:0;background:#fff">{inhalt}</body></html>"#
+                );
+                let links = erstes_rot(&darstellen(&html, 600.0)).map(|(x, _)| x);
+                if links.is_none_or(|x| x.abs_diff(*erwartet) > 1) {
+                    falsch.push(format!("{name} {doctype}: {links:?} statt {erwartet}"));
+                }
+            }
+        }
+        assert!(falsch.is_empty(), "{falsch:#?}");
+    }
+
+    /// Der Inhalt rückt ringsum ein, der Grund der Mail reicht bis an die
+    /// Kante — auch wenn die Mail ihre Abstände auf 0 setzt.
+    #[test]
+    fn rand_rueckt_den_inhalt_ein_und_der_grund_bleibt_an_der_kante() {
+        let html = r#"<html><head><style>html, body { margin: 0; padding: 0; }</style></head>
+            <body style="background:#00ff00"><div style="height:40px;background:#ff0000"></div></body></html>"#;
+        let (_, darstellung) = darstellen_mit_rand(html, 300.0, RAND);
+        let gruen = [0, 255, 0, 255];
+        let rot = [255, 0, 0, 255];
+        assert_eq!(darstellung.breite, 300.0);
+        assert_eq!(darstellung.hoehe, 40.0 + 2.0 * RAND);
+        assert_eq!(pixel(&darstellung, 0, 0), gruen);
+        assert_eq!(pixel(&darstellung, 15, 16), gruen);
+        assert_eq!(pixel(&darstellung, 16, 15), gruen);
+        assert_eq!(pixel(&darstellung, 16, 16), rot);
+        assert_eq!(pixel(&darstellung, 283, 55), rot);
+        assert_eq!(pixel(&darstellung, 284, 55), gruen);
+        assert_eq!(pixel(&darstellung, 150, 56), gruen);
+        assert_eq!(pixel(&darstellung, 299, 71), gruen);
+    }
+
+    /// Ein Abstand ist nie der Grund für waagerechtes Rollen: Eine Mail mit
+    /// fester Breite, die ohne Abstand passt, passt auch mit — er wird
+    /// kleiner. Passt sie ohnehin nicht, rollt sie wie vorher.
+    #[test]
+    fn rand_schafft_kein_waagerechtes_rollen() {
+        let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
+        for (spalte, breite, links) in [
+            (700.0, 700.0, 16),
+            (632.0, 632.0, 16),
+            (616.0, 616.0, 8),
+            (601.0, 601.0, 0),
+            (590.0, 600.0, 0),
+        ] {
+            // Oben bleibt der volle Abstand, auch wenn es seitlich eng wird.
+            let (_, darstellung) = darstellen_mit_rand(html, spalte, RAND);
+            assert_eq!(darstellung.breite, breite, "Spalte {spalte}");
+            assert_eq!(
+                erstes_rot(&darstellung),
+                Some((links, 16)),
+                "Spalte {spalte}"
+            );
+        }
+    }
+
+    /// Wird das Fenster wieder breit, kommt der volle Abstand zurück.
+    #[test]
+    fn rand_waechst_mit_der_spalte_wieder() {
+        let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
+        let auftrag = |breite| Auftrag {
+            html: Arc::from(html),
+            breite,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand: RAND,
+        };
+        let mut seite = Seite::neu(&auftrag(610.0));
+        assert_eq!(
+            erstes_rot(&seite.darstellen(&auftrag(610.0))),
+            Some((5, 16))
+        );
+        assert_eq!(
+            erstes_rot(&seite.darstellen(&auftrag(800.0))),
+            Some((16, 16))
+        );
+        assert!(!seite.passt(&Auftrag {
+            rand: 0.0,
+            ..auftrag(800.0)
+        }));
     }
 }
