@@ -86,8 +86,9 @@ Datei 600) und `signing.properties` wie oben neu anlegen. Prüfen:
 `keytool -list -v` muss den SHA-256 zeigen, den `apksigner verify --print-certs`
 für das installierte APK meldet.
 
-Fassung: `versionCode` ist `git rev-list --count HEAD`, `versionName` der kurze
-Commit. Ohne git bleibt der Code 1.
+Fassung: `versionCode` ist `git rev-list --count HEAD` (ohne git 1). `versionName`
+ist die Nummer, die `release.sh` mitgibt (`-PrustymailVersion`), sonst der kurze
+Commit. Veröffentlichen: README, „Android: neue Versionen“.
 
 ## iOS: `apps/ios`
 

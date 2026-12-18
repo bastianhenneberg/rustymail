@@ -1,9 +1,12 @@
 package de.rustymail.app.postfach
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import de.rustymail.app.aktualisierung.Fassung
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
@@ -202,6 +206,34 @@ class PostfachScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Alt").assertIsDisplayed()
         assertEquals(1, weggeraeumt.size)
+    }
+
+    @Test
+    fun eine_neuere_fassung_steht_ueber_der_liste_und_oeffnet_ihr_apk() {
+        val adressen = mutableListOf<String>()
+        val oeffner =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    adressen += uri
+                }
+            }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides oeffner) {
+                PostfachScreen(zustand, aktionen, Fassung(0, 2, 0))
+            }
+        }
+        compose.onNodeWithText("Neue Version 0.2.0").assertIsDisplayed()
+        compose.onNodeWithText("Alt").assertIsDisplayed()
+        compose.onNodeWithText("Herunterladen").performClick()
+        assertEquals(listOf(Fassung(0, 2, 0).apk), adressen)
+    }
+
+    @Test
+    fun ohne_neuere_fassung_kein_hinweis() {
+        compose.setContent { PostfachScreen(zustand, aktionen) }
+        compose.onNodeWithText("Alt").assertIsDisplayed()
+        compose.onNodeWithText("Neue Version", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Herunterladen").assertDoesNotExist()
     }
 
     @Test

@@ -54,10 +54,21 @@ val signierung: Properties? =
         }
 
 /**
- * Fassung aus git: versionCode ist die Zahl der Commits bis HEAD, versionName
- * der kurze Commit. So steigt der Code mit jedem Stand, und jedes spätere APK
- * lässt sich über das installierte spielen. Ohne git (etwa ein entpacktes
- * Archiv) bleibt es bei 1.
+ * Die Nummer eines Releases, MAJOR.MINOR.PATCH; release.sh gibt sie mit. Die App
+ * vergleicht sie mit den Releases bei GitHub (Fassung.kt). Ohne sie heisst der
+ * Bau nach seinem kurzen Commit und sucht nie nach einer neueren Fassung.
+ */
+val releaseNummer: String? =
+    providers.gradleProperty("rustymailVersion").orNull?.also {
+        require(Regex("""(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}""").matches(it)) {
+            "rustymailVersion „$it“ ist nicht MAJOR.MINOR.PATCH"
+        }
+    }
+
+/**
+ * versionCode aus git: die Zahl der Commits bis HEAD. So steigt der Code mit
+ * jedem Stand, und jedes spätere APK lässt sich über das installierte spielen.
+ * Ohne git (etwa ein entpacktes Archiv) bleibt es bei 1.
  */
 fun git(vararg argumente: String): String? =
     runCatching {
@@ -80,7 +91,7 @@ android {
         minSdk = 29
         targetSdk = 37
         versionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
-        versionName = git("rev-parse", "--short", "HEAD") ?: "0.1.0"
+        versionName = releaseNummer ?: git("rev-parse", "--short", "HEAD") ?: "0.1.0"
         resValue("string", "app_name", if (testserver) "RustyMail (Testserver)" else "RustyMail")
 
         // Nur die Architekturen, für die build.sh den Kern baut: Anderswo

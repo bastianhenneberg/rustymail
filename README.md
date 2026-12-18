@@ -525,6 +525,28 @@ derselben lokalen Suche — es gibt nur eine Darstellung. Ein Ordner, der die
 Suche ablehnt oder dessen UIDVALIDITY nicht zum Bestand passt, steht in
 `Suchergebnis::nicht_durchsucht` und bricht die Suche nicht ab.
 
+## Android: neue Versionen
+
+Die App aktualisiert sich über die Releases dieses Repos. Kommt sie nach vorn,
+fragt sie (beim Start, danach höchstens alle sechs Stunden) die Release-Liste
+bei `api.github.com` ab: ohne Anmeldung, ohne Angaben zu Gerät oder Konto, still
+bei Fehlern. Gibt es eine höhere Version, steht über der Mailliste „Neue Version
+x.y.z“ mit „Herunterladen“. Der Knopf öffnet das APK im Browser; installiert
+wird über Android, die App selbst hat dafür kein Recht. Es zählen nur Releases
+mit dem Tag `android-v<version>` und der Datei `rustymail-android.apk`, andere
+(etwa für den Desktop) stören nicht. Ein Bau ohne Versionsnummer heißt nach
+seinem Commit und fragt nie.
+
+```sh
+apps/android/release.sh 0.2.0                      # Trockenlauf: baut, prüft, zeigt
+apps/android/release.sh 0.2.0 --veroeffentlichen   # dasselbe, dann Release und Tag
+```
+
+Das Skript baut über `build.sh` mit allen Prüfungen und lässt nur ein APK durch,
+das Version, `versionCode` und das Zertifikat der installierten App trägt. Es
+braucht den Upload-Schlüssel ([docs/MOBIL.md](docs/MOBIL.md)), einen Commit, der
+schon bei GitHub liegt, und eine höhere Version als beim letzten Release.
+
 ## AI Brain
 
 Projekt-Slug: `rustymail`
