@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,7 @@ fun Editorflaeche(
     // dem Zeichnen: Ein Absatz unter einer Tabelle entsteht mit dem Tipp.
     var fokusFuer by remember(editor) { mutableStateOf<Formatfeld?>(null) }
     val fokus = remember(editor) { FocusRequester() }
+    val tastatur = LocalSoftwareKeyboardController.current
     Column(modifier) {
         for (teil in editor.teile) {
             when (teil) {
@@ -102,6 +104,9 @@ fun Editorflaeche(
     LaunchedEffect(fokusFuer) {
         if (fokusFuer != null) {
             fokus.requestFocus()
+            // Hatte das Feld den Fokus schon (Tastatur nur geschlossen), öffnet
+            // das Anfordern allein sie nicht wieder.
+            tastatur?.show()
             fokusFuer = null
         }
     }
