@@ -38,4 +38,24 @@ internal fun dateiLesen(
     return Datei(dateiname = name, medientyp = aufloeser.getType(uri), inhalt = inhalt)
 }
 
+/**
+ * Ein Bild aus der Fotoauswahl. Deren Anzeigename ist eine Nummer („19“), und
+ * aus dem Dateinamen macht der Kern den Alt-Text — der beim Antworten im Zitat
+ * steht. Deshalb heisst es „Foto“ wie auf iOS; die Endung folgt dem Typ.
+ */
+internal fun fotoLesen(
+    kontext: Context,
+    uri: Uri,
+): Datei? =
+    dateiLesen(kontext, uri)?.let { datei ->
+        val endung =
+            when (datei.medientyp) {
+                "image/jpeg" -> "jpg"
+                "image/png" -> "png"
+                "image/gif" -> "gif"
+                else -> datei.dateiname.substringAfterLast('.', "")
+            }
+        datei.copy(dateiname = if (endung.isEmpty()) "Foto" else "Foto.$endung")
+    }
+
 private const val STUECK = 64 * 1024

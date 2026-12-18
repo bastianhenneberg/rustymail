@@ -46,7 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import de.rustymail.app.ui.dateiLesen
+import de.rustymail.app.ui.fotoLesen
 import de.rustymail.kern.Ausrichtung
 import de.rustymail.kern.Blockart
 import de.rustymail.kern.Datei
@@ -87,7 +87,7 @@ fun Werkzeugleiste(
     val kontext = LocalContext.current
     val bildWahl =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            uri?.let { dateiLesen(kontext, it) }?.let(bildEinfuegen)
+            uri?.let { fotoLesen(kontext, it) }?.let(bildEinfuegen)
         }
     Surface(modifier.fillMaxWidth(), tonalElevation = 3.dp) {
         Column {

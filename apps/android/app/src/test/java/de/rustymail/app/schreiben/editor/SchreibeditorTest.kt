@@ -1,15 +1,25 @@
 package de.rustymail.app.schreiben.editor
 
 import android.content.ClipboardManager
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import de.rustymail.app.absatz
 import de.rustymail.app.lauf
 import de.rustymail.kern.Ausrichtung
@@ -18,6 +28,7 @@ import de.rustymail.kern.Schreibblock
 import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Schriftgroesse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -207,5 +218,40 @@ class SchreibeditorTest {
                 ?.text
                 .toString(),
         )
+    }
+
+    /** Wie in der Schreibmaske: die Fläche ist höher als der kurze Text darin. */
+    private fun hochZeigen(editor: Schreibeditor) {
+        compose.setContent {
+            Editorflaeche(editor, beiHtml = {}, modifier = Modifier.testTag("Flaeche").heightIn(min = 400.dp))
+        }
+    }
+
+    private fun untenTippen() {
+        compose.onNodeWithTag("Flaeche").performTouchInput { click(bottomCenter - Offset(0f, 10f)) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun tipp_unter_den_text_setzt_die_marke_ans_ende() {
+        val editor = Schreibeditor(Schreibdokument(listOf(absatz("Hallo"))))
+        hochZeigen(editor)
+        untenTippen()
+        val feld = compose.onNodeWithContentDescription("Nachricht")
+        feld.assertIsFocused()
+        val textfeld = editor.teile.single() as Editorteil.Feld
+        assertEquals(TextRange(textfeld.feld.zustand.text.length), textfeld.feld.auswahl)
+        assertSame(textfeld.feld, editor.aktiv)
+    }
+
+    @Test
+    fun tipp_unter_eine_tabelle_am_ende_oeffnet_einen_absatz() {
+        val editor = Schreibeditor(Schreibdokument(listOf(absatz("Hallo"), tabelle)))
+        hochZeigen(editor)
+        untenTippen()
+        assertEquals(listOf(absatz("Hallo"), tabelle, absatz("")), editor.dokument().bloecke)
+        val neu = editor.teile.last() as Editorteil.Feld
+        assertSame(neu.feld, editor.aktiv)
+        compose.onAllNodesWithContentDescription("Nachricht")[1].assertIsFocused()
     }
 }
