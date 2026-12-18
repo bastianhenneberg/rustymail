@@ -33,6 +33,7 @@ use std::time::Instant;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
@@ -53,6 +54,9 @@ const DIENST: &str = "rustymail";
 /// Höhe der Kopfleisten über Liste und Lesebereich. Gleich hoch, damit
 /// ihre Unterkanten eine Linie bilden.
 const KOPFHOEHE: f32 = 52.0;
+/// Platz unter einer waagerecht rollenden Mail für ihre Rollleiste, damit
+/// die Leiste nicht über der letzten Zeile liegt.
+const ROLLLEISTE: f32 = 12.0;
 
 /// Wie viele der neuesten Mails eines Ordners nach dem Abgleich schon ihren
 /// Text bekommen. Genug für das, was man nach dem Öffnen eines Ordners
@@ -1044,10 +1048,37 @@ struct Original {
     versucht: HashSet<String>,
     /// Was zuletzt unter dem Mauszeiger lag (Zeigerform, Linkziel).
     zeiger: mail_html::Ort,
+    /// Waagerechte Rolle, wenn die Mail breiter ist als die Spalte (#11530).
+    rolle: ScrollHandle,
+}
+
+impl Original {
+    /// Ist die Zeichnung breiter als die Spalte, für die sie bestellt wurde?
+    /// Dann rollt die Mail waagerecht.
+    fn zu_breit(&self) -> bool {
+        let spalte = self.angefordert.0;
+        spalte >= 1.0
+            && self
+                .gezeichnet
+                .as_ref()
+                .is_some_and(|gezeichnet| gezeichnet.breite > spalte + 0.5)
+    }
+
+    /// Um so viel ist die Mail waagerecht gerollt (Punkte, ≥ 0).
+    fn gerollt(&self) -> f32 {
+        if self.zu_breit() {
+            -f32::from(self.rolle.offset().x)
+        } else {
+            0.0
+        }
+    }
 }
 
 struct Gezeichnet {
     hoehe: f32,
+    /// Logische Breite der Zeichnung: die Spalte, oder mehr, wenn die Mail
+    /// breiter ist.
+    breite: f32,
     /// Oberkante, Breite, Höhe (logisch) und das Bild jeder Kachel.
     kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
     /// Was das HTML laden wollte und nicht bekam.
@@ -2860,6 +2891,7 @@ impl Postfach {
                 flaeche: Default::default(),
                 versucht: HashSet::new(),
                 zeiger: Default::default(),
+                rolle: ScrollHandle::new(),
             });
         if original.angefordert == schluessel {
             return;
@@ -2908,6 +2940,7 @@ impl Postfach {
                 .await;
             let gezeichnet = Gezeichnet {
                 hoehe: darstellung.hoehe,
+                breite: darstellung.breite,
                 kacheln,
                 fehlende: darstellung.fehlende,
                 grund,
@@ -5095,18 +5128,47 @@ impl Postfach {
         // dem dunklen Kopf — wie in Outlook und Thunderbird.
         flaeche = match gezeichnet {
             Some(gezeichnet) => {
-                let mut flaeche = flaeche.h(px(gezeichnet.hoehe));
-                for (oben, breite, hoehe, bild) in &gezeichnet.kacheln {
-                    flaeche = flaeche.child(
+                let kacheln = gezeichnet
+                    .kacheln
+                    .iter()
+                    .map(|(oben, breite, hoehe, bild)| {
                         img(ImageSource::Render(bild.clone()))
                             .absolute()
                             .top(px(*oben))
                             .left_0()
                             .w(px(*breite))
-                            .h(px(*hoehe)),
-                    );
+                            .h(px(*hoehe))
+                    });
+                match original.filter(|original| original.zu_breit()) {
+                    // Breiter als die Spalte (feste 600 Punkte, schmales
+                    // Fenster): waagerecht rollen wie Thunderbird, statt
+                    // abzuschneiden. Das Mausrad bleibt bei der Spalte; die
+                    // Mail rollt mit der Leiste, waagerechtem Wischen oder
+                    // Umschalt+Rad.
+                    Some(original) => flaeche
+                        .h(px(gezeichnet.hoehe + ROLLLEISTE))
+                        .child(
+                            div()
+                                .id(("original-rolle", stelle))
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .overflow_x_scroll()
+                                .restrict_scroll_to_axis()
+                                .track_scroll(&original.rolle)
+                                .child(
+                                    div()
+                                        .relative()
+                                        .flex_none()
+                                        .w(px(gezeichnet.breite))
+                                        .h(px(gezeichnet.hoehe))
+                                        .children(kacheln),
+                                ),
+                        )
+                        .horizontal_scrollbar(&original.rolle),
+                    None => flaeche.h(px(gezeichnet.hoehe)).children(kacheln),
                 }
-                flaeche
             }
             None => flaeche
                 .h(px(120.0))
