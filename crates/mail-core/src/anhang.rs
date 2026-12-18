@@ -31,14 +31,62 @@ pub(crate) fn an_stelle(rohdaten: &[u8], stelle: usize) -> Option<Anhanginhalt> 
 }
 
 /// Das Inline-Bild, auf das der Körper mit `cid:…` verweist.
+///
+/// Gesucht wird über ALLE Blätter der Mail, nicht nur über
+/// `attachments()`: mail-parser sortiert ein Inline-Bild in
+/// `multipart/mixed` (Apple Mail) oder vor dem HTML eines related-Teils in
+/// den Textkörper, und die Teile einer weitergeleiteten `message/rfc822`
+/// stehen dort gar nicht. Die Adresse ist nach RFC 2392 prozentkodiert; die
+/// Kennung vergleicht Thunderbird ohne Rücksicht auf Gross/Klein — eine
+/// genaue Übereinstimmung geht trotzdem vor.
 pub(crate) fn nach_content_id(rohdaten: &[u8], content_id: &str) -> Option<Anhanginhalt> {
-    let gesucht = sauber(content_id.trim_start_matches("cid:"));
+    let adresse = content_id.trim();
+    let adresse = match adresse.get(..4) {
+        Some(schema) if schema.eq_ignore_ascii_case("cid:") => &adresse[4..],
+        _ => adresse,
+    };
+    let gesucht = sauber(&prozent_dekodieren(adresse));
     let nachricht = MessageParser::default().parse(rohdaten)?;
-    nachricht
-        .attachments()
-        .enumerate()
-        .find(|(_, teil)| teil.content_id().map(sauber).as_deref() == Some(gesucht.as_str()))
+    let blaetter = || {
+        nachricht
+            .parts()
+            .filter(|teil| !teil.is_multipart() && !teil.is_message() && !teil.is_text())
+            .enumerate()
+    };
+    let kennung = |teil: &MessagePart<'_>| teil.content_id().map(sauber);
+    blaetter()
+        .find(|(_, teil)| kennung(teil).as_deref() == Some(gesucht.as_str()))
+        .or_else(|| {
+            blaetter().find(|(_, teil)| {
+                kennung(teil).is_some_and(|eigene| eigene.eq_ignore_ascii_case(&gesucht))
+            })
+        })
         .map(|(stelle, teil)| inhalt(&teil, stelle))
+}
+
+/// `%20` → Leerzeichen und so fort; Unvollständiges bleibt stehen.
+fn prozent_dekodieren(adresse: &str) -> String {
+    let bytes = adresse.as_bytes();
+    let mut aus = Vec::with_capacity(bytes.len());
+    let mut stelle = 0;
+    while stelle < bytes.len() {
+        let ziffer = |versatz: usize| {
+            bytes
+                .get(stelle + versatz)
+                .and_then(|&zeichen| (zeichen as char).to_digit(16))
+        };
+        match (bytes[stelle], ziffer(1), ziffer(2)) {
+            (b'%', Some(hoch), Some(tief)) => {
+                aus.push((hoch * 16 + tief) as u8);
+                stelle += 3;
+            }
+            (zeichen, _, _) => {
+                aus.push(zeichen);
+                stelle += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&aus).into_owned()
 }
 
 fn sauber(kennung: &str) -> String {
@@ -124,6 +172,82 @@ a;b\r\n\
         assert_eq!(bild.medientyp, "image/png");
         assert_eq!(&bild.inhalt[..4], b"\x89PNG");
         assert!(nach_content_id(MAIL, "cid:fehlt@x").is_none());
+    }
+
+    fn mail(kopf_und_teile: &str) -> Vec<u8> {
+        format!("From: a@x\r\nTo: b@x\r\nSubject: P\r\nMIME-Version: 1.0\r\n{kopf_und_teile}")
+            .into_bytes()
+    }
+
+    const BILD: &str = "Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n";
+
+    /// Thunderbird findet das Bild in jedem dieser Fälle. Bis #11546 fand
+    /// die Suche es nur, wenn mail-parser den Teil unter `attachments()`
+    /// einsortiert hatte und die Kennung Zeichen für Zeichen gleich war.
+    #[test]
+    fn das_inline_bild_wird_auch_in_den_ueblichen_abweichungen_gefunden() {
+        let faelle: Vec<(&str, Vec<u8>, &str)> = vec![
+            (
+                "Grossschreibung in der Content-ID",
+                mail(&format!(
+                    "Content-Type: multipart/related; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\n{BILD}Content-ID: <IMAGE001.png@01DC>\r\n\r\niVBORw0K\r\n--g--\r\n"
+                )),
+                "cid:image001.png@01DC",
+            ),
+            (
+                "Inline-Bild in multipart/mixed nach dem HTML (Apple Mail)",
+                mail(&format!(
+                    "Content-Type: multipart/mixed; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\n{BILD}Content-Disposition: inline\r\nContent-ID: <image001.png@01DC>\r\n\r\niVBORw0K\r\n--g--\r\n"
+                )),
+                "cid:image001.png@01DC",
+            ),
+            (
+                "Prozentkodierte Adresse (RFC 2392)",
+                mail(&format!(
+                    "Content-Type: multipart/related; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\n{BILD}Content-ID: <bild 001.png@01DC>\r\n\r\niVBORw0K\r\n--g--\r\n"
+                )),
+                "cid:bild%20001.png@01DC",
+            ),
+            (
+                "Bild vor dem HTML im related-Teil",
+                mail(&format!(
+                    "Content-Type: multipart/related; boundary=g\r\n\r\n--g\r\n{BILD}Content-ID: <image001.png@01DC>\r\n\r\niVBORw0K\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g--\r\n"
+                )),
+                "cid:image001.png@01DC",
+            ),
+            (
+                "Bild in einer als Anhang weitergeleiteten Mail",
+                mail(&format!(
+                    "Content-Type: multipart/mixed; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\nContent-Type: message/rfc822\r\n\r\nSubject: innen\r\nContent-Type: multipart/related; boundary=h\r\n\r\n--h\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:image001.png@01DC\">\r\n--h\r\n{BILD}Content-ID: <image001.png@01DC>\r\n\r\niVBORw0K\r\n--h--\r\n\r\n--g--\r\n"
+                )),
+                "cid:image001.png@01DC",
+            ),
+            (
+                "Content-ID ohne spitze Klammern",
+                mail(&format!(
+                    "Content-Type: multipart/related; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\n{BILD}Content-ID: image001.png@01DC\r\n\r\niVBORw0K\r\n--g--\r\n"
+                )),
+                "cid:image001.png@01DC",
+            ),
+        ];
+        let verfehlt: Vec<&str> = faelle
+            .iter()
+            .filter(|(_, roh, cid)| {
+                nach_content_id(roh, cid).is_none_or(|bild| !bild.inhalt.starts_with(b"\x89PNG"))
+            })
+            .map(|(name, _, _)| *name)
+            .collect();
+        assert!(verfehlt.is_empty(), "nicht gefunden: {verfehlt:?}");
+    }
+
+    /// Ein Text- oder HTML-Teil ist kein Bild, auch wenn er (wie bei
+    /// manchen Programmen) eine Content-ID trägt.
+    #[test]
+    fn die_suche_liefert_keinen_mehrteiligen_rahmen() {
+        let roh = mail(
+            "Content-Type: multipart/related; boundary=g\r\nContent-ID: <rahmen@x>\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g--\r\n",
+        );
+        assert!(nach_content_id(&roh, "cid:rahmen@x").is_none());
     }
 
     #[test]
