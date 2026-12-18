@@ -30,6 +30,9 @@ pub(crate) struct Entwurfsstand {
     pub id: String,
     /// Die letzte vergebene Zahl (`Kern::entwurf_speichern`).
     stand: i64,
+    /// Der höchste Stand, dessen Sicherung der Kern bestätigt hat. Erst wenn
+    /// er `stand` erreicht, ist gesichert, was zuletzt losgeschickt wurde.
+    bestaetigt: i64,
     /// Was zuletzt gesichert wurde, am Anfang die Vorbelegung: Eine Antwort,
     /// in der niemand etwas geschrieben hat, ist kein Entwurf. `None` nach
     /// einem Fehler — dann gilt alles als ungesichert.
@@ -42,6 +45,11 @@ pub(crate) struct Entwurfsstand {
     /// darf die neuere Liste nicht überschreiben.
     anhangstand: u64,
     ungesichert_seit: Option<Instant>,
+    /// Warum die letzte Sicherung scheiterte — der Hinweis, wie er unten in
+    /// der Maske steht.
+    fehler: Option<String>,
+    /// Der Stand, dessen Sicherung scheiterte.
+    fehler_stand: i64,
     /// Ein früherer Versand brach ab, und ob die Mail draussen ist, steht
     /// nicht fest (Bug #1851): Zeitpunkt des Versuchs. Die Maske fragt.
     pub versand_unklar_seit: Option<i64>,
@@ -56,11 +64,14 @@ impl Entwurfsstand {
         Self {
             id,
             stand: 0,
+            bestaetigt: 0,
             gesichert: None,
             angelegt: false,
             haengt_an: false,
             anhangstand: 0,
             ungesichert_seit: None,
+            fehler: None,
+            fehler_stand: 0,
             versand_unklar_seit: None,
             _pause: None,
             _pause_server: None,
@@ -69,9 +80,82 @@ impl Entwurfsstand {
     }
 
     /// Für die Kopfzeile der Maske.
-    pub(crate) fn anzeige(&self) -> Option<&'static str> {
-        (self.angelegt && self.gesichert.is_some() && self.ungesichert_seit.is_none())
-            .then_some("Entwurf gespeichert")
+    pub(crate) fn anzeige(&self) -> Option<Anzeige> {
+        if self.fehler.is_some() {
+            return Some(Anzeige::NichtGesichert);
+        }
+        (self.angelegt
+            && self.gesichert.is_some()
+            && self.ungesichert_seit.is_none()
+            && self.bestaetigt >= self.stand)
+            .then_some(Anzeige::Gespeichert)
+    }
+
+    /// Seit der letzten Sicherung getippt?
+    fn ungesichert(&self) -> bool {
+        self.ungesichert_seit.is_some()
+    }
+
+    /// Eine Eingabe. Gibt zurück, seit wann ungesichert ist, und ob erst
+    /// seit eben — dann ändert sich die Anzeige.
+    fn geaendert(&mut self, jetzt: Instant) -> (Instant, bool) {
+        let neu = self.ungesichert_seit.is_none();
+        (*self.ungesichert_seit.get_or_insert(jetzt), neu)
+    }
+
+    /// Die Pause ist vorbei. Der Stand für den Kern, oder `None`, wenn schon
+    /// gesichert ist, was in der Maske steht.
+    fn sicherung_beginnt(&mut self, inhalt: &Entwurfsinhalt) -> Option<i64> {
+        self.ungesichert_seit = None;
+        if self.gesichert.as_ref() == Some(inhalt) {
+            return None;
+        }
+        self.stand += 1;
+        self.gesichert = Some(inhalt.clone());
+        Some(self.stand)
+    }
+
+    /// Der Kern hat geantwortet — auf `stand`, mit dem `inhalt` von damals.
+    /// Die Antworten können sich überholen.
+    fn sicherung_zurueck(&mut self, stand: i64, inhalt: Entwurfsinhalt, fehler: Option<String>) {
+        match fehler {
+            None => {
+                self.angelegt = true;
+                self.bestaetigt = self.bestaetigt.max(stand);
+                if stand > self.fehler_stand {
+                    self.fehler = None;
+                }
+                // Der zuletzt losgeschickte ist gesichert — auch wenn ein
+                // älterer dazwischen scheiterte und `gesichert` leerte.
+                if stand == self.stand {
+                    self.gesichert = Some(inhalt);
+                }
+            }
+            // Ein neuerer liegt schon: Der Kern behält den höheren Stand,
+            // dieser Fehler hat nichts verloren.
+            Some(_) if stand <= self.bestaetigt => {}
+            Some(fehler) => {
+                self.gesichert = None;
+                self.fehler = Some(fehler);
+                self.fehler_stand = stand;
+            }
+        }
+    }
+}
+
+/// Was die Kopfzeile der Maske über den Entwurf sagt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anzeige {
+    Gespeichert,
+    NichtGesichert,
+}
+
+impl Anzeige {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Anzeige::Gespeichert => "Entwurf gespeichert",
+            Anzeige::NichtGesichert => "Entwurf nicht gesichert",
+        }
     }
 }
 
@@ -246,10 +330,11 @@ impl Postfach {
         let Some(maske) = self.schreiben.as_mut() else {
             return;
         };
-        let seit = *maske
-            .entwurf
-            .ungesichert_seit
-            .get_or_insert_with(Instant::now);
+        let (seit, neu) = maske.entwurf.geaendert(Instant::now());
+        // „Entwurf gespeichert“ stimmt ab jetzt nicht mehr.
+        if neu {
+            cx.notify();
+        }
         let warten = PAUSE.min(SPAETESTENS.saturating_sub(seit.elapsed()));
         let uhr = cx.background_executor().timer(warten);
         maske.entwurf._pause = Some(cx.spawn_in(window, async move |dies, cx| {
@@ -257,6 +342,23 @@ impl Postfach {
             dies.update_in(cx, |dies, window, cx| dies.entwurf_sichern(window, cx))
                 .ok();
         }));
+    }
+
+    /// Das Senden scheiterte, die Maske bleibt. Gesichert wurde davor; neu
+    /// zu sichern ist nur, was währenddessen getippt wurde. Sonst bliebe
+    /// „Entwurf gespeichert“ eine Pause lang weg, obwohl alles liegt.
+    pub(crate) fn nach_gescheitertem_senden(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .schreiben
+            .as_ref()
+            .is_some_and(|maske| maske.entwurf.ungesichert())
+        {
+            self.entwurf_geaendert(window, cx);
+        }
     }
 
     /// Sichert auf dieses Gerät, im Hintergrund.
@@ -268,19 +370,17 @@ impl Postfach {
         if maske.laeuft {
             return;
         }
-        maske.entwurf.ungesichert_seit = None;
         let inhalt = maske.inhalt(cx);
-        if maske.entwurf.gesichert.as_ref() == Some(&inhalt) {
+        let Some(stand) = maske.entwurf.sicherung_beginnt(&inhalt) else {
             cx.notify();
             return;
-        }
+        };
         // Bilder im Text liegen beim Entwurf, nicht im Dokument.
         let bilder = maske.text.update(cx, |feld, _| feld.neue_bilder_nehmen());
         let zurueck = bilder.clone();
         let feld = maske.text.clone();
-        maske.entwurf.stand += 1;
-        maske.entwurf.gesichert = Some(inhalt.clone());
-        let (id, stand) = (maske.entwurf.id.clone(), maske.entwurf.stand);
+        let id = maske.entwurf.id.clone();
+        let damals = inhalt.clone();
         let anhangstand = maske.entwurf.anhangstand;
         let angefragt = id.clone();
         // Bug #1852: Einmal fehlte „Entwurf gespeichert“, nicht nachstellbar.
@@ -313,9 +413,15 @@ impl Postfach {
                     tracing::debug!(entwurf = %angefragt, "Sicherung zurück, Maske schon zu");
                     return;
                 };
+                let hinweis = ergebnis
+                    .as_ref()
+                    .err()
+                    .map(|fehler| format!("Der Entwurf ließ sich nicht sichern: {fehler}"));
+                let vorher = maske.entwurf.fehler.clone();
+                maske.entwurf.sicherung_zurueck(stand, damals, hinweis);
+                let nachher = maske.entwurf.fehler.clone();
                 match ergebnis {
                     Ok(anhaenge) => {
-                        maske.entwurf.angelegt = true;
                         if maske.entwurf.anhangstand == anhangstand {
                             maske.anhaenge = anhaenge;
                         }
@@ -324,13 +430,9 @@ impl Postfach {
                             dies.liste_nachladen(window, cx);
                         }
                     }
-                    Err(fehler) => {
-                        tracing::error!(%fehler, "Entwurf nicht gesichert");
-                        maske.entwurf.gesichert = None;
-                        dies.hinweis =
-                            Some(format!("Der Entwurf ließ sich nicht sichern: {fehler}"));
-                    }
+                    Err(fehler) => tracing::error!(%fehler, stand, "Entwurf nicht gesichert"),
                 }
+                dies.fehlerhinweis_nachziehen(vorher, nachher);
             },
         );
     }
@@ -356,6 +458,7 @@ impl Postfach {
         maske.entwurf.stand += 1;
         let id = maske.entwurf.id.clone();
         let stand = maske.entwurf.stand;
+        let damals = inhalt.clone();
         let zurueck = bilder.clone();
         let gesichert = self.laufzeit.block_on({
             let inhalt = inhalt.clone();
@@ -372,19 +475,41 @@ impl Postfach {
                 .text
                 .update(cx, |feld, _| feld.bilder_zurueckgeben(&zurueck));
         }
-        match gesichert {
+        let vorher = maske.entwurf.fehler.clone();
+        let hinweis = gesichert
+            .as_ref()
+            .err()
+            .map(|fehler| format!("Der Entwurf ließ sich nicht sichern: {fehler}"));
+        maske.entwurf.sicherung_zurueck(stand, damals, hinweis);
+        let nachher = maske.entwurf.fehler.clone();
+        let ok = match gesichert {
             Ok(anhaenge) => {
-                maske.entwurf.gesichert = Some(inhalt);
-                maske.entwurf.angelegt = true;
                 maske.anhaenge = anhaenge;
                 true
             }
             Err(fehler) => {
-                tracing::error!(%fehler, "Entwurf nicht gesichert");
-                maske.entwurf.gesichert = None;
-                self.hinweis = Some(format!("Der Entwurf ließ sich nicht sichern: {fehler}"));
-                cx.notify();
+                tracing::error!(%fehler, stand, "Entwurf nicht gesichert");
                 false
+            }
+        };
+        self.fehlerhinweis_nachziehen(vorher, nachher);
+        cx.notify();
+        ok
+    }
+
+    /// Der Hinweis unten in der Maske folgt dem Fehler der Sicherung: Ein
+    /// neuer steht dort, und einen, den eine spätere Sicherung erledigt hat,
+    /// nimmt sie wieder weg — sofern dort nicht längst etwas anderes steht.
+    fn fehlerhinweis_nachziehen(&mut self, vorher: Option<String>, nachher: Option<String>) {
+        if nachher == vorher {
+            return;
+        }
+        match nachher {
+            Some(neu) => self.hinweis = Some(neu),
+            None => {
+                if self.hinweis == vorher {
+                    self.hinweis = None;
+                }
             }
         }
     }
@@ -801,6 +926,7 @@ impl Entwurfsstand {
     pub(crate) fn aus(entwurf: &Entwurf) -> Self {
         Self {
             stand: entwurf.stand,
+            bestaetigt: entwurf.stand,
             angelegt: true,
             versand_unklar_seit: entwurf.versand_unklar_seit,
             ..Self::neu(entwurf.id.clone())
@@ -812,7 +938,7 @@ impl Entwurfsstand {
 mod tests {
     // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
     use super::{
-        Entwurfsinhalt, Entwurfsstand, Instant, Schreibart, ohne_eigenen_text, vorbelegung,
+        Anzeige, Entwurfsinhalt, Entwurfsstand, Instant, Schreibart, ohne_eigenen_text, vorbelegung,
     };
 
     fn inhalt(text: &str) -> Entwurfsinhalt {
@@ -847,15 +973,135 @@ mod tests {
         assert_eq!(stand.anzeige(), None);
         // Antwort da.
         stand.angelegt = true;
-        assert_eq!(stand.anzeige(), Some("Entwurf gespeichert"));
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
         // Weitergetippt: weg, bis die nächste Sicherung beginnt.
         stand.ungesichert_seit = Some(Instant::now());
         assert_eq!(stand.anzeige(), None);
         stand.ungesichert_seit = None;
-        assert_eq!(stand.anzeige(), Some("Entwurf gespeichert"));
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
         // Fehler beim Sichern: nicht behaupten, es sei gesichert.
         stand.gesichert = None;
         assert_eq!(stand.anzeige(), None);
+    }
+
+    /// Eine Maske, deren erste Sicherung bestätigt ist.
+    fn gesichert_mit(text: &str) -> Entwurfsstand {
+        let mut stand = Entwurfsstand::neu("e".into());
+        stand.gesichert = Some(inhalt(""));
+        stand.geaendert(Instant::now());
+        let erster = stand.sicherung_beginnt(&inhalt(text)).unwrap();
+        stand.sicherung_zurueck(erster, inhalt(text), None);
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
+        stand
+    }
+
+    /// Bug #1852, Lücke 1: Scheitert die Sicherung, steht das in der
+    /// Kopfzeile — der Hinweis unten liegt unter dem Textfeld und ist ohne
+    /// Scrollen nicht zu sehen. Gelingt eine spätere, ist er weg.
+    #[test]
+    fn eine_gescheiterte_sicherung_steht_in_der_kopfzeile_bis_eine_spaetere_gelingt() {
+        let mut stand = gesichert_mit("Hallo");
+        stand.geaendert(Instant::now());
+        let zweiter = stand.sicherung_beginnt(&inhalt("Hallo Welt")).unwrap();
+        stand.sicherung_zurueck(zweiter, inhalt("Hallo Welt"), Some("voll".into()));
+        assert_eq!(stand.anzeige(), Some(Anzeige::NichtGesichert));
+        // Weitergetippt: ungesichert bleibt ungesichert.
+        stand.geaendert(Instant::now());
+        assert_eq!(stand.anzeige(), Some(Anzeige::NichtGesichert));
+        let dritter = stand.sicherung_beginnt(&inhalt("Hallo Welt!")).unwrap();
+        stand.sicherung_zurueck(dritter, inhalt("Hallo Welt!"), None);
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
+    }
+
+    /// Bug #1852, Lücke 4: Die Antworten überholen sich. Kommt der Fehler
+    /// eines älteren Stands nach dem Erfolg des neueren, ist der Entwurf
+    /// trotzdem gesichert — der Kern hält den höheren Stand.
+    #[test]
+    fn ein_spaeter_fehler_eines_aelteren_stands_nimmt_die_anzeige_nicht_weg() {
+        let mut stand = gesichert_mit("A");
+        stand.geaendert(Instant::now());
+        let alt = stand.sicherung_beginnt(&inhalt("AB")).unwrap();
+        stand.geaendert(Instant::now());
+        let neu = stand.sicherung_beginnt(&inhalt("ABC")).unwrap();
+        stand.sicherung_zurueck(neu, inhalt("ABC"), None);
+        stand.sicherung_zurueck(alt, inhalt("AB"), Some("gesperrt".into()));
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
+        // Und nichts gilt als ungesichert: Dieselbe Eingabe sichert nicht neu.
+        assert_eq!(stand.sicherung_beginnt(&inhalt("ABC")), None);
+    }
+
+    /// Lücke 4, andersherum: Der ältere scheitert zuerst, der neuere ist noch
+    /// unterwegs und gelingt dann. Gesichert ist der neuere — die Anzeige
+    /// kommt zurück, ohne dass noch einmal getippt wird.
+    #[test]
+    fn der_erfolg_des_neueren_stands_bringt_die_anzeige_nach_einem_fehler_zurueck() {
+        let mut stand = gesichert_mit("A");
+        stand.geaendert(Instant::now());
+        let alt = stand.sicherung_beginnt(&inhalt("AB")).unwrap();
+        stand.geaendert(Instant::now());
+        let neu = stand.sicherung_beginnt(&inhalt("ABC")).unwrap();
+        stand.sicherung_zurueck(alt, inhalt("AB"), Some("gesperrt".into()));
+        assert_eq!(stand.anzeige(), Some(Anzeige::NichtGesichert));
+        stand.sicherung_zurueck(neu, inhalt("ABC"), None);
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
+        assert_eq!(stand.sicherung_beginnt(&inhalt("ABC")), None);
+    }
+
+    /// Lücke 4, dritter Fall: Ein später Erfolg eines älteren Stands sagt
+    /// nichts über den neueren. Solange dessen Antwort fehlt, steht nicht
+    /// „gespeichert"; scheitert er, steht „nicht gesichert".
+    #[test]
+    fn ein_spaeter_erfolg_eines_aelteren_stands_behauptet_nichts_ueber_den_neueren() {
+        let mut stand = gesichert_mit("A");
+        stand.geaendert(Instant::now());
+        let alt = stand.sicherung_beginnt(&inhalt("AB")).unwrap();
+        stand.geaendert(Instant::now());
+        let neu = stand.sicherung_beginnt(&inhalt("ABC")).unwrap();
+        stand.sicherung_zurueck(alt, inhalt("AB"), None);
+        assert_eq!(stand.anzeige(), None);
+        stand.sicherung_zurueck(neu, inhalt("ABC"), Some("voll".into()));
+        assert_eq!(stand.anzeige(), Some(Anzeige::NichtGesichert));
+        // Der neuere ist nicht gesichert: Er wird beim nächsten Mal wieder versucht.
+        assert_eq!(stand.sicherung_beginnt(&inhalt("ABC")), Some(neu + 1));
+    }
+
+    /// Lücke 3: Die erste Eingabe nach einer Sicherung meldet, dass sich die
+    /// Anzeige ändert — sonst steht „gespeichert" beim Tippen weiter, bis
+    /// irgendetwas anderes neu zeichnet. Weitere Eingaben melden nichts.
+    #[test]
+    fn die_erste_eingabe_nach_dem_sichern_aendert_die_anzeige() {
+        let mut stand = gesichert_mit("A");
+        let (_, neu) = stand.geaendert(Instant::now());
+        assert!(neu);
+        assert_eq!(stand.anzeige(), None);
+        let (_, neu) = stand.geaendert(Instant::now());
+        assert!(!neu);
+    }
+
+    /// Lücke 2 (Senden läuft): `entwurf_sichern` kehrt dann vorher zurück,
+    /// der Stand bleibt ungesichert, bis das Senden scheitert und
+    /// `entwurf_geaendert` neu sichert. Was der Stand dabei tun muss: die
+    /// alte Zeit behalten, damit SPAETESTENS gleich greift.
+    #[test]
+    fn waehrend_des_sendens_getippt_bleibt_ungesichert_mit_der_ersten_zeit() {
+        let mut stand = gesichert_mit("A");
+        let frueh = Instant::now();
+        stand.geaendert(frueh);
+        let (seit, neu) = stand.geaendert(Instant::now());
+        assert_eq!((seit, neu), (frueh, false));
+        assert_eq!(stand.anzeige(), None);
+        assert!(stand.ungesichert());
+        // Senden gescheitert, Pause vorbei: Was getippt wurde, geht in den Kern.
+        assert!(stand.sicherung_beginnt(&inhalt("A und mehr")).is_some());
+    }
+
+    /// Lücke 2, andersherum: Nichts getippt, während gesendet wurde. Nach
+    /// dem Scheitern ist nichts ungesichert — die Anzeige bleibt stehen.
+    #[test]
+    fn ohne_eingabe_beim_senden_bleibt_die_anzeige_nach_dem_scheitern() {
+        let stand = gesichert_mit("A");
+        assert!(!stand.ungesichert());
+        assert_eq!(stand.anzeige(), Some(Anzeige::Gespeichert));
     }
 
     #[test]

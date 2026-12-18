@@ -2577,7 +2577,7 @@ impl Postfach {
                         maske.laeuft = false;
                     }
                     // Was währenddessen getippt wurde, ist noch ungesichert.
-                    dies.entwurf_geaendert(window, cx);
+                    dies.nach_gescheitertem_senden(window, cx);
                     dies.hinweis = Some(grund);
                 }
             },
@@ -4882,7 +4882,14 @@ impl Postfach {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(titel),
             )
-            .children(maske.entwurf.anzeige().map(|text| leise(text, cx)))
+            .children(maske.entwurf.anzeige().map(|anzeige| {
+                // Gescheitert muss auffallen; der Grund steht unten in der Maske.
+                let text = leise(anzeige.text(), cx);
+                match anzeige {
+                    entwuerfe::Anzeige::Gespeichert => text,
+                    entwuerfe::Anzeige::NichtGesichert => text.text_color(cx.theme().danger),
+                }
+            }))
             .child(
                 werkzeug("anhaengen", Symbol::Paperclip, "Dateien anhängen")
                     .on_click(cx.listener(|dies, _, window, cx| dies.dateien_waehlen(window, cx))),
