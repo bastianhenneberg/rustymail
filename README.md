@@ -147,6 +147,22 @@ cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
 installiert: Eine Fassung, die nicht zur `uniffi`-Abhängigkeit passt, erzeugt
 Bindings, die kompilieren und zur Laufzeit falsch liegen.
 
+## Konto ohne Fenster einrichten (Desktop)
+
+```sh
+rustymail konto-einrichten <datei>   # Datei mit Rechten 600
+```
+
+Tut dasselbe wie „+ Konto hinzufügen“, braucht aber nur Datenverzeichnis und
+Schlüsselbund, kein Display. Die Datei hat `schluessel=wert`-Zeilen: `adresse`,
+`protokoll` (`imap`/`jmap`), `host` und `passwort` sind Pflicht;
+`beschriftung`, `absendername`, `port`, `benutzer`, `verschluesselung`
+(`tls`/`starttls`), `jmap_sitzung`, `smtp_host` und `smtp_port` gelten wie im
+Formular. Geprüft wird zuerst: Scheitert die Anmeldung oder gibt es die Adresse
+schon, ändert sich nichts. Das Passwort steht in keiner Ausgabe; die Datei
+danach selbst löschen (`shred -u`). Eine laufende App zeigt das Konto erst nach
+dem Neustart.
+
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die
