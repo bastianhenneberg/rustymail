@@ -654,3 +654,65 @@ fn base64(daten: &[u8]) -> String {
     }
     aus
 }
+
+/// Ausführbares in einem bewahrten Block (#11537). Gezählt wird, was der
+/// Bereiniger des Kerns entfernt.
+const BOESE_TABELLE: &str = r#"<table><tbody><tr><td><a href="javascript:boese()" onclick="boese()">k</a><img src="x.png" onerror="boese()"><script>boese()</script></td></tr></tbody></table>"#;
+
+fn ausfuehrbar(html: &str) -> Vec<&'static str> {
+    let klein = html.to_ascii_lowercase();
+    ["javascript:", "onclick", "onerror", "<script"]
+        .into_iter()
+        .filter(|wort| klein.contains(wort))
+        .collect()
+}
+
+/// Ein bewahrter Block kann aus einem Entwurf stammen, der mit einem
+/// älteren Bereiniger gespeichert wurde, oder über die FFI-Grenze kommen.
+/// Hinaus geht er trotzdem nur bereinigt.
+#[test]
+fn bewahrtes_geht_nur_bereinigt_hinaus() {
+    let dokument = Schreibdokument {
+        bloecke: vec![block(
+            Blockart::Bewahrt {
+                html: BOESE_TABELLE.into(),
+            },
+            vec![],
+        )],
+    };
+    let html = als_html(&dokument);
+    assert_eq!(ausfuehrbar(&html), Vec::<&str>::new(), "{html}");
+    assert!(
+        html.contains("<table>") && html.contains(">k</a>"),
+        "{html}"
+    );
+}
+
+/// Gewöhnliche Tabellen mit Verweisen gehen Byte für Byte so hinaus, wie
+/// sie im Block stehen.
+#[test]
+fn harmloses_bewahrtes_bleibt_bytegleich() {
+    let tabelle = r#"<table cellpadding="0" style="border:0"><tbody><tr><td style="color:#333"><a href="https://beispiel.de/a?b=1&amp;c=2">Web</a> <a href="mailto:k@beispiel.de">Mail</a><br><img src="cid:logo.1@rustymail" width="80" alt="Logo"></td></tr></tbody></table>"#;
+    let dokument = Schreibdokument {
+        bloecke: vec![block(
+            Blockart::Bewahrt {
+                html: tabelle.into(),
+            },
+            vec![],
+        )],
+    };
+    assert_eq!(als_html_koerper(&dokument), format!("{tabelle}\n"));
+    // Herein ebenso: Was html5ever schreibt, lässt der Bereiniger stehen.
+    assert_eq!(aus_html(&als_html(&dokument)), dokument);
+}
+
+/// Herein: Auch wenn ein Aufrufer unbereinigtes HTML gibt, steht im
+/// bewahrten Block nichts Ausführbares.
+#[test]
+fn bewahrtes_kommt_nur_bereinigt_herein() {
+    let dokument = aus_html(BOESE_TABELLE);
+    let Blockart::Bewahrt { html } = &dokument.bloecke[0].art else {
+        panic!("Tabelle nicht bewahrt: {:?}", dokument.bloecke);
+    };
+    assert_eq!(ausfuehrbar(html), Vec::<&str>::new(), "{html}");
+}
