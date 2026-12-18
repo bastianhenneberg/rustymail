@@ -436,7 +436,8 @@ bleibt als Umschalter.
 Massstab ist Chromium ohne Netz in derselben Breite (#11523). Wo Blitz anders
 rechnet als ein Browser, gleicht `mail-html` vorab aus: HTML wird immer als
 HTML zerlegt, auch mit XHTML-Doctype; Prozenthöhen ohne feste Kette gelten
-als `auto`; Prozentbreiten von Zellen bleiben erhalten; Arial, Helvetica,
+als `auto`; Prozentbreiten von Zellen bleiben erhalten; eine Spalte wird nie
+schmaler als ihr längstes Wort, und eine mit 100 % nimmt den Rest; Arial, Helvetica,
 Times & Co. bekommen eine vorhandene Schrift derselben Gattung (nie Serif für
 Sans); nicht geladene Bilder mit Grösse behalten ihren Kasten samt Rahmen.
 Werkzeug zum Nachsehen: `cargo run -p mail-html --example abbild -- <datei>
