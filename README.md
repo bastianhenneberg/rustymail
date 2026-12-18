@@ -206,7 +206,9 @@ eigene Schemata und Loopback abgeschaltet, Desktop-Clients behalten Loopback
 (https://developers.google.com/identity/protocols/oauth2/native-app).
 
 Im Testbau der Handys (`test-support`) stellt eine Datei `testanbieter.json`
-im Datenverzeichnis beide Anbieter auf `docs/oauth_testanbieter.py` um:
+im Datenverzeichnis (Android) oder die Umgebungsvariable
+`RUSTYMAIL_TESTANBIETER` mit demselben Inhalt (iOS-Oberflächentest) beide
+Anbieter auf `docs/oauth_testanbieter.py` um:
 `{"dienst": "http://10.0.2.2:4790", "imap": ["10.0.2.2", 3993], "smtp": ["10.0.2.2", 3465], "benutzer": "original"}`.
 
 **Ohne Registrierung durchspielen:** `docs/oauth_testanbieter.py` ahmt den

@@ -290,17 +290,23 @@ impl Kern {
         Ok(())
     }
 
-    /// Liest `testanbieter.json` aus dem Datenverzeichnis und stellt damit
-    /// Google UND Microsoft auf einen nachgeahmten Dienst um
-    /// (`docs/oauth_testanbieter.py`). Für die Testbauten der Handy-Apps: Dort
-    /// gibt es keine Umgebungsvariablen, und so braucht weder Kotlin noch
-    /// Swift Testcode — die Datei legt der Prüfende ins Datenverzeichnis
-    /// (`adb shell run-as …`, `xcrun simctl get_app_container …`).
+    /// Stellt Google UND Microsoft auf einen nachgeahmten Dienst um
+    /// (`docs/oauth_testanbieter.py`), wenn die Angaben dazu da sind: in der
+    /// Umgebungsvariable `RUSTYMAIL_TESTANBIETER` (iOS-Oberflächentest, über
+    /// `launchEnvironment`) oder in `testanbieter.json` im Datenverzeichnis
+    /// (Android: `adb shell run-as …`). So braucht weder Kotlin noch Swift
+    /// Testcode in der App.
     ///
     /// Nur im Test-Bau vorhanden; im ausgelieferten Programm liest niemand
-    /// diese Datei.
+    /// Variable oder Datei.
     #[cfg(feature = "test-support")]
     pub(crate) fn testanbieter_laden(&self, verzeichnis: &std::path::Path) {
+        let umgebung = std::env::var("RUSTYMAIL_TESTANBIETER").ok();
+        self.testanbieter_aus(verzeichnis, umgebung);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn testanbieter_aus(&self, verzeichnis: &std::path::Path, umgebung: Option<String>) {
         #[derive(serde::Deserialize)]
         struct Testanbieter {
             dienst: String,
@@ -309,13 +315,16 @@ impl Kern {
             benutzer: Option<String>,
         }
         let datei = verzeichnis.join("testanbieter.json");
-        let Ok(text) = std::fs::read_to_string(&datei) else {
+        let Some(text) = umgebung
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| std::fs::read_to_string(&datei).ok())
+        else {
             return;
         };
         let angaben: Testanbieter = match serde_json::from_str(&text) {
             Ok(angaben) => angaben,
             Err(fehler) => {
-                tracing::error!(%fehler, datei = %datei.display(), "Testanbieter nicht lesbar");
+                tracing::error!(%fehler, "Testanbieter nicht lesbar");
                 return;
             }
         };

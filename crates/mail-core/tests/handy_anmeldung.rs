@@ -134,3 +134,30 @@ async fn ohne_datei_bleibt_der_echte_anbieter() {
         beginn.adresse
     );
 }
+
+/// Der iOS-Oberflächentest kommt nicht ins Datenverzeichnis der App; er gibt
+/// die Angaben über `launchEnvironment` (`RUSTYMAIL_TESTANBIETER`) mit.
+#[tokio::test]
+async fn die_angaben_duerfen_auch_aus_der_umgebung_kommen() {
+    let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
+    let kern = kern(&verzeichnis);
+    kern.testanbieter_aus(
+        verzeichnis.path(),
+        Some(
+            r#"{"dienst": "http://127.0.0.1:4790", "imap": ["127.0.0.1", 3993],
+                "smtp": ["127.0.0.1", 3465], "benutzer": null}"#
+                .into(),
+        ),
+    );
+    let beginn = kern
+        .anmeldung_beginnen(Anbieter::Google, "http://127.0.0.1:1".into(), None)
+        .await
+        .expect("begonnen");
+    assert!(
+        beginn
+            .adresse
+            .starts_with("http://127.0.0.1:4790/anmelden?"),
+        "{}",
+        beginn.adresse
+    );
+}
