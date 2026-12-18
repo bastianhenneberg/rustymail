@@ -54,6 +54,7 @@ import de.rustymail.app.schreiben.SchreibenViewModel
 import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
+import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.NachrichtAnsicht
@@ -117,7 +118,7 @@ private fun Einrichten(
     navigation: AppViewModel,
     route: Route.Einrichten,
 ) {
-    val einrichten = viewModel { EinrichtenViewModel(graph.kern) }
+    val einrichten = viewModel { EinrichtenViewModel(graph.kern, graph.browserlauf) }
     val zustand by einrichten.zustand.collectAsStateWithLifecycle()
     if (zustand.fertig) {
         LaunchedEffect(Unit) {
@@ -131,6 +132,19 @@ private fun Einrichten(
                 override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = einrichten.aendern(aenderung)
 
                 override fun anlegen() = einrichten.anlegen()
+
+                override fun mitAnbieter(anbieter: Anbieter) = einrichten.mitAnbieter(anbieter)
+
+                override fun browserGeoeffnet(fehlt: Boolean) =
+                    if (fehlt) {
+                        einrichten.browserAbbrechen("Auf diesem Gerät ist kein Browser, der die Anmeldeseite öffnet.")
+                    } else {
+                        einrichten.browserGeoeffnet()
+                    }
+
+                override fun browserNochEinmal() = einrichten.browserNochEinmal()
+
+                override fun browserAbbrechen() = einrichten.browserAbbrechen()
 
                 override val zurueck: (() -> Unit)? = if (route.erstes) null else navigation::zurueck
             }

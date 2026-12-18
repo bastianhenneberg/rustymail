@@ -22,5 +22,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Rückkehr aus der Browser-Anmeldung (Google, Microsoft). Das Schema
+             ist die App-Kennung: Der Testbau (.testserver) hat sein eigenes. -->
+        <activity
+            android:name=".RueckkehrActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="anmeldung"
+                    android:scheme="${applicationId}" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

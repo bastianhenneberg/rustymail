@@ -2,6 +2,7 @@ package de.rustymail.app
 
 import android.content.Context
 import de.rustymail.app.kern.Benachrichtigungen
+import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Darstellung
 import de.rustymail.app.kern.DateiTresor
 import de.rustymail.app.kern.Ereignisse
@@ -10,6 +11,7 @@ import de.rustymail.app.kern.KeystoreVersiegler
 import de.rustymail.app.kern.Postmelder
 import de.rustymail.app.kern.Quittungen
 import de.rustymail.app.kern.RustKern
+import de.rustymail.app.kern.RustLauscher
 import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
 import de.rustymail.kern.Fehler
@@ -39,6 +41,12 @@ class AppGraph(
             hoerer = ereignisse,
             io = io,
         )
+
+    /**
+     * Anmeldung bei Google und Microsoft im Browser. Zurück in die App geht
+     * es über das Schema der App-Kennung ([RueckkehrActivity]).
+     */
+    val browserlauf = Browserlauf(kern) { RustLauscher.oeffnen("${kontext.packageName}://anmeldung", io) }
 
     /** Hell, dunkel, System — wie auf dem Desktop eine eigene Datei. */
     val darstellung = Darstellung(File(kontext.filesDir, "darstellung"))
