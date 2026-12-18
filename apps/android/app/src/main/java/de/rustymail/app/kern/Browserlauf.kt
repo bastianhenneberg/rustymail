@@ -66,6 +66,8 @@ class Browserlauf(
     private val quelle: KernQuelle,
     private val lauscher: suspend () -> Lauscher,
     private val vorn: suspend () -> Unit = {},
+    /** Hält die App wach, solange der Browser offen ist; gibt eine Freigabe zurück. */
+    private val wachHalten: () -> () -> Unit = { {} },
 ) {
     suspend fun anmelden(
         anbieter: Anbieter,
@@ -74,8 +76,10 @@ class Browserlauf(
     ): Angemeldet {
         val kern = quelle.kern()
         val rueckweg = lauscher()
+        var freigeben: () -> Unit = {}
         try {
             val beginn = kern.anmeldungBeginnen(anbieter, rueckweg.umleitung(anbieter), kontoId)
+            freigeben = wachHalten()
             oeffnen(beginn.adresse)
             val rueckkehr = rueckweg.warten(beginn)
             // Ab Android 15 hat eine App im Hintergrund nach Sekunden kein Netz
@@ -85,6 +89,7 @@ class Browserlauf(
             withTimeoutOrNull(VORN_FRIST) { vorn() }
             return kern.anmeldungAbschliessen(rueckkehr)
         } finally {
+            freigeben()
             rueckweg.schliessen()
         }
     }

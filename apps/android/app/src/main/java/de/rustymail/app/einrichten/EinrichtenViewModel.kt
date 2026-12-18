@@ -55,6 +55,12 @@ data class EinrichtenZustand(
      */
     val browserOeffnen: String? = null,
     val anmeldeseite: String? = null,
+    /**
+     * Was bei der Anmeldung im Browser schiefging. Eigenes Feld, weil es unter
+     * den Anbieter-Knöpfen steht: [meldung] steht beim Passwort-Formular, nach
+     * der Rückkehr aus dem Browser weit außer Sicht (so im Emulator gesehen).
+     */
+    val anbieterMeldung: String? = null,
 )
 
 /**
@@ -78,7 +84,7 @@ class EinrichtenViewModel(
     fun mitAnbieter(anbieter: Anbieter) {
         val lauf = browserlauf ?: return
         if (imBrowser?.isActive == true) return
-        zustandFluss.update { it.copy(imBrowser = anbieter, meldung = null) }
+        zustandFluss.update { it.copy(imBrowser = anbieter, anbieterMeldung = null) }
         imBrowser =
             viewModelScope.launch {
                 try {
@@ -89,7 +95,7 @@ class EinrichtenViewModel(
                     // steht, und das Postfach sagt selbst, was los ist.
                     zustandFluss.update { it.copy(fertig = true) }
                 } catch (fehler: Fehler) {
-                    zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                    zustandFluss.update { it.copy(anbieterMeldung = fehler.alsMeldung()) }
                 } finally {
                     zustandFluss.update { it.copy(imBrowser = null, browserOeffnen = null, anmeldeseite = null) }
                 }
@@ -104,7 +110,7 @@ class EinrichtenViewModel(
     /** Ließ sich kein Browser öffnen, wartet auch niemand mehr auf ihn. */
     fun browserAbbrechen(grund: String? = null) {
         imBrowser?.cancel()
-        grund?.let { text -> zustandFluss.update { it.copy(meldung = text) } }
+        grund?.let { text -> zustandFluss.update { it.copy(anbieterMeldung = text) } }
     }
 
     fun aendern(aenderung: (Kontoformular) -> Kontoformular) =

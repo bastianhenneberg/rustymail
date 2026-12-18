@@ -83,6 +83,9 @@ fun EinrichtenScreen(
             } else {
                 ImBrowser(imBrowser, aktionen)
             }
+            zustand.anbieterMeldung?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
             HorizontalDivider()
             Text("Mit Server und Passwort", style = MaterialTheme.typography.titleMedium)
             Kontofelder(zustand.formular, passwortBeschriftung = "Passwort", aendern = aktionen::aendern)

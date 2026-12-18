@@ -61,13 +61,23 @@ class BrowseranmeldungTest {
         }
 
     private val vorn = CompletableDeferred<Unit>().apply { complete(Unit) }
+    private var wach = 0
+    private var freigegeben = 0
 
     private fun einrichten(
         kern: KernInterface,
         vorn: CompletableDeferred<Unit> = this.vorn,
     ) = EinrichtenViewModel(
         quelle(kern),
-        Browserlauf(quelle(kern), lauscher = { lauscher }, vorn = { vorn.await() }),
+        Browserlauf(
+            quelle(kern),
+            lauscher = { lauscher },
+            vorn = { vorn.await() },
+            wachHalten = {
+                wach++
+                { freigegeben++ }
+            },
+        ),
     )
 
     @Test
@@ -94,6 +104,7 @@ class BrowseranmeldungTest {
             assertTrue(einrichten.zustand.value.fertig)
             assertNull(einrichten.zustand.value.imBrowser)
             assertEquals("der Port ist wieder frei", 1, geschlossen)
+            assertEquals("wach gehalten, solange der Browser offen war", 1 to 1, wach to freigegeben)
         }
 
     @Test
@@ -138,6 +149,7 @@ class BrowseranmeldungTest {
             assertFalse(einrichten.zustand.value.fertig)
             assertTrue(abgeschlossen.isEmpty())
             assertEquals(1, geschlossen)
+            assertEquals(1 to 1, wach to freigegeben)
         }
 
     @Test
@@ -148,7 +160,8 @@ class BrowseranmeldungTest {
             einrichten.mitAnbieter(Anbieter.GOOGLE)
             testScheduler.advanceUntilIdle()
 
-            assertEquals(grund, einrichten.zustand.value.meldung)
+            assertEquals(grund, einrichten.zustand.value.anbieterMeldung)
+            assertNull("nicht unten beim Passwort-Formular", einrichten.zustand.value.meldung)
             assertNull(einrichten.zustand.value.imBrowser)
             assertNull(einrichten.zustand.value.browserOeffnen)
             assertEquals(1, geschlossen)

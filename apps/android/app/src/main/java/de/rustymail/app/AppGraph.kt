@@ -3,6 +3,7 @@ package de.rustymail.app
 import android.content.Context
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import de.rustymail.app.kern.AnmeldeDienst
 import de.rustymail.app.kern.Benachrichtigungen
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Darstellung
@@ -59,6 +60,7 @@ class AppGraph(
                     .lifecycle.currentStateFlow
                     .first { it.isAtLeast(Lifecycle.State.STARTED) }
             },
+            wachHalten = { AnmeldeDienst.wachHalten(kontext) },
         )
 
     /** Hell, dunkel, System — wie auf dem Desktop eine eigene Datei. */

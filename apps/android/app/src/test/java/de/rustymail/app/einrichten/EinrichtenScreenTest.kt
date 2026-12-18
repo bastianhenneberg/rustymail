@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -55,6 +56,14 @@ class EinrichtenScreenTest {
         compose.onNodeWithText("Mit Microsoft").performClick()
         compose.onNodeWithText("Mit Google").performClick()
         assertEquals(listOf(Anbieter.MICROSOFT, Anbieter.GOOGLE), gewaehlt)
+    }
+
+    @Test
+    fun ein_fehler_der_browser_anmeldung_steht_gleich_unter_den_knoepfen() {
+        zustand = EinrichtenZustand(anbieterMeldung = "Die Anmeldung wurde abgebrochen.")
+        compose.setContent { EinrichtenScreen(zustand, aktionen) }
+        // Ohne Blättern sichtbar — nach der Rückkehr aus dem Browser steht die Seite oben.
+        compose.onNodeWithText("Die Anmeldung wurde abgebrochen.").assertIsDisplayed()
     }
 
     @Test
