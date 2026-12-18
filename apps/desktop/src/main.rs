@@ -2816,7 +2816,7 @@ impl Postfach {
     fn fremde_bildquellen(&self, nachricht: &NachrichtAnsicht) -> Vec<String> {
         let mut quellen: Vec<String> = bildquellen(nachricht)
             .into_iter()
-            .filter(|quelle| !quelle.starts_with("cid:"))
+            .filter(|quelle| aus_dem_netz(quelle))
             .collect();
         if let Some(gezeichnet) = self
             .originale
@@ -2824,10 +2824,7 @@ impl Postfach {
             .and_then(|original| original.gezeichnet.as_ref())
         {
             for quelle in &gezeichnet.fehlende {
-                let klein = quelle.to_ascii_lowercase();
-                if (klein.starts_with("https://") || klein.starts_with("http://"))
-                    && !quellen.contains(quelle)
-                {
+                if aus_dem_netz(quelle) && !quellen.contains(quelle) {
                     quellen.push(quelle.clone());
                 }
             }
@@ -2984,6 +2981,11 @@ impl Postfach {
         let mut holen = Vec::new();
         for quelle in fehlende {
             let fremd = !quelle.starts_with("cid:");
+            // `blob:`, `file:`, relative Pfade: Das lädt niemand, auch nach
+            // Zustimmung nicht — der Rahmen bleibt (#11546).
+            if fremd && !aus_dem_netz(&quelle) {
+                continue;
+            }
             if (!fremd || erlaubt) && original.versucht.insert(quelle.clone()) {
                 holen.push(quelle);
             }
@@ -5862,6 +5864,16 @@ fn zusammensetzen(abschnitte: &[Abschnitt], verweisfarbe: Hsla) -> Zusammengeset
 }
 
 /// Alle Bildquellen einer HTML-Nachricht.
+/// Ein fremdes Bild, das sich aus dem Netz holen liesse. Nur das zählt als
+/// „externes Bild nicht geladen": Outlook mobil schickt etwa
+/// `blob:outlook-mobile-compose:///…` — ein Verweis in den Speicher des
+/// Telefons, das die Mail geschrieben hat. Den lädt kein Programm, und
+/// „Bilder laden" würde etwas versprechen, das nicht kommt (#11546).
+fn aus_dem_netz(quelle: &str) -> bool {
+    let klein = quelle.trim_start().to_ascii_lowercase();
+    klein.starts_with("https://") || klein.starts_with("http://")
+}
+
 fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
     match &nachricht.koerper {
         mail_core::Koerper::Html { dokument, .. } => dokument
@@ -6384,6 +6396,25 @@ mod tests {
     // und der Bau scheitert an einer Rekursionsgrenze statt an einer
     // verständlichen Meldung.
     use core::prelude::v1::test;
+
+    /// Outlook mobil schickt seine Signatur als `blob:`-Verweis (#11546).
+    /// Der ist kein „externes Bild", das sich nach Zustimmung laden liesse.
+    #[test]
+    fn nur_http_bilder_gelten_als_aus_dem_netz_ladbar() {
+        for quelle in ["https://x.de/a.png", "HTTP://x.de/a.png", " http://x.de/a"] {
+            assert!(aus_dem_netz(quelle), "{quelle}");
+        }
+        for quelle in [
+            "blob:outlook-mobile-compose:///81a5c298",
+            "cid:logo@x",
+            "data:image/png;base64,iVBO",
+            "file:///C:/Users/x/bild.png",
+            "Signatur-Dateien/image001.png",
+            "",
+        ] {
+            assert!(!aus_dem_netz(quelle), "{quelle}");
+        }
+    }
 
     #[test]
     fn farbmodus_uebersteht_speichern_und_lesen() {
