@@ -22,6 +22,7 @@
 
 mod auswahl;
 mod hinting;
+mod vorgabeschrift;
 mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
@@ -588,6 +589,7 @@ impl Seite {
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
         let mut blaetter = vec![
             UserAgentStylesheet::default_sheet(),
+            vorgabeschrift::blatt().clone(),
             tabellenhilfe().clone(),
             ausrichtung().clone(),
             dunkle_vorgaben().clone(),
@@ -626,6 +628,11 @@ impl Seite {
         // Zeilenhöhen wie in Thunderbird: Dafür reichen die Stile (Schrift
         // und Grösse je Element); das Layout danach rechnet schon damit.
         dokument.resolve_stylist(0.0);
+        // Schrift wie in Thunderbird: Listen ohne Gattung enden serifenlos.
+        // Die Zeilenhöhe hängt an der Schrift, also vorher neu berechnen.
+        if vorgabeschrift::gattung_nachtragen(&mut dokument) {
+            dokument.resolve_stylist(0.0);
+        }
         zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
         dokument.resolve_at_time_origin();
         Self {
@@ -2768,6 +2775,78 @@ mod tests {
                 "{name} unbekannt"
             );
         }
+    }
+
+    /// Je gesetztem Wort die Schriftdatei, mit der es gesetzt ist — aus den
+    /// Glyphenläufen des Layouts, also das, was gezeichnet wird.
+    fn schrift_je_wort(seite: &Seite) -> HashMap<String, Vec<u8>> {
+        use parley::layout::PositionedLayoutItem;
+        let mut schriften = HashMap::new();
+        for (_, knoten) in seite.dokument.tree().iter() {
+            let Some(text) = knoten
+                .element_data()
+                .and_then(|element| element.inline_layout_data.as_ref())
+            else {
+                continue;
+            };
+            for zeile in text.layout.lines() {
+                for teil in zeile.items() {
+                    let PositionedLayoutItem::GlyphRun(lauf) = teil else {
+                        continue;
+                    };
+                    let lauf = lauf.run();
+                    let Some(stueck) = text.text.get(lauf.text_range()) else {
+                        continue;
+                    };
+                    for wort in stueck.split_whitespace() {
+                        schriften.insert(wort.to_owned(), lauf.font().data.data().to_vec());
+                    }
+                }
+            }
+        }
+        schriften
+    }
+
+    /// Nennt eine Mail keine Schrift, oder nur Schriften, die es nicht gibt,
+    /// steht sie serifenlos da — wie in Thunderbird (`font.default` ist
+    /// dort `sans-serif`), nicht in Times wie Blitz von sich aus (#11585).
+    /// Ausdrückliches `serif` bleibt Serif, `monospace` und `<pre>` dicktengleich.
+    #[test]
+    fn ohne_schrift_serifenlos_wie_thunderbird() {
+        let (seite, _) = darstellen_mit(
+            r#"<html><head><style>.k { font-family: "Gibt Es Nicht" !important; }</style></head>
+               <body><div><p>Ohneangabe</p>
+               <p style="font-family:'Hausschrift Unbekannt'">Unbekannt</p>
+               <p style="font-family:Hausschrift, &quot;sans-serif&quot;">Gequotet</p>
+               <p class="k" style="font-family:sans-serif">Wichtig</p>
+               <font face="Nirgends">Fontface</font>
+               <p style="font-family:sans-serif">Gattungsans</p>
+               <p style="font-family:serif">Gattungserif</p>
+               <p style="font-family:Hausschrift, serif">Hausserif</p>
+               <p style="font-family:monospace">Gattungmono</p>
+               <pre>Vorformatiert</pre></div></body></html>"#,
+            600.0,
+            HashMap::new(),
+        );
+        let schriften = schrift_je_wort(&seite);
+        let schrift = |wort: &str| {
+            schriften
+                .get(wort)
+                .unwrap_or_else(|| panic!("{wort} nicht gesetzt"))
+        };
+        let sans = schrift("Gattungsans");
+        let serif = schrift("Gattungserif");
+        let mono = schrift("Gattungmono");
+        assert!(
+            sans != serif && sans != mono,
+            "das System hat nur eine Schrift"
+        );
+        for wort in ["Ohneangabe", "Unbekannt", "Gequotet", "Wichtig", "Fontface"] {
+            assert!(schrift(wort) == sans, "{wort} nicht serifenlos");
+        }
+        // Gegenprobe: Was die Mail selbst als Gattung sagt, bleibt.
+        assert!(schrift("Hausserif") == serif, "Hausserif nicht Serif");
+        assert!(schrift("Vorformatiert") == mono, "pre nicht dicktengleich");
     }
 
     /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
