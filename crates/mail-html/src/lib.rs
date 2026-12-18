@@ -21,6 +21,8 @@
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
 mod auswahl;
+mod hinting;
+mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
 /// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
@@ -503,6 +505,10 @@ impl Seite {
         }
         // Der Anbieter antwortet sofort; die Antworten liegen danach in der
         // Warteschlange des Dokuments, und `resolve` arbeitet sie ab.
+        // Zeilenhöhen wie in Thunderbird: Dafür reichen die Stile (Schrift
+        // und Grösse je Element); das Layout danach rechnet schon damit.
+        dokument.resolve_stylist(0.0);
+        zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
         dokument.resolve_at_time_origin();
         Self {
             dokument,
@@ -1662,7 +1668,17 @@ fn kachel(
                 &kurbo::Rect::new(0.0, 0.0, f64::from(breite), f64::from(hoehe)),
                 anyrender::AntiAliasing::default(),
             );
-            blitz_paint::paint_scene(szene, dokument, f64::from(skala), breite, hoehe, 0, 0);
+            // Glyphen wie FreeType mit `hintslight`, siehe `hinting`.
+            let mut flaeche = hinting::WieFreetype::neu(szene);
+            blitz_paint::paint_scene(
+                &mut flaeche,
+                dokument,
+                f64::from(skala),
+                breite,
+                hoehe,
+                0,
+                0,
+            );
         },
         &mut rgba,
     );
@@ -2579,6 +2595,48 @@ mod tests {
                 "{name} unbekannt"
             );
         }
+    }
+
+    /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
+    /// (#11545): Bei Liberation Sans (Ersatz für Arial) in 16 px 19 statt
+    /// 18 Punkte, in 10 px 13 statt 11. Auch eine Leerzeile aus einem
+    /// blossen `<br>` zählt so — sie hat keinen Text, nur ihre Schrift.
+    #[test]
+    fn zeilenhoehe_normal_wie_thunderbird() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0">
+               <div style="font-family:Arial;font-size:16px">eins<br>zwei<br><br>drei</div>
+               <div style="font-family:Arial;font-size:10px">eins<br>zwei</div>
+               <p style="margin:0;font-family:Arial;font-size:13.333px">zehn Punkt</p></body>"#,
+            400.0,
+        );
+        let arial = zeilenhoehe::metriken_fuer("Arial").expect("Arial hat einen Ersatz");
+        let zeile = |groesse| zeilenhoehe::normal_wie_gecko(&arial, groesse);
+        let erwartet = 4.0 * zeile(16.0) + 2.0 * zeile(10.0) + zeile(13.333);
+        assert_eq!(darstellung.hoehe, erwartet);
+    }
+
+    /// Glyphen sind gehintet wie in Thunderbird mit `hintslight` (#11545):
+    /// FreeType nimmt dort den Autohinter, nicht den Bytecode der Schrift.
+    /// In 10 pt ist ein „P“ in Liberation Sans dann 9 Punkte hoch; mit dem
+    /// Bytecode waren es 10, und die Schrift wirkte wie eine andere.
+    #[test]
+    fn glyphen_gehintet_wie_thunderbird() {
+        // Gemessen an Liberation Sans, dem Ersatz für Arial auf Linux.
+        let Some(arial) = zeilenhoehe::metriken_fuer("Arial") else {
+            return;
+        };
+        if arial.hhea != [1854, -434, 67] {
+            return;
+        }
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><div style="font-family:Arial;font-size:13.333px;padding:4px 8px">P</div></body>"#,
+            60.0,
+        );
+        let dunkle_zeilen = (0..darstellung.hoehe as u32)
+            .filter(|&y| (0..60).any(|x| pixel(&darstellung, x, y)[0] < 60))
+            .count();
+        assert_eq!(dunkle_zeilen, 9);
     }
 
     /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
