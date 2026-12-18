@@ -422,7 +422,9 @@ Weg meldet).
 
 **Kein Browser im Fenster.** Der Mailtext wird selbst gezeichnet. Eine WebView
 brächte eine Skript-Laufzeit und einen eigenen Netzzugang in die Anzeige
-fremder Post.
+fremder Post. Das gilt für den Desktop. Android und iOS zeigen HTML-Mails in
+der WebView des Systems, der beides genommen ist (kein JavaScript, jede
+Anfrage beantwortet die App, siehe [docs/MOBIL.md](docs/MOBIL.md)).
 
 Die **Originalansicht** (seit Dezember 2026, `crates/mail-html`) zeichnet
 HTML-Mails so, wie der Absender sie gemeint hat — mit Blitz, also ohne

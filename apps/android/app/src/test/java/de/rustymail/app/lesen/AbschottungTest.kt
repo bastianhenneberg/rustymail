@@ -131,4 +131,14 @@ class AbschottungTest {
         assertTrue(Abschottung.hatFremdes("""<div style="background:url( 'https://a.example/c.jpg')">"""))
         assertFalse(Abschottung.hatFremdes("""<img src="cid:x"><a href="https://a.example">Link</a>"""))
     }
+
+    /** Eine feste Vergrösserung nähme der WebView das Einpassen: Breite Tabellen wären rechts abgeschnitten. */
+    @Test
+    fun das_blatt_passt_breite_mails_ein_und_der_stil_der_mail_gewinnt() {
+        val dokument = Abschottung.vorbereiten("<style>pre{white-space:pre}</style><pre>x</pre>", false)
+        assertTrue(dokument, dokument.contains("""<meta name="viewport" content="width=device-width">"""))
+        assertFalse(dokument, dokument.contains("initial-scale"))
+        val eigener = dokument.indexOf("pre{white-space:pre-wrap}")
+        assertTrue(dokument, eigener in 0 until dokument.indexOf("pre{white-space:pre}"))
+    }
 }

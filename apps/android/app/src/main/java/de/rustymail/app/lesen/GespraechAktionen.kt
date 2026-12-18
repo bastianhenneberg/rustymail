@@ -26,8 +26,5 @@ interface GespraechAktionen {
 
     fun verschieben(nachOrdnerId: String)
 
-    /** Eine HTML-Mail im Original zeigen. */
-    fun original(nachricht: NachrichtAnsicht)
-
     fun meldungGezeigt()
 }

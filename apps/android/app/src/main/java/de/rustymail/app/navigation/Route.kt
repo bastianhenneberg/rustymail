@@ -29,14 +29,6 @@ sealed interface Route {
         val kontoId: String,
     ) : Route
 
-    /** Eine HTML-Mail so, wie der Absender sie gemeint hat. */
-    data class Original(
-        val ordnerId: String,
-        val threadId: String,
-        val nachrichtId: String,
-        val betreff: String,
-    ) : Route
-
     data object Einstellungen : Route
 
     /** Ein Konto bearbeiten oder entfernen, samt Signatur. */

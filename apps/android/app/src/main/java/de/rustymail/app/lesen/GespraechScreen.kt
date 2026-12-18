@@ -3,13 +3,12 @@ package de.rustymail.app.lesen
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -17,10 +16,10 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -36,7 +35,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +57,7 @@ fun GespraechScreen(
     betreff: String,
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
+    bilder: Bilderquelle,
 ) {
     val leiste = remember { SnackbarHostState() }
     var verweis: String? by remember { mutableStateOf(null) }
@@ -71,13 +73,10 @@ fun GespraechScreen(
         snackbarHost = { SnackbarHost(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
-        LazyColumn(
-            Modifier.padding(innen).fillMaxSize(),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(zustand.nachrichten, key = { it.id }) { nachricht ->
-                Nachricht(nachricht, { aktionen.original(nachricht) }) { verweis = it }
+        LazyColumn(Modifier.padding(innen).fillMaxSize()) {
+            itemsIndexed(zustand.nachrichten, key = { _, nachricht -> nachricht.id }) { stelle, nachricht ->
+                if (stelle > 0) HorizontalDivider()
+                Nachricht(nachricht, bilder) { verweis = it }
             }
         }
     }
@@ -189,41 +188,77 @@ internal fun LinkRueckfrage(
     )
 }
 
+/**
+ * Eine Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie auf
+ * dem Desktop. HTML erscheint sofort im Original; „Schlichte Ansicht" zeigt
+ * stattdessen das flache Dokument des Kerns.
+ */
 @Composable
 private fun Nachricht(
     nachricht: NachrichtAnsicht,
-    original: () -> Unit,
+    bilder: Bilderquelle,
     verweis: (String) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name(nachricht.von), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            val an = (nachricht.an + nachricht.kopie).joinToString(", ") { name(it) }
-            if (an.isNotEmpty()) {
-                Text(
-                    "an $an",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    var schlicht by rememberSaveable { mutableStateOf(false) }
+    val html = (nachricht.koerper as? Koerper.Html)?.html?.takeIf { it.isNotBlank() }
+    Column(Modifier.fillMaxWidth()) {
+        Nachrichtenkopf(nachricht) {
+            if (html != null) {
+                TextButton(onClick = { schlicht = !schlicht }) {
+                    Text(if (schlicht) "Originalansicht" else "Schlichte Ansicht")
+                }
             }
+        }
+        if (html == null || schlicht) {
+            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                Koerperansicht(nachricht.koerper, verweis)
+            }
+        } else {
+            Originalblatt(
+                html,
+                nachricht.id,
+                bilder,
+                versagt = { schlicht = true },
+                verweis = verweis,
+            )
+        }
+    }
+}
+
+/** Absender, Empfänger, Datum mit [umschalter] daneben, Anhänge. */
+@Composable
+private fun Nachrichtenkopf(
+    nachricht: NachrichtAnsicht,
+    umschalter: @Composable () -> Unit,
+) {
+    val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)) {
+        Text(name(nachricht.von), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val an = (nachricht.an + nachricht.kopie).joinToString(", ") { name(it) }
+        if (an.isNotEmpty()) {
+            Text(
+                "an $an",
+                style = MaterialTheme.typography.bodySmall,
+                color = gedaempft,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 langeZeit(nachricht.gesendetAm),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = gedaempft,
+                modifier = Modifier.weight(1f),
             )
-            Koerperansicht(nachricht.koerper, verweis)
-            if (nachricht.koerper is Koerper.Html) {
-                TextButton(onClick = original) { Text("Original anzeigen") }
-            }
-            nachricht.anhaenge.forEach { anhang ->
-                Text(
-                    "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            umschalter()
+        }
+        nachricht.anhaenge.forEach { anhang ->
+            Text(
+                "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = gedaempft,
+            )
         }
     }
 }

@@ -90,6 +90,25 @@ Fassung: `versionCode` ist `git rev-list --count HEAD` (ohne git 1). `versionNam
 ist die Nummer, die `release.sh` mitgibt (`-PrustymailVersion`), sonst der kurze
 Commit. Veröffentlichen: README, „Android: neue Versionen“.
 
+### Lesen: HTML sofort im Original
+
+Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie
+gemeint hat; „Schlichte Ansicht“ am Kopf der Nachricht wechselt zum flachen
+Dokument (`Koerperansicht`). Vorher war es umgekehrt, das Original lag auf
+einem eigenen Bildschirm. Was die Abschottung schützt, ist geblieben: kein
+Skript, kein eigener Netzzugang, fremde Bilder erst nach „Bilder laden“ — je
+Nachricht und nur, solange das Gespräch offen ist (`Mailbilder`).
+
+- **Ein Blatt je Nachricht, so hoch wie die Mail** (`Originalblatt`). Die
+  Höhe misst die WebView selbst, weil ihre `layoutParams` `WRAP_CONTENT` sind.
+  Senkrecht rollt nur das Gespräch; das Blatt darf nur quer.
+- **`clipToBounds` am Blatt ist Pflicht**: Die WebView malt sonst über ihre
+  Grenzen und verdeckt den Kopf der Nachricht. Kein Unit-Test sieht das.
+- **`viewport` ohne `initial-scale`**: Nur dann passt die WebView eine Mail
+  mit fester Breite ein. Mit `initial-scale=1` schnitt sie sie rechts ab.
+- Stirbt der Zeichenprozess (Android darf ihn jederzeit beenden), kommt ein
+  neues Blatt, beim dritten Mal die schlichte Ansicht.
+
 ## iOS: `apps/ios`
 
 SwiftUI, iOS 18, Swift 6 mit strikter Nebenläufigkeit, Warnungen als Fehler.
@@ -168,7 +187,7 @@ Der Kern lässt bewusst offen, was plattformeigen ist:
 | `Tresor` | Keychain | Keystore |
 | Datenverzeichnis | von der Plattform zugewiesen — der Kern sucht sich keines aus | dito |
 | Datumsformat | `DateFormatter`, lokalisiert | `DateTimeFormatter` |
-| Mailtext | SwiftUI über `Block` | Compose über `Block` |
+| Mailtext | SwiftUI über `Block` | WebView hinter der `Wand`, schlicht Compose über `Block` |
 | Benachrichtigungen | APNs — **braucht einen serverseitigen Watcher**, siehe #9866 | FCM |
 
 Der letzte Punkt ist kein Detail: iOS erlaubt keine dauerhafte
