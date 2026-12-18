@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 @preconcurrency import RustyMailKern
 
@@ -12,13 +13,24 @@ final class EinrichtenModell {
     var meldung: String?
     /// Angelegt: Die Oberfläche geht zum Postfach.
     private(set) var fertig = false
-    /// Was zu „Mit Google/Microsoft“ zu sagen ist, oder `nil`.
-    var anbieterHinweis: String?
+    /// Was bei der Anmeldung im Browser schiefging. Eigenes Feld, weil es unter
+    /// den Anbieter-Knöpfen steht: `meldung` steht unten beim Passwort-Formular,
+    /// nach der Rückkehr aus dem Browser weit außer Sicht (so auf Android im
+    /// Emulator gesehen; das Formular ist hier gleich gebaut).
+    private(set) var anbieterMeldung: String?
+
+    /// Die Anmeldung im Browser läuft gerade bei diesem Anbieter.
+    private(set) var imBrowser: Anbieter?
 
     private let quelle: any KernQuelle
+    private let lauscher: @Sendable () async throws -> any Lauscher
 
-    init(quelle: any KernQuelle) {
+    init(
+        quelle: any KernQuelle,
+        lauscher: @escaping @Sendable () async throws -> any Lauscher = { try await RustLauscher.oeffnen() }
+    ) {
         self.quelle = quelle
+        self.lauscher = lauscher
     }
 
     func aendern(_ aenderung: (inout Kontoformular) -> Void) {
@@ -61,21 +73,50 @@ final class EinrichtenModell {
         }
     }
 
-    /// Browser-Anmeldung gibt es auf iOS in dieser Runde nicht. Der Knopf fragt
-    /// trotzdem den Kern: Ohne Registrierung lehnt er mit einem Satz für den
-    /// Schirm ab. Hat diese Fassung eine, sagt die App, dass der Weg auf iOS
-    /// noch fehlt, statt einen Browser zu öffnen, den sie nicht zurücknehmen kann.
-    func mitAnbieter(_ anbieter: Anbieter) async {
-        let name = anbieter == .google ? "Google" : "Microsoft"
+    /// „Mit Google“ / „Mit Microsoft“: Lauscher aufstellen, die Anmeldeseite
+    /// über `browser` zeigen, auf die Rückkehr warten, dem Kern übergeben. Gab es
+    /// das Konto schon, erneuert der Kern nur dessen Zugriff — so kommt auch ein
+    /// Konto zurück, dessen Anmeldung abgelaufen ist.
+    ///
+    /// `browser` kehrt zurück, sobald die Seite auf ``Rueckkehr/adresse``
+    /// weiterleitet; bricht der Mensch ab, wirft es `CancellationError` — dann
+    /// gibt es keine Meldung.
+    func mitAnbieter(_ anbieter: Anbieter, browser: @MainActor (URL) async throws -> Void) async {
+        guard imBrowser == nil, !laeuft else { return }
+        imBrowser = anbieter
+        anbieterMeldung = nil
+        defer { imBrowser = nil }
         do {
-            _ = try await quelle.kern().anmeldungBeginnen(
-                anbieter: anbieter, umleitung: "de.rustymail.app:/anmeldung", kontoId: nil
+            let kern = try await quelle.kern()
+            let lauscher = try await self.lauscher()
+            defer { lauscher.schliessen() }
+            let beginn = try await kern.anmeldungBeginnen(
+                anbieter: anbieter, umleitung: lauscher.umleitung(anbieter), kontoId: nil
             )
-            anbieterHinweis = "Die Anmeldung über \(name) kommt auf dem iPhone in einem späteren Schritt. "
-                + "Bis dahin geht es mit Server und Passwort — bei \(name) mit einem App-Passwort, "
-                + "sofern das Konto es erlaubt."
+            guard let seite = URL(string: beginn.adresse) else {
+                anbieterMeldung = "Die Anmeldeseite hat keine gültige Adresse."
+                return
+            }
+            let rueckkehr = Task { try await lauscher.warten(beginn) }
+            do {
+                try await browser(seite)
+            } catch {
+                lauscher.schliessen()
+                _ = try? await rueckkehr.value
+                if !(error is CancellationError) { anbieterMeldung = alsMeldung(error) }
+                return
+            }
+            // Zurück in der App heisst: Der Lauscher hat den Code schon oder
+            // gleich. Bleibt er aus, wartet niemand eine Viertelstunde.
+            let frist = Task {
+                try await Task.sleep(for: .seconds(10))
+                lauscher.schliessen()
+            }
+            defer { frist.cancel() }
+            _ = try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr.value)
+            fertig = true
         } catch {
-            anbieterHinweis = alsMeldung(error)
+            anbieterMeldung = alsMeldung(error)
         }
     }
 }

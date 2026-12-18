@@ -35,6 +35,8 @@ actor Attrappe: KernDienst {
     private(set) var signaturDokumente: [(dokument: Schreibdokument, bilder: [Bild])] = []
     private(set) var schreibweisen: [Bool] = []
     private(set) var abgelegteBilder: [[Bild]] = []
+    private(set) var begonnen: [(anbieter: Anbieter, umleitung: String)] = []
+    private(set) var abgeschlossen: [String] = []
 
     func aendern(_ aenderung: @Sendable (isolated Attrappe) -> Void) {
         aenderung(self)
@@ -118,7 +120,14 @@ actor Attrappe: KernDienst {
 
     func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
         try ruf("anmeldungBeginnen")
-        throw Fehler.Eingabe(grund: "Die Anmeldung mit Google ist in dieser Fassung noch nicht eingerichtet.")
+        begonnen.append((anbieter, umleitung))
+        return Browseranmeldung(adresse: "https://anbieter.example/anmelden?state=z", kennung: "z")
+    }
+
+    func anmeldungAbschliessen(rueckkehr: String) async throws -> Angemeldet {
+        try ruf("anmeldungAbschliessen")
+        abgeschlossen.append(rueckkehr)
+        return Angemeldet(kontoId: "neu", neu: true, gesundheit: .gut)
     }
 
     func ordner(kontoId: String) async throws -> [OrdnerAnsicht] {

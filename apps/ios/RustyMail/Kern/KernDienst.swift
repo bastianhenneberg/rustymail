@@ -21,6 +21,7 @@ protocol KernDienst: Sendable {
     func schreibweise(kontoId: String) async throws -> Bool
     func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws
     func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung
+    func anmeldungAbschliessen(rueckkehr: String) async throws -> Angemeldet
 
     func ordner(kontoId: String) async throws -> [OrdnerAnsicht]
     func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32]
