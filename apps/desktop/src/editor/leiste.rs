@@ -160,7 +160,7 @@ impl Schreibfeld {
                 knopf(
                     "fett",
                     Symbol::Bold,
-                    "Fett (Strg+B)",
+                    concat!("Fett (", taste!("B"), ")"),
                     self.merkmal_an(Merkmal::Fett),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Fett, cx))),
@@ -169,7 +169,7 @@ impl Schreibfeld {
                 knopf(
                     "kursiv",
                     Symbol::Italic,
-                    "Kursiv (Strg+I)",
+                    concat!("Kursiv (", taste!("I"), ")"),
                     self.merkmal_an(Merkmal::Kursiv),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Kursiv, cx))),
@@ -178,7 +178,7 @@ impl Schreibfeld {
                 knopf(
                     "unterstrichen",
                     Symbol::Underline,
-                    "Unterstrichen (Strg+U)",
+                    concat!("Unterstrichen (", taste!("U"), ")"),
                     self.merkmal_an(Merkmal::Unterstrichen),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Unterstrichen, cx))),
@@ -255,7 +255,7 @@ impl Schreibfeld {
                 knopf(
                     "verweis",
                     Symbol::Link,
-                    "Verweis (Strg+K)",
+                    concat!("Verweis (", taste!("K"), ")"),
                     self.verweis_hier().is_some(),
                 )
                 .on_click(cx.listener(|f, _, window, cx| f.verweis_oeffnen(window, cx))),
@@ -315,21 +315,31 @@ impl Schreibfeld {
                 knopf(
                     "bild",
                     Symbol::Image,
-                    "Bild einfügen (auch mit Strg+V)",
+                    concat!("Bild einfügen (auch mit ", taste!("V"), ")"),
                     false,
                 )
                 .on_click(cx.listener(|f, _, window, cx| f.bild_waehlen(window, cx))),
             )
             .child(trenner())
             .child(
-                knopf("zurueck", Symbol::Undo, "Zurücknehmen (Strg+Z)", false)
-                    .disabled(!self.kann_zuruecknehmen())
-                    .on_click(cx.listener(|f, _, _, cx| f.zuruecknehmen(cx))),
+                knopf(
+                    "zurueck",
+                    Symbol::Undo,
+                    concat!("Zurücknehmen (", taste!("Z"), ")"),
+                    false,
+                )
+                .disabled(!self.kann_zuruecknehmen())
+                .on_click(cx.listener(|f, _, _, cx| f.zuruecknehmen(cx))),
             )
             .child(
-                knopf("vor", Symbol::Redo, "Wiederholen (Strg+Umschalt+Z)", false)
-                    .disabled(!self.kann_wiederholen())
-                    .on_click(cx.listener(|f, _, _, cx| f.wiederholen(cx))),
+                knopf(
+                    "vor",
+                    Symbol::Redo,
+                    concat!("Wiederholen (", taste!(umschalt "Z"), ")"),
+                    false,
+                )
+                .disabled(!self.kann_wiederholen())
+                .on_click(cx.listener(|f, _, _, cx| f.wiederholen(cx))),
             )
     }
 

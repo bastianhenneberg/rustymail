@@ -135,8 +135,16 @@ const KONTEXT: &str = "Schreibfeld";
 
 /// Die Tasten des Editors. Einmal beim Start (`main`).
 pub(crate) fn tasten_binden(cx: &mut App) {
+    cx.bind_keys(tasten());
+}
+
+/// Die Belegung als Liste. Ohne `App`, damit ein gewöhnlicher Test jede
+/// Bindung einmal erzeugt: `KeyBinding::new` bricht bei einem Kürzel ab,
+/// das GPUI nicht kennt, und zwar erst beim Start der App.
+pub(crate) fn tasten() -> Vec<KeyBinding> {
     let k = Some(KONTEXT);
-    cx.bind_keys([
+    #[allow(unused_mut)]
+    let mut tasten = vec![
         KeyBinding::new("left", Links, k),
         KeyBinding::new("right", Rechts, k),
         KeyBinding::new("up", Hoch, k),
@@ -159,7 +167,7 @@ pub(crate) fn tasten_binden(cx: &mut App) {
         KeyBinding::new("shift-end", AuswahlZeilenende, k),
         KeyBinding::new("ctrl-shift-home", AuswahlAnfang, k),
         KeyBinding::new("ctrl-shift-end", AuswahlEnde, k),
-        KeyBinding::new("ctrl-a", AllesAuswaehlen, k),
+        KeyBinding::new(strg!("a"), AllesAuswaehlen, k),
         KeyBinding::new("backspace", Rueckschritt, k),
         KeyBinding::new("shift-backspace", Rueckschritt, k),
         KeyBinding::new("delete", Entfernen, k),
@@ -169,22 +177,43 @@ pub(crate) fn tasten_binden(cx: &mut App) {
         KeyBinding::new("shift-enter", Zeilenumbruch, k),
         KeyBinding::new("tab", Einruecken, k),
         KeyBinding::new("shift-tab", Ausruecken, k),
-        KeyBinding::new("ctrl-c", Kopieren, k),
+        KeyBinding::new(strg!("c"), Kopieren, k),
         KeyBinding::new("ctrl-insert", Kopieren, k),
-        KeyBinding::new("ctrl-x", Ausschneiden, k),
+        KeyBinding::new(strg!("x"), Ausschneiden, k),
         KeyBinding::new("shift-delete", Ausschneiden, k),
-        KeyBinding::new("ctrl-v", Einfuegen, k),
+        KeyBinding::new(strg!("v"), Einfuegen, k),
         KeyBinding::new("shift-insert", Einfuegen, k),
-        KeyBinding::new("ctrl-shift-v", AlsTextEinfuegen, k),
-        KeyBinding::new("ctrl-z", Zuruecknehmen, k),
-        KeyBinding::new("ctrl-shift-z", Wiederholen, k),
-        KeyBinding::new("ctrl-y", Wiederholen, k),
-        KeyBinding::new("ctrl-b", Fett, k),
-        KeyBinding::new("ctrl-i", Kursiv, k),
-        KeyBinding::new("ctrl-u", Unterstrichen, k),
-        KeyBinding::new("ctrl-k", Verweis, k),
+        KeyBinding::new(strg!("shift-v"), AlsTextEinfuegen, k),
+        KeyBinding::new(strg!("z"), Zuruecknehmen, k),
+        KeyBinding::new(strg!("shift-z"), Wiederholen, k),
+        KeyBinding::new(strg!("y"), Wiederholen, k),
+        KeyBinding::new(strg!("b"), Fett, k),
+        KeyBinding::new(strg!("i"), Kursiv, k),
+        KeyBinding::new(strg!("u"), Unterstrichen, k),
+        KeyBinding::new(strg!("k"), Verweis, k),
         KeyBinding::new("escape", Schliessen, Some("Schreibrahmen && Ausklapp")),
+    ];
+    // Auf dem Mac springt man mit Wahl (⌥) über Wörter und mit Befehl (⌘)
+    // an Zeilen- und Textenden. Die Strg-Tasten oben bleiben dort zusätzlich
+    // gültig; was mit `strg!` gebunden ist, ist auf dem Mac schon ⌘.
+    #[cfg(target_os = "macos")]
+    tasten.extend([
+        KeyBinding::new("alt-left", WortLinks, k),
+        KeyBinding::new("alt-right", WortRechts, k),
+        KeyBinding::new("cmd-left", Zeilenanfang, k),
+        KeyBinding::new("cmd-right", Zeilenende, k),
+        KeyBinding::new("cmd-up", Anfang, k),
+        KeyBinding::new("cmd-down", Ende, k),
+        KeyBinding::new("alt-shift-left", AuswahlWortLinks, k),
+        KeyBinding::new("alt-shift-right", AuswahlWortRechts, k),
+        KeyBinding::new("cmd-shift-left", AuswahlZeilenanfang, k),
+        KeyBinding::new("cmd-shift-right", AuswahlZeilenende, k),
+        KeyBinding::new("cmd-shift-up", AuswahlAnfang, k),
+        KeyBinding::new("cmd-shift-down", AuswahlEnde, k),
+        KeyBinding::new("alt-backspace", WortRueckschritt, k),
+        KeyBinding::new("alt-delete", WortEntfernen, k),
     ]);
+    tasten
 }
 
 /// Was der Editor nach außen meldet.
