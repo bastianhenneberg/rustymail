@@ -104,34 +104,9 @@ final class EditorRundgang: XCTestCase {
             app.collectionViews.firstMatch.swipeDown()
         }
         warten(mail, 10, "Die gesendete Mail im Posteingang")
-        // Gegenprobe: eine ältere Mail an sich selbst, ohne Editor geschrieben.
-        let alt = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Rundgang vom iPhone")).firstMatch
-        if alt.exists {
-            alt.tap()
-            let offen = app.buttons["antworten"].waitForExistence(timeout: 10)
-            bild("97-gegenprobe-\(offen ? "offen" : "zu")", app)
-            if offen { app.navigationBars.buttons.element(boundBy: 0).tap() }
-        }
-        var zeile = mail
-        // Ein Tipp, während die Liste nach dem Abholen neu aufbaut, verpufft.
-        for _ in 0..<3 where !app.buttons["antworten"].exists {
-            mail.tap()
-            _ = app.buttons["antworten"].waitForExistence(timeout: 10)
-        }
-        if !app.buttons["antworten"].exists {
-            let baum = XCTAttachment(string: app.debugDescription)
-            baum.name = "99-baum.txt"
-            baum.lifetime = .keepAlways
-            add(baum)
-            bild("98-liste-tot", app)
-            // Ersatz für die Antwort mit Zitat: die HTML-Testpost.
-            zeile = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Newsletter")).firstMatch
-            // Jeder frühere Rundgang legt eine Zeile darüber.
-            for _ in 0..<25 where !(zeile.exists && zeile.isHittable) {
-                app.collectionViews.firstMatch.swipeUp()
-            }
-            zeile.tap()
-        }
+        // Der erste Tipp öffnet sie, auch neben dem kurzen Betreff (#1875).
+        let zeile = mail
+        zeile.tap()
         warten(app.buttons["antworten"], 30, "Das Gespräch")
         sleep(1)
         bild("16-gelesen", app)
