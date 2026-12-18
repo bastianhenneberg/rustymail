@@ -15,6 +15,7 @@ mod benachrichtigung;
 mod browseranmeldung;
 mod editor;
 mod entwuerfe;
+mod farbschema;
 mod konto_einrichten;
 mod konto_passwort;
 mod lesetext;
@@ -43,6 +44,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use farbschema::Farbschema;
 use mail_core::dokument::{Abschnitt, Block, Dokument};
 use mail_core::{
     Adresse, Anbieter, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Entwurfsinhalt, Ereignis,
@@ -209,7 +211,8 @@ fn main() -> std::process::ExitCode {
         // System“ fragt hier die Plattform; sobald das Fenster steht,
         // übernimmt dessen eigenes Erscheinungsbild (`Postfach::neu`).
         let modus = Farbmodus::gespeichert();
-        farben_anwenden(modus.aufgeloest(cx.window_appearance()), cx);
+        let schema = Farbschema::lesen_aus(&Farbschema::datei(&datenverzeichnis()));
+        schema.anwenden(modus.aufgeloest(cx.window_appearance()), cx);
         #[cfg(target_os = "linux")]
         schrift_mit_fettschnitt_waehlen(cx);
 
@@ -321,17 +324,8 @@ impl Farbmodus {
     }
 }
 
-/// Schaltet die ganze App um, ohne Neustart. `Theme::change` lädt die
-/// Vorgabe von gpui-kit für den Modus, `farben_setzen` legt die eigene
-/// Palette darüber — in dieser Reihenfolge, und in zwei Schritten: Ein
-/// Moduswechsel lädt die Vorgabe und überschriebe Farben aus demselben
-/// Schritt.
-fn farben_anwenden(modus: ThemeMode, cx: &mut App) {
-    Theme::change(modus, None, cx);
-    farben_setzen(modus, cx);
-}
-
-/// Die Farben eines Mail-Programms statt der Vorgabe von gpui-kit.
+/// Das Farbschema „Standard“: die Farben eines Mail-Programms statt der
+/// Vorgabe von gpui-kit. Angewandt von [`Farbschema::anwenden`].
 ///
 /// Die Vorgabe ist fast schwarz mit weißen Hauptknöpfen — gebaut für
 /// Werkzeuge, nicht für ein Fenster, in dem man stundenlang liest. Hier:
@@ -1153,6 +1147,7 @@ struct Postfach {
     hinweis: Option<String>,
     /// Hell, Dunkel oder wie das System.
     farbmodus: Farbmodus,
+    farbschema: Farbschema,
     /// Die Schrift für Mails ohne Schriftangabe (`mailschrift.rs`).
     mailschrift: mail_html::Vorgabeschrift,
     /// Die Schriftauswahl der Einstellungen, angelegt beim ersten Öffnen
@@ -1275,6 +1270,7 @@ impl Postfach {
             einstellungen: None,
             hinweis,
             farbmodus: Farbmodus::gespeichert(),
+            farbschema: Farbschema::lesen_aus(&Farbschema::datei(&datenverzeichnis())),
             mailschrift: mailschrift::lesen_aus(&mailschrift::datei(&datenverzeichnis())),
             schriftauswahl: None,
             benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
@@ -1288,7 +1284,7 @@ impl Postfach {
                 let modus = dies.farbmodus.aufgeloest(window.appearance());
                 if dies.farbmodus == Farbmodus::System && cx.theme().mode != modus {
                     tracing::info!(?modus, "System wechselt die Darstellung");
-                    farben_anwenden(modus, cx);
+                    dies.farbschema.anwenden(modus, cx);
                 }
             }),
             beobachtung: None,
@@ -1326,7 +1322,8 @@ impl Postfach {
         // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
         // unter Linux das verlässlichere (gpui-kit #104).
         if postfach.farbmodus == Farbmodus::System {
-            farben_anwenden(postfach.farbmodus.aufgeloest(window.appearance()), cx);
+            let modus = postfach.farbmodus.aufgeloest(window.appearance());
+            postfach.farbschema.anwenden(modus, cx);
         }
         postfach.konten_laden(window, cx);
         postfach.suche_nachbauen();
@@ -1712,11 +1709,31 @@ impl Postfach {
     /// und der Hinweis sagt, dass sie danach weg ist.
     fn farbmodus_waehlen(&mut self, modus: Farbmodus, window: &mut Window, cx: &mut Context<Self>) {
         self.farbmodus = modus;
-        farben_anwenden(modus.aufgeloest(window.appearance()), cx);
+        self.farbschema
+            .anwenden(modus.aufgeloest(window.appearance()), cx);
         if let Err(fehler) = modus.speichern() {
             tracing::warn!(%fehler, "Darstellung nicht gespeichert");
             self.hinweis = Some(format!(
                 "Darstellung gilt bis zum Beenden — speichern ging nicht: {fehler}"
+            ));
+        }
+        cx.notify();
+    }
+
+    /// Das Farbschema aus den Einstellungen (#11628), wie die Darstellung:
+    /// sofort anwenden, dann merken.
+    fn farbschema_waehlen(
+        &mut self,
+        schema: Farbschema,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.farbschema = schema;
+        schema.anwenden(self.farbmodus.aufgeloest(window.appearance()), cx);
+        if let Err(fehler) = schema.speichern_in(&Farbschema::datei(&datenverzeichnis())) {
+            tracing::warn!(%fehler, "Farbschema nicht gespeichert");
+            self.hinweis = Some(format!(
+                "Farbschema gilt bis zum Beenden — speichern ging nicht: {fehler}"
             ));
         }
         cx.notify();
@@ -3680,7 +3697,7 @@ impl Postfach {
                 zeile.hover(|stil| stil.bg(theme.list_hover))
             })
             .child(Icon::new(symbol).small().text_color(if gewaehlt {
-                theme.link
+                farbschema::akzentschrift(theme)
             } else {
                 theme.muted_foreground
             }))
@@ -3693,7 +3710,7 @@ impl Postfach {
                         .text_color(if gewaehlt {
                             theme.foreground
                         } else {
-                            theme.muted_foreground
+                            farbschema::zahl_ungelesen(theme)
                         })
                         .child(zahl.to_string()),
                 )
@@ -3730,7 +3747,10 @@ impl Postfach {
                     .child(titel),
             )
             .when(ungelesen > 0, |kopf| {
-                kopf.child(leise(format!("{ungelesen} ungelesen"), cx))
+                kopf.child(
+                    leise(format!("{ungelesen} ungelesen"), cx)
+                        .text_color(farbschema::zahl_ungelesen(cx.theme())),
+                )
             });
 
         let suchzeile = div()
@@ -3948,6 +3968,7 @@ impl Postfach {
         let theme = cx.theme();
         let hervorhebung = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
+            color: farbschema::trefferschrift(theme),
             background_color: Some(theme.warning.opacity(0.28)),
             ..Default::default()
         };
@@ -3956,7 +3977,7 @@ impl Postfach {
             .w(px(8.0))
             .flex_shrink_0()
             .when(thread.ungelesen, |punkt| {
-                punkt.h(px(8.0)).rounded_full().bg(theme.primary)
+                punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
             });
 
         let ausschnitt = if treffer.ausschnitt.is_empty() {
@@ -4078,7 +4099,7 @@ impl Postfach {
             .w(px(8.0))
             .flex_shrink_0()
             .when(thread.ungelesen, |punkt| {
-                punkt.h(px(8.0)).rounded_full().bg(theme.primary)
+                punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
             });
 
         h_flex()
@@ -4094,7 +4115,7 @@ impl Postfach {
             .border_color(theme.border.opacity(0.5))
             .when(offen || ausgewaehlt, |zeile| zeile.bg(theme.list_active))
             .when(ausgewaehlt, |zeile| {
-                zeile.border_l_2().border_color(theme.primary)
+                zeile.border_l_2().border_color(theme.list_active_border)
             })
             .when(!offen && !ausgewaehlt, |zeile| {
                 zeile.hover(|stil| stil.bg(theme.list_hover))
@@ -4133,7 +4154,7 @@ impl Postfach {
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(if thread.ungelesen {
-                                        theme.link
+                                        farbschema::akzentschrift(theme)
                                     } else {
                                         theme.muted_foreground
                                     })
@@ -4434,7 +4455,12 @@ impl Postfach {
             .top_0()
             .bottom_0()
             .items_center()
-            .child(div().size(px(8.0)).rounded_full().bg(theme.primary));
+            .child(
+                div()
+                    .size(px(8.0))
+                    .rounded_full()
+                    .bg(theme.list_active_border),
+            );
         h_flex()
             .id(("zu", stelle))
             .relative()
@@ -5528,6 +5554,21 @@ impl Postfach {
                 },
                 cx,
             ));
+        }
+        darstellung = darstellung.child(div().pt_2().child(ueberschrift("Farbschema", cx)));
+        for (nummer, (schema, beschriftung)) in Farbschema::ALLE.into_iter().enumerate() {
+            darstellung = darstellung.child(
+                h_flex().child(
+                    Button::new(("farbschema", nummer))
+                        .ghost()
+                        .small()
+                        .selected(self.farbschema == schema)
+                        .label(beschriftung)
+                        .on_click(cx.listener(move |dies, _, window, cx| {
+                            dies.farbschema_waehlen(schema, window, cx)
+                        })),
+                ),
+            );
         }
         liste = liste.child(darstellung);
 

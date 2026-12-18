@@ -458,6 +458,20 @@ anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzu
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 
+**Farbschema** (Einstellungen → Darstellung → Farbschema): „Standard“ (Vorgabe)
+oder „Bienenstock“ mit Honig als Akzent, beide hell und dunkel. Die Wahl steht
+in `<Datenverzeichnis>/farbschema`. In „Bienenstock“ heißt Honig: hier handeln,
+hier bist du, das ist neu. Orange ist gemerkt oder Achtung, Rot ein Fehler,
+Blau ein Verweis. Auf hellem Grund ist Honig nur Fläche; als Schrift steht dort
+ein dunkles Gold.
+
+Die Farben von „Bienenstock“ stehen nur in `farben/bienenstock.json`, im
+Theme-Format von gpui-component. Der Desktop liest die Datei direkt
+(`farbschema.rs`), die Swift-Werte für iOS sind daraus erzeugt, Android folgt.
+Nach einer Änderung neu erzeugen, sonst wird `cargo test` rot:
+`FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop swift_werte`. Ein weiterer
+Test prüft alle Textpaare auf Kontrast (WCAG AA).
+
 **Neue Post kommt von selbst.** Ein Beobachter je Konto (`Kern::beobachten`,
 `crates/mail-core/src/beobachter.rs`) hört auf die Klingel des Servers — IMAP
 IDLE auf einer **eigenen** Verbindung (die gemerkte arbeitet Befehle
