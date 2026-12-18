@@ -542,4 +542,92 @@ mod tests {
         assert_eq!(harmlos.anzeige, "https://example.org/a?b=1#c");
         assert!(harmlos.warnungen.is_empty());
     }
+
+    /// Ab der Stelle `beginn` bis zum Ende des Ausdrucks: bis zum `;` oder
+    /// `,` auf derselben Klammerebene oder bis zur Klammer, die den
+    /// Ausdruck umschliesst (`.child(…html(…).…)`).
+    fn ausdruck(quelle: &str, beginn: usize) -> &str {
+        let mut tiefe = 0i32;
+        let mut kommentar = false;
+        let mut vorher = ' ';
+        for (stelle, zeichen) in quelle[beginn..].char_indices() {
+            // Zeilenkommentare zählen nicht: Ein Komma darin beendet nichts.
+            if kommentar {
+                kommentar = zeichen != '\n';
+                vorher = ' ';
+                continue;
+            }
+            if vorher == '/' && zeichen == '/' {
+                kommentar = true;
+                continue;
+            }
+            vorher = zeichen;
+            match zeichen {
+                '(' | '[' | '{' => tiefe += 1,
+                ')' | ']' | '}' => {
+                    tiefe -= 1;
+                    if tiefe < 0 {
+                        return &quelle[beginn..beginn + stelle];
+                    }
+                }
+                ';' | ',' if tiefe == 0 => return &quelle[beginn..beginn + stelle],
+                _ => {}
+            }
+        }
+        &quelle[beginn..]
+    }
+
+    fn quellen(ordner: &std::path::Path, dateien: &mut Vec<std::path::PathBuf>) {
+        for eintrag in std::fs::read_dir(ordner).expect("Quellordner") {
+            let pfad = eintrag.expect("Eintrag").path();
+            if pfad.is_dir() {
+                quellen(&pfad, dateien);
+            } else if pfad.extension().is_some_and(|endung| endung == "rs") {
+                dateien.push(pfad);
+            }
+        }
+    }
+
+    /// Bug #1899: Ein `TextView` (oder Rich-Text-Kontext) ohne
+    /// `on_link_click` öffnet einen angeklickten Verweis selbst über
+    /// `App::open_url` — ohne Rückfrage und mit jedem Schema (`file:`,
+    /// `javascript:` …). So war es im übernommenen Zitat der Schreibmaske.
+    /// Jede Stelle, die Mail-HTML oder -Text zeichnet, muss Klicks selbst
+    /// behandeln: über die Rückfrage oder gar nicht.
+    #[test]
+    fn kein_verweis_oeffnet_sich_ohne_eigenen_klickweg() {
+        // Zerlegt, damit dieser Test sich nicht selbst findet.
+        let anfaenge = [
+            concat!("TextView", "::"),
+            concat!("RenderContext", "::"),
+            concat!("HtmlElement", "::"),
+            concat!("MarkdownElement", "::"),
+        ];
+        let riegel = concat!(".on_link", "_click(");
+        let mut dateien = Vec::new();
+        quellen(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut dateien,
+        );
+        let mut gefunden = 0;
+        let mut offen = Vec::new();
+        for datei in &dateien {
+            let quelle = std::fs::read_to_string(datei).expect("Quelle lesbar");
+            for anfang in anfaenge {
+                for (beginn, _) in quelle.match_indices(anfang) {
+                    gefunden += 1;
+                    if !ausdruck(&quelle, beginn).contains(riegel) {
+                        let zeile = quelle[..beginn].lines().count();
+                        offen.push(format!("{}:{zeile}", datei.display()));
+                    }
+                }
+            }
+        }
+        // Findet der Test nichts mehr, prüft er nichts mehr.
+        assert!(gefunden >= 2, "nur {gefunden} Stellen gefunden");
+        assert!(
+            offen.is_empty(),
+            "Verweise ohne eigenen Klickweg: {offen:?}"
+        );
+    }
 }

@@ -1503,6 +1503,13 @@ impl Schreibfeld {
                                 html.clone(),
                             )
                             .image_source(move |uri| bildquelle_fuer(&bildquelle, uri))
+                            // Ohne Handler öffnet `TextView` den Verweis selbst
+                            // — ohne Rückfrage, mit jedem Schema (Bug #1899).
+                            // Im Editor wird geschrieben, nicht gesurft: Ein
+                            // Klick öffnet hier nichts, wie bei den eigenen
+                            // Verweisen oben. Das Original mit Rückfrage steht
+                            // in der Leseansicht.
+                            .on_link_click(|_, _, _, _| {})
                             .selectable(false),
                         )
                         .tooltip(|window, cx| {
