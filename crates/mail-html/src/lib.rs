@@ -21,6 +21,7 @@
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
 mod auswahl;
+mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
 /// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
@@ -503,6 +504,10 @@ impl Seite {
         }
         // Der Anbieter antwortet sofort; die Antworten liegen danach in der
         // Warteschlange des Dokuments, und `resolve` arbeitet sie ab.
+        // Zeilenhöhen wie in Thunderbird: Dafür reichen die Stile (Schrift
+        // und Grösse je Element); das Layout danach rechnet schon damit.
+        dokument.resolve_stylist(0.0);
+        zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
         dokument.resolve_at_time_origin();
         Self {
             dokument,
@@ -2579,6 +2584,25 @@ mod tests {
                 "{name} unbekannt"
             );
         }
+    }
+
+    /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
+    /// (#11545): Bei Liberation Sans (Ersatz für Arial) in 16 px 19 statt
+    /// 18 Punkte, in 10 px 13 statt 11. Auch eine Leerzeile aus einem
+    /// blossen `<br>` zählt so — sie hat keinen Text, nur ihre Schrift.
+    #[test]
+    fn zeilenhoehe_normal_wie_thunderbird() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0">
+               <div style="font-family:Arial;font-size:16px">eins<br>zwei<br><br>drei</div>
+               <div style="font-family:Arial;font-size:10px">eins<br>zwei</div>
+               <p style="margin:0;font-family:Arial;font-size:13.333px">zehn Punkt</p></body>"#,
+            400.0,
+        );
+        let arial = zeilenhoehe::metriken_fuer("Arial").expect("Arial hat einen Ersatz");
+        let zeile = |groesse| zeilenhoehe::normal_wie_gecko(&arial, groesse);
+        let erwartet = 4.0 * zeile(16.0) + 2.0 * zeile(10.0) + zeile(13.333);
+        assert_eq!(darstellung.hoehe, erwartet);
     }
 
     /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine

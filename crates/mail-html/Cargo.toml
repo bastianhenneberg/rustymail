@@ -14,6 +14,9 @@ html5ever.workspace = true
 # Dieselbe Fassung, die Blitz mitbringt; nur für die Schriftsammlung
 # (Ersatz für Arial, Helvetica & Co., siehe `ersatzschriften`).
 parley = { version = "0.14", default-features = false }
+# Dieselbe Fassung, die Blitz mitbringt; nur zum Lesen der Schrifttabellen
+# `head`, `hhea` und `OS/2` für die Zeilenhöhe wie in Thunderbird.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
 blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
 anyrender_vello_cpu = { version = "0.20", default-features = false }
