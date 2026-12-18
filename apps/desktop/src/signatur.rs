@@ -262,6 +262,8 @@ impl Postfach {
                 dunkel: false,
                 // Die Vorschau hat ihren eigenen Rahmen.
                 rand: 0.0,
+                // Die Vorschau nennt ihre Schrift selbst.
+                vorgabeschrift: mail_html::Vorgabeschrift::default(),
             },
         );
         cx.spawn_in(window, async move |dies, cx| {

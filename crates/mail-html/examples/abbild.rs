@@ -28,6 +28,15 @@ fn main() {
             bilder: HashMap::new(),
             dunkel: false,
             rand,
+            // `MAILSCHRIFT=serif` zeichnet wie mit „Mit Serifen“ eingestellt.
+            vorgabeschrift: mail_html::Vorgabeschrift {
+                gattung: if std::env::var("MAILSCHRIFT").as_deref() == Ok("serif") {
+                    mail_html::Gattung::MitSerifen
+                } else {
+                    mail_html::Gattung::Serifenlos
+                },
+                schrift: None,
+            },
         },
     ))
     .expect("Darstellung");
