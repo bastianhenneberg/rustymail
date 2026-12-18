@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -37,6 +38,7 @@ class PostfachScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val geoeffnet = mutableListOf<String>()
+    private var einstellungen = 0
     private val gewaehlt = mutableListOf<String>()
 
     private val aktionen =
@@ -61,7 +63,9 @@ class PostfachScreenTest {
 
             override fun kontoHinzufuegen() = Unit
 
-            override fun einstellungen() = Unit
+            override fun einstellungen() {
+                einstellungen++
+            }
 
             override fun meldungGezeigt() = Unit
 
@@ -129,6 +133,17 @@ class PostfachScreenTest {
         compose.onNodeWithText("7").assertExists()
         compose.onNodeWithText("Sent").performClick()
         assertEquals(listOf("k1/Sent"), gewaehlt)
+    }
+
+    /** Sie standen unter allen Ordnern, und niemand fand sie (#11623). */
+    @Test
+    fun die_einstellungen_sind_auch_mit_vielen_ordnern_in_sicht() {
+        val viele = (1..40).map { ordner("Projekt $it", Ordnerrolle.SONSTIGER) }
+        compose.setContent { PostfachScreen(zustand.copy(ordner = viele), aktionen) }
+        compose.onNodeWithContentDescription("Ordner").performClick()
+        compose.onNodeWithText("Projekt 40").assertIsNotDisplayed()
+        compose.onNodeWithText("Einstellungen").assertIsDisplayed().performClick()
+        assertEquals(1, einstellungen)
     }
 
     @Test

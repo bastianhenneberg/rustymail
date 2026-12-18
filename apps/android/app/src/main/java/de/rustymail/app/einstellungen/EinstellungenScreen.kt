@@ -37,6 +37,7 @@ fun EinstellungenScreen(
     konten: List<KontoAnsicht>,
     modus: Modus,
     meldestand: Meldestand,
+    version: String,
     aktionen: EinstellungenAktionen,
 ) {
     Scaffold(
@@ -88,6 +89,9 @@ fun EinstellungenScreen(
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Benachrichtigungen(meldestand, aktionen)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Ueberschrift("Über RustyMail")
+            ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(version) })
         }
     }
 }

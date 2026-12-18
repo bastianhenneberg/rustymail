@@ -373,7 +373,7 @@ private fun Einstellungen(
                 override fun zurueck() = navigation.zurueck()
             }
         }
-    EinstellungenScreen(konten, modus, Meldestand(benachrichtigungen, erlaubnis.erteilt), aktionen)
+    EinstellungenScreen(konten, modus, Meldestand(benachrichtigungen, erlaubnis.erteilt), graph.version, aktionen)
 }
 
 @Composable
@@ -409,6 +409,8 @@ private fun Konto(
                 override fun formatiertWaehlen(formatiert: Boolean) = konto.formatiertWaehlen(formatiert)
 
                 override fun bilderUebernehmen() = konto.bilderUebernehmen()
+
+                override fun pruefen() = konto.pruefen()
 
                 override fun speichern() = konto.speichern()
 

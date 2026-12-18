@@ -48,7 +48,7 @@ class EinstellungenScreenTest {
 
     private fun zeigen() =
         compose.setContent {
-            EinstellungenScreen(listOf(konto("k1")), Modus.SYSTEM, stand, aktionen)
+            EinstellungenScreen(listOf(konto("k1")), Modus.SYSTEM, stand, "1.4.2", aktionen)
         }
 
     @Test
@@ -60,6 +60,13 @@ class EinstellungenScreenTest {
         schalter.assertIsOff()
         schalter.performClick()
         assertEquals(listOf(false, true), gewaehlt)
+    }
+
+    @Test
+    fun die_version_steht_da() {
+        zeigen()
+        compose.onNodeWithText("Version").performScrollTo().assertExists()
+        compose.onNodeWithText("1.4.2").assertExists()
     }
 
     @Test

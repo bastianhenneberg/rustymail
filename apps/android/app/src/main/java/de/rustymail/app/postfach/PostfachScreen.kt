@@ -3,6 +3,7 @@ package de.rustymail.app.postfach
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -269,7 +270,22 @@ private fun Schublade(
     aktionen: PostfachAktionen,
     schliessen: () -> Unit,
 ) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+    // Nur Konten und Ordner rollen: „Einstellungen“ bleibt auch mit vielen Ordnern in Sicht (#11623).
+    Column(Modifier.fillMaxHeight()) {
+        KontenUndOrdner(zustand, aktionen, schliessen, Modifier.weight(1f))
+        HorizontalDivider()
+        Schubladenfuss(aktionen, schliessen)
+    }
+}
+
+@Composable
+private fun KontenUndOrdner(
+    zustand: PostfachZustand,
+    aktionen: PostfachAktionen,
+    schliessen: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         zustand.konten.forEach { konto ->
             NavigationDrawerItem(
                 label = { Kontozeile(konto) },
@@ -294,7 +310,15 @@ private fun Schublade(
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
+}
+
+@Composable
+private fun Schubladenfuss(
+    aktionen: PostfachAktionen,
+    schliessen: () -> Unit,
+) {
+    Column(Modifier.padding(vertical = 8.dp)) {
         NavigationDrawerItem(
             label = { Text("Konto hinzufügen") },
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
