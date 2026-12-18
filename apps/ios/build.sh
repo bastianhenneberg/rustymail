@@ -15,6 +15,8 @@
 #   ./build.sh --testserver editor Der Editor-Rundgang (#11456); welche Tests,
 #                                  sagt RUSTYMAIL_UITEST (Vorgabe: alle des
 #                                  Editors, z. B. EditorRundgang/test3Schmal).
+#   ./build.sh --testserver gesendet  Eine eben an sich selbst gesendete Mail
+#                                  öffnet sich beim ersten Tipp (#1875).
 #
 # Umgebung: DEVELOPER_DIR (Vorgabe /Applications/Xcode.app/Contents/Developer),
 # RUSTYMAIL_GERAET (Name des eigenen Simulators, Vorgabe „RustyMail iPhone“),
@@ -136,7 +138,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor)
+    rundgang | freigabe | editor | gesendet)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -148,6 +150,7 @@ for schritt in "$@"; do
         case "$schritt" in
         rundgang) test_name=Rundgang ;;
         freigabe) test_name=Freigabe ;;
+        gesendet) test_name=GesendetRundgang ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
@@ -177,7 +180,9 @@ for test in json.load(open(os.path.join(ordner, "manifest.json"))):
             os.makedirs(os.path.join(ordner, "fehlschlag"), exist_ok=True)
             os.rename(datei, os.path.join(ordner, "fehlschlag", anhang["exportedFileName"]))
             continue
-        os.rename(datei, os.path.join(ordner, name if name.endswith((".png", ".txt")) else name + ".png"))
+        # Die Endung steht an der exportierten Datei, nicht am Namen.
+        endung = os.path.splitext(anhang["exportedFileName"])[1] or ".png"
+        os.rename(datei, os.path.join(ordner, name if name.endswith((".png", ".txt")) else name + endung))
 PY
         ls "$bilder"
         [ $status -eq 0 ] || exit $status
