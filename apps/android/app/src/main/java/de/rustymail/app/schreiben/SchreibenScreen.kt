@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,7 +46,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
-import de.rustymail.app.schreiben.editor.Editorflaeche
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.langeZeit
@@ -174,13 +172,36 @@ private fun Felder(
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
-    var kopieZeigen by remember { mutableStateOf(false) }
-    Column(
+    Nachrichtfuellend(
         modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
+        oben = { Kopffelder(inhalt, aktionen) },
+        nachricht = {
+            if (editor != null) {
+                Nachrichtenfeld(editor, aktionen::htmlEinfuegen)
+            } else {
+                OutlinedTextField(
+                    value = inhalt.text,
+                    onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
+                    label = { Text("Nachricht") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        unten = { if (signatur != null) Signaturzeile(inhalt.mitSignatur, signatur, aktionen) },
+    )
+}
+
+/** An, Kopie, Blindkopie und Betreff. */
+@Composable
+private fun Kopffelder(
+    inhalt: Entwurfsinhalt,
+    aktionen: SchreibenAktionen,
+) {
+    var kopieZeigen by remember { mutableStateOf(false) }
+    Column(Modifier.padding(bottom = 8.dp)) {
         Adressfeld("An", inhalt.an) { wert -> aktionen.aendern { it.copy(an = wert) } }
         if (kopieZeigen || inhalt.kopie.isNotEmpty() || inhalt.blindkopie.isNotEmpty()) {
             Adressfeld("Kopie", inhalt.kopie) { wert -> aktionen.aendern { it.copy(kopie = wert) } }
@@ -195,17 +216,6 @@ private fun Felder(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (editor != null) {
-            Editorflaeche(editor, aktionen::htmlEinfuegen, Modifier.padding(top = 8.dp).heightIn(min = 240.dp))
-        } else {
-            OutlinedTextField(
-                value = inhalt.text,
-                onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
-                label = { Text("Nachricht") },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 240.dp),
-            )
-        }
-        if (signatur != null) Signaturzeile(inhalt.mitSignatur, signatur, aktionen)
     }
 }
 
