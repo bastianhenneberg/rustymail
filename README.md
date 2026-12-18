@@ -344,7 +344,9 @@ Leiste über der Tastatur (rollt waagerecht), Link-Prüfung aus dem Kern
 (`verweis_vervollstaendigen`). Einfügen: HTML über den Kern bereinigt, sonst
 Text; Kopieren aus dem Editor gibt schlichten Text. Bewahrte Blöcke stehen
 als eigene, nicht editierbare Karte (WebView wie das Signaturblatt) zwischen
-den Textstrecken. „Formatiert / Nur Text“ je Mail im Menü ⋮; hat der Text
+den Textstrecken. Der Text steht im selben Rahmen wie An und Betreff und
+füllt den Platz bis zur Leiste; leer steht „Nachricht“ darin
+(`Nachrichtenfeld.kt`, #11622). „Formatiert / Nur Text“ je Mail im Menü ⋮; hat der Text
 Formatierung, wird vorher gefragt.
 
 **Signatur** je Konto in den Kontoeinstellungen, Text oder HTML. Sie steht

@@ -74,14 +74,17 @@ class AppGraph(
 
     val bereich = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** Die laufende Fassung: die Nummer des Releases, sonst der kurze Commit. */
+    val version: String =
+        kontext.packageManager
+            .getPackageInfo(kontext.packageName, 0)
+            .versionName
+            .orEmpty()
+
     /** Ob es bei GitHub eine neuere Fassung der App gibt. */
     val aktualisierung =
         Aktualisierung(
-            app =
-                kontext.packageManager
-                    .getPackageInfo(kontext.packageName, 0)
-                    .versionName
-                    .orEmpty(),
+            app = version,
             bereich = bereich,
             uhr = SystemClock::elapsedRealtime,
         ) { releaseListe(io) }

@@ -13,6 +13,10 @@ import de.rustymail.kern.Anmeldeart
 import de.rustymail.kern.Bild
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Fehler
+import de.rustymail.kern.Gesundheit
+import de.rustymail.kern.Kontoaenderung
+import de.rustymail.kern.Kontoentwurf
+import de.rustymail.kern.Protokoll
 import de.rustymail.kern.Signatur
 import de.rustymail.kern.Signaturart
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,10 +46,19 @@ data class KontoZustand(
     val signaturLaeuft: Boolean = false,
     /** Browser-Anmeldung: Server und Passwort sind dann nicht zu ändern. */
     val browseranmeldung: Boolean = false,
+    val prueft: Boolean = false,
+    /** Was „Verbindung prüfen“ ergab — für das Formular, wie es dasteht. */
+    val pruefung: Pruefung? = null,
     val laeuft: Boolean = false,
     val meldung: String? = null,
     /** Gespeichert oder entfernt: Die Oberfläche geht zurück. */
     val fertig: Fertig? = null,
+)
+
+/** Das Ergebnis einer Prüfung, in einem Satz. */
+data class Pruefung(
+    val gut: Boolean,
+    val text: String,
 )
 
 enum class Fertig { GESPEICHERT, ENTFERNT }
@@ -81,7 +94,7 @@ class KontoViewModel(
                 zustandFluss.update {
                     it.copy(
                         signaturart = signatur.art,
-                        editor = editorFuer(signatur),
+                        editor = editorFuer(signatur, hilfe),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
                         formatiert = formatiert,
                     )
@@ -93,7 +106,9 @@ class KontoViewModel(
     }
 
     fun aendern(aenderung: (Kontoformular) -> Kontoformular) =
-        zustandFluss.update { stand -> stand.copy(formular = stand.formular?.let(aenderung), meldung = null) }
+        zustandFluss.update {
+            it.copy(formular = it.formular?.let(aenderung), pruefung = null, meldung = null)
+        }
 
     fun beschriftungAendern(text: String) = zustandFluss.update { it.copy(beschriftung = text) }
 
@@ -102,14 +117,6 @@ class KontoViewModel(
     fun signaturartWaehlen(art: Signaturart) = zustandFluss.update { it.copy(signaturart = art) }
 
     fun formatiertWaehlen(formatiert: Boolean) = zustandFluss.update { it.copy(formatiert = formatiert) }
-
-    /** Die gespeicherte Signatur im Editor; ohne HTML ein leeres Dokument. */
-    private fun editorFuer(signatur: Signatur): Schreibeditor {
-        val html = signatur.html
-        val dokument = if (html.isNullOrBlank()) hilfe.neuesDokument(null) else hilfe.ausHtml(html)
-        val bilder = signatur.bilder.map { Bild(it.contentId, it.dateiname, it.medientyp, it.inhalt) }
-        return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis)
-    }
 
     /**
      * „HTML einfügen“ oder „Aus Datei laden“: Der Kern bereinigt, das
@@ -146,13 +153,44 @@ class KontoViewModel(
                 zustandFluss.update {
                     it.copy(
                         signaturLaeuft = false,
-                        editor = editorFuer(signatur),
+                        editor = editorFuer(signatur, hilfe),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
                         hinweise = signatur.hinweise,
                     )
                 }
             } catch (fehler: Fehler) {
                 zustandFluss.update { it.copy(signaturLaeuft = false, hinweise = listOf(fehler.alsMeldung())) }
+            }
+        }
+    }
+
+    /**
+     * Prüft, was im Formular steht, vor dem Speichern; ein leeres Passwort
+     * heißt: das gespeicherte. Im Browser angemeldete Konten haben hier kein
+     * Formular, dort prüft der Kern den gespeicherten Zugang.
+     */
+    fun pruefen() {
+        val stand = zustandFluss.value
+        val formular = stand.formular?.takeUnless { stand.prueft } ?: return
+        zustandFluss.update { it.copy(prueft = true, pruefung = null) }
+        viewModelScope.launch {
+            val ergebnis =
+                try {
+                    val kern = quelle.kern()
+                    val gesundheit =
+                        if (stand.browseranmeldung) {
+                            kern.verbindungPruefen(kontoId)
+                        } else {
+                            val aenderung = aenderung(formular, stand.beschriftung, anmeldeart)
+                            kern.entwurfPruefen(pruefentwurf(aenderung), kontoId)
+                        }
+                    pruefung(gesundheit, formular.protokoll)
+                } catch (fehler: Fehler) {
+                    Pruefung(gut = false, fehler.alsMeldung())
+                }
+            zustandFluss.update {
+                // Wer inzwischen weitergetippt hat, bekäme eine Antwort auf das alte Formular.
+                it.copy(prueft = false, pruefung = ergebnis.takeIf { _ -> it.formular == formular })
             }
         }
     }
@@ -202,3 +240,48 @@ class KontoViewModel(
         }
     }
 }
+
+/** Die gespeicherte Signatur im Editor; ohne HTML ein leeres Dokument. */
+private fun editorFuer(
+    signatur: Signatur,
+    hilfe: Schreibhilfe,
+): Schreibeditor {
+    val html = signatur.html
+    val dokument = if (html.isNullOrBlank()) hilfe.neuesDokument(null) else hilfe.ausHtml(html)
+    val bilder = signatur.bilder.map { Bild(it.contentId, it.dateiname, it.medientyp, it.inhalt) }
+    return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis)
+}
+
+private fun pruefentwurf(aenderung: Kontoaenderung) =
+    Kontoentwurf(
+        beschriftung = aenderung.beschriftung,
+        adresse = aenderung.adresse,
+        absendername = aenderung.absendername,
+        protokoll = aenderung.protokoll,
+        verbindung = aenderung.verbindung,
+        geheimnis = aenderung.geheimnis.orEmpty(),
+    )
+
+private fun pruefung(
+    gesundheit: Gesundheit,
+    protokoll: Protokoll,
+): Pruefung =
+    when (gesundheit) {
+        is Gesundheit.Kaputt -> {
+            Pruefung(gut = false, gesundheit.grund)
+        }
+
+        is Gesundheit.Wacklig -> {
+            Pruefung(gut = false, gesundheit.grund)
+        }
+
+        is Gesundheit.AnmeldungNoetig -> {
+            Pruefung(gut = false, gesundheit.grund)
+        }
+
+        // Der Kern antwortet auf eine Prüfung nie mit „unbekannt“.
+        Gesundheit.Gut, Gesundheit.Unbekannt -> {
+            val was = if (protokoll == Protokoll.JMAP) "." else ": Posteingang und Postausgang."
+            Pruefung(gut = true, "Anmeldung klappt$was")
+        }
+    }

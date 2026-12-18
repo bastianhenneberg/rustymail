@@ -94,6 +94,13 @@ class Schreibeditor(
     /** Ohne eigenen Inhalt: nur leere Absätze. */
     fun istLeer(): Boolean = teile.all { it is Editorteil.Feld && it.feld.formtext.istLeer() }
 
+    /** Ganz ohne Text und Form (auch keine Listenmarke): Platz für den Hinweis, was hineingehört. */
+    fun istUnberuehrt(): Boolean {
+        val feld = (teile.singleOrNull() as? Editorteil.Feld)?.feld
+        // [fassung] gelesen, weil Compose die Form der Zeilen nicht beobachtet.
+        return fassung >= 0 && feld != null && feld.zustand.text.isEmpty() && feld.blockAnMarke() == Blockform()
+    }
+
     /** Bilder, die eingefügt und noch nicht abgelegt sind, soweit das Dokument noch auf sie zeigt. */
     fun neueBilder(): List<Bild> {
         val benutzt = dokument().bloecke.flatMap { b -> b.laeufe.mapNotNull { it.bild?.contentId } }.toSet()

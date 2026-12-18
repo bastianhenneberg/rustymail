@@ -119,6 +119,7 @@ private fun Kontoseite(
                 aendern = aktionen::aendern,
             )
         }
+        Verbindungspruefung(zustand, aktionen::pruefen)
         HorizontalDivider()
         Signaturfelder(zustand, aktionen)
         zustand.meldung?.let {
@@ -137,5 +138,31 @@ private fun Kontoseite(
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Konto entfernen") }
+    }
+}
+
+/** „Verbindung prüfen“ und darunter, was dabei herauskam. */
+@Composable
+private fun Verbindungspruefung(
+    zustand: KontoZustand,
+    pruefen: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = pruefen,
+        enabled = !zustand.prueft && !zustand.laeuft,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (zustand.prueft) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            Text("Verbindung prüfen")
+        }
+    }
+    zustand.pruefung?.let {
+        Text(
+            it.text,
+            color = if (it.gut) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }

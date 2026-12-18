@@ -7,13 +7,16 @@ import de.rustymail.app.SchreibhilfeAttrappe
 import de.rustymail.app.lauf
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Anmeldeart
 import de.rustymail.kern.Bild
 import de.rustymail.kern.Blockart
 import de.rustymail.kern.Datei
+import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Kontoaenderung
 import de.rustymail.kern.Kontoeinstellungen
+import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Protokoll
 import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Signatur
@@ -51,12 +54,25 @@ class KontoViewModelTest {
                             Verschluesselung.TLS,
                             null,
                             Anmeldeart.PASSWORT,
-                            null,
+                            anbieter,
                             null,
                             null,
                         ),
                     signatur = null,
                 )
+
+            override suspend fun entwurfPruefen(
+                entwurf: Kontoentwurf,
+                kontoId: String?,
+            ): Gesundheit {
+                geprueft += entwurf to kontoId
+                return befund
+            }
+
+            override suspend fun verbindungPruefen(kontoId: String): Gesundheit {
+                zugangGeprueft += kontoId
+                return befund
+            }
 
             override suspend fun kontoBearbeiten(
                 kontoId: String,
@@ -116,6 +132,10 @@ class KontoViewModelTest {
             }
         }
 
+    private val geprueft = mutableListOf<Pair<Kontoentwurf, String?>>()
+    private val zugangGeprueft = mutableListOf<String>()
+    private var befund: Gesundheit = Gesundheit.Gut
+    private var anbieter: Anbieter? = null
     private val arten = mutableListOf<Signaturart>()
     private val dokumente = mutableListOf<Schreibdokument>()
     private val abgelegt = mutableListOf<Bild>()
@@ -233,6 +253,67 @@ class KontoViewModelTest {
             assertEquals(null, bearbeitet.single().geheimnis)
             assertEquals(listOf<String?>("Viele Grüße\nLena"), signaturen)
             assertEquals(Fertig.GESPEICHERT, konto.zustand.value.fertig)
+        }
+
+    /** Geprüft wird das Formular, nicht das Gespeicherte — und nichts davon gespeichert. */
+    @Test
+    fun pruefen_nimmt_das_formular_und_speichert_nichts() =
+        runTest(haupt.dispatcher) {
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            testScheduler.advanceUntilIdle()
+            konto.aendern { it.copy(imapHost = "neu.example") }
+            konto.pruefen()
+            testScheduler.advanceUntilIdle()
+            val (entwurf, kontoId) = geprueft.single()
+            assertEquals("neu.example", entwurf.verbindung.host)
+            assertEquals("leer heisst: das gespeicherte Passwort", "", entwurf.geheimnis)
+            assertEquals("k1", kontoId)
+            val stand = konto.zustand.value
+            assertEquals(Pruefung(true, "Anmeldung klappt: Posteingang und Postausgang."), stand.pruefung)
+            assertEquals(false, stand.prueft)
+            assertEquals(emptyList<Kontoaenderung>(), bearbeitet)
+            // Eine Änderung danach macht das Ergebnis ungültig.
+            konto.aendern { it.copy(imapHost = "anders.example") }
+            assertEquals(null, konto.zustand.value.pruefung)
+        }
+
+    @Test
+    fun ein_fehlschlag_nennt_den_grund() =
+        runTest(haupt.dispatcher) {
+            befund = Gesundheit.Kaputt("Passwort abgelehnt")
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            testScheduler.advanceUntilIdle()
+            konto.pruefen()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Pruefung(false, "Passwort abgelehnt"), konto.zustand.value.pruefung)
+        }
+
+    @Test
+    fun wer_waehrend_der_pruefung_tippt_bekommt_kein_altes_ergebnis() =
+        runTest(haupt.dispatcher) {
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            testScheduler.advanceUntilIdle()
+            konto.pruefen()
+            konto.aendern { it.copy(imapHost = "anders.example") }
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, geprueft.size)
+            assertEquals(null, konto.zustand.value.pruefung)
+            assertEquals(false, konto.zustand.value.prueft)
+        }
+
+    /** Server und Zugang gehören dort dem Anbieter: Geprüft wird, was gespeichert ist. */
+    @Test
+    fun ein_browserkonto_prueft_den_gespeicherten_zugang() =
+        runTest(haupt.dispatcher) {
+            anbieter = Anbieter.GOOGLE
+            befund = Gesundheit.AnmeldungNoetig("Bitte neu anmelden")
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            testScheduler.advanceUntilIdle()
+            konto.pruefen()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("k1"), zugangGeprueft)
+            assertEquals(0, geprueft.size)
+            assertEquals(Pruefung(false, "Bitte neu anmelden"), konto.zustand.value.pruefung)
         }
 
     @Test
