@@ -21,6 +21,7 @@
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
 mod auswahl;
+mod hinting;
 mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
@@ -1667,7 +1668,17 @@ fn kachel(
                 &kurbo::Rect::new(0.0, 0.0, f64::from(breite), f64::from(hoehe)),
                 anyrender::AntiAliasing::default(),
             );
-            blitz_paint::paint_scene(szene, dokument, f64::from(skala), breite, hoehe, 0, 0);
+            // Glyphen wie FreeType mit `hintslight`, siehe `hinting`.
+            let mut flaeche = hinting::WieFreetype::neu(szene);
+            blitz_paint::paint_scene(
+                &mut flaeche,
+                dokument,
+                f64::from(skala),
+                breite,
+                hoehe,
+                0,
+                0,
+            );
         },
         &mut rgba,
     );
@@ -2603,6 +2614,29 @@ mod tests {
         let zeile = |groesse| zeilenhoehe::normal_wie_gecko(&arial, groesse);
         let erwartet = 4.0 * zeile(16.0) + 2.0 * zeile(10.0) + zeile(13.333);
         assert_eq!(darstellung.hoehe, erwartet);
+    }
+
+    /// Glyphen sind gehintet wie in Thunderbird mit `hintslight` (#11545):
+    /// FreeType nimmt dort den Autohinter, nicht den Bytecode der Schrift.
+    /// In 10 pt ist ein „P“ in Liberation Sans dann 9 Punkte hoch; mit dem
+    /// Bytecode waren es 10, und die Schrift wirkte wie eine andere.
+    #[test]
+    fn glyphen_gehintet_wie_thunderbird() {
+        // Gemessen an Liberation Sans, dem Ersatz für Arial auf Linux.
+        let Some(arial) = zeilenhoehe::metriken_fuer("Arial") else {
+            return;
+        };
+        if arial.hhea != [1854, -434, 67] {
+            return;
+        }
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><div style="font-family:Arial;font-size:13.333px;padding:4px 8px">P</div></body>"#,
+            60.0,
+        );
+        let dunkle_zeilen = (0..darstellung.hoehe as u32)
+            .filter(|&y| (0..60).any(|x| pixel(&darstellung, x, y)[0] < 60))
+            .count();
+        assert_eq!(dunkle_zeilen, 9);
     }
 
     /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
