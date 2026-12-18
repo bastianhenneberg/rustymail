@@ -1,6 +1,8 @@
 package de.rustymail.app
 
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import de.rustymail.app.kern.Benachrichtigungen
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Darstellung
@@ -19,6 +21,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -46,7 +49,17 @@ class AppGraph(
      * Anmeldung bei Google und Microsoft im Browser. Zurück in die App geht
      * es über das Schema der App-Kennung ([RueckkehrActivity]).
      */
-    val browserlauf = Browserlauf(kern) { RustLauscher.oeffnen("${kontext.packageName}://anmeldung", io) }
+    val browserlauf =
+        Browserlauf(
+            kern,
+            lauscher = { RustLauscher.oeffnen("${kontext.packageName}://anmeldung", io) },
+            vorn = {
+                ProcessLifecycleOwner
+                    .get()
+                    .lifecycle.currentStateFlow
+                    .first { it.isAtLeast(Lifecycle.State.STARTED) }
+            },
+        )
 
     /** Hell, dunkel, System — wie auf dem Desktop eine eigene Datei. */
     val darstellung = Darstellung(File(kontext.filesDir, "darstellung"))

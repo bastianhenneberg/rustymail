@@ -6,6 +6,8 @@ import de.rustymail.kern.Browseranmeldung
 import de.rustymail.kern.Rueckweg
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Wo der Browser nach der Anmeldung wieder ankommt: ein Lauscher des Kerns
@@ -55,14 +57,15 @@ class RustLauscher private constructor(
  * „Mit Google/Microsoft anmelden" und „Neu anmelden": Lauscher aufstellen,
  * Anmeldeseite öffnen lassen, auf die Rückkehr warten, dem Kern übergeben.
  *
- * Abgeschlossen wird, sobald der Lauscher den Code hat — auch wenn der
- * Browser danach nicht in die App zurückspringt. Wird die Coroutine
- * abgebrochen (Abbrechen, Bildschirm zu), endet das Warten, und der Port ist
- * wieder frei.
+ * Abgeschlossen wird, sobald der Lauscher den Code hat und die App vorn ist
+ * ([vorn]) — springt der Browser nicht zurück, nach einer Frist trotzdem.
+ * Wird die Coroutine abgebrochen (Abbrechen, Bildschirm zu), endet das
+ * Warten, und der Port ist wieder frei.
  */
 class Browserlauf(
     private val quelle: KernQuelle,
     private val lauscher: suspend () -> Lauscher,
+    private val vorn: suspend () -> Unit = {},
 ) {
     suspend fun anmelden(
         anbieter: Anbieter,
@@ -74,9 +77,19 @@ class Browserlauf(
         try {
             val beginn = kern.anmeldungBeginnen(anbieter, rueckweg.umleitung(anbieter), kontoId)
             oeffnen(beginn.adresse)
-            return kern.anmeldungAbschliessen(rueckweg.warten(beginn))
+            val rueckkehr = rueckweg.warten(beginn)
+            // Ab Android 15 hat eine App im Hintergrund nach Sekunden kein Netz
+            // mehr, und hinter dem Custom Tab liegt sie im Hintergrund. Der
+            // Tausch des Codes wartet deshalb, bis die Rückkehr sie nach vorn
+            // geholt hat — höchstens [VORN_FRIST], dann versucht er es so.
+            withTimeoutOrNull(VORN_FRIST) { vorn() }
+            return kern.anmeldungAbschliessen(rueckkehr)
         } finally {
             rueckweg.schliessen()
         }
+    }
+
+    private companion object {
+        val VORN_FRIST = 30.seconds
     }
 }

@@ -60,13 +60,15 @@ class BrowseranmeldungTest {
             }
         }
 
-    private fun einrichten(kern: KernInterface) =
-        EinrichtenViewModel(
-            quelle(kern),
-            Browserlauf(quelle(kern)) {
-                lauscher
-            },
-        )
+    private val vorn = CompletableDeferred<Unit>().apply { complete(Unit) }
+
+    private fun einrichten(
+        kern: KernInterface,
+        vorn: CompletableDeferred<Unit> = this.vorn,
+    ) = EinrichtenViewModel(
+        quelle(kern),
+        Browserlauf(quelle(kern), lauscher = { lauscher }, vorn = { vorn.await() }),
+    )
 
     @Test
     fun die_anmeldeseite_geht_auf_und_mit_der_rueckkehr_steht_das_konto() =
@@ -92,6 +94,35 @@ class BrowseranmeldungTest {
             assertTrue(einrichten.zustand.value.fertig)
             assertNull(einrichten.zustand.value.imBrowser)
             assertEquals("der Port ist wieder frei", 1, geschlossen)
+        }
+
+    @Test
+    fun der_code_wird_erst_getauscht_wenn_die_app_vorn_ist() =
+        runTest(haupt.dispatcher) {
+            val hinten = CompletableDeferred<Unit>()
+            val einrichten = einrichten(kern(), vorn = hinten)
+            einrichten.mitAnbieter(Anbieter.MICROSOFT)
+            testScheduler.runCurrent()
+            rueckkehr.complete("http://127.0.0.1:4711/?code=c&state=z")
+            testScheduler.runCurrent()
+            // Im Hintergrund hätte die App kein Netz: noch kein Tausch.
+            assertTrue(abgeschlossen.isEmpty())
+
+            hinten.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(1, abgeschlossen.size)
+            assertTrue(einrichten.zustand.value.fertig)
+        }
+
+    @Test
+    fun kommt_die_app_nicht_nach_vorn_wird_nach_der_frist_trotzdem_getauscht() =
+        runTest(haupt.dispatcher) {
+            val einrichten = einrichten(kern(), vorn = CompletableDeferred())
+            einrichten.mitAnbieter(Anbieter.GOOGLE)
+            testScheduler.runCurrent()
+            rueckkehr.complete("http://127.0.0.1:4711/?code=c&state=z")
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, abgeschlossen.size)
         }
 
     @Test
