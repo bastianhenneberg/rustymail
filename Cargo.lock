@@ -7286,6 +7286,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "gpui-pre-apple",
  "idna",
  "image",
  "keyring",
