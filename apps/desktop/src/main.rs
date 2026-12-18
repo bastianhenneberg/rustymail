@@ -16,6 +16,7 @@ mod browseranmeldung;
 mod editor;
 mod entwuerfe;
 mod konto_einrichten;
+mod konto_passwort;
 mod lesetext;
 mod mailschrift;
 mod markieren;
@@ -170,11 +171,15 @@ fn main() -> std::process::ExitCode {
             std::process::exit(1);
         }
     };
-    // Der einzige Unterbefehl: braucht kein Fenster, also entscheidet er sich
-    // vor GPUI.
+    // Die Unterbefehle: brauchen kein Fenster, also entscheiden sie sich vor
+    // GPUI.
     let mut argumente = std::env::args_os().skip(1);
-    if argumente.next().as_deref() == Some(konto_einrichten::BEFEHL.as_ref()) {
+    let befehl = argumente.next();
+    if befehl.as_deref() == Some(konto_einrichten::BEFEHL.as_ref()) {
         return konto_einrichten::ausfuehren(argumente, &laufzeit);
+    }
+    if befehl.as_deref() == Some(konto_passwort::BEFEHL.as_ref()) {
+        return konto_passwort::ausfuehren(argumente, &laufzeit);
     }
 
     let griff = laufzeit.handle().clone();

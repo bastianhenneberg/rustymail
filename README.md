@@ -163,6 +163,16 @@ schon, ändert sich nichts. Das Passwort steht in keiner Ausgabe; die Datei
 danach selbst löschen (`shred -u`). Eine laufende App zeigt das Konto erst nach
 dem Neustart.
 
+```sh
+rustymail konto-passwort <datei>     # Datei mit Rechten 600
+```
+
+Erneuert nur das Passwort eines bestehenden Kontos, wie „Neues Passwort“ im
+Formular. Die Datei hat genau zwei Zeilen, `adresse=` und `passwort=`. Auch
+hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
+das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
+Browser-Anmeldung haben kein Passwort und werden abgelehnt.
+
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die

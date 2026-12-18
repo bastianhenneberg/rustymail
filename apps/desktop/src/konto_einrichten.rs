@@ -78,9 +78,13 @@ pub(crate) fn ausfuehren(
     }
 }
 
+fn formular_lesen(pfad: &Path) -> Result<Formular, String> {
+    formular_aus(&geschuetzt_lesen(pfad)?)
+}
+
 /// Liest die Datei, wenn nur ihr Besitzer sie lesen kann. Geprüft wird die
 /// geöffnete Datei, nicht der Pfad: Dazwischen könnte sie jemand tauschen.
-fn formular_lesen(pfad: &Path) -> Result<Formular, String> {
+pub(crate) fn geschuetzt_lesen(pfad: &Path) -> Result<String, String> {
     let mut datei = File::open(pfad)
         .map_err(|fehler| format!("{} ist nicht lesbar: {fehler}", pfad.display()))?;
     rechte_pruefen(&datei, pfad)?;
@@ -88,7 +92,7 @@ fn formular_lesen(pfad: &Path) -> Result<Formular, String> {
     datei
         .read_to_string(&mut text)
         .map_err(|fehler| format!("{} ist nicht lesbar: {fehler}", pfad.display()))?;
-    formular_aus(&text)
+    Ok(text)
 }
 
 #[cfg(unix)]
@@ -115,14 +119,17 @@ fn rechte_pruefen(datei: &File, pfad: &Path) -> Result<(), String> {
 /// nicht als ungeprüft.
 #[cfg(not(unix))]
 fn rechte_pruefen(_datei: &File, _pfad: &Path) -> Result<(), String> {
-    Err(format!("„{BEFEHL}“ gibt es nur unter Linux und macOS."))
+    Err("Den Befehl gibt es nur unter Linux und macOS.".to_owned())
 }
 
 /// `schluessel=wert` je Zeile; Leerzeilen und Zeilen mit `#` zählen nicht.
 /// Das Passwort gilt buchstäblich ab dem Gleichheitszeichen, auch mit
-/// Leerzeichen am Rand.
-fn formular_aus(text: &str) -> Result<Formular, String> {
-    let mut werte: HashMap<&str, &str> = HashMap::new();
+/// Leerzeichen am Rand. Meldungen nennen nie den Inhalt einer Zeile.
+pub(crate) fn werte_lesen<'a>(
+    text: &'a str,
+    erlaubt: &[&'static str],
+) -> Result<HashMap<&'static str, &'a str>, String> {
+    let mut werte = HashMap::new();
     for (nummer, zeile) in (1..).zip(text.lines()) {
         if zeile.trim().is_empty() || zeile.trim_start().starts_with('#') {
             continue;
@@ -130,20 +137,25 @@ fn formular_aus(text: &str) -> Result<Formular, String> {
         let (schluessel, wert) = zeile
             .split_once('=')
             .ok_or_else(|| format!("Zeile {nummer}: erwartet ist schluessel=wert."))?;
-        let schluessel = SCHLUESSEL
-            .into_iter()
+        let schluessel = erlaubt
+            .iter()
+            .copied()
             .find(|bekannt| *bekannt == schluessel.trim())
             .ok_or_else(|| {
                 format!(
                     "Zeile {nummer}: unbekannter Schlüssel. Es gibt: {}.",
-                    SCHLUESSEL.join(", ")
+                    erlaubt.join(", ")
                 )
             })?;
         if werte.insert(schluessel, wert).is_some() {
             return Err(format!("Zeile {nummer}: „{schluessel}“ steht doppelt da."));
         }
     }
+    Ok(werte)
+}
 
+fn formular_aus(text: &str) -> Result<Formular, String> {
+    let werte = werte_lesen(text, &SCHLUESSEL)?;
     let wert = |schluessel: &str| werte.get(schluessel).copied().unwrap_or_default();
     let fehlend: Vec<&str> = ["adresse", "protokoll", "host", "passwort"]
         .into_iter()
@@ -254,7 +266,7 @@ async fn vorgaben_setzen(kern: &Kern, id: &str) -> mail_core::Ergebnis<Gesundhei
 
 /// Der Riegel hinter allem anderen: Ein Server darf in seiner Absage
 /// wiederholen, was man ihm geschickt hat.
-fn ohne_geheimnis(text: &str, geheimnis: &str) -> String {
+pub(crate) fn ohne_geheimnis(text: &str, geheimnis: &str) -> String {
     if geheimnis.is_empty() {
         return text.to_owned();
     }
@@ -262,7 +274,7 @@ fn ohne_geheimnis(text: &str, geheimnis: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use mail_core::Tresor;
     use std::path::PathBuf;
@@ -282,10 +294,10 @@ mod tests {
         passwort=Wm7-streng=geheim\n";
 
     /// Ein eigenes Verzeichnis, das mit dem Test wieder geht.
-    struct Wegwerf(PathBuf);
+    pub(crate) struct Wegwerf(pub(crate) PathBuf);
 
     impl Wegwerf {
-        fn neu(name: &str) -> Self {
+        pub(crate) fn neu(name: &str) -> Self {
             let pfad =
                 std::env::temp_dir().join(format!("rustymail-konto-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&pfad).expect("verzeichnis");
@@ -300,7 +312,7 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Taschentresor(Mutex<HashMap<String, String>>);
+    pub(crate) struct Taschentresor(pub(crate) Mutex<HashMap<String, String>>);
 
     impl Tresor for Taschentresor {
         fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
@@ -318,7 +330,7 @@ mod tests {
         }
     }
 
-    fn kern(verzeichnis: &Wegwerf, tresor: Arc<Taschentresor>) -> Arc<Kern> {
+    pub(crate) fn kern(verzeichnis: &Wegwerf, tresor: Arc<Taschentresor>) -> Arc<Kern> {
         Kern::neu(
             Einrichtung {
                 datenverzeichnis: verzeichnis.0.display().to_string(),
