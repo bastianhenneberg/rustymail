@@ -433,9 +433,9 @@ mod tests {
         let speicher = eingelesen();
         let gespraech = &speicher.threads(ORDNER, None, 1).expect("Liste")[0].thread_schluessel;
         let absender = speicher
-            .letzter_fremder_absender("k1", Some(ORDNER), gespraech, "test@beispiel.de")
+            .fremde_absender("k1", Some(ORDNER), gespraech, "test@beispiel.de")
             .expect("lesen")
-            .expect("Absender");
+            .remove(0);
         assert_eq!(absender.name.as_deref(), Some("Lena Sommer"));
         assert_eq!(absender.adresse, "a@beispiel.de");
     }

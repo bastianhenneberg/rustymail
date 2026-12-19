@@ -568,15 +568,16 @@ impl Kern {
         let zeilen = zeilen
             .into_iter()
             .map(|zeile| {
+                let gegenueber = self.gegenueber(&ordner_id, &zeile.thread_schluessel)?;
                 Ok(ThreadZeile {
-                    absenderbild: self.absenderbild(&ordner_id, &zeile.thread_schluessel)?,
+                    absenderbild: gegenueber.bild,
+                    beteiligte: gegenueber.namen,
                     thread_id: zeile.thread_schluessel,
                     betreff: if zeile.betreff.trim().is_empty() {
                         "(ohne Betreff)".to_owned()
                     } else {
                         zeile.betreff
                     },
-                    beteiligte: zeile.beteiligte,
                     // Kommt mit dem Textkörper nach.
                     vorschau: String::new(),
                     letzte_nachricht_am: zeile.letzte_nachricht_am,
@@ -1194,7 +1195,7 @@ impl Kern {
         // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
         // Gesprächsliste soll derweil lesen können.
         Ok(Suchergebnis {
-            treffer: self.mit_absenderbildern(suchtreffer(zeilen, &abfrage))?,
+            treffer: self.mit_gegenueber(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: true,
             nicht_durchsucht: Vec::new(),
@@ -1522,7 +1523,7 @@ impl Kern {
             .suchen_mit(&konto_id, &abfrage, anzahl, &gefunden)
             .map_err(speicherfehler)?;
         Ok(Suchergebnis {
-            treffer: self.mit_absenderbildern(suchtreffer(zeilen, &abfrage))?,
+            treffer: self.mit_gegenueber(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: false,
             nicht_durchsucht,
@@ -2177,7 +2178,9 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
                 zeile: ThreadZeile {
                     thread_id: zeile.thread_schluessel,
                     betreff,
-                    beteiligte: zeile.beteiligte,
+                    // Beides setzt `Kern::mit_gegenueber`.
+                    beteiligte: Vec::new(),
+                    absenderbild: None,
                     vorschau: ausschnitt
                         .iter()
                         .map(|stueck| stueck.text.as_str())
@@ -2188,8 +2191,6 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
                     markiert: zeile.markiert,
                     hat_anhang: zeile.hat_anhang,
                     schlummert_bis: None,
-                    // Setzt `Kern::mit_absenderbildern`.
-                    absenderbild: None,
                 },
                 ausschnitt,
             }

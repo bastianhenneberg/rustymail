@@ -20,32 +20,37 @@ pub struct Absenderzeile {
 }
 
 impl Speicher {
-    /// Name und Adresse des letzten Absenders in einem Gespräch, der nicht
-    /// `eigene_adresse` ist. Mit `ordner_id` nur aus diesem Ordner, sonst aus
-    /// dem ganzen Konto.
-    pub fn letzter_fremder_absender(
+    /// Die Absender eines Gesprächs ausser `eigene_adresse`, jeder einmal,
+    /// der letzte zuerst. Mit `ordner_id` nur aus diesem Ordner, sonst aus
+    /// dem ganzen Konto. Höchstens zehn: Mehr Namen fasst keine Zeile.
+    pub fn fremde_absender(
         &self,
         konto_id: &str,
         ordner_id: Option<&str>,
         thread_schluessel: &str,
         eigene_adresse: &str,
-    ) -> Ergebnis<Option<Absenderzeile>> {
+    ) -> Ergebnis<Vec<Absenderzeile>> {
         // `+`: Über das Gespräch sind es eine Handvoll Zeilen, über den
-        // Ordner liefe SQLite ihn ganz ab (wie in `suche.rs`).
-        let treffer = self
+        // Ordner liefe SQLite ihn ganz ab (wie in `suche.rs`). Die
+        // Rohfassungen kommen erst nach dem Gruppieren dazu, sonst läse es
+        // auch die der älteren Mails. `id` ist neben `max()` die der neuesten.
+        let absender = self
             .verbindung()
             .prepare_cached(
                 "SELECT n.von_name, n.von_adresse,
                         CASE WHEN n.von_name IS NULL THEN substr(k.roh, 1, ?5) END
-                 FROM nachrichten n
+                 FROM (SELECT id, max(gesendet_am) AS am FROM nachrichten
+                       WHERE thread_schluessel = ?1 AND +konto_id = ?2
+                         AND (?3 IS NULL OR +ordner_id = ?3)
+                         AND trim(von_adresse) <> ''
+                         AND lower(trim(von_adresse)) <> lower(trim(?4))
+                       GROUP BY lower(trim(von_adresse))
+                       ORDER BY am DESC LIMIT 10) letzte
+                 JOIN nachrichten n ON n.id = letzte.id
                  LEFT JOIN koerper k ON k.nachricht_id = n.id
-                 WHERE n.thread_schluessel = ?1 AND +n.konto_id = ?2
-                   AND (?3 IS NULL OR +n.ordner_id = ?3)
-                   AND trim(n.von_adresse) <> ''
-                   AND lower(trim(n.von_adresse)) <> lower(trim(?4))
-                 ORDER BY n.gesendet_am DESC LIMIT 1",
+                 ORDER BY letzte.am DESC",
             )?
-            .query_row(
+            .query_map(
                 params![
                     thread_schluessel,
                     konto_id,
@@ -60,9 +65,9 @@ impl Speicher {
                         kopf: zeile.get(2)?,
                     })
                 },
-            )
-            .optional()?;
-        Ok(treffer)
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(absender)
     }
 
     /// Der Anfang der neuesten Nachricht eines Gesprächs in einem Ordner, mit

@@ -4,10 +4,7 @@
 //! Netz: Ein Logo oder Foto zu laden verriete nach aussen, von wem man Post
 //! bekommt.
 
-use crate::ansicht::{Adresse, Suchtreffer};
-use crate::fehler::Ergebnis;
-use crate::kern::{Kern, speicherfehler};
-use crate::schreiben;
+use crate::ansicht::Adresse;
 
 /// Die Schrift im Kreis, als 0xRRGGBB — auf jeder Farbe der Palette.
 const SCHRIFT: u32 = 0xFFFFFF;
@@ -63,76 +60,22 @@ impl Absenderbild {
     }
 }
 
-impl Kern {
-    /// Das Bild eines Gesprächs in einem Ordner: der letzte fremde Absender.
-    /// Hat man dort nur selbst geschrieben, der Empfänger — in „Gesendet“
-    /// immer der, auch wenn die Mail unter einer Zweitadresse hinausging.
-    ///
-    /// Die Empfänger stehen nur in der Rohfassung. Ist sie noch nicht geholt,
-    /// gilt, wer sonst im Gespräch geschrieben hat, und danach `None`.
-    pub(crate) fn absenderbild(
-        &self,
-        ordner_id: &str,
-        thread_id: &str,
-    ) -> Ergebnis<Option<Absenderbild>> {
-        let (konto_id, _) = crate::kern::zerlege(ordner_id)?;
-        let speicher = self.speicher()?;
-        let eigene = speicher
-            .konto(&konto_id)
-            .map_err(speicherfehler)?
-            .map(|konto| konto.adresse)
-            .unwrap_or_default();
-        let fremder = |ordner_id: Option<&str>| {
-            speicher
-                .letzter_fremder_absender(&konto_id, ordner_id, thread_id, &eigene)
-                .map_err(speicherfehler)
-                .map(|treffer| treffer.and_then(|zeile| Absenderbild::von(&absender(zeile))))
-        };
-
-        let gesendet = self.postbuch.gesendet(&konto_id).as_deref() == Some(ordner_id);
-        if !gesendet && let Some(bild) = fremder(Some(ordner_id))? {
-            return Ok(Some(bild));
-        }
-        let empfaenger = speicher
-            .kopf_der_neuesten(ordner_id, thread_id)
-            .map_err(speicherfehler)?
-            .and_then(|roh| schreiben::beteiligte(&roh))
-            .map(|(_, an, kopie)| [an, kopie].concat())
-            .unwrap_or_default();
-        match Absenderbild::fuer_empfaenger(&empfaenger, &eigene) {
-            Some(bild) => Ok(Some(bild)),
-            None => fremder(None),
-        }
-    }
-
-    /// Setzt die Bilder an Suchtreffer.
-    pub(crate) fn mit_absenderbildern(
-        &self,
-        mut treffer: Vec<Suchtreffer>,
-    ) -> Ergebnis<Vec<Suchtreffer>> {
-        for fund in &mut treffer {
-            fund.zeile.absenderbild = self.absenderbild(&fund.ordner_id, &fund.zeile.thread_id)?;
-        }
-        Ok(treffer)
-    }
-}
-
-/// Der Absender einer abgelegten Nachricht; den Namen notfalls aus ihrer
-/// Rohfassung.
-fn absender(zeile: mail_store::Absenderzeile) -> Adresse {
-    let name = zeile.name.or_else(|| {
-        let (von, _, _) = schreiben::beteiligte(&zeile.kopf?)?;
-        von.filter(|von| gleiche_adresse(&von.adresse, &zeile.adresse))?
-            .name
-    });
-    Adresse {
-        name,
-        adresse: zeile.adresse,
-    }
-}
-
-fn gleiche_adresse(eine: &str, andere: &str) -> bool {
+pub(crate) fn gleiche_adresse(eine: &str, andere: &str) -> bool {
     eine.trim().to_lowercase() == andere.trim().to_lowercase()
+}
+
+/// „Muster, Max (Vertrieb)“ heisst Max Muster: ohne Zusatz, Vorname vorn.
+pub(crate) fn vorname_zuerst(name: &str) -> String {
+    let ohne_zusatz = match name.split_once(['(', '[']) {
+        Some((vorn, _)) if vorn.contains(char::is_alphanumeric) => vorn,
+        _ => name,
+    };
+    match ohne_zusatz.split_once(',') {
+        Some((nachname, vorname)) => format!("{} {}", vorname.trim(), nachname.trim()),
+        None => ohne_zusatz.to_owned(),
+    }
+    .trim()
+    .to_owned()
 }
 
 /// Erster und letzter Wortanfang. `None`, wenn der Name nichts hergibt oder
@@ -142,17 +85,10 @@ fn initialen_aus_name(name: &str) -> Option<String> {
     if name.contains('@') && !name.contains(char::is_whitespace) {
         return None;
     }
-    // „Max Muster (Vertrieb)“: Der Zusatz gehört nicht zum Namen.
-    let ohne_zusatz = match name.split_once(['(', '[']) {
-        Some((vorn, _)) if vorn.contains(char::is_alphanumeric) => vorn,
-        _ => name,
-    };
-    // „Muster, Max“ heisst Max Muster.
-    let gedreht = match ohne_zusatz.split_once(',') {
-        Some((nachname, vorname)) => format!("{vorname} {nachname}"),
-        None => ohne_zusatz.to_owned(),
-    };
-    let anfaenge: Vec<String> = gedreht.split_whitespace().filter_map(wortanfang).collect();
+    let anfaenge: Vec<String> = vorname_zuerst(name)
+        .split_whitespace()
+        .filter_map(wortanfang)
+        .collect();
     // Zahlen nur, wenn es keine Buchstaben gibt: „Agentur 24“ ist „A“.
     let buchstaben: Vec<&String> = anfaenge
         .iter()
@@ -349,6 +285,8 @@ mod tests {
 
     mod im_postfach {
         use super::super::*;
+        use crate::fehler::Ergebnis;
+        use crate::kern::Kern;
         use crate::{Einrichtung, Ereignis, EreignisHoerer, Tresor};
         use std::sync::Arc;
 
@@ -447,13 +385,21 @@ mod tests {
             }
         }
 
-        async fn bild(kern: &Kern, pfad: &str) -> Option<Absenderbild> {
+        async fn zeile(kern: &Kern, pfad: &str) -> crate::ThreadZeile {
             let seite = kern
                 .threads(format!("k1/{pfad}"), None, 10)
                 .await
                 .expect("Liste");
             assert_eq!(seite.zeilen.len(), 1);
-            seite.zeilen[0].absenderbild.clone()
+            seite.zeilen[0].clone()
+        }
+
+        async fn bild(kern: &Kern, pfad: &str) -> Option<Absenderbild> {
+            zeile(kern, pfad).await.absenderbild
+        }
+
+        async fn wer(kern: &Kern, pfad: &str) -> String {
+            zeile(kern, pfad).await.beteiligte.join(", ")
         }
 
         const ICH: (&str, &str) = ("Ich Selbst", "Ich@beispiel.de");
@@ -522,6 +468,65 @@ mod tests {
                     .expect("Körper");
             });
             assert_eq!(bild(&kern, "INBOX").await.expect("Bild").initialen, "LS");
+        }
+
+        /// Der Letzte steht vorn: zu ihm gehört der Kreis. Man selbst kommt
+        /// nie vor, auch nicht in anderer Schreibweise der Adresse.
+        #[tokio::test]
+        async fn in_der_zeile_stehen_die_namen_der_fremden() {
+            let (kern, _ordner) = postfach();
+            mail(&kern, "INBOX", "t", 1, LENA, None);
+            assert_eq!(wer(&kern, "INBOX").await, "Lena Sommer");
+            mail(&kern, "INBOX", "t", 2, ICH, Some("lena@beispiel.de"));
+            assert_eq!(wer(&kern, "INBOX").await, "Lena Sommer");
+            mail(&kern, "INBOX", "t", 3, MAX, None);
+            assert_eq!(wer(&kern, "INBOX").await, "Max Muster, Lena S.");
+            // Noch eine von Lena: Sie rückt vor und steht nicht doppelt da.
+            mail(
+                &kern,
+                "INBOX",
+                "t",
+                4,
+                ("Lena Sommer", "Lena@beispiel.de"),
+                None,
+            );
+            assert_eq!(wer(&kern, "INBOX").await, "Lena Sommer, Max M.");
+            assert_eq!(bild(&kern, "INBOX").await.expect("Bild").initialen, "LS");
+
+            let funde = kern
+                .suchen("k1".into(), "Angebot".into(), 10)
+                .await
+                .expect("Suche");
+            assert_eq!(funde.treffer[0].zeile.beteiligte, ["Lena Sommer", "Max M."]);
+        }
+
+        #[tokio::test]
+        async fn gesendetes_nennt_den_empfaenger() {
+            for (an, soll) in [
+                ("Eva Klein <eva@beispiel.de>", "An: Eva Klein"),
+                ("eva@beispiel.de", "An: eva@beispiel.de"),
+                (
+                    "ich@beispiel.de, Eva Klein <eva@beispiel.de>, Max Muster <max@beispiel.de>",
+                    "An: Eva Klein, Max M.",
+                ),
+                ("Ich Selbst <ich@beispiel.de>", "An: mich"),
+                ("", "(ohne Empfänger)"),
+            ] {
+                let (kern, _ordner) = postfach();
+                mail(&kern, "Sent", "t", 1, ICH, Some(an));
+                assert_eq!(wer(&kern, "Sent").await, soll, "{an}");
+            }
+        }
+
+        /// Vor dem Vorladen ist der Empfänger unbekannt. Wer im Gespräch
+        /// geschrieben hat, ist es wahrscheinlich — behauptet wird es nicht.
+        #[tokio::test]
+        async fn ohne_rohfassung_nennt_gesendetes_nie_die_eigene_adresse() {
+            let (kern, _ordner) = postfach();
+            mail(&kern, "Sent", "t", 2, ICH, None);
+            assert_eq!(wer(&kern, "Sent").await, "(Empfänger noch nicht geladen)");
+            mail(&kern, "INBOX", "t", 1, LENA, None);
+            assert_eq!(wer(&kern, "Sent").await, "Lena Sommer");
         }
 
         /// Was die Bilder kosten, in „Gesendet“ und in einem Eingang aus der

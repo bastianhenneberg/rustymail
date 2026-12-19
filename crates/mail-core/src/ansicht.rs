@@ -95,7 +95,9 @@ pub fn ordner_anzeigename(rolle: Ordnerrolle, beschriftung: String) -> String {
 pub struct ThreadZeile {
     pub thread_id: String,
     pub betreff: String,
-    /// Wer im Gespräch vorkommt, in der Reihenfolge des Auftretens.
+    /// Mit wem das Gespräch geführt wird, fertig zum Anzeigen: Namen, sonst
+    /// Adressen, der letzte zuerst und nie man selbst. Wo man der Absender
+    /// ist, eine Angabe „An: …“.
     pub beteiligte: Vec<String>,
     pub vorschau: String,
     pub letzte_nachricht_am: i64,
