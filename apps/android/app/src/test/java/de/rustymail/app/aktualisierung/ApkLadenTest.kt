@@ -212,6 +212,6 @@ class ApkLadenTest {
     private companion object {
         const val START = "https://github.com/bastianhenneberg/rustymail/releases/download/x/rustymail-android.apk"
         const val ZIEL = "https://release-assets.githubusercontent.com/datei?sig=1"
-        const val ABGEBROCHEN = "Der Download ist abgebrochen. Besteht eine Internetverbindung?"
+        const val ABGEBROCHEN = "Der Download ist abgebrochen. Er braucht Internet, und RustyMail muss offen bleiben."
     }
 }

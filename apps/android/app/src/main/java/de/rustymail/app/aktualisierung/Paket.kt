@@ -1,8 +1,10 @@
 package de.rustymail.app.aktualisierung
 
+import android.annotation.SuppressLint
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
+import android.os.Build
 import java.io.File
 
 /** Was ein APK über sich sagt und womit es unterschrieben ist. */
@@ -50,8 +52,22 @@ fun PackageManager.ablehnung(
     eigene: String,
 ): String? =
     ablehnung(
-        geladen = getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)?.paket(),
+        geladen = getPackageArchiveInfo(apk.path, zertifikateEinerDatei())?.paket(),
         installiert = getPackageInfo(eigene, PackageManager.GET_SIGNING_CERTIFICATES).paket(),
     )
+
+/**
+ * Android 10 liest die Zertifikate einer Datei nur mit dem alten Merkmal
+ * (gemessen: sonst ist `signingInfo` leer). Verglichen wird auch dort
+ * `signingInfo`, nie das alte Feld, um das es der Warnung von Lint geht.
+ */
+@SuppressLint("PackageManagerGetSignatures")
+@Suppress("DEPRECATION")
+private fun zertifikateEinerDatei(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+    }
 
 private fun PackageInfo.paket() = Paket(packageName, longVersionCode, signingInfo?.apkContentsSigners.orEmpty().toSet())

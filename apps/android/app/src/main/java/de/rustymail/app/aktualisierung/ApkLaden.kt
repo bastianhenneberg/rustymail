@@ -49,7 +49,7 @@ class ApkLaden(
             } catch (fehler: IOException) {
                 // „Abbrechen“ trennt die Verbindung; das ist kein Netzfehler.
                 ensureActive()
-                throw Aktualisierungsfehler("Der Download ist abgebrochen. Besteht eine Internetverbindung?", fehler)
+                throw Aktualisierungsfehler(ABGEBROCHEN, fehler)
             } finally {
                 if (!fertig) ziel.delete()
             }
@@ -162,6 +162,8 @@ class ApkLaden(
     }
 
     private companion object {
+        // Ist die App hinten, nimmt Android ihr nach Sekunden das Netz (gemessen mit Android 16).
+        const val ABGEBROCHEN = "Der Download ist abgebrochen. Er braucht Internet, und RustyMail muss offen bleiben."
         const val FRIST_MS = 15_000
         const val STUECK = 64 * 1024
         const val HUNDERT = 100

@@ -114,10 +114,22 @@ private fun Standzeile(stand: Installationsstand) {
     val farben = MaterialTheme.colorScheme
     val (text, farbe) =
         when (stand) {
-            Installationsstand.Ruht -> return
-            is Installationsstand.Laedt -> "Wird geladen: ${stand.prozent} %" to farben.onSurfaceVariant
-            Installationsstand.BeiAndroid -> "Wartet auf deine Bestätigung" to farben.onSurfaceVariant
-            is Installationsstand.Gescheitert -> stand.meldung to farben.error
+            Installationsstand.Ruht -> {
+                return
+            }
+
+            is Installationsstand.Laedt -> {
+                "Wird geladen: ${stand.prozent} %" to farben.onSurfaceVariant
+            }
+
+            Installationsstand.BeiAndroid -> {
+                "Wartet auf deine Bestätigung. RustyMail schließt sich danach." to
+                    farben.onSurfaceVariant
+            }
+
+            is Installationsstand.Gescheitert -> {
+                stand.meldung to farben.error
+            }
         }
     Text(text, style = MaterialTheme.typography.bodySmall, color = farbe)
 }
@@ -133,7 +145,7 @@ private fun Erklaerung(
         text = {
             Text(
                 "Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. " +
-                    "Schalte sie auf der nächsten Seite ein und geh dann zurück. Das Update lädt dann von selbst.",
+                    "Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst.",
             )
         },
         confirmButton = { TextButton(onClick = zurEinstellung) { Text("Zur Einstellung") } },

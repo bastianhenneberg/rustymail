@@ -90,7 +90,7 @@ class HinweisTest {
         assertEquals(1, abgebrochen)
 
         stand.value = Installationsstand.BeiAndroid
-        compose.onNodeWithText("Wartet auf deine Bestätigung").assertIsDisplayed()
+        compose.onNodeWithText("Wartet auf deine Bestätigung. RustyMail schließt sich danach.").assertIsDisplayed()
         compose.onNodeWithText("Abbrechen").performClick()
         assertEquals(2, abgebrochen)
     }

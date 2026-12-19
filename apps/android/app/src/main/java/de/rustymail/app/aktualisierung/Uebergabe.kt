@@ -40,7 +40,7 @@ class Uebergabe(
     }
 
     /**
-     * Kehrt zurück, wenn die Frage verneint wurde. Nach einem Ja beendet
+     * Verbraucht [apk]. Kehrt zurück, wenn die Frage verneint wurde. Nach einem Ja beendet
      * Android die App. Alles andere ist ein [Aktualisierungsfehler].
      */
     suspend fun uebergeben(apk: File) {
@@ -74,6 +74,9 @@ class Uebergabe(
                     session.fsync(senke)
                 }
             }
+            // Android hat jetzt seine eigene Kopie. Nach einem Ja räumt hier niemand
+            // mehr auf: Die App endet mitten in der Installation.
+            apk.delete()
             return nummer
         } catch (fehler: IOException) {
             nummer?.let(::verwerfen)
