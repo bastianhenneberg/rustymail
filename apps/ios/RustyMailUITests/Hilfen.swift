@@ -1,6 +1,14 @@
 import XCTest
 
-/// Was beide Rundgänge brauchen: die App frisch starten, Felder füllen,
+/// Wer sich im Rundgang anmeldet.
+struct Testkonto {
+    let adresse: String
+    let benutzer: String
+
+    static let original = Testkonto(adresse: "original@localhost", benutzer: "original")
+}
+
+/// Was die Rundgänge brauchen: die App frisch starten, Felder füllen,
 /// Bilder ablegen. Die Bilder holt `build.sh` aus dem Ergebnis.
 extension XCTestCase {
     @MainActor
@@ -28,19 +36,50 @@ extension XCTestCase {
         return passwort
     }
 
-    /// Das Konto `original` auf dem GreenMail, den `build.sh` auf localhost durchreicht.
+    /// Ein Konto auf dem GreenMail, den `build.sh` auf localhost durchreicht.
     @MainActor
-    func greenmailEintragen(_ app: XCUIApplication, passwort: String) {
+    func greenmailEintragen(_ app: XCUIApplication, konto: Testkonto = .original, passwort: String) {
+        if app.windows.firstMatch.frame.width < 380 {
+            schmalEintragen(app, konto: konto, passwort: passwort)
+            return
+        }
         let formular = app.collectionViews.firstMatch
         XCTAssertTrue(app.textFields["adresse"].waitForExistence(timeout: 30), "Einrichtung erscheint nicht")
-        eintippen(app.textFields["adresse"], "original@localhost", app)
+        eintippen(app.textFields["adresse"], konto.adresse, app)
         eintippen(app.secureTextFields["passwort"], passwort, app)
-        eintippen(app.textFields["benutzer"], "original", app)
+        eintippen(app.textFields["benutzer"], konto.benutzer, app)
         eintippen(app.textFields["imapHost"], "localhost", app)
         eintippen(app.textFields["imapPort"], "3993", app)
         if !app.textFields["smtpHost"].isHittable { formular.swipeUp() }
         eintippen(app.textFields["smtpHost"], "localhost", app)
         eintippen(app.textFields["smtpPort"], "3465", app)
+    }
+
+    /// Wie `greenmailEintragen`, aber jedes Feld mit Zeilenschaltung: Die
+    /// Tastatur geht zu, bevor das nächste Feld drankommt. Auf dem iPhone SE
+    /// rollt die Form sonst so weit, dass sie die Zeilen darüber entlädt.
+    @MainActor
+    private func schmalEintragen(_ app: XCUIApplication, konto: Testkonto, passwort: String) {
+        warten(app.textFields["adresse"], 30, "Die Einrichtung")
+        let felder: [(XCUIElement, String)] = [
+            (app.textFields["adresse"], konto.adresse),
+            (app.secureTextFields["passwort"], passwort),
+            (app.textFields["benutzer"], konto.benutzer),
+            (app.textFields["imapHost"], "localhost"),
+            (app.textFields["imapPort"], "3993"),
+            (app.textFields["smtpHost"], "localhost"),
+            (app.textFields["smtpPort"], "3465"),
+        ]
+        for (feld, wert) in felder {
+            for _ in 0..<3 where !(feld.exists && feld.isHittable) {
+                app.collectionViews.firstMatch.swipeUp()
+            }
+            feld.tap()
+            if let alt = feld.value as? String, !alt.isEmpty, alt != feld.placeholderValue, feld.elementType != .secureTextField {
+                feld.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: alt.count))
+            }
+            feld.typeText(wert + "\n")
+        }
     }
 
     /// „Konto anlegen“ liegt unter dem Rand des Formulars: erst hinrollen.
@@ -66,6 +105,17 @@ extension XCTestCase {
             feld.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: alt.count))
         }
         feld.typeText(text)
+    }
+
+    /// Schreibt einen Entwurf und schliesst ihn, ohne zu senden.
+    @MainActor
+    func entwurfAnlegen(an: String, betreff: String, _ app: XCUIApplication) {
+        app.buttons["schreiben"].tap()
+        warten(app.textFields["an"], 20, "Die Schreibmaske")
+        eintippen(app.textFields["an"], an, app)
+        eintippen(app.textFields["betreffFeld"], betreff, app)
+        app.buttons["schliessen"].tap()
+        warten(app.buttons["ordnerWahl"], 20, "Das Postfach")
     }
 
     @MainActor

@@ -197,45 +197,10 @@ final class EditorRundgang: XCTestCase {
     @discardableResult
     private func einrichten(_ app: XCUIApplication) throws -> XCUIApplication {
         let passwort = try testpasswort()
-        if app.windows.firstMatch.frame.width < 380 {
-            schmalEintragen(app, passwort: passwort)
-        } else {
-            greenmailEintragen(app, passwort: passwort)
-        }
-        let anlegen = app.buttons["anlegen"]
-        for _ in 0..<4 where !(anlegen.exists && anlegen.isHittable) {
-            app.collectionViews.firstMatch.swipeUp()
-        }
-        anlegen.tap()
+        greenmailEintragen(app, passwort: passwort)
+        anlegen(app)
         warten(app.buttons["schreiben"], 60, "Das Postfach")
         return app
-    }
-
-    /// Wie `greenmailEintragen`, aber jedes Feld mit Zeilenschaltung: Die
-    /// Tastatur geht zu, bevor das nächste Feld drankommt. Auf dem iPhone SE
-    /// rollt die Form sonst so weit, dass sie die Zeilen darüber entlädt.
-    @MainActor
-    private func schmalEintragen(_ app: XCUIApplication, passwort: String) {
-        warten(app.textFields["adresse"], 30, "Die Einrichtung")
-        let felder: [(XCUIElement, String)] = [
-            (app.textFields["adresse"], "original@localhost"),
-            (app.secureTextFields["passwort"], passwort),
-            (app.textFields["benutzer"], "original"),
-            (app.textFields["imapHost"], "localhost"),
-            (app.textFields["imapPort"], "3993"),
-            (app.textFields["smtpHost"], "localhost"),
-            (app.textFields["smtpPort"], "3465"),
-        ]
-        for (feld, wert) in felder {
-            for _ in 0..<3 where !(feld.exists && feld.isHittable) {
-                app.collectionViews.firstMatch.swipeUp()
-            }
-            feld.tap()
-            if let alt = feld.value as? String, !alt.isEmpty, alt != feld.placeholderValue, feld.elementType != .secureTextField {
-                feld.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: alt.count))
-            }
-            feld.typeText(wert + "\n")
-        }
     }
 
     /// Einfügen mit ⌘V — derselbe `paste(_:)`-Weg wie über das Menü. Fragt
