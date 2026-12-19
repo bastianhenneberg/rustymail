@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
@@ -70,6 +71,8 @@ internal fun Blatt(
                     allowFileAccess = false
                     allowContentAccess = false
                     blockNetworkLoads = true
+                    // Bleibt zu: `http`-Bilder gehen über die Basisadresse an die Wand (Abschottung.BASIS).
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     javaScriptCanOpenWindowsAutomatically = false
                     setSupportMultipleWindows(false)
                     setGeolocationEnabled(false)

@@ -38,6 +38,7 @@ class AbschottungTest {
                 "about:blank",
                 "intent://scan/#Intent;end",
                 "https://original.rustymail.invalid/stil.css",
+                "http://original.rustymail.invalid/stil.css",
                 "kein uri mit leerzeichen",
             )
         for (adresse in adressen) {

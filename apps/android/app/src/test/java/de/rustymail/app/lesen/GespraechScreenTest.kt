@@ -1,7 +1,9 @@
 package de.rustymail.app.lesen
 
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -35,6 +37,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
@@ -255,6 +258,24 @@ class GespraechScreenTest {
         val (erste, zweite) = blaetter().map { it.quelltext() }
         assertTrue(erste, erste.contains("img-src data: https://cid.rustymail.invalid;"))
         assertTrue(zweite, zweite.contains("img-src https: http: data:"))
+    }
+
+    /**
+     * Läge das Blatt unter `https`, verwürfe die WebView ein `http`-Bild, ohne
+     * die Wand zu fragen (#1934). Robolectric kennt diese Sperre nicht; geprüft
+     * wird deshalb, dass sie nicht greifen kann und trotzdem zu bleibt.
+     */
+    @Test
+    fun ein_http_bild_ist_auf_dem_blatt_kein_gemischter_inhalt() {
+        zeigen(nachricht("n1", mitHtml("""<img src="http://bilder.example/p.png">""")))
+        bilder.erlauben("n1")
+        val blatt = blaetter().single()
+        assertEquals("http", Uri.parse(shadowOf(blatt).lastLoadedUrl).scheme)
+        assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, blatt.settings.mixedContentMode)
+        assertTrue(blatt.settings.blockNetworkLoads)
+        val bild = "http://bilder.example/p.png"
+        blatt.wand().shouldInterceptRequest(null, WandTest.anfrage(bild))
+        assertEquals(listOf("n1" to bild), gefragt)
     }
 
     private fun fremdeMail(
