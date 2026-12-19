@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use mail_proto::{Kontobackend, Zugang};
 use mail_store::{KontoZeile, Speicher};
+use mail_sync::threading;
 
 use crate::abgleich;
 use crate::anhang::{self, Anhanginhalt};
@@ -435,6 +436,12 @@ impl Kern {
         // Nennt der Server keinen Entwürfe-Ordner, gilt der mit dem üblichen
         // Namen — derselbe, in den der Kern die Entwürfe legt.
         let entwuerfe = ordner_mit_rolle(&ordner, "drafts");
+        // Ebenso „Gesendet“: Aus ihm kommen die eigenen Antworten eines
+        // Gesprächs, und der Hintergrund gleicht ihn deshalb mit ab.
+        if let Some(gesendet) = ordner_mit_rolle(&ordner, "sent") {
+            self.postbuch
+                .gesendet_merken(&konto_id, &format!("{konto_id}/{gesendet}"));
+        }
         let lokal = self
             .speicher()?
             .ungelesen_je_ordner(&konto_id)
@@ -596,35 +603,89 @@ impl Kern {
         let (konto_id, pfad) = zerlege(&ordner_id)?;
         tracing::debug!(%ordner_id, %thread_id, "Gespräch wird geholt");
 
-        let zeilen = self
-            .speicher()?
-            .nachrichten_im_thread(&ordner_id, &thread_id)
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?;
-
-        // Erst sammeln, WAS fehlt, dann holen. Die Sperre auf dem Speicher
-        // darf nicht über einen Netzzugriff gehalten werden — sonst steht
-        // die ganze Oberfläche, solange ein Server trödelt.
-        let fehlende: Vec<(String, String)> = zeilen
-            .iter()
-            .filter(|zeile| !zeile.koerper_geholt)
-            .map(|zeile| (zeile.id.clone(), zeile.server_kennung.clone()))
-            .collect();
-
-        if !fehlende.is_empty() {
-            let backend = self.backend(&konto_id)?;
-            self.koerper_holen(backend.as_ref(), &pfad, fehlende)
-                .await?;
+        // Die eigenen Antworten liegen in „Gesendet“, nicht im geöffneten
+        // Ordner. Ohne sie fehlt in jedem Gespräch die Hälfte, und Antworten
+        // anderer zitieren Nachrichten, die nirgends stehen. Der Schlüssel
+        // eines Gesprächs gilt über Ordner hinweg (`threading::gruppieren`).
+        let mut quellen = vec![(ordner_id.clone(), pfad)];
+        if let Some(gesendet) = self.postbuch.gesendet(&konto_id)
+            && gesendet != ordner_id
+        {
+            let (_, gesendet_pfad) = zerlege(&gesendet)?;
+            quellen.push((gesendet, gesendet_pfad));
         }
 
-        // Noch einmal lesen — jetzt mit Körpern.
+        let mut zeilen = Vec::new();
+        for (stelle, (quelle, quellpfad)) in quellen.iter().enumerate() {
+            let gefunden = self
+                .speicher()?
+                .nachrichten_im_thread(quelle, &thread_id)
+                .map_err(|fehler| Fehler::Speicher {
+                    grund: fehler.to_string(),
+                })?;
+
+            // Erst sammeln, WAS fehlt, dann holen. Die Sperre auf dem
+            // Speicher darf nicht über einen Netzzugriff gehalten werden —
+            // sonst steht die ganze Oberfläche, solange ein Server trödelt.
+            let fehlende: Vec<(String, String)> = gefunden
+                .iter()
+                .filter(|zeile| !zeile.koerper_geholt)
+                .map(|zeile| (zeile.id.clone(), zeile.server_kennung.clone()))
+                .collect();
+
+            if !fehlende.is_empty() {
+                let backend = self.backend(&konto_id)?;
+                let geholt = self
+                    .koerper_holen(backend.as_ref(), quellpfad, fehlende)
+                    .await;
+                match geholt {
+                    Ok(()) => {}
+                    // Der geöffnete Ordner muss gehen; „Gesendet“ ist eine
+                    // Zugabe und darf das Gespräch nicht verhindern.
+                    Err(fehler) if stelle > 0 => {
+                        tracing::warn!(%fehler, "Eigene Antworten nicht geholt");
+                        continue;
+                    }
+                    Err(fehler) => return Err(fehler),
+                }
+            }
+
+            // Noch einmal lesen — jetzt mit Körpern.
+            zeilen.extend(
+                self.speicher()?
+                    .nachrichten_im_thread(quelle, &thread_id)
+                    .map_err(|fehler| Fehler::Speicher {
+                        grund: fehler.to_string(),
+                    })?
+                    .into_iter()
+                    .filter(|zeile| stelle == 0 || zeile.koerper_geholt),
+            );
+        }
+
+        // Dieselbe Nachricht in beiden Ordnern (eine Kopie an sich selbst):
+        // Die aus dem geöffneten Ordner bleibt, sie steht vorn.
+        let mut gesehen = std::collections::HashSet::new();
+        zeilen.retain(|zeile| {
+            zeile
+                .message_id
+                .as_ref()
+                .is_none_or(|kennung| gesehen.insert(kennung.clone()))
+        });
+        zeilen.sort_by_key(|zeile| zeile.gesendet_am);
+
         let speicher = self.speicher()?;
-        let zeilen = speicher
-            .nachrichten_im_thread(&ordner_id, &thread_id)
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?;
+        let eigene_adresse = speicher
+            .konto(&konto_id)
+            .ok()
+            .flatten()
+            .map(|konto| konto.adresse.trim().to_lowercase());
+        let nach_message_id: std::collections::HashMap<String, String> = zeilen
+            .iter()
+            .filter_map(|zeile| {
+                let kennung = zeile.message_id.as_deref()?;
+                Some((threading::saeubere_id(kennung), zeile.id.clone()))
+            })
+            .collect();
 
         let mut ansichten = Vec::with_capacity(zeilen.len());
         for zeile in zeilen {
@@ -646,6 +707,17 @@ impl Kern {
                 .as_deref()
                 .and_then(schreiben::beteiligte)
                 .unwrap_or_default();
+            let antwort_auf = rohdaten
+                .as_deref()
+                .and_then(|rohdaten| mail_parser::MessageParser::default().parse(rohdaten))
+                .and_then(|nachricht| {
+                    nachricht
+                        .in_reply_to()
+                        .and_then(|liste| liste.iter().next().map(|kennung| kennung.to_string()))
+                })
+                .and_then(|kennung| nach_message_id.get(&threading::saeubere_id(&kennung)))
+                .filter(|bezug| **bezug != zeile.id)
+                .cloned();
             // Das HTML frisch aus der Rohfassung: Abgelegt ist es so, wie der
             // Bereiniger es beim Abholen hinterliess. Behebt eine neuere
             // Fassung einen Fehler darin (#11523: Kommentare verschluckten
@@ -661,6 +733,9 @@ impl Kern {
                     name: None,
                     adresse: zeile.von_adresse,
                 });
+            let von_mir = eigene_adresse
+                .as_deref()
+                .is_some_and(|eigene| von.adresse.trim().eq_ignore_ascii_case(eigene));
 
             ansichten.push(NachrichtAnsicht {
                 id: zeile.id,
@@ -687,7 +762,17 @@ impl Kern {
                         content_id: anhang.content_id,
                     })
                     .collect(),
+                von_mir,
+                antwort_auf,
+                faltung: None,
             });
+        }
+
+        // Verlauf und wiederholte Signaturen — erst, wenn alle da sind: Was
+        // ausgeblendet wird, muss im Gespräch nachweislich vorkommen.
+        let faltungen = crate::faden::falten(&ansichten);
+        for (ansicht, faltung) in ansichten.iter_mut().zip(faltungen) {
+            ansicht.faltung = Some(faltung);
         }
 
         Ok(ansichten)
@@ -2382,10 +2467,19 @@ impl beobachter::Postamt for Kernpostamt {
     }
 
     fn abgeglichene_ordner(&self) -> Ergebnis<Vec<String>> {
-        self.kern()?
+        let kern = self.kern()?;
+        let mut ordner = kern
             .speicher()?
             .abgeglichene_ordner(&self.konto_id)
-            .map_err(speicherfehler)
+            .map_err(speicherfehler)?;
+        // „Gesendet“ gehört dazu, auch wenn ihn nie jemand geöffnet hat:
+        // Sonst fehlen in jedem Gespräch die eigenen Antworten.
+        if let Some(gesendet) = kern.postbuch.gesendet(&self.konto_id)
+            && !ordner.contains(&gesendet)
+        {
+            ordner.push(gesendet);
+        }
+        Ok(ordner)
     }
 }
 

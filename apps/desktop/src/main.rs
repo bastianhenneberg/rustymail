@@ -6648,6 +6648,9 @@ mod tests {
                 inhalt: format!("Text {id}"),
             },
             anhaenge: Vec::new(),
+            von_mir: false,
+            antwort_auf: None,
+            faltung: None,
         }
     }
 

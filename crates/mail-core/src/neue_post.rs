@@ -39,6 +39,9 @@ pub(crate) struct Postbuch {
     /// hat und deren Ankunft deshalb nicht klingeln soll. Ein Eintrag gilt
     /// einmal.
     selbst_eingeraeumt: Mutex<HashSet<String>>,
+    /// Der Gesendet-Ordner je Konto, wie `Kern::ordner` ihn zuletzt gesehen
+    /// hat. Aus ihm kommen die eigenen Antworten eines Gesprächs.
+    gesendete: Mutex<HashMap<String, String>>,
 }
 
 impl Postbuch {
@@ -46,6 +49,21 @@ impl Postbuch {
         if let Ok(mut eingaenge) = self.eingaenge.lock() {
             eingaenge.insert(konto_id.to_owned(), ordner_id.to_owned());
         }
+    }
+
+    pub(crate) fn gesendet_merken(&self, konto_id: &str, ordner_id: &str) {
+        if let Ok(mut gesendete) = self.gesendete.lock() {
+            gesendete.insert(konto_id.to_owned(), ordner_id.to_owned());
+        }
+    }
+
+    /// Der Gesendet-Ordner eines Kontos, falls die Ordnerliste ihn schon
+    /// genannt hat.
+    pub(crate) fn gesendet(&self, konto_id: &str) -> Option<String> {
+        self.gesendete
+            .lock()
+            .ok()
+            .and_then(|gesendete| gesendete.get(konto_id).cloned())
     }
 
     /// Der Eingang: gemerkt aus der Ordnerliste, sonst — bei IMAP ohne

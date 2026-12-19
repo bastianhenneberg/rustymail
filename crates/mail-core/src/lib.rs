@@ -23,6 +23,7 @@ mod beobachter;
 pub mod dokument;
 pub mod entwurf;
 pub mod ereignis;
+pub mod faden;
 pub mod fehler;
 pub mod kern;
 pub mod koerper;
@@ -45,6 +46,7 @@ pub use ansicht::*;
 pub use beobachter::Beobachtung;
 pub use entwurf::{Entwurf, Entwurfsinhalt};
 pub use ereignis::{Ereignis, EreignisHoerer, NeueNachricht};
+pub use faden::Faltung;
 pub use fehler::{Ergebnis, Fehler};
 pub use kern::{Einrichtung, Kern};
 pub use konto::{
