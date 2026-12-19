@@ -1125,6 +1125,11 @@ struct Postfach {
     /// Ältere gelesene Nachrichten stehen gebündelt als „N weitere“, bis
     /// jemand das Bündel öffnet.
     buendel_offen: bool,
+    /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
+    /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
+    /// der Eingang doppelt so spät da (gemessen in
+    /// `mail-core/tests/gesendet_gegen_greenmail.rs`).
+    gesendet_faellig: bool,
     /// Die gefalteten Fassungen als Dokument für die schlichte Ansicht, je
     /// Nachricht: ohne Verlauf, ohne Verlauf und Signatur. Einmal beim
     /// Eintreffen zerlegt, nicht bei jedem Zeichnen.
@@ -1269,6 +1274,7 @@ impl Postfach {
             verlauf_offen: HashSet::new(),
             signatur_offen: HashSet::new(),
             buendel_offen: false,
+            gesendet_faellig: false,
             gefaltet: HashMap::new(),
             bilder: HashMap::new(),
             fremdbilder: HashSet::new(),
@@ -2168,10 +2174,12 @@ impl Postfach {
                     dies.ordner = ordner;
                     dies.laedt = false;
                     if let Some(id) = eingang {
+                        dies.gesendet_faellig = true;
                         dies.ordner_waehlen(id, window, cx);
+                    } else {
+                        dies.gesendet_abgleichen(window, cx);
                     }
                     dies.beobachten(window, cx);
-                    dies.gesendet_abgleichen(window, cx);
                 }
                 Err(grund) => {
                     tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
@@ -2319,6 +2327,10 @@ impl Postfach {
                         tracing::warn!(%grund, "Abgleich fehlgeschlagen");
                         dies.hinweis = Some(grund);
                     }
+                }
+                // Erst jetzt „Gesendet“: Der Eingang ist da.
+                if std::mem::take(&mut dies.gesendet_faellig) {
+                    dies.gesendet_abgleichen(window, cx);
                 }
                 dies.laedt = false;
                 match liste {
