@@ -39,6 +39,20 @@ object Symbole {
         )
     }
 
+    val Antworten: ImageVector by lazy {
+        symbol("Antworten", "M10,9V5l-7,7 7,7v-4.1c5,0 8.5,1.6 11,5.1 -1,-5 -4,-10 -11,-11z")
+    }
+
+    val AllenAntworten: ImageVector by lazy {
+        symbol(
+            "AllenAntworten",
+            "M7,8V5l-7,7 7,7v-3l-4,-4 4,-4z" +
+                "M13,9V5l-7,7 7,7v-4.1c5,0 8.5,1.6 11,5.1 -1,-5 -4,-10 -11,-11z",
+        )
+    }
+
+    val Weiterleiten: ImageVector by lazy { symbol("Weiterleiten", "M12,8V4l8,8 -8,8v-4H4V8z") }
+
     /** Material-Symbole sind auf 24 × 24 gezeichnet. */
     private const val KANTE = 24
 

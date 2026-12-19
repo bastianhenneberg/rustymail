@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getBoundsInRoot
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
@@ -38,6 +41,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
@@ -187,6 +191,34 @@ class GespraechScreenTest {
         compose.onNodeWithText("Weiterleiten").performClick()
         assertEquals(listOf(Schreibart.ANTWORTEN to "n2", Schreibart.WEITERLEITEN to "n2"), geschrieben)
     }
+
+    private fun leisteMitSchrift(faktor: Float) {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Erste"))), laedt = false)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, faktor)) {
+                GespraechScreen("Betreff", zustand, aktionen, bilder)
+            }
+        }
+        for (beschriftung in listOf("Antworten", "Allen antworten", "Weiterleiten")) {
+            val satz = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(beschriftung, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { messen -> assertTrue(messen(satz)) }
+            assertEquals(beschriftung, 1, satz.single().lineCount)
+            assertFalse("$beschriftung abgeschnitten", satz.single().hasVisualOverflow)
+        }
+    }
+
+    /** „Weiterleite/n“: So brach die Leiste auf schmalen Telefonen um (#1935). */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun die_antwortleiste_bleibt_bei_320_dp_einzeilig() = leisteMitSchrift(1f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun auch_mit_grosser_systemschrift() = leisteMitSchrift(2f)
 
     private fun mitHtml(quelltext: String) = html.copy(html = quelltext)
 
