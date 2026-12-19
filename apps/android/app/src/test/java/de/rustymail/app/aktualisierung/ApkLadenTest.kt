@@ -28,11 +28,12 @@ class ApkLadenTest {
 
     private val io = Executors.newCachedThreadPool().asCoroutineDispatcher()
     private val inhalt = ByteArray(300_000) { it.toByte() }
+    private var reserviert: (Long) -> Unit = {}
     private val gefragt = mutableListOf<String>()
     private val antworten = mutableMapOf<String, Antwort>()
     private val ordner by lazy { File(ablage.root, "aktualisierung") }
     private val laden by lazy {
-        ApkLaden(ordner, io) { adresse ->
+        ApkLaden(ordner, io, { _, bytes -> reserviert(bytes) }) { adresse ->
             gefragt += adresse.toString()
             antworten[adresse.toString()] ?: throw UnknownHostException(adresse.host)
         }
@@ -156,8 +157,14 @@ class ApkLadenTest {
 
     @Test
     fun ohne_platz_wird_nichts_geladen() {
-        antworten[START] = datei(laenge = Long.MAX_VALUE / 2)
+        val verlangt = mutableListOf<Long>()
+        reserviert = {
+            verlangt += it
+            throw IOException("voll")
+        }
+        antworten[START] = datei()
         assertEquals("Für die neue Version ist zu wenig Speicher frei.", fehler())
+        assertEquals(listOf(inhalt.size.toLong()), verlangt)
         nichtsLiegtHerum()
     }
 

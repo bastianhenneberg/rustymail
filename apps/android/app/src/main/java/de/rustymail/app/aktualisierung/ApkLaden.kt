@@ -8,6 +8,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,11 +22,12 @@ class Aktualisierungsfehler(
 /**
  * Lädt das APK eines Releases nach [ordner]. Der Ordner gehört nur diesem
  * Zweck: Er wird vor jedem Laden geleert, und ein halber Download bleibt nie
- * liegen.
+ * liegen. [reservieren] hält den Platz für die Datei frei oder scheitert.
  */
 class ApkLaden(
     private val ordner: File,
     private val io: CoroutineDispatcher,
+    private val reservieren: (FileDescriptor, Long) -> Unit,
     private val oeffnen: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     /** Meldet den Stand in Prozent. Scheitert nur mit [Aktualisierungsfehler]. */
@@ -131,13 +133,11 @@ class ApkLaden(
         fortschritt: (Int) -> Unit,
     ) {
         val laenge = verbindung.contentLengthLong
-        // Einmal für den Cache, einmal für die Kopie, die Android bekommt.
-        if (ordner.usableSpace < 2 * laenge) {
-            throw Aktualisierungsfehler("Für die neue Version ist zu wenig Speicher frei.")
-        }
+        if (laenge <= 0) throw IOException("Antwort ohne Länge")
         var geladen = 0L
         verbindung.inputStream.use { quelle ->
             ziel.outputStream().use { senke ->
+                platzHalten(senke.fd, laenge)
                 val stueck = ByteArray(STUECK)
                 while (true) {
                     val gelesen = quelle.read(stueck)
@@ -145,11 +145,20 @@ class ApkLaden(
                     ensureActive()
                     senke.write(stueck, 0, gelesen)
                     geladen += gelesen
-                    if (laenge > 0) fortschritt((geladen * HUNDERT / laenge).toInt())
+                    fortschritt((geladen * HUNDERT / laenge).toInt())
                 }
             }
         }
         if (geladen != laenge) throw IOException("$geladen von $laenge Bytes")
+    }
+
+    private fun platzHalten(
+        datei: FileDescriptor,
+        laenge: Long,
+    ) = try {
+        reservieren(datei, laenge)
+    } catch (fehler: IOException) {
+        throw Aktualisierungsfehler("Für die neue Version ist zu wenig Speicher frei.", fehler)
     }
 
     private companion object {

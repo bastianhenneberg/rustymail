@@ -2,6 +2,7 @@ package de.rustymail.app
 
 import android.content.Context
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import de.rustymail.app.aktualisierung.Aktualisierung
@@ -100,7 +101,13 @@ class AppGraph(
     val installation =
         Installation(
             bereich = bereich,
-            laden = ApkLaden(File(kontext.cacheDir, "aktualisierung"), io)::laden,
+            laden =
+                ApkLaden(
+                    ordner = File(kontext.cacheDir, "aktualisierung"),
+                    io = io,
+                    // Räumt dafür, wenn nötig, den Cache anderer Apps.
+                    reservieren = kontext.getSystemService(StorageManager::class.java)::allocateBytes,
+                )::laden,
             ablehnung = { apk -> withContext(io) { kontext.packageManager.ablehnung(apk, kontext.packageName) } },
             uebergeben = uebergabe::uebergeben,
         )
