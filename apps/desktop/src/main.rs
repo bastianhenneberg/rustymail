@@ -1117,6 +1117,23 @@ struct Postfach {
     aufgeklappt: HashSet<String>,
     /// Nachrichten, deren Zitate eingeblendet sind.
     zitate_offen: HashSet<String>,
+    /// Nachrichten, deren zitierter Verlauf gezeigt wird. Ausgeblendet ist
+    /// er nur, wo der Kern ihn im Gespräch belegt hat (`faden.rs`).
+    verlauf_offen: HashSet<String>,
+    /// Nachrichten, deren wiederholte Signatur ganz gezeigt wird.
+    signatur_offen: HashSet<String>,
+    /// Ältere gelesene Nachrichten stehen gebündelt als „N weitere“, bis
+    /// jemand das Bündel öffnet.
+    buendel_offen: bool,
+    /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
+    /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
+    /// der Eingang doppelt so spät da (gemessen in
+    /// `mail-core/tests/gesendet_gegen_greenmail.rs`).
+    gesendet_faellig: bool,
+    /// Die gefalteten Fassungen als Dokument für die schlichte Ansicht, je
+    /// Nachricht: ohne Verlauf, ohne Verlauf und Signatur. Einmal beim
+    /// Eintreffen zerlegt, nicht bei jedem Zeichnen.
+    gefaltet: HashMap<String, (Option<Dokument>, Option<Dokument>)>,
     /// Geladene Bilder, je Nachricht und Quelle.
     bilder: HashMap<(String, String), Arc<Image>>,
     /// Nachrichten, für die externe Bilder ausdrücklich erlaubt wurden.
@@ -1254,6 +1271,11 @@ impl Postfach {
             schreiben: None,
             aufgeklappt: HashSet::new(),
             zitate_offen: HashSet::new(),
+            verlauf_offen: HashSet::new(),
+            signatur_offen: HashSet::new(),
+            buendel_offen: false,
+            gesendet_faellig: false,
+            gefaltet: HashMap::new(),
             bilder: HashMap::new(),
             fremdbilder: HashSet::new(),
             verweis_frage: None,
@@ -1936,7 +1958,27 @@ impl Postfach {
                         return;
                     }
                 };
+                let vorher: HashMap<String, Option<mail_core::Faltung>> = dies
+                    .nachrichten
+                    .iter()
+                    .map(|nachricht| (nachricht.id.clone(), nachricht.faltung.clone()))
+                    .collect();
                 let neue = nachrichten_nachziehen(&mut dies.nachrichten, frisch);
+                // Hat sich eine Faltung geändert, zeichnet ihr Original neu.
+                let geaendert: Vec<String> = dies
+                    .nachrichten
+                    .iter()
+                    .filter(|nachricht| {
+                        vorher
+                            .get(&nachricht.id)
+                            .is_some_and(|alt| *alt != nachricht.faltung)
+                    })
+                    .map(|nachricht| nachricht.id.clone())
+                    .collect();
+                for id in geaendert {
+                    dies.neu_zeichnen(&id);
+                }
+                dies.gefaltet = gefaltete_dokumente(&dies.nachrichten);
                 if !neue.is_empty() {
                     tracing::info!(anzahl = neue.len(), "Gespräch nachgezogen");
                 }
@@ -2132,7 +2174,10 @@ impl Postfach {
                     dies.ordner = ordner;
                     dies.laedt = false;
                     if let Some(id) = eingang {
+                        dies.gesendet_faellig = true;
                         dies.ordner_waehlen(id, window, cx);
+                    } else {
+                        dies.gesendet_abgleichen(window, cx);
                     }
                     dies.beobachten(window, cx);
                 }
@@ -2140,6 +2185,26 @@ impl Postfach {
                     tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
                     dies.laedt = false;
                     dies.hinweis = Some(grund);
+                }
+            },
+        );
+    }
+
+    /// „Gesendet“ einmal im Hintergrund abgleichen: Daraus kommen die
+    /// eigenen Antworten eines Gesprächs. Danach hält ihn der Beobachter
+    /// aktuell. Ein Fehler hier kostet nur die eigenen Antworten — er wird
+    /// protokolliert, nicht gezeigt.
+    fn gesendet_abgleichen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+            return;
+        };
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.gesendet_abgleichen(konto).await },
+            |_dies, ergebnis, _window, _cx| {
+                if let Err(fehler) = ergebnis {
+                    tracing::warn!(%fehler, "Gesendet nicht abgeglichen");
                 }
             },
         );
@@ -2263,6 +2328,10 @@ impl Postfach {
                         dies.hinweis = Some(grund);
                     }
                 }
+                // Erst jetzt „Gesendet“: Der Eingang ist da.
+                if std::mem::take(&mut dies.gesendet_faellig) {
+                    dies.gesendet_abgleichen(window, cx);
+                }
                 dies.laedt = false;
                 match liste {
                     Ok(threads) => {
@@ -2342,6 +2411,10 @@ impl Postfach {
         self.nachrichten.clear();
         self.aufgeklappt.clear();
         self.zitate_offen.clear();
+        self.verlauf_offen.clear();
+        self.signatur_offen.clear();
+        self.buendel_offen = false;
+        self.gefaltet.clear();
         self.bilder.clear();
         self.fremdbilder.clear();
         self.verweis_frage = None;
@@ -2378,13 +2451,22 @@ impl Postfach {
         match ergebnis {
             Ok(nachrichten) => {
                 tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
-                // Die neueste Nachricht offen, die übrigen zu — es sei denn,
-                // jemand hat sie schon aufgeklappt.
+                // Die neueste und die ungelesenen Nachrichten offen, die
+                // übrigen zu — es sei denn, jemand hat sie schon aufgeklappt.
+                // Was man schon kennt, ist eine Zeile; was neu ist, liest
+                // man (Bastian, 19.12.2026).
                 self.aufgeklappt
                     .retain(|id| nachrichten.iter().any(|nachricht| &nachricht.id == id));
                 if let Some(neueste) = nachrichten.last() {
                     self.aufgeklappt.insert(neueste.id.clone());
                 }
+                self.aufgeklappt.extend(
+                    nachrichten
+                        .iter()
+                        .filter(|nachricht| nachricht.ungelesen)
+                        .map(|nachricht| nachricht.id.clone()),
+                );
+                self.gefaltet = gefaltete_dokumente(&nachrichten);
                 let alle: Vec<String> = nachrichten.iter().map(|n| n.id.clone()).collect();
                 let ungelesene: Vec<String> = nachrichten
                     .iter()
@@ -2839,6 +2921,61 @@ impl Postfach {
         cx.notify();
     }
 
+    /// Zeigt oder verbirgt den zitierten Verlauf einer Nachricht.
+    fn verlauf_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
+        if !self.verlauf_offen.remove(&nachricht_id) {
+            self.verlauf_offen.insert(nachricht_id.clone());
+        }
+        self.neu_zeichnen(&nachricht_id);
+        cx.notify();
+    }
+
+    /// Zeigt die wiederholte Signatur ganz oder wieder als eine Zeile.
+    fn signatur_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
+        if !self.signatur_offen.remove(&nachricht_id) {
+            self.signatur_offen.insert(nachricht_id.clone());
+        }
+        self.neu_zeichnen(&nachricht_id);
+        cx.notify();
+    }
+
+    /// Die Originalansicht beim nächsten Zeichnen neu anfordern — mit der
+    /// Fassung, die dann gilt.
+    fn neu_zeichnen(&mut self, nachricht_id: &str) {
+        if let Some(original) = self.originale.get_mut(nachricht_id) {
+            original.angefordert = (0.0, 0.0, 0, false);
+        }
+    }
+
+    /// Was von einer Nachricht zu sehen ist: ohne belegten Verlauf, ohne
+    /// wiederholte Signatur — je nachdem, was aufgeklappt ist. `None`: alles.
+    fn fassung<'a>(&self, nachricht: &'a NachrichtAnsicht) -> Option<&'a str> {
+        let faltung = nachricht.faltung.as_ref()?;
+        if self.verlauf_offen.contains(&nachricht.id) {
+            return None;
+        }
+        faltung
+            .ohne_signatur
+            .as_deref()
+            .filter(|_| !self.signatur_offen.contains(&nachricht.id))
+            .or(faltung.ohne_verlauf.as_deref())
+    }
+
+    /// Dasselbe als Dokument für die schlichte Ansicht.
+    fn fassung_dokument(&self, nachricht: &NachrichtAnsicht) -> Option<&Dokument> {
+        let faltung = nachricht.faltung.as_ref()?;
+        if self.verlauf_offen.contains(&nachricht.id) {
+            return None;
+        }
+        let (ohne_verlauf, ohne_signatur) = self.gefaltet.get(&nachricht.id)?;
+        ohne_signatur
+            .as_ref()
+            .filter(|_| {
+                faltung.ohne_signatur.is_some() && !self.signatur_offen.contains(&nachricht.id)
+            })
+            .or(ohne_verlauf.as_ref())
+    }
+
     fn zitate_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
         if !self.zitate_offen.remove(&nachricht_id) {
             self.zitate_offen.insert(nachricht_id);
@@ -2921,7 +3058,9 @@ impl Postfach {
     ) {
         let Some(html) = self.nachrichten.iter().find_map(|nachricht| {
             match (&nachricht.koerper, nachricht.id == nachricht_id) {
-                (mail_core::Koerper::Html { html, .. }, true) => Some(html.clone()),
+                (mail_core::Koerper::Html { html, .. }, true) => {
+                    Some(self.fassung(nachricht).unwrap_or(html).to_owned())
+                }
                 _ => None,
             }
         }) else {
@@ -4359,7 +4498,21 @@ impl Postfach {
             )));
         }
 
+        let gebuendelt = if self.buendel_offen {
+            None
+        } else {
+            buendel(&self.nachrichten, &self.aufgeklappt)
+        };
         for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
+            if let Some(bereich) = &gebuendelt
+                && bereich.contains(&stelle)
+            {
+                // Das Bündel steht an der Stelle seiner ersten Nachricht.
+                if stelle == bereich.start {
+                    inhalt = inhalt.child(self.buendelzeile(bereich.len(), cx));
+                }
+                continue;
+            }
             let karte = if self.aufgeklappt.contains(&nachricht.id) {
                 self.karte_offen(
                     stelle,
@@ -4428,6 +4581,31 @@ impl Postfach {
             })
     }
 
+    /// „3 weitere Nachrichten“: ältere gelesene, zwischen der ersten und den
+    /// letzten beiden. Ein Klick löst das Bündel für dieses Gespräch auf.
+    fn buendelzeile(&self, anzahl: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        h_flex()
+            .id("buendel")
+            .gap_2()
+            .py_1p5()
+            .px_8()
+            .justify_center()
+            .items_center()
+            .border_t_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            .hover(|stil| stil.bg(theme.list_hover))
+            .cursor_pointer()
+            .child(Icon::new(Symbol::ChevronDown).xsmall())
+            .child(format!("{anzahl} weitere Nachrichten"))
+            .on_click(cx.listener(|dies, _, _window, cx| {
+                dies.buendel_offen = true;
+                cx.notify();
+            }))
+    }
+
     /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
     fn karte_zu(
         &self,
@@ -4489,6 +4667,7 @@ impl Postfach {
                     })
                     .child(name_oder_adresse(&nachricht.von)),
             )
+            .when(nachricht.von_mir, |karte| karte.child(du_marke(cx)))
             .child(
                 div()
                     .flex_1()
@@ -4502,6 +4681,10 @@ impl Postfach {
                         text.text_color(theme.muted_foreground)
                     })
                     .child(vorschau),
+            )
+            .children(
+                self.bezug(stelle, nachricht)
+                    .map(|name| bezugsmarke(name, cx)),
             )
             .child(
                 div()
@@ -4596,7 +4779,12 @@ impl Postfach {
                                         .text_color(theme.muted_foreground)
                                         .child(format!("<{}>", nachricht.von.adresse)),
                                 )
-                            }),
+                            })
+                            .when(nachricht.von_mir, |zeile| zeile.child(du_marke(cx)))
+                            .children(
+                                self.bezug(stelle, nachricht)
+                                    .map(|name| bezugsmarke(name, cx)),
+                            ),
                     )
                     .when(!empfaenger.is_empty(), |kopf| {
                         kopf.child(
@@ -4748,8 +4936,9 @@ impl Postfach {
                 )
         });
 
+        let falte = self.faltleiste(stelle, nachricht, cx);
         let mail = match &nachricht.koerper {
-            mail_core::Koerper::Html { .. } if im_original => div()
+            mail_core::Koerper::Html { .. } if im_original => v_flex()
                 .w_full()
                 .border_t_1()
                 .border_color(theme.border)
@@ -4761,15 +4950,26 @@ impl Postfach {
                         })
                 })
                 .child(self.original_zeichnen(stelle, &nachricht.id, cx)),
-            mail_core::Koerper::Text { inhalt } => eingerueckt().child(self.text_zeichnen(
-                stelle,
-                &nachricht.id,
-                inhalt,
-                zitate_zeigen,
-                cx,
-            )),
-            mail_core::Koerper::Html { dokument, .. } => eingerueckt()
-                .child(self.dokument_zeichnen(stelle, &nachricht.id, dokument, zitate_zeigen, cx)),
+            mail_core::Koerper::Text { inhalt } => {
+                let inhalt = self.fassung(nachricht).unwrap_or(inhalt);
+                eingerueckt().child(self.text_zeichnen(
+                    stelle,
+                    &nachricht.id,
+                    inhalt,
+                    zitate_zeigen,
+                    cx,
+                ))
+            }
+            mail_core::Koerper::Html { dokument, .. } => {
+                let dokument = self.fassung_dokument(nachricht).unwrap_or(dokument);
+                eingerueckt().child(self.dokument_zeichnen(
+                    stelle,
+                    &nachricht.id,
+                    dokument,
+                    zitate_zeigen,
+                    cx,
+                ))
+            }
         };
 
         v_flex()
@@ -4780,6 +4980,10 @@ impl Postfach {
                 karte.child(eingerueckt().pb_3().child(vorspann))
             })
             .children(bilderleiste)
+            // Über der Mail, wie die Bilderleiste: Dort steht sie auf dem
+            // Grund der App und nicht auf dem fremden der Mail, und bei
+            // aufgeklapptem Verlauf bleibt „ausblenden“ in Reichweite.
+            .children(falte)
             // Endet das Gespräch mit dieser Mail im Original, reicht ihr
             // Grund bis an den unteren Rand der Spalte (Outlook, Thunderbird)
             // — sonst endete eine kurze Mail als Fläche mitten in der Spalte,
@@ -4788,6 +4992,111 @@ impl Postfach {
             .when(im_original && ist_letzte, |karte| karte.flex_1())
             .child(mail)
             .when(!im_original || !ist_letzte, |karte| karte.pb_4())
+    }
+
+    /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt
+    /// darüber ist. Dort versteht es sich von selbst; ein Hinweis an jeder
+    /// Zeile wäre Lärm. Nötig ist er, wo ein Seitenstrang beginnt.
+    fn bezug(&self, stelle: usize, nachricht: &NachrichtAnsicht) -> Option<String> {
+        let bezug = nachricht.antwort_auf.as_deref()?;
+        if stelle > 0
+            && self
+                .nachrichten
+                .get(stelle - 1)
+                .is_some_and(|davor| davor.id == bezug)
+        {
+            return None;
+        }
+        let ziel = self.nachrichten.iter().find(|andere| andere.id == bezug)?;
+        Some(if ziel.von_mir {
+            "auf deine Nachricht".to_owned()
+        } else {
+            format!("auf {}", name_oder_adresse(&ziel.von))
+        })
+    }
+
+    /// Über einer offenen Nachricht, gebaut wie die Bilderleiste: was
+    /// ausgeblendet ist und je ein Knopf, es zu zeigen. Nur, was der Kern
+    /// als belegt gefaltet hat (`faden.rs`).
+    fn faltleiste(
+        &self,
+        stelle: usize,
+        nachricht: &NachrichtAnsicht,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let faltung = nachricht.faltung.as_ref()?;
+        let verlauf_offen = self.verlauf_offen.contains(&nachricht.id);
+        let signatur_offen = self.signatur_offen.contains(&nachricht.id);
+        let verlauf = faltung.ohne_verlauf.is_some().then(|| {
+            let id = nachricht.id.clone();
+            let text = match (verlauf_offen, faltung.zitierte) {
+                (true, _) => "Verlauf eingeblendet".to_owned(),
+                (false, 1) => {
+                    "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch".to_owned()
+                }
+                (false, anzahl) => format!(
+                    "{anzahl} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
+                ),
+            };
+            (
+                text,
+                Button::new(("verlauf", stelle))
+                    .outline()
+                    .xsmall()
+                    .label(if verlauf_offen {
+                        "Verlauf ausblenden"
+                    } else {
+                        "Verlauf zeigen"
+                    })
+                    .on_click(cx.listener(move |dies, _, _window, cx| {
+                        dies.verlauf_umschalten(id.clone(), cx)
+                    })),
+            )
+        });
+        // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
+        let signatur = faltung
+            .signatur_zeile
+            .as_ref()
+            .filter(|_| faltung.ohne_signatur.is_some() && !verlauf_offen)
+            .map(|zeile| {
+                let id = nachricht.id.clone();
+                (
+                    format!("Signatur wie zuvor: {zeile}"),
+                    Button::new(("signatur", stelle))
+                        .outline()
+                        .xsmall()
+                        .label(if signatur_offen {
+                            "Signatur kürzen"
+                        } else {
+                            "Ganze Signatur"
+                        })
+                        .on_click(cx.listener(move |dies, _, _window, cx| {
+                            dies.signatur_umschalten(id.clone(), cx)
+                        })),
+                )
+            });
+        if verlauf.is_none() && signatur.is_none() {
+            return None;
+        }
+        let theme = cx.theme();
+        let mut leiste = v_flex()
+            .w_full()
+            .gap_1()
+            .px_8()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.secondary);
+        for (text, knopf) in signatur.into_iter().chain(verlauf) {
+            leiste = leiste.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().truncate().child(leise(text, cx)))
+                    .child(knopf),
+            );
+        }
+        Some(leiste)
     }
 
     /// Ein Klappknopf für zitierte Zeilen.
@@ -6162,6 +6471,56 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
 /// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert
 /// oder gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen,
 /// den er gerade liest.
+/// Welche zugeklappten Nachrichten als „N weitere“ zusammengefasst stehen:
+/// in einer Strecke zugeklappter Nachrichten nach der ersten alle bis auf
+/// die letzten beiden — und nur, wenn es mindestens zwei sind. Die erste
+/// bleibt sichtbar (wie fing es an?), die letzten beiden vor dem Offenen
+/// auch (worauf antwortet das?).
+fn buendel(
+    nachrichten: &[NachrichtAnsicht],
+    aufgeklappt: &HashSet<String>,
+) -> Option<std::ops::Range<usize>> {
+    let mut start = None;
+    for (stelle, nachricht) in nachrichten.iter().enumerate().skip(1) {
+        let zu = !aufgeklappt.contains(&nachricht.id);
+        match (zu, start) {
+            (true, None) => start = Some(stelle),
+            (false, Some(anfang)) => {
+                if stelle - anfang >= 4 {
+                    return Some(anfang..stelle - 2);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let anfang = start?;
+    (nachrichten.len() - anfang >= 4).then(|| anfang..nachrichten.len() - 2)
+}
+
+/// Die gefalteten Fassungen einer HTML-Mail als Dokument (schlichte
+/// Ansicht): ohne Verlauf, ohne Verlauf und Signatur.
+fn gefaltete_dokumente(
+    nachrichten: &[NachrichtAnsicht],
+) -> HashMap<String, (Option<Dokument>, Option<Dokument>)> {
+    nachrichten
+        .iter()
+        .filter(|nachricht| matches!(nachricht.koerper, mail_core::Koerper::Html { .. }))
+        .filter_map(|nachricht| {
+            let faltung = nachricht.faltung.as_ref()?;
+            let zerlegt =
+                |html: &Option<String>| html.as_deref().map(mail_core::dokument::aus_html);
+            Some((
+                nachricht.id.clone(),
+                (
+                    zerlegt(&faltung.ohne_verlauf),
+                    zerlegt(&faltung.ohne_signatur),
+                ),
+            ))
+        })
+        .collect()
+}
+
 fn nachrichten_nachziehen(
     offen: &mut Vec<NachrichtAnsicht>,
     frisch: Vec<NachrichtAnsicht>,
@@ -6174,13 +6533,22 @@ fn nachrichten_nachziehen(
     let mut neue = Vec::new();
     for nachricht in frisch {
         match offen.iter_mut().find(|alte| alte.id == nachricht.id) {
-            Some(alte) => alte.ungelesen = nachricht.ungelesen,
+            Some(alte) => {
+                alte.ungelesen = nachricht.ungelesen;
+                // Eine neue Nachricht kann belegen, was vorher nicht belegt
+                // war; die Faltung rechnet der Kern über das ganze Gespräch.
+                alte.faltung = nachricht.faltung;
+                alte.antwort_auf = nachricht.antwort_auf;
+            }
             None => {
                 neue.push(nachricht.id.clone());
                 offen.push(nachricht);
             }
         }
     }
+    // Eigene Antworten aus „Gesendet“ kommen oft erst nach, sind aber älter
+    // als die letzte Nachricht. Stabil: Gleiche Zeiten behalten ihre Folge.
+    offen.sort_by_key(|nachricht| nachricht.gesendet_am);
     neue
 }
 
@@ -6437,6 +6805,34 @@ fn hervorgehoben(stuecke: &[Textstueck], stil: HighlightStyle) -> StyledText {
     StyledText::new(text).with_highlights(bereiche)
 }
 
+/// „Du“ an eigenen Nachrichten — in der Farbe, die in dieser App „eigen
+/// oder gewählt“ heisst.
+fn du_marke(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex_shrink_0()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(theme.primary.opacity(0.4))
+        .bg(theme.primary.opacity(0.12))
+        .text_xs()
+        .text_color(theme.link)
+        .child("Du")
+}
+
+/// „↩ auf Jana Albrecht“: wo ein Seitenstrang ansetzt.
+fn bezugsmarke(text: String, cx: &App) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .gap_1()
+        .items_center()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(Symbol::Reply).xsmall())
+        .child(text)
+}
+
 fn leise(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
@@ -6648,11 +7044,81 @@ mod tests {
                 inhalt: format!("Text {id}"),
             },
             anhaenge: Vec::new(),
+            von_mir: false,
+            antwort_auf: None,
+            faltung: None,
         }
     }
 
     fn kennungen(nachrichten: &[NachrichtAnsicht]) -> Vec<&str> {
         nachrichten.iter().map(|n| n.id.as_str()).collect()
+    }
+
+    fn faden(anzahl: usize) -> Vec<NachrichtAnsicht> {
+        (1..=anzahl)
+            .map(|stelle| nachricht(&stelle.to_string(), false))
+            .collect()
+    }
+
+    fn offen(kennungen: &[&str]) -> HashSet<String> {
+        kennungen.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn zwischen_der_ersten_und_den_letzten_beiden_wird_gebuendelt() {
+        // 1 zu · 2 3 4 5 gebündelt · 6 7 zu · 8 offen
+        assert_eq!(buendel(&faden(8), &offen(&["8"])), Some(1..5));
+    }
+
+    /// Gegenprobe: Zwei oder drei Zugeklappte sind schneller gelesen als
+    /// ein Bündel aufgemacht.
+    #[test]
+    fn kurze_strecken_bleiben_einzeln() {
+        assert_eq!(buendel(&faden(4), &offen(&["4"])), None);
+        assert_eq!(buendel(&faden(5), &offen(&["5"])), None);
+        assert_eq!(buendel(&faden(6), &offen(&["6"])), Some(1..3));
+    }
+
+    /// Eine offene (ungelesene) Nachricht in der Mitte teilt die Strecke:
+    /// Sie bleibt sichtbar, gebündelt wird nur davor.
+    #[test]
+    fn eine_offene_nachricht_unterbricht_das_buendel() {
+        let nachrichten = faden(10);
+        assert_eq!(buendel(&nachrichten, &offen(&["7", "10"])), Some(1..4));
+        assert_eq!(buendel(&nachrichten, &offen(&["4", "10"])), Some(4..7));
+    }
+
+    #[test]
+    fn eine_eigene_antwort_aus_gesendet_rueckt_an_ihre_stelle() {
+        let mit_zeit = |id: &str, zeit: i64| NachrichtAnsicht {
+            gesendet_am: zeit,
+            ..nachricht(id, false)
+        };
+        let mut offen = vec![mit_zeit("1", 10), mit_zeit("3", 30)];
+        let neue = nachrichten_nachziehen(
+            &mut offen,
+            vec![mit_zeit("1", 10), mit_zeit("2", 20), mit_zeit("3", 30)],
+        );
+        assert_eq!(neue, ["2"]);
+        assert_eq!(kennungen(&offen), ["1", "2", "3"]);
+    }
+
+    /// Die Faltung rechnet der Kern über das ganze Gespräch; kommt eine
+    /// Nachricht dazu, kann sich die einer alten ändern.
+    #[test]
+    fn eine_neue_faltung_ersetzt_die_alte() {
+        let mut offen = vec![nachricht("1", false)];
+        let faltung = mail_core::Faltung {
+            ohne_verlauf: Some("kurz".into()),
+            zitierte: 1,
+            ..Default::default()
+        };
+        let frisch = NachrichtAnsicht {
+            faltung: Some(faltung.clone()),
+            ..nachricht("1", false)
+        };
+        nachrichten_nachziehen(&mut offen, vec![frisch]);
+        assert_eq!(offen[0].faltung, Some(faltung));
     }
 
     #[test]

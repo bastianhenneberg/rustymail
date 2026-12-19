@@ -127,6 +127,19 @@ pub struct NachrichtAnsicht {
     /// die Person es erlaubt.
     pub koerper: Koerper,
     pub anhaenge: Vec<AnhangAnsicht>,
+    /// Vom Konto selbst geschickt — eine eigene Antwort aus „Gesendet“
+    /// oder eine Kopie an sich selbst.
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub von_mir: bool,
+    /// Die Kennung (`id`) der Nachricht im selben Gespräch, auf die diese
+    /// antwortet (In-Reply-To). `None`, wenn sie dort nicht steht oder der
+    /// Kopf fehlt.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub antwort_auf: Option<String>,
+    /// Was sich einklappen lässt, ohne etwas zu verschweigen — siehe
+    /// `faden.rs`. `None`, solange niemand gefaltet hat.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub faltung: Option<crate::faden::Faltung>,
 }
 
 #[derive(Debug, Clone)]
