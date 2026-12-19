@@ -1,6 +1,7 @@
 package de.rustymail.app.suche
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Suchtreffer
@@ -145,40 +147,46 @@ private fun Treffer(
     treffer: Suchtreffer,
     oeffnen: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = oeffnen).padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = oeffnen).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Absenderkreis(treffer.zeile.absenderbild)
+        Column(Modifier.weight(1f)) {
+            Row {
+                Text(
+                    treffer.zeile.beteiligte.joinToString(", "),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    kurzeZeit(treffer.zeile.letzteNachrichtAm),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                treffer.zeile.beteiligte.joinToString(", "),
+                hervorgehoben(treffer.betreff),
+                style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
+            if (treffer.ausschnitt.isNotEmpty()) {
+                Text(
+                    hervorgehoben(treffer.ausschnitt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                kurzeZeit(treffer.zeile.letzteNachrichtAm),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                treffer.ordnerPfad,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
-        Text(
-            hervorgehoben(treffer.betreff),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (treffer.ausschnitt.isNotEmpty()) {
-            Text(
-                hervorgehoben(treffer.ausschnitt),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            treffer.ordnerPfad,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
     }
 }
 

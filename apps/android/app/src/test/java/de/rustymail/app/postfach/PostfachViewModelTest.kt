@@ -30,6 +30,8 @@ class PostfachViewModelTest {
     private val ereignisse = MutableSharedFlow<Ereignis>(extraBufferCapacity = 8)
     private val gezeigt = mutableListOf<Pair<String, String?>>()
     private val abgeglichen = mutableListOf<String>()
+    private val gelesen = mutableListOf<String>()
+    private var vorgeladen = 0u
     private var spaeter = emptyList<OrdnerAnsicht>()
     private var eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000))
 
@@ -50,7 +52,10 @@ class PostfachViewModelTest {
                 ordnerId: String,
                 marke: String?,
                 anzahl: UInt,
-            ) = ThreadSeite(if (ordnerId == "k1/INBOX") eingang else emptyList(), null)
+            ): ThreadSeite {
+                gelesen += ordnerId
+                return ThreadSeite(if (ordnerId == "k1/INBOX") eingang else emptyList(), null)
+            }
 
             override suspend fun abgleichen(ordnerId: String) {
                 abgeglichen += ordnerId
@@ -59,7 +64,7 @@ class PostfachViewModelTest {
             override suspend fun vorladen(
                 ordnerId: String,
                 anzahl: UInt,
-            ) = 0u
+            ) = vorgeladen
 
             override suspend fun ungelesenZaehlen(kontoId: String) = mapOf("k1/INBOX" to 3u)
 
@@ -100,6 +105,31 @@ class PostfachViewModelTest {
             zeigen = { konto, ordner -> gezeigt += konto to ordner },
             anzeigename = { if (it.rolle == Ordnerrolle.EINGANG) "Posteingang" else it.beschriftung },
         )
+
+    /** Das Absenderbild von Gesendetem zeigt den Empfänger, und der steht erst im geholten Text. */
+    @Test
+    fun nach_dem_vorladen_wird_die_liste_noch_einmal_gelesen() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+
+            suspend fun lesungen(
+                ordner: String,
+                texte: UInt,
+            ): Int {
+                postfach.ordnerWaehlen("k1/Archive")
+                testScheduler.advanceUntilIdle()
+                gelesen.clear()
+                vorgeladen = texte
+                postfach.ordnerWaehlen(ordner)
+                testScheduler.advanceUntilIdle()
+                return gelesen.count { it == ordner }
+            }
+            // „Zeug“ steht für ein „Sent“ ohne Rolle.
+            for (ordner in listOf("k1/Sent", "k1/Zeug", "k1/INBOX")) {
+                assertEquals(ordner, 1, lesungen(ordner, 3u) - lesungen(ordner, 0u))
+            }
+        }
 
     @Test
     fun eine_benachrichtigung_holt_den_eingang_zurueck() =

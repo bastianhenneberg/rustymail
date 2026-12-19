@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.app.ui.wannLesbar
@@ -51,15 +52,18 @@ internal fun Zeile(
                 if (gewaehlt) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
             ).combinedClickable(onClick = oeffnen, onLongClick = lang, onLongClickLabel = "Auswählen")
             .semantics { if (gewaehlt) contentDescription = "ausgewählt" }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.padding(top = 6.dp).size(8.dp)) {
+        // Mittig neben dem Kreis, der 40 dp hoch ist.
+        Box(Modifier.padding(top = 16.dp).size(8.dp)) {
             if (zeile.ungelesen) {
                 Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
             }
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(6.dp))
+        Absenderkreis(zeile.absenderbild, gewaehlt)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Kopf(zeile, entwurf)
             Betreff(zeile)

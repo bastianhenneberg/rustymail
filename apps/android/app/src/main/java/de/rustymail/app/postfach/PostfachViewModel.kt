@@ -196,7 +196,11 @@ class PostfachViewModel(
             // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
             viewModelScope.launch {
                 try {
-                    kern.vorladen(ordnerId, VORLADEN)
+                    val geholt = kern.vorladen(ordnerId, VORLADEN)
+                    // An wen eine gesendete Mail ging, steht erst in ihrem Text —
+                    // und davon hängt ihr Absenderbild ab. Nicht nach der Rolle
+                    // fragen: Ohne SPECIAL-USE hat „Sent“ keine.
+                    if (geholt > 0u && zustandFluss.value.ordnerId == ordnerId) lokalLesen()
                 } catch (_: Fehler) {
                     // Beim Öffnen wird ohnehin nachgeholt.
                 }
