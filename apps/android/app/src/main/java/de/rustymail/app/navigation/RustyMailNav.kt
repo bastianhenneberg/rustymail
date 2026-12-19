@@ -11,7 +11,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,8 @@ import de.rustymail.app.kern.Ziel
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
+import de.rustymail.app.lesen.Gespraechsort
+import de.rustymail.app.lesen.Stapel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -247,8 +252,20 @@ private fun Gespraech(
 ) {
     val gespraech =
         viewModel {
-            GespraechViewModel(graph.kern, route.ordnerId, route.threadId, route.markiert, graph.quittungen::melden)
+            GespraechViewModel(
+                graph.kern,
+                Gespraechsort(route.ordnerId, route.threadId, route.markiert),
+                graph.ereignisse.alle,
+                graph.quittungen::melden,
+            )
         }
+    // Wieder oben im Stapel, also zurück aus der Schreibmaske.
+    val oben = navigation.stapel.lastOrNull() == route
+    var verdeckt by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(oben) {
+        if (oben && verdeckt) gespraech.lesestand.eigeneHolen()
+        verdeckt = !oben
+    }
     val zustand by gespraech.zustand.collectAsStateWithLifecycle()
     if (zustand.weg) LaunchedEffect(Unit) { navigation.zurueck() }
     val kontoId = route.ordnerId.substringBefore('/')
@@ -261,6 +278,8 @@ private fun Gespraech(
                     art: Schreibart,
                     nachricht: NachrichtAnsicht,
                 ) = navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, art, nachricht.id)))
+
+                override fun umklappen(schritt: (Stapel) -> Stapel) = gespraech.lesestand.umklappen(schritt)
 
                 override fun markieren() = gespraech.markieren()
 

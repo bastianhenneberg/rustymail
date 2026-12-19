@@ -2,7 +2,6 @@ package de.rustymail.app.lesen
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,21 +34,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import de.rustymail.app.postfach.Ordnerwahl
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
-import de.rustymail.app.ui.langeZeit
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.Koerper
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 
@@ -70,14 +62,28 @@ fun GespraechScreen(
     }
     Scaffold(
         topBar = { Kopfleiste(betreff, zustand, aktionen) },
-        bottomBar = { zustand.nachrichten.lastOrNull()?.let { Antwortleiste(it, aktionen) } },
+        bottomBar = { antwortziel(zustand.nachrichten, zustand.stapel)?.let { Antwortleiste(it, aktionen) } },
         snackbarHost = { SnackbarHost(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         LazyColumn(Modifier.padding(innen).fillMaxSize()) {
-            itemsIndexed(zustand.nachrichten, key = { _, nachricht -> nachricht.id }) { stelle, nachricht ->
+            itemsIndexed(eintraege(zustand.nachrichten, zustand.stapel), key = { _, es -> es.kennung }) { stelle, es ->
                 if (stelle > 0) HorizontalDivider()
-                Nachricht(nachricht, bilder) { verweis = it }
+                when (es) {
+                    is Eintrag.Buendel -> {
+                        Buendelzeile(es.anzahl) { aktionen.umklappen(Stapel::buendelOeffnen) }
+                    }
+
+                    is Eintrag.Zu -> {
+                        Zugeklappt(es.nachricht, es.bezug) {
+                            aktionen.umklappen { it.nachrichtUmklappen(es.nachricht.id) }
+                        }
+                    }
+
+                    is Eintrag.Offen -> {
+                        Nachricht(es, zustand, aktionen::umklappen, bilder) { verweis = it }
+                    }
+                }
             }
         }
     }
@@ -138,16 +144,16 @@ private fun Kopfleiste(
     }
 }
 
-/** Antworten, allen antworten, weiterleiten — jeweils auf die letzte Nachricht. */
+/** Antworten, allen antworten, weiterleiten — auf die letzte offene Nachricht ([antwortziel]). */
 @Composable
 private fun Antwortleiste(
-    letzte: NachrichtAnsicht,
+    ziel: NachrichtAnsicht,
     aktionen: GespraechAktionen,
 ) {
     BottomAppBar {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             for ((art, beschriftung) in ANTWORTARTEN) {
-                TextButton(onClick = { aktionen.schreiben(art, letzte) }) { Text(beschriftung) }
+                TextButton(onClick = { aktionen.schreiben(art, ziel) }) { Text(beschriftung) }
             }
         }
     }
@@ -188,92 +194,3 @@ internal fun LinkRueckfrage(
         dismissButton = { TextButton(onClick = schliessen) { Text("Abbrechen") } },
     )
 }
-
-/**
- * Eine Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie auf
- * dem Desktop. HTML erscheint sofort im Original; „Schlichte Ansicht" zeigt
- * stattdessen das flache Dokument des Kerns.
- */
-@Composable
-private fun Nachricht(
-    nachricht: NachrichtAnsicht,
-    bilder: Bilderquelle,
-    verweis: (String) -> Unit,
-) {
-    var schlicht by rememberSaveable { mutableStateOf(false) }
-    val html = (nachricht.koerper as? Koerper.Html)?.html?.takeIf { it.isNotBlank() }
-    Column(Modifier.fillMaxWidth()) {
-        Nachrichtenkopf(nachricht) {
-            if (html != null) {
-                TextButton(onClick = { schlicht = !schlicht }) {
-                    Text(if (schlicht) "Originalansicht" else "Schlichte Ansicht")
-                }
-            }
-        }
-        if (html == null || schlicht) {
-            Box(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-                Koerperansicht(nachricht.koerper, verweis)
-            }
-        } else {
-            Originalblatt(
-                html,
-                nachricht.id,
-                bilder,
-                versagt = { schlicht = true },
-                verweis = verweis,
-            )
-        }
-    }
-}
-
-/** Absender, Empfänger, Datum mit [umschalter] daneben, Anhänge. */
-@Composable
-private fun Nachrichtenkopf(
-    nachricht: NachrichtAnsicht,
-    umschalter: @Composable () -> Unit,
-) {
-    val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)) {
-        Text(name(nachricht.von), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        val an = (nachricht.an + nachricht.kopie).joinToString(", ") { name(it) }
-        if (an.isNotEmpty()) {
-            Text(
-                "an $an",
-                style = MaterialTheme.typography.bodySmall,
-                color = gedaempft,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                langeZeit(nachricht.gesendetAm),
-                style = MaterialTheme.typography.bodySmall,
-                color = gedaempft,
-                modifier = Modifier.weight(1f),
-            )
-            umschalter()
-        }
-        nachricht.anhaenge.forEach { anhang ->
-            Text(
-                "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",
-                style = MaterialTheme.typography.bodyMedium,
-                color = gedaempft,
-            )
-        }
-    }
-}
-
-internal fun name(adresse: Adresse): String = adresse.name?.takeIf { it.isNotBlank() } ?: adresse.adresse
-
-/** „12 KB", „3,4 MB" — für die Anhangsliste. */
-internal fun groesse(bytes: ULong): String {
-    val kb = bytes.toDouble() / KIBI
-    return when {
-        kb < 1 -> "$bytes B"
-        kb < KIBI -> "${kb.toInt()} KB"
-        else -> "%.1f MB".format(java.util.Locale.GERMANY, kb / KIBI)
-    }
-}
-
-private const val KIBI = 1024.0

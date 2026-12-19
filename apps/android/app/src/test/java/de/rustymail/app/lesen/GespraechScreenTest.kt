@@ -46,6 +46,8 @@ class GespraechScreenTest {
                 geschrieben += art to nachricht.id
             }
 
+            override fun umklappen(schritt: (Stapel) -> Stapel) = Unit
+
             override fun markieren() = Unit
 
             override fun ungelesen() = Unit

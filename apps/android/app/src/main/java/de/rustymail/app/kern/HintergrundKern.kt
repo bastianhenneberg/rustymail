@@ -166,6 +166,8 @@ class HintergrundKern(
         threadId: String,
     ): List<NachrichtAnsicht> = auf { gespraech(ordnerId, threadId) }
 
+    override suspend fun gesendetAbgleichen(kontoId: String): Boolean = auf { gesendetAbgleichen(kontoId) }
+
     override suspend fun inlineBild(
         nachrichtId: String,
         contentId: String,
