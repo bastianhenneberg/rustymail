@@ -557,11 +557,18 @@ Die App aktualisiert sich über die Releases dieses Repos. Kommt sie nach vorn,
 fragt sie (beim Start, danach höchstens alle sechs Stunden) die Release-Liste
 bei `api.github.com` ab: ohne Anmeldung, ohne Angaben zu Gerät oder Konto, still
 bei Fehlern. Gibt es eine höhere Version, steht über der Mailliste „Neue Version
-x.y.z“ mit „Herunterladen“. Der Knopf öffnet das APK im Browser; installiert
-wird über Android, die App selbst hat dafür kein Recht. Es zählen nur Releases
-mit dem Tag `android-v<version>` und der Datei `rustymail-android.apk`, andere
-(etwa für den Desktop) stören nicht. Ein Bau ohne Versionsnummer heißt nach
-seinem Commit und fragt nie.
+x.y.z“ mit „Aktualisieren“. Es zählen nur Releases mit dem Tag
+`android-v<version>` und der Datei `rustymail-android.apk`, andere (etwa für den
+Desktop) stören nicht. Ein Bau ohne Versionsnummer heißt nach seinem Commit und
+fragt nie.
+
+„Aktualisieren“ lädt das APK in die App, prüft es und übergibt es an Android;
+dort ist nur noch die Frage des Systems zu bestätigen. Dafür hat die App seit
+#11647 das Recht `REQUEST_INSTALL_PACKAGES`. Beim ersten Mal führt sie in die
+Einstellung „Unbekannte Apps installieren“ und lädt nach der Rückkehr von selbst.
+Geladen wird nur über https von GitHub, auch nach jeder Weiterleitung. An Android
+geht nur ein APK mit demselben Paketnamen, demselben Zertifikat und einem höheren
+`versionCode` als die laufende App. Einzelheiten: [docs/MOBIL.md](docs/MOBIL.md).
 
 ```sh
 apps/android/release.sh 0.2.0                      # Trockenlauf: baut, prüft, zeigt

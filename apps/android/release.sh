@@ -132,7 +132,7 @@ fi
 # dabei das Tag an. So gibt es nie ein Tag ohne Release oder ein Release ohne APK.
 gh release create "$tag" "$apk" --repo "$repo" --target "$commit" \
     --title "RustyMail $version für Android" --notes-file "$notizen"
-# Die Adresse, die der Knopf in der App öffnet.
+# Die Adresse, von der die App lädt.
 curl -fsSIL -o /dev/null "https://github.com/$repo/releases/download/$tag/rustymail-android.apk" ||
     ende "veröffentlicht, aber das APK ist unter seiner Adresse nicht abrufbar"
 echo "Veröffentlicht: https://github.com/$repo/releases/tag/$tag"

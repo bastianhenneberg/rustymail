@@ -90,6 +90,26 @@ Fassung: `versionCode` ist `git rev-list --count HEAD` (ohne git 1). `versionNam
 ist die Nummer, die `release.sh` mitgibt (`-PrustymailVersion`), sonst der kurze
 Commit. Veröffentlichen: README, „Android: neue Versionen“.
 
+### Neue Version in der App installieren
+
+`aktualisierung/` (#11647): `Installation` führt durch laden (`ApkLaden`), prüfen
+(`Paket`) und übergeben (`Uebergabe`, eine `PackageInstaller`-Session). Gemessen
+mit dem signierten R8-Release in Emulatoren mit Android 10, 11 und 16:
+
+- **Android 11 beendet die App, wenn sie das Recht bekommt.** Nach „Zurück“ lädt
+  sie trotzdem von selbst weiter: Das Ergebnis der Einstellung wartet, bis der
+  Hinweis wieder da ist. Es gibt dafür keinen eigenen Merker.
+- **Android 10 liefert die Zertifikate einer APK-Datei nur mit `GET_SIGNATURES`.**
+  Ohne das alte Merkmal lehnte die App dort jedes Update ab.
+- **Nach dem Ja endet die App** mitten in der Installation und öffnet sich nicht
+  von selbst. Die geladene Datei muss deshalb weg sein, bevor Android fragt.
+- **Wer beim Laden die App wechselt**, dem nimmt Android 16 nach Sekunden das
+  Netz: Es kommt eine Meldung, ein neuer Tipp lädt von vorn. Ist alles geladen,
+  wartet die Frage, bis die App wieder vorn ist.
+- GitHub leitet `github.com` auf `release-assets.githubusercontent.com` um. Zieht
+  GitHub um, muss der neue Rechner in `ApkLaden.RECHNER` stehen, **bevor** das
+  alte Ziel verschwindet. Sonst bleibt nur der Weg über den Browser.
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie
