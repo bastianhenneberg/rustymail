@@ -3,6 +3,7 @@ package de.rustymail.app.postfach
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +72,7 @@ fun PostfachScreen(
     val schublade = rememberDrawerState(DrawerValue.Closed)
     val bereich = rememberCoroutineScope()
     val leiste = remember { SnackbarHostState() }
+    val liste = rememberLazyListState()
     Meldungen(zustand, aktionen, leiste)
     // Zurück schliesst erst die Schublade, dann die Auswahl — sonst schlösse es die App.
     BackHandler(enabled = schublade.isOpen) { bereich.launch { schublade.close() } }
@@ -95,11 +97,7 @@ fun PostfachScreen(
             },
             floatingActionButton = {
                 if (zustand.kontoId != null && zustand.auswahl.isEmpty()) {
-                    ExtendedFloatingActionButton(
-                        onClick = aktionen::schreiben,
-                        icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
-                        text = { Text("Schreiben") },
-                    )
+                    Schreibknopf(liste, aktionen::schreiben)
                 }
             },
             snackbarHost = { Meldungsleiste(leiste) },
@@ -111,11 +109,27 @@ fun PostfachScreen(
                     onRefresh = aktionen::aktualisieren,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    Liste(zustand, aktionen)
+                    Liste(zustand, aktionen, liste)
                 }
             }
         }
     }
+}
+
+/** Beim Herunterscrollen bleibt nur der Stift; oben und beim Hochscrollen steht das Wort dabei. */
+@Composable
+private fun Schreibknopf(
+    liste: LazyListState,
+    schreiben: () -> Unit,
+) {
+    val offen by remember(liste) { derivedStateOf { !liste.canScrollBackward || !liste.lastScrolledForward } }
+    ExtendedFloatingActionButton(
+        onClick = schreiben,
+        expanded = offen,
+        // Das Symbol trägt den Namen: Den Text nimmt Material der Vorlesehilfe immer weg.
+        icon = { Icon(Icons.Filled.Edit, contentDescription = "Schreiben") },
+        text = { Text("Schreiben") },
+    )
 }
 
 /** Die Leiste unten: Meldungen, und Umzüge mit „Rückgängig". */
@@ -203,8 +217,8 @@ private class Gesehen(
 private fun Liste(
     zustand: PostfachZustand,
     aktionen: PostfachAktionen,
+    liste: LazyListState,
 ) {
-    val liste = rememberLazyListState()
     val amEnde by remember {
         derivedStateOf {
             val letzte =
@@ -233,7 +247,11 @@ private fun Liste(
 
         else -> {
             val auswaehlen = zustand.auswahl.isNotEmpty()
-            LazyColumn(state = liste, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = liste,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = PLATZ_FUER_DEN_KNOPF),
+            ) {
                 items(zustand.zeilen, key = { it.threadId }) { zeile ->
                     val tippen = {
                         if (auswaehlen) aktionen.auswahlWechseln(zeile.threadId) else aktionen.oeffnen(zeile)
@@ -365,3 +383,6 @@ private fun Zaehler(ordner: OrdnerAnsicht) {
 }
 
 private const val NACHLADEN_AB = 5
+
+/** Der Knopf (56) und 16 darunter und darüber; die Systemleiste zieht der Scaffold schon ab. */
+private val PLATZ_FUER_DEN_KNOPF = 88.dp

@@ -8,14 +8,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
 import de.rustymail.app.aktualisierung.Installationsstand
@@ -243,6 +249,34 @@ class PostfachScreenTest {
         compose.onNodeWithText("1 Gespräch archiviert").performTouchInput { swipe(center, center + Offset(200f, 0f)) }
         leisteIstWegUndEinmalQuittiert()
     }
+
+    private fun langeListe() {
+        val viele = (1..30).map { zeile("t$it", betreff = "Mail $it") }
+        compose.setContent { PostfachScreen(zustand.copy(zeilen = viele), aktionen) }
+    }
+
+    /** Der Knopf lag auf der letzten Mail, und weiter ging es nicht (#11656). */
+    @Test
+    fun die_letzte_mail_steht_am_listenende_ganz_ueber_dem_knopf() {
+        langeListe()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(29)
+        val mail = compose.onNodeWithText("Mail 30").assertIsDisplayed().getBoundsInRoot()
+        val knopf = compose.onNodeWithContentDescription("Schreiben").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("${mail.bottom} über ${knopf.top}", mail.bottom <= knopf.top)
+    }
+
+    @Test
+    fun der_knopf_klappt_beim_herunterscrollen_zusammen_und_beim_hochscrollen_auf() {
+        langeListe()
+        val liste = compose.onNode(hasScrollToIndexAction())
+        assertTrue("oben steht das Wort dabei", knopfbreite() > 80.dp)
+        liste.performTouchInput { swipeUp() }
+        assertEquals("nur der Stift", 56f, knopfbreite().value, 0.5f)
+        liste.performTouchInput { swipeDown(startY = centerY, endY = centerY + 200f) }
+        assertTrue("mitten in der Liste wieder offen", knopfbreite() > 80.dp)
+    }
+
+    private fun knopfbreite() = compose.onNodeWithContentDescription("Schreiben").getBoundsInRoot().width
 
     @Test
     fun geschlummerte_zeigen_ihre_weckzeit() {
