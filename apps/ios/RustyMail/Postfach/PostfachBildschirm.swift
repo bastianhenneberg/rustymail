@@ -37,6 +37,8 @@ struct PostfachBildschirm: View {
                     Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
                 }
                 .buttonStyle(.plain)
+                // Der Punkt steht links im Rand, der Kreis dort, wo sonst der Text begänne.
+                .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 16))
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     if !modell.istEntwuerfe {
                         Button("Archivieren", systemImage: "archivebox") {

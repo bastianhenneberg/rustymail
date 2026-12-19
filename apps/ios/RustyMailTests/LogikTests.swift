@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @preconcurrency import RustyMailKern
 @testable import RustyMail
@@ -119,6 +120,13 @@ struct ZeileTests {
         #expect(beteiligteLesbar(von(["An: Eva Klein, Max M."]), entwurf: true) == "An: Eva Klein, Max M.")
         #expect(beteiligteLesbar(von(["An: Eva Klein"]), entwurf: false) == "An: Eva Klein")
         #expect(beteiligteLesbar(von(["Eva Klein", "Max M."]), entwurf: false) == "Eva Klein, Max M.")
+    }
+
+    @Test func farbenKommenAusDemKern() {
+        let farbe = UIColor(Color(rgb: 0xC5496E))
+        var (rot, gruen, blau, deckend) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        #expect(farbe.getRed(&rot, green: &gruen, blue: &blau, alpha: &deckend))
+        #expect([rot, gruen, blau, deckend].map { Int(($0 * 255).rounded()) } == [0xC5, 0x49, 0x6E, 0xFF])
     }
 
     @Test func ohneBeteiligte() {

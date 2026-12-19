@@ -23,6 +23,8 @@ actor Attrappe: KernDienst {
     var serversuche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: false, nichtDurchsucht: []) }
     var einstellungen: Kontoeinstellungen?
     var ungelesen: [String: UInt32] = [:]
+    /// Wie viele Mails `vorladen` geholt haben will.
+    var vorgeladen: UInt32 = 0
     /// Methodenname → Fehler, den sie wirft.
     var fehler: [String: Fehler] = [:]
     private(set) var aufrufe: [String] = []
@@ -146,7 +148,7 @@ actor Attrappe: KernDienst {
 
     func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32 {
         try ruf("vorladen")
-        return 0
+        return vorgeladen
     }
 
     func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite {

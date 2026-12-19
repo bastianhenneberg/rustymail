@@ -1,19 +1,23 @@
 import SwiftUI
 @preconcurrency import RustyMailKern
 
-/// Eine Gesprächszeile. Ungelesenes fett und mit Punkt.
+/// Eine Gesprächszeile: Kreis, Namen, Betreff. Ungelesenes fett und mit Punkt.
 struct Zeile: View {
     let zeile: ThreadZeile
     /// Ein Entwurf ohne Empfänger heisst „Entwurf“, nicht „(unbekannt)“.
     let entwurf: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 0) {
             Circle()
                 .fill(zeile.ungelesen ? Color.accentColor : .clear)
                 .frame(width: 8, height: 8)
-                .padding(.top, 6)
+                // Mittig neben dem Kreis.
+                .frame(height: Absenderkreis.breite)
                 .accessibilityHidden(true)
+            Absenderkreis(bild: zeile.absenderbild)
+                .padding(.leading, 6)
+                .padding(.trailing, 12)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(beteiligteLesbar(zeile, entwurf: entwurf))

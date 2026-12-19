@@ -38,6 +38,7 @@ final class PostfachModell {
     /// Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich.
     private let anzeigename: (OrdnerAnsicht) -> String
     private var blaettert = false
+    private var vorladung: Task<Void, Never>?
 
     nonisolated static let seite: UInt32 = 50
     nonisolated static let vorladen: UInt32 = 25
@@ -261,13 +262,25 @@ final class PostfachModell {
                 if self.kontoId == kontoId { ordner = neu }
             }
             try await zaehlen()
-            // Die Körper der neuesten vorladen, damit das Öffnen nicht auf den
-            // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
-            let menge = Self.vorladen
-            Task.detached(priority: .utility) {
-                _ = try? await kern.vorladen(ordnerId: ordnerId, anzahl: menge)
-            }
+            vorladen(ordnerId, kern)
         }
+    }
+
+    /// Die Körper der neuesten vorladen, damit das Öffnen nicht auf den Server
+    /// wartet. Kam etwas, liest die Liste einmal still neu: Aus den Mails
+    /// stammen Vorschau, Namen und Kreise. Ein Fehler hier ist keiner fürs Lesen.
+    private func vorladen(_ ordnerId: String, _ kern: any KernDienst) {
+        vorladung = Task(priority: .utility) {
+            guard let geholt = try? await kern.vorladen(ordnerId: ordnerId, anzahl: Self.vorladen), geholt > 0,
+                  self.ordnerId == ordnerId
+            else { return }
+            try? await lokalLesen()
+        }
+    }
+
+    /// Wartet auf das Vorladen — für Tests.
+    func vorladenAbwarten() async {
+        await vorladung?.value
     }
 
     private func lokalLesen() async throws {

@@ -73,28 +73,31 @@ private struct Trefferzeile: View {
     let treffer: Suchtreffer
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(treffer.zeile.beteiligte.joined(separator: ", "))
-                    .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
+        HStack(alignment: .top, spacing: 12) {
+            Absenderkreis(bild: treffer.zeile.absenderbild)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(beteiligteLesbar(treffer.zeile, entwurf: false))
+                        .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(hervorgehoben(treffer.betreff.isEmpty ? [Textstueck(text: treffer.zeile.betreff, hervorgehoben: false)] : treffer.betreff))
+                    .font(.subheadline)
                     .lineLimit(1)
-                Spacer()
-                Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !treffer.ausschnitt.isEmpty {
+                    Text(hervorgehoben(treffer.ausschnitt))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Text(treffer.ordnerPfad)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
-            Text(hervorgehoben(treffer.betreff.isEmpty ? [Textstueck(text: treffer.zeile.betreff, hervorgehoben: false)] : treffer.betreff))
-                .font(.subheadline)
-                .lineLimit(1)
-            if !treffer.ausschnitt.isEmpty {
-                Text(hervorgehoben(treffer.ausschnitt))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Text(treffer.ordnerPfad)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 2)
         // Wie die Zeile im Postfach: der ganze Treffer, nicht nur sein Text (#1875).
