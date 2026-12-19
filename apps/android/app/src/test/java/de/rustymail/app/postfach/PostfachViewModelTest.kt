@@ -14,6 +14,7 @@ import de.rustymail.kern.KernInterface
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.ThreadSeite
+import de.rustymail.kern.ThreadZeile
 import de.rustymail.kern.Verschiebung
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +34,8 @@ class PostfachViewModelTest {
     private val gelesen = mutableListOf<String>()
     private var vorgeladen = 0u
     private var spaeter = emptyList<OrdnerAnsicht>()
+    private var entwuerfe = emptyList<ThreadZeile>()
+    private var beimServer = emptyList<ThreadZeile>()
     private var eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000))
 
     private val kern =
@@ -59,7 +62,14 @@ class PostfachViewModelTest {
 
             override suspend fun abgleichen(ordnerId: String) {
                 abgeglichen += ordnerId
+                if (ordnerId == "k1/Drafts") entwuerfe = beimServer
             }
+
+            override suspend fun entwuerfeAbgleichen(kontoId: String) {
+                abgeglichen += "Entwürfe von $kontoId"
+            }
+
+            override suspend fun entwuerfe(ordnerId: String) = entwuerfe
 
             override suspend fun vorladen(
                 ordnerId: String,
@@ -129,6 +139,25 @@ class PostfachViewModelTest {
             for (ordner in listOf("k1/Sent", "k1/Zeug", "k1/INBOX")) {
                 assertEquals(ordner, 1, lesungen(ordner, 3u) - lesungen(ordner, 0u))
             }
+        }
+
+    /** Geschrieben auf einem anderen Gerät: da, sobald der Ordner offen ist (#1932). */
+    @Test
+    fun entwuerfe_von_anderen_geraeten_kommen_beim_oeffnen() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            beimServer = listOf(zeile("fern"))
+            abgeglichen.clear()
+            postfach.ordnerWaehlen("k1/Drafts")
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("fern"),
+                postfach.zustand.value.zeilen
+                    .map { it.threadId },
+            )
+            // Erst die eigenen hin, sonst käme eine überholte Fassung zurück.
+            assertEquals(listOf("Entwürfe von k1", "k1/Drafts"), abgeglichen)
         }
 
     @Test

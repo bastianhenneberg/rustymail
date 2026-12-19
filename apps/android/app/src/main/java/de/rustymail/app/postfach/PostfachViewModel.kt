@@ -183,7 +183,9 @@ class PostfachViewModel(
         zustandFluss.update { it.copy(gleichtAb = true) }
         versuchen {
             val kern = quelle.kern()
-            if (stand.istEntwuerfe) stand.kontoId?.let { kern.entwuerfeAbgleichen(it) } else kern.abgleichen(ordnerId)
+            // Erst die eigenen Entwürfe hin, dann die von anderen Geräten her.
+            if (stand.istEntwuerfe) stand.kontoId?.let { kern.entwuerfeAbgleichen(it) }
+            kern.abgleichen(ordnerId)
             lokalLesen()
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
             // Schlummern, andere legt ein anderes Gerät an.

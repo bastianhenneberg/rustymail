@@ -1,13 +1,15 @@
 package de.rustymail.app.lesen
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -34,11 +36,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import de.rustymail.app.postfach.Ordnerwahl
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.SchlummerMenue
@@ -164,20 +169,41 @@ private fun Antwortleiste(
     aktionen: GespraechAktionen,
 ) {
     BottomAppBar {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            for ((art, beschriftung) in ANTWORTARTEN) {
-                TextButton(onClick = { aktionen.schreiben(art, ziel) }) { Text(beschriftung) }
-            }
+        Antwortknopf("Antworten", Symbole.Antworten) { aktionen.schreiben(Schreibart.ANTWORTEN, ziel) }
+        Antwortknopf("Allen antworten", Symbole.AllenAntworten) {
+            aktionen.schreiben(Schreibart.ALLEN_ANTWORTEN, ziel)
+        }
+        Antwortknopf("Weiterleiten", Symbole.Weiterleiten) { aktionen.schreiben(Schreibart.WEITERLEITEN, ziel) }
+    }
+}
+
+/**
+ * Symbol über Beschriftung, ein Drittel der Leiste: Drei Textknöpfe
+ * nebeneinander sind breiter als 320 dp (#1935). Bei grosser Systemschrift
+ * schrumpft die Beschriftung, statt mitten im Wort umzubrechen.
+ */
+@Composable
+private fun RowScope.Antwortknopf(
+    beschriftung: String,
+    symbol: ImageVector,
+    antippen: () -> Unit,
+) {
+    TextButton(antippen, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(symbol, contentDescription = null)
+            val stil = MaterialTheme.typography.labelMedium
+            Text(
+                beschriftung,
+                style = stil,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(minFontSize = KLEINSTE_SCHRIFT, maxFontSize = stil.fontSize),
+            )
         }
     }
 }
 
-private val ANTWORTARTEN =
-    listOf(
-        Schreibart.ANTWORTEN to "Antworten",
-        Schreibart.ALLEN_ANTWORTEN to "Allen antworten",
-        Schreibart.WEITERLEITEN to "Weiterleiten",
-    )
+/** Klein in `sp`: Gebraucht wird sie nur bei grosser Systemschrift, und die vergrössert sie wieder. */
+private val KLEINSTE_SCHRIFT = 5.sp
 
 /**
  * Ein Link verlässt die App erst nach Rückfrage, mit dem Ziel vor Augen — und

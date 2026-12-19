@@ -141,6 +141,18 @@ final class NachzugRundgang: XCTestCase {
         liste("76-liste-system-dunkel", hell: false, app)
     }
 
+    /// Entwürfe von anderen Geräten stehen gleich nach dem Öffnen da, nicht erst
+    /// mit dem Takt der Beobachtung nach bis zu 60 s (#1932).
+    @MainActor
+    func test4Entwuerfe() throws {
+        let app = try einrichten(Testkonto(adresse: "ios-entwuerfe@localhost", benutzer: "ios-entwuerfe@localhost"))
+        ordner("Entwürfe", app)
+        let beginn = Date()
+        warten(zeile("Rückfrage zur Rechnung", app), 15, "Der Entwurf vom anderen Gerät")
+        XCTContext.runActivity(named: "Entwurf da nach \(Date().timeIntervalSince(beginn)) s") { _ in }
+        bild("80-entwuerfe-sofort", app)
+    }
+
     // MARK: Helfer
 
     @MainActor

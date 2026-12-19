@@ -21,8 +21,15 @@ object Abschottung {
     /** Als Name: Die Fassungen mit `Charset` gibt es erst ab Android 13. */
     private const val UTF8 = "UTF-8"
 
-    /** Unter dieser Adresse liegt das Dokument; sie wird nie aufgelöst. */
-    const val BASIS = "https://original.rustymail.invalid/"
+    /**
+     * Unter dieser Adresse liegt das Dokument; sie wird nie aufgelöst. Mit
+     * Absicht `http`: Unter `https` verwirft die WebView jedes `http`-Bild als
+     * gemischten Inhalt, ohne die Wand zu fragen — es lud dann auch nach der
+     * Zustimmung nie (#1934). So fragt sie, und das Bild holt der Kern. Über
+     * das Netz geht dabei nichts. Selbst laden dürfte die WebView `http` ohnehin
+     * nicht: Android sperrt es der App, ausser zu Sperrlisten für Zertifikate.
+     */
+    const val BASIS = "http://original.rustymail.invalid/"
 
     /** Inline-Bilder: `cid:x` wird zu `https://cid.rustymail.invalid/x`, damit die WebView danach fragt. */
     const val CID_HOST = "cid.rustymail.invalid"

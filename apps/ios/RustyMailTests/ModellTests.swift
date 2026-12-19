@@ -27,6 +27,20 @@ struct PostfachModellTests {
         #expect(modell.zeilen.map(\.threadId) == ["1", "2"])
     }
 
+    /// Geschrieben auf einem anderen Gerät: da, sobald der Ordner offen ist (#1932).
+    @Test func entwuerfeVonAnderenGeraetenKommenBeimOeffnen() async {
+        let modell = await eingerichtet()
+        await attrappe.aendern {
+            $0.ordnerJeKonto["k"]?.append(ordner("k/Drafts", .entwuerfe, "Drafts"))
+            $0.beimServer["k/Drafts"] = [zeile("fern")]
+        }
+        await modell.kontoWaehlen("k")
+        await modell.ordnerWaehlen("k/Drafts")
+        #expect(modell.zeilen.map(\.threadId) == ["fern"])
+        // Erst die eigenen hin, sonst käme eine überholte Fassung zurück.
+        #expect(await attrappe.aufrufe.filter { $0.contains("bgleichen") }.suffix(2) == ["entwuerfeAbgleichen", "abgleichen:k/Drafts"])
+    }
+
     @Test func mehrHaengtOhneDoppelteAn() async {
         await attrappe.aendern {
             $0.weitereMarke = "m"

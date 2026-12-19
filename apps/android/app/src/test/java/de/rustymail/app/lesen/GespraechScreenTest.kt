@@ -1,9 +1,13 @@
 package de.rustymail.app.lesen
 
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.getBoundsInRoot
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
@@ -35,6 +40,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
@@ -185,6 +192,34 @@ class GespraechScreenTest {
         assertEquals(listOf(Schreibart.ANTWORTEN to "n2", Schreibart.WEITERLEITEN to "n2"), geschrieben)
     }
 
+    private fun leisteMitSchrift(faktor: Float) {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Erste"))), laedt = false)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, faktor)) {
+                GespraechScreen("Betreff", zustand, aktionen, bilder)
+            }
+        }
+        for (beschriftung in listOf("Antworten", "Allen antworten", "Weiterleiten")) {
+            val satz = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(beschriftung, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { messen -> assertTrue(messen(satz)) }
+            assertEquals(beschriftung, 1, satz.single().lineCount)
+            assertFalse("$beschriftung abgeschnitten", satz.single().hasVisualOverflow)
+        }
+    }
+
+    /** „Weiterleite/n“: So brach die Leiste auf schmalen Telefonen um (#1935). */
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun die_antwortleiste_bleibt_bei_320_dp_einzeilig() = leisteMitSchrift(1f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun auch_mit_grosser_systemschrift() = leisteMitSchrift(2f)
+
     private fun mitHtml(quelltext: String) = html.copy(html = quelltext)
 
     /** Die Blätter auf dem Bildschirm, von oben nach unten. */
@@ -255,6 +290,24 @@ class GespraechScreenTest {
         val (erste, zweite) = blaetter().map { it.quelltext() }
         assertTrue(erste, erste.contains("img-src data: https://cid.rustymail.invalid;"))
         assertTrue(zweite, zweite.contains("img-src https: http: data:"))
+    }
+
+    /**
+     * Läge das Blatt unter `https`, verwürfe die WebView ein `http`-Bild, ohne
+     * die Wand zu fragen (#1934). Robolectric kennt diese Sperre nicht; geprüft
+     * wird deshalb, dass sie nicht greifen kann und trotzdem zu bleibt.
+     */
+    @Test
+    fun ein_http_bild_ist_auf_dem_blatt_kein_gemischter_inhalt() {
+        zeigen(nachricht("n1", mitHtml("""<img src="http://bilder.example/p.png">""")))
+        bilder.erlauben("n1")
+        val blatt = blaetter().single()
+        assertEquals("http", Uri.parse(shadowOf(blatt).lastLoadedUrl).scheme)
+        assertEquals(WebSettings.MIXED_CONTENT_NEVER_ALLOW, blatt.settings.mixedContentMode)
+        assertTrue(blatt.settings.blockNetworkLoads)
+        val bild = "http://bilder.example/p.png"
+        blatt.wand().shouldInterceptRequest(null, WandTest.anfrage(bild))
+        assertEquals(listOf("n1" to bild), gefragt)
     }
 
     private fun fremdeMail(

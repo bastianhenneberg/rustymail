@@ -249,11 +249,9 @@ final class PostfachModell {
         defer { gleichtAb = false }
         await versuchen {
             let kern = try await quelle.kern()
-            if entwuerfe, let kontoId {
-                try await kern.entwuerfeAbgleichen(kontoId: kontoId)
-            } else {
-                try await kern.abgleichen(ordnerId: ordnerId)
-            }
+            // Erst die eigenen Entwürfe hin, dann die von anderen Geräten her.
+            if entwuerfe, let kontoId { try await kern.entwuerfeAbgleichen(kontoId: kontoId) }
+            try await kern.abgleichen(ordnerId: ordnerId)
             try await lokalLesen()
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern“ entsteht beim
             // ersten Schlummern, andere legt ein anderes Gerät an.
