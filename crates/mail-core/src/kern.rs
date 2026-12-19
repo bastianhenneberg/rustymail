@@ -1387,15 +1387,15 @@ impl Kern {
     }
 }
 
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Kern {
     /// Gleicht „Gesendet“ ab, sofern die Ordnerliste (`ordner`) ihn genannt
     /// hat — daraus kommen die eigenen Antworten eines Gesprächs. Ein
     /// Ordner, den nie jemand öffnet, würde sonst nie abgeglichen.
     /// `false`: Es ist (noch) keiner bekannt.
     ///
-    /// Nicht über UniFFI: Die mobilen Apps implementieren die Schnittstelle
-    /// des Kerns selbst (`HintergrundKern`), jede neue exportierte Methode
-    /// bräche sie. Sie gleichen „Gesendet“ über den Beobachter ab.
+    /// Auch für die Apps: Nur der Kern kennt den Ordner, wenn der Server
+    /// keine Rolle nennt und er sich allein am Namen erkennen lässt.
     pub async fn gesendet_abgleichen(&self, konto_id: String) -> Ergebnis<bool> {
         let Some(gesendet) = self.postbuch.gesendet(&konto_id) else {
             return Ok(false);
@@ -1403,7 +1403,9 @@ impl Kern {
         self.abgleichen(gesendet).await?;
         Ok(true)
     }
+}
 
+impl Kern {
     /// Der Weg von `suchen_auf_server` mit einem gegebenen Backend.
     async fn suchen_bei(
         &self,

@@ -8,8 +8,15 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayInputStream
 
@@ -87,8 +94,22 @@ internal fun Blatt(
         },
         onRelease = WebView::destroy,
         // Die WebView malt sonst über ihre Grenzen: Ein hohes Blatt verdeckte den Kopf der Nachricht.
-        modifier = modifier.clipToBounds(),
+        modifier = modifier.nurImBild().clipToBounds(),
     )
+}
+
+/**
+ * Liegt das Blatt ganz ausserhalb des Bildes, wird es nicht gezeichnet. Beim
+ * Wechsel zu einem anderen Bildschirm malt Android das Gespräch in eine
+ * Zwischenebene; eine WebView ohne sichtbare Fläche bringt dabei die App zum
+ * Absturz (`GLFunctorDrawable`, Android 16). Unter zugeklappten Nachrichten
+ * liegt ein Blatt leicht knapp unter dem Rand.
+ */
+@Composable
+private fun Modifier.nurImBild(): Modifier {
+    var imBild by remember { mutableStateOf(true) }
+    return onGloballyPositioned { imBild = !it.boundsInWindow().isEmpty }
+        .drawWithContent { if (imBild) drawContent() }
 }
 
 /**

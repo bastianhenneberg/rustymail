@@ -108,6 +108,19 @@ Nachricht und nur, solange das Gespräch offen ist (`Mailbilder`).
   mit fester Breite ein. Mit `initial-scale=1` schnitt sie sie rechts ab.
 - Stirbt der Zeichenprozess (Android darf ihn jederzeit beenden), kommt ein
   neues Blatt, beim dritten Mal die schlichte Ansicht.
+- **Ein Blatt ausserhalb des Bildes wird nicht gezeichnet** (`nurImBild` in
+  `Mailblatt.kt`). Ohne das stürzte die App beim Wechsel zur Schreibmaske ab,
+  wenn das Blatt ganz unter dem Rand lag (SIGSEGV in `GLFunctorDrawable`,
+  Emulator mit Android 16). Kein Unit-Test sieht das.
+
+Seit #11646 ist das Gespräch ein Stapel wie auf dem Desktop (`Stapel.kt`):
+offen sind die neueste und alle ungelesenen Nachrichten, Bekanntes ist eine
+Zeile, ältere gelesene stehen als „N weitere Nachrichten“. Was an Verlauf und
+wiederholter Signatur wegfällt, entscheidet allein der Kern (`faden.rs`); die
+App zeigt dessen Fassung und in der `Faltleiste`, was fehlt. Solange das
+Gespräch offen ist, zieht es nach (`Lesestand`). „Gesendet“ holt der
+`Gesendetabruf` einmal je Konto nach dem ersten Abgleich und nach jeder
+Rückkehr aus der Schreibmaske.
 
 ## iOS: `apps/ios`
 

@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import de.rustymail.app.kern.Gesendetabruf
+import kotlinx.coroutines.launch
 
 class RustyMailApplication : Application() {
     val graph: AppGraph by lazy { AppGraph(this) }
@@ -31,6 +33,7 @@ class RustyMailApplication : Application() {
             },
         )
         graph.postmelder.hoeren(graph.ereignisse.alle, graph.bereich)
+        graph.bereich.launch { Gesendetabruf(graph.kern).hoeren(graph.ereignisse.alle) }
         graph.sucheNachtragen()
     }
 }

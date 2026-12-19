@@ -12,6 +12,9 @@ interface GespraechAktionen {
         nachricht: NachrichtAnsicht,
     )
 
+    /** Auf- und zuklappen: Nachrichten, Bündel, Verlauf, Signatur. */
+    fun umklappen(schritt: (Stapel) -> Stapel)
+
     fun markieren()
 
     fun ungelesen()

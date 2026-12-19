@@ -9,14 +9,17 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.umziehen
 import de.rustymail.app.ui.wannLesbar
+import de.rustymail.kern.Ereignis
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.ordnerAnzeigename
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -31,36 +34,52 @@ data class GespraechZustand(
     val weg: Boolean = false,
     /** Wohin es verschoben werden kann — erst geholt, wenn jemand fragt. */
     val ordner: List<OrdnerAnsicht> = emptyList(),
+    /** Was davon offen steht. */
+    val stapel: Stapel = Stapel.anfangs(nachrichten),
+    /** Die gekürzten Fassungen, je Nachricht ([Fassungen]). */
+    val fassungen: Map<String, Fassungen> = emptyMap(),
 )
+
+/** Welches Gespräch, und ob es beim Öffnen markiert war. */
+data class Gespraechsort(
+    val ordnerId: String,
+    val threadId: String,
+    val markiert: Boolean = false,
+) {
+    val kontoId: String get() = ordnerId.substringBefore('/')
+}
 
 /**
  * Ein Gespräch, älteste Nachricht zuerst. Beim Öffnen gilt es als gelesen —
  * erst nachdem es da ist, nicht schon beim Antippen: Scheitert das Laden,
  * bleibt es ungelesen.
+ *
+ * Solange es offen ist, zieht es nach: Was ein Abgleich bringt, kommt
+ * zugeklappt dazu, vor allem die eigenen Antworten aus „Gesendet“.
  */
 class GespraechViewModel(
     private val quelle: KernQuelle,
-    private val ordnerId: String,
-    private val threadId: String,
-    markiert: Boolean = false,
+    private val ort: Gespraechsort,
+    ereignisse: Flow<Ereignis> = emptyFlow(),
     /** Das Rückgängig zeigt das Postfach: Dieser Bildschirm geht nach dem Umzug zu. */
     private val melden: (Quittung) -> Unit = {},
     private val anzeigename: (OrdnerAnsicht) -> String = { ordnerAnzeigename(it.rolle, it.beschriftung) },
+    falter: Falter = KernFalter(),
 ) : ViewModel() {
-    private val zustandFluss = MutableStateFlow(GespraechZustand(markiert = markiert))
+    private val ordnerId = ort.ordnerId
+    private val threadId = ort.threadId
+    private val zustandFluss = MutableStateFlow(GespraechZustand(markiert = ort.markiert))
     val zustand: StateFlow<GespraechZustand> = zustandFluss.asStateFlow()
 
     val bilder = Mailbilder(quelle)
 
+    /** Laden, nachziehen, auf- und zuklappen. */
+    val lesestand = Lesestand(zustandFluss, quelle, ort, falter, viewModelScope)
+
     init {
-        viewModelScope.launch {
-            versuchen {
-                val kern = quelle.kern()
-                val nachrichten = kern.gespraech(ordnerId, threadId)
-                zustandFluss.update { it.copy(nachrichten = nachrichten, laedt = false) }
-                if (nachrichten.any { it.ungelesen }) kern.gelesenSetzen(ordnerId, threadId, true)
-            }
-        }
+        // Zuerst zuhören: Was während des Ladens kommt, zieht danach nach.
+        viewModelScope.launch { lesestand.zuhoeren(ereignisse) }
+        viewModelScope.launch { versuchen { lesestand.laden() } }
     }
 
     fun markieren() {
@@ -100,7 +119,7 @@ class GespraechViewModel(
                 val ordner =
                     quelle
                         .kern()
-                        .ordner(ordnerId.substringBefore('/'))
+                        .ordner(ort.kontoId)
                         .filter { it.id != ordnerId }
                         .map { it.copy(beschriftung = anzeigename(it)) }
                 zustandFluss.update { it.copy(ordner = ordner) }

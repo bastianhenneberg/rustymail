@@ -101,6 +101,15 @@ fn zusammenziehen(abschnitte: &[Abschnitt]) -> String {
         .to_owned()
 }
 
+/// [`aus_html`] für iOS und Android: Die gefalteten Fassungen (`faden.rs`)
+/// kommen als HTML, die schlichte Ansicht zeichnet aber ein Dokument. Eine
+/// freie Funktion, keine Methode des Kerns — die Apps implementieren dessen
+/// Schnittstelle selbst.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn dokument_aus_html(html: String) -> Dokument {
+    aus_html(&html)
+}
+
 /// Wandelt (bereits bereinigtes) HTML in ein Dokument.
 pub fn aus_html(html: &str) -> Dokument {
     let dom = html5ever::parse_document(RcDom::default(), Default::default())
@@ -395,6 +404,17 @@ mod tests {
             Block::Bild { alt, .. } => alt.clone(),
             Block::Trennlinie => "—".to_owned(),
         }
+    }
+
+    /// Was über die Grenze zu iOS und Android geht, liest sich wie am
+    /// Desktop: gefaltetes HTML wird dasselbe Dokument.
+    #[test]
+    fn die_freie_funktion_liefert_dasselbe_dokument() {
+        let html = "<p>Passt <b>so</b>.</p><blockquote><p>Alt</p></blockquote>";
+        let dokument = dokument_aus_html(html.to_owned());
+        assert_eq!(dokument, aus_html(html));
+        assert_eq!(text_von(&dokument.bloecke[0]), "Passt so.");
+        assert_eq!(dokument.bloecke.len(), 2);
     }
 
     #[test]
