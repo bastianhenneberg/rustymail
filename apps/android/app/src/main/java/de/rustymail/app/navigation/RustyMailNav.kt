@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -12,7 +11,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -23,10 +25,12 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import de.rustymail.app.AppGraph
+import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
 import de.rustymail.app.einrichten.Kontoformular
+import de.rustymail.app.einstellungen.Aussehen
 import de.rustymail.app.einstellungen.EinstellungenAktionen
 import de.rustymail.app.einstellungen.EinstellungenScreen
 import de.rustymail.app.einstellungen.EinstellungenViewModel
@@ -35,15 +39,15 @@ import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
+import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
-import de.rustymail.app.lesen.OriginalAktionen
-import de.rustymail.app.lesen.OriginalScreen
-import de.rustymail.app.lesen.OriginalViewModel
+import de.rustymail.app.lesen.Gespraechsort
+import de.rustymail.app.lesen.Stapel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -54,6 +58,7 @@ import de.rustymail.app.schreiben.SchreibenViewModel
 import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
+import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
@@ -86,7 +91,6 @@ fun RustyMailNav(
                 entry<Route.Gespraech> { route -> Gespraech(graph, navigation, route) }
                 entry<Route.Schreiben> { route -> Schreiben(graph, navigation, route) }
                 entry<Route.Suche> { route -> Suche(graph, navigation, route) }
-                entry<Route.Original> { route -> Original(graph, navigation, route) }
                 entry<Route.Einstellungen> { Einstellungen(graph, navigation) }
                 entry<Route.Konto> { route -> Konto(graph, navigation, route) }
             },
@@ -106,7 +110,7 @@ private fun Start(navigation: AppViewModel) {
                 CircularProgressIndicator()
             } else {
                 Text(fehler, style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = navigation::starten) { Text("Noch einmal") }
+                Hauptknopf(onClick = navigation::starten) { Text("Noch einmal") }
             }
         }
     }
@@ -237,7 +241,22 @@ private fun Postfach(
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
             }
         }
-    PostfachScreen(zustand, aktionen)
+    PostfachScreen(zustand, aktionen) { NeuereFassung(graph) }
+}
+
+@Composable
+private fun NeuereFassung(graph: AppGraph) {
+    val fassung by graph.aktualisierung.neuere.collectAsStateWithLifecycle()
+    val stand by graph.installation.stand.collectAsStateWithLifecycle()
+    fassung?.let {
+        Aktualisierungshinweis(
+            fassung = it,
+            stand = stand,
+            darf = graph.uebergabe::erlaubt,
+            starten = { graph.installation.starten(it) },
+            abbrechen = graph.installation::abbrechen,
+        )
+    }
 }
 
 @Composable
@@ -248,8 +267,20 @@ private fun Gespraech(
 ) {
     val gespraech =
         viewModel {
-            GespraechViewModel(graph.kern, route.ordnerId, route.threadId, route.markiert, graph.quittungen::melden)
+            GespraechViewModel(
+                graph.kern,
+                Gespraechsort(route.ordnerId, route.threadId, route.markiert),
+                graph.ereignisse.alle,
+                graph.quittungen::melden,
+            )
         }
+    // Wieder oben im Stapel, also zurück aus der Schreibmaske.
+    val oben = navigation.stapel.lastOrNull() == route
+    var verdeckt by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(oben) {
+        if (oben && verdeckt) gespraech.lesestand.eigeneHolen()
+        verdeckt = !oben
+    }
     val zustand by gespraech.zustand.collectAsStateWithLifecycle()
     if (zustand.weg) LaunchedEffect(Unit) { navigation.zurueck() }
     val kontoId = route.ordnerId.substringBefore('/')
@@ -262,6 +293,8 @@ private fun Gespraech(
                     art: Schreibart,
                     nachricht: NachrichtAnsicht,
                 ) = navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, art, nachricht.id)))
+
+                override fun umklappen(schritt: (Stapel) -> Stapel) = gespraech.lesestand.umklappen(schritt)
 
                 override fun markieren() = gespraech.markieren()
 
@@ -277,13 +310,10 @@ private fun Gespraech(
 
                 override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
 
-                override fun original(nachricht: NachrichtAnsicht) =
-                    navigation.oeffnen(Route.Original(route.ordnerId, route.threadId, nachricht.id, nachricht.betreff))
-
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
             }
         }
-    GespraechScreen(route.betreff, zustand, aktionen)
+    GespraechScreen(route.betreff, zustand, aktionen, gespraech.bilder)
 }
 
 @Composable
@@ -349,29 +379,6 @@ private fun Suche(
 }
 
 @Composable
-private fun Original(
-    graph: AppGraph,
-    navigation: AppViewModel,
-    route: Route.Original,
-) {
-    val original = viewModel { OriginalViewModel(graph.kern, route.ordnerId, route.threadId, route.nachrichtId) }
-    val zustand by original.zustand.collectAsStateWithLifecycle()
-    val aktionen =
-        remember(original) {
-            object : OriginalAktionen {
-                override fun zurueck() = navigation.zurueck()
-
-                override fun fremdeLaden() = original.fremdeLaden()
-
-                override fun meldungGezeigt() = original.meldungGezeigt()
-
-                override fun anfrage(adresse: String) = original.anfrage(adresse)
-            }
-        }
-    OriginalScreen(route.betreff, zustand, aktionen)
-}
-
-@Composable
 private fun Einstellungen(
     graph: AppGraph,
     navigation: AppViewModel,
@@ -379,6 +386,7 @@ private fun Einstellungen(
     val einstellungen = viewModel { EinstellungenViewModel(graph.kern) }
     val konten by einstellungen.konten.collectAsStateWithLifecycle()
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
+    val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
@@ -392,6 +400,8 @@ private fun Einstellungen(
 
                 override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
 
+                override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
+
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
                     if (an) erlaubnis.fragen()
@@ -402,7 +412,13 @@ private fun Einstellungen(
                 override fun zurueck() = navigation.zurueck()
             }
         }
-    EinstellungenScreen(konten, modus, Meldestand(benachrichtigungen, erlaubnis.erteilt), aktionen)
+    EinstellungenScreen(
+        konten,
+        Aussehen(modus, farbschema),
+        Meldestand(benachrichtigungen, erlaubnis.erteilt),
+        graph.version,
+        aktionen,
+    )
 }
 
 @Composable
@@ -438,6 +454,8 @@ private fun Konto(
                 override fun formatiertWaehlen(formatiert: Boolean) = konto.formatiertWaehlen(formatiert)
 
                 override fun bilderUebernehmen() = konto.bilderUebernehmen()
+
+                override fun pruefen() = konto.pruefen()
 
                 override fun speichern() = konto.speichern()
 

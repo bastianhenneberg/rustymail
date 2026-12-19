@@ -4,12 +4,8 @@ import de.rustymail.app.einrichten.Kontoformular
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Signaturart
 
-/** Was „Konto bearbeiten" tun kann. */
-interface KontoAktionen {
-    fun aendern(aenderung: (Kontoformular) -> Kontoformular)
-
-    fun beschriftungAendern(text: String)
-
+/** Was sich an der Signatur eines Kontos tun lässt. */
+interface SignaturAktionen {
     fun signaturAendern(text: String)
 
     fun signaturartWaehlen(art: Signaturart)
@@ -20,10 +16,20 @@ interface KontoAktionen {
     /** Ein Bild in die Signatur, an die Schreibmarke. */
     fun bildEinfuegen(datei: Datei)
 
+    fun bilderUebernehmen()
+}
+
+/** Was „Konto bearbeiten" tun kann. */
+interface KontoAktionen : SignaturAktionen {
+    fun aendern(aenderung: (Kontoformular) -> Kontoformular)
+
+    fun beschriftungAendern(text: String)
+
     /** Neue Mails beginnen formatiert oder als reiner Text. */
     fun formatiertWaehlen(formatiert: Boolean)
 
-    fun bilderUebernehmen()
+    /** Meldet sich mit dem an, was im Formular steht; gespeichert wird nichts. */
+    fun pruefen()
 
     fun speichern()
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.kern.KontoAnsicht
 
@@ -35,8 +36,9 @@ import de.rustymail.kern.KontoAnsicht
 @Composable
 fun EinstellungenScreen(
     konten: List<KontoAnsicht>,
-    modus: Modus,
+    aussehen: Aussehen,
     meldestand: Meldestand,
+    version: String,
     aktionen: EinstellungenAktionen,
 ) {
     Scaffold(
@@ -70,24 +72,43 @@ fun EinstellungenScreen(
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Ueberschrift("Darstellung")
-            Column(Modifier.selectableGroup()) {
-                for ((wahl, name) in listOf(
-                    Modus.SYSTEM to "Wie das System",
-                    Modus.HELL to "Hell",
-                    Modus.DUNKEL to "Dunkel",
-                )) {
-                    ListItem(
-                        headlineContent = { Text(name) },
-                        leadingContent = { RadioButton(selected = modus == wahl, onClick = null) },
-                        modifier =
-                            Modifier.selectable(selected = modus == wahl, role = Role.RadioButton) {
-                                aktionen.darstellung(wahl)
-                            },
-                    )
-                }
-            }
+            Auswahl(
+                listOf(Modus.SYSTEM to "Wie das System", Modus.HELL to "Hell", Modus.DUNKEL to "Dunkel"),
+                aussehen.modus,
+                aktionen::darstellung,
+            )
+            Ueberschrift("Farbschema")
+            Auswahl(
+                listOf(Farbschema.STANDARD to "Standard", Farbschema.BIENENSTOCK to "Bienenstock"),
+                aussehen.farbschema,
+                aktionen::farbschema,
+            )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Benachrichtigungen(meldestand, aktionen)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Ueberschrift("Über RustyMail")
+            ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(version) })
+        }
+    }
+}
+
+/** Eines von mehreren; die Wahl gilt sofort. */
+@Composable
+private fun <T> Auswahl(
+    moeglich: List<Pair<T, String>>,
+    gewaehlt: T,
+    waehlen: (T) -> Unit,
+) {
+    Column(Modifier.selectableGroup()) {
+        for ((wahl, name) in moeglich) {
+            ListItem(
+                headlineContent = { Text(name) },
+                leadingContent = { RadioButton(selected = gewaehlt == wahl, onClick = null) },
+                modifier =
+                    Modifier.selectable(selected = gewaehlt == wahl, role = Role.RadioButton) {
+                        waehlen(wahl)
+                    },
+            )
         }
     }
 }

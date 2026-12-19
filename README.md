@@ -147,6 +147,32 @@ cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
 installiert: Eine Fassung, die nicht zur `uniffi`-Abhängigkeit passt, erzeugt
 Bindings, die kompilieren und zur Laufzeit falsch liegen.
 
+## Konto ohne Fenster einrichten (Desktop)
+
+```sh
+rustymail konto-einrichten <datei>   # Datei mit Rechten 600
+```
+
+Tut dasselbe wie „+ Konto hinzufügen“, braucht aber nur Datenverzeichnis und
+Schlüsselbund, kein Display. Die Datei hat `schluessel=wert`-Zeilen: `adresse`,
+`protokoll` (`imap`/`jmap`), `host` und `passwort` sind Pflicht;
+`beschriftung`, `absendername`, `port`, `benutzer`, `verschluesselung`
+(`tls`/`starttls`), `jmap_sitzung`, `smtp_host` und `smtp_port` gelten wie im
+Formular. Geprüft wird zuerst: Scheitert die Anmeldung oder gibt es die Adresse
+schon, ändert sich nichts. Das Passwort steht in keiner Ausgabe; die Datei
+danach selbst löschen (`shred -u`). Eine laufende App zeigt das Konto erst nach
+dem Neustart.
+
+```sh
+rustymail konto-passwort <datei>     # Datei mit Rechten 600
+```
+
+Erneuert nur das Passwort eines bestehenden Kontos, wie „Neues Passwort“ im
+Formular. Die Datei hat genau zwei Zeilen, `adresse=` und `passwort=`. Auch
+hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
+das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
+Browser-Anmeldung haben kein Passwort und werden abgelehnt.
+
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die
@@ -318,7 +344,9 @@ Leiste über der Tastatur (rollt waagerecht), Link-Prüfung aus dem Kern
 (`verweis_vervollstaendigen`). Einfügen: HTML über den Kern bereinigt, sonst
 Text; Kopieren aus dem Editor gibt schlichten Text. Bewahrte Blöcke stehen
 als eigene, nicht editierbare Karte (WebView wie das Signaturblatt) zwischen
-den Textstrecken. „Formatiert / Nur Text“ je Mail im Menü ⋮; hat der Text
+den Textstrecken. Der Text steht im selben Rahmen wie An und Betreff und
+füllt den Platz bis zur Leiste; leer steht „Nachricht“ darin
+(`Nachrichtenfeld.kt`, #11622). „Formatiert / Nur Text“ je Mail im Menü ⋮; hat der Text
 Formatierung, wird vorher gefragt.
 
 **Signatur** je Konto in den Kontoeinstellungen, Text oder HTML. Sie steht
@@ -396,7 +424,9 @@ Weg meldet).
 
 **Kein Browser im Fenster.** Der Mailtext wird selbst gezeichnet. Eine WebView
 brächte eine Skript-Laufzeit und einen eigenen Netzzugang in die Anzeige
-fremder Post.
+fremder Post. Das gilt für den Desktop. Android und iOS zeigen HTML-Mails in
+der WebView des Systems, der beides genommen ist (kein JavaScript, jede
+Anfrage beantwortet die App, siehe [docs/MOBIL.md](docs/MOBIL.md)).
 
 Die **Originalansicht** (seit Dezember 2026, `crates/mail-html`) zeichnet
 HTML-Mails so, wie der Absender sie gemeint hat — mit Blitz, also ohne
@@ -410,7 +440,8 @@ bleibt als Umschalter.
 Massstab ist Chromium ohne Netz in derselben Breite (#11523). Wo Blitz anders
 rechnet als ein Browser, gleicht `mail-html` vorab aus: HTML wird immer als
 HTML zerlegt, auch mit XHTML-Doctype; Prozenthöhen ohne feste Kette gelten
-als `auto`; Prozentbreiten von Zellen bleiben erhalten; Arial, Helvetica,
+als `auto`; Prozentbreiten von Zellen bleiben erhalten; eine Spalte wird nie
+schmaler als ihr längstes Wort, und eine mit 100 % nimmt den Rest; Arial, Helvetica,
 Times & Co. bekommen eine vorhandene Schrift derselben Gattung (nie Serif für
 Sans); nicht geladene Bilder mit Grösse behalten ihren Kasten samt Rahmen.
 Werkzeug zum Nachsehen: `cargo run -p mail-html --example abbild -- <datei>
@@ -428,6 +459,39 @@ mitbringt (`prefers-color-scheme: dark` oder `color-scheme` mit `dark`). Alle
 anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzudrehen macht
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
+
+**Farbschema** (Einstellungen → Darstellung → Farbschema): „Standard“ (Vorgabe)
+oder „Bienenstock“ mit Honig als Akzent, beide hell und dunkel. Die Wahl steht
+in `<Datenverzeichnis>/farbschema`. In „Bienenstock“ heißt Honig: hier handeln,
+hier bist du, das ist neu. Orange ist gemerkt oder Achtung, Rot ein Fehler,
+Blau ein Verweis. Auf hellem Grund ist Honig nur Fläche; als Schrift steht dort
+ein dunkles Gold.
+
+Die Farben von „Bienenstock“ stehen nur in `farben/bienenstock.json`, im
+Theme-Format von gpui-component. Der Desktop liest die Datei direkt
+(`farbschema.rs`), die Werte für Android (`ui/Bienenstock.kt`) und iOS
+(`Bienenstock.swift`, noch ohne Auswahl) sind daraus erzeugt. Nach einer Änderung
+neu erzeugen, sonst wird `cargo test` rot:
+`FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop werte_passen`. Desktop und
+Android prüfen ihre Textpaare auf Kontrast (WCAG AA).
+
+Auf Android steht die Wahl unter Einstellungen → Farbschema, in der Datei
+`farbschema` neben `darstellung`. „Standard“ sind dort ab Android 12 die Farben
+des Hintergrundbilds, davor die eigenen. `ui/Thema.kt` ordnet die Farben von
+„Bienenstock“ den Rollen von Material 3 zu; was Material nicht kennt (Hauptknopf,
+Zähler, Verweis, Suchtreffer …), steht in `Zusatzfarben`.
+
+**Absenderbild** (#11648): Vor jeder Zeile der Mailliste und der Suche steht ein
+Kreis mit den Initialen des Absenders. Initialen und Farbe rechnet der Kern
+(`mail-core/src/absenderbild.rs`), die Oberflächen zeichnen nur. Die Farbe
+hängt allein an der Adresse und ist auf jedem Gerät dieselbe; die Palette gilt
+in allen Farbschemata, ihre Reihenfolge darf sich nicht ändern. Im Gespräch
+zählt der letzte fremde Absender, in „Gesendet“ und „Entwürfe“ der Empfänger.
+Den legt der Abgleich mit ab (`nachrichten.empfaenger`, Fassung 11); ältere Mails
+trägt der Kern aus ihrer Rohfassung nach. Daneben stehen Namen, sonst Adressen,
+nie man selbst: einer ganz, zwei als „Eva Klein, Max M.“, ab drei nur Vornamen,
+in „Gesendet“ mit „An:“ davor (`mail-core/src/gegenueber.rs`). Es wird nichts
+aus dem Netz geladen — ein Logo oder Foto verriete, von wem man Post bekommt.
 
 **Neue Post kommt von selbst.** Ein Beobachter je Konto (`Kern::beobachten`,
 `crates/mail-core/src/beobachter.rs`) hört auf die Klingel des Servers — IMAP
@@ -498,6 +562,35 @@ Kopfzeilen im Bestand, die ersten zehn samt Text, und das Ergebnis kommt aus
 derselben lokalen Suche — es gibt nur eine Darstellung. Ein Ordner, der die
 Suche ablehnt oder dessen UIDVALIDITY nicht zum Bestand passt, steht in
 `Suchergebnis::nicht_durchsucht` und bricht die Suche nicht ab.
+
+## Android: neue Versionen
+
+Die App aktualisiert sich über die Releases dieses Repos. Kommt sie nach vorn,
+fragt sie (beim Start, danach höchstens alle sechs Stunden) die Release-Liste
+bei `api.github.com` ab: ohne Anmeldung, ohne Angaben zu Gerät oder Konto, still
+bei Fehlern. Gibt es eine höhere Version, steht über der Mailliste „Neue Version
+x.y.z“ mit „Aktualisieren“. Es zählen nur Releases mit dem Tag
+`android-v<version>` und der Datei `rustymail-android.apk`, andere (etwa für den
+Desktop) stören nicht. Ein Bau ohne Versionsnummer heißt nach seinem Commit und
+fragt nie.
+
+„Aktualisieren“ lädt das APK in die App, prüft es und übergibt es an Android;
+dort ist nur noch die Frage des Systems zu bestätigen. Dafür hat die App seit
+#11647 das Recht `REQUEST_INSTALL_PACKAGES`. Beim ersten Mal führt sie in die
+Einstellung „Unbekannte Apps installieren“ und lädt nach der Rückkehr von selbst.
+Geladen wird nur über https von GitHub, auch nach jeder Weiterleitung. An Android
+geht nur ein APK mit demselben Paketnamen, demselben Zertifikat und einem höheren
+`versionCode` als die laufende App. Einzelheiten: [docs/MOBIL.md](docs/MOBIL.md).
+
+```sh
+apps/android/release.sh 0.2.0                      # Trockenlauf: baut, prüft, zeigt
+apps/android/release.sh 0.2.0 --veroeffentlichen   # dasselbe, dann Release und Tag
+```
+
+Das Skript baut über `build.sh` mit allen Prüfungen und lässt nur ein APK durch,
+das Version, `versionCode` und das Zertifikat der installierten App trägt. Es
+braucht den Upload-Schlüssel ([docs/MOBIL.md](docs/MOBIL.md)), einen Commit, der
+schon bei GitHub liegt, und eine höhere Version als beim letzten Release.
 
 ## AI Brain
 

@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -41,6 +40,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Protokoll
 
@@ -92,7 +92,7 @@ fun EinrichtenScreen(
             zustand.meldung?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
-            Button(
+            Hauptknopf(
                 onClick = aktionen::anlegen,
                 enabled = !zustand.laeuft && zustand.imBrowser == null,
                 modifier = Modifier.fillMaxWidth(),

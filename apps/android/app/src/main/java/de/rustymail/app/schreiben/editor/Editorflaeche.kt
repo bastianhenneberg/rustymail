@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Abschottung
 import de.rustymail.app.lesen.Mailblatt
+import de.rustymail.app.ui.zusatzfarben
 
 /**
  * Die Schreibfläche des formatierten Editors: Textfelder und dazwischen
@@ -154,6 +155,7 @@ private fun Textteil(
     fokus: FocusRequester?,
 ) {
     val farben = MaterialTheme.colorScheme
+    val verweisfarbe = zusatzfarben.verweis
     val dunkel = isSystemInDarkTheme()
     val dichte = LocalDensity.current
     val schrift = MaterialTheme.typography.bodyLarge
@@ -168,7 +170,7 @@ private fun Textteil(
                 schrift = schrift.fontSize.value,
                 zeilenhoehe = schrift.lineHeight,
                 dichte = dichte,
-                verweisfarbe = farben.primary,
+                verweisfarbe = verweisfarbe,
                 markenfarbe = farben.onSurfaceVariant,
                 textfarbe = farben.onSurface,
                 dunkel = dunkel,

@@ -12,8 +12,9 @@ import java.io.IOException
  * schon einmal um die Erlaubnis gefragt wurde — gefragt wird nur einmal.
  */
 class Benachrichtigungen(
-    private val datei: File,
+    datei: File,
 ) {
+    private val speicher = Wortdatei(datei)
     private val fluss = MutableStateFlow(lesen())
     val an: StateFlow<Boolean> = fluss.asStateFlow()
 
@@ -21,17 +22,9 @@ class Benachrichtigungen(
 
     val gefragt: Boolean get() = gefragtMarke.isFile
 
-    /** Über eine Zwischendatei: Ein Abbruch mitten im Schreiben lässt die alte stehen. */
     fun setzen(an: Boolean) {
         fluss.value = an
-        try {
-            datei.parentFile?.mkdirs()
-            val zwischen = File(datei.path + ".neu")
-            zwischen.writeText(if (an) AN else AUS)
-            if (!zwischen.renameTo(datei)) zwischen.delete()
-        } catch (_: IOException) {
-            // Gilt dann bis zum nächsten Start; die Wahl ist nicht verloren, nur nicht gemerkt.
-        }
+        speicher.schreiben(if (an) AN else AUS)
     }
 
     fun gefragtMerken() {
@@ -43,15 +36,7 @@ class Benachrichtigungen(
         }
     }
 
-    private fun lesen(): Boolean {
-        val wort =
-            try {
-                datei.takeIf { it.isFile }?.readText()?.trim()
-            } catch (_: IOException) {
-                null
-            }
-        return wort != AUS
-    }
+    private fun lesen(): Boolean = speicher.lesen() != AUS
 
     private companion object {
         const val AN = "an"

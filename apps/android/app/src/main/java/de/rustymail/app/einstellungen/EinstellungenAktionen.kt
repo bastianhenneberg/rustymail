@@ -1,6 +1,13 @@
 package de.rustymail.app.einstellungen
 
+import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
+
+/** Wie die App aussieht. */
+data class Aussehen(
+    val modus: Modus,
+    val farbschema: Farbschema,
+)
 
 /** Ob neue Post sich meldet, und ob Android das erlaubt. */
 data class Meldestand(
@@ -15,6 +22,8 @@ interface EinstellungenAktionen {
     fun kontoHinzufuegen()
 
     fun darstellung(modus: Modus)
+
+    fun farbschema(schema: Farbschema)
 
     /** Neue Post melden, wenn die App nicht vorn ist. */
     fun benachrichtigungen(an: Boolean)

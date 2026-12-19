@@ -12,6 +12,9 @@ interface GespraechAktionen {
         nachricht: NachrichtAnsicht,
     )
 
+    /** Auf- und zuklappen: Nachrichten, Bündel, Verlauf, Signatur. */
+    fun umklappen(schritt: (Stapel) -> Stapel)
+
     fun markieren()
 
     fun ungelesen()
@@ -25,9 +28,6 @@ interface GespraechAktionen {
     fun ordnerHolen()
 
     fun verschieben(nachOrdnerId: String)
-
-    /** Eine HTML-Mail im Original zeigen. */
-    fun original(nachricht: NachrichtAnsicht)
 
     fun meldungGezeigt()
 }

@@ -210,7 +210,7 @@ impl Postfach {
             return zeile;
         }
         let theme = cx.theme();
-        let (leuchten, rand) = (theme.primary.opacity(0.18), theme.primary);
+        let (leuchten, rand) = (theme.primary.opacity(0.18), theme.list_active_border);
         let ziel = ordner.id.clone();
         let name = crate::ordner_anzeigename(ordner);
         let pruefen = ordner.id.clone();

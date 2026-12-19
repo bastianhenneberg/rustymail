@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.Block
 import de.rustymail.kern.Koerper
@@ -36,8 +37,7 @@ import de.rustymail.kern.Koerper
 /**
  * Der Textkörper einer Nachricht, schlicht: das flache Dokument des Kerns,
  * mit Compose gezeichnet. Keine WebView, kein Netz — fremde Bilder stehen
- * als Platzhalter da. Die Originalansicht des HTML kommt in einem späteren
- * Schritt.
+ * als Platzhalter da. HTML zeigt die Leseansicht sonst im [Originalblatt].
  *
  * [verweis] bekommt jede angetippte Adresse; die Oberfläche fragt, bevor sie
  * etwas öffnet.
@@ -147,7 +147,7 @@ private fun text(
     abschnitte: List<Abschnitt>,
     verweis: (String) -> Unit,
 ): AnnotatedString {
-    val linkfarbe = MaterialTheme.colorScheme.primary
+    val linkfarbe = zusatzfarben.verweis
     return buildAnnotatedString {
         abschnitte.forEach { abschnitt ->
             val stil =

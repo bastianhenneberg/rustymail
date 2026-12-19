@@ -43,4 +43,8 @@ mail-core = { path = ".", features = ["test-support"] }
 # zu verbrauchen.
 mail-proto = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+# Der Mitschnitt in `gesendet_gegen_greenmail` liest den IMAP-Klartext
+# mit; beide stecken über mail-proto schon im Baum.
+rustls.workspace = true
+tokio-rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "net", "io-util"] }

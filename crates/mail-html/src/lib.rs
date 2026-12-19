@@ -21,6 +21,11 @@
 //! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
 
 mod auswahl;
+mod hinting;
+mod vorgabeschrift;
+
+pub use vorgabeschrift::{Gattung, Vorgabeschrift};
+mod zeilenhoehe;
 
 pub use auswahl::{Auswahlschritt, Ort, Verweis};
 /// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
@@ -52,6 +57,11 @@ pub const KACHELHOEHE: u32 = 1024;
 /// sondern ein Angriff auf den Speicher.
 pub const HOECHSTE_HOEHE: u32 = 60_000;
 
+/// Abstand der Mail zum Rand der Lesespalte, ringsum, in logischen Punkten —
+/// wie der Webmailer (`p-4` um den Rahmen der Mail). Ohne ihn klebt die
+/// Mail oben und links an der Kante der Spalte.
+pub const RAND: f32 = 16.0;
+
 /// Was die Oberfläche zum Zeichnen mitgibt.
 #[derive(Clone)]
 pub struct Auftrag {
@@ -69,6 +79,15 @@ pub struct Auftrag {
     /// ([`kuendigt_dunkel_an`]); sonst bleibt sie hell, auf ihrem eigenen
     /// weissen Papier — so, wie sie geschrieben wurde.
     pub dunkel: bool,
+    /// Abstand ringsum in logischen Punkten ([`RAND`] in der Leseansicht,
+    /// 0 für eine Vorschau, die selbst einen Rahmen hat). Der Grund der
+    /// Mail reicht trotzdem bis an die Kanten; nur ihr Inhalt rückt ein.
+    /// Passt die Mail mit dem vollen Abstand nicht in die Spalte, wird er
+    /// links und rechts kleiner, bis sie passt ([`Seite::rand_einpassen`]) — ein Abstand soll
+    /// nie der Grund für waagerechtes Rollen sein.
+    pub rand: f32,
+    /// Die Schrift für Mails, die keine nennen (Einstellung, #11585).
+    pub vorgabeschrift: Vorgabeschrift,
 }
 
 /// Ein Streifen fertiger Pixel.
@@ -416,6 +435,24 @@ impl Befehl {
     }
 }
 
+/// Der Abstand, mit dem eine [`Seite`] gebaut wird: oben und unten der
+/// gewünschte, links und rechts der eingepasste ([`Seite::rand_einpassen`]).
+#[derive(Clone, Copy)]
+struct Abstand {
+    gewuenscht: f32,
+    seitlich: f32,
+}
+
+/// Was die Oberfläche für eine Seite wünscht ([`Auftrag::dunkel`],
+/// [`Auftrag::vorgabeschrift`]).
+struct Wunsch {
+    dunkel: bool,
+    vorgabeschrift: Vorgabeschrift,
+    /// Ohne das Blatt [`umbruch`]: Ein Wort bricht dann nur, wo ein Browser
+    /// es bräche. Nur zum Messen ([`Seite::mindestbreiten`]).
+    ganze_woerter: bool,
+}
+
 /// Ein zerlegtes, gelayoutetes Dokument samt dem, woraus es entstand.
 struct Seite {
     dokument: BaseDocument,
@@ -428,6 +465,14 @@ struct Seite {
     dunkel: bool,
     /// Was die Oberfläche wollte — ändert es sich, wird neu gebaut.
     dunkel_gewuenscht: bool,
+    /// Der Abstand links und rechts, mit dem gebaut wurde: der gewünschte,
+    /// oder weniger, wenn die Mail sonst nicht in die Spalte passt. Oben
+    /// und unten gilt immer der gewünschte.
+    rand: f32,
+    /// Was die Oberfläche wollte ([`Auftrag::rand`]).
+    rand_gewuenscht: f32,
+    /// Die Schrift für Mails ohne Schriftangabe ([`Auftrag::vorgabeschrift`]).
+    vorgabeschrift: Vorgabeschrift,
     fehlende: Vec<String>,
     /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
     hoehe_px: u32,
@@ -445,16 +490,102 @@ struct Seite {
 impl Seite {
     fn neu(auftrag: &Auftrag) -> Self {
         let skala = skala(auftrag.skala);
+        let rand = randbreite(auftrag.rand);
         let mut seite = Self::bauen(
             auftrag.html.clone(),
             auftrag.bilder.clone(),
             breite_px(auftrag.breite, skala),
             skala,
-            auftrag.dunkel,
+            Wunsch {
+                dunkel: auftrag.dunkel,
+                vorgabeschrift: auftrag.vorgabeschrift.clone(),
+                ganze_woerter: false,
+            },
             Vec::new(),
+            Abstand {
+                gewuenscht: rand,
+                seitlich: rand,
+            },
         );
         seite.retten();
+        seite.rand_einpassen();
         seite
+    }
+
+    /// Dasselbe Dokument frisch gebaut und geprüft, mit anderem Abstand.
+    fn mit_rand(&self, rand: f32) -> Self {
+        let mut neu = Self::bauen(
+            self.html.clone(),
+            self.bilder.clone(),
+            self.breite_px,
+            self.skala,
+            self.wunsch(),
+            Vec::new(),
+            Abstand {
+                gewuenscht: self.rand_gewuenscht,
+                seitlich: rand,
+            },
+        );
+        neu.retten();
+        neu.zuletzt = self.zuletzt;
+        neu
+    }
+
+    /// Wie breit die Mail samt Abstand links UND rechts ist. Das
+    /// `scroll_width` der Wurzel taugt dafür nicht allein: Es ist nie kleiner
+    /// als die Spalte und zählt den rechten Innenabstand nicht mit — eine
+    /// Mail, die in ihn hineinragt, stünde rechts an der Kante. Deshalb die
+    /// rechte Kante der Kinder (`body`) und der rechte Abstand dazu.
+    fn noetige_breite(&self) -> f32 {
+        let wurzel = self.dokument.root_element();
+        let kinder = wurzel
+            .children
+            .iter()
+            .filter_map(|&kind| self.dokument.get_node(kind))
+            .filter(|kind| kind.is_element())
+            .map(|kind| kind.absolute_position(0.0, 0.0).x + kind.scroll_width())
+            .fold(0.0, f32::max);
+        (kinder + self.rand).max(wurzel.scroll_width())
+    }
+
+    /// Breiter als die Spalte (ein Punkt Spielraum wie [`zeichenbreite`]).
+    fn zu_breit(&self) -> bool {
+        self.noetige_breite() > self.breite_px as f32 / self.skala + 1.0
+    }
+
+    /// Den Abstand so wählen, dass er kein waagerechtes Rollen erzeugt.
+    ///
+    /// Eine Mail mit fester Breite (600 Punkte) in einer Spalte von 610
+    /// passte ohne Abstand hinein; mit 16 links und rechts nicht mehr. Dann
+    /// gilt seitlich der Abstand, der noch Platz hat. Passt sie auch ohne
+    /// nicht, bleibt es dort bei 0: Gerollt wird dann wie vorher, nur nicht
+    /// wegen des Abstands.
+    ///
+    /// Der Abstand steht in einem UA-Blatt; ändern heisst neu bauen. Das
+    /// trifft nur Mails, die knapp nicht passen.
+    fn rand_einpassen(&mut self) {
+        if self.rand != self.rand_gewuenscht {
+            *self = self.mit_rand(self.rand_gewuenscht);
+        }
+        if self.rand == 0.0 || !self.zu_breit() {
+            return;
+        }
+        // Um so viel ist die Mail mit vollem Abstand zu breit; links und
+        // rechts je die Hälfte weniger.
+        let spalte = self.breite_px as f32 / self.skala;
+        let ueber = self.noetige_breite() - spalte;
+        let ohne = self.mit_rand(0.0);
+        if ohne.zu_breit() {
+            *self = ohne;
+            return;
+        }
+        let rand = (self.rand - (ueber / 2.0).ceil()).clamp(0.0, self.rand_gewuenscht);
+        if rand < 1.0 {
+            *self = ohne;
+            return;
+        }
+        let mit = self.mit_rand(rand);
+        *self = if mit.zu_breit() { ohne } else { mit };
     }
 
     /// Ein frisches Dokument, auf Wunsch schon VOR dem ersten Layout
@@ -466,11 +597,35 @@ impl Seite {
         bilder: HashMap<String, Arc<Vec<u8>>>,
         breite_px: u32,
         skala: f32,
-        dunkel_gewuenscht: bool,
+        wunsch: Wunsch,
         markiert: Vec<Markierung>,
+        abstand: Abstand,
     ) -> Self {
+        let Wunsch {
+            dunkel: dunkel_gewuenscht,
+            vorgabeschrift: vorgabe,
+            ganze_woerter,
+        } = wunsch;
+        let Abstand {
+            gewuenscht: rand_gewuenscht,
+            seitlich: rand,
+        } = abstand;
         let dunkel = dunkel_gewuenscht && kuendigt_dunkel_an(&html);
         let anbieter = Arc::new(OhneNetz::neu(&bilder));
+        let mut blaetter = vec![
+            UserAgentStylesheet::default_sheet(),
+            vorgabeschrift::blatt(&vorgabe),
+            tabellenhilfe().clone(),
+            ausrichtung().clone(),
+            dunkle_vorgaben().clone(),
+            linien().clone(),
+        ];
+        if !ganze_woerter {
+            blaetter.push(umbruch().clone());
+        }
+        if rand_gewuenscht > 0.0 {
+            blaetter.push(randblatt(rand_gewuenscht, rand));
+        }
         let konfiguration = DocumentConfig {
             viewport: Some(Viewport::new(
                 breite_px,
@@ -482,13 +637,7 @@ impl Seite {
             base_url: Some("about:blank".to_owned()),
             net_provider: Some(anbieter.clone() as Arc<dyn NetProvider>),
             font_ctx: Some(schriften()),
-            ua_stylesheets: vec![
-                UserAgentStylesheet::default_sheet(),
-                tabellenhilfe().clone(),
-                dunkle_vorgaben().clone(),
-                umbruch().clone(),
-                linien().clone(),
-            ],
+            ua_stylesheets: blaetter,
             ..DocumentConfig::default()
         };
 
@@ -503,6 +652,15 @@ impl Seite {
         }
         // Der Anbieter antwortet sofort; die Antworten liegen danach in der
         // Warteschlange des Dokuments, und `resolve` arbeitet sie ab.
+        // Zeilenhöhen wie in Thunderbird: Dafür reichen die Stile (Schrift
+        // und Grösse je Element); das Layout danach rechnet schon damit.
+        dokument.resolve_stylist(0.0);
+        // Schrift wie in Thunderbird: Listen ohne Gattung enden serifenlos.
+        // Die Zeilenhöhe hängt an der Schrift, also vorher neu berechnen.
+        if vorgabeschrift::gattung_nachtragen(&mut dokument, &vorgabe) {
+            dokument.resolve_stylist(0.0);
+        }
+        zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
         dokument.resolve_at_time_origin();
         Self {
             dokument,
@@ -512,6 +670,9 @@ impl Seite {
             skala,
             dunkel,
             dunkel_gewuenscht,
+            rand,
+            rand_gewuenscht,
+            vorgabeschrift: vorgabe,
             fehlende: anbieter.fehlende(),
             hoehe_px: 0,
             zeichen_px: 0,
@@ -520,11 +681,22 @@ impl Seite {
         }
     }
 
+    /// Was die Oberfläche wollte, für einen Neubau.
+    fn wunsch(&self) -> Wunsch {
+        Wunsch {
+            dunkel: self.dunkel_gewuenscht,
+            vorgabeschrift: self.vorgabeschrift.clone(),
+            ganze_woerter: false,
+        }
+    }
+
     /// Dasselbe HTML mit denselben Bildern: dann reicht neu auslegen.
     fn passt(&self, auftrag: &Auftrag) -> bool {
         (Arc::ptr_eq(&self.html, &auftrag.html) || *self.html == *auftrag.html)
             && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
             && self.dunkel_gewuenscht == auftrag.dunkel
+            && self.rand_gewuenscht == randbreite(auftrag.rand)
+            && self.vorgabeschrift == auftrag.vorgabeschrift
     }
 
     /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
@@ -539,12 +711,14 @@ impl Seite {
         debug_assert!(self.markiert.is_empty());
         let mut markieren = tabellen_pruefen(&self.dokument);
         markieren.extend(hoehen_pruefen(&self.dokument));
-        markieren.extend(breiten_pruefen(&self.dokument));
+        let mindest = self.mindestbreiten(&markieren);
+        markieren.extend(breiten_pruefen(&self.dokument, &mindest));
         if !markieren.is_empty() && !self.markiert_bauen(markieren) {
             return;
         }
         for _ in 0..3 {
-            let mehr = ueberlauf_pruefen(&self.dokument);
+            let mut mehr = ueberlauf_pruefen(&self.dokument);
+            mehr.extend(umfluss_pruefen(&self.dokument));
             if mehr.is_empty() {
                 break;
             }
@@ -554,6 +728,116 @@ impl Seite {
                 break;
             }
         }
+    }
+
+    /// Wie breit jede Spalte mindestens sein muss, damit kein Wort zerfällt:
+    /// das längste Wort, das breiteste Bild, die innere Tabelle, samt Polster
+    /// und Rahmen. Nur für Tabellen, bei denen [`breiten_pruefen`] es braucht.
+    ///
+    /// Blitz sagt es selbst: In einem zweiten Dokument sind diese Tabellen
+    /// einen Punkt breit und ihre Zellen ohne eigene Breite. Enger als ihr
+    /// Inhalt werden die Spalten dabei nicht; was dasteht, ist die
+    /// Mindestbreite. (`width: min-content` nimmt Blitz für Tabellen nicht an,
+    /// es rechnet dann ohne Umbruch.) Dort fehlt das Blatt [`umbruch`], denn
+    /// mit `overflow-wrap: anywhere` wäre jedes Wort so schmal wie sein
+    /// breitester Buchstabe.
+    ///
+    /// Eine so gemessene Tabelle in einer anderen zählt dort nur einen Punkt.
+    /// Ihr Bedarf kommt deshalb danach dazu, von innen nach aussen.
+    ///
+    /// Passen die Mindestbreiten zusammen nicht auf die Seite, fehlt die
+    /// Tabelle in der Antwort: Dann steht ein Wurm darin, und der wird
+    /// umbrochen (Bug #1849), statt die Mail zu dehnen.
+    fn mindestbreiten(&self, markiert: &[Markierung]) -> HashMap<NodeId, Vec<f32>> {
+        let tabellen = messtabellen(&self.dokument);
+        if tabellen.is_empty() {
+            return HashMap::new();
+        }
+        let mut markieren = markiert.to_vec();
+        for &tabelle in &tabellen {
+            markieren.push((
+                tabelle,
+                "style",
+                stil_mit(
+                    &self.dokument,
+                    tabelle,
+                    "width: 1px !important; min-width: 0 !important",
+                ),
+            ));
+            for zelle in tabellenraster(&self.dokument, tabelle).iter().flatten() {
+                if zelle.breite != Zellbreite::Keine {
+                    markieren.push((
+                        zelle.knoten,
+                        "style",
+                        stil_mit(&self.dokument, zelle.knoten, "width: auto !important"),
+                    ));
+                }
+            }
+        }
+        let messung = Self::bauen(
+            self.html.clone(),
+            self.bilder.clone(),
+            self.breite_px,
+            self.skala,
+            Wunsch {
+                ganze_woerter: true,
+                ..self.wunsch()
+            },
+            markieren,
+            Abstand {
+                gewuenscht: self.rand_gewuenscht,
+                seitlich: self.rand,
+            },
+        );
+        let platz = self.breite_px as f32 / self.skala - 2.0 * self.rand;
+        let mut alle: HashMap<NodeId, Vec<f32>> = HashMap::new();
+        // Zelle → was die gemessenen Tabellen darin mindestens brauchen.
+        let mut innen: HashMap<NodeId, f32> = HashMap::new();
+        // Rückwärts in Dokumentreihenfolge: innere Tabellen vor äusseren.
+        for tabelle in tabellen.into_iter().rev() {
+            let mut breiten: Vec<f32> = Vec::new();
+            // Das Raster aus dem eigenen Dokument: Im Messdokument sind die
+            // Breiten der Zellen überdeckt, die Knoten dieselben.
+            for zelle in tabellenraster(&self.dokument, tabelle)
+                .iter()
+                .flatten()
+                .filter(|zelle| zelle.spanne == 1)
+            {
+                if breiten.len() <= zelle.spalte {
+                    breiten.resize(zelle.spalte + 1, 0.0);
+                }
+                let gemessen = messung
+                    .dokument
+                    .get_node(zelle.knoten)
+                    .map_or(0.0, |knoten| knoten.unrounded_layout().size.width);
+                let noetig = gemessen.max(innen.get(&zelle.knoten).copied().unwrap_or(0.0));
+                // Aufgerundet: Ein Hundertstel zu wenig, und der letzte
+                // Buchstabe steht allein.
+                breiten[zelle.spalte] = breiten[zelle.spalte].max(noetig.ceil());
+            }
+            // Den Bedarf an jede Zelle weiterreichen, in der die Tabelle
+            // steht, samt Polster und Rahmen auf dem Weg dorthin.
+            let mut bedarf: f32 = breiten.iter().sum();
+            let mut knoten = Some(tabelle);
+            while let Some(aktuell) = knoten.and_then(|knoten| messung.dokument.get_node(knoten)) {
+                let layout = aktuell.unrounded_layout();
+                bedarf += layout.padding.left
+                    + layout.padding.right
+                    + layout.border.left
+                    + layout.border.right;
+                if matches!(
+                    tagname(&messung.dokument, aktuell.id).as_deref(),
+                    Some("td" | "th")
+                ) {
+                    let bisher = innen.entry(aktuell.id).or_default();
+                    *bisher = bisher.max(bedarf);
+                }
+                knoten = aktuell.parent;
+            }
+            alle.insert(tabelle, breiten);
+        }
+        alle.retain(|_, breiten| breiten.iter().sum::<f32>() <= platz);
+        alle
     }
 
     /// Baut das Dokument mit diesen Markierungen neu. Falsch, wenn die
@@ -569,8 +853,12 @@ impl Seite {
             self.bilder.clone(),
             self.breite_px,
             self.skala,
-            self.dunkel_gewuenscht,
+            self.wunsch(),
             markieren.clone(),
+            Abstand {
+                gewuenscht: self.rand_gewuenscht,
+                seitlich: self.rand,
+            },
         );
         let gleich = markieren
             .iter()
@@ -609,14 +897,19 @@ impl Seite {
                     self.bilder.clone(),
                     breite_px,
                     skala,
-                    self.dunkel_gewuenscht,
+                    self.wunsch(),
                     Vec::new(),
+                    Abstand {
+                        gewuenscht: self.rand_gewuenscht,
+                        seitlich: self.rand_gewuenscht,
+                    },
                 );
                 self.zuletzt = zuletzt;
             }
             if self.markiert.is_empty() {
                 self.retten();
             }
+            self.rand_einpassen();
         }
         self.dokument
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
@@ -901,13 +1194,30 @@ fn hoehen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
 ///    `min(Summe, 100%)` und den Zellen ihren Anteil daran in Prozent —
 ///    dieselbe Breite, wo Platz ist, und anteilig weniger, wo nicht.
 ///
+/// 4. **Feste Breiten halten auch gegen den Inhalt.** `width:24px` ist im
+///    Browser ein Wunsch; schmaler als ihr längstes Wort wird eine Spalte nie.
+///    GitHub gibt der Spalte „Status“ 24 Punkte samt 16 Punkten Polster — bei
+///    Blitz stand dort ein Buchstabe je Zeile (#11620). Die Breite wird auf
+///    die Mindestbreite aus [`Seite::mindestbreiten`] gehoben.
+/// 5. **`width:100%` an einer Zelle** heisst im Browser: den ganzen Rest. Die
+///    anderen Spalten werden so schmal, wie ihr Inhalt es zulässt. Blitz
+///    verteilte stattdessen nach Inhalt (GitHub, Spalte „Job“).
+/// 6. **Die Tabelle hat das letzte Wort.** Nennt sie `width:580px` und ihre
+///    Zelle 564 samt zweimal 16 Punkten Polster, bleibt es im Browser bei 580;
+///    die Zelle gibt nach. Bei Blitz wurden es 596 (Foundation-Vorlage von
+///    Hetzner, Bug #1911); dasselbe gilt für eine Tabelle mit `width:100%`. Jede Spalte gibt anteilig nach, keine unter ihre
+///    Mindestbreite.
+///
 /// Gesetzt wird jeweils die Zelle der ERSTEN Zeile; nur die liest Blitz.
 /// Nicht angefasst wird, was ein Browser anders auflösen würde, als Blitz es
 /// mit einer festen Spur kann: Zellen mit `nowrap` und Prozent (der Kniff
 /// „1 % und kein Umbruch“ heisst: so schmal wie der Inhalt), Spalten, deren
 /// Prozente zusammen über 100 gehen, Prozente in Tabellen ohne eigene
 /// Breite, und eine erste Zeile mit `colspan` an der Stelle.
-fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+fn breiten_pruefen(
+    dokument: &BaseDocument,
+    mindest: &HashMap<NodeId, Vec<f32>>,
+) -> Vec<Markierung> {
     use style::computed_values::table_layout::T as Tabellenlayout;
     use style::values::computed::Size;
     let mut tabellen = Vec::new();
@@ -968,6 +1278,86 @@ fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
                 .iter()
                 .find(|zelle| zelle.spalte == spalte && zelle.spanne == 1)
         };
+
+        let mindest = mindest
+            .get(&tabelle)
+            .filter(|breiten| breiten.len() == spalten);
+        // Eine Spalte, die den ganzen Rest will, und sonst keine Prozente.
+        let rest_spalte = prozent
+            .iter()
+            .position(|&anteil| anteil >= 1.0)
+            .filter(|_| prozent.iter().filter(|&&anteil| anteil > 0.0).count() == 1);
+        if let (true, Some(rest), Some(mindest)) = (eigene_breite, rest_spalte, mindest)
+            && spalten > 1
+            && (0..spalten).all(|spalte| erste_zelle(spalte).is_some())
+        {
+            let andere: f32 = mindest.iter().sum::<f32>() - mindest[rest];
+            for zelle in erste {
+                let breite = if zelle.spalte == rest {
+                    format!(
+                        "width: max({:.2}px, calc(100% - {:.2}px)) !important",
+                        mindest[rest],
+                        andere + abstaende
+                    )
+                } else {
+                    festbreite(zelle, mindest[zelle.spalte])
+                };
+                markieren.push((
+                    zelle.knoten,
+                    "style",
+                    stil_mit(dokument, zelle.knoten, &breite),
+                ));
+            }
+            continue;
+        }
+
+        // Feste Spalten, die schmaler sind als ihr Inhalt.
+        if let Some(mindest) = mindest {
+            for zelle in erste.iter().filter(|zelle| zelle.spanne == 1) {
+                let noetig = mindest[zelle.spalte];
+                if matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0 && px + zelle.zugabe + 0.5 < noetig)
+                {
+                    laenge[zelle.spalte] = laenge[zelle.spalte].max(noetig - zelle.zugabe);
+                    markieren.push((
+                        zelle.knoten,
+                        "style",
+                        stil_mit(dokument, zelle.knoten, &festbreite(zelle, noetig)),
+                    ));
+                }
+            }
+        }
+
+        // Feste Spalten, die zusammen mehr wollen, als die Tabelle sich gibt.
+        if let Some(mindest) = mindest
+            && eigene_breite
+            && prozent.iter().all(|&anteil| anteil == 0.0)
+            && erste.len() == spalten
+            && erste
+                .iter()
+                .all(|zelle| matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0))
+        {
+            let wunsch: Vec<f32> = erste
+                .iter()
+                .map(|zelle| (laenge[zelle.spalte] + zelle.zugabe).max(mindest[zelle.spalte]))
+                .collect();
+            let summe: f32 = wunsch.iter().sum();
+            let enge: f32 = mindest.iter().sum();
+            let innen = zustehende_breite(dokument, tabelle) - abstaende;
+            if innen > 0.0 && summe > innen + 0.5 && enge <= innen && summe > enge {
+                let teil = (innen - enge) / (summe - enge);
+                for (zelle, wunsch) in erste.iter().zip(&wunsch) {
+                    let eng = mindest[zelle.spalte];
+                    let anteil = (eng + (wunsch - eng) * teil) / innen;
+                    let breite = prozentbreite(anteil, abstaende);
+                    markieren.push((
+                        zelle.knoten,
+                        "style",
+                        stil_mit(dokument, zelle.knoten, &breite),
+                    ));
+                }
+                continue;
+            }
+        }
 
         if eigene_breite && prozent.iter().any(|&anteil| anteil > 0.0) {
             // Gehen die grössten Werte je Spalte über 100 %, zählt wie bisher
@@ -1045,6 +1435,176 @@ fn breiten_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
                     stil_mit(dokument, knoten, &prozentbreite(px / summe, abstaende)),
                 ));
             }
+        }
+    }
+    markieren
+}
+
+/// Die Tabellen, für die [`breiten_pruefen`] Mindestbreiten braucht:
+/// automatisches Layout, und in der ersten Zeile eine feste Breite oder
+/// irgendwo eine Spalte mit 100 %.
+fn messtabellen(dokument: &BaseDocument) -> Vec<NodeId> {
+    use style::computed_values::table_layout::T as Tabellenlayout;
+    let mut tabellen = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
+    tabellen.retain(|&tabelle| {
+        let Some(stil) = dokument
+            .get_node(tabelle)
+            .and_then(|knoten| knoten.primary_styles())
+        else {
+            return false;
+        };
+        if stil.clone_table_layout() != Tabellenlayout::Auto
+            || stil.clone_display() != Display::Table
+        {
+            return false;
+        }
+        let raster = tabellenraster(dokument, tabelle);
+        let mehrspaltig = raster
+            .iter()
+            .flatten()
+            .any(|zelle| zelle.spalte + zelle.spanne > 1);
+        let fest = raster.first().is_some_and(|zeile| {
+            zeile
+                .iter()
+                .any(|zelle| matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0))
+        });
+        let ganz = raster
+            .iter()
+            .flatten()
+            .any(|zelle| matches!(zelle.breite, Zellbreite::Prozent(anteil) if anteil >= 1.0));
+        fest || (mehrspaltig && ganz)
+    });
+    tabellen
+}
+
+/// Wie breit der Inhalt einer Tabelle sein darf, von aussen gesehen.
+///
+/// Das Layout allein sagt es nicht: Steht eine Tabelle mit `width:100%` in
+/// einer mit 580 Punkten und verlangt ihre Zelle 596, hat Blitz beide schon
+/// gedehnt. Deshalb zählt auf dem Weg nach oben auch jede feste Breite,
+/// abzüglich Polster und Rahmen dazwischen. An einer Zelle neben anderen ist
+/// Schluss: Deren Breite hängt am Inhalt der Nachbarn.
+fn zustehende_breite(dokument: &BaseDocument, tabelle: NodeId) -> f32 {
+    use style::values::computed::Size;
+    let mut schmalste = f32::INFINITY;
+    let mut zugabe = 0.0;
+    let mut naechster = Some(tabelle);
+    while let Some(knoten) = naechster.and_then(|knoten| dokument.get_node(knoten)) {
+        let layout = knoten.unrounded_layout();
+        zugabe +=
+            layout.padding.left + layout.padding.right + layout.border.left + layout.border.right;
+        let name = tagname(dokument, knoten.id);
+        // Zeilen, Zeilengruppen und der Dokumentknoten haben bei Blitz keine
+        // eigene Grösse (0).
+        if layout.size.width > 0.0 {
+            schmalste = schmalste.min(layout.size.width - zugabe);
+        }
+        let breite = knoten
+            .primary_styles()
+            .map(|stil| stil.get_position().width.clone());
+        match (name.as_deref(), breite) {
+            (Some("td" | "th"), _) => {
+                let allein = knoten
+                    .parent
+                    .and_then(|zeile| dokument.get_node(zeile))
+                    .is_some_and(|zeile| {
+                        zeile
+                            .children
+                            .iter()
+                            .filter(|&&kind| {
+                                dokument.get_node(kind).is_some_and(|k| k.is_element())
+                            })
+                            .count()
+                            == 1
+                    });
+                if !allein {
+                    break;
+                }
+            }
+            // Vorgabe für Tabellen ist `border-box`: Polster und Rahmen
+            // stecken in der Breite.
+            (Some("table"), Some(Size::LengthPercentage(wert))) => {
+                if let Some(laenge) = wert.0.to_length() {
+                    schmalste = schmalste.min(laenge.px() - zugabe);
+                    break;
+                }
+            }
+            // Eine Tabelle ohne Breite richtet sich nach ihrem Inhalt.
+            (Some("table"), _) => break,
+            _ => {}
+        }
+        naechster = knoten.parent;
+    }
+    schmalste
+}
+
+/// `width` für eine Zelle, die aussen so breit sein soll.
+fn festbreite(zelle: &Rasterzelle, aussen: f32) -> String {
+    format!(
+        "width: {:.2}px !important",
+        (aussen - zelle.zugabe).max(0.0)
+    )
+}
+
+/// Tabellen, die neben einer umflossenen Tabelle keinen Platz haben.
+///
+/// `<table align="left" width="100%">` schwebt; was folgt, rutscht im Browser
+/// darunter, sobald es nicht daneben passt. Blitz (taffy 0.16.1,
+/// `fits_in_slot`) hält eine Tabelle ohne eigene Breite für beliebig schmal
+/// und setzt sie in den Rest von 0 Punkten: rechts neben die Seite. Bei
+/// GitHub verschwand so der Abstand zwischen Überschrift und Kasten (#11620).
+///
+/// Gemessen am fertigen Layout: Ragt eine solche Tabelle rechts aus ihrem
+/// Elternteil und steht ein schwebendes Geschwister davor auf gleicher Höhe
+/// links von ihr, bekommt sie `clear: both`.
+fn umfluss_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+    let mut tabellen = Vec::new();
+    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
+    let schwebt = |knoten: &blitz_dom::Node| {
+        knoten
+            .primary_styles()
+            .is_some_and(|stil| stil.clone_float().is_floating())
+    };
+    let mut markieren = Vec::new();
+    for tabelle in tabellen {
+        let Some(knoten) = dokument.get_node(tabelle) else {
+            continue;
+        };
+        let Some(eltern) = knoten.parent.and_then(|eltern| dokument.get_node(eltern)) else {
+            continue;
+        };
+        if schwebt(knoten) {
+            continue;
+        }
+        let ort = knoten.absolute_position(0.0, 0.0);
+        let rechts = ort.x + knoten.final_layout().size.width;
+        let innen = eltern.final_layout();
+        let grenze = eltern.absolute_position(0.0, 0.0).x + innen.size.width
+            - innen.padding.right
+            - innen.border.right;
+        if rechts <= grenze + 1.0 {
+            continue;
+        }
+        let daneben = eltern
+            .children
+            .iter()
+            .take_while(|&&kind| kind != tabelle)
+            .filter_map(|&kind| dokument.get_node(kind))
+            .filter(|kind| kind.is_element() && schwebt(kind))
+            .any(|kind| {
+                let oben = kind.absolute_position(0.0, 0.0);
+                let masse = kind.final_layout().size;
+                masse.width > 0.0
+                    && oben.x + masse.width <= ort.x + 1.0
+                    && oben.y + masse.height > ort.y
+            });
+        if daneben {
+            markieren.push((
+                tabelle,
+                "style",
+                stil_mit(dokument, tabelle, "clear: both !important"),
+            ));
         }
     }
     markieren
@@ -1564,6 +2124,44 @@ fn linien() -> &'static UserAgentStylesheet {
     &BLATT
 }
 
+/// `<table align="center">` mittig, wie es die HTML-Norm vorschreibt
+/// (Abschnitt „Tables“ der Rendering-Regeln: `margin-inline: auto`). Blitz
+/// bringt in seinem Vorgabeblatt nur `left` und `right` mit; eine so
+/// zentrierte Mail stand links an der Kante. Ohne `!important`: Setzt die
+/// Mail selbst einen Rand, gilt der — auch in Chromium und Gecko schlägt er
+/// das Attribut. Gross- und Kleinschreibung zählen nicht (`ALIGN=CENTER`).
+fn ausrichtung() -> &'static UserAgentStylesheet {
+    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+        UserAgentStylesheet::parse(
+            "table[align=\"center\" i] { margin-left: auto; margin-right: auto; }",
+        )
+    });
+    &BLATT
+}
+
+/// Der Abstand als Innenabstand des Wurzelelements, oben und unten immer
+/// der volle, links und rechts der, der noch Platz hat
+/// ([`Seite::rand_einpassen`]). Der Grund des Wurzelelements
+/// (oder der des `body`) füllt nach CSS die ganze Fläche, der Inhalt rückt
+/// ein. Die Breite für Media-Queries bleibt die der Spalte. `!important`,
+/// weil viele Mails `html, body { padding: 0 }` setzen; `border-box`, damit
+/// ein `html { width: 100% }` nicht um den Abstand zu breit wird.
+fn randblatt(senkrecht: f32, waagerecht: f32) -> UserAgentStylesheet {
+    UserAgentStylesheet::parse(&format!(
+        "html {{ padding: {senkrecht}px {waagerecht}px !important; box-sizing: border-box !important; }}"
+    ))
+}
+
+/// Ein Abstand, mit dem sich rechnen lässt: endlich, nicht negativ, ganze
+/// Punkte.
+fn randbreite(rand: f32) -> f32 {
+    if rand.is_finite() {
+        rand.clamp(0.0, 64.0).round()
+    } else {
+        0.0
+    }
+}
+
 fn umbruch() -> &'static UserAgentStylesheet {
     static BLATT: LazyLock<UserAgentStylesheet> =
         LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
@@ -1662,7 +2260,17 @@ fn kachel(
                 &kurbo::Rect::new(0.0, 0.0, f64::from(breite), f64::from(hoehe)),
                 anyrender::AntiAliasing::default(),
             );
-            blitz_paint::paint_scene(szene, dokument, f64::from(skala), breite, hoehe, 0, 0);
+            // Glyphen wie FreeType mit `hintslight`, siehe `hinting`.
+            let mut flaeche = hinting::WieFreetype::neu(szene);
+            blitz_paint::paint_scene(
+                &mut flaeche,
+                dokument,
+                f64::from(skala),
+                breite,
+                hoehe,
+                0,
+                0,
+            );
         },
         &mut rgba,
     );
@@ -1681,12 +2289,30 @@ fn schriften() -> FontContext {
     SCHRIFTEN
         .get_or_init(|| {
             let mut kontext = FontContext::default();
+            let mut namen: Vec<String> = kontext
+                .collection
+                .family_names()
+                .map(str::to_owned)
+                .collect();
+            namen.sort_by_key(|name| name.to_lowercase());
+            namen.dedup();
+            let _ = INSTALLIERT.set(namen);
             ersatzschriften(&mut kontext.collection);
             Mutex::new(kontext)
         })
         .lock()
         .map(|kontext| kontext.clone())
         .unwrap_or_default()
+}
+
+static INSTALLIERT: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Die Familiennamen der installierten Schriften, nach dem Alphabet — zur
+/// Wahl der [`Vorgabeschrift`]. Ohne die Ersatznamen (Arial, Calibri …),
+/// die es nur in der Mailansicht gibt.
+pub fn installierte_schriften() -> &'static [String] {
+    drop(schriften());
+    INSTALLIERT.get().map_or(&[], Vec::as_slice)
 }
 
 /// Schriften, die Mails beim Namen nennen und die es auf Linux meist nicht
@@ -1925,6 +2551,8 @@ mod tests {
             skala: 1.0,
             bilder,
             dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag);
         let darstellung = seite.darstellen(&auftrag);
@@ -2017,6 +2645,8 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         // Dieselbe Seite, nur neu ausgelegt — wie beim Ziehen am Fenster.
@@ -2060,6 +2690,8 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let mut seite = Seite::neu(&auftrag(300.0));
         let schmal = seite.darstellen(&auftrag(300.0));
@@ -2347,6 +2979,8 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         Seite::neu(&auftrag).darstellen(&auftrag)
     }
@@ -2434,6 +3068,8 @@ mod tests {
             skala: 1.0,
             bilder: HashMap::new(),
             dunkel,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let seite = Seite::neu(&auftrag(false));
         assert!(seite.passt(&auftrag(false)));
@@ -2581,6 +3217,199 @@ mod tests {
         }
     }
 
+    /// Je gesetztem Wort die Schriftdatei, mit der es gesetzt ist — aus den
+    /// Glyphenläufen des Layouts, also das, was gezeichnet wird.
+    fn schrift_je_wort(seite: &Seite) -> HashMap<String, Vec<u8>> {
+        use parley::layout::PositionedLayoutItem;
+        let mut schriften = HashMap::new();
+        for (_, knoten) in seite.dokument.tree().iter() {
+            let Some(text) = knoten
+                .element_data()
+                .and_then(|element| element.inline_layout_data.as_ref())
+            else {
+                continue;
+            };
+            for zeile in text.layout.lines() {
+                for teil in zeile.items() {
+                    let PositionedLayoutItem::GlyphRun(lauf) = teil else {
+                        continue;
+                    };
+                    let lauf = lauf.run();
+                    let Some(stueck) = text.text.get(lauf.text_range()) else {
+                        continue;
+                    };
+                    for wort in stueck.split_whitespace() {
+                        schriften.insert(wort.to_owned(), lauf.font().data.data().to_vec());
+                    }
+                }
+            }
+        }
+        schriften
+    }
+
+    /// Nennt eine Mail keine Schrift, oder nur Schriften, die es nicht gibt,
+    /// steht sie serifenlos da — wie in Thunderbird (`font.default` ist
+    /// dort `sans-serif`), nicht in Times wie Blitz von sich aus (#11585).
+    /// Ausdrückliches `serif` bleibt Serif, `monospace` und `<pre>` dicktengleich.
+    #[test]
+    fn ohne_schrift_serifenlos_wie_thunderbird() {
+        let (seite, _) = darstellen_mit(
+            r#"<html><head><style>.k { font-family: "Gibt Es Nicht" !important; }</style></head>
+               <body><div><p>Ohneangabe</p>
+               <p style="font-family:'Hausschrift Unbekannt'">Unbekannt</p>
+               <p style="font-family:Hausschrift, &quot;sans-serif&quot;">Gequotet</p>
+               <p class="k" style="font-family:sans-serif">Wichtig</p>
+               <font face="Nirgends">Fontface</font>
+               <p style="font-family:sans-serif">Gattungsans</p>
+               <p style="font-family:serif">Gattungserif</p>
+               <p style="font-family:Hausschrift, serif">Hausserif</p>
+               <p style="font-family:monospace">Gattungmono</p>
+               <pre>Vorformatiert</pre></div></body></html>"#,
+            600.0,
+            HashMap::new(),
+        );
+        let schriften = schrift_je_wort(&seite);
+        let schrift = |wort: &str| {
+            schriften
+                .get(wort)
+                .unwrap_or_else(|| panic!("{wort} nicht gesetzt"))
+        };
+        let sans = schrift("Gattungsans");
+        let serif = schrift("Gattungserif");
+        let mono = schrift("Gattungmono");
+        assert!(
+            sans != serif && sans != mono,
+            "das System hat nur eine Schrift"
+        );
+        for wort in ["Ohneangabe", "Unbekannt", "Gequotet", "Wichtig", "Fontface"] {
+            assert!(schrift(wort) == sans, "{wort} nicht serifenlos");
+        }
+        // Gegenprobe: Was die Mail selbst als Gattung sagt, bleibt.
+        assert!(schrift("Hausserif") == serif, "Hausserif nicht Serif");
+        assert!(schrift("Vorformatiert") == mono, "pre nicht dicktengleich");
+    }
+
+    /// Die Wahl aus den Einstellungen kommt an (#11585): „Mit Serifen“
+    /// setzt Mails ohne Schriftangabe in Serif, eine gewählte Schrift geht
+    /// vor. Was die Mail selbst nennt, bleibt.
+    #[test]
+    fn vorgabeschrift_aus_dem_auftrag() {
+        use parley::fontique::GenericFamily;
+        let html = r#"<body><p>Ohneangabe</p><p style="font-family:Unbekannt">Unbekannt</p>
+            <p style="font-family:sans-serif">Gattungsans</p>
+            <p style="font-family:serif">Gattungserif</p>
+            <p style="font-family:monospace">Gattungmono</p></body>"#;
+        let mit = |vorgabe: Vorgabeschrift| {
+            let auftrag = Auftrag {
+                html: Arc::from(html),
+                breite: 600.0,
+                skala: 1.0,
+                bilder: HashMap::new(),
+                dunkel: false,
+                rand: 0.0,
+                vorgabeschrift: vorgabe,
+            };
+            let mut seite = Seite::neu(&auftrag);
+            seite.darstellen(&auftrag);
+            schrift_je_wort(&seite)
+        };
+        let serif = mit(Vorgabeschrift {
+            gattung: Gattung::MitSerifen,
+            schrift: None,
+        });
+        assert!(serif["Ohneangabe"] == serif["Gattungserif"]);
+        assert!(serif["Unbekannt"] == serif["Gattungserif"]);
+        assert!(serif["Gattungsans"] != serif["Gattungserif"]);
+
+        // Eine bestimmte Schrift: die dicktengleiche des Systems, damit sie
+        // sich von beiden Gattungen unterscheidet.
+        let mut kontext = schriften();
+        let kennung = kontext
+            .collection
+            .generic_families(GenericFamily::Monospace)
+            .next()
+            .expect("eine dicktengleiche Schrift");
+        let name = kontext
+            .collection
+            .family_name(kennung)
+            .expect("Name")
+            .to_owned();
+        assert!(installierte_schriften().contains(&name));
+        let gewaehlt = mit(Vorgabeschrift {
+            gattung: Gattung::Serifenlos,
+            schrift: Some(name),
+        });
+        assert!(gewaehlt["Ohneangabe"] == gewaehlt["Gattungmono"]);
+        assert!(gewaehlt["Unbekannt"] == gewaehlt["Gattungmono"]);
+        assert!(gewaehlt["Gattungsans"] != gewaehlt["Gattungmono"]);
+    }
+
+    /// Ändert sich nur die Vorgabeschrift, wird die Seite neu gebaut — die
+    /// offene Mail folgt der Einstellung sofort.
+    #[test]
+    fn neue_vorgabeschrift_baut_neu() {
+        let auftrag = Auftrag {
+            html: Arc::from("<p>x</p>"),
+            breite: 200.0,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
+        };
+        let seite = Seite::neu(&auftrag);
+        assert!(seite.passt(&auftrag));
+        assert!(!seite.passt(&Auftrag {
+            vorgabeschrift: Vorgabeschrift {
+                gattung: Gattung::MitSerifen,
+                schrift: None,
+            },
+            ..auftrag.clone()
+        }));
+    }
+
+    /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
+    /// (#11545): Bei Liberation Sans (Ersatz für Arial) in 16 px 19 statt
+    /// 18 Punkte, in 10 px 13 statt 11. Auch eine Leerzeile aus einem
+    /// blossen `<br>` zählt so — sie hat keinen Text, nur ihre Schrift.
+    #[test]
+    fn zeilenhoehe_normal_wie_thunderbird() {
+        let darstellung = darstellen(
+            r#"<body style="margin:0">
+               <div style="font-family:Arial;font-size:16px">eins<br>zwei<br><br>drei</div>
+               <div style="font-family:Arial;font-size:10px">eins<br>zwei</div>
+               <p style="margin:0;font-family:Arial;font-size:13.333px">zehn Punkt</p></body>"#,
+            400.0,
+        );
+        let arial = zeilenhoehe::metriken_fuer("Arial").expect("Arial hat einen Ersatz");
+        let zeile = |groesse| zeilenhoehe::normal_wie_gecko(&arial, groesse);
+        let erwartet = 4.0 * zeile(16.0) + 2.0 * zeile(10.0) + zeile(13.333);
+        assert_eq!(darstellung.hoehe, erwartet);
+    }
+
+    /// Glyphen sind gehintet wie in Thunderbird mit `hintslight` (#11545):
+    /// FreeType nimmt dort den Autohinter, nicht den Bytecode der Schrift.
+    /// In 10 pt ist ein „P“ in Liberation Sans dann 9 Punkte hoch; mit dem
+    /// Bytecode waren es 10, und die Schrift wirkte wie eine andere.
+    #[test]
+    fn glyphen_gehintet_wie_thunderbird() {
+        // Gemessen an Liberation Sans, dem Ersatz für Arial auf Linux.
+        let Some(arial) = zeilenhoehe::metriken_fuer("Arial") else {
+            return;
+        };
+        if arial.hhea != [1854, -434, 67] {
+            return;
+        }
+        let darstellung = darstellen(
+            r#"<body style="margin:0"><div style="font-family:Arial;font-size:13.333px;padding:4px 8px">P</div></body>"#,
+            60.0,
+        );
+        let dunkle_zeilen = (0..darstellung.hoehe as u32)
+            .filter(|&y| (0..60).any(|x| pixel(&darstellung, x, y)[0] < 60))
+            .count();
+        assert_eq!(dunkle_zeilen, 9);
+    }
+
     /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
     /// andere vorhandene serifenlose Schrift — nie die Serifenschrift.
     #[test]
@@ -2623,6 +3452,8 @@ mod tests {
             skala: 2.0,
             bilder: HashMap::new(),
             dunkel: false,
+            rand: 0.0,
+            vorgabeschrift: Vorgabeschrift::default(),
         };
         let darstellung =
             futures_executor::block_on(zeichner.zeichnen("n1".to_owned(), auftrag)).unwrap();
@@ -2768,6 +3599,223 @@ mod tests {
         assert_eq!(pixel(&darstellung, 550, 10), [0, 0, 255, 255]);
     }
 
+    /// Linke Kante und Breite jeder Zelle (`td`, `th`) in Punkten.
+    fn zellen(seite: &Seite) -> Vec<(f32, f32)> {
+        let mut funde = Vec::new();
+        for name in ["th", "td"] {
+            elemente_mit(
+                &seite.dokument,
+                seite.dokument.root_node().id,
+                name,
+                &mut funde,
+            );
+        }
+        funde.sort_unstable();
+        funde
+            .into_iter()
+            .map(|zelle| {
+                let knoten = seite.dokument.get_node(zelle).expect("Zelle");
+                (
+                    knoten.absolute_position(0.0, 0.0).x,
+                    knoten.final_layout().size.width,
+                )
+            })
+            .collect()
+    }
+
+    /// Die Job-Tabelle aus GitHubs „Run failed“ (nachgebaut): „Status“ mit
+    /// `width:24px` samt 16 Punkten Polster, „Job“ mit 100 %. Blitz setzte
+    /// „Status“ senkrecht, ein Buchstabe je Zeile (#11620).
+    #[test]
+    fn github_lauf_spalten_wie_im_browser() {
+        let html = include_str!("../proben/github-lauf.html");
+        for breite in [1100.0, 420.0] {
+            let (seite, _) = darstellen_mit(html, breite, HashMap::new());
+            let mut koepfe = Vec::new();
+            elemente_mit(
+                &seite.dokument,
+                seite.dokument.root_node().id,
+                "th",
+                &mut koepfe,
+            );
+            let masse: Vec<(f32, f32)> = koepfe
+                .iter()
+                .map(|&kopf| {
+                    let groesse = seite.dokument.get_node(kopf).unwrap().final_layout().size;
+                    (groesse.width, groesse.height)
+                })
+                .collect();
+            let [status, job, anmerkungen] = masse[..] else {
+                panic!("{masse:?}");
+            };
+            // Chromium: 59 / Rest / 98, eine Zeile (21 Punkte) plus Polster.
+            assert!((58.0..=62.0).contains(&status.0), "{breite}: {masse:?}");
+            assert!(
+                (96.0..=102.0).contains(&anmerkungen.0),
+                "{breite}: {masse:?}"
+            );
+            let innen = breite.min(544.0) - 2.0 * 16.0 - 2.0;
+            assert!(
+                (status.0 + job.0 + anmerkungen.0 - innen).abs() <= 1.0,
+                "{breite}: {masse:?}"
+            );
+            assert!(status.1 <= 54.0, "„Status“ umbrochen: {masse:?}");
+        }
+    }
+
+    /// Eine feste Breite ist ein Wunsch: Schmaler als ihr längstes Wort wird
+    /// eine Spalte nicht, mit und ohne eigene Breite der Tabelle.
+    #[test]
+    fn feste_spalte_ist_nie_schmaler_als_ihr_wort() {
+        for (fall, tabelle, zelle) in [
+            ("Tabelle mit Breite", r#"width="100%""#, "width:40px"),
+            ("Tabelle ohne Breite", "", "width:40px"),
+            (
+                "Polster in der Breite",
+                r#"width="100%""#,
+                "width:40px;box-sizing:border-box;padding-left:20px",
+            ),
+        ] {
+            let html = format!(
+                r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" {tabelle}><tr>
+                   <td style="{zelle}">Bezeichnung</td><td>Wert</td></tr></table></body>"#
+            );
+            let (seite, darstellung) = darstellen_mit(&html, 500.0, HashMap::new());
+            let zellen = zellen(&seite);
+            assert!(zellen[0].1 > 80.0, "{fall}: {zellen:?}");
+            assert!(
+                (zellen[1].0 - zellen[0].1).abs() <= 1.0,
+                "{fall}: {zellen:?}"
+            );
+            assert_eq!(darstellung.hoehe, 20.0, "{fall}: Wort umbrochen");
+        }
+    }
+
+    /// Gehoben wird auf das längste WORT, nicht auf die ganze Zeile: Mehrere
+    /// Wörter brechen in der festen Breite um, wie im Browser. Und neben einer
+    /// Spalte mit 100 % stehen die anderen so schmal wie ihr längstes Wort.
+    #[test]
+    fn feste_spalte_bricht_zwischen_woertern_um() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
+               <td style="width:100px">viele kurze Worte stehen hier drin und brechen um</td><td>Wert</td></tr></table></body>"#,
+            500.0,
+            HashMap::new(),
+        );
+        assert_eq!(zellen(&seite)[0].1, 100.0);
+
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
+               <td>kurz kurz kurz kurz</td><td style="width:100%">Wert</td></tr></table></body>"#,
+            500.0,
+            HashMap::new(),
+        );
+        let breite = zellen(&seite)[0].1;
+        assert!((20.0..45.0).contains(&breite), "{breite}");
+    }
+
+    /// Steht in der festen Spalte eine Tabelle, die selbst gemessen wird,
+    /// zählt deren Bedarf samt Polster mit.
+    #[test]
+    fn feste_spalte_haelt_eine_innere_tabelle() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
+               <td style="width:40px;padding:0 5px"><table cellpadding="0" cellspacing="0"><tr><td style="width:10px">Bezeichnung</td></tr></table></td>
+               <td>Wert</td></tr></table></body>"#,
+            500.0,
+            HashMap::new(),
+        );
+        let zellen = zellen(&seite);
+        assert!(zellen[1].1 > 80.0, "{zellen:?}");
+        assert!(zellen[0].1 >= zellen[1].1 + 10.0, "{zellen:?}");
+    }
+
+    /// Foundation (Hetzner): Die Tabelle sagt 580, ihre Zelle 564 samt zweimal
+    /// 16 Punkten Polster. Im Browser gilt die Tabelle (Bug #1911).
+    #[test]
+    fn feste_zellen_sprengen_die_feste_tabelle_nicht() {
+        // Genau so steht es bei Hetzner: 100 % in einer Zelle, die allein in
+        // einer Tabelle mit 580 Punkten steht.
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table style="width:580px;border:1px solid;border-collapse:collapse"><tr><td style="padding:0">
+               <table style="width:100%;border-collapse:collapse"><tr><th style="width:564px;padding:16px">Wort</th></tr></table></td></tr></table></body>"#,
+            700.0,
+            HashMap::new(),
+        );
+        assert!(
+            zellen(&seite).iter().all(|(_, breite)| *breite == 578.0),
+            "{:?}",
+            zellen(&seite)
+        );
+        for (tabelle, zellbreiten, erwartet) in [
+            ("580px", &[564][..], &[580.0][..]),
+            ("580px", &[400, 400], &[290.0, 290.0]),
+            ("100%", &[564], &[580.0]),
+        ] {
+            let zeile: String = zellbreiten
+                .iter()
+                .map(|breite| format!(r#"<th style="width:{breite}px;padding:16px">Wort</th>"#))
+                .collect();
+            let (seite, _) = darstellen_mit(
+                &format!(
+                    r#"<body style="margin:0;font:16px/20px Arial"><div style="width:580px"><table style="width:{tabelle};border-collapse:collapse"><tr>{zeile}</tr></table></div></body>"#
+                ),
+                700.0,
+                HashMap::new(),
+            );
+            let breiten: Vec<f32> = zellen(&seite).iter().map(|(_, breite)| *breite).collect();
+            assert_eq!(breiten, erwartet);
+        }
+    }
+
+    /// Eine feste Breite, in die ihr Inhalt passt, bleibt, wie sie ist.
+    #[test]
+    fn feste_spalte_mit_platz_behaelt_ihre_breite() {
+        let (seite, _) = darstellen_mit(
+            r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
+               <td style="width:200px">kurz</td><td>Wert</td></tr></table></body>"#,
+            500.0,
+            HashMap::new(),
+        );
+        assert_eq!(zellen(&seite), [(0.0, 200.0), (200.0, 300.0)]);
+    }
+
+    /// Ein Wurm in einer festen Spalte dehnt die Mail nicht, er wird
+    /// umbrochen (Bug #1849).
+    #[test]
+    fn wurm_in_fester_spalte_wird_weiter_umbrochen() {
+        let html = format!(
+            r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
+               <td style="width:100px">{}</td><td>Wert</td></tr></table></body>"#,
+            "Y".repeat(200)
+        );
+        let (seite, darstellung) = darstellen_mit(&html, 300.0, HashMap::new());
+        assert_eq!(darstellung.breite, 300.0);
+        assert_eq!(zellen(&seite)[0].1, 100.0);
+        assert!(darstellung.hoehe > 100.0, "{}", darstellung.hoehe);
+    }
+
+    /// Nach einer schwebenden Tabelle mit 100 % ist daneben kein Platz: Die
+    /// nächste steht darunter. Blitz setzte sie rechts neben die Seite, und
+    /// der Abstand fehlte (GitHub, #11620). Ist Platz, bleibt sie daneben.
+    #[test]
+    fn tabelle_rutscht_unter_eine_schwebende_ohne_platz_daneben() {
+        let html = |breite: &str| {
+            format!(
+                r##"<body style="margin:0;font:16px/20px Arial"><table align="left" width="{breite}" cellpadding="0" cellspacing="0"><tr><td style="background:#ff0000">Kopf</td></tr></table>
+                   <table cellpadding="0" cellspacing="0"><tr><td height="16" style="font-size:16px;line-height:16px">&nbsp;</td></tr></table>
+                   <div style="background:#0000ff;height:10px"></div></body>"##
+            )
+        };
+        let voll = darstellen(&html("100%"), 400.0);
+        assert_eq!(voll.breite, 400.0);
+        assert_eq!(pixel(&voll, 200, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&voll, 200, 28), [255, 255, 255, 255], "Abstand fehlt");
+        assert_eq!(pixel(&voll, 200, 40), [0, 0, 255, 255]);
+        let (seite, _) = darstellen_mit(&html("100"), 400.0, HashMap::new());
+        assert_eq!(zellen(&seite)[1].0, 100.0, "steht nicht mehr daneben");
+    }
+
     /// Was breiter ist als die Spalte, wird ganz gezeichnet — die Oberfläche
     /// rollt dann waagerecht (wie Thunderbird), statt abzuschneiden.
     #[test]
@@ -2803,5 +3851,255 @@ mod tests {
         );
         let blau = (30..50).any(|y| pixel(&darstellung, 40, y) == [0, 0, 255, 255]);
         assert!(blau, "Rahmen der Zelle");
+    }
+
+    /// Linke Kante und Zeile des ersten roten Bildpunkts (von oben).
+    fn erstes_rot(darstellung: &Darstellung) -> Option<(u32, u32)> {
+        let breite = darstellung.kacheln[0].breite;
+        let hoehe: u32 = darstellung.kacheln.iter().map(|k| k.hoehe).sum();
+        (0..hoehe).find_map(|y| {
+            (0..breite)
+                .find(|&x| {
+                    let [r, g, b, _] = pixel(darstellung, x, y);
+                    r > 200 && g < 60 && b < 60
+                })
+                .map(|x| (x, y))
+        })
+    }
+
+    fn darstellen_mit_rand(html: &str, breite: f32, rand: f32) -> (Seite, Darstellung) {
+        let auftrag = Auftrag {
+            html: Arc::from(html),
+            breite,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand,
+            vorgabeschrift: Vorgabeschrift::default(),
+        };
+        let mut seite = Seite::neu(&auftrag);
+        let darstellung = seite.darstellen(&auftrag);
+        (seite, darstellung)
+    }
+
+    /// Jede Art, mit der Mails ihren Inhalt mittig setzen, an der Stelle,
+    /// an der Chromium (headless, 600 breit) den Inhalt zeichnet (#11580).
+    /// Je einmal ohne DOCTYPE (Quirks, wie die meisten Mails) und mit.
+    #[test]
+    fn zentriertes_steht_wo_chromium_es_zeichnet() {
+        const BLOCK: &str = r#"<div style="width:200px;height:40px;background:#ff0000"></div>"#;
+        const ZEILE: &str = r#"<span style="display:inline-block;width:200px;height:40px;background:#ff0000"></span>"#;
+        let tabelle = |merkmale: &str| {
+            format!(
+                r#"<table {merkmale} width="200" cellpadding="0" cellspacing="0"><tr><td style="height:40px;background:#ff0000"></td></tr></table>"#
+            )
+        };
+        let aussen = |zelle: &str, inhalt: &str| {
+            format!(
+                r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><td {zelle}>{inhalt}</td></tr></table>"#
+            )
+        };
+        let t = tabelle("");
+        let faelle: Vec<(&str, String, u32)> = vec![
+            ("table align=center", tabelle(r#"align="center""#), 200),
+            ("TABLE ALIGN=CENTER", tabelle(r#"ALIGN="CENTER""#), 200),
+            (
+                "table align=center, Mail setzt margin-left",
+                tabelle(r#"align="center" style="margin-left:0""#),
+                0,
+            ),
+            (
+                "table align=center in td align=left",
+                aussen(r#"align="left""#, &tabelle(r#"align="center""#)),
+                200,
+            ),
+            (
+                "table align=center in 400er div",
+                format!(
+                    r#"<div style="width:400px">{}</div>"#,
+                    tabelle(r#"align="center""#)
+                ),
+                100,
+            ),
+            ("table align=right", tabelle(r#"align="right""#), 400),
+            ("center > div", format!("<center>{BLOCK}</center>"), 200),
+            ("center > table", format!("<center>{t}</center>"), 200),
+            (
+                "center > inline-block",
+                format!("<center>{ZEILE}</center>"),
+                200,
+            ),
+            (
+                "center > div align=left > table",
+                format!(r#"<center><div align="left">{t}</div></center>"#),
+                0,
+            ),
+            (
+                "div align=center > table",
+                format!(r#"<div align="center">{t}</div>"#),
+                200,
+            ),
+            (
+                "div align=center > div",
+                format!(r#"<div align="center">{BLOCK}</div>"#),
+                200,
+            ),
+            (
+                "div align=center > inline-block",
+                format!(r#"<div align="center">{ZEILE}</div>"#),
+                200,
+            ),
+            (
+                "p align=center > inline-block",
+                format!(r#"<p align="center" style="margin:0">{ZEILE}</p>"#),
+                200,
+            ),
+            (
+                "td align=center > table",
+                aussen(r#"align="center""#, &t),
+                200,
+            ),
+            (
+                "td align=center > div",
+                aussen(r#"align="center""#, BLOCK),
+                200,
+            ),
+            (
+                "td align=center > inline-block",
+                aussen(r#"align="center""#, ZEILE),
+                200,
+            ),
+            (
+                "td align=right > table",
+                aussen(r#"align="right""#, &t),
+                400,
+            ),
+            (
+                "tr align=center > td > table",
+                format!(
+                    r#"<table width="100%" cellpadding="0" cellspacing="0"><tr align="center"><td>{t}</td></tr></table>"#
+                ),
+                200,
+            ),
+            (
+                "th > table",
+                format!(
+                    r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><th>{t}</th></tr></table>"#
+                ),
+                0,
+            ),
+            (
+                "table margin:0 auto",
+                tabelle(r#"style="margin:0 auto""#),
+                200,
+            ),
+            (
+                "div margin:0 auto",
+                r#"<div style="width:200px;height:40px;background:#ff0000;margin:0 auto"></div>"#
+                    .to_owned(),
+                200,
+            ),
+            (
+                "text-align:center > table",
+                format!(r#"<div style="text-align:center">{t}</div>"#),
+                0,
+            ),
+            (
+                "text-align:center > inline-block",
+                format!(r#"<div style="text-align:center">{ZEILE}</div>"#),
+                200,
+            ),
+            (
+                "td text-align:center > table",
+                aussen(r#"style="text-align:center""#, &t),
+                0,
+            ),
+        ];
+        let mut falsch = Vec::new();
+        for (name, inhalt, erwartet) in &faelle {
+            for doctype in ["", "<!DOCTYPE html>"] {
+                let html = format!(
+                    r#"{doctype}<html><body style="margin:0;background:#fff">{inhalt}</body></html>"#
+                );
+                let links = erstes_rot(&darstellen(&html, 600.0)).map(|(x, _)| x);
+                if links.is_none_or(|x| x.abs_diff(*erwartet) > 1) {
+                    falsch.push(format!("{name} {doctype}: {links:?} statt {erwartet}"));
+                }
+            }
+        }
+        assert!(falsch.is_empty(), "{falsch:#?}");
+    }
+
+    /// Der Inhalt rückt ringsum ein, der Grund der Mail reicht bis an die
+    /// Kante — auch wenn die Mail ihre Abstände auf 0 setzt.
+    #[test]
+    fn rand_rueckt_den_inhalt_ein_und_der_grund_bleibt_an_der_kante() {
+        let html = r#"<html><head><style>html, body { margin: 0; padding: 0; }</style></head>
+            <body style="background:#00ff00"><div style="height:40px;background:#ff0000"></div></body></html>"#;
+        let (_, darstellung) = darstellen_mit_rand(html, 300.0, RAND);
+        let gruen = [0, 255, 0, 255];
+        let rot = [255, 0, 0, 255];
+        assert_eq!(darstellung.breite, 300.0);
+        assert_eq!(darstellung.hoehe, 40.0 + 2.0 * RAND);
+        assert_eq!(pixel(&darstellung, 0, 0), gruen);
+        assert_eq!(pixel(&darstellung, 15, 16), gruen);
+        assert_eq!(pixel(&darstellung, 16, 15), gruen);
+        assert_eq!(pixel(&darstellung, 16, 16), rot);
+        assert_eq!(pixel(&darstellung, 283, 55), rot);
+        assert_eq!(pixel(&darstellung, 284, 55), gruen);
+        assert_eq!(pixel(&darstellung, 150, 56), gruen);
+        assert_eq!(pixel(&darstellung, 299, 71), gruen);
+    }
+
+    /// Ein Abstand ist nie der Grund für waagerechtes Rollen: Eine Mail mit
+    /// fester Breite, die ohne Abstand passt, passt auch mit — er wird
+    /// kleiner. Passt sie ohnehin nicht, rollt sie wie vorher.
+    #[test]
+    fn rand_schafft_kein_waagerechtes_rollen() {
+        let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
+        for (spalte, breite, links) in [
+            (700.0, 700.0, 16),
+            (632.0, 632.0, 16),
+            (616.0, 616.0, 8),
+            (601.0, 601.0, 0),
+            (590.0, 600.0, 0),
+        ] {
+            // Oben bleibt der volle Abstand, auch wenn es seitlich eng wird.
+            let (_, darstellung) = darstellen_mit_rand(html, spalte, RAND);
+            assert_eq!(darstellung.breite, breite, "Spalte {spalte}");
+            assert_eq!(
+                erstes_rot(&darstellung),
+                Some((links, 16)),
+                "Spalte {spalte}"
+            );
+        }
+    }
+
+    /// Wird das Fenster wieder breit, kommt der volle Abstand zurück.
+    #[test]
+    fn rand_waechst_mit_der_spalte_wieder() {
+        let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
+        let auftrag = |breite| Auftrag {
+            html: Arc::from(html),
+            breite,
+            skala: 1.0,
+            bilder: HashMap::new(),
+            dunkel: false,
+            rand: RAND,
+            vorgabeschrift: Vorgabeschrift::default(),
+        };
+        let mut seite = Seite::neu(&auftrag(610.0));
+        assert_eq!(
+            erstes_rot(&seite.darstellen(&auftrag(610.0))),
+            Some((5, 16))
+        );
+        assert_eq!(
+            erstes_rot(&seite.darstellen(&auftrag(800.0))),
+            Some((16, 16))
+        );
+        assert!(!seite.passt(&Auftrag {
+            rand: 0.0,
+            ..auftrag(800.0)
+        }));
     }
 }

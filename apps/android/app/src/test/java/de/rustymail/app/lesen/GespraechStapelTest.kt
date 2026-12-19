@@ -1,0 +1,194 @@
+package de.rustymail.app.lesen
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import de.rustymail.app.nachricht
+import de.rustymail.kern.Adresse
+import de.rustymail.kern.Dokument
+import de.rustymail.kern.Faltung
+import de.rustymail.kern.Koerper
+import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Schreibart
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** Das Gespräch als Stapel: was offen steht, was eine Zeile ist, was gekürzt ist. */
+@RunWith(RobolectricTestRunner::class)
+class GespraechStapelTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var zustand by mutableStateOf(GespraechZustand())
+
+    private val aktionen =
+        object : GespraechAktionen {
+            override fun zurueck() = Unit
+
+            override fun schreiben(
+                art: Schreibart,
+                nachricht: NachrichtAnsicht,
+            ) = Unit
+
+            override fun umklappen(schritt: (Stapel) -> Stapel) {
+                zustand = zustand.copy(stapel = schritt(zustand.stapel))
+            }
+
+            override fun markieren() = Unit
+
+            override fun ungelesen() = Unit
+
+            override fun archivieren() = Unit
+
+            override fun loeschen() = Unit
+
+            override fun schlummern(bis: Long) = Unit
+
+            override fun ordnerHolen() = Unit
+
+            override fun verschieben(nachOrdnerId: String) = Unit
+
+            override fun meldungGezeigt() = Unit
+        }
+
+    private val bilder =
+        object : Bilderquelle {
+            override val erlaubt = MutableStateFlow(emptySet<String>())
+
+            override fun erlauben(nachrichtId: String) = Unit
+
+            override fun anfrage(
+                nachrichtId: String,
+                adresse: String,
+            ) = Abschottung.Antwort.ABGELEHNT
+        }
+
+    private fun mail(
+        id: String,
+        text: String = "Text $id",
+    ) = nachricht(id, Koerper.Text(text)).copy(ungelesen = false)
+
+    private fun zeigen(vararg nachrichten: NachrichtAnsicht) {
+        val liste = nachrichten.toList()
+        zustand =
+            GespraechZustand(liste, laedt = false, fassungen = fassungen(liste) { Dokument(emptyList()) })
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+    }
+
+    private fun steht(text: String) = compose.onNodeWithText(text, substring = true).assertExists()
+
+    private fun fehlt(text: String) = compose.onNodeWithText(text, substring = true).assertDoesNotExist()
+
+    private fun antippen(text: String) = compose.onNodeWithText(text, substring = true).performScrollTo().performClick()
+
+    @Test
+    fun du_steht_an_eigenen_nachrichten_offen_wie_zugeklappt() {
+        val ich = Adresse("Alex Ich", "ich@localhost")
+        zeigen(
+            mail("1").copy(von = ich, vonMir = true),
+            mail("2"),
+            mail("3").copy(von = ich, vonMir = true),
+        )
+        compose.onAllNodesWithText("Du", useUnmergedTree = true).assertCountEquals(2)
+    }
+
+    /** Gegenprobe: Der Name allein macht niemanden zum Ich. */
+    @Test
+    fun ohne_eigene_nachricht_steht_nirgends_du() {
+        zeigen(mail("1"), mail("2"))
+        compose.onAllNodesWithText("Du", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun bekanntes_ist_eine_zeile_und_klappt_auf_und_zu() {
+        val lang = "Anfang " + "wort ".repeat(60) + "Schluss"
+        zeigen(mail("1", lang), mail("2"))
+        fehlt("Schluss")
+        antippen("Anfang")
+        steht("Schluss")
+        compose.onAllNodesWithText("Lena Sommer")[0].performClick()
+        fehlt("Schluss")
+    }
+
+    @Test
+    fun aeltere_gelesene_stehen_gebuendelt_bis_jemand_tippt() {
+        zeigen(*(1..7).map { mail("$it") }.toTypedArray())
+        steht("3 weitere Nachrichten")
+        steht("Text 1")
+        fehlt("Text 2")
+        fehlt("Text 4")
+        steht("Text 5")
+        antippen("3 weitere Nachrichten")
+        fehlt("weitere Nachrichten")
+        steht("Text 2")
+    }
+
+    /** Gegenprobe: Eine ungelesene in der Mitte verschwindet nie im Bündel. */
+    @Test
+    fun ungelesenes_bleibt_offen_statt_im_buendel() {
+        zeigen(*(1..7).map { mail("$it").copy(ungelesen = it == 4) }.toTypedArray())
+        fehlt("weitere Nachrichten")
+        steht("Text 4")
+    }
+
+    private val mitVerlauf =
+        mail("2", "Passt so.${NL}Am Montag schrieb Lena:$NL> Alte Geschichte").copy(
+            faltung = Faltung("Passt so.", 1u, null, null),
+        )
+
+    @Test
+    fun der_verlauf_ist_eingeklappt_und_laesst_sich_zeigen() {
+        zeigen(mail("1"), mitVerlauf)
+        steht("Passt so.")
+        fehlt("Alte Geschichte")
+        steht("1 zitierte Nachricht ausgeblendet")
+        antippen("Verlauf zeigen")
+        steht("Alte Geschichte")
+        antippen("Verlauf ausblenden")
+        fehlt("Alte Geschichte")
+    }
+
+    /** Gegenprobe: Was der Kern nicht als belegt gefaltet hat, steht ganz da. */
+    @Test
+    fun ein_unbelegter_verlauf_bleibt_stehen() {
+        zeigen(mail("1"), mitVerlauf.copy(faltung = Faltung(null, 0u, null, null)))
+        steht("Alte Geschichte")
+        fehlt("Verlauf zeigen")
+    }
+
+    @Test
+    fun die_wiederholte_signatur_ist_eine_zeile_und_laesst_sich_zeigen() {
+        val brief = mail("2", "Bis morgen.$NL-- ${NL}Lena Sommer${NL}Werkstattweg 5")
+        zeigen(mail("1"), brief.copy(faltung = Faltung(null, 0u, "Bis morgen.", "Lena Sommer · Werkstatt")))
+        steht("Signatur wie zuvor: Lena Sommer · Werkstatt")
+        fehlt("Werkstattweg 5")
+        antippen("Ganze Signatur")
+        steht("Werkstattweg 5")
+        antippen("Signatur kürzen")
+        fehlt("Werkstattweg 5")
+    }
+
+    /** Gegenprobe: Die erste Signatur bleibt ganz, ohne Leiste. */
+    @Test
+    fun eine_erste_signatur_bleibt_ganz() {
+        zeigen(mail("1"), mail("2", "Bis morgen.$NL-- ${NL}Werkstattweg 5"))
+        steht("Werkstattweg 5")
+        fehlt("Signatur")
+    }
+
+    @Test
+    fun ein_seitenstrang_sagt_worauf_er_antwortet() {
+        zeigen(mail("1").copy(von = Adresse("Jana", "jana@localhost")), mail("2"), mail("3").copy(antwortAuf = "1"))
+        steht("↳ auf Jana")
+    }
+}
+
+private const val NL = "\n"

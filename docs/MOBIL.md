@@ -86,8 +86,61 @@ Datei 600) und `signing.properties` wie oben neu anlegen. Prüfen:
 `keytool -list -v` muss den SHA-256 zeigen, den `apksigner verify --print-certs`
 für das installierte APK meldet.
 
-Fassung: `versionCode` ist `git rev-list --count HEAD`, `versionName` der kurze
-Commit. Ohne git bleibt der Code 1.
+Fassung: `versionCode` ist `git rev-list --count HEAD` (ohne git 1). `versionName`
+ist die Nummer, die `release.sh` mitgibt (`-PrustymailVersion`), sonst der kurze
+Commit. Veröffentlichen: README, „Android: neue Versionen“.
+
+### Neue Version in der App installieren
+
+`aktualisierung/` (#11647): `Installation` führt durch laden (`ApkLaden`), prüfen
+(`Paket`) und übergeben (`Uebergabe`, eine `PackageInstaller`-Session). Gemessen
+mit dem signierten R8-Release in Emulatoren mit Android 10, 11 und 16:
+
+- **Android 11 beendet die App, wenn sie das Recht bekommt.** Nach „Zurück“ lädt
+  sie trotzdem von selbst weiter: Das Ergebnis der Einstellung wartet, bis der
+  Hinweis wieder da ist. Es gibt dafür keinen eigenen Merker.
+- **Android 10 liefert die Zertifikate einer APK-Datei nur mit `GET_SIGNATURES`.**
+  Ohne das alte Merkmal lehnte die App dort jedes Update ab.
+- **Nach dem Ja endet die App** mitten in der Installation und öffnet sich nicht
+  von selbst. Die geladene Datei muss deshalb weg sein, bevor Android fragt.
+- **Wer beim Laden die App wechselt**, dem nimmt Android 16 nach Sekunden das
+  Netz: Es kommt eine Meldung, ein neuer Tipp lädt von vorn. Ist alles geladen,
+  wartet die Frage, bis die App wieder vorn ist.
+- GitHub leitet `github.com` auf `release-assets.githubusercontent.com` um. Zieht
+  GitHub um, muss der neue Rechner in `ApkLaden.RECHNER` stehen, **bevor** das
+  alte Ziel verschwindet. Sonst bleibt nur der Weg über den Browser.
+
+### Lesen: HTML sofort im Original
+
+Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie
+gemeint hat; „Schlichte Ansicht“ am Kopf der Nachricht wechselt zum flachen
+Dokument (`Koerperansicht`). Vorher war es umgekehrt, das Original lag auf
+einem eigenen Bildschirm. Was die Abschottung schützt, ist geblieben: kein
+Skript, kein eigener Netzzugang, fremde Bilder erst nach „Bilder laden“ — je
+Nachricht und nur, solange das Gespräch offen ist (`Mailbilder`).
+
+- **Ein Blatt je Nachricht, so hoch wie die Mail** (`Originalblatt`). Die
+  Höhe misst die WebView selbst, weil ihre `layoutParams` `WRAP_CONTENT` sind.
+  Senkrecht rollt nur das Gespräch; das Blatt darf nur quer.
+- **`clipToBounds` am Blatt ist Pflicht**: Die WebView malt sonst über ihre
+  Grenzen und verdeckt den Kopf der Nachricht. Kein Unit-Test sieht das.
+- **`viewport` ohne `initial-scale`**: Nur dann passt die WebView eine Mail
+  mit fester Breite ein. Mit `initial-scale=1` schnitt sie sie rechts ab.
+- Stirbt der Zeichenprozess (Android darf ihn jederzeit beenden), kommt ein
+  neues Blatt, beim dritten Mal die schlichte Ansicht.
+- **Ein Blatt ausserhalb des Bildes wird nicht gezeichnet** (`nurImBild` in
+  `Mailblatt.kt`). Ohne das stürzte die App beim Wechsel zur Schreibmaske ab,
+  wenn das Blatt ganz unter dem Rand lag (SIGSEGV in `GLFunctorDrawable`,
+  Emulator mit Android 16). Kein Unit-Test sieht das.
+
+Seit #11646 ist das Gespräch ein Stapel wie auf dem Desktop (`Stapel.kt`):
+offen sind die neueste und alle ungelesenen Nachrichten, Bekanntes ist eine
+Zeile, ältere gelesene stehen als „N weitere Nachrichten“. Was an Verlauf und
+wiederholter Signatur wegfällt, entscheidet allein der Kern (`faden.rs`); die
+App zeigt dessen Fassung und in der `Faltleiste`, was fehlt. Solange das
+Gespräch offen ist, zieht es nach (`Lesestand`). „Gesendet“ holt der
+`Gesendetabruf` einmal je Konto nach dem ersten Abgleich und nach jeder
+Rückkehr aus der Schreibmaske.
 
 ## iOS: `apps/ios`
 
@@ -167,7 +220,7 @@ Der Kern lässt bewusst offen, was plattformeigen ist:
 | `Tresor` | Keychain | Keystore |
 | Datenverzeichnis | von der Plattform zugewiesen — der Kern sucht sich keines aus | dito |
 | Datumsformat | `DateFormatter`, lokalisiert | `DateTimeFormatter` |
-| Mailtext | SwiftUI über `Block` | Compose über `Block` |
+| Mailtext | SwiftUI über `Block` | WebView hinter der `Wand`, schlicht Compose über `Block` |
 | Benachrichtigungen | APNs — **braucht einen serverseitigen Watcher**, siehe #9866 | FCM |
 
 Der letzte Punkt ist kein Detail: iOS erlaubt keine dauerhafte

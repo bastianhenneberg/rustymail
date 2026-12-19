@@ -1,7 +1,11 @@
 package de.rustymail.app.lesen
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -14,7 +18,11 @@ import de.rustymail.kern.Dokument
 import de.rustymail.kern.Koerper
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,10 +30,10 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class GespraechScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
-    private val originale = mutableListOf<String>()
+    private val gefragt = mutableListOf<Pair<String, String>>()
 
     private val aktionen =
         object : GespraechAktionen {
@@ -37,6 +45,8 @@ class GespraechScreenTest {
             ) {
                 geschrieben += art to nachricht.id
             }
+
+            override fun umklappen(schritt: (Stapel) -> Stapel) = Unit
 
             override fun markieren() = Unit
 
@@ -52,11 +62,22 @@ class GespraechScreenTest {
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
-            override fun original(nachricht: NachrichtAnsicht) {
-                originale += nachricht.id
-            }
-
             override fun meldungGezeigt() = Unit
+        }
+
+    private val bilder =
+        object : Bilderquelle {
+            override val erlaubt = MutableStateFlow(emptySet<String>())
+
+            override fun erlauben(nachrichtId: String) = erlaubt.update { it + nachrichtId }
+
+            override fun anfrage(
+                nachrichtId: String,
+                adresse: String,
+            ): Abschottung.Antwort {
+                gefragt += nachrichtId to adresse
+                return Abschottung.Antwort.ABGELEHNT
+            }
         }
 
     private fun absatz(
@@ -88,7 +109,7 @@ class GespraechScreenTest {
         val anhang = AnhangAnsicht("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
         val brief = nachricht("n1", html).copy(anhaenge = listOf(anhang))
         val zustand = GespraechZustand(nachrichten = listOf(brief), laedt = false)
-        compose.setContent { GespraechScreen("Brief aus der Werkstatt", zustand, aktionen) }
+        compose.setContent { GespraechScreen("Brief aus der Werkstatt", zustand, aktionen, bilder) }
         compose.onNodeWithText("Liebe Leserin").assertExists()
         compose.onNodeWithText("Werkstattbrief").assertExists()
         compose.onNodeWithText("Neue Hobelbank").assertExists()
@@ -107,23 +128,116 @@ class GespraechScreenTest {
                 nachrichten = listOf(nachricht("n1", Koerper.Text("Erste")), nachricht("n2", Koerper.Text("Zweite"))),
                 laedt = false,
             )
-        compose.setContent { GespraechScreen("Betreff", zustand, aktionen) }
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
         compose.onNodeWithText("Erste").assertExists()
         compose.onNodeWithText("Antworten").performClick()
         compose.onNodeWithText("Weiterleiten").performClick()
         assertEquals(listOf(Schreibart.ANTWORTEN to "n2", Schreibart.WEITERLEITEN to "n2"), geschrieben)
     }
 
+    private fun mitHtml(quelltext: String) = html.copy(html = quelltext)
+
+    /** Die Blätter auf dem Bildschirm, von oben nach unten. */
+    private fun blaetter(): List<WebView> {
+        fun suchen(ansicht: View): List<WebView> =
+            when (ansicht) {
+                is WebView -> listOf(ansicht)
+                is ViewGroup -> (0 until ansicht.childCount).flatMap { suchen(ansicht.getChildAt(it)) }
+                else -> emptyList()
+            }
+        return compose.runOnIdle { suchen(compose.activity.window.decorView) }
+    }
+
+    private fun WebView.wand() = compose.runOnIdle { webViewClient as Wand }
+
+    private fun WebView.quelltext() =
+        wand()
+            .dokument
+            ?.inhalt
+            ?.toString(Charsets.UTF_8)
+            .orEmpty()
+
+    private fun zeigen(vararg nachrichten: NachrichtAnsicht) {
+        val zustand = GespraechZustand(nachrichten = nachrichten.toList(), laedt = false)
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+    }
+
     @Test
-    fun eine_html_mail_bietet_das_original_an_eine_textmail_nicht() {
-        val zustand =
-            GespraechZustand(
-                nachrichten = listOf(nachricht("n2", html), nachricht("n1", Koerper.Text("Schlicht"))),
-                laedt = false,
-            )
-        compose.setContent { GespraechScreen("Betreff", zustand, aktionen) }
-        compose.onAllNodesWithText("Original anzeigen").assertCountEquals(1)
-        compose.onNodeWithText("Original anzeigen").performScrollTo().performClick()
-        assertEquals(listOf("n2"), originale)
+    fun eine_html_mail_steht_sofort_im_original_eine_textmail_nicht() {
+        zeigen(nachricht("n2", mitHtml("<h1>Werkstattbrief</h1>")), nachricht("n1", Koerper.Text("Schlicht")))
+        val blatt = blaetter().single()
+        assertTrue(blatt.quelltext(), blatt.quelltext().contains("<h1>Werkstattbrief</h1>"))
+        compose.onNodeWithText("Liebe Leserin").assertDoesNotExist()
+        compose.onNodeWithText("Schlicht").assertExists()
+        // Nur die HTML-Mail lässt sich umschalten.
+        compose.onAllNodesWithText("Schlichte Ansicht").assertCountEquals(1)
+    }
+
+    @Test
+    fun die_schlichte_ansicht_bleibt_als_umschalter() {
+        zeigen(nachricht("n1", mitHtml("<h1>Werkstattbrief</h1>")))
+        compose.onNodeWithText("Schlichte Ansicht").performClick()
+        compose.onNodeWithText("Liebe Leserin").assertExists()
+        assertEquals(0, blaetter().size)
+        compose.onNodeWithText("Originalansicht").performClick()
+        compose.onNodeWithText("Liebe Leserin").assertDoesNotExist()
+        assertEquals(1, blaetter().size)
+    }
+
+    @Test
+    fun fremde_bilder_fragen_je_nachricht_und_sind_vorher_gesperrt() {
+        val fremd = mitHtml("""<img src="https://tracker.example/p.gif">""")
+        zeigen(nachricht("n1", mitHtml("<p>ohne Bilder</p>")), nachricht("n2", fremd))
+        compose.onAllNodesWithText("Bilder laden").assertCountEquals(1)
+        for (blatt in blaetter()) {
+            assertTrue(blatt.quelltext().contains("img-src data: https://cid.rustymail.invalid;"))
+        }
+        compose.onNodeWithText("Bilder laden").performScrollTo().performClick()
+        assertEquals(setOf("n2"), bilder.erlaubt.value)
+    }
+
+    @Test
+    fun nach_der_zustimmung_laedt_nur_diese_nachricht_fremde_bilder() {
+        val fremd = mitHtml("""<img src="https://tracker.example/p.gif">""")
+        zeigen(nachricht("n1", fremd), nachricht("n2", fremd))
+        bilder.erlauben("n2")
+        compose.onAllNodesWithText("Bilder laden").assertCountEquals(1)
+        val (erste, zweite) = blaetter().map { it.quelltext() }
+        assertTrue(erste, erste.contains("img-src data: https://cid.rustymail.invalid;"))
+        assertTrue(zweite, zweite.contains("img-src https: http: data:"))
+    }
+
+    /** Jedes Blatt fragt für seine eigene Nachricht: Gleiche `cid:` in zwei Mails sind zwei Bilder. */
+    @Test
+    fun jedes_blatt_fragt_fuer_seine_nachricht() {
+        zeigen(nachricht("n1", mitHtml("<p>a</p>")), nachricht("n2", mitHtml("<p>b</p>")))
+        val bild = "https://cid.rustymail.invalid/logo"
+        blaetter().forEach { it.wand().shouldInterceptRequest(null, WandTest.anfrage(bild)) }
+        assertEquals(listOf("n1" to bild, "n2" to bild), gefragt)
+    }
+
+    /** Nach dem Vergrössern verschiebt die WebView ihren Inhalt: quer darf sie, senkrecht rollt das Gespräch. */
+    @Test
+    fun das_blatt_rollt_quer_aber_nie_senkrecht() {
+        zeigen(nachricht("n1", mitHtml("<h1>Werkstattbrief</h1>")))
+        val blatt = blaetter().single()
+        compose.runOnIdle { blatt.scrollTo(30, 50) }
+        compose.runOnIdle { assertEquals(30 to 0, blatt.scrollX to blatt.scrollY) }
+    }
+
+    /** Android darf den Zeichenprozess jederzeit beenden: neues Blatt, beim dritten Mal die schlichte Ansicht. */
+    @Test
+    fun stirbt_der_zeichenprozess_kommt_ein_neues_blatt_und_zuletzt_die_schlichte_ansicht() {
+        zeigen(nachricht("n1", mitHtml("<h1>Werkstattbrief</h1>")))
+        val erstes = blaetter().single()
+        compose.runOnIdle { assertTrue(erstes.webViewClient.onRenderProcessGone(erstes, null)) }
+        val zweites = blaetter().single()
+        assertNotSame(erstes, zweites)
+        assertTrue(zweites.quelltext().contains("<h1>Werkstattbrief</h1>"))
+        compose.runOnIdle { zweites.webViewClient.onRenderProcessGone(zweites, null) }
+        val drittes = blaetter().single()
+        compose.runOnIdle { drittes.webViewClient.onRenderProcessGone(drittes, null) }
+        assertEquals(0, blaetter().size)
+        compose.onNodeWithText("Liebe Leserin").assertExists()
     }
 }

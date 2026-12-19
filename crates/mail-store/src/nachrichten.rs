@@ -30,6 +30,9 @@ pub struct Nachrichtenzeile {
     pub gelesen: bool,
     pub markiert: bool,
     pub hat_anhang: bool,
+    /// An und Kopie als JSON (siehe `schema/011_empfaenger.sql`). `None`:
+    /// nicht bekannt — ein schon abgelegter Wert bleibt dann stehen.
+    pub empfaenger: Option<String>,
 }
 
 /// Eine Zeile der Gesprächsliste, vom SQL zusammengerechnet.
@@ -82,8 +85,8 @@ impl Speicher {
                 "INSERT INTO nachrichten
                     (id, konto_id, ordner_id, server_kennung, message_id, thread_schluessel,
                      betreff, betreff_normalisiert, von_name, von_adresse, gesendet_am,
-                     groesse, flaggen, gelesen, markiert, hat_anhang)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                     groesse, flaggen, gelesen, markiert, hat_anhang, empfaenger)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT (ordner_id, server_kennung) DO UPDATE SET
                     message_id = excluded.message_id,
                     thread_schluessel = excluded.thread_schluessel,
@@ -95,7 +98,8 @@ impl Speicher {
                     groesse = excluded.groesse,
                     flaggen = excluded.flaggen,
                     gelesen = excluded.gelesen,
-                    markiert = excluded.markiert",
+                    markiert = excluded.markiert,
+                    empfaenger = coalesce(excluded.empfaenger, empfaenger)",
             )?;
             // Die Suchzeile hängt an der Kennung, die in der Tabelle steht —
             // bei einem Konflikt ist das die alte, nicht die übergebene.
@@ -124,6 +128,7 @@ impl Speicher {
                     zeile.gelesen as i32,
                     zeile.markiert as i32,
                     zeile.hat_anhang as i32,
+                    zeile.empfaenger,
                 ])?;
                 suche.execute(params![
                     zeile.ordner_id,
@@ -413,6 +418,7 @@ mod tests {
             gelesen: false,
             markiert: false,
             hat_anhang: false,
+            empfaenger: None,
         }
     }
 

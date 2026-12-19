@@ -42,6 +42,13 @@ object Abschottung {
      */
     private val DOCTYPE = Regex("""^[\t\n\u000C\r ]*<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
 
+    /**
+     * Steht vor den Stilen der Mail, verliert also gegen jede eigene Angabe.
+     * Lange Codezeilen und Adressen brechen um: Sonst richtet sich die Breite
+     * des Blatts nach ihnen, und die ganze Mail würde winzig.
+     */
+    private const val GRUNDSTIL = "pre{white-space:pre-wrap}body{overflow-wrap:break-word}"
+
     /** Was die App bei einem angetippten Link überhaupt öffnet — wie unter iOS. */
     private val OEFFENBAR = setOf("http", "https", "mailto")
 
@@ -60,6 +67,10 @@ object Abschottung {
      * umgeschrieben, eine CSP im Kopf. Ohne Zustimmung lässt die CSP nur
      * Inline-Bilder und `data:` zu.
      *
+     * Das `viewport` nennt keine Vergrösserung: Nur dann passt die WebView eine
+     * Mail mit fester Breite ein (`loadWithOverviewMode`). Mit
+     * `initial-scale=1` schnitte sie sie rechts ab.
+     *
      * Der Kopf mit der CSP steht vor allem, was aus der Mail kommt (nur ihr
      * Doctype bleibt davor, sonst fiele sie in den Quirks-Modus). Ihn im
      * HTML der Mail zu suchen, ginge nicht: Bei `<head title=">">` landete
@@ -73,7 +84,8 @@ object Abschottung {
     ): String {
         val meta =
             """<meta http-equiv="Content-Security-Policy" content="${richtlinie(fremdeErlaubt)}">""" +
-                """<meta name="viewport" content="width=device-width, initial-scale=1">"""
+                """<meta name="viewport" content="width=device-width">""" +
+                "<style>$GRUNDSTIL</style>"
         val umgeschrieben =
             CID.replace(html) { treffer ->
                 "https://$CID_HOST/" + URLEncoder.encode(treffer.groupValues[1], UTF8)

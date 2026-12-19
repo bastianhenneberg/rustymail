@@ -4,12 +4,15 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.konto
 import org.junit.Assert.assertEquals
@@ -23,6 +26,7 @@ class EinstellungenScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var stand by mutableStateOf(Meldestand(an = true, erlaubt = true))
+    private var aussehen by mutableStateOf(Aussehen(Modus.SYSTEM, Farbschema.STANDARD))
     private val gewaehlt = mutableListOf<Boolean>()
     private var erlauben = 0
 
@@ -32,7 +36,13 @@ class EinstellungenScreenTest {
 
             override fun kontoHinzufuegen() = Unit
 
-            override fun darstellung(modus: Modus) = Unit
+            override fun darstellung(modus: Modus) {
+                aussehen = aussehen.copy(modus = modus)
+            }
+
+            override fun farbschema(schema: Farbschema) {
+                aussehen = aussehen.copy(farbschema = schema)
+            }
 
             override fun benachrichtigungen(an: Boolean) {
                 gewaehlt += an
@@ -48,7 +58,7 @@ class EinstellungenScreenTest {
 
     private fun zeigen() =
         compose.setContent {
-            EinstellungenScreen(listOf(konto("k1")), Modus.SYSTEM, stand, aktionen)
+            EinstellungenScreen(listOf(konto("k1")), aussehen, stand, "1.4.2", aktionen)
         }
 
     @Test
@@ -60,6 +70,28 @@ class EinstellungenScreenTest {
         schalter.assertIsOff()
         schalter.performClick()
         assertEquals(listOf(false, true), gewaehlt)
+    }
+
+    @Test
+    fun das_farbschema_laesst_sich_waehlen_ohne_hell_und_dunkel_zu_aendern() {
+        zeigen()
+        compose.onNodeWithText("Dunkel").performScrollTo().performClick()
+        compose.onNodeWithText("Standard").performScrollTo().assertIsSelected()
+        compose
+            .onNodeWithText("Bienenstock")
+            .performScrollTo()
+            .assertIsNotSelected()
+            .performClick()
+        compose.onNodeWithText("Bienenstock").assertIsSelected()
+        compose.onNodeWithText("Standard").assertIsNotSelected()
+        assertEquals(Aussehen(Modus.DUNKEL, Farbschema.BIENENSTOCK), aussehen)
+    }
+
+    @Test
+    fun die_version_steht_da() {
+        zeigen()
+        compose.onNodeWithText("Version").performScrollTo().assertExists()
+        compose.onNodeWithText("1.4.2").assertExists()
     }
 
     @Test

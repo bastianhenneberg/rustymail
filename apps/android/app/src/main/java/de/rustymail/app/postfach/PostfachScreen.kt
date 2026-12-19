@@ -3,6 +3,7 @@ package de.rustymail.app.postfach
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.OrdnerAnsicht
@@ -63,6 +65,7 @@ import kotlinx.coroutines.launch
 fun PostfachScreen(
     zustand: PostfachZustand,
     aktionen: PostfachAktionen,
+    hinweis: @Composable () -> Unit = {},
 ) {
     val schublade = rememberDrawerState(DrawerValue.Closed)
     val bereich = rememberCoroutineScope()
@@ -100,12 +103,15 @@ fun PostfachScreen(
             },
             snackbarHost = { SnackbarHost(leiste) },
         ) { innen ->
-            PullToRefreshBox(
-                isRefreshing = zustand.gleichtAb,
-                onRefresh = aktionen::aktualisieren,
-                modifier = Modifier.padding(innen).fillMaxSize(),
-            ) {
-                Liste(zustand, aktionen)
+            Column(Modifier.padding(innen)) {
+                hinweis()
+                PullToRefreshBox(
+                    isRefreshing = zustand.gleichtAb,
+                    onRefresh = aktionen::aktualisieren,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Liste(zustand, aktionen)
+                }
             }
         }
     }
@@ -263,7 +269,22 @@ private fun Schublade(
     aktionen: PostfachAktionen,
     schliessen: () -> Unit,
 ) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+    // Nur Konten und Ordner rollen: „Einstellungen“ bleibt auch mit vielen Ordnern in Sicht (#11623).
+    Column(Modifier.fillMaxHeight()) {
+        KontenUndOrdner(zustand, aktionen, schliessen, Modifier.weight(1f))
+        HorizontalDivider()
+        Schubladenfuss(aktionen, schliessen)
+    }
+}
+
+@Composable
+private fun KontenUndOrdner(
+    zustand: PostfachZustand,
+    aktionen: PostfachAktionen,
+    schliessen: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         zustand.konten.forEach { konto ->
             NavigationDrawerItem(
                 label = { Kontozeile(konto) },
@@ -288,7 +309,15 @@ private fun Schublade(
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
+}
+
+@Composable
+private fun Schubladenfuss(
+    aktionen: PostfachAktionen,
+    schliessen: () -> Unit,
+) {
+    Column(Modifier.padding(vertical = 8.dp)) {
         NavigationDrawerItem(
             label = { Text("Konto hinzufügen") },
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -331,7 +360,10 @@ private fun Kontozeile(konto: KontoAnsicht) {
 
 @Composable
 private fun Zaehler(ordner: OrdnerAnsicht) {
-    if (ordner.ungelesen > 0u) Badge { Text(ordner.ungelesen.toString()) }
+    if (ordner.ungelesen == 0u) return
+    Badge(containerColor = zusatzfarben.zaehler, contentColor = zusatzfarben.aufZaehler) {
+        Text(ordner.ungelesen.toString())
+    }
 }
 
 private const val NACHLADEN_AB = 5
