@@ -60,3 +60,12 @@ chrono = "0.4"
 # einem kopflosen Sway: Vulkan lieferte keine Flaechenformate, das Fenster
 # kam ueber llvmpipe. Langsamer, aber es startet.
 gpui-kit = "=0.13.0"
+
+# Nur auf dem Mac: GPUI übersetzt seine Metal-Shader sonst schon beim Bauen
+# mit `xcrun metal`, und das gibt es nur mit einem vollen Xcode (nicht mit
+# den Command Line Tools). Mit `runtime_shaders` übersetzt das System sie
+# beim Start — gemessen am 18.12.2026 auf einem Mac ohne Xcode. Die Kiste
+# liegt über gpui-kit ohnehin im Baum; diese Zeile schaltet nur das Merkmal
+# zu und muss mit der GPUI-Fassung von gpui-kit Schritt halten.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui-pre-apple = { version = "=0.3.16", features = ["runtime_shaders"] }

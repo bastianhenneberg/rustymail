@@ -525,7 +525,7 @@ impl Postfach {
                         .label("Rückgängig")
                         .text_color(theme.background)
                         .disabled(!bereit)
-                        .tooltip("Rückgängig (Strg+Z)")
+                        .tooltip(concat!("Rückgängig (", taste!("Z"), ")"))
                         .on_click(cx.listener(|dies, _, window, cx| dies.rueckgaengig(window, cx))),
                 )
                 .child(

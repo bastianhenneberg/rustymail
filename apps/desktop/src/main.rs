@@ -11,6 +11,43 @@
 //! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
 //! auf iOS oder Android anders entschieden werden.
 
+/// Das Kürzel zum Binden: `ctrl-…` unter Linux und Windows, `cmd-…` auf dem
+/// Mac. Nicht `secondary-…`: Das löst `KeyBinding::new` in gpui 0.3 nicht
+/// auf, sondern bricht beim Start ab (gemessen am 18.12.2026 auf macOS).
+#[cfg(not(target_os = "macos"))]
+macro_rules! strg {
+    ($t:literal) => {
+        concat!("ctrl-", $t)
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! strg {
+    ($t:literal) => {
+        concat!("cmd-", $t)
+    };
+}
+
+/// Dasselbe Kürzel, wie es im Hinweis steht: „Strg+B“ unter Linux und
+/// Windows, „⌘B“ auf dem Mac.
+#[cfg(not(target_os = "macos"))]
+macro_rules! taste {
+    (umschalt $t:literal) => {
+        concat!("Strg+Umschalt+", $t)
+    };
+    ($t:literal) => {
+        concat!("Strg+", $t)
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! taste {
+    (umschalt $t:literal) => {
+        concat!("⇧⌘", $t)
+    };
+    ($t:literal) => {
+        concat!("⌘", $t)
+    };
+}
+
 mod absenderbild;
 mod benachrichtigung;
 mod browseranmeldung;
@@ -198,15 +235,10 @@ fn main() -> std::process::ExitCode {
         // „/“ nur, wo nicht getippt wird — sonst stünde in keiner Mail mehr
         // ein Schrägstrich. Esc ausserhalb eines Feldes schliesst die Suche
         // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
-        cx.bind_keys([
-            KeyBinding::new("ctrl-f", SucheOeffnen, Some("Postfach")),
-            KeyBinding::new("/", SucheOeffnen, Some("Postfach && !Input && !Schreibfeld")),
-            KeyBinding::new("escape", Escape, Some("Postfach && !Input && !Schreibfeld")),
-            // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
-            // letzten Umzug.
-            KeyBinding::new("ctrl-z", Rueckgaengig, Some("Postfach && !Input && !Schreibfeld")),
-        ]);
+        cx.bind_keys(postfach_tasten());
         editor::tasten_binden(cx);
+        #[cfg(target_os = "macos")]
+        mac_menue(cx);
         // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
         // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
         // System“ fragt hier die Plattform; sobald das Fenster steht,
@@ -433,6 +465,52 @@ fn schrift_mit_fettschnitt_waehlen(cx: &mut App) {
             "keine Schrift mit eigenem Fett-Schnitt gefunden — Fettdruck kann fehlen"
         ),
     }
+}
+
+/// Die Tasten des Postfachs. Als Liste ohne `App`, damit ein Test jede
+/// Bindung einmal erzeugt (siehe `editor::tasten`).
+fn postfach_tasten() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new(strg!("f"), SucheOeffnen, Some("Postfach")),
+        KeyBinding::new(
+            "/",
+            SucheOeffnen,
+            Some("Postfach && !Input && !Schreibfeld"),
+        ),
+        KeyBinding::new("escape", Escape, Some("Postfach && !Input && !Schreibfeld")),
+        // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
+        // letzten Umzug.
+        KeyBinding::new(
+            strg!("z"),
+            Rueckgaengig,
+            Some("Postfach && !Input && !Schreibfeld"),
+        ),
+    ]
+}
+
+#[cfg(target_os = "macos")]
+actions!(rustymail, [Beenden]);
+
+/// Auf dem Mac gehört zu jeder App ein Menü in der Leiste oben und ⌘Q zum
+/// Beenden. Schliesst man dort das letzte Fenster, läuft eine App sonst
+/// weiter, ohne dass etwas von ihr zu sehen ist — hier gibt es nur das eine
+/// Fenster, also endet sie mit ihm. Unter Linux und Windows endet GPUI von
+/// selbst mit dem letzten Fenster.
+#[cfg(target_os = "macos")]
+fn mac_menue(cx: &mut App) {
+    cx.on_action(|_: &Beenden, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("cmd-q", Beenden, None)]);
+    cx.set_menus([Menu {
+        name: "RustyMail".into(),
+        items: vec![MenuItem::action("RustyMail beenden", Beenden)],
+        disabled: false,
+    }]);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
 }
 
 /// Zugangsdaten auf dem Desktop: Apple Keychain, Windows Credential Manager,
@@ -1243,8 +1321,9 @@ impl Postfach {
             Err(fehler) => (None, Some(fehler.to_string())),
         };
 
-        let suchfeld =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Suchen  (Strg+F oder /)"));
+        let suchfeld = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(concat!("Suchen  (", taste!("F"), " oder /)"))
+        });
         let suche = cx.subscribe_in(&suchfeld, window, |dies, _feld, ereignis, window, cx| {
             match ereignis {
                 InputEvent::Change => dies.suchen(window, cx),
@@ -6659,13 +6738,19 @@ fn downloadordner() -> PathBuf {
     heim.join("Downloads")
 }
 
+/// Geöffnete Anhänge. Auf dem Mac unter `~/Library/Caches`, wo das System
+/// selbst aufräumen darf.
 fn zwischenspeicher() -> PathBuf {
     std::env::var("XDG_CACHE_HOME")
-        .map(PathBuf::from)
+        .map(|basis| PathBuf::from(basis).join("rustymail"))
         .unwrap_or_else(|_| {
-            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned())).join(".cache")
+            let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
+            if cfg!(target_os = "macos") {
+                heim.join("Library/Caches/RustyMail")
+            } else {
+                heim.join(".cache/rustymail")
+            }
         })
-        .join("rustymail")
         .join("anhaenge")
 }
 
@@ -6922,9 +7007,6 @@ fn tabellenzeile(zellen: &[String], kopfzeile: bool) -> Div {
     zeile
 }
 
-/// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
-/// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
-/// Kern es als Parameter nimmt und nie selbst bestimmt.
 /// Der Auftrag an den Zeichner für die Originalansicht einer Mail.
 fn original_auftrag(
     html: String,
@@ -6947,12 +7029,24 @@ fn original_auftrag(
     }
 }
 
+/// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
+/// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
+/// Kern es als Parameter nimmt und nie selbst bestimmt.
+///
+/// Auf dem Mac gehört das nach `~/Library/Application Support` — dort sucht
+/// Time Machine, und dort räumt ein Nutzer auf, der eine App entfernt. Ein
+/// gesetztes `XDG_DATA_HOME` gilt auch dort, damit Prüfläufe ihr eigenes
+/// Verzeichnis bekommen.
 fn datenverzeichnis() -> String {
     std::env::var("XDG_DATA_HOME")
         .map(|basis| format!("{basis}/rustymail"))
         .unwrap_or_else(|_| {
             let heim = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
-            format!("{heim}/.local/share/rustymail")
+            if cfg!(target_os = "macos") {
+                format!("{heim}/Library/Application Support/RustyMail")
+            } else {
+                format!("{heim}/.local/share/rustymail")
+            }
         })
 }
 
@@ -6964,6 +7058,31 @@ mod tests {
     // und der Bau scheitert an einer Rekursionsgrenze statt an einer
     // verständlichen Meldung.
     use core::prelude::v1::test;
+
+    /// Jede Taste lässt sich binden. `KeyBinding::new` bricht bei einem
+    /// Kürzel ab, das GPUI nicht kennt — sonst erst beim Start der App, auf
+    /// dem Mac erst dort (`secondary-f`, 18.12.2026).
+    #[test]
+    fn jede_taste_laesst_sich_binden() {
+        assert_eq!(postfach_tasten().len(), 4);
+        assert!(editor::tasten().len() >= 45);
+        assert_eq!(
+            strg!("f"),
+            if cfg!(target_os = "macos") {
+                "cmd-f"
+            } else {
+                "ctrl-f"
+            }
+        );
+        assert_eq!(
+            taste!("B"),
+            if cfg!(target_os = "macos") {
+                "⌘B"
+            } else {
+                "Strg+B"
+            }
+        );
+    }
 
     /// Outlook mobil schickt seine Signatur als `blob:`-Verweis (#11546).
     /// Der ist kein „externes Bild", das sich nach Zustimmung laden liesse.
