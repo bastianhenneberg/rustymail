@@ -272,6 +272,9 @@ class PostfachScreenTest {
         assertTrue("oben steht das Wort dabei", knopfbreite() > 80.dp)
         liste.performTouchInput { swipeUp() }
         assertEquals("nur der Stift", 56f, knopfbreite().value, 0.5f)
+        // Am Ende bewegt weiteres Wischen nichts mehr; auch das ist kein Hochscrollen.
+        repeat(8) { liste.performTouchInput { swipeUp() } }
+        assertEquals("am Ende nur der Stift", 56f, knopfbreite().value, 0.5f)
         liste.performTouchInput { swipeDown(startY = centerY, endY = centerY + 200f) }
         assertTrue("mitten in der Liste wieder offen", knopfbreite() > 80.dp)
     }

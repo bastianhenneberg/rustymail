@@ -122,7 +122,7 @@ private fun Schreibknopf(
     liste: LazyListState,
     schreiben: () -> Unit,
 ) {
-    val offen by remember(liste) { derivedStateOf { !liste.canScrollBackward || !liste.lastScrolledForward } }
+    val offen by remember(liste) { derivedStateOf { !liste.canScrollBackward || liste.lastScrolledBackward } }
     ExtendedFloatingActionButton(
         onClick = schreiben,
         expanded = offen,
