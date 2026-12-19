@@ -470,7 +470,7 @@ ein dunkles Gold.
 Die Farben von „Bienenstock“ stehen nur in `farben/bienenstock.json`, im
 Theme-Format von gpui-component. Der Desktop liest die Datei direkt
 (`farbschema.rs`), die Werte für Android (`ui/Bienenstock.kt`) und iOS
-(`Bienenstock.swift`, noch ohne Auswahl) sind daraus erzeugt. Nach einer Änderung
+(`Bienenstock.swift`) sind daraus erzeugt. Nach einer Änderung
 neu erzeugen, sonst wird `cargo test` rot:
 `FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop werte_passen`. Desktop und
 Android prüfen ihre Textpaare auf Kontrast (WCAG AA).
@@ -480,6 +480,10 @@ Auf Android steht die Wahl unter Einstellungen → Farbschema, in der Datei
 des Hintergrundbilds, davor die eigenen. `ui/Thema.kt` ordnet die Farben von
 „Bienenstock“ den Rollen von Material 3 zu; was Material nicht kennt (Hauptknopf,
 Zähler, Verweis, Suchtreffer …), steht in `Zusatzfarben`.
+
+Auf iOS gibt es dieselbe Wahl an derselben Stelle und in derselben Datei.
+„Standard“ sind dort die Farben von iOS; `Farben.swift` sagt, welche Farbe
+wofür steht.
 
 **Absenderbild** (#11648): Vor jeder Zeile der Mailliste und der Suche steht ein
 Kreis mit den Initialen des Absenders. Initialen und Farbe rechnet der Kern

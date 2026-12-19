@@ -388,4 +388,19 @@ struct KontoUndAppTests {
         #expect(Darstellung(datei: datei).modus == .dunkel)
         #expect(try String(contentsOf: datei, encoding: .utf8) == "dunkel")
     }
+
+    @Test func farbschemaUeberlebtNeustartNebenDerDarstellung() throws {
+        let ordner = FileManager.default.temporaryDirectory.appending(path: "farben-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: ordner) }
+        let datei = ordner.appending(path: "darstellung")
+        #expect(Darstellung(datei: datei).schema == .standard)
+        Darstellung(datei: datei).setzen(.bienenstock)
+        #expect(Darstellung(datei: datei).schema == .bienenstock)
+        #expect(Darstellung(datei: datei).modus == .system)
+        // Dasselbe Wort wie auf dem Desktop und unter Android.
+        let wort = ordner.appending(path: "farbschema")
+        #expect(try String(contentsOf: wort, encoding: .utf8) == "bienenstock")
+        try Data("unbekannt".utf8).write(to: wort)
+        #expect(Darstellung(datei: datei).schema == .standard)
+    }
 }

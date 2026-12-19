@@ -19,6 +19,8 @@ struct Hauptansicht: View {
                 ProgressView()
             }
         }
+        .tint(umgebung.darstellung.schema.farben.akzent)
+        .environment(\.farben, umgebung.darstellung.schema.farben)
         .preferredColorScheme(umgebung.darstellung.modus.farbschema)
         .task {
             if app == nil {
@@ -94,6 +96,7 @@ private struct Bildschirme: View {
 
 /// Solange der Kern öffnet — oder warum er es nicht tat.
 private struct Start: View {
+    @Environment(\.farben) private var farben
     let app: AppModell
 
     var body: some View {
@@ -102,6 +105,8 @@ private struct Start: View {
                 Text(fehler).multilineTextAlignment(.center)
                 Button("Noch einmal") { Task { await app.starten() } }
                     .buttonStyle(.borderedProminent)
+                    .tint(farben.hauptknopf)
+                    .foregroundStyle(farben.aufHauptknopf)
             } else {
                 ProgressView()
             }
@@ -112,6 +117,7 @@ private struct Start: View {
 
 /// Die Leiste unten: ein Satz, und wo es geht „Rückgängig“.
 private struct Leistenansicht: View {
+    @Environment(\.farben) private var farben
     let leiste: Leiste
 
     var body: some View {
@@ -125,7 +131,7 @@ private struct Leistenansicht: View {
                 if eintrag.verschiebung != nil {
                     Button("Rückgängig") { Task { await leiste.rueckgaengig() } }
                         .font(.subheadline.bold())
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(farben.rueckgaengig)
                         .accessibilityIdentifier("rueckgaengig")
                 } else {
                     Button("Schließen", systemImage: "xmark") { leiste.schliessen() }

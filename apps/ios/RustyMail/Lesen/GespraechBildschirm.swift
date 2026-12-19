@@ -13,6 +13,7 @@ struct GespraechBildschirm: View {
     @State private var schlummerTag = false
     @State private var verweis: URL?
     @State private var bilder: Mailbilder
+    @Environment(\.farben) private var farben
     @State private var sperre = Sperre.laedt
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
@@ -33,22 +34,26 @@ struct GespraechBildschirm: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(betreff.isEmpty ? "(ohne Betreff)" : betreff)
                     .font(.title3.bold())
+                    .foregroundStyle(farben.text)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                     .accessibilityIdentifier("betreff")
                 ForEach(eintraege(modell.nachrichten, modell.stapel)) { eintrag in
-                    Divider()
-                    switch eintrag {
-                    case let .buendel(anzahl):
-                        Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
-                    case let .zu(nachricht, bezug):
-                        Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
-                    case let .offen(nachricht, bezug):
-                        offen(nachricht, bezug: bezug)
+                    VStack(spacing: 0) {
+                        Divider().overlay(farben.linie ?? .clear)
+                        switch eintrag {
+                        case let .buendel(anzahl):
+                            Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
+                        case let .zu(nachricht, bezug):
+                            Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
+                        case let .offen(nachricht, bezug):
+                            offen(nachricht, bezug: bezug)
+                        }
                     }
                 }
             }
         }
+        .background(farben.grund ?? .clear)
         .overlay {
             if modell.laedt { ProgressView() }
         }

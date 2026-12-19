@@ -19,6 +19,7 @@ struct Nachrichtenkarte: View {
     let schreiben: (Schreibart) -> Void
     let verweis: (URL) -> Void
     @State private var schlicht = false
+    @Environment(\.farben) private var farben
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -63,6 +64,8 @@ struct Nachrichtenkarte: View {
 
     private var text: some View {
         Koerperansicht(koerper: koerper)
+            .schemaschrift(farben)
+            .tint(farben.verweis)
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
@@ -94,6 +97,7 @@ struct Nachrichtenkarte: View {
 private struct Nachrichtenkopf: View {
     let nachricht: NachrichtAnsicht
     let bezug: String?
+    @Environment(\.farben) private var farben
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -119,6 +123,7 @@ private struct Nachrichtenkopf: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .schemaschrift(farben)
         .contentShape(Rectangle())
     }
 }
@@ -128,13 +133,14 @@ struct Zugeklappt: View {
     let nachricht: NachrichtAnsicht
     let bezug: String?
     let aufklappen: () -> Void
+    @Environment(\.farben) private var farben
 
     var body: some View {
         Button(action: aufklappen) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     if nachricht.ungelesen {
-                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                        Circle().fill(farben.ungelesen).frame(width: 8, height: 8)
                             .accessibilityLabel("ungelesen")
                     }
                     Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.ungelesen ? .bold : .regular))
@@ -152,6 +158,7 @@ struct Zugeklappt: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .schemaschrift(farben)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -195,14 +202,17 @@ private struct Absendername: View {
 
 /// In der Farbe, die in dieser App „eigen oder gewählt“ heisst.
 private struct DuMarke: View {
+    @Environment(\.farben) private var farben
+    private var farbe: Color { farben.ungelesen }
+
     var body: some View {
         Text("Du")
             .font(.caption2.weight(.medium))
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(farbe)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(0.4)))
+            .background(farbe.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(farbe.opacity(0.4)))
             .fixedSize()
     }
 }

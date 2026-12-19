@@ -88,6 +88,7 @@ struct EditorFeld: UIViewRepresentable {
     let steuerung: EditorSteuerung
     var kennung = "text"
     var mitLeiste = true
+    @Environment(\.farben) private var farben
 
     func makeUIView(context: Context) -> Schreibflaeche {
         let flaeche = Schreibflaeche(usingTextLayoutManager: true)
@@ -103,7 +104,13 @@ struct EditorFeld: UIViewRepresentable {
         return flaeche
     }
 
-    func updateUIView(_ flaeche: Schreibflaeche, context: Context) {}
+    /// Schreibmarke, Verweise und die Leiste folgen dem Farbschema; `nil` ist das Blau von iOS.
+    func updateUIView(_ flaeche: Schreibflaeche, context: Context) {
+        let akzent = farben.akzent.map { UIColor($0) }
+        flaeche.tintColor = akzent
+        flaeche.inputAccessoryView?.tintColor = akzent
+        flaeche.linkTextAttributes[.foregroundColor] = farben.verweis.map { UIColor($0) } ?? .tintColor
+    }
 
     static func dismantleUIView(_ flaeche: Schreibflaeche, coordinator: ()) {
         flaeche.steuerung?.trennen(flaeche)

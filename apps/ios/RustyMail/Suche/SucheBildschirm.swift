@@ -6,6 +6,7 @@ import SwiftUI
 struct SucheBildschirm: View {
     @Environment(AppModell.self) private var app
     @State private var modell: SucheModell
+    @Environment(\.farben) private var farben
 
     init(quelle: any KernQuelle, kontoId: String) {
         _modell = State(initialValue: SucheModell(quelle: quelle, kontoId: kontoId))
@@ -23,6 +24,8 @@ struct SucheBildschirm: View {
                     Trefferzeile(treffer: treffer)
                 }
                 .buttonStyle(.plain)
+                .durchsichtigeZeile(farben.grund)
+                .listRowSeparatorTint(farben.linie)
             }
             if !modell.abfrage.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section {
@@ -40,16 +43,18 @@ struct SucheBildschirm: View {
                     if !modell.nichtDurchsucht.isEmpty {
                         Text("Nicht durchsucht: " + modell.nichtDurchsucht.joined(separator: ", "))
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(farben.warnung)
                     }
                 } footer: {
                     if let meldung = modell.meldung {
-                        Text(meldung).foregroundStyle(.red)
+                        Text(meldung).foregroundStyle(farben.fehler)
                     }
                 }
+                .durchsichtigeZeile(farben.grund)
             }
         }
         .listStyle(.plain)
+        .schemagrund(farben.grund)
         .overlay {
             if modell.nichtsGefunden, !modell.suchtAufDemServer {
                 ContentUnavailableView.search(text: modell.abfrage)
@@ -71,6 +76,7 @@ struct SucheBildschirm: View {
 /// Ein Treffer: Betreff und Ausschnitt mit den gefundenen Stellen hervorgehoben.
 private struct Trefferzeile: View {
     let treffer: Suchtreffer
+    @Environment(\.farben) private var farben
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -100,6 +106,7 @@ private struct Trefferzeile: View {
             }
         }
         .padding(.vertical, 2)
+        .schemaschrift(farben)
         // Wie die Zeile im Postfach: der ganze Treffer, nicht nur sein Text (#1875).
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -111,7 +118,8 @@ private struct Trefferzeile: View {
             var teil = AttributedString(stueck.text)
             if stueck.hervorgehoben {
                 teil.inlinePresentationIntent = .stronglyEmphasized
-                teil.backgroundColor = .yellow.opacity(0.35)
+                teil.backgroundColor = farben.treffergrund
+                teil.foregroundColor = farben.trefferschrift
             }
             text += teil
         }

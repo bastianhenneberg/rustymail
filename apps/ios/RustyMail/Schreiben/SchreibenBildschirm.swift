@@ -12,6 +12,7 @@ struct SchreibenBildschirm: View {
     @State private var kopienOffen = false
     @State private var signaturZeigen = false
     @Environment(\.dismiss) private var schliessen
+    @Environment(\.farben) private var farben
     @Environment(\.scenePhase) private var phase
 
     init(umgebung: Umgebung, auftrag: Schreibauftrag) {
@@ -30,6 +31,7 @@ struct SchreibenBildschirm: View {
                             EditorFeld(steuerung: modell.editor, kennung: "text")
                         } else {
                             TextEditor(text: bindung(\.text))
+                                .scrollContentBackground(farben.grund == nil ? .automatic : .hidden)
                                 .padding(.horizontal, 12)
                                 .accessibilityIdentifier("text")
                         }
@@ -45,6 +47,7 @@ struct SchreibenBildschirm: View {
                     ContentUnavailableView("Schreiben geht gerade nicht", systemImage: "exclamationmark.triangle")
                 }
             }
+            .background(farben.grund ?? .clear)
             .editorDialoge(modell.editor)
             .sheet(isPresented: $signaturZeigen) {
                 if let signatur = modell.htmlSignatur {
@@ -85,11 +88,9 @@ struct SchreibenBildschirm: View {
                     if modell.laeuft {
                         ProgressView()
                     } else {
-                        Button("Senden", systemImage: "paperplane.fill") {
-                            Task { await modell.senden() }
-                        }
-                        .accessibilityIdentifier("senden")
-                        .disabled(modell.inhalt == nil)
+                        Sendeknopf { Task { await modell.senden() } }
+                            .accessibilityIdentifier("senden")
+                            .disabled(modell.inhalt == nil)
                     }
                 }
             }
@@ -107,10 +108,10 @@ struct SchreibenBildschirm: View {
                 if let meldung = modell.meldung {
                     Text(meldung)
                         .font(.footnote)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(farben.aufFehler)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.red.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                        .background(farben.fehler.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
                         .padding()
                         .accessibilityIdentifier("schreibenMeldung")
                 }
@@ -220,5 +221,27 @@ struct SchreibenBildschirm: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 11)
+    }
+}
+
+/// „Senden“ in der Kopfleiste; in „Bienenstock“ auf Honig wie am Desktop.
+private struct Sendeknopf: View {
+    let senden: () -> Void
+    @Environment(\.farben) private var farben
+
+    var body: some View {
+        if let honig = farben.hauptknopf {
+            knopf
+                .foregroundStyle(farben.aufHauptknopf)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.circle)
+                .tint(honig)
+        } else {
+            knopf
+        }
+    }
+
+    private var knopf: some View {
+        Button("Senden", systemImage: "paperplane.fill", action: senden)
     }
 }

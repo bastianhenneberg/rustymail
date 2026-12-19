@@ -78,11 +78,13 @@ struct Hinweiszeile: View {
     let knopf: String
     let kennung: String
     let tun: () -> Void
+    @Environment(\.farben) private var farben
 
     var body: some View {
         HStack(spacing: 12) {
             Text(text)
                 .font(.footnote)
+                .foregroundStyle(farben.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(knopf, action: tun)
                 .font(.footnote.weight(.medium))
@@ -90,6 +92,6 @@ struct Hinweiszeile: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.quaternary)
+        .background(farben.flaeche)
     }
 }

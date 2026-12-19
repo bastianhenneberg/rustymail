@@ -268,7 +268,7 @@ final class PostfachModell {
 
     /// Die Körper der neuesten vorladen, damit das Öffnen nicht auf den Server
     /// wartet. Kam etwas, liest die Liste einmal still neu: Aus den Mails
-    /// stammen Vorschau, Namen und Kreise. Ein Fehler hier ist keiner fürs Lesen.
+    /// stammen Namen und Kreise. Ein Fehler hier ist keiner fürs Lesen.
     private func vorladen(_ ordnerId: String, _ kern: any KernDienst) {
         vorladung = Task(priority: .utility) {
             guard let geholt = try? await kern.vorladen(ordnerId: ordnerId, anzahl: Self.vorladen), geholt > 0,
