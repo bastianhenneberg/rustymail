@@ -11,6 +11,7 @@
 //! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
 //! auf iOS oder Android anders entschieden werden.
 
+mod absenderbild;
 mod benachrichtigung;
 mod browseranmeldung;
 mod editor;
@@ -2364,10 +2365,11 @@ impl Postfach {
                 Ok(anzahl) => {
                     tracing::info!(anzahl, "Texte vorgeladen");
                     // An wen ein Entwurf von anderswo geht, steht erst in
-                    // seinem Text.
-                    if dies.entwuerfe_gewaehlt() {
-                        dies.liste_nachladen(window, cx);
-                    }
+                    // seinem Text. Ebenso das Absenderbild von Gesendetem und
+                    // von Mails, deren Name beim Abgleich nicht ankam. Nicht
+                    // nach der Rolle des Ordners fragen: Ohne SPECIAL-USE hat
+                    // „Sent“ keine.
+                    dies.liste_nachladen(window, cx);
                 }
                 Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
             },
@@ -4148,6 +4150,7 @@ impl Postfach {
             })
             .cursor_pointer()
             .child(punkt)
+            .child(absenderbild::absenderkreis(thread.absenderbild.as_ref(), theme))
             .child(
                 v_flex()
                     .flex_1()
@@ -4261,6 +4264,7 @@ impl Postfach {
             })
             .cursor_pointer()
             .child(punkt)
+            .child(absenderbild::absenderkreis(thread.absenderbild.as_ref(), theme))
             .child(
                 v_flex()
                     .flex_1()
@@ -7188,6 +7192,7 @@ mod tests {
                 markiert: false,
                 hat_anhang: false,
                 schlummert_bis: None,
+                absenderbild: None,
             },
             ausschnitt: Vec::new(),
         }

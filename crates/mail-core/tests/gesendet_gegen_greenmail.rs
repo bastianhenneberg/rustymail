@@ -319,6 +319,65 @@ async fn gesendet_holt_nach_dem_ersten_mal_nur_aenderungen() {
     );
 }
 
+/// Wer die Mail bekam, steht nach dem Abgleich in der Liste — mit Namen und
+/// ohne dass eine einzige Rohfassung geholt wurde (#11648).
+#[tokio::test]
+#[ignore = "braucht den GreenMail-Container"]
+async fn gesendet_nennt_den_empfaenger_schon_nach_dem_abgleich() {
+    let geraet = postfach_fuellen().await;
+    let nummer = GESENDET + rand_nummer();
+    let betreff = format!("Empfängerprobe {nummer}");
+    let mail = format!(
+        "From: {ADRESSE}\r\nTo: =?utf-8?q?=C3=96zlem_=C3=9Cnal?= <oezlem@beispiel.example>,\r\n \
+         \"Muster, Max\" <max@beispiel.example>\r\nCc: kopie@beispiel.example\r\n\
+         Subject: =?utf-8?q?Empf=C3=A4ngerprobe_{nummer}?=\r\n\
+         Message-ID: <gesendet-{nummer}@fadenprobe>\r\n\
+         Date: Wed, 16 Dec 2026 10:00:00 +0000\r\n\r\nText.\r\n"
+    );
+    geraet
+        .anhaengen(
+            "Sent",
+            mail.as_bytes(),
+            1_765_879_200_000,
+            &[mail_proto::Flagge::Gelesen],
+        )
+        .await
+        .expect("ablegen");
+    let aufbau = aufbauen().await;
+    aufbau
+        .kern
+        .gesendet_abgleichen(aufbau.konto.clone())
+        .await
+        .expect("Abgleich");
+    let zeilen = aufbau
+        .kern
+        .threads(aufbau.gesendet.clone(), None, 200)
+        .await
+        .expect("Liste")
+        .zeilen;
+    // Erst aufräumen, dann urteilen: Der nächste Lauf beginnt mit `GESENDET`.
+    for fundort in geraet
+        .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
+        .await
+        .expect("finden")
+    {
+        geraet
+            .endgueltig_loeschen("Sent", &fundort)
+            .await
+            .expect("aufräumen");
+    }
+
+    let probe = zeilen
+        .iter()
+        .find(|zeile| zeile.betreff == betreff)
+        .expect("die Probe fehlt");
+    assert_eq!(probe.beteiligte, ["An: Özlem Ünal, Max M."]);
+    assert_eq!(probe.absenderbild.as_ref().expect("Bild").initialen, "ÖÜ");
+    for zeile in zeilen.iter().filter(|zeile| zeile.betreff.starts_with("Antwort")) {
+        assert_eq!(zeile.beteiligte, ["An: kunde@beispiel.example"]);
+    }
+}
+
 /// Der Eingang ist nicht später da, weil „Gesendet“ mit abgeglichen wird.
 ///
 /// Beide teilen sich eine IMAP-Verbindung. Gegenprobe (Reihenfolge der

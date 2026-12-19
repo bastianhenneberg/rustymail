@@ -16,6 +16,7 @@
 //! prüfen" und „ich erfahre nach 15 Minuten Cloud-Build, ob sie stimmt".
 
 mod abgleich;
+mod absenderbild;
 pub mod anhang;
 pub mod anmeldung;
 pub mod ansicht;
@@ -25,6 +26,7 @@ pub mod entwurf;
 pub mod ereignis;
 pub mod faden;
 pub mod fehler;
+mod gegenueber;
 pub mod kern;
 pub mod koerper;
 pub mod konto;
@@ -40,6 +42,7 @@ pub mod tresor;
 mod versand;
 pub mod ziehen;
 
+pub use absenderbild::Absenderbild;
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;

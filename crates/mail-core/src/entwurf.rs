@@ -26,7 +26,8 @@ use mail_store::{
     Gespeichert,
 };
 
-use crate::ansicht::{AnhangAnsicht, ThreadZeile};
+use crate::absenderbild::Absenderbild;
+use crate::ansicht::{Adresse, AnhangAnsicht, ThreadZeile};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kern::{Kern, jetzt_ms, kennung_zerlegen, ordner_mit_rolle, speicherfehler, zerlege};
 use crate::koerper;
@@ -247,8 +248,14 @@ impl Kern {
     pub async fn entwuerfe(&self, ordner_id: String) -> Ergebnis<Vec<ThreadZeile>> {
         let (konto_id, _pfad) = zerlege(&ordner_id)?;
         let speicher = self.speicher()?;
+        let eigene = speicher
+            .konto(&konto_id)
+            .map_err(speicherfehler)?
+            .map(|konto| konto.adresse)
+            .unwrap_or_default();
+        let bild = |an: &[Adresse]| Absenderbild::fuer_empfaenger(an, &eigene);
         let zeile =
-            |schluessel, betreff: String, beteiligte, am, hat_anhang, vorschau| ThreadZeile {
+            |schluessel, betreff: String, beteiligte, am, hat_anhang, vorschau, absenderbild| ThreadZeile {
                 thread_id: schluessel,
                 betreff: if betreff.trim().is_empty() {
                     "(ohne Betreff)".to_owned()
@@ -263,6 +270,7 @@ impl Kern {
                 markiert: false,
                 hat_anhang,
                 schlummert_bis: None,
+                absenderbild,
             };
         let mut zeilen: Vec<ThreadZeile> = speicher
             .entwuerfe_offene(&konto_id)
@@ -280,6 +288,7 @@ impl Kern {
                     } else {
                         String::new()
                     },
+                    bild(&schreiben::adressen_soweit_gueltig(&entwurf.felder.an)),
                 )
             })
             .collect();
@@ -294,14 +303,17 @@ impl Kern {
                 .map_err(speicherfehler)?
                 .and_then(|(_, roh)| roh)
                 .and_then(|roh| schreiben::beteiligte(&roh))
-                .map(|(_, an, _)| empfaenger_kurz(&schreiben::adressen_als_feld(&an)));
+                .map(|(_, an, _)| an);
             zeilen.push(zeile(
                 fremd.nachricht_id,
                 fremd.betreff,
-                an.into_iter().collect(),
+                an.iter()
+                    .map(|an| empfaenger_kurz(&schreiben::adressen_als_feld(an)))
+                    .collect(),
                 fremd.gesendet_am,
                 fremd.hat_anhang,
                 String::new(),
+                bild(an.as_deref().unwrap_or_default()),
             ));
         }
         zeilen.sort_by_key(|zeile| std::cmp::Reverse(zeile.letzte_nachricht_am));
@@ -1017,6 +1029,7 @@ mod tests {
                 gelesen: true,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             }])
             .expect("Nachricht");
         speicher
@@ -1059,6 +1072,8 @@ mod tests {
         let liste = kern.entwuerfe(ordner_id.clone()).await.expect("Liste");
         assert_eq!(liste.len(), 1);
         assert_eq!(liste[0].beteiligte, ["An: Max Muster"]);
+        let bild = liste[0].absenderbild.as_ref().expect("Bild des Empfängers");
+        assert_eq!(bild.initialen, "MM");
         assert!(liste[0].hat_anhang);
         let offen = kern
             .entwurf_oeffnen(ordner_id, liste[0].thread_id.clone())

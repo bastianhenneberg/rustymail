@@ -565,17 +565,19 @@ impl Kern {
             })
             .flatten();
 
-        Ok(ThreadSeite {
-            zeilen: zeilen
-                .into_iter()
-                .map(|zeile| ThreadZeile {
+        let zeilen = zeilen
+            .into_iter()
+            .map(|zeile| {
+                let gegenueber = self.gegenueber(&ordner_id, &zeile.thread_schluessel)?;
+                Ok(ThreadZeile {
+                    absenderbild: gegenueber.bild,
+                    beteiligte: gegenueber.namen,
                     thread_id: zeile.thread_schluessel,
                     betreff: if zeile.betreff.trim().is_empty() {
                         "(ohne Betreff)".to_owned()
                     } else {
                         zeile.betreff
                     },
-                    beteiligte: zeile.beteiligte,
                     // Kommt mit dem Textkörper nach.
                     vorschau: String::new(),
                     letzte_nachricht_am: zeile.letzte_nachricht_am,
@@ -585,7 +587,11 @@ impl Kern {
                     hat_anhang: zeile.hat_anhang,
                     schlummert_bis: zeile.schlummert_bis,
                 })
-                .collect(),
+            })
+            .collect::<Ergebnis<_>>()?;
+
+        Ok(ThreadSeite {
+            zeilen,
             weitere_marke,
         })
     }
@@ -1189,7 +1195,7 @@ impl Kern {
         // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
         // Gesprächsliste soll derweil lesen können.
         Ok(Suchergebnis {
-            treffer: suchtreffer(zeilen, &abfrage),
+            treffer: self.mit_gegenueber(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: true,
             nicht_durchsucht: Vec::new(),
@@ -1236,6 +1242,10 @@ impl Kern {
     /// Trägt höchstens `anzahl` Nachrichten in den Suchindex nach, die dort
     /// fehlen, und sagt, wie viele es waren — 0 heisst: fertig.
     ///
+    /// Vorweg Empfänger und Absendernamen für die Liste, wo sie aus der Zeit
+    /// vor Fassung 11 fehlen — derselbe Anlass, dieselbe Schleife, und so
+    /// muss keine Oberfläche davon wissen.
+    ///
     /// Für Bestand von vor dem Index: erst Kopfzeilen, dann Empfänger und
     /// Text schon geholter Körper, aus der abgelegten Rohfassung, ohne Netz.
     /// Gedacht für den Hintergrund, in einer Schleife bis 0. Jeder Aufruf
@@ -1247,6 +1257,11 @@ impl Kern {
         let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
             grund: fehler.to_string(),
         };
+
+        let empfaenger = self.empfaenger_nachtragen(anzahl)?;
+        if empfaenger > 0 {
+            return Ok(empfaenger);
+        }
 
         let kopfzeilen = self
             .speicher()?
@@ -1519,7 +1534,7 @@ impl Kern {
             .suchen_mit(&konto_id, &abfrage, anzahl, &gefunden)
             .map_err(speicherfehler)?;
         Ok(Suchergebnis {
-            treffer: suchtreffer(zeilen, &abfrage),
+            treffer: self.mit_gegenueber(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: false,
             nicht_durchsucht,
@@ -2174,7 +2189,9 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
                 zeile: ThreadZeile {
                     thread_id: zeile.thread_schluessel,
                     betreff,
-                    beteiligte: zeile.beteiligte,
+                    // Beides setzt `Kern::mit_gegenueber`.
+                    beteiligte: Vec::new(),
+                    absenderbild: None,
                     vorschau: ausschnitt
                         .iter()
                         .map(|stueck| stueck.text.as_str())
@@ -2877,6 +2894,7 @@ mod tests {
                 gelesen: false,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             };
             speicher.nachrichten_schreiben(&[zeile]).expect("schreiben");
             let roh = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
@@ -2931,6 +2949,7 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: false,
+                    empfaenger: None,
                 })
                 .collect();
             speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
@@ -3083,6 +3102,7 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: true,
+                    empfaenger: None,
                 }])
                 .expect("schreiben");
         }
@@ -3197,6 +3217,7 @@ mod tests {
                 gelesen: true,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             }])
             .expect("schreiben");
         speicher
@@ -3305,6 +3326,8 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: false,
+                    // Schon bekannt: Hier geht es um den Suchindex.
+                    empfaenger: Some("[[],[]]".into()),
                 })
                 .collect();
             speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
@@ -3416,7 +3439,10 @@ mod tests {
                     in_reply_to: None,
                     references: Vec::new(),
                     betreff: "Alte Unterlagen".into(),
+                    von_name: None,
                     von: "archiv@beispiel.de".into(),
+                    an: Vec::new(),
+                    kopie: Vec::new(),
                     gesendet_am: 1_551_686_400_000,
                     groesse: 1,
                     flaggen: vec![mail_proto::Flagge::Gelesen],

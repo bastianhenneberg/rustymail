@@ -13,6 +13,7 @@ use mail_store::{Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicher
 use mail_sync::threading::{self, BekannteGespraeche, Eingang};
 
 use crate::ereignis::NeueNachricht;
+use crate::gegenueber;
 
 /// Wie weit der Betreff-Rückfall zurückschauen darf: vier Wochen.
 ///
@@ -106,7 +107,7 @@ pub fn einordnen(
             thread_schluessel: schluessel.clone(),
             betreff: kopf.betreff.clone(),
             betreff_normalisiert: threading::normalisiere_betreff(&kopf.betreff),
-            von_name: None,
+            von_name: kopf.von_name.clone(),
             von_adresse: kopf.von.clone(),
             gesendet_am: kopf.gesendet_am,
             groesse: kopf.groesse,
@@ -115,6 +116,10 @@ pub fn einordnen(
             markiert: kopf.flaggen.contains(&Flagge::Markiert),
             // Braucht BODYSTRUCTURE und kommt mit dem Textkörper nach.
             hat_anhang: false,
+            empfaenger: Some(gegenueber::als_json(
+                &gegenueber::adressen(&kopf.an),
+                &gegenueber::adressen(&kopf.kopie),
+            )),
         })
         .collect();
 
@@ -374,7 +379,13 @@ mod tests {
             in_reply_to: None,
             references: Vec::new(),
             betreff: format!("Nachricht {kennung}"),
+            von_name: Some("Lena Sommer".into()),
             von: "a@beispiel.de".into(),
+            an: vec![mail_proto::Anschrift {
+                name: Some("Eva Klein".into()),
+                adresse: "eva@beispiel.de".into(),
+            }],
+            kopie: Vec::new(),
             gesendet_am: JETZT,
             groesse: 100,
             flaggen,
@@ -425,6 +436,25 @@ mod tests {
         )
         .expect("einlesen");
         speicher
+    }
+
+    #[test]
+    fn der_abgleich_legt_den_namen_des_absenders_ab() {
+        let speicher = eingelesen();
+        let gespraech = &speicher.threads(ORDNER, None, 1).expect("Liste")[0].thread_schluessel;
+        let absender = speicher
+            .fremde_absender("k1", Some(ORDNER), gespraech, "test@beispiel.de")
+            .expect("lesen")
+            .remove(0);
+        assert_eq!(absender.name.as_deref(), Some("Lena Sommer"));
+        assert_eq!(absender.adresse, "a@beispiel.de");
+        let an = speicher
+            .empfaenger_der_neuesten(ORDNER, gespraech)
+            .expect("lesen");
+        assert_eq!(
+            an.empfaenger.as_deref(),
+            Some(r#"[[["Eva Klein","eva@beispiel.de"]],[]]"#)
+        );
     }
 
     #[test]

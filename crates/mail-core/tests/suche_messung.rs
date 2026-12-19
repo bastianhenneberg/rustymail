@@ -155,6 +155,7 @@ fn suche_je_tastendruck_bei_5000_mails() {
             gelesen: true,
             markiert: false,
             hat_anhang: false,
+            empfaenger: None,
         });
         // Etwa 250 Wörter, ~1,8 KB — eine gewöhnliche Geschäftsmail.
         texte.push((format!("k1/{ordner}/{stelle}"), zufall.satz(250)));

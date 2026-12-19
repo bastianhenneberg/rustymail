@@ -95,7 +95,9 @@ pub fn ordner_anzeigename(rolle: Ordnerrolle, beschriftung: String) -> String {
 pub struct ThreadZeile {
     pub thread_id: String,
     pub betreff: String,
-    /// Wer im Gespräch vorkommt, in der Reihenfolge des Auftretens.
+    /// Mit wem das Gespräch geführt wird, fertig zum Anzeigen: Namen, sonst
+    /// Adressen, der letzte zuerst und nie man selbst. Wo man der Absender
+    /// ist, eine Angabe „An: …“.
     pub beteiligte: Vec<String>,
     pub vorschau: String,
     pub letzte_nachricht_am: i64,
@@ -105,6 +107,11 @@ pub struct ThreadZeile {
     pub hat_anhang: bool,
     /// Bis wann geschlummert, falls geschlummert.
     pub schlummert_bis: Option<i64>,
+    /// Der Kreis vor der Zeile: mit wem das Gespräch geführt wird. `None`,
+    /// solange das nicht bekannt ist — die Oberfläche zeigt dann einen Kreis
+    /// ohne Initialen, damit die Zeilen untereinander anfangen.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub absenderbild: Option<crate::absenderbild::Absenderbild>,
 }
 
 #[derive(Debug, Clone)]

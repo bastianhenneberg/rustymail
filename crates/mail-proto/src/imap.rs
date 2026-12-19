@@ -26,7 +26,7 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
+    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
     Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
     Zugang,
 };
@@ -1589,6 +1589,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn der_absender_hat_name_und_adresse() {
+        let lies = |von: &str| {
+            let roh = format!("From: {von}\r\nSubject: x\r\n\r\n");
+            absender(&MessageParser::default().parse_headers(roh.as_bytes()).expect("Kopf"))
+        };
+        let soll = |name: Option<&str>| (name.map(str::to_owned), "a@b.de".to_owned());
+        assert_eq!(lies("\"Sommer, Lena\" <a@b.de>"), soll(Some("Sommer, Lena")));
+        assert_eq!(lies("=?utf-8?q?=C3=96zlem_=C3=9Cnal?= <a@b.de>"), soll(Some("Özlem Ünal")));
+        assert_eq!(lies("a@b.de"), soll(None));
+        assert_eq!(lies("\" \" <a@b.de>"), soll(None));
+    }
+
+    #[test]
+    fn empfaenger_kommen_mit_namen_auch_aus_gruppen() {
+        let roh = "To: =?utf-8?q?=C3=96zlem_=C3=9Cnal?= <o@b.de>, a@b.de\r\n\
+                   Cc: Team: \"Muster, Max\" <m@b.de>, e@b.de;\r\n\r\n";
+        let kopf = MessageParser::default().parse_headers(roh.as_bytes()).expect("Kopf");
+        let soll = |name: Option<&str>, adresse: &str| Anschrift {
+            name: name.map(str::to_owned),
+            adresse: adresse.to_owned(),
+        };
+        assert_eq!(anschriften(kopf.to()), [soll(Some("Özlem Ünal"), "o@b.de"), soll(None, "a@b.de")]);
+        assert_eq!(anschriften(kopf.cc()), [soll(Some("Muster, Max"), "m@b.de"), soll(None, "e@b.de")]);
+        assert_eq!(anschriften(None), []);
+    }
+
+    #[test]
     fn uid_mengen_werden_zu_bereichen() {
         assert_eq!(uid_menge(&[1, 2, 3, 5, 7, 8]), "1:3,5,7:8");
         assert_eq!(uid_menge(&[42]), "42");
@@ -1663,6 +1690,38 @@ fn aus_flagge(flagge: &async_imap::types::Flag<'_>) -> Flagge {
     }
 }
 
+/// Anzeigename und Adresse des ersten Absenders.
+fn absender(kopf: &mail_parser::Message<'_>) -> (Option<String>, String) {
+    let erster = kopf.from().and_then(|liste| liste.first());
+    let name = erster
+        .and_then(|person| person.name())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    let adresse = erster.and_then(|person| person.address()).unwrap_or_default();
+    (name, adresse.to_owned())
+}
+
+/// Alle mit Adresse. `mailboxes()` löst Gruppen auf („Team: a@x, b@x;“).
+fn anschriften(liste: Option<mail_parser::AddressList<'_>>) -> Vec<Anschrift> {
+    let Some(liste) = liste else {
+        return Vec::new();
+    };
+    liste
+        .mailboxes()
+        .filter_map(|person| {
+            Some(Anschrift {
+                name: person
+                    .name()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+                adresse: person.address()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
 fn aus_antwort(antwort: &async_imap::types::Fetch) -> Option<Kopfzeilen> {
     let uid = antwort.uid?;
     let kennung = uid.to_string();
@@ -1673,14 +1732,10 @@ fn aus_antwort(antwort: &async_imap::types::Fetch) -> Option<Kopfzeilen> {
     // waren. Das einmal richtig zu machen ist eine Bibliothek wert.
     let geparst = MessageParser::default().parse_headers(rohkopf);
 
-    let (betreff, von, gesendet_am, message_id, in_reply_to, references) = match &geparst {
+    let (betreff, (von_name, von), gesendet_am, message_id, in_reply_to, references) = match &geparst {
         Some(kopf) => (
             kopf.subject().unwrap_or_default().to_owned(),
-            kopf.from()
-                .and_then(|liste| liste.first())
-                .and_then(|adresse| adresse.address())
-                .unwrap_or_default()
-                .to_owned(),
+            absender(kopf),
             kopf.date().map(|datum| datum.to_timestamp() * 1000),
             kopf.message_id().map(str::to_owned),
             kopf.in_reply_to()
@@ -1689,7 +1744,7 @@ fn aus_antwort(antwort: &async_imap::types::Fetch) -> Option<Kopfzeilen> {
                 .map(|liste| liste.iter().map(|wert| wert.to_string()).collect())
                 .unwrap_or_default(),
         ),
-        None => (String::new(), String::new(), None, None, None, Vec::new()),
+        None => (String::new(), (None, String::new()), None, None, None, Vec::new()),
     };
 
     Some(Kopfzeilen {
@@ -1698,7 +1753,10 @@ fn aus_antwort(antwort: &async_imap::types::Fetch) -> Option<Kopfzeilen> {
         in_reply_to,
         references,
         betreff,
+        von_name,
         von,
+        an: anschriften(geparst.as_ref().and_then(|kopf| kopf.to())),
+        kopie: anschriften(geparst.as_ref().and_then(|kopf| kopf.cc())),
         // Ohne Date-Kopfzeile das Empfangsdatum des Servers nehmen. Eine
         // Nachricht ohne beides gibt es nicht; eine ohne Date schon.
         gesendet_am: gesendet_am

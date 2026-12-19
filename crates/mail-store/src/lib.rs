@@ -11,6 +11,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 mod entwuerfe;
+mod gegenueber;
 mod konten;
 mod nachrichten;
 mod schlummern;
@@ -21,6 +22,7 @@ pub use entwuerfe::{
     Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
 };
+pub use gegenueber::{Absenderzeile, Empfaengerzeile};
 pub use konten::KontoZeile;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
@@ -47,6 +49,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("008_entwurf_versand", include_str!("schema/008_entwurf_versand.sql")),
     ("009_html_signatur", include_str!("schema/009_html_signatur.sql")),
     ("010_formatiert", include_str!("schema/010_formatiert.sql")),
+    ("011_empfaenger", include_str!("schema/011_empfaenger.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
