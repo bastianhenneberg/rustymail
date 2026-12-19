@@ -11,14 +11,18 @@ import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 
 /**
  * Die Leiste unten, auf jedem Bildschirm dieselbe (#11656): Sie hat ein X, lässt
  * sich zur Seite wischen und geht von selbst. Wischen zählt wie das X.
  */
 @Composable
-fun Meldungsleiste(leiste: SnackbarHostState) {
-    SnackbarHost(leiste) { daten ->
+fun Meldungsleiste(
+    leiste: SnackbarHostState,
+    modifier: Modifier = Modifier,
+) {
+    SnackbarHost(leiste, modifier) { daten ->
         val schwelle = SwipeToDismissBoxDefaults.positionalThreshold
         // Je Meldung ein eigener Stand: Die nächste käme sonst schon weggewischt an.
         val stand = remember(daten) { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, schwelle) }

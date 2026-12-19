@@ -2,10 +2,12 @@ package de.rustymail.app.schreiben
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,7 +76,11 @@ fun SchreibenScreen(
                 aktionen,
             )
         },
-        snackbarHost = { Meldungsleiste(leiste) },
+        snackbarHost = {
+            // Über der Tastatur, sonst läge die Meldung unsichtbar dahinter. Die
+            // Navigationsleiste hat der Scaffold schon abgezogen.
+            Meldungsleiste(leiste, Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding())
+        },
     ) { innen ->
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
