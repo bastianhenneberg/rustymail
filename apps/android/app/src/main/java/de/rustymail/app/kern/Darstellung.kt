@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
-import java.io.IOException
 
 /** Hell, dunkel oder wie das System — das Wort steht so in der Datei. */
 enum class Modus(
@@ -21,31 +20,19 @@ enum class Modus(
  * Wanderung. Ohne Datei: wie das System.
  */
 class Darstellung(
-    private val datei: File,
+    datei: File,
 ) {
+    private val speicher = Wortdatei(datei)
     private val fluss = MutableStateFlow(lesen())
     val modus: StateFlow<Modus> = fluss.asStateFlow()
 
-    /** Über eine Zwischendatei: Ein Abbruch mitten im Schreiben lässt die alte stehen. */
     fun setzen(modus: Modus) {
         fluss.value = modus
-        try {
-            datei.parentFile?.mkdirs()
-            val zwischen = File(datei.path + ".neu")
-            zwischen.writeText(modus.wort)
-            if (!zwischen.renameTo(datei)) zwischen.delete()
-        } catch (_: IOException) {
-            // Gilt dann bis zum nächsten Start; die Wahl ist nicht verloren, nur nicht gemerkt.
-        }
+        speicher.schreiben(modus.wort)
     }
 
     private fun lesen(): Modus {
-        val wort =
-            try {
-                datei.takeIf { it.isFile }?.readText()?.trim()
-            } catch (_: IOException) {
-                null
-            }
+        val wort = speicher.lesen()
         return Modus.entries.firstOrNull { it.wort == wort } ?: Modus.SYSTEM
     }
 }

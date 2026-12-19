@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.Block
 import de.rustymail.kern.Koerper
@@ -146,7 +147,7 @@ private fun text(
     abschnitte: List<Abschnitt>,
     verweis: (String) -> Unit,
 ): AnnotatedString {
-    val linkfarbe = MaterialTheme.colorScheme.primary
+    val linkfarbe = zusatzfarben.verweis
     return buildAnnotatedString {
         abschnitte.forEach { abschnitt ->
             val stil =

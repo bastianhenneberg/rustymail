@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.OrdnerAnsicht
@@ -361,7 +362,10 @@ private fun Kontozeile(konto: KontoAnsicht) {
 
 @Composable
 private fun Zaehler(ordner: OrdnerAnsicht) {
-    if (ordner.ungelesen > 0u) Badge { Text(ordner.ungelesen.toString()) }
+    if (ordner.ungelesen == 0u) return
+    Badge(containerColor = zusatzfarben.zaehler, contentColor = zusatzfarben.aufZaehler) {
+        Text(ordner.ungelesen.toString())
+    }
 }
 
 private const val NACHLADEN_AB = 5

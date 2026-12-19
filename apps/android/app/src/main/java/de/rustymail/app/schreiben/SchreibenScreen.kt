@@ -7,17 +7,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,13 +114,7 @@ private fun Kopfleiste(
             IconButton(onClick = aktionen::verwerfen, enabled = bereit && !laeuft) {
                 Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
             }
-            IconButton(onClick = aktionen::senden, enabled = bereit && !laeuft) {
-                if (laeuft) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Senden")
-                }
-            }
+            Sendeknopf(frei = bereit && !laeuft, laeuft, aktionen::senden)
             IconButton(onClick = { menue = true }, enabled = bereit) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
             }

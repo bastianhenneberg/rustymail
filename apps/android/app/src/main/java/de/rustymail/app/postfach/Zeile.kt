@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.app.ui.wannLesbar
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.ThreadZeile
 import java.time.Instant
 import java.time.ZonedDateTime
@@ -55,7 +56,7 @@ internal fun Zeile(
     ) {
         Box(Modifier.padding(top = 6.dp).size(8.dp)) {
             if (zeile.ungelesen) {
-                Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -125,7 +126,7 @@ private fun Betreff(zeile: ThreadZeile) {
             Icon(
                 Icons.Filled.Star,
                 contentDescription = "Markiert",
-                tint = MaterialTheme.colorScheme.primary,
+                tint = zusatzfarben.stern,
                 modifier = Modifier.size(16.dp),
             )
         }
