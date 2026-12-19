@@ -4,7 +4,7 @@ import SwiftUI
 /// Eine Gesprächszeile. Ungelesenes fett und mit Punkt.
 struct Zeile: View {
     let zeile: ThreadZeile
-    /// In „Entwürfe“ stehen die Empfänger, nicht die Absender.
+    /// Ein Entwurf ohne Empfänger heisst „Entwurf“, nicht „(unbekannt)“.
     let entwurf: Bool
 
     var body: some View {
@@ -16,7 +16,7 @@ struct Zeile: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(wer)
+                    Text(beteiligteLesbar(zeile, entwurf: entwurf))
                         .font(.subheadline.weight(zeile.ungelesen ? .bold : .regular))
                         .lineLimit(1)
                     if zeile.anzahl > 1 {
@@ -61,10 +61,13 @@ struct Zeile: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
+}
 
-    private var wer: String {
-        let namen = zeile.beteiligte.joined(separator: ", ")
-        if entwurf { return namen.isEmpty ? "Entwurf" : "An: \(namen)" }
-        return namen.isEmpty ? "(unbekannt)" : namen
-    }
+/// Wer in der Zeile steht, fertig vom Kern: Namen, in „Gesendet“ und
+/// „Entwürfe“ schon mit „An: “ davor. Hier kommt nur dazu, was gilt, wenn er
+/// niemanden nennt.
+func beteiligteLesbar(_ zeile: ThreadZeile, entwurf: Bool) -> String {
+    let namen = zeile.beteiligte.joined(separator: ", ")
+    if !namen.isEmpty { return namen }
+    return entwurf ? "Entwurf" : "(unbekannt)"
 }

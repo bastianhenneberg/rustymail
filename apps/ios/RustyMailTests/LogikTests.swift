@@ -106,6 +106,27 @@ struct VorbelegungTests {
     }
 }
 
+@Suite("Zeile")
+struct ZeileTests {
+    private func von(_ beteiligte: [String]) -> ThreadZeile {
+        var eine = zeile("1")
+        eine.beteiligte = beteiligte
+        return eine
+    }
+
+    /// Bug #1929: Der Kern nennt Entwürfe schon „An: …“.
+    @Test func derKernSetztDasAn() {
+        #expect(beteiligteLesbar(von(["An: Eva Klein, Max M."]), entwurf: true) == "An: Eva Klein, Max M.")
+        #expect(beteiligteLesbar(von(["An: Eva Klein"]), entwurf: false) == "An: Eva Klein")
+        #expect(beteiligteLesbar(von(["Eva Klein", "Max M."]), entwurf: false) == "Eva Klein, Max M.")
+    }
+
+    @Test func ohneBeteiligte() {
+        #expect(beteiligteLesbar(von([]), entwurf: true) == "Entwurf")
+        #expect(beteiligteLesbar(von([]), entwurf: false) == "(unbekannt)")
+    }
+}
+
 @Suite("Abschottung")
 struct AbschottungTests {
     @Test func fremdesErkannt() {
