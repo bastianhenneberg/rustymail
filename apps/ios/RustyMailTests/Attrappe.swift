@@ -9,6 +9,8 @@ actor Attrappe: KernDienst {
     var kontenListe: [KontoAnsicht] = []
     var ordnerJeKonto: [String: [OrdnerAnsicht]] = [:]
     var zeilenJeOrdner: [String: [ThreadZeile]] = [:]
+    /// Was erst `abgleichen` in den Ordner holt.
+    var beimServer: [String: [ThreadZeile]] = [:]
     var weitereMarke: String?
     var folgeseite: [ThreadZeile] = []
     var nachrichtenJeGespraech: [String: [NachrichtAnsicht]] = [:]
@@ -146,6 +148,7 @@ actor Attrappe: KernDienst {
 
     func abgleichen(ordnerId: String) async throws {
         try ruf("abgleichen:\(ordnerId)")
+        if let neue = beimServer.removeValue(forKey: ordnerId) { zeilenJeOrdner[ordnerId, default: []] += neue }
     }
 
     func gesendetAbgleichen(kontoId: String) async throws -> Bool {
