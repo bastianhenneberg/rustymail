@@ -110,6 +110,12 @@ mit dem signierten R8-Release in Emulatoren mit Android 10, 11 und 16:
   GitHub um, muss der neue Rechner in `ApkLaden.RECHNER` stehen, **bevor** das
   alte Ziel verschwindet. Sonst bleibt nur der Weg über den Browser.
 
+- **Play Protect sperrt 0.1.3 und 0.1.4** („Schädliche App blockiert“, #11661), 0.1.2
+  nicht, und zwar unabhängig vom Installationsweg. Vorbei geht es über „Weitere
+  Details“ → „Trotzdem installieren“. Neue Fassungen vor dem Release in einem
+  Emulator mit Google-Play-Image prüfen, ohne Konto, und nach einer Stunde noch
+  einmal: Google ändert sein Urteil.
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie
