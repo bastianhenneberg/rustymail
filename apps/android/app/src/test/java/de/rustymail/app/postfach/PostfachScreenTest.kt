@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
@@ -98,9 +100,12 @@ class PostfachScreenTest {
                 zurueckgenommen += quittung
             }
 
-            override fun quittungGezeigt() = Unit
+            override fun quittungGezeigt() {
+                quittungen++
+            }
         }
 
+    private var quittungen = 0
     private val gewechselt = mutableListOf<String>()
     private val weggeraeumt = mutableListOf<Pair<List<String>, Ziel>>()
     private val zurueckgenommen = mutableListOf<Quittung>()
@@ -197,6 +202,46 @@ class PostfachScreenTest {
         compose.onNodeWithText("Rückgängig").performClick()
         compose.waitForIdle()
         assertEquals(listOf(quittung), zurueckgenommen)
+    }
+
+    /** Zeigt die Leiste zu einem Umzug; [quittungen] zählt, wie oft sie als gezeigt gilt. */
+    private fun umzugsleiste() {
+        val verschiebung = Verschiebung("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
+        val quittung = Quittung("1 Gespräch archiviert", verschiebung)
+        compose.setContent { PostfachScreen(zustand.copy(quittung = quittung), aktionen) }
+        compose.onNodeWithText("1 Gespräch archiviert").assertIsDisplayed()
+    }
+
+    private fun leisteIstWegUndEinmalQuittiert() {
+        compose.waitForIdle()
+        compose.onNodeWithText("1 Gespräch archiviert").assertDoesNotExist()
+        assertEquals(1, quittungen)
+        assertEquals("der Umzug bleibt", emptyList<Quittung>(), zurueckgenommen)
+    }
+
+    /** Sie stand, bis jemand tippte, und verdeckte die letzten Mails (#11656). */
+    @Test
+    fun die_rueckgaengig_leiste_geht_von_selbst() {
+        umzugsleiste()
+        compose.mainClock.advanceTimeBy(8_000)
+        compose.onNodeWithText("Rückgängig").assertIsDisplayed()
+        assertEquals(0, quittungen)
+        compose.mainClock.advanceTimeBy(4_000)
+        leisteIstWegUndEinmalQuittiert()
+    }
+
+    @Test
+    fun das_x_schliesst_die_rueckgaengig_leiste() {
+        umzugsleiste()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        leisteIstWegUndEinmalQuittiert()
+    }
+
+    @Test
+    fun die_rueckgaengig_leiste_laesst_sich_wegwischen() {
+        umzugsleiste()
+        compose.onNodeWithText("1 Gespräch archiviert").performTouchInput { swipe(center, center + Offset(200f, 0f)) }
+        leisteIstWegUndEinmalQuittiert()
     }
 
     @Test

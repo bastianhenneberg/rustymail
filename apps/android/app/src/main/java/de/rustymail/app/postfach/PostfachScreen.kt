@@ -32,7 +32,6 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -53,6 +52,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Meldungsleiste
+import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KontoAnsicht
@@ -101,7 +102,7 @@ fun PostfachScreen(
                     )
                 }
             },
-            snackbarHost = { SnackbarHost(leiste) },
+            snackbarHost = { Meldungsleiste(leiste) },
         ) { innen ->
             Column(Modifier.padding(innen)) {
                 hinweis()
@@ -126,20 +127,17 @@ private fun Meldungen(
 ) {
     zustand.meldung?.let { meldung ->
         LaunchedEffect(meldung) {
-            leiste.showSnackbar(meldung)
+            leiste.melden(meldung)
             aktionen.meldungGezeigt()
         }
     }
     zustand.quittung?.let { quittung ->
         LaunchedEffect(quittung) {
-            val ergebnis =
-                leiste.showSnackbar(
-                    quittung.text,
-                    actionLabel = if (quittung.verschiebung != null) "Rückgängig" else null,
-                    withDismissAction = quittung.verschiebung == null,
-                )
-            when (ergebnis) {
+            val aktion = if (quittung.verschiebung != null) "Rückgängig" else null
+            when (leiste.melden(quittung.text, aktion)) {
                 SnackbarResult.ActionPerformed -> aktionen.rueckgaengig(quittung)
+
+                // Abgelaufen, X oder gewischt: Der Umzug ist längst geschehen, nur das Angebot geht.
                 SnackbarResult.Dismissed -> aktionen.quittungGezeigt()
             }
         }
