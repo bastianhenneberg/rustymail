@@ -368,3 +368,126 @@ fn eine_textsignatur_wird_ebenso_gekuerzt() {
         Some("Der Eintrag ist gesetzt.\n\nGruß\nTobias Wendt")
     );
 }
+
+/// Die Signatur steht in einer Tabelle mit Trennlinie. Mit ihrem Text geht
+/// auch der Rahmen — sonst bleibt ein farbiger Strich unter dem Namen.
+#[test]
+fn die_gekuerzte_signatur_hinterlaesst_keinen_leeren_rahmen() {
+    let mail = |satz: &str| {
+        format!(
+            "<html><body><style>p {{ margin: 0 }}</style><p>{satz}</p><p>Viele Grüße<br>Jana</p>\
+<div><table style=\"border-top:2px solid #2a7a6a\"><tr><td>&nbsp;</td><td><b>Jana Albrecht</b><br>\
+Projektleitung · Hafenkontor Logistik GmbH<br>Tel. 0421 555 0192</td></tr></table></div></body></html>"
+        )
+    };
+    let faltungen = falten(&[
+        html("1", JANA, "A", &mail("Die Druckdaten liegen bereit.")),
+        html("2", JANA, "Re: A", &mail("Seite 14 ist neu.")),
+    ]);
+    let kurz = faltungen[1].ohne_signatur.as_deref().expect("kurz");
+    assert!(
+        !kurz.contains("<table") && !kurz.contains("border-top") && !kurz.contains("<div"),
+        "{kurz}"
+    );
+    assert!(
+        kurz.contains("Seite 14") && kurz.contains("<br>Jana</p>") && kurz.contains("margin: 0"),
+        "{kurz}"
+    );
+}
+
+/// Gegenprobe: Steht im Rahmen noch etwas, das nicht zum belegten Text
+/// gehört (hier ein Bild), bleibt er mit ihm stehen.
+#[test]
+fn ein_rahmen_mit_bild_bleibt_stehen() {
+    let mail = |satz: &str, bild: &str| {
+        format!(
+            "<html><body><p>{satz}</p><p>Viele Grüße<br>Jana</p>\
+<table style=\"border-top:2px solid #2a7a6a\"><tr><td><img src=\"cid:{bild}\"></td><td>Jana Albrecht<br>\
+Projektleitung · Hafenkontor Logistik GmbH<br>Tel. 0421 555 0192</td></tr></table></body></html>"
+        )
+    };
+    let faltungen = falten(&[
+        html(
+            "1",
+            JANA,
+            "A",
+            &mail("Die Druckdaten liegen bereit.", "logo"),
+        ),
+        html("2", JANA, "Re: A", &mail("Seite 14 ist neu.", "lageplan")),
+    ]);
+    let kurz = faltungen[1].ohne_signatur.as_deref().expect("kurz");
+    assert!(
+        kurz.contains("cid:lageplan") && kurz.contains("border-top"),
+        "{kurz}"
+    );
+    assert!(!kurz.contains("0421"), "{kurz}");
+}
+
+fn textmail(satz: &str, name: &str, zitat: &str) -> String {
+    format!(
+        "{satz}\n\nViele Grüße\n-- \n{name}\nHafenkontor Logistik GmbH\nTel. 0421 555 0192\n{zitat}"
+    )
+}
+
+/// Unter der Signatur steht eine Leerzeile und das Zitat, in der früheren
+/// Mail nicht: Leerzeilen dürfen den Vergleich nicht beenden.
+#[test]
+fn die_textsignatur_vor_dem_zitat_faellt_samt_trenner() {
+    let erste = textmail(
+        "Die Werkbank ist fertig geölt und kann abgeholt werden.",
+        "Jana Albrecht",
+        "",
+    );
+    let zitiert: String = erste.lines().map(|zeile| format!("> {zeile}\n")).collect();
+    let faltungen = falten(&[
+        text("1", JANA, "Werkbank", &erste),
+        text(
+            "2",
+            JANA,
+            "Re: Werkbank",
+            &textmail(
+                "Samstag um zehn passt.",
+                "Jana Albrecht",
+                &format!("\nAm 18.12.2026 um 09:12 schrieb Jana Albrecht:\n{zitiert}"),
+            ),
+        ),
+    ]);
+    assert_eq!(faltungen[0].ohne_signatur, None, "die erste bleibt ganz");
+    let zwei = &faltungen[1];
+    assert_eq!(zwei.zitierte, 1);
+    assert!(
+        zwei.ohne_verlauf
+            .as_deref()
+            .is_some_and(|text| text.ends_with("Tel. 0421 555 0192")),
+        "{zwei:?}"
+    );
+    assert_eq!(
+        zwei.ohne_signatur.as_deref(),
+        Some("Samstag um zehn passt.\n\nViele Grüße")
+    );
+    assert_eq!(
+        zwei.signatur_zeile.as_deref(),
+        Some("Jana Albrecht · Hafenkontor Logistik GmbH · Tel. 0421 555 0192")
+    );
+}
+
+/// Gegenprobe: Was unter „-- “ steht, ist kein Freibrief. Eine Signatur, die
+/// der Absender noch nicht gezeigt hat, bleibt.
+#[test]
+fn eine_neue_textsignatur_bleibt_auch_mit_trenner() {
+    let faltungen = falten(&[
+        text(
+            "1",
+            JANA,
+            "Werkbank",
+            "Die Werkbank ist fertig.\n\nViele Grüße\nJana\n",
+        ),
+        text(
+            "2",
+            JANA,
+            "Re: Werkbank",
+            &textmail("Samstag um zehn passt.", "Jana Albrecht", ""),
+        ),
+    ]);
+    assert_eq!(faltungen[1].ohne_signatur, None);
+}

@@ -350,6 +350,9 @@ fn text_lesen(text: &str) -> (Vec<Zeile>, Vec<(usize, Marke)>) {
             anfang: nummer,
             im_zitat: zeile.trim_start().starts_with('>'),
         })
+        // Leerzeilen sind wie bei HTML keine Zeilen: Die vor einem Zitat
+        // beendete sonst den Vergleich der Signaturen, der hinten beginnt.
+        .filter(|zeile| !zeile.text.is_empty())
         .collect();
     let mut marken = Vec::new();
     for (nummer, zeile) in roh.iter().enumerate() {
@@ -601,7 +604,7 @@ fn html_lesen(html: &str) -> (Vec<Zeile>, Vec<(usize, Marke)>) {
 
 /// Das HTML bis vor den Knoten mit der Vorordnungs-Nummer `ende`: Er und
 /// alles, was danach kommt, fällt weg; was davor steht, bleibt mit seinen
-/// Eltern stehen.
+/// Eltern stehen. Eltern, in denen nichts mehr steht, fallen mit.
 fn html_bis(html: &str, ende: usize) -> String {
     let dom = dom(html);
     if let Some(knoten) = finden(&dom.document, ende, &mut 0) {
@@ -635,7 +638,9 @@ fn finden(knoten: &Handle, ziel: usize, nummer: &mut usize) -> Option<Handle> {
 }
 
 /// Entfernt den Knoten, seine folgenden Geschwister und auf jeder Ebene
-/// darüber die folgenden Geschwister der Vorfahren.
+/// darüber die folgenden Geschwister der Vorfahren. Ein Vorfahr, in dem
+/// danach nichts mehr zu sehen ist, geht mit: Von einer Signatur in einer
+/// Tabelle bliebe sonst der leere Rahmen mit seiner Linie.
 fn abschneiden(knoten: &Handle) {
     let mut aktuell = knoten.clone();
     let mut mit_selbst = true;
@@ -652,8 +657,30 @@ fn abschneiden(knoten: &Handle) {
                 kinder.truncate(if mit_selbst { stelle } else { stelle + 1 });
             }
         }
-        mit_selbst = false;
+        mit_selbst = ist_huelle(&eltern) && !hat_inhalt(&eltern);
         aktuell = eltern;
+    }
+}
+
+/// Ein Element, das nur umschliesst — nicht das Gerüst des Dokuments.
+fn ist_huelle(knoten: &Handle) -> bool {
+    matches!(&knoten.data, NodeData::Element { name, .. }
+        if !matches!(&*name.local, "html" | "body"))
+}
+
+/// Elemente, die auch ohne Text etwas zeigen.
+const SICHTBAR: &[&str] = &[
+    "img", "svg", "picture", "video", "audio", "canvas", "object", "embed", "iframe", "hr",
+    "input", "button",
+];
+
+/// Steht in dem Teilbaum noch etwas? Auch der Text eines `<style>` zählt: Er
+/// formt, was davor steht.
+fn hat_inhalt(knoten: &Handle) -> bool {
+    match &knoten.data {
+        NodeData::Text { contents } => !contents.borrow().trim().is_empty(),
+        NodeData::Element { name, .. } if SICHTBAR.contains(&&*name.local) => true,
+        _ => knoten.children.borrow().iter().any(hat_inhalt),
     }
 }
 
