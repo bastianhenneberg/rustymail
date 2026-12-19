@@ -1242,6 +1242,10 @@ impl Kern {
     /// Trägt höchstens `anzahl` Nachrichten in den Suchindex nach, die dort
     /// fehlen, und sagt, wie viele es waren — 0 heisst: fertig.
     ///
+    /// Vorweg Empfänger und Absendernamen für die Liste, wo sie aus der Zeit
+    /// vor Fassung 11 fehlen — derselbe Anlass, dieselbe Schleife, und so
+    /// muss keine Oberfläche davon wissen.
+    ///
     /// Für Bestand von vor dem Index: erst Kopfzeilen, dann Empfänger und
     /// Text schon geholter Körper, aus der abgelegten Rohfassung, ohne Netz.
     /// Gedacht für den Hintergrund, in einer Schleife bis 0. Jeder Aufruf
@@ -1253,6 +1257,11 @@ impl Kern {
         let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
             grund: fehler.to_string(),
         };
+
+        let empfaenger = self.empfaenger_nachtragen(anzahl)?;
+        if empfaenger > 0 {
+            return Ok(empfaenger);
+        }
 
         let kopfzeilen = self
             .speicher()?
@@ -2883,6 +2892,7 @@ mod tests {
                 gelesen: false,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             };
             speicher.nachrichten_schreiben(&[zeile]).expect("schreiben");
             let roh = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
@@ -2937,6 +2947,7 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: false,
+                    empfaenger: None,
                 })
                 .collect();
             speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
@@ -3089,6 +3100,7 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: true,
+                    empfaenger: None,
                 }])
                 .expect("schreiben");
         }
@@ -3203,6 +3215,7 @@ mod tests {
                 gelesen: true,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             }])
             .expect("schreiben");
         speicher
@@ -3311,6 +3324,8 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: false,
+                    // Schon bekannt: Hier geht es um den Suchindex.
+                    empfaenger: Some("[[],[]]".into()),
                 })
                 .collect();
             speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
@@ -3424,6 +3439,8 @@ mod tests {
                     betreff: "Alte Unterlagen".into(),
                     von_name: None,
                     von: "archiv@beispiel.de".into(),
+                    an: Vec::new(),
+                    kopie: Vec::new(),
                     gesendet_am: 1_551_686_400_000,
                     groesse: 1,
                     flaggen: vec![mail_proto::Flagge::Gelesen],

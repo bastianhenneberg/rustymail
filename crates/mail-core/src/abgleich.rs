@@ -13,6 +13,7 @@ use mail_store::{Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicher
 use mail_sync::threading::{self, BekannteGespraeche, Eingang};
 
 use crate::ereignis::NeueNachricht;
+use crate::gegenueber;
 
 /// Wie weit der Betreff-Rückfall zurückschauen darf: vier Wochen.
 ///
@@ -115,6 +116,10 @@ pub fn einordnen(
             markiert: kopf.flaggen.contains(&Flagge::Markiert),
             // Braucht BODYSTRUCTURE und kommt mit dem Textkörper nach.
             hat_anhang: false,
+            empfaenger: Some(gegenueber::als_json(
+                &gegenueber::adressen(&kopf.an),
+                &gegenueber::adressen(&kopf.kopie),
+            )),
         })
         .collect();
 
@@ -376,6 +381,11 @@ mod tests {
             betreff: format!("Nachricht {kennung}"),
             von_name: Some("Lena Sommer".into()),
             von: "a@beispiel.de".into(),
+            an: vec![mail_proto::Anschrift {
+                name: Some("Eva Klein".into()),
+                adresse: "eva@beispiel.de".into(),
+            }],
+            kopie: Vec::new(),
             gesendet_am: JETZT,
             groesse: 100,
             flaggen,
@@ -438,6 +448,13 @@ mod tests {
             .remove(0);
         assert_eq!(absender.name.as_deref(), Some("Lena Sommer"));
         assert_eq!(absender.adresse, "a@beispiel.de");
+        let an = speicher
+            .empfaenger_der_neuesten(ORDNER, gespraech)
+            .expect("lesen");
+        assert_eq!(
+            an.empfaenger.as_deref(),
+            Some(r#"[[["Eva Klein","eva@beispiel.de"]],[]]"#)
+        );
     }
 
     #[test]

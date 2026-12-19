@@ -435,6 +435,7 @@ mod tests {
                     gelesen: false,
                     markiert: false,
                     hat_anhang: false,
+                    empfaenger: None,
                 })
                 .collect();
             speicher.nachrichten_schreiben(&zeilen).expect("schreiben");

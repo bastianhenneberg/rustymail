@@ -133,9 +133,18 @@ pub struct Kopfzeilen {
     pub von_name: Option<String>,
     /// Seine Adresse.
     pub von: String,
+    pub an: Vec<Anschrift>,
+    pub kopie: Vec<Anschrift>,
     pub gesendet_am: i64,
     pub groesse: u32,
     pub flaggen: Vec<Flagge>,
+}
+
+/// Ein Empfänger. Der Name entschlüsselt, `None`, wenn er fehlt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anschrift {
+    pub name: Option<String>,
+    pub adresse: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

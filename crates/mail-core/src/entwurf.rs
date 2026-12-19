@@ -1029,6 +1029,7 @@ mod tests {
                 gelesen: true,
                 markiert: false,
                 hat_anhang: false,
+                empfaenger: None,
             }])
             .expect("Nachricht");
         speicher

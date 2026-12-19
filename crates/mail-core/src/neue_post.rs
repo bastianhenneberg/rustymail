@@ -236,6 +236,8 @@ mod tests {
                     betreff: betreff.into(),
                     von_name: None,
                     von: "kunde@beispiel.de".into(),
+                    an: Vec::new(),
+                    kopie: Vec::new(),
                     gesendet_am: 1_765_706_400_000,
                     groesse: 100,
                     flaggen,

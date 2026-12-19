@@ -487,11 +487,10 @@ Kreis mit den Initialen des Absenders. Initialen und Farbe rechnet der Kern
 hängt allein an der Adresse und ist auf jedem Gerät dieselbe; die Palette gilt
 in allen Farbschemata, ihre Reihenfolge darf sich nicht ändern. Im Gespräch
 zählt der letzte fremde Absender, in „Gesendet“ und „Entwürfe“ der Empfänger.
-Der steht nur in der Rohfassung: Bis sie geholt ist, zeigt der Kreis eine
-Person, nach dem Vorladen liest die Oberfläche die Liste neu. Daneben
-stehen Namen, sonst Adressen, nie man selbst: einer ganz, zwei als „Eva Klein,
-Max M.“, ab drei nur Vornamen, in „Gesendet“ mit „An:“ davor
-(`mail-core/src/gegenueber.rs`). Es wird nichts
+Den legt der Abgleich mit ab (`nachrichten.empfaenger`, Fassung 11); ältere Mails
+trägt der Kern aus ihrer Rohfassung nach. Daneben stehen Namen, sonst Adressen,
+nie man selbst: einer ganz, zwei als „Eva Klein, Max M.“, ab drei nur Vornamen,
+in „Gesendet“ mit „An:“ davor (`mail-core/src/gegenueber.rs`). Es wird nichts
 aus dem Netz geladen — ein Logo oder Foto verriete, von wem man Post bekommt.
 
 **Neue Post kommt von selbst.** Ein Beobachter je Konto (`Kern::beobachten`,

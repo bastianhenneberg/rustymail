@@ -20,8 +20,8 @@ impl Kern {
     /// — in „Gesendet“ immer die, auch wenn die Mail unter einer Zweitadresse
     /// hinausging.
     ///
-    /// Die Empfänger stehen nur in der Rohfassung. Ist sie noch nicht geholt,
-    /// gilt, wer sonst im Gespräch geschrieben hat.
+    /// Die Empfänger legt der Abgleich ab. Bei Bestand von vor Fassung 11
+    /// stehen sie in der Rohfassung, oder sie sind nicht bekannt.
     pub(crate) fn gegenueber(&self, ordner_id: &str, thread_id: &str) -> Ergebnis<Gegenueber> {
         let (konto_id, _) = crate::kern::zerlege(ordner_id)?;
         let speicher = self.speicher()?;
@@ -30,37 +30,70 @@ impl Kern {
             .map_err(speicherfehler)?
             .map(|konto| konto.adresse)
             .unwrap_or_default();
-        let fremde = |ordner_id: Option<&str>| -> Ergebnis<Option<Gegenueber>> {
-            let personen: Vec<Adresse> = speicher
+        let fremde = |ordner_id: Option<&str>| -> Ergebnis<Vec<Adresse>> {
+            Ok(speicher
                 .fremde_absender(&konto_id, ordner_id, thread_id, &eigene)
                 .map_err(speicherfehler)?
                 .into_iter()
                 .map(absender)
-                .collect();
-            Ok(personen.first().map(|letzter| Gegenueber {
-                bild: Absenderbild::von(letzter),
-                namen: kurznamen(&personen),
-            }))
+                .collect())
         };
 
         let gesendet = self.postbuch.gesendet(&konto_id).as_deref() == Some(ordner_id);
-        if !gesendet && let Some(gegenueber) = fremde(Some(ordner_id))? {
-            return Ok(gegenueber);
+        if !gesendet {
+            let personen = fremde(Some(ordner_id))?;
+            if let Some(letzter) = personen.first() {
+                return Ok(Gegenueber {
+                    bild: Absenderbild::von(letzter),
+                    namen: kurznamen(&personen),
+                });
+            }
         }
-        let kopf = speicher
-            .kopf_der_neuesten(ordner_id, thread_id)
-            .map_err(speicherfehler)?
-            .and_then(|roh| schreiben::beteiligte(&roh));
-        if let Some((_, an, kopie)) = kopf {
+        let zeile = speicher
+            .empfaenger_der_neuesten(ordner_id, thread_id)
+            .map_err(speicherfehler)?;
+        let bekannt = zeile.empfaenger.as_deref().and_then(aus_json).or_else(|| {
+            let (_, an, kopie) = schreiben::beteiligte(&zeile.kopf?)?;
+            Some((an, kopie))
+        });
+        if let Some((an, kopie)) = bekannt {
             return Ok(Gegenueber {
                 namen: vec![an_wen(&an, &kopie, &eigene)],
                 bild: Absenderbild::fuer_empfaenger(&[an, kopie].concat(), &eigene),
             });
         }
-        Ok(fremde(None)?.unwrap_or_else(|| Gegenueber {
-            bild: None,
-            namen: vec!["(Empfänger noch nicht geladen)".to_owned()],
-        }))
+        // Alter Bestand, dessen Rohfassung nie geholt wurde. Am ehesten ging
+        // die Mail an den, der im Gespräch zuletzt geschrieben hat.
+        let letzter = fremde(None)?.into_iter().next();
+        Ok(Gegenueber {
+            bild: letzter.as_ref().and_then(Absenderbild::von),
+            namen: vec![match &letzter {
+                Some(person) => format!("An: {}", anzeigename(person)),
+                None => "An: …".to_owned(),
+            }],
+        })
+    }
+
+    /// Trägt Empfänger und Absendernamen für höchstens `anzahl` Nachrichten
+    /// von vor Fassung 11 nach, aus der abgelegten Rohfassung. 0 heisst:
+    /// fertig.
+    pub(crate) fn empfaenger_nachtragen(&self, anzahl: u32) -> Ergebnis<u32> {
+        let offen = self
+            .speicher()?
+            .ohne_empfaenger(anzahl)
+            .map_err(speicherfehler)?;
+        // Zerlegt wird ohne die Sperre, geschrieben in einem Zug.
+        let fertig: Vec<_> = offen
+            .iter()
+            .map(|(id, von, roh)| (id, aus_kopf(von, roh)))
+            .collect();
+        let speicher = self.speicher()?;
+        for (id, (empfaenger, von_name)) in &fertig {
+            speicher
+                .empfaenger_nachtragen(id, empfaenger, von_name.as_deref())
+                .map_err(speicherfehler)?;
+        }
+        Ok(fertig.len() as u32)
     }
 
     /// Setzt Bilder und Namen an Suchtreffer.
@@ -77,14 +110,62 @@ impl Kern {
     }
 }
 
+/// Mehr Empfänger legt niemand ab: Eine Zeile zeigt ein paar Namen, und ein
+/// Rundschreiben an tausend Leute soll die Liste nicht bremsen.
+const EMPFAENGER_HOECHSTENS: usize = 20;
+
+/// An und Kopie für die Spalte `empfaenger` (`schema/011_empfaenger.sql`).
+pub(crate) fn als_json(an: &[Adresse], kopie: &[Adresse]) -> String {
+    let liste = |personen: &[Adresse]| -> Vec<(Option<String>, String)> {
+        personen
+            .iter()
+            .take(EMPFAENGER_HOECHSTENS)
+            .map(|person| (person.name.clone(), person.adresse.clone()))
+            .collect()
+    };
+    serde_json::json!([liste(an), liste(kopie)]).to_string()
+}
+
+fn aus_json(json: &str) -> Option<(Vec<Adresse>, Vec<Adresse>)> {
+    type Liste = Vec<(Option<String>, String)>;
+    let (an, kopie): (Liste, Liste) = serde_json::from_str(json).ok()?;
+    let adressen = |liste: Liste| {
+        liste
+            .into_iter()
+            .map(|(name, adresse)| Adresse { name, adresse })
+            .collect()
+    };
+    Some((adressen(an), adressen(kopie)))
+}
+
+pub(crate) fn adressen(anschriften: &[mail_proto::Anschrift]) -> Vec<Adresse> {
+    anschriften
+        .iter()
+        .map(|person| Adresse {
+            name: person.name.clone(),
+            adresse: person.adresse.clone(),
+        })
+        .collect()
+}
+
+/// Empfänger (als JSON) und Absendername aus einer Rohfassung. Lässt sie
+/// sich nicht lesen, hat sie keine — sonst käme sie bei jedem Nachtragen
+/// wieder.
+pub(crate) fn aus_kopf(von_adresse: &str, roh: &[u8]) -> (String, Option<String>) {
+    let (von, an, kopie) = schreiben::beteiligte(roh).unwrap_or_default();
+    let von_name = von
+        .filter(|von| gleiche_adresse(&von.adresse, von_adresse))
+        .and_then(|von| von.name)
+        .filter(|name| !name.trim().is_empty());
+    (als_json(&an, &kopie), von_name)
+}
+
 /// Der Absender einer abgelegten Nachricht; den Namen notfalls aus ihrer
 /// Rohfassung.
 fn absender(zeile: mail_store::Absenderzeile) -> Adresse {
-    let name = zeile.name.or_else(|| {
-        let (von, _, _) = schreiben::beteiligte(&zeile.kopf?)?;
-        von.filter(|von| gleiche_adresse(&von.adresse, &zeile.adresse))?
-            .name
-    });
+    let name = zeile
+        .name
+        .or_else(|| aus_kopf(&zeile.adresse, &zeile.kopf?).1);
     Adresse {
         name,
         adresse: zeile.adresse,
@@ -129,7 +210,7 @@ fn kurznamen(personen: &[Adresse]) -> Vec<String> {
     }
     match einmal.as_slice() {
         // Allein so, wie der Name in der Mail steht, auch „Muster, Max“.
-        [einer] => vec![name(einer).unwrap_or(&einer.adresse).to_owned()],
+        [einer] => vec![anzeigename(einer)],
         [erster, zweiter] => vec![ganzer_name(erster), mit_anfangsbuchstabe(zweiter)],
         viele => {
             let vornamen: Vec<String> = viele.iter().map(|person| vorname(person)).collect();
@@ -160,6 +241,10 @@ fn name(person: &Adresse) -> Option<&str> {
         z.is_whitespace() || matches!(z, '"' | '\'' | '„' | '“' | '”' | '‚' | '‘' | '’')
     });
     name.contains(char::is_alphanumeric).then_some(name)
+}
+
+fn anzeigename(person: &Adresse) -> String {
+    name(person).unwrap_or(&person.adresse).to_owned()
 }
 
 /// Der Name für eine Aufzählung: Ein Komma darin sähe aus wie zwei Leute.
@@ -268,6 +353,36 @@ mod tests {
         assert_eq!(
             zeile(&["Lena Sommer", "Max Muster", "Lena Berg"]),
             "Lena S., Max, Lena B."
+        );
+    }
+
+    #[test]
+    fn empfaenger_ueberstehen_die_ablage() {
+        let person = |name: Option<&str>, adresse: &str| Adresse {
+            name: name.map(str::to_owned),
+            adresse: adresse.to_owned(),
+        };
+        let an = vec![
+            person(Some("\"Ünal\", Özlem"), "o@b.de"),
+            person(None, "a@b.de"),
+        ];
+        let kopie = vec![person(Some("Max"), "m@b.de")];
+        let json = als_json(&an, &kopie);
+        let zurueck = aus_json(&json).expect("lesbar");
+        let paare = |liste: &[Adresse]| -> Vec<_> {
+            liste
+                .iter()
+                .map(|p| (p.name.clone(), p.adresse.clone()))
+                .collect()
+        };
+        assert_eq!(paare(&zurueck.0), paare(&an));
+        assert_eq!(paare(&zurueck.1), paare(&kopie));
+        assert_eq!(als_json(&[], &[]), "[[],[]]");
+        assert!(aus_json("kaputt").is_none());
+        let viele = vec![person(None, "a@b.de"); 1_000];
+        assert_eq!(
+            aus_json(&als_json(&viele, &[])).expect("lesbar").0.len(),
+            20
         );
     }
 

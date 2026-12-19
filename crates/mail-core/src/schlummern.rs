@@ -479,6 +479,8 @@ mod tests {
                     betreff: "Angebot".into(),
                     von_name: None,
                     von: "Kunde <kunde@beispiel.de>".into(),
+                    an: Vec::new(),
+                    kopie: Vec::new(),
                     gesendet_am: 1_000,
                     groesse: 1,
                     flaggen: flaggen.clone(),

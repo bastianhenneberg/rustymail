@@ -372,6 +372,7 @@ mod tests {
                     gelesen: true,
                     markiert: false,
                     hat_anhang: false,
+                    empfaenger: None,
                 }])
                 .expect("Nachricht");
             if let Some(an) = an {
@@ -518,15 +519,57 @@ mod tests {
             }
         }
 
-        /// Vor dem Vorladen ist der Empfänger unbekannt. Wer im Gespräch
-        /// geschrieben hat, ist es wahrscheinlich — behauptet wird es nicht.
+        /// Alter Bestand, dessen Rohfassung nie geholt wurde: Genannt wird,
+        /// wer im Gespräch geschrieben hat, nie man selbst.
         #[tokio::test]
-        async fn ohne_rohfassung_nennt_gesendetes_nie_die_eigene_adresse() {
+        async fn ohne_bekannten_empfaenger_steht_der_aus_dem_gespraech_da() {
             let (kern, _ordner) = postfach();
             mail(&kern, "Sent", "t", 2, ICH, None);
-            assert_eq!(wer(&kern, "Sent").await, "(Empfänger noch nicht geladen)");
+            assert_eq!(wer(&kern, "Sent").await, "An: …");
             mail(&kern, "INBOX", "t", 1, LENA, None);
-            assert_eq!(wer(&kern, "Sent").await, "Lena Sommer");
+            assert_eq!(wer(&kern, "Sent").await, "An: Lena Sommer");
+        }
+
+        /// Nachgetragen wird stapelweise, und danach kommt die Liste ohne
+        /// Rohfassung aus: Hier ist sie weg, Namen und Bild stehen noch da.
+        #[tokio::test]
+        async fn bestand_bekommt_empfaenger_und_namen_aus_der_rohfassung() {
+            let (kern, _ordner) = postfach();
+            mail(
+                &kern,
+                "Sent",
+                "s",
+                1,
+                ICH,
+                Some("Eva Klein <eva@beispiel.de>"),
+            );
+            mail(
+                &kern,
+                "Sent",
+                "s",
+                2,
+                ICH,
+                Some("\"Muster, Max\" <max@beispiel.de>"),
+            );
+            mail(&kern, "INBOX", "t", 3, LENA, Some("ich@beispiel.de"));
+            let befehl = |sql: &str| {
+                let speicher = kern.speicher().expect("Speicher");
+                speicher.verbindung().execute(sql, []).expect(sql);
+            };
+            befehl(
+                "UPDATE koerper SET roh = CAST('From: \"Sommer, Lena\" <lena@beispiel.de>' AS BLOB)
+                 WHERE nachricht_id = 'k1/INBOX/3'",
+            );
+            befehl("UPDATE nachrichten SET von_name = NULL");
+            assert_eq!(wer(&kern, "Sent").await, "An: Muster, Max", "auch vorher");
+
+            assert_eq!(kern.empfaenger_nachtragen(2).expect("nachtragen"), 2);
+            assert_eq!(kern.empfaenger_nachtragen(2).expect("nachtragen"), 1);
+            assert_eq!(kern.empfaenger_nachtragen(2).expect("nachtragen"), 0);
+            befehl("UPDATE koerper SET roh = NULL");
+            assert_eq!(wer(&kern, "Sent").await, "An: Muster, Max");
+            assert_eq!(bild(&kern, "Sent").await.expect("Bild").initialen, "MM");
+            assert_eq!(wer(&kern, "INBOX").await, "Sommer, Lena");
         }
 
         /// Was die Bilder kosten, in „Gesendet“ und in einem Eingang aus der
@@ -569,10 +612,21 @@ mod tests {
                 .verbindung()
                 .execute("UPDATE nachrichten SET von_name = NULL", [])
                 .expect("alter Bestand");
-            for (pfad, anzahl) in ["Sent", "INBOX"]
-                .into_iter()
-                .flat_map(|pfad| [50, 100, 1_200].map(|anzahl| (pfad, anzahl)))
-            {
+            for (stand, pfad, anzahl) in ["vor", "nach"].into_iter().flat_map(|stand| {
+                ["Sent", "INBOX"]
+                    .into_iter()
+                    .flat_map(move |pfad| [50, 100, 1_200].map(|anzahl| (stand, pfad, anzahl)))
+            }) {
+                if stand == "nach" {
+                    let beginn = std::time::Instant::now();
+                    let mut gesamt = 0;
+                    while let Ok(anzahl @ 1..) = kern.empfaenger_nachtragen(200) {
+                        gesamt += anzahl;
+                    }
+                    if gesamt > 0 {
+                        println!("{gesamt} nachgetragen in {:?}", beginn.elapsed());
+                    }
+                }
                 let ordner_id = format!("k1/{pfad}");
                 let (mut ohne, mut mit) = (Vec::new(), Vec::new());
                 for _ in 0..15 {
@@ -598,7 +652,7 @@ mod tests {
                 ohne.sort();
                 mit.sort();
                 println!(
-                    "{pfad}, {anzahl} Zeilen: ohne Bilder {:?}, mit {:?}",
+                    "{stand} dem Nachtragen, {pfad}, {anzahl} Zeilen: ohne Bilder {:?}, mit {:?}",
                     ohne[7], mit[7]
                 );
             }

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::zeitpunkt;
 use crate::{
-    Aenderungen, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
+    Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
     Protokollfehler, Seite, Serverfund, Serversuche, Stand,
 };
 
@@ -48,6 +48,8 @@ const KOPF_EIGENSCHAFTEN: &[&str] = &[
     "blobId",
     "subject",
     "from",
+    "to",
+    "cc",
     "receivedAt",
     "sentAt",
     "size",
@@ -1296,6 +1298,26 @@ fn als_kopfzeilen(eintrag: &Value) -> Option<Kopfzeilen> {
             .map(str::to_owned)
     };
 
+    let anschriften = |feld: &str| -> Vec<Anschrift> {
+        eintrag
+            .get(feld)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|person| {
+                Some(Anschrift {
+                    name: person
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned),
+                    adresse: person.get("email")?.as_str()?.to_owned(),
+                })
+            })
+            .collect()
+    };
+
     Some(Kopfzeilen {
         kennung,
         message_id: einzelne_kennung("messageId"),
@@ -1327,6 +1349,8 @@ fn als_kopfzeilen(eintrag: &Value) -> Option<Kopfzeilen> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        an: anschriften("to"),
+        kopie: anschriften("cc"),
         gesendet_am: zeitpunkt::aus_rfc3339(zeitpunkt_text).unwrap_or(0),
         groesse: eintrag.get("size").and_then(Value::as_u64).unwrap_or(0) as u32,
         flaggen: eintrag
@@ -1478,6 +1502,8 @@ mod tests {
                 {
                     "id": "e1", "subject": "Grüße",
                     "from": [{ "name": "Eva Klein", "email": "a@b.de" }],
+                    "to": [{ "name": "Max Muster", "email": "m@b.de" }, { "name": null, "email": "e@b.de" }],
+                    "cc": null,
                     "receivedAt": "2026-12-14T10:00:00Z", "size": 10, "keywords": {},
                     "mailboxIds": { "eingang": true, "archiv": true }
                 },
@@ -1526,6 +1552,12 @@ mod tests {
         assert_eq!(kopf.betreff, "Grüße");
         assert_eq!(kopf.von_name.as_deref(), Some("Eva Klein"));
         assert_eq!(kopf.von, "a@b.de");
+        let an: Vec<_> = kopf.an.iter().map(|p| (p.name.as_deref(), p.adresse.as_str())).collect();
+        assert_eq!(an, [(Some("Max Muster"), "m@b.de"), (None, "e@b.de")]);
+        assert_eq!(kopf.kopie, []);
+        for feld in ["to", "cc"] {
+            assert!(anfrage["properties"].as_array().expect("Liste").contains(&json!(feld)));
+        }
         assert!(ergebnis.abgelehnt.is_empty());
     }
 
