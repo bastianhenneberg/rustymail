@@ -36,7 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import de.rustymail.app.postfach.Ordnerwahl
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.SchlummerMenue
@@ -62,12 +64,13 @@ fun GespraechScreen(
         }
     }
     Scaffold(
-        topBar = { Kopfleiste(betreff, zustand, aktionen) },
+        topBar = { Kopfleiste(zustand, aktionen) },
         bottomBar = { antwortziel(zustand.nachrichten, zustand.stapel)?.let { Antwortleiste(it, aktionen) } },
         snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         LazyColumn(Modifier.padding(innen).fillMaxSize()) {
+            item(key = "betreff") { Betreff(betreff) }
             itemsIndexed(eintraege(zustand.nachrichten, zustand.stapel), key = { _, es -> es.kennung }) { stelle, es ->
                 if (stelle > 0) HorizontalDivider()
                 when (es) {
@@ -91,10 +94,18 @@ fun GespraechScreen(
     verweis?.let { LinkRueckfrage(it) { verweis = null } }
 }
 
+@Composable
+private fun Betreff(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).semantics { heading() },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Kopfleiste(
-    betreff: String,
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
 ) {
@@ -103,7 +114,8 @@ private fun Kopfleiste(
     var schlummern by remember { mutableStateOf(false) }
     var ordnerWahl by remember { mutableStateOf(false) }
     TopAppBar(
-        title = { Text(betreff, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        // Kein Betreff: Neben den Knöpfen blieben ein paar Zeichen. Er steht ganz über den Nachrichten.
+        title = {},
         navigationIcon = {
             IconButton(onClick = aktionen::zurueck) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")

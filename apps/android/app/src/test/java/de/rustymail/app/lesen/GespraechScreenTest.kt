@@ -4,13 +4,17 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
@@ -22,12 +26,14 @@ import de.rustymail.kern.Schreibart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 class GespraechScreenTest {
@@ -107,6 +113,24 @@ class GespraechScreenTest {
             textErsatz = "",
             html = "",
         )
+
+    /** In der Kopfleiste blieben neben fünf Knöpfen ein paar Zeichen davon übrig (#11656). */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun der_betreff_steht_einmal_und_ganz_ueber_den_nachrichten() {
+        val lang = "Rückfrage zum Angebot für die Grünflächenpflege am Standort Nord im nächsten Frühjahr"
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        compose.setContent { GespraechScreen(lang, zustand, aktionen, bilder) }
+        val betreff = compose.onNodeWithText(lang).getBoundsInRoot()
+        val knoepfe = compose.onNodeWithContentDescription("Archivieren").getBoundsInRoot()
+        assertTrue("unter der Kopfleiste", betreff.top >= knoepfe.bottom)
+        val zeilen = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(lang).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { messen ->
+            assertTrue(messen(zeilen))
+        }
+        assertFalse("nicht abgeschnitten", zeilen.single().hasVisualOverflow)
+        assertTrue("mehrzeilig", zeilen.single().lineCount > 1)
+    }
 
     @Test
     fun eine_meldung_hat_ein_x() {
