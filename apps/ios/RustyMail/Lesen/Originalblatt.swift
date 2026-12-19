@@ -37,13 +37,13 @@ struct Originalblatt: View {
                 let blatt = kennung
                 Mailblatt(
                     blatt: blatt,
-                    anfangshoehe: hoehe(blatt),
+                    anfang: mass(blatt),
                     regeln: regeln,
                     holen: { [bilder, nachrichtId] in await bilder.holen(nachrichtId, $0) },
-                    hoehe: { neu in
+                    gemessen: { hoehe, mailbreite in
                         // Ein abgelöstes Blatt hat nichts mehr zu melden.
                         guard blatt == kennung else { return }
-                        let mass = Blattmass(blatt: blatt, hoehe: neu)
+                        let mass = Blattmass(blatt: blatt, hoehe: hoehe, mailbreite: mailbreite)
                         bilder.masse[nachrichtId] = mass
                         gemessen = mass
                     },
@@ -53,7 +53,7 @@ struct Originalblatt: View {
                     },
                     verweis: verweis
                 )
-                .frame(height: hoehe(blatt))
+                .frame(height: mass(blatt).hoehe)
                 .id(blatt)
             }
         }
@@ -63,10 +63,12 @@ struct Originalblatt: View {
     }
 
     /// Ein neues Blatt beginnt flach und wächst mit der Mail.
-    private func hoehe(_ blatt: Blattkennung) -> CGFloat {
-        if let gemessen, gemessen.blatt == blatt { return gemessen.hoehe }
-        if let gemerkt = bilder.masse[nachrichtId], gemerkt.blatt == blatt { return gemerkt.hoehe }
-        return 1
+    private func mass(_ blatt: Blattkennung) -> Blattmass {
+        if let gemessen, gemessen.blatt == blatt { return gemessen }
+        if let gemerkt = bilder.masse[nachrichtId], gemerkt.blatt == blatt { return gemerkt }
+        // Dieselbe Mail, jetzt mit Bildern: Ihre Breite ist schon bekannt.
+        let vorher = bilder.masse[nachrichtId].flatMap { $0.blatt.html == html && $0.blatt.breite == breite ? $0.mailbreite : nil }
+        return Blattmass(blatt: blatt, hoehe: 1, mailbreite: vorher)
     }
 }
 

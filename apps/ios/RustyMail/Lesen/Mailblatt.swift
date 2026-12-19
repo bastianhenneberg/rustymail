@@ -16,6 +16,8 @@ struct Blattkennung: Hashable {
 struct Blattmass: Equatable {
     let blatt: Blattkennung
     let hoehe: CGFloat
+    /// Wie breit die Mail ist, wenn sie breiter ist als das Blatt.
+    var mailbreite: Int?
 }
 
 /// Die WebView einer Mail: ohne JavaScript und ohne eigenen Netzzugang (siehe
@@ -23,24 +25,23 @@ struct Blattmass: Equatable {
 /// Fassung mit (`prefers-color-scheme`) — wie auf dem Desktop.
 struct Mailblatt: UIViewRepresentable {
     let blatt: Blattkennung
-    let anfangshoehe: CGFloat
+    let anfang: Blattmass
     let regeln: WKContentRuleList
     let holen: (Abschottung.Anfrage) async -> Anhanginhalt?
-    let hoehe: (CGFloat) -> Void
+    let gemessen: (CGFloat, Int?) -> Void
     let abgestuerzt: () -> Void
     let verweis: (URL) -> Void
 
     func makeCoordinator() -> Blattwache {
         Blattwache(
-            fremdeErlaubt: blatt.fremdeErlaubt, anfangshoehe: anfangshoehe,
-            holen: holen, hoehe: hoehe, abgestuerzt: abgestuerzt, verweis: verweis
+            html: blatt.html, fremdeErlaubt: blatt.fremdeErlaubt, anfangshoehe: anfang.hoehe, mailbreite: anfang.mailbreite,
+            holen: holen, gemessen: gemessen, abgestuerzt: abgestuerzt, verweis: verweis
         )
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let ansicht = Self.webAnsicht(wache: context.coordinator, regeln: regeln)
-        let dokument = Abschottung.vorbereiten(blatt.html, fremdeErlaubt: blatt.fremdeErlaubt)
-        ansicht.loadHTMLString(dokument, baseURL: Abschottung.dokumentAdresse)
+        context.coordinator.laden(ansicht)
         return ansicht
     }
 
@@ -84,32 +85,51 @@ struct Mailblatt: UIViewRepresentable {
 /// misst, wie hoch die Mail ist.
 @MainActor
 final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
+    private let html: String
     private let fremdeErlaubt: Bool
     private let holen: (Abschottung.Anfrage) async -> Anhanginhalt?
-    private let hoehe: (CGFloat) -> Void
+    private let gemessen: (CGFloat, Int?) -> Void
     private let abgestuerzt: () -> Void
     private let verweis: (URL) -> Void
     private var laufend: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var mass: Blatthoehe
+    private var mailbreite: Int?
     private var beobachtung: NSKeyValueObservation?
+    /// Die Mail liess sich nicht einpassen: Dann zählt auch, was übersteht.
+    private var laeuftUeber = false
+    private var breitePruefen: Task<Void, Never>?
+    private var verbreitert = 0
+    /// So oft darf eine Mail breiter werden als gedacht, etwa durch späte Bilder.
+    private static let verbreiterungen = 3
+    /// Darüber wäre ohnehin nichts mehr zu lesen.
+    private static let breitestes = 4000
 
     init(
+        html: String,
         fremdeErlaubt: Bool,
         anfangshoehe: CGFloat = 1,
+        mailbreite: Int? = nil,
         holen: @escaping (Abschottung.Anfrage) async -> Anhanginhalt?,
-        hoehe: @escaping (CGFloat) -> Void,
+        gemessen: @escaping (CGFloat, Int?) -> Void,
         abgestuerzt: @escaping () -> Void = {},
         verweis: @escaping (URL) -> Void
     ) {
+        self.html = html
         self.fremdeErlaubt = fremdeErlaubt
+        self.mailbreite = mailbreite
         self.holen = holen
-        self.hoehe = hoehe
+        self.gemessen = gemessen
         self.abgestuerzt = abgestuerzt
         self.verweis = verweis
         mass = Blatthoehe(anfangshoehe)
     }
 
-    // MARK: Höhe
+    func laden(_ ansicht: WKWebView) {
+        let dokument = Abschottung.vorbereiten(html, fremdeErlaubt: fremdeErlaubt, breite: mailbreite)
+        ansicht.loadHTMLString(dokument, baseURL: Abschottung.dokumentAdresse)
+    }
+
+    // MARK: Höhe und Breite
 
     func beobachten(_ ansicht: WKWebView) {
         beobachtung = ansicht.scrollView.observe(\.contentSize) { [weak self, weak ansicht] _, _ in
@@ -124,15 +144,53 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     private func messen(_ ansicht: WKWebView) {
         let rolle = ansicht.scrollView
         // Vergrössert jemand die Mail, wächst nur ihr Bild, nicht das Blatt.
-        guard rolle.zoomScale <= rolle.minimumZoomScale * 1.01, mass.gemessen(rolle.contentSize.height) else { return }
-        let neu = mass.hoehe
+        guard rolle.zoomScale <= rolle.minimumZoomScale * 1.01 else { return }
+        // Breiter als das Blatt: entweder noch nicht eingepasst oder veraltet —
+        // die Grösse kommt einen Moment nach dem Dokument. Beides wäre zu hoch.
+        guard laeuftUeber || rolle.contentSize.width <= ansicht.bounds.width + 1 else { return }
+        guard mass.gemessen(rolle.contentSize.height) else { return }
+        let (hoehe, breite) = (mass.hoehe, mailbreite)
         // Nicht mitten im Auslegen: SwiftUI nähme die Änderung dort nicht an.
-        Task { hoehe(neu) }
+        Task { gemessen(hoehe, breite) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        mass.fertig()
-        messen(webView)
+        breitePruefen = Task { [weak self, weak webView] in
+            guard let webView else { return }
+            let breite = await Self.mailbreite(webView)
+            guard let self, !Task.isCancelled else { return }
+            let zuBreit = breite.map { $0 > max(Int(webView.bounds.width) + 1, self.mailbreite ?? 0) }
+            if let breite, zuBreit == true, self.verbreitert < Self.verbreiterungen {
+                await self.breiterLaden(webView, breite)
+                return
+            }
+            // Ohne Antwort lieber zu hoch als gar nicht zu sehen.
+            self.laeuftUeber = zuBreit != false
+            self.mass.fertig()
+            self.messen(webView)
+        }
+    }
+
+    /// Wie breit das Dokument ist, von ihm selbst: `contentSize` meldet anfangs
+    /// 980 Punkte, bevor WebKit das `viewport` kennt. Die Zeile läuft in der
+    /// eigenen Welt der App; Skripte der Mail bleiben aus.
+    private static func mailbreite(_ ansicht: WKWebView) async -> Int? {
+        let wert = try? await ansicht.callAsyncJavaScript("return document.documentElement.scrollWidth", contentWorld: .defaultClient)
+        return (wert as? NSNumber).map { min($0.intValue, breitestes) }
+    }
+
+    /// Die Mail läuft rechts über: noch einmal, in ihrer eigenen Breite — dann
+    /// verkleinert WebKit sie auf die des Blatts, samt ihrer Höhe.
+    private func breiterLaden(_ ansicht: WKWebView, _ breite: Int) async {
+        verbreitert += 1
+        mailbreite = breite
+        mass = Blatthoehe()
+        gemessen(1, breite)
+        // WebKit meldet nie weniger, als das Blatt hoch ist: erst schrumpfen lassen.
+        for _ in 0..<20 where ansicht.bounds.height > 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        laden(ansicht)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

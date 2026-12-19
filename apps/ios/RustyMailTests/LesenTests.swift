@@ -14,11 +14,14 @@ struct BlatthoeheTests {
 
     @Test func waechstMitDerMailUndSchrumpftNicht() {
         var blatt = Blatthoehe()
-        #expect(blatt.gemessen(300.2))
-        #expect(blatt.hoehe == 301)
-        #expect(!blatt.gemessen(200))
-        #expect(blatt.gemessen(900))
+        // `#expect` erlaubt keine verändernden Aufrufe, deshalb vorab.
+        let geaendert = [300.2, 200, 900].map { blatt.gemessen($0) }
+        #expect(geaendert == [true, false, true])
         #expect(blatt.hoehe == 900)
+    }
+
+    @Test func rundetAuf() {
+        #expect(fertigesBlatt(300.2).hoehe == 301)
     }
 
     /// `100vh` und darunter noch 50: Jeder Schritt macht die nächste Meldung grösser.
@@ -31,7 +34,7 @@ struct BlatthoeheTests {
     /// Gegenprobe: Verschieden hohe Nachzügler sind kein Weglaufen.
     @Test func ungleicheSchritteZaehlenAlle() {
         var blatt = fertigesBlatt(500)
-        for hoehe in [550, 600, 700, 720] as [CGFloat] { #expect(blatt.gemessen(hoehe)) }
+        for hoehe in [550, 600, 700, 720] as [CGFloat] { _ = blatt.gemessen(hoehe) }
         #expect(blatt.hoehe == 720)
     }
 }

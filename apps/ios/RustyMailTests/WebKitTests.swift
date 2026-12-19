@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -80,7 +81,9 @@ struct WebKitTests {
     }
 
     /// Feste 700 Punkte auf einem Telefon mit 390: eingepasst, nicht rechts abgeschnitten (#11624).
-    @Test func breiteMailWirdEingepasst() async throws {
+    /// Mehrmals: WebKit meldet Grössen verspätet, einmal grün besagt wenig.
+    @Test(arguments: 1...5)
+    func breiteMailWirdEingepasst(durchgang: Int) async throws {
         let mail = #"<table width="700" cellpadding="0"><tr><td><p style="height:400px;margin:0">links</p></td><td align="right">rechts</td></tr></table>"#
         let (web, hoehe) = try await blatt(mail)
         defer { web.removeFromSuperview() }
@@ -100,6 +103,37 @@ struct WebKitTests {
         let (web, hoehe) = try await blatt(mail)
         defer { web.removeFromSuperview() }
         #expect(hoehe >= 900 && hoehe <= 1000, "\(hoehe)")
+        // Und so gross, wie sie gemeint ist: WebKit meldet anfangs 980 Punkte Breite.
+        #expect(abs(web.scrollView.zoomScale - 1) < 0.01, "\(web.scrollView.zoomScale)")
+    }
+
+    /// Der Weg der App: SwiftUI baut das Blatt, legt es aus und tauscht es, wenn
+    /// der Verlauf aufklappt. Jede Fassung muss zu sehen sein, nicht nur die
+    /// erste — ein Blatt, das niemand mehr misst, bliebe leer.
+    @Test(arguments: 1...5)
+    func jedeFassungBekommtIhreHoehe(durchgang: Int) async throws {
+        let regeln = try #require(await Sperrliste.holen())
+        let wurzel = try #require(fenster())
+        let bilder = Mailbilder(quelle: FesteQuelle(attrappe: Attrappe()))
+        func ansicht(_ html: String) -> some View {
+            ScrollView {
+                Originalblatt(html: html, nachrichtId: "n1", bilder: bilder, regeln: regeln, versagt: {}, verweis: { _ in })
+            }
+        }
+        let halter = UIHostingController(rootView: ansicht("<p>leer</p>"))
+        halter.view.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        wurzel.addSubview(halter.view)
+        defer { halter.view.removeFromSuperview() }
+        let breit = #"<table width="700"><tr><td><p style="height:900px;margin:0">breit</p></td></tr></table>"#
+        for (html, soll) in [("<p style=\"height:300px;margin:0\">kurz</p>", 300.0...340.0), (breit, 470.0...520.0), ("<p style=\"height:600px;margin:0\">lang</p>", 600.0...640.0)] {
+            halter.rootView = ansicht(html)
+            var hoehe = 0.0
+            for _ in 0..<40 where !soll.contains(hoehe) {
+                try await Task.sleep(for: .milliseconds(50))
+                hoehe = Double(bilder.masse["n1"].flatMap { $0.blatt.html == html ? $0.hoehe : nil } ?? 0)
+            }
+            #expect(soll.contains(hoehe), "\(html.prefix(30)): \(hoehe)")
+        }
     }
 
     // MARK: Hilfen
@@ -110,7 +144,7 @@ struct WebKitTests {
         let wurzel = try #require(fenster())
         var web: WKWebView?
         var zuletzt: CGFloat = 0
-        let wache = Blattwache(fremdeErlaubt: false, holen: { _ in nil }, hoehe: { neu in
+        let wache = Blattwache(html: mail, fremdeErlaubt: false, holen: { _ in nil }, gemessen: { neu, _ in
             zuletzt = neu
             web?.frame.size.height = neu
         }, verweis: { _ in })
@@ -118,8 +152,7 @@ struct WebKitTests {
         web = ansicht
         ansicht.frame = CGRect(x: 0, y: 0, width: 390, height: 1)
         wurzel.insertSubview(ansicht, at: 0)
-        ansicht.loadHTMLString(Abschottung.vorbereiten(mail, fremdeErlaubt: false), baseURL: Abschottung.dokumentAdresse)
-        try await geladen(ansicht)
+        wache.laden(ansicht)
         // Bis die Höhe eine halbe Sekunde lang steht; läuft sie weg, fällt es am Ende auf.
         var ruhig = 0
         for _ in 0..<100 where ruhig < 10 {

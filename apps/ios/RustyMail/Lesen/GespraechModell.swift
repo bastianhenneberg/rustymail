@@ -119,7 +119,12 @@ final class GespraechModell {
             await arbeit(self)
         }
         reihe = neu
-        await neu.value
+        // Geht der Bildschirm zu, endet auch diese Arbeit.
+        await withTaskCancellationHandler {
+            await neu.value
+        } onCancel: {
+            neu.cancel()
+        }
     }
 
     func markieren() async {
