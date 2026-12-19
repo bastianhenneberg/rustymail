@@ -6,6 +6,7 @@ import SwiftUI
 struct SucheBildschirm: View {
     @Environment(AppModell.self) private var app
     @State private var modell: SucheModell
+    @Environment(\.farben) private var farben
 
     init(quelle: any KernQuelle, kontoId: String) {
         _modell = State(initialValue: SucheModell(quelle: quelle, kontoId: kontoId))
@@ -23,6 +24,8 @@ struct SucheBildschirm: View {
                     Trefferzeile(treffer: treffer)
                 }
                 .buttonStyle(.plain)
+                .durchsichtigeZeile(farben.grund)
+                .listRowSeparatorTint(farben.linie)
             }
             if !modell.abfrage.trimmingCharacters(in: .whitespaces).isEmpty {
                 Section {
@@ -40,16 +43,18 @@ struct SucheBildschirm: View {
                     if !modell.nichtDurchsucht.isEmpty {
                         Text("Nicht durchsucht: " + modell.nichtDurchsucht.joined(separator: ", "))
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(farben.warnung)
                     }
                 } footer: {
                     if let meldung = modell.meldung {
-                        Text(meldung).foregroundStyle(.red)
+                        Text(meldung).foregroundStyle(farben.fehler)
                     }
                 }
+                .durchsichtigeZeile(farben.grund)
             }
         }
         .listStyle(.plain)
+        .schemagrund(farben.grund)
         .overlay {
             if modell.nichtsGefunden, !modell.suchtAufDemServer {
                 ContentUnavailableView.search(text: modell.abfrage)
@@ -71,32 +76,37 @@ struct SucheBildschirm: View {
 /// Ein Treffer: Betreff und Ausschnitt mit den gefundenen Stellen hervorgehoben.
 private struct Trefferzeile: View {
     let treffer: Suchtreffer
+    @Environment(\.farben) private var farben
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(treffer.zeile.beteiligte.joined(separator: ", "))
-                    .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
+        HStack(alignment: .top, spacing: 12) {
+            Absenderkreis(bild: treffer.zeile.absenderbild)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(beteiligteLesbar(treffer.zeile, entwurf: false))
+                        .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(hervorgehoben(treffer.betreff.isEmpty ? [Textstueck(text: treffer.zeile.betreff, hervorgehoben: false)] : treffer.betreff))
+                    .font(.subheadline)
                     .lineLimit(1)
-                Spacer()
-                Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if !treffer.ausschnitt.isEmpty {
+                    Text(hervorgehoben(treffer.ausschnitt))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                Text(treffer.ordnerPfad)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
-            Text(hervorgehoben(treffer.betreff.isEmpty ? [Textstueck(text: treffer.zeile.betreff, hervorgehoben: false)] : treffer.betreff))
-                .font(.subheadline)
-                .lineLimit(1)
-            if !treffer.ausschnitt.isEmpty {
-                Text(hervorgehoben(treffer.ausschnitt))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Text(treffer.ordnerPfad)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 2)
+        .schemaschrift(farben)
         // Wie die Zeile im Postfach: der ganze Treffer, nicht nur sein Text (#1875).
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -108,7 +118,8 @@ private struct Trefferzeile: View {
             var teil = AttributedString(stueck.text)
             if stueck.hervorgehoben {
                 teil.inlinePresentationIntent = .stronglyEmphasized
-                teil.backgroundColor = .yellow.opacity(0.35)
+                teil.backgroundColor = farben.treffergrund
+                teil.foregroundColor = farben.trefferschrift
             }
             text += teil
         }

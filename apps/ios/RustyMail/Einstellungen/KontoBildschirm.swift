@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct KontoBildschirm: View {
     @Environment(AppModell.self) private var app
     let umgebung: Umgebung
+    @Environment(\.farben) private var farben
     @State private var modell: KontoModell
     @State private var entfernenFragen = false
     @State private var htmlEinfuegen = false
@@ -19,87 +20,92 @@ struct KontoBildschirm: View {
 
     var body: some View {
         Form {
-            if let formular = modell.formular {
-                Section("Name") {
-                    TextField("Name des Kontos", text: $modell.beschriftung)
-                    TextField("Absendername", text: bindung(\.absendername))
-                }
-                Section {
-                    Picker("Neue Mails", selection: $modell.formatiert) {
-                        Text("Formatiert").tag(true)
-                        Text("Nur Text").tag(false)
+            Group {
+                if let formular = modell.formular {
+                    Section("Name") {
+                        TextField("Name des Kontos", text: $modell.beschriftung)
+                        TextField("Absendername", text: bindung(\.absendername))
                     }
-                    .accessibilityIdentifier("schreibweise")
-                } header: {
-                    Text("Schreiben")
-                } footer: {
-                    Text("Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen.")
-                }
-                Section {
-                    EditorFeld(steuerung: modell.signaturEditor, kennung: "signatur")
-                        .frame(minHeight: 180)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-                    Menu {
-                        Button("HTML einfügen …", systemImage: "chevron.left.forwardslash.chevron.right") { htmlEinfuegen = true }
-                        Button("Aus Datei laden …", systemImage: "doc") { dateiWaehlen = true }
-                    } label: {
-                        Label("Signatur importieren", systemImage: "square.and.arrow.down")
+                    Section {
+                        Picker("Neue Mails", selection: $modell.formatiert) {
+                            Text("Formatiert").tag(true)
+                            Text("Nur Text").tag(false)
+                        }
+                        .accessibilityIdentifier("schreibweise")
+                    } header: {
+                        Text("Schreiben")
+                    } footer: {
+                        Text("Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen.")
                     }
-                    .accessibilityIdentifier("signaturImport")
-                    if modell.fremdeBilder > 0 {
-                        Button("\(modell.fremdeBilder) Bild(er) von fremden Servern übernehmen") {
-                            Task { await modell.signaturBilderUebernehmen() }
+                    Section {
+                        EditorFeld(steuerung: modell.signaturEditor, kennung: "signatur")
+                            .frame(minHeight: 180)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        Menu {
+                            Button("HTML einfügen …", systemImage: "chevron.left.forwardslash.chevron.right") { htmlEinfuegen = true }
+                            Button("Aus Datei laden …", systemImage: "doc") { dateiWaehlen = true }
+                        } label: {
+                            Label("Signatur importieren", systemImage: "square.and.arrow.down")
+                        }
+                        .accessibilityIdentifier("signaturImport")
+                        if modell.fremdeBilder > 0 {
+                            Button("\(modell.fremdeBilder) Bild(er) von fremden Servern übernehmen") {
+                                Task { await modell.signaturBilderUebernehmen() }
+                            }
+                        }
+                    } header: {
+                        Text("Signatur")
+                    } footer: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(modell.signaturHinweise, id: \.self) { hinweis in
+                                Text(hinweis)
+                            }
+                            Text("Steht unter neuen Mails und über dem Zitat. Tabellen aus einer importierten Signatur bleiben genau so erhalten; sie sind umrandet und nur als Ganzes zu löschen.")
                         }
                     }
-                } header: {
-                    Text("Signatur")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(modell.signaturHinweise, id: \.self) { hinweis in
-                            Text(hinweis)
+                    if modell.browseranmeldung {
+                        Section("Server") {
+                            Text("Angemeldet über den Browser — Server und Passwort verwaltet der Anbieter.")
+                                .foregroundStyle(.secondary)
                         }
-                        Text("Steht unter neuen Mails und über dem Zitat. Tabellen aus einer importierten Signatur bleiben genau so erhalten; sie sind umrandet und nur als Ganzes zu löschen.")
-                    }
-                }
-                if modell.browseranmeldung {
-                    Section("Server") {
-                        Text("Angemeldet über den Browser — Server und Passwort verwaltet der Anbieter.")
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section(formular.protokoll == .jmap ? "Server (JMAP)" : "Posteingang (IMAP)") {
-                        TextField("Adresse", text: bindung(\.adresse))
-                            .keyboardType(.emailAddress).textInputAutocapitalization(.never)
-                        TextField("Benutzer (leer: die Adresse)", text: bindung(\.benutzer))
-                            .textInputAutocapitalization(.never)
-                        TextField("Server", text: bindung(\.imapHost))
-                            .keyboardType(.URL).textInputAutocapitalization(.never)
-                        TextField("Port", text: bindung(\.imapPort))
-                            .keyboardType(.numberPad)
-                        SecureField("Neues Passwort (leer: bleibt)", text: bindung(\.passwort))
-                    }
-                    if formular.protokoll == .imap {
-                        Section("Postausgang (SMTP)") {
-                            TextField("Server", text: bindung(\.smtpHost))
+                    } else {
+                        Section(formular.protokoll == .jmap ? "Server (JMAP)" : "Posteingang (IMAP)") {
+                            TextField("Adresse", text: bindung(\.adresse))
+                                .keyboardType(.emailAddress).textInputAutocapitalization(.never)
+                            TextField("Benutzer (leer: die Adresse)", text: bindung(\.benutzer))
+                                .textInputAutocapitalization(.never)
+                            TextField("Server", text: bindung(\.imapHost))
                                 .keyboardType(.URL).textInputAutocapitalization(.never)
-                            TextField("Port", text: bindung(\.smtpPort))
+                            TextField("Port", text: bindung(\.imapPort))
                                 .keyboardType(.numberPad)
+                            SecureField("Neues Passwort (leer: bleibt)", text: bindung(\.passwort))
+                        }
+                        if formular.protokoll == .imap {
+                            Section("Postausgang (SMTP)") {
+                                TextField("Server", text: bindung(\.smtpHost))
+                                    .keyboardType(.URL).textInputAutocapitalization(.never)
+                                TextField("Port", text: bindung(\.smtpPort))
+                                    .keyboardType(.numberPad)
+                            }
                         }
                     }
-                }
-                Section {
-                    Button("Konto entfernen", role: .destructive) { entfernenFragen = true }
-                } footer: {
-                    if let meldung = modell.meldung {
-                        Text(meldung).foregroundStyle(.red)
+                    Section {
+                        Button("Konto entfernen", role: .destructive) { entfernenFragen = true }
+                    } footer: {
+                        if let meldung = modell.meldung {
+                            Text(meldung).foregroundStyle(farben.fehler)
+                        }
                     }
+                } else if let meldung = modell.meldung {
+                    Text(meldung).foregroundStyle(farben.fehler)
+                } else {
+                    ProgressView()
                 }
-            } else if let meldung = modell.meldung {
-                Text(meldung).foregroundStyle(.red)
-            } else {
-                ProgressView()
             }
+            .schemazeile(farben.formzeile)
+            .listRowSeparatorTint(farben.linie)
         }
+        .schemagrund(farben.formgrund)
         .navigationTitle(modell.beschriftung.isEmpty ? "Konto" : modell.beschriftung)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

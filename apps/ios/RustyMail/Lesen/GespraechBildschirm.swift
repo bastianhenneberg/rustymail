@@ -1,8 +1,9 @@
 import SwiftUI
+import WebKit
 @preconcurrency import RustyMailKern
 
-/// Ein Gespräch, älteste Nachricht zuerst, jede in der schlichten
-/// Block-Darstellung des Kerns. HTML-Mails lassen sich im Original öffnen.
+/// Ein Gespräch als Stapel, älteste Nachricht zuerst: Neues offen, Bekanntes
+/// eine Zeile. HTML steht sofort im Original da.
 struct GespraechBildschirm: View {
     @Environment(AppModell.self) private var app
     @Environment(\.openURL) private var oeffnen
@@ -11,10 +12,14 @@ struct GespraechBildschirm: View {
     @State private var modell: GespraechModell
     @State private var schlummerTag = false
     @State private var verweis: URL?
+    @State private var bilder: Mailbilder
+    @Environment(\.farben) private var farben
+    @State private var sperre = Sperre.laedt
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
         self.umgebung = umgebung
         self.betreff = betreff
+        _bilder = State(initialValue: Mailbilder(quelle: umgebung.quelle))
         _modell = State(initialValue: GespraechModell(
             quelle: umgebung.quelle,
             ordnerId: ordnerId,
@@ -26,24 +31,29 @@ struct GespraechBildschirm: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 Text(betreff.isEmpty ? "(ohne Betreff)" : betreff)
                     .font(.title3.bold())
+                    .foregroundStyle(farben.text)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                     .accessibilityIdentifier("betreff")
-                ForEach(modell.nachrichten, id: \.id) { nachricht in
-                    Nachrichtenkarte(nachricht: nachricht) { art in
-                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
-                    } original: {
-                        app.oeffnen(.original(
-                            ordnerId: modell.ordnerId, threadId: modell.threadId,
-                            nachrichtId: nachricht.id, betreff: nachricht.betreff
-                        ))
+                ForEach(eintraege(modell.nachrichten, modell.stapel)) { eintrag in
+                    VStack(spacing: 0) {
+                        Divider().overlay(farben.linie ?? .clear)
+                        switch eintrag {
+                        case let .buendel(anzahl):
+                            Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
+                        case let .zu(nachricht, bezug):
+                            Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
+                        case let .offen(nachricht, bezug):
+                            offen(nachricht, bezug: bezug)
+                        }
                     }
-                    Divider()
                 }
             }
-            .padding()
         }
+        .background(farben.grund ?? .clear)
         .overlay {
             if modell.laedt { ProgressView() }
         }
@@ -98,9 +108,9 @@ struct GespraechBildschirm: View {
                 }
                 Spacer()
                 Button("Antworten", systemImage: "arrowshape.turn.up.left") {
-                    // Wie auf dem Desktop: Antworten meint die letzte Nachricht.
-                    if let letzte = modell.nachrichten.last {
-                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .antworten, bezugNachrichtId: letzte.id)
+                    // Wie unter Android: Antworten meint die letzte offene Nachricht.
+                    if let ziel = antwortziel(modell.nachrichten, modell.stapel) {
+                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .antworten, bezugNachrichtId: ziel.id)
                     }
                 }
                 .accessibilityIdentifier("antworten")
@@ -112,6 +122,13 @@ struct GespraechBildschirm: View {
             }
         }
         .task { await modell.laden() }
+        .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        .onChange(of: app.schreiben) { _, neu in
+            // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
+            // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
+            if neu == nil { Task { await umgebung.gesendet.holen(modell.kontoId) } }
+        }
+        .task { sperre = await Sperrliste.holen().map(Sperre.da) ?? .fehlt }
         .onChange(of: modell.weg) { _, weg in
             if weg { app.zurueck() }
         }
@@ -122,58 +139,31 @@ struct GespraechBildschirm: View {
             }
         }
     }
+
+    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?) -> some View {
+        Nachrichtenkarte(
+            nachricht: nachricht,
+            bezug: bezug,
+            koerper: sichtbar(nachricht, modell.fassungen[nachricht.id], modell.stapel),
+            stapel: modell.stapel,
+            umklappen: umklappen,
+            zuklappen: modell.nachrichten.count > 1 ? { umklappen { $0.offen.umschalten(nachricht.id) } } : nil,
+            bilder: bilder,
+            sperre: sperre,
+            schreiben: { art in
+                app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
+            },
+            verweis: { verweis = $0 }
+        )
+    }
+
+    private func umklappen(_ schritt: @escaping (inout Stapel) -> Void) {
+        Task { await modell.umklappen(schritt) }
+    }
 }
 
-/// Eine Nachricht: Kopf, Text, Anhänge, und was man mit ihr tun kann.
-private struct Nachrichtenkarte: View {
-    let nachricht: NachrichtAnsicht
-    let schreiben: (Schreibart) -> Void
-    let original: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(nachricht.von.name.flatMap { $0.isEmpty ? nil : $0 } ?? nachricht.von.adresse)
-                        .font(.headline)
-                    if !nachricht.an.isEmpty {
-                        Text("An: " + nachricht.an.map { $0.name ?? $0.adresse }.joined(separator: ", "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer()
-                Text(langeZeit(nachricht.gesendetAm))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Koerperansicht(koerper: nachricht.koerper)
-            let anhaenge = nachricht.anhaenge.filter { !$0.inline }
-            if !anhaenge.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(anhaenge, id: \.id) { anhang in
-                        Label(
-                            "\(anhang.dateiname) · \(ByteCountFormatter.string(fromByteCount: Int64(anhang.groesse), countStyle: .file))",
-                            systemImage: "paperclip"
-                        )
-                        .font(.footnote)
-                    }
-                }
-            }
-            HStack {
-                Menu("Antworten", systemImage: "arrowshape.turn.up.left") {
-                    Button("Antworten", systemImage: "arrowshape.turn.up.left") { schreiben(.antworten) }
-                    Button("Allen antworten", systemImage: "arrowshape.turn.up.left.2") { schreiben(.allenAntworten) }
-                    Button("Weiterleiten", systemImage: "arrowshape.turn.up.right") { schreiben(.weiterleiten) }
-                }
-                if case .html = nachricht.koerper {
-                    Button("Original", systemImage: "doc.richtext", action: original)
-                        .accessibilityIdentifier("originalOeffnen")
-                }
-            }
-            .buttonStyle(.bordered)
-            .font(.footnote)
-        }
-    }
+/// Die Regelliste der WebViews: Ohne sie steht HTML schlicht da, nie ungesperrt.
+enum Sperre {
+    case laedt, fehlt
+    case da(WKContentRuleList)
 }

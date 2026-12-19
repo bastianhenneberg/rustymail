@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @preconcurrency import RustyMailKern
 @testable import RustyMail
@@ -103,6 +104,67 @@ struct VorbelegungTests {
         #expect(!ohneEigenenText(.antworten, "\n\n-- \nAnna"))
         #expect(ohneInhalt(inhalt(text: "\n\n-- \nAnna")))
         #expect(!ohneInhalt(inhalt(betreff: "Nur Betreff")))
+    }
+}
+
+@Suite("Zeile")
+struct ZeileTests {
+    private func von(_ beteiligte: [String]) -> ThreadZeile {
+        var eine = zeile("1")
+        eine.beteiligte = beteiligte
+        return eine
+    }
+
+    /// Bug #1929: Der Kern nennt Entwürfe schon „An: …“.
+    @Test func derKernSetztDasAn() {
+        #expect(beteiligteLesbar(von(["An: Eva Klein, Max M."]), entwurf: true) == "An: Eva Klein, Max M.")
+        #expect(beteiligteLesbar(von(["An: Eva Klein"]), entwurf: false) == "An: Eva Klein")
+        #expect(beteiligteLesbar(von(["Eva Klein", "Max M."]), entwurf: false) == "Eva Klein, Max M.")
+    }
+
+    @Test func farbenKommenAusDemKern() {
+        let farbe = UIColor(Color(rgb: 0xC5496E))
+        var (rot, gruen, blau, deckend) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        #expect(farbe.getRed(&rot, green: &gruen, blue: &blau, alpha: &deckend))
+        #expect([rot, gruen, blau, deckend].map { Int(($0 * 255).rounded()) } == [0xC5, 0x49, 0x6E, 0xFF])
+    }
+
+    @Test func ohneBeteiligte() {
+        #expect(beteiligteLesbar(von([]), entwurf: true) == "Entwurf")
+        #expect(beteiligteLesbar(von([]), entwurf: false) == "(unbekannt)")
+    }
+}
+
+@Suite("Farbschema")
+struct FarbschemaTests {
+    private func wert(_ farbe: Color?, _ stil: UIUserInterfaceStyle) -> String? {
+        guard let farbe else { return nil }
+        var (rot, gruen, blau) = (CGFloat(0), CGFloat(0), CGFloat(0))
+        UIColor(farbe).resolvedColor(with: UITraitCollection(userInterfaceStyle: stil)).getRed(&rot, green: &gruen, blue: &blau, alpha: nil)
+        return [rot, gruen, blau].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
+    }
+
+    /// Auch die zusammengesetzten Farben folgen hell und dunkel.
+    @Test func bienenstockFolgtHellUndDunkel() {
+        let farben = Farbschema.bienenstock.farben
+        #expect(wert(farben.akzent, .light) == "875F00")
+        #expect(wert(farben.akzent, .dark) == "FABE00")
+        #expect(wert(farben.formgrund, .light) == "F3F1EC")
+        #expect(wert(farben.formgrund, .dark) == "1E2127")
+        #expect(wert(farben.formzeile, .light) == "FFFFFF")
+        #expect(wert(farben.formzeile, .dark) == "282C34")
+        // Darauf schreibt iOS weiss — also nie helles Honig.
+        #expect(wert(farben.archivieren, .light) == "875F00")
+        #expect(wert(farben.archivieren, .dark) == "875F00")
+    }
+
+    /// „Standard“ überlässt iOS, was iOS bisher entschied.
+    @Test func standardBleibtWieEsWar() {
+        let farben = Farbschema.standard.farben
+        #expect([farben.akzent, farben.grund, farben.formgrund, farben.formzeile, farben.hauptknopf, farben.zaehler, farben.verweis] == Array(repeating: nil, count: 7))
+        #expect(farben.stern == .yellow)
+        #expect(farben.warnung == .orange)
+        #expect(farben.fehler == .red)
     }
 }
 

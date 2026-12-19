@@ -19,7 +19,7 @@ final class Rundgang: XCTestCase {
         // 1 — Einrichten
         greenmailEintragen(app, passwort: passwort)
         bild("01-einrichten", app)
-        app.buttons["anlegen"].tap()
+        anlegen(app)
 
         // 2 — Liste
         warten(app.buttons["schreiben"], 60, "Das Postfach")
@@ -27,18 +27,17 @@ final class Rundgang: XCTestCase {
         warten(willkommen, 60, "Die Testpost „Willkommen“")
         bild("02-liste", app)
 
-        // 3 — Lesen, mit dem Original einer HTML-Mail
+        // 3 — Lesen: HTML steht sofort im Original da
         let html = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Newsletter")).firstMatch
         warten(html, 30, "Die HTML-Testpost")
         html.tap()
-        warten(app.buttons["originalOeffnen"], 30, "Der Knopf „Original“")
-        bild("03-lesen", app)
-        app.buttons["originalOeffnen"].tap()
         warten(app.buttons["bilderLaden"], 30, "Der Hinweis auf gesperrte fremde Bilder")
-        warten(app.webViews["original"], 30, "Das Original")
+        warten(app.webViews.firstMatch, 30, "Das Original")
         sleep(2)
-        bild("04-original", app)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        bild("03-lesen-original", app)
+        app.buttons["nachrichtMehr"].firstMatch.tap()
+        app.buttons["Schlichte Ansicht"].tap()
+        bild("04-schlicht", app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // 4 — Schreiben und senden
@@ -97,7 +96,8 @@ final class Rundgang: XCTestCase {
         warten(willkommen, 10, "Die Liste")
         bild("11-liste-dunkel", app)
         html.tap()
-        warten(app.buttons["originalOeffnen"], 30, "Das Gespräch")
+        warten(app.webViews.firstMatch, 30, "Das Original")
+        sleep(2)
         bild("12-lesen-dunkel", app)
     }
 }

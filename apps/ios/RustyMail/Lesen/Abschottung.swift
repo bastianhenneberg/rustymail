@@ -39,21 +39,41 @@ enum Abschottung {
     /// im Attributwert, und dort gilt sie nicht. Der `<head>` der Mail kommt
     /// danach in den Modus „nach dem Kopf“; ihre `<style>` und `<title>` hängt
     /// der Parser trotzdem in den echten Kopf, die Darstellung bleibt.
-    static func vorbereiten(_ html: String, fremdeErlaubt: Bool) -> String {
+    static func vorbereiten(_ html: String, fremdeErlaubt: Bool, breite: Int? = nil) -> String {
         var text = ersetzen(cid, in: html) { treffer, quelle in
             "\(cidSchema):" + kodiert(quelle.substring(with: treffer.range(at: 1)))
         }
         if fremdeErlaubt {
             text = umleiten(text)
         }
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(richtlinie(fremdeErlaubt: fremdeErlaubt))\">"
-            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         // Die CSP gilt nur im <head>; ausserhalb wird sie verworfen.
         let ns = text as NSString
         let davor = doctype.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))
         let stelle = davor.map { NSMaxRange($0.range) } ?? 0
-        return ns.replacingCharacters(in: NSRange(location: stelle, length: 0), with: "<head>\(meta)</head>")
+        return ns.replacingCharacters(in: NSRange(location: stelle, length: 0), with: kopf(fremdeErlaubt: fremdeErlaubt, breite: breite))
     }
+
+    /// Was vor der Mail steht: die CSP, die Breite, der Grundstil.
+    ///
+    /// `breite` ist die der Mail, wenn sie breiter ist als das Telefon: Nur
+    /// dann verkleinert WebKit sie. Bei `device-width` liesse es sie rechts
+    /// über den Rand laufen.
+    static func kopf(fremdeErlaubt: Bool, breite: Int? = nil) -> String {
+        "<head><meta http-equiv=\"Content-Security-Policy\" content=\"\(richtlinie(fremdeErlaubt: fremdeErlaubt))\">"
+            + "<meta name=\"viewport\" content=\"width=\(breite.map(String.init) ?? "device-width")\"><style>\(grundstil)</style></head>"
+    }
+
+    /// Steht vor den Stilen der Mail, verliert also gegen ihre Angaben. Lange
+    /// Codezeilen und Adressen brechen um: Sonst richtet sich die Breite des
+    /// Blatts nach ihnen, und die ganze Mail würde winzig.
+    ///
+    /// Nennt die Mail keine Schrift, steht sie serifenlos — wie auf dem Desktop
+    /// (#11585) und unter Android.
+    ///
+    /// Ausnahme ist die Höhe (`!important`): Das Blatt ist so hoch wie die
+    /// Mail — eine Mail, die so hoch sein will wie das Blatt, hätte keine.
+    private static let grundstil = "html{font-family:sans-serif}pre{white-space:pre-wrap}body{overflow-wrap:break-word}"
+        + "html:root,html:root>body{height:auto!important;min-height:0!important}"
 
     /// Was eine Anfrage der WebView will.
     enum Anfrage: Equatable, Sendable {

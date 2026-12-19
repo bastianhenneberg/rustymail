@@ -17,11 +17,7 @@ final class GesendetRundgang: XCTestCase {
         let passwort = try testpasswort()
         let app = frischStarten()
         greenmailEintragen(app, passwort: passwort)
-        let anlegen = app.buttons["anlegen"]
-        for _ in 0..<4 where !(anlegen.exists && anlegen.isHittable) {
-            app.collectionViews.firstMatch.swipeUp()
-        }
-        anlegen.tap()
+        anlegen(app)
         warten(app.buttons["schreiben"], 60, "Das Postfach")
 
         // Ein Betreff, den kein früherer Lauf trägt: GreenMail behält alles.

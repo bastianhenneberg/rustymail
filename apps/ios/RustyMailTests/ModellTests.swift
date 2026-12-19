@@ -74,6 +74,16 @@ struct PostfachModellTests {
         #expect(modell.zeilen.contains { $0.threadId == "1" })
     }
 
+    /// Namen und Kreise stehen oft erst in der geholten Mail (#11648).
+    @Test(arguments: [(UInt32(3), 1), (UInt32(0), 0)])
+    func nachDemVorladenLiestDieListeNeu(geholt: UInt32, zusaetzlich: Int) async {
+        await attrappe.aendern { $0.vorgeladen = geholt }
+        let modell = await eingerichtet()
+        await modell.vorladenAbwarten()
+        // Einmal beim Wählen, einmal nach dem Abgleich.
+        #expect(await attrappe.aufrufe.count { $0 == "threads" } == 2 + zusaetzlich)
+    }
+
     @Test func ordnerSortiert() {
         let liste = sortiert([ordner("a", .papierkorb, "Papierkorb"), ordner("b", .sonstiger, "B"), ordner("c", .eingang, "INBOX"), ordner("d", .sonstiger, "A")])
         #expect(liste.map(\.id) == ["c", "a", "d", "b"])
@@ -377,5 +387,20 @@ struct KontoUndAppTests {
         Darstellung(datei: datei).setzen(.dunkel)
         #expect(Darstellung(datei: datei).modus == .dunkel)
         #expect(try String(contentsOf: datei, encoding: .utf8) == "dunkel")
+    }
+
+    @Test func farbschemaUeberlebtNeustartNebenDerDarstellung() throws {
+        let ordner = FileManager.default.temporaryDirectory.appending(path: "farben-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: ordner) }
+        let datei = ordner.appending(path: "darstellung")
+        #expect(Darstellung(datei: datei).schema == .standard)
+        Darstellung(datei: datei).setzen(.bienenstock)
+        #expect(Darstellung(datei: datei).schema == .bienenstock)
+        #expect(Darstellung(datei: datei).modus == .system)
+        // Dasselbe Wort wie auf dem Desktop und unter Android.
+        let wort = ordner.appending(path: "farbschema")
+        #expect(try String(contentsOf: wort, encoding: .utf8) == "bienenstock")
+        try Data("unbekannt".utf8).write(to: wort)
+        #expect(Darstellung(datei: datei).schema == .standard)
     }
 }

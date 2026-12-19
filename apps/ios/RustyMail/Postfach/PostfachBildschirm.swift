@@ -12,6 +12,8 @@ struct PostfachBildschirm: View {
     @State private var schlummerTagFuer: [String]?
     @State private var erschienen = false
 
+    @Environment(\.farben) private var farben
+
     init(umgebung: Umgebung) {
         self.umgebung = umgebung
         _modell = State(initialValue: PostfachModell(
@@ -26,7 +28,7 @@ struct PostfachBildschirm: View {
             if let hinweis = kontoHinweis {
                 Section {
                     Label(hinweis, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(farben.warnung)
                         .font(.footnote)
                 }
             }
@@ -37,12 +39,16 @@ struct PostfachBildschirm: View {
                     Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
                 }
                 .buttonStyle(.plain)
+                // Der Punkt steht links im Rand, der Kreis dort, wo sonst der Text begänne.
+                .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 16))
+                .durchsichtigeZeile(farben.grund)
+                .listRowSeparatorTint(farben.linie)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     if !modell.istEntwuerfe {
                         Button("Archivieren", systemImage: "archivebox") {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
-                        .tint(.indigo)
+                        .tint(farben.archivieren)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -85,6 +91,7 @@ struct PostfachBildschirm: View {
             }
         }
         .listStyle(.plain)
+        .schemagrund(farben.grund)
         .overlay {
             if modell.laedt, modell.zeilen.isEmpty {
                 ProgressView()

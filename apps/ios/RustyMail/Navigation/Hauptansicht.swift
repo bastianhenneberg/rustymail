@@ -14,11 +14,13 @@ struct Hauptansicht: View {
     var body: some View {
         Group {
             if let app {
-                Stapel(umgebung: umgebung, app: app)
+                Bildschirme(umgebung: umgebung, app: app)
             } else {
                 ProgressView()
             }
         }
+        .tint(umgebung.darstellung.schema.farben.akzent)
+        .environment(\.farben, umgebung.darstellung.schema.farben)
         .preferredColorScheme(umgebung.darstellung.modus.farbschema)
         .task {
             if app == nil {
@@ -28,6 +30,7 @@ struct Hauptansicht: View {
                 umgebung.sucheNachtragen()
             }
         }
+        .task { await umgebung.gesendet.hoeren(umgebung.ereignisse.strom()) }
         .onChange(of: phase, initial: true) { _, neu in
             // Vorn: beobachten. Hinten: die Verbindungen schliessen.
             switch neu {
@@ -39,7 +42,7 @@ struct Hauptansicht: View {
     }
 }
 
-private struct Stapel: View {
+private struct Bildschirme: View {
     let umgebung: Umgebung
     @Bindable var app: AppModell
 
@@ -78,8 +81,6 @@ private struct Stapel: View {
             GespraechBildschirm(umgebung: umgebung, ordnerId: ordnerId, threadId: threadId, betreff: betreff, markiert: markiert)
         case let .suche(kontoId):
             SucheBildschirm(quelle: umgebung.quelle, kontoId: kontoId)
-        case let .original(ordnerId, threadId, nachrichtId, betreff):
-            OriginalBildschirm(quelle: umgebung.quelle, ordnerId: ordnerId, threadId: threadId, nachrichtId: nachrichtId, betreff: betreff)
         case .einstellungen:
             EinstellungenBildschirm(umgebung: umgebung)
         case let .konto(kontoId):
@@ -95,6 +96,7 @@ private struct Stapel: View {
 
 /// Solange der Kern öffnet — oder warum er es nicht tat.
 private struct Start: View {
+    @Environment(\.farben) private var farben
     let app: AppModell
 
     var body: some View {
@@ -103,6 +105,8 @@ private struct Start: View {
                 Text(fehler).multilineTextAlignment(.center)
                 Button("Noch einmal") { Task { await app.starten() } }
                     .buttonStyle(.borderedProminent)
+                    .tint(farben.hauptknopf)
+                    .foregroundStyle(farben.aufHauptknopf)
             } else {
                 ProgressView()
             }
@@ -113,6 +117,7 @@ private struct Start: View {
 
 /// Die Leiste unten: ein Satz, und wo es geht „Rückgängig“.
 private struct Leistenansicht: View {
+    @Environment(\.farben) private var farben
     let leiste: Leiste
 
     var body: some View {
@@ -126,7 +131,7 @@ private struct Leistenansicht: View {
                 if eintrag.verschiebung != nil {
                     Button("Rückgängig") { Task { await leiste.rueckgaengig() } }
                         .font(.subheadline.bold())
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(farben.rueckgaengig)
                         .accessibilityIdentifier("rueckgaengig")
                 } else {
                     Button("Schließen", systemImage: "xmark") { leiste.schliessen() }

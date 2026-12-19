@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Der Textkörper einer Nachricht, schlicht: das flache Dokument des Kerns,
 /// mit SwiftUI gezeichnet. Kein Browser, kein Netz — Bilder stehen als
-/// Platzhalter da; wer das Original sehen will, öffnet die Originalansicht.
+/// Platzhalter da. Für Textmails, und für HTML auf Wunsch statt des Originals.
 ///
 /// Ein angetippter Verweis geht an die Umgebung (`openURL`); der Bildschirm
 /// fragt, bevor er etwas öffnet.

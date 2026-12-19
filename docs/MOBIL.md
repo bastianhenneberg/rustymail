@@ -145,16 +145,20 @@ Rückkehr aus der Schreibmaske.
 ## iOS: `apps/ios`
 
 SwiftUI, iOS 18, Swift 6 mit strikter Nebenläufigkeit, Warnungen als Fehler.
-Gebaut wird nur auf einem Mac mit Xcode, und nur für den Simulator
-(`aarch64-apple-ios-sim`); ein Gerät bräuchte `aarch64-apple-ios` und eine
-Signatur, beides ist nicht Teil dieses Baus.
+Gebaut wird nur auf einem Mac mit Xcode: zum Prüfen für den Simulator
+(`aarch64-apple-ios-sim`), für echte Geräte als unsigniertes Paket
+(`build.sh ipa`, `aarch64-apple-ios`). Signiert wird es erst beim Installieren,
+mit der Apple-ID dessen, der es installiert: [ios-installieren.md](ios-installieren.md).
 
 ```sh
 apps/ios/build.sh                       # Kern, Bindings, xcodebuild build + Unit-Tests
 apps/ios/build.sh freigabe              # UI-Test: Bau ohne test-support lehnt GreenMail ab
+apps/ios/build.sh ipa                   # Geräte-App ohne Signatur: apps/ios/build/RustyMail.ipa
 apps/ios/build.sh --testserver kern rundgang
                                         # Testbau (test-support) klickt die App gegen GreenMail
                                         # durch; Bilder nach apps/ios/build/bilder/
+apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; vorher
+                                        # docs/nachzug_testpost.py laufen lassen
 ```
 
 `rundgang` und `freigabe` brauchen GreenMail auf `localhost:3993/3465` (vom
@@ -187,12 +191,28 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
 - Bildschirme sprechen mit `KernDienst`, nicht mit `Kern`: Die Unit-Tests
   setzen eine Attrappe ein und brauchen keinen Rust-Kern (`RustyMailTests`,
   Swift Testing).
-- Das HTML-Original zeigt eine `WKWebView` mit denselben Sperren wie unter
-  Android: kein JavaScript, eine Regelliste (`WKContentRuleList`), die jede
+- Eine HTML-Mail steht sofort im Original im Gespräch (`Originalblatt`,
+  `Mailblatt`), randlos und so hoch wie die Mail; gerollt wird das Gespräch.
+  „Schlichte Ansicht“ schaltet je Nachricht auf `Block` um. Das Blatt ist eine
+  `WKWebView` mit denselben Sperren wie unter Android: kein JavaScript, eine Regelliste (`WKContentRuleList`), die jede
   Adresse außer den eigenen Schemata sperrt, eine CSP im Dokument.
   Inline-Bilder (`cid:` → `rm-cid:`) und — erst nach „Bilder laden“ — fremde
   Bilder (`rm-fremd:`) beantwortet ein `WKURLSchemeHandler` über den Kern,
   nur `image/*`, nie an `.invalid`. Ein angetippter Verweis fragt vorher.
+  Anders als Android passt WebKit eine Mail mit fester Breite bei
+  `width=device-width` nicht ein, auch ohne `initial-scale`: Sie liefe rechts
+  über. `Blattwache` lädt sie deshalb noch einmal mit ihrer eigenen Breite im
+  `viewport` (gemessen 19.12.2026, iOS 27.2). Stirbt
+  der Zeichenprozess dreimal an einer Mail, erscheint sie schlicht.
+- Ein Gespräch ist ein Stapel wie unter Android (`Stapel.swift`): Neueste und
+  ungelesene offen, Bekanntes eine Zeile, viel Bekanntes ein Bündel. Was
+  wegfallen darf (`Faltung`), rechnet der Kern, die `Faltleiste` sagt, was
+  fehlt. Solange es offen ist, zieht es nach (`GespraechModell.hoeren`).
+  „Gesendet“ holt der `Gesendetabruf` einmal je Konto nach dem ersten Abgleich
+  und nach jeder Rückkehr aus der Schreibmaske.
+- Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
+  (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
+  `Color.accentColor` direkt — die folgen dem Farbschema nicht.
 - Passwörter liegen im Schlüsselbund
   (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), die Daten unter
   „Application Support“, von der Sicherung ausgenommen.
@@ -220,7 +240,7 @@ Der Kern lässt bewusst offen, was plattformeigen ist:
 | `Tresor` | Keychain | Keystore |
 | Datenverzeichnis | von der Plattform zugewiesen — der Kern sucht sich keines aus | dito |
 | Datumsformat | `DateFormatter`, lokalisiert | `DateTimeFormatter` |
-| Mailtext | SwiftUI über `Block` | WebView hinter der `Wand`, schlicht Compose über `Block` |
+| Mailtext | `WKWebView` hinter der `Abschottung`, schlicht SwiftUI über `Block` | WebView hinter der `Wand`, schlicht Compose über `Block` |
 | Benachrichtigungen | APNs — **braucht einen serverseitigen Watcher**, siehe #9866 | FCM |
 
 Der letzte Punkt ist kein Detail: iOS erlaubt keine dauerhafte

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -42,14 +43,13 @@ struct WebKitTests {
     /// Pixel für Pixel, mit Doctype (Standardmodus) und ohne (Quirks).
     @Test(arguments: [("newsletter", WebKitTests.newsletter), ("ohne-doctype", WebKitTests.ohneDoctype)])
     func gewoehnlicheMailSiehtAusWieVorher(name: String, mail: String) async throws {
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(Abschottung.richtlinie(fremdeErlaubt: false))\">"
-            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         let jetzt = Abschottung.vorbereiten(mail, fremdeErlaubt: false)
         // Bisher: dasselbe Dokument (samt umgeschriebener Inline-Bilder), die
         // CSP aber im `<head>` der Mail statt in einem eigenen davor.
-        let ohneKopf = jetzt.replacingOccurrences(of: "<head>" + meta + "</head>", with: "")
+        let kopf = Abschottung.kopf(fremdeErlaubt: false)
+        let ohneKopf = jetzt.replacingOccurrences(of: kopf, with: "")
         #expect(ohneKopf != jetzt, "unser Kopf steht vorn")
-        let bisher = ohneKopf.replacingOccurrences(of: "<head>", with: "<head>" + meta)
+        let bisher = ohneKopf.replacingOccurrences(of: "<head>", with: kopf.replacingOccurrences(of: "</head>", with: ""))
         #expect(bisher != ohneKopf)
         let alt = try await bild(bisher)
         let neu = try await bild(jetzt)
@@ -80,7 +80,89 @@ struct WebKitTests {
         }
     }
 
+    /// Feste 700 Punkte auf einem Telefon mit 390: eingepasst, nicht rechts abgeschnitten (#11624).
+    /// Mehrmals: WebKit meldet Grössen verspätet, einmal grün besagt wenig.
+    @Test(arguments: 1...5)
+    func breiteMailWirdEingepasst(durchgang: Int) async throws {
+        let mail = #"<table width="700" cellpadding="0"><tr><td><p style="height:400px;margin:0">links</p></td><td align="right">rechts</td></tr></table>"#
+        let (web, hoehe) = try await blatt(mail)
+        defer { web.removeFromSuperview() }
+        #expect(web.scrollView.contentSize.width <= 391, "\(web.scrollView.contentSize)")
+        #expect(web.scrollView.zoomScale < 0.6, "\(web.scrollView.zoomScale)")
+        // 400 Punkte der Mail, mit ihr verkleinert.
+        #expect(hoehe > 200 && hoehe < 300, "\(hoehe)")
+    }
+
+    /// Das Blatt ist so hoch wie die Mail, auch wenn sie so hoch sein will wie das Blatt.
+    @Test(arguments: [
+        #"<p style="height:900px;margin:0">a</p>"#,
+        #"<!DOCTYPE html><html style="height:100%"><head><style>body{height:100% !important}</style></head><body><p style="height:900px;margin:0">a</p></body></html>"#,
+        #"<!DOCTYPE html><body><div style="min-height:100vh"><p style="height:850px;margin:0">a</p></div><p style="height:50px;margin:0">b</p></body>"#,
+    ])
+    func blattIstSoHochWieDieMail(mail: String) async throws {
+        let (web, hoehe) = try await blatt(mail)
+        defer { web.removeFromSuperview() }
+        #expect(hoehe >= 900 && hoehe <= 1000, "\(hoehe)")
+        // Und so gross, wie sie gemeint ist: WebKit meldet anfangs 980 Punkte Breite.
+        #expect(abs(web.scrollView.zoomScale - 1) < 0.01, "\(web.scrollView.zoomScale)")
+    }
+
+    /// Der Weg der App: SwiftUI baut das Blatt, legt es aus und tauscht es, wenn
+    /// der Verlauf aufklappt. Jede Fassung muss zu sehen sein, nicht nur die
+    /// erste — ein Blatt, das niemand mehr misst, bliebe leer.
+    @Test(arguments: 1...5)
+    func jedeFassungBekommtIhreHoehe(durchgang: Int) async throws {
+        let regeln = try #require(await Sperrliste.holen())
+        let wurzel = try #require(fenster())
+        let bilder = Mailbilder(quelle: FesteQuelle(attrappe: Attrappe()))
+        func ansicht(_ html: String) -> some View {
+            ScrollView {
+                Originalblatt(html: html, nachrichtId: "n1", bilder: bilder, regeln: regeln, versagt: {}, verweis: { _ in })
+            }
+        }
+        let halter = UIHostingController(rootView: ansicht("<p>leer</p>"))
+        halter.view.frame = CGRect(x: 0, y: 0, width: 375, height: 667)
+        wurzel.addSubview(halter.view)
+        defer { halter.view.removeFromSuperview() }
+        let breit = #"<table width="700"><tr><td><p style="height:900px;margin:0">breit</p></td></tr></table>"#
+        for (html, soll) in [("<p style=\"height:300px;margin:0\">kurz</p>", 300.0...340.0), (breit, 470.0...520.0), ("<p style=\"height:600px;margin:0\">lang</p>", 600.0...640.0)] {
+            halter.rootView = ansicht(html)
+            var hoehe = 0.0
+            for _ in 0..<40 where !soll.contains(hoehe) {
+                try await Task.sleep(for: .milliseconds(50))
+                hoehe = Double(bilder.masse["n1"].flatMap { $0.blatt.html == html ? $0.hoehe : nil } ?? 0)
+            }
+            #expect(soll.contains(hoehe), "\(html.prefix(30)): \(hoehe)")
+        }
+    }
+
     // MARK: Hilfen
+
+    /// Eine Mail auf einem echten Blatt, das wächst wie in der App.
+    private func blatt(_ mail: String) async throws -> (WKWebView, CGFloat) {
+        let regeln = try #require(await Sperrliste.holen())
+        let wurzel = try #require(fenster())
+        var web: WKWebView?
+        var zuletzt: CGFloat = 0
+        let wache = Blattwache(html: mail, fremdeErlaubt: false, holen: { _ in nil }, gemessen: { neu, _ in
+            zuletzt = neu
+            web?.frame.size.height = neu
+        }, verweis: { _ in })
+        let ansicht = Mailblatt.webAnsicht(wache: wache, regeln: regeln)
+        web = ansicht
+        ansicht.frame = CGRect(x: 0, y: 0, width: 390, height: 1)
+        wurzel.insertSubview(ansicht, at: 0)
+        wache.laden(ansicht)
+        // Bis die Höhe eine halbe Sekunde lang steht; läuft sie weg, fällt es am Ende auf.
+        var ruhig = 0
+        for _ in 0..<100 where ruhig < 10 {
+            let vorher = zuletzt
+            try await Task.sleep(for: .milliseconds(50))
+            ruhig = zuletzt == vorher && zuletzt > 1 ? ruhig + 1 : 0
+        }
+        withExtendedLifetime(wache) {}
+        return (ansicht, zuletzt)
+    }
 
     private func abgeschottet(_ quelle: Zaehler) -> WKWebView {
         let konfig = WKWebViewConfiguration()

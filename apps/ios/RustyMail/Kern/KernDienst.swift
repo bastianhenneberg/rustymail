@@ -26,12 +26,14 @@ protocol KernDienst: Sendable {
     func ordner(kontoId: String) async throws -> [OrdnerAnsicht]
     func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32]
     func abgleichen(ordnerId: String) async throws
+    func gesendetAbgleichen(kontoId: String) async throws -> Bool
     func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32
     func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite
     func beobachten(kontoId: String) async throws -> any BeobachtungProtocol
 
     func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht]
     func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws
+    func nachrichtenGelesenSetzen(ordnerId: String, threadId: String, nachrichtIds: [String], gelesen: Bool) async throws
     func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws
     func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt
     func fremdesBild(adresse: String) async throws -> Anhanginhalt
