@@ -1038,7 +1038,8 @@ impl Kern {
     }
 
     /// Ein externes Bild. NUR auf ausdrücklichen Wunsch der Person aufrufen
-    /// — der Abruf ist eine Lesebestätigung an den Absender.
+    /// — der Abruf ist eine Lesebestätigung an den Absender. Der Wunsch kann
+    /// auch für alle Mails eines Absenders gelten: `Kern::bilderstand`.
     pub async fn fremdes_bild(&self, adresse: String) -> Ergebnis<Anhanginhalt> {
         let (inhalt, medientyp) = mail_proto::bild::holen(&adresse).await?;
         let dateiname =
