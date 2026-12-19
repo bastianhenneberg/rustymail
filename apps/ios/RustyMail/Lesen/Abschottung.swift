@@ -46,14 +46,31 @@ enum Abschottung {
         if fremdeErlaubt {
             text = umleiten(text)
         }
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(richtlinie(fremdeErlaubt: fremdeErlaubt))\">"
-            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         // Die CSP gilt nur im <head>; ausserhalb wird sie verworfen.
         let ns = text as NSString
         let davor = doctype.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))
         let stelle = davor.map { NSMaxRange($0.range) } ?? 0
-        return ns.replacingCharacters(in: NSRange(location: stelle, length: 0), with: "<head>\(meta)</head>")
+        return ns.replacingCharacters(in: NSRange(location: stelle, length: 0), with: kopf(fremdeErlaubt: fremdeErlaubt))
     }
+
+    /// Was vor der Mail steht: die CSP, die Breite, der Grundstil.
+    ///
+    /// Das `viewport` nennt keine Vergrösserung: Nur dann passt WebKit eine
+    /// Mail mit fester Breite ein. Mit `initial-scale=1` schnitte es sie
+    /// rechts ab.
+    static func kopf(fremdeErlaubt: Bool) -> String {
+        "<head><meta http-equiv=\"Content-Security-Policy\" content=\"\(richtlinie(fremdeErlaubt: fremdeErlaubt))\">"
+            + "<meta name=\"viewport\" content=\"width=device-width\"><style>\(grundstil)</style></head>"
+    }
+
+    /// Steht vor den Stilen der Mail, verliert also gegen ihre Angaben. Lange
+    /// Codezeilen und Adressen brechen um: Sonst richtet sich die Breite des
+    /// Blatts nach ihnen, und die ganze Mail würde winzig.
+    ///
+    /// Ausnahme ist die Höhe (`!important`): Das Blatt ist so hoch wie die
+    /// Mail — eine Mail, die so hoch sein will wie das Blatt, hätte keine.
+    private static let grundstil = "pre{white-space:pre-wrap}body{overflow-wrap:break-word}"
+        + "html:root,html:root>body{height:auto!important;min-height:0!important}"
 
     /// Was eine Anfrage der WebView will.
     enum Anfrage: Equatable, Sendable {

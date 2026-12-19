@@ -14,7 +14,7 @@ struct Hauptansicht: View {
     var body: some View {
         Group {
             if let app {
-                Stapel(umgebung: umgebung, app: app)
+                Bildschirme(umgebung: umgebung, app: app)
             } else {
                 ProgressView()
             }
@@ -39,7 +39,7 @@ struct Hauptansicht: View {
     }
 }
 
-private struct Stapel: View {
+private struct Bildschirme: View {
     let umgebung: Umgebung
     @Bindable var app: AppModell
 
@@ -78,8 +78,6 @@ private struct Stapel: View {
             GespraechBildschirm(umgebung: umgebung, ordnerId: ordnerId, threadId: threadId, betreff: betreff, markiert: markiert)
         case let .suche(kontoId):
             SucheBildschirm(quelle: umgebung.quelle, kontoId: kontoId)
-        case let .original(ordnerId, threadId, nachrichtId, betreff):
-            OriginalBildschirm(quelle: umgebung.quelle, ordnerId: ordnerId, threadId: threadId, nachrichtId: nachrichtId, betreff: betreff)
         case .einstellungen:
             EinstellungenBildschirm(umgebung: umgebung)
         case let .konto(kontoId):

@@ -43,6 +43,16 @@ extension XCTestCase {
         eintippen(app.textFields["smtpPort"], "3465", app)
     }
 
+    /// „Konto anlegen“ liegt unter dem Rand des Formulars: erst hinrollen.
+    @MainActor
+    func anlegen(_ app: XCUIApplication) {
+        let knopf = app.buttons["anlegen"]
+        for _ in 0..<4 where !(knopf.exists && knopf.isHittable) {
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        knopf.tap()
+    }
+
     /// Ersetzt den Inhalt eines Feldes.
     @MainActor
     func eintippen(_ feld: XCUIElement, _ text: String, _ app: XCUIApplication) {
