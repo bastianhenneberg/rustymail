@@ -4,12 +4,17 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
@@ -23,17 +28,20 @@ import de.rustymail.kern.Schreibart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 class GespraechScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private var gezeigt = 0
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
@@ -65,7 +73,9 @@ class GespraechScreenTest {
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
-            override fun meldungGezeigt() = Unit
+            override fun meldungGezeigt() {
+                gezeigt++
+            }
         }
 
     private val bilder =
@@ -114,6 +124,35 @@ class GespraechScreenTest {
             textErsatz = "",
             html = "",
         )
+
+    /** In der Kopfleiste blieben neben fünf Knöpfen ein paar Zeichen davon übrig (#11656). */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun der_betreff_steht_einmal_und_ganz_ueber_den_nachrichten() {
+        val lang = "Rückfrage zum Angebot für die Grünflächenpflege am Standort Nord im nächsten Frühjahr"
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        compose.setContent { GespraechScreen(lang, zustand, aktionen, bilder) }
+        val betreff = compose.onNodeWithText(lang).getBoundsInRoot()
+        val knoepfe = compose.onNodeWithContentDescription("Archivieren").getBoundsInRoot()
+        assertTrue("unter der Kopfleiste", betreff.top >= knoepfe.bottom)
+        val zeilen = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(lang).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { messen ->
+            assertTrue(messen(zeilen))
+        }
+        assertFalse("nicht abgeschnitten", zeilen.single().hasVisualOverflow)
+        assertTrue("mehrzeilig", zeilen.single().lineCount > 1)
+    }
+
+    @Test
+    fun eine_meldung_hat_ein_x() {
+        val zustand = GespraechZustand(laedt = false, meldung = "Keine Verbindung")
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+        compose.onNodeWithText("Keine Verbindung").assertExists()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Keine Verbindung").assertDoesNotExist()
+        assertEquals(1, gezeigt)
+    }
 
     @Test
     fun das_dokument_des_kerns_wird_block_fuer_block_gezeichnet() {

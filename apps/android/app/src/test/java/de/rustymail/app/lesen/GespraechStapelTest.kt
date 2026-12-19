@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Das Gespräch als Stapel: was offen steht, was eine Zeile ist, was gekürzt ist. */
 @RunWith(RobolectricTestRunner::class)
@@ -140,6 +141,7 @@ class GespraechStapelTest {
 
     /** Gegenprobe: Eine ungelesene in der Mitte verschwindet nie im Bündel. */
     @Test
+    @Config(qualifiers = "h800dp")
     fun ungelesenes_bleibt_offen_statt_im_buendel() {
         zeigen(*(1..7).map { mail("$it").copy(ungelesen = it == 4) }.toTypedArray())
         fehlt("weitere Nachrichten")

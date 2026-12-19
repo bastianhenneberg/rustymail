@@ -4,16 +4,24 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
 import de.rustymail.app.aktualisierung.Installationsstand
@@ -98,9 +106,12 @@ class PostfachScreenTest {
                 zurueckgenommen += quittung
             }
 
-            override fun quittungGezeigt() = Unit
+            override fun quittungGezeigt() {
+                quittungen++
+            }
         }
 
+    private var quittungen = 0
     private val gewechselt = mutableListOf<String>()
     private val weggeraeumt = mutableListOf<Pair<List<String>, Ziel>>()
     private val zurueckgenommen = mutableListOf<Quittung>()
@@ -198,6 +209,77 @@ class PostfachScreenTest {
         compose.waitForIdle()
         assertEquals(listOf(quittung), zurueckgenommen)
     }
+
+    /** Zeigt die Leiste zu einem Umzug; [quittungen] zählt, wie oft sie als gezeigt gilt. */
+    private fun umzugsleiste() {
+        val verschiebung = Verschiebung("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
+        val quittung = Quittung("1 Gespräch archiviert", verschiebung)
+        compose.setContent { PostfachScreen(zustand.copy(quittung = quittung), aktionen) }
+        compose.onNodeWithText("1 Gespräch archiviert").assertIsDisplayed()
+    }
+
+    private fun leisteIstWegUndEinmalQuittiert() {
+        compose.waitForIdle()
+        compose.onNodeWithText("1 Gespräch archiviert").assertDoesNotExist()
+        assertEquals(1, quittungen)
+        assertEquals("der Umzug bleibt", emptyList<Quittung>(), zurueckgenommen)
+    }
+
+    /** Sie stand, bis jemand tippte, und verdeckte die letzten Mails (#11656). */
+    @Test
+    fun die_rueckgaengig_leiste_geht_von_selbst() {
+        umzugsleiste()
+        compose.mainClock.advanceTimeBy(8_000)
+        compose.onNodeWithText("Rückgängig").assertIsDisplayed()
+        assertEquals(0, quittungen)
+        compose.mainClock.advanceTimeBy(4_000)
+        leisteIstWegUndEinmalQuittiert()
+    }
+
+    @Test
+    fun das_x_schliesst_die_rueckgaengig_leiste() {
+        umzugsleiste()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        leisteIstWegUndEinmalQuittiert()
+    }
+
+    @Test
+    fun die_rueckgaengig_leiste_laesst_sich_wegwischen() {
+        umzugsleiste()
+        compose.onNodeWithText("1 Gespräch archiviert").performTouchInput { swipe(center, center + Offset(200f, 0f)) }
+        leisteIstWegUndEinmalQuittiert()
+    }
+
+    private fun langeListe() {
+        val viele = (1..30).map { zeile("t$it", betreff = "Mail $it") }
+        compose.setContent { PostfachScreen(zustand.copy(zeilen = viele), aktionen) }
+    }
+
+    /** Der Knopf lag auf der letzten Mail, und weiter ging es nicht (#11656). */
+    @Test
+    fun die_letzte_mail_steht_am_listenende_ganz_ueber_dem_knopf() {
+        langeListe()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(29)
+        val mail = compose.onNodeWithText("Mail 30").assertIsDisplayed().getBoundsInRoot()
+        val knopf = compose.onNodeWithContentDescription("Schreiben").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("${mail.bottom} über ${knopf.top}", mail.bottom <= knopf.top)
+    }
+
+    @Test
+    fun der_knopf_klappt_beim_herunterscrollen_zusammen_und_beim_hochscrollen_auf() {
+        langeListe()
+        val liste = compose.onNode(hasScrollToIndexAction())
+        assertTrue("oben steht das Wort dabei", knopfbreite() > 80.dp)
+        liste.performTouchInput { swipeUp() }
+        assertEquals("nur der Stift", 56f, knopfbreite().value, 0.5f)
+        // Am Ende bewegt weiteres Wischen nichts mehr; auch das ist kein Hochscrollen.
+        repeat(8) { liste.performTouchInput { swipeUp() } }
+        assertEquals("am Ende nur der Stift", 56f, knopfbreite().value, 0.5f)
+        liste.performTouchInput { swipeDown(startY = centerY, endY = centerY + 200f) }
+        assertTrue("mitten in der Liste wieder offen", knopfbreite() > 80.dp)
+    }
+
+    private fun knopfbreite() = compose.onNodeWithContentDescription("Schreiben").getBoundsInRoot().width
 
     @Test
     fun geschlummerte_zeigen_ihre_weckzeit() {

@@ -2,10 +2,12 @@ package de.rustymail.app.schreiben
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,7 +27,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
+import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.langeZeit
+import de.rustymail.app.ui.melden
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Signatur
@@ -58,7 +61,7 @@ fun SchreibenScreen(
     val leiste = remember { SnackbarHostState() }
     zustand.meldung?.let { meldung ->
         LaunchedEffect(meldung) {
-            leiste.showSnackbar(meldung)
+            leiste.melden(meldung)
             aktionen.meldungGezeigt()
         }
     }
@@ -73,7 +76,11 @@ fun SchreibenScreen(
                 aktionen,
             )
         },
-        snackbarHost = { SnackbarHost(leiste) },
+        snackbarHost = {
+            // Über der Tastatur, sonst läge die Meldung unsichtbar dahinter. Die
+            // Navigationsleiste hat der Scaffold schon abgezogen.
+            Meldungsleiste(leiste, Modifier.consumeWindowInsets(WindowInsets.navigationBars).imePadding())
+        },
     ) { innen ->
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
