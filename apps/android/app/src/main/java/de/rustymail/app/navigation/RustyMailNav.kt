@@ -22,6 +22,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import de.rustymail.app.AppGraph
+import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
@@ -160,7 +161,6 @@ private fun Postfach(
             PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
-    val neuere by graph.aktualisierung.neuere.collectAsStateWithLifecycle()
     navigation.eingangWunsch?.let { ziel ->
         LaunchedEffect(ziel) {
             postfach.eingangZeigen(ziel.kontoId, ziel.ordnerId)
@@ -236,7 +236,22 @@ private fun Postfach(
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
             }
         }
-    PostfachScreen(zustand, aktionen, neuere)
+    PostfachScreen(zustand, aktionen) { NeuereFassung(graph) }
+}
+
+@Composable
+private fun NeuereFassung(graph: AppGraph) {
+    val fassung by graph.aktualisierung.neuere.collectAsStateWithLifecycle()
+    val stand by graph.installation.stand.collectAsStateWithLifecycle()
+    fassung?.let {
+        Aktualisierungshinweis(
+            fassung = it,
+            stand = stand,
+            darf = graph.uebergabe::erlaubt,
+            starten = { graph.installation.starten(it) },
+            abbrechen = graph.installation::abbrechen,
+        )
+    }
 }
 
 @Composable

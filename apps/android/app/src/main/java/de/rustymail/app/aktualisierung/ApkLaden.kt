@@ -1,0 +1,168 @@
+package de.rustymail.app.aktualisierung
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** Warum es mit der neuen Fassung nicht weiterging, so wie es auf dem Bildschirm steht. */
+class Aktualisierungsfehler(
+    override val message: String,
+    ursache: Throwable? = null,
+) : IOException(message, ursache)
+
+/**
+ * Lädt das APK eines Releases nach [ordner]. Der Ordner gehört nur diesem
+ * Zweck: Er wird vor jedem Laden geleert, und ein halber Download bleibt nie
+ * liegen.
+ */
+class ApkLaden(
+    private val ordner: File,
+    private val io: CoroutineDispatcher,
+    private val oeffnen: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) {
+    /** Meldet den Stand in Prozent. Scheitert nur mit [Aktualisierungsfehler]. */
+    suspend fun laden(
+        adresse: String,
+        fortschritt: (Int) -> Unit,
+    ): File =
+        withContext(io) {
+            ordner.deleteRecursively()
+            ordner.mkdirs()
+            val ziel = File(ordner, "fassung.apk")
+            var fertig = false
+            try {
+                holen(URL(adresse), ziel, fortschritt)
+                fertig = true
+                ziel
+            } catch (fehler: Aktualisierungsfehler) {
+                throw fehler
+            } catch (fehler: IOException) {
+                // „Abbrechen“ trennt die Verbindung; das ist kein Netzfehler.
+                ensureActive()
+                throw Aktualisierungsfehler("Der Download ist abgebrochen. Besteht eine Internetverbindung?", fehler)
+            } finally {
+                if (!fertig) ziel.delete()
+            }
+        }
+
+    /** Folgt den Weiterleitungen selbst: Jeder Sprung muss bei GitHub bleiben. */
+    private suspend fun holen(
+        start: URL,
+        ziel: File,
+        fortschritt: (Int) -> Unit,
+    ) {
+        var adresse: URL? = start
+        var spruenge = 0
+        while (adresse != null) {
+            if (!beiGitHub(adresse) || spruenge++ > SPRUENGE) {
+                throw Aktualisierungsfehler("Der Download führt nicht zu GitHub und wurde nicht geladen.")
+            }
+            adresse = abrufen(adresse, ziel, fortschritt)
+        }
+    }
+
+    /** Lädt nach [ziel] oder nennt die Adresse, zu der die Antwort weiterleitet. */
+    private suspend fun abrufen(
+        adresse: URL,
+        ziel: File,
+        fortschritt: (Int) -> Unit,
+    ): URL? {
+        val verbindung = oeffnen(adresse)
+        return coroutineScope {
+            // Ein hängendes Lesen endet erst, wenn jemand die Verbindung trennt.
+            val trenner =
+                launch {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        verbindung.disconnect()
+                    }
+                }
+            try {
+                antwort(verbindung, adresse, ziel, fortschritt)
+            } finally {
+                trenner.cancel()
+            }
+        }
+    }
+
+    private fun CoroutineScope.antwort(
+        verbindung: HttpURLConnection,
+        adresse: URL,
+        ziel: File,
+        fortschritt: (Int) -> Unit,
+    ): URL? {
+        verbindung.connectTimeout = FRIST_MS
+        verbindung.readTimeout = FRIST_MS
+        verbindung.instanceFollowRedirects = false
+        // Wie bei der Release-Liste: Androids Vorgabe nennt das Gerätemodell.
+        verbindung.setRequestProperty("User-Agent", "RustyMail")
+        // Gepackt nennte Android keine Länge.
+        verbindung.setRequestProperty("Accept-Encoding", "identity")
+        val code = verbindung.responseCode
+        val weiter = verbindung.getHeaderField("Location")
+        return when {
+            code == HttpURLConnection.HTTP_OK -> {
+                speichern(verbindung, ziel, fortschritt)
+                null
+            }
+
+            code in WEITERLEITUNG && weiter != null -> {
+                URL(adresse, weiter)
+            }
+
+            else -> {
+                throw Aktualisierungsfehler("GitHub liefert die Datei gerade nicht (Fehler $code).")
+            }
+        }
+    }
+
+    private fun CoroutineScope.speichern(
+        verbindung: HttpURLConnection,
+        ziel: File,
+        fortschritt: (Int) -> Unit,
+    ) {
+        val laenge = verbindung.contentLengthLong
+        // Einmal für den Cache, einmal für die Kopie, die Android bekommt.
+        if (ordner.usableSpace < 2 * laenge) {
+            throw Aktualisierungsfehler("Für die neue Version ist zu wenig Speicher frei.")
+        }
+        var geladen = 0L
+        verbindung.inputStream.use { quelle ->
+            ziel.outputStream().use { senke ->
+                val stueck = ByteArray(STUECK)
+                while (true) {
+                    val gelesen = quelle.read(stueck)
+                    if (gelesen < 0) break
+                    ensureActive()
+                    senke.write(stueck, 0, gelesen)
+                    geladen += gelesen
+                    if (laenge > 0) fortschritt((geladen * HUNDERT / laenge).toInt())
+                }
+            }
+        }
+        if (geladen != laenge) throw IOException("$geladen von $laenge Bytes")
+    }
+
+    private companion object {
+        const val FRIST_MS = 15_000
+        const val STUECK = 64 * 1024
+        const val HUNDERT = 100
+        const val SPRUENGE = 3
+        val WEITERLEITUNG = setOf(301, 302, 303, 307, 308)
+
+        /** github.com leitet auf release-assets um (gemessen 19.12.2026), früher auf objects. */
+        val RECHNER =
+            setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
+        fun beiGitHub(adresse: URL) = adresse.protocol == "https" && adresse.host in RECHNER
+    }
+}
