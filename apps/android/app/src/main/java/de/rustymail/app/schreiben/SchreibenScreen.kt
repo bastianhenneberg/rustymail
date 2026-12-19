@@ -25,7 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,7 +44,9 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
+import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.langeZeit
+import de.rustymail.app.ui.melden
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Signatur
@@ -58,7 +59,7 @@ fun SchreibenScreen(
     val leiste = remember { SnackbarHostState() }
     zustand.meldung?.let { meldung ->
         LaunchedEffect(meldung) {
-            leiste.showSnackbar(meldung)
+            leiste.melden(meldung)
             aktionen.meldungGezeigt()
         }
     }
@@ -73,7 +74,7 @@ fun SchreibenScreen(
                 aktionen,
             )
         },
-        snackbarHost = { SnackbarHost(leiste) },
+        snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (inhalt == null) {
             LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())

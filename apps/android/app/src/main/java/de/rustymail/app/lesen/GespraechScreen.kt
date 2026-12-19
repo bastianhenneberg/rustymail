@@ -24,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,8 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import de.rustymail.app.postfach.Ordnerwahl
+import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
+import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
@@ -56,14 +57,14 @@ fun GespraechScreen(
     var verweis: String? by remember { mutableStateOf(null) }
     zustand.meldung?.let { meldung ->
         LaunchedEffect(meldung) {
-            leiste.showSnackbar(meldung)
+            leiste.melden(meldung)
             aktionen.meldungGezeigt()
         }
     }
     Scaffold(
         topBar = { Kopfleiste(betreff, zustand, aktionen) },
         bottomBar = { antwortziel(zustand.nachrichten, zustand.stapel)?.let { Antwortleiste(it, aktionen) } },
-        snackbarHost = { SnackbarHost(leiste) },
+        snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         LazyColumn(Modifier.padding(innen).fillMaxSize()) {

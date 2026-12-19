@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -32,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 class GespraechScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private var gezeigt = 0
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
 
@@ -62,7 +64,9 @@ class GespraechScreenTest {
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
-            override fun meldungGezeigt() = Unit
+            override fun meldungGezeigt() {
+                gezeigt++
+            }
         }
 
     private val bilder =
@@ -103,6 +107,17 @@ class GespraechScreenTest {
             textErsatz = "",
             html = "",
         )
+
+    @Test
+    fun eine_meldung_hat_ein_x() {
+        val zustand = GespraechZustand(laedt = false, meldung = "Keine Verbindung")
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+        compose.onNodeWithText("Keine Verbindung").assertExists()
+        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Keine Verbindung").assertDoesNotExist()
+        assertEquals(1, gezeigt)
+    }
 
     @Test
     fun das_dokument_des_kerns_wird_block_fuer_block_gezeichnet() {
