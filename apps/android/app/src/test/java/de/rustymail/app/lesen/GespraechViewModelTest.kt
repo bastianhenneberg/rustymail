@@ -6,6 +6,9 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.nachricht
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.kern.Bilderfreigabe.KEINE
+import de.rustymail.kern.Bilderfreigabe.SOFORT
+import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Ereignis
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Koerper
@@ -43,6 +46,9 @@ class GespraechViewModelTest {
                 geholt++
                 return bestand
             }
+
+            override suspend fun bilderstand(nachrichtIds: List<String>) =
+                nachrichtIds.map { Bilderstand(it, "lena@localhost", if (it == "1") SOFORT else KEINE) }
 
             override suspend fun gelesenSetzen(
                 ordnerId: String,
@@ -91,6 +97,14 @@ class GespraechViewModelTest {
             val stand = gespraech.zustand.value
             assertEquals(listOf("1", "2", "3", "4"), stand.nachrichten.map { it.id })
             assertEquals(setOf("3"), stand.stapel.offen)
+        }
+
+    @Test
+    fun bilder_freigegebener_absender_laden_ohne_antippen() =
+        runTest(haupt.dispatcher) {
+            val gespraech = gespraech()
+            testScheduler.advanceUntilIdle()
+            assertEquals(setOf("1"), gespraech.bilder.erlaubt.value)
         }
 
     /** Jeder Ordner einmal auch ohne Änderung, danach nur noch, wenn sich etwas tat. */

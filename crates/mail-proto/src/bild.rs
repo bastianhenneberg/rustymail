@@ -2,9 +2,11 @@
 //!
 //! Ein externes Bild in einer Mail ist eine Lesebestätigung: Der Abruf
 //! verrät dem Absender, dass, wann und von welcher Adresse gelesen wurde.
-//! Deshalb holt die Oberfläche es nur auf ausdrücklichen Klick je Nachricht,
-//! und deshalb geht hier nichts mit, was mehr verrät als nötig: kein
-//! Referer, keine Cookies, ein allgemeiner User-Agent.
+//! Deshalb holt die Oberfläche es nur auf ausdrücklichen Klick je Nachricht
+//! oder für einen Absender, den die Person freigegeben hat und den der
+//! Mailserver bestätigt (`Kern::bilderstand`). Und deshalb geht hier nichts
+//! mit, was mehr verrät als nötig: kein Referer, keine Cookies, ein
+//! allgemeiner User-Agent.
 
 use std::time::Duration;
 

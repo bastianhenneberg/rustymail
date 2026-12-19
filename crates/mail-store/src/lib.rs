@@ -10,6 +10,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod bilderfreigaben;
 mod entwuerfe;
 mod gegenueber;
 mod konten;
@@ -50,6 +51,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("009_html_signatur", include_str!("schema/009_html_signatur.sql")),
     ("010_formatiert", include_str!("schema/010_formatiert.sql")),
     ("011_empfaenger", include_str!("schema/011_empfaenger.sql")),
+    ("012_bilderfreigaben", include_str!("schema/012_bilderfreigaben.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -156,6 +158,40 @@ mod tests {
             .query_row("SELECT count(*) FROM wanderungen", [], |z| z.get(0))
             .expect("Abfrage");
         assert_eq!(gelaufen, WANDERUNGEN.len() as i64);
+    }
+
+    /// Ein Gerät, das bei Fassung 11 steht und schon Post hat: Die Freigaben
+    /// kommen dazu, der Bestand bleibt.
+    #[test]
+    fn fassung_zwoelf_kommt_auf_einer_bestehenden_datenbank_dazu() {
+        let verbindung = Connection::open_in_memory().expect("Datenbank");
+        verbindung
+            .execute_batch(
+                "CREATE TABLE wanderungen (
+                    name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
+            )
+            .expect("Wanderungen");
+        for (name, sql) in &WANDERUNGEN[..11] {
+            verbindung.execute_batch(sql).expect(name);
+            verbindung
+                .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
+                .expect(name);
+        }
+        verbindung
+            .execute(
+                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                 VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
+                [],
+            )
+            .expect("Bestand");
+
+        let speicher = Speicher::einrichten(verbindung).expect("wandern");
+        assert!(speicher.bilderfreigaben().expect("leer").is_empty());
+        speicher.bilderfreigabe_setzen("b@x.de").expect("setzen");
+        speicher.bilderfreigabe_setzen("a@x.de").expect("setzen");
+        speicher.bilderfreigabe_setzen("a@x.de").expect("doppelt");
+        assert_eq!(speicher.bilderfreigaben().expect("lesen"), ["a@x.de", "b@x.de"]);
+        assert!(speicher.konto("k1").expect("lesen").is_some());
     }
 
     #[test]

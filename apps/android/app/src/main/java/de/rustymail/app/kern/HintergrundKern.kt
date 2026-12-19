@@ -6,6 +6,7 @@ import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Anhanginhalt
 import de.rustymail.kern.Beobachtung
 import de.rustymail.kern.Bild
+import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Browseranmeldung
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurf
@@ -154,6 +155,14 @@ class HintergrundKern(
     ): Gesundheit = auf { entwurfPruefen(entwurf, kontoId) }
 
     override suspend fun fremdesBild(adresse: String): Anhanginhalt = auf { fremdesBild(adresse) }
+
+    override suspend fun bilderstand(nachrichtIds: List<String>): List<Bilderstand> = auf { bilderstand(nachrichtIds) }
+
+    override suspend fun bilderfreigabeSetzen(absender: String) = auf { bilderfreigabeSetzen(absender) }
+
+    override suspend fun bilderfreigabeEntfernen(absender: String) = auf { bilderfreigabeEntfernen(absender) }
+
+    override suspend fun bilderfreigaben(): List<String> = auf { bilderfreigaben() }
 
     override suspend fun gelesenSetzen(
         ordnerId: String,

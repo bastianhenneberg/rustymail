@@ -432,10 +432,29 @@ Die **Originalansicht** (seit Dezember 2026, `crates/mail-html`) zeichnet
 HTML-Mails so, wie der Absender sie gemeint hat — mit Blitz, also ohne
 Skript-Laufzeit und **ohne Netz**: Blitz' `NetProvider` antwortet nur aus
 mitgegebenen Bytes (`cid:`-Bilder aus der Mail, fremde Bilder erst nach
-„Bilder laden“). Sie bekommt nur das HTML, das der Kern bereinigt hat — beim
+„Bilder laden“ oder für freigegebene Absender). Sie bekommt nur das HTML, das der Kern bereinigt hat — beim
 Lesen frisch aus der gespeicherten Rohfassung, damit ein besserer Bereiniger
 auch alte Mails erreicht. Die schlichte Ansicht aus dem flachen Dokument
 bleibt als Umschalter.
+
+**Fremde Bilder immer laden (#11657).** Ein fremdes Bild ist eine
+Lesebestätigung, deshalb lädt es erst nach „Bilder laden“. „Immer von
+<Absender> laden“ merkt sich die Adresse (klein geschrieben, nicht die Domain)
+in `bilderfreigaben`, für alle Konten dieses Geräts. Zurück geht es an der Mail
+oder in den Einstellungen. Ob eine Nachricht sofort laden darf, entscheidet
+allein der Kern (`Kern::bilderstand`), denn eine Absenderadresse lässt sich
+fälschen: Er liest `Authentication-Results` aus der gespeicherten Rohfassung.
+
+| Oberster Kopf `Authentication-Results` | Freigegebener Absender |
+|---|---|
+| `dmarc=pass` oder `dkim=pass` für die Domain im „Von“ | lädt sofort |
+| `fail`, `none` oder nur die Signatur einer fremden Domain | lädt nicht, „Absender nicht bestätigt“; „Bilder laden“ geht für diese Mail |
+| fehlt ganz (der Server prüft nicht) | lädt sofort, die Adresse allein gilt |
+
+Es zählt nur der oberste dieser Köpfe: Den setzt der eigene Server beim
+Empfang, alles darunter kann der Absender selbst hineingeschrieben haben.
+Grenze: Schreibt ein Server DKIM und DMARC in zwei getrennte Köpfe, sieht
+RustyMail nur den oberen.
 
 Massstab ist Chromium ohne Netz in derselben Breite (#11523). Wo Blitz anders
 rechnet als ein Browser, gleicht `mail-html` vorab aus: HTML wird immer als

@@ -19,6 +19,7 @@ class Lesestand(
     private val quelle: KernQuelle,
     private val ort: Gespraechsort,
     private val falter: Falter,
+    private val bilder: Mailbilder,
     private val bereich: CoroutineScope,
 ) {
     /** Laden und Nachziehen nacheinander: Eine ältere Antwort darf keine neuere überschreiben. */
@@ -29,6 +30,7 @@ class Lesestand(
             val kern = quelle.kern()
             val nachrichten = kern.gespraech(ort.ordnerId, ort.threadId)
             val fassungen = falter.falten(nachrichten)
+            bilder.nachsehen(nachrichten.map { it.id })
             zustand.update {
                 it.copy(
                     nachrichten = nachrichten,
@@ -62,6 +64,7 @@ class Lesestand(
                 val frisch = quelle.kern().gespraech(ort.ordnerId, ort.threadId)
                 val nachrichten = nachgezogen(zustand.value.nachrichten, frisch)
                 val fassungen = falter.falten(nachrichten)
+                bilder.nachsehen(nachrichten.map { it.id })
                 zustand.update { it.copy(nachrichten = nachrichten, fassungen = fassungen) }
             } catch (_: Fehler) {
                 // Der nächste Abgleich versucht es wieder.

@@ -1,22 +1,36 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.kern.KernQuelle
+import de.rustymail.app.kern.alsMeldung
 import de.rustymail.kern.Anhanginhalt
+import de.rustymail.kern.Bilderfreigabe
+import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /** Woher die Blätter eines Gesprächs ihre Bilder bekommen. */
 interface Bilderquelle {
-    /** Nachrichten, deren fremde Bilder die Person erlaubt hat. */
+    /** Nachrichten, deren fremde Bilder laden dürfen: angetippt oder über den Absender freigegeben. */
     val erlaubt: StateFlow<Set<String>>
+
+    /** Was der Kern je Nachricht über die Freigabe ihres Absenders sagt. */
+    val stand: StateFlow<Map<String, Bilderstand>>
 
     /** Die Bilder fremder Server in dieser einen Nachricht erlauben. */
     fun erlauben(nachrichtId: String)
+
+    /** Die Bilder dieses Absenders künftig ohne Nachfrage laden — oder wieder fragen. */
+    fun freigeben(
+        absender: String,
+        immer: Boolean,
+    )
 
     /** Für die WebView einer Nachricht, auf ihrem Lade-Thread. */
     fun anfrage(
@@ -25,14 +39,58 @@ interface Bilderquelle {
     ): Abschottung.Antwort
 }
 
-/** Die Bilder kommen über den Kern; die Zustimmung gilt, solange das Gespräch offen ist. */
+/**
+ * Die Bilder kommen über den Kern. Das Antippen gilt, solange das Gespräch
+ * offen ist; die Freigabe eines Absenders merkt sich der Kern, und er
+ * entscheidet auch, für welche Nachricht sie gilt.
+ */
 class Mailbilder(
     private val quelle: KernQuelle,
+    private val bereich: CoroutineScope,
+    private val melden: (String) -> Unit,
 ) : Bilderquelle {
     private val erlaubtFluss = MutableStateFlow(emptySet<String>())
     override val erlaubt: StateFlow<Set<String>> = erlaubtFluss.asStateFlow()
 
+    private val standFluss = MutableStateFlow(emptyMap<String, Bilderstand>())
+    override val stand: StateFlow<Map<String, Bilderstand>> = standFluss.asStateFlow()
+
     override fun erlauben(nachrichtId: String) = erlaubtFluss.update { it + nachrichtId }
+
+    /**
+     * Den Kern nach diesen Nachrichten fragen — bevor sie erscheinen, sonst
+     * lädt ein freigegebenes Blatt erst ohne und dann noch einmal mit Bildern.
+     */
+    suspend fun nachsehen(nachrichtIds: List<String>) {
+        val neu =
+            try {
+                quelle.kern().bilderstand(nachrichtIds).associateBy { it.nachrichtId }
+            } catch (_: Fehler) {
+                // Ohne Auskunft bleiben fremde Bilder gesperrt, bis jemand sie antippt.
+                return
+            }
+        val vorher = sofort(standFluss.value)
+        standFluss.value = neu
+        erlaubtFluss.update { it - vorher + sofort(neu) }
+    }
+
+    override fun freigeben(
+        absender: String,
+        immer: Boolean,
+    ) {
+        bereich.launch {
+            try {
+                val kern = quelle.kern()
+                if (immer) kern.bilderfreigabeSetzen(absender) else kern.bilderfreigabeEntfernen(absender)
+                nachsehen(standFluss.value.keys.toList())
+            } catch (fehler: Fehler) {
+                melden(fehler.alsMeldung())
+            }
+        }
+    }
+
+    private fun sofort(stand: Map<String, Bilderstand>) =
+        stand.filterValues { it.freigabe == Bilderfreigabe.SOFORT }.keys
 
     /**
      * Nie auf dem Hauptthread: blockiert, bis der Kern geantwortet hat. Ein

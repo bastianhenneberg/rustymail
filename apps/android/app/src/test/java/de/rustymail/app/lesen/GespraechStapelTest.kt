@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Adresse
+import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Dokument
 import de.rustymail.kern.Faltung
 import de.rustymail.kern.Koerper
@@ -62,8 +63,14 @@ class GespraechStapelTest {
     private val bilder =
         object : Bilderquelle {
             override val erlaubt = MutableStateFlow(emptySet<String>())
+            override val stand = MutableStateFlow(emptyMap<String, Bilderstand>())
 
             override fun erlauben(nachrichtId: String) = Unit
+
+            override fun freigeben(
+                absender: String,
+                immer: Boolean,
+            ) = Unit
 
             override fun anfrage(
                 nachrichtId: String,
