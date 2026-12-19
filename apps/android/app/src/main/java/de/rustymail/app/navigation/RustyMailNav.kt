@@ -384,7 +384,7 @@ private fun Einstellungen(
     navigation: AppViewModel,
 ) {
     val einstellungen = viewModel { EinstellungenViewModel(graph.kern) }
-    val konten by einstellungen.konten.collectAsStateWithLifecycle()
+    val stand by einstellungen.stand.collectAsStateWithLifecycle()
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
     val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
@@ -409,11 +409,13 @@ private fun Einstellungen(
 
                 override fun erlauben() = erlaubnis.systemEinstellungen()
 
+                override fun bilderfreigabeEntfernen(absender: String) = einstellungen.bilderfreigabeEntfernen(absender)
+
                 override fun zurueck() = navigation.zurueck()
             }
         }
     EinstellungenScreen(
-        konten,
+        stand,
         Aussehen(modus, farbschema),
         Meldestand(benachrichtigungen, erlaubnis.erteilt),
         graph.version,

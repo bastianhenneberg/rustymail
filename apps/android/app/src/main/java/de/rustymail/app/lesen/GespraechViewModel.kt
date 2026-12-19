@@ -71,10 +71,10 @@ class GespraechViewModel(
     private val zustandFluss = MutableStateFlow(GespraechZustand(markiert = ort.markiert))
     val zustand: StateFlow<GespraechZustand> = zustandFluss.asStateFlow()
 
-    val bilder = Mailbilder(quelle)
+    val bilder = Mailbilder(quelle, viewModelScope) { text -> zustandFluss.update { it.copy(meldung = text) } }
 
     /** Laden, nachziehen, auf- und zuklappen. */
-    val lesestand = Lesestand(zustandFluss, quelle, ort, falter, viewModelScope)
+    val lesestand = Lesestand(zustandFluss, quelle, ort, falter, bilder, viewModelScope)
 
     init {
         // Zuerst zuhören: Was während des Ladens kommt, zieht danach nach.

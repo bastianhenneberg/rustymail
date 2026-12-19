@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.AnhangAnsicht
+import de.rustymail.kern.Bilderfreigabe
+import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Block
 import de.rustymail.kern.Dokument
 import de.rustymail.kern.Koerper
@@ -33,6 +35,7 @@ class GespraechScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
+    private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
 
     private val aktionen =
@@ -68,8 +71,16 @@ class GespraechScreenTest {
     private val bilder =
         object : Bilderquelle {
             override val erlaubt = MutableStateFlow(emptySet<String>())
+            override val stand = MutableStateFlow(emptyMap<String, Bilderstand>())
 
             override fun erlauben(nachrichtId: String) = erlaubt.update { it + nachrichtId }
+
+            override fun freigeben(
+                absender: String,
+                immer: Boolean,
+            ) {
+                freigegeben += absender to immer
+            }
 
             override fun anfrage(
                 nachrichtId: String,
@@ -205,6 +216,40 @@ class GespraechScreenTest {
         val (erste, zweite) = blaetter().map { it.quelltext() }
         assertTrue(erste, erste.contains("img-src data: https://cid.rustymail.invalid;"))
         assertTrue(zweite, zweite.contains("img-src https: http: data:"))
+    }
+
+    private fun fremdeMail(
+        freigabe: Bilderfreigabe,
+        erlaubt: Boolean,
+    ) {
+        bilder.stand.value = mapOf("n1" to Bilderstand("n1", "shop@beispiel.de", freigabe))
+        if (erlaubt) bilder.erlauben("n1")
+        zeigen(nachricht("n1", mitHtml("""<img src="https://tracker.example/p.gif">""")))
+    }
+
+    @Test
+    fun neben_bilder_laden_steht_immer_von_diesem_absender() {
+        fremdeMail(Bilderfreigabe.KEINE, erlaubt = false)
+        compose.onNodeWithText("Bilder laden").assertExists()
+        compose.onNodeWithText("Immer von shop@beispiel.de laden").performScrollTo().performClick()
+        assertEquals(listOf("shop@beispiel.de" to true), freigegeben)
+    }
+
+    @Test
+    fun die_freigabe_laesst_sich_an_der_mail_zuruecknehmen() {
+        fremdeMail(Bilderfreigabe.SOFORT, erlaubt = true)
+        compose.onNodeWithText("Bilder laden").assertDoesNotExist()
+        compose.onNodeWithText("Nicht mehr automatisch laden").performScrollTo().performClick()
+        assertEquals(listOf("shop@beispiel.de" to false), freigegeben)
+    }
+
+    @Test
+    fun ein_nicht_bestaetigter_absender_wird_genannt_und_bleibt_ohne_bilder() {
+        fremdeMail(Bilderfreigabe.NICHT_BESTAETIGT, erlaubt = false)
+        compose.onNodeWithText("Absender nicht bestätigt, Bilder bleiben aus", substring = true).assertExists()
+        compose.onNodeWithText("Immer von", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Bilder laden").performScrollTo().performClick()
+        assertEquals(setOf("n1"), bilder.erlaubt.value)
     }
 
     /** Jedes Blatt fragt für seine eigene Nachricht: Gleiche `cid:` in zwei Mails sind zwei Bilder. */

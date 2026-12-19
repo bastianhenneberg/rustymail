@@ -2,6 +2,7 @@ package de.rustymail.app.einstellungen
 
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
+import de.rustymail.kern.KontoAnsicht
 
 /** Wie die App aussieht. */
 data class Aussehen(
@@ -13,6 +14,13 @@ data class Aussehen(
 data class Meldestand(
     val an: Boolean,
     val erlaubt: Boolean,
+)
+
+/** Was der Kern über die Einstellungen weiss. */
+data class Kernstand(
+    val konten: List<KontoAnsicht> = emptyList(),
+    /** Absender, deren fremde Bilder ohne Nachfrage laden. */
+    val bilderfreigaben: List<String> = emptyList(),
 )
 
 /** Was die Einstellungen tun können. */
@@ -30,6 +38,9 @@ interface EinstellungenAktionen {
 
     /** Android hat abgelehnt: in die Einstellungen des Systems. */
     fun erlauben()
+
+    /** Bei Bildern dieses Absenders wieder fragen. */
+    fun bilderfreigabeEntfernen(absender: String)
 
     fun zurueck()
 }

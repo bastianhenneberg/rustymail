@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -27,6 +28,7 @@ class EinstellungenScreenTest {
 
     private var stand by mutableStateOf(Meldestand(an = true, erlaubt = true))
     private var aussehen by mutableStateOf(Aussehen(Modus.SYSTEM, Farbschema.STANDARD))
+    private var freigaben by mutableStateOf(listOf("news@laden.de", "shop@beispiel.de"))
     private val gewaehlt = mutableListOf<Boolean>()
     private var erlauben = 0
 
@@ -53,12 +55,16 @@ class EinstellungenScreenTest {
                 erlauben++
             }
 
+            override fun bilderfreigabeEntfernen(absender: String) {
+                freigaben = freigaben - absender
+            }
+
             override fun zurueck() = Unit
         }
 
     private fun zeigen() =
         compose.setContent {
-            EinstellungenScreen(listOf(konto("k1")), aussehen, stand, "1.4.2", aktionen)
+            EinstellungenScreen(Kernstand(listOf(konto("k1")), freigaben), aussehen, stand, "1.4.2", aktionen)
         }
 
     @Test
@@ -85,6 +91,17 @@ class EinstellungenScreenTest {
         compose.onNodeWithText("Bienenstock").assertIsSelected()
         compose.onNodeWithText("Standard").assertIsNotSelected()
         assertEquals(Aussehen(Modus.DUNKEL, Farbschema.BIENENSTOCK), aussehen)
+    }
+
+    @Test
+    fun ein_freigegebener_absender_laesst_sich_entfernen() {
+        zeigen()
+        compose.onNodeWithText("shop@beispiel.de").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("shop@beispiel.de entfernen").performScrollTo().performClick()
+        assertEquals(listOf("news@laden.de"), freigaben)
+        compose.onNodeWithText("shop@beispiel.de").assertDoesNotExist()
+        compose.onNodeWithContentDescription("news@laden.de entfernen").performScrollTo().performClick()
+        compose.onNodeWithText("Noch kein Absender", substring = true).assertExists()
     }
 
     @Test

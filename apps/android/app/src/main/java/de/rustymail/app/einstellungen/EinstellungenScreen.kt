@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,12 +31,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
-import de.rustymail.kern.KontoAnsicht
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EinstellungenScreen(
-    konten: List<KontoAnsicht>,
+    kernstand: Kernstand,
     aussehen: Aussehen,
     meldestand: Meldestand,
     version: String,
@@ -55,7 +55,7 @@ fun EinstellungenScreen(
     ) { innen ->
         Column(Modifier.padding(innen).fillMaxSize().verticalScroll(rememberScrollState())) {
             Ueberschrift("Konten")
-            konten.forEach { konto ->
+            kernstand.konten.forEach { konto ->
                 ListItem(
                     headlineContent = { Text(konto.beschriftung) },
                     supportingContent = { if (konto.adresse != konto.beschriftung) Text(konto.adresse) },
@@ -85,6 +85,8 @@ fun EinstellungenScreen(
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Benachrichtigungen(meldestand, aktionen)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Bilderfreigaben(kernstand.bilderfreigaben, aktionen::bilderfreigabeEntfernen)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Ueberschrift("Über RustyMail")
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(version) })
@@ -136,6 +138,34 @@ private fun Benachrichtigungen(
             trailingContent = { TextButton(onClick = aktionen::erlauben) { Text("Erlauben") } },
         )
     }
+}
+
+@Composable
+private fun Bilderfreigaben(
+    absender: List<String>,
+    entfernen: (String) -> Unit,
+) {
+    Ueberschrift("Bilder automatisch laden")
+    absender.forEach { adresse ->
+        ListItem(
+            headlineContent = { Text(adresse) },
+            trailingContent = {
+                IconButton(onClick = { entfernen(adresse) }) {
+                    Icon(Icons.Filled.Delete, contentDescription = "$adresse entfernen")
+                }
+            },
+        )
+    }
+    Text(
+        if (absender.isEmpty()) {
+            "Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“."
+        } else {
+            "Diese Absender erfahren, wann du ihre Mails öffnest."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
