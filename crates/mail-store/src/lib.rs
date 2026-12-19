@@ -11,6 +11,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 mod entwuerfe;
+mod gegenueber;
 mod konten;
 mod nachrichten;
 mod schlummern;
@@ -21,6 +22,7 @@ pub use entwuerfe::{
     Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
 };
+pub use gegenueber::Absenderzeile;
 pub use konten::KontoZeile;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,

@@ -477,6 +477,7 @@ mod tests {
                     in_reply_to: None,
                     references: Vec::new(),
                     betreff: "Angebot".into(),
+                    von_name: None,
                     von: "Kunde <kunde@beispiel.de>".into(),
                     gesendet_am: 1_000,
                     groesse: 1,

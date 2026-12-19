@@ -105,6 +105,11 @@ pub struct ThreadZeile {
     pub hat_anhang: bool,
     /// Bis wann geschlummert, falls geschlummert.
     pub schlummert_bis: Option<i64>,
+    /// Der Kreis vor der Zeile: mit wem das Gespräch geführt wird. `None`,
+    /// solange das nicht bekannt ist — die Oberfläche zeigt dann einen Kreis
+    /// ohne Initialen, damit die Zeilen untereinander anfangen.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub absenderbild: Option<crate::absenderbild::Absenderbild>,
 }
 
 #[derive(Debug, Clone)]

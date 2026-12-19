@@ -264,6 +264,42 @@ mod tests {
         }
     }
 
+    /// Der Kreis vor einer Mailzeile auf allem, worauf er steht, in allen vier
+    /// Fassungen. Seine Schrift prüft der Kern; hier geht es um die Fläche
+    /// (WCAG 1.4.11, 3:1 auf dem Grund der Liste). Auf der gewählten Zeile
+    /// wird nur gemessen: Dort trägt die Schrift die Auskunft.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn absenderkreis_hebt_sich_in_jedem_farbschema_ab() {
+        use std::cell::Cell;
+
+        let fertig = Rc::new(Cell::new(false));
+        let gelaufen = fertig.clone();
+        gpui_kit::platform::headless().run(move |cx| {
+            gpui_kit::init(cx);
+            for (schema, name) in Farbschema::ALLE {
+                for modus in MODI {
+                    schema.anwenden(modus, cx);
+                    let t = Theme::global(cx);
+                    let schlechtester = |grund: Hsla| {
+                        mail_core::Absenderbild::PALETTE
+                            .map(|farbe| kontrast(gpui_kit::rgb(farbe).into(), grund))
+                            .into_iter()
+                            .fold(f32::MAX, f32::min)
+                    };
+                    let grund = schlechtester(t.background);
+                    let zeiger = schlechtester(t.list_hover);
+                    let aktiv = schlechtester(t.background.blend(t.list_active));
+                    println!("{name} {modus:?}: Grund {grund:.2}, Zeiger {zeiger:.2}, gewählt {aktiv:.2}");
+                    assert!(grund >= 3.0, "{name} {modus:?}: {grund:.2}");
+                }
+            }
+            gelaufen.set(true);
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
+        });
+        assert!(fertig.get(), "die App lief nicht");
+    }
+
     /// Umschalten in der laufenden App, in jede Richtung: Danach gelten genau
     /// die Farben der Wahl, ohne Rest vom Schema davor. GPUI läuft dafür ohne
     /// Anzeige.

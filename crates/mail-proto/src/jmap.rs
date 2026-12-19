@@ -1316,6 +1316,12 @@ fn als_kopfzeilen(eintrag: &Value) -> Option<Kopfzeilen> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        von_name: eintrag
+            .pointer("/from/0/name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
         von: eintrag
             .pointer("/from/0/email")
             .and_then(Value::as_str)
@@ -1470,7 +1476,8 @@ mod tests {
             _ => json!({ "list": [
                 // In zwei gesuchten Mailboxen: zwei Funde.
                 {
-                    "id": "e1", "subject": "Grüße", "from": [{ "email": "a@b.de" }],
+                    "id": "e1", "subject": "Grüße",
+                    "from": [{ "name": "Eva Klein", "email": "a@b.de" }],
                     "receivedAt": "2026-12-14T10:00:00Z", "size": 10, "keywords": {},
                     "mailboxIds": { "eingang": true, "archiv": true }
                 },
@@ -1515,7 +1522,10 @@ mod tests {
                 ("eingang".to_owned(), "e1".to_owned())
             ]
         );
-        assert_eq!(ergebnis.funde[0].kopfzeilen.betreff, "Grüße");
+        let kopf = &ergebnis.funde[0].kopfzeilen;
+        assert_eq!(kopf.betreff, "Grüße");
+        assert_eq!(kopf.von_name.as_deref(), Some("Eva Klein"));
+        assert_eq!(kopf.von, "a@b.de");
         assert!(ergebnis.abgelehnt.is_empty());
     }
 

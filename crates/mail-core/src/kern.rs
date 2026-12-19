@@ -565,10 +565,11 @@ impl Kern {
             })
             .flatten();
 
-        Ok(ThreadSeite {
-            zeilen: zeilen
-                .into_iter()
-                .map(|zeile| ThreadZeile {
+        let zeilen = zeilen
+            .into_iter()
+            .map(|zeile| {
+                Ok(ThreadZeile {
+                    absenderbild: self.absenderbild(&ordner_id, &zeile.thread_schluessel)?,
                     thread_id: zeile.thread_schluessel,
                     betreff: if zeile.betreff.trim().is_empty() {
                         "(ohne Betreff)".to_owned()
@@ -585,7 +586,11 @@ impl Kern {
                     hat_anhang: zeile.hat_anhang,
                     schlummert_bis: zeile.schlummert_bis,
                 })
-                .collect(),
+            })
+            .collect::<Ergebnis<_>>()?;
+
+        Ok(ThreadSeite {
+            zeilen,
             weitere_marke,
         })
     }
@@ -1189,7 +1194,7 @@ impl Kern {
         // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
         // Gesprächsliste soll derweil lesen können.
         Ok(Suchergebnis {
-            treffer: suchtreffer(zeilen, &abfrage),
+            treffer: self.mit_absenderbildern(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: true,
             nicht_durchsucht: Vec::new(),
@@ -1517,7 +1522,7 @@ impl Kern {
             .suchen_mit(&konto_id, &abfrage, anzahl, &gefunden)
             .map_err(speicherfehler)?;
         Ok(Suchergebnis {
-            treffer: suchtreffer(zeilen, &abfrage),
+            treffer: self.mit_absenderbildern(suchtreffer(zeilen, &abfrage))?,
             abfrage,
             nur_lokal: false,
             nicht_durchsucht,
@@ -2183,6 +2188,8 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
                     markiert: zeile.markiert,
                     hat_anhang: zeile.hat_anhang,
                     schlummert_bis: None,
+                    // Setzt `Kern::mit_absenderbildern`.
+                    absenderbild: None,
                 },
                 ausschnitt,
             }
@@ -3414,6 +3421,7 @@ mod tests {
                     in_reply_to: None,
                     references: Vec::new(),
                     betreff: "Alte Unterlagen".into(),
+                    von_name: None,
                     von: "archiv@beispiel.de".into(),
                     gesendet_am: 1_551_686_400_000,
                     groesse: 1,

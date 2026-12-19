@@ -129,6 +129,9 @@ pub struct Kopfzeilen {
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
     pub betreff: String,
+    /// Der Anzeigename des Absenders, entschlüsselt. `None`, wenn er fehlt.
+    pub von_name: Option<String>,
+    /// Seine Adresse.
     pub von: String,
     pub gesendet_am: i64,
     pub groesse: u32,

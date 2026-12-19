@@ -481,6 +481,16 @@ des Hintergrundbilds, davor die eigenen. `ui/Thema.kt` ordnet die Farben von
 „Bienenstock“ den Rollen von Material 3 zu; was Material nicht kennt (Hauptknopf,
 Zähler, Verweis, Suchtreffer …), steht in `Zusatzfarben`.
 
+**Absenderbild** (#11648): Vor jeder Zeile der Mailliste und der Suche steht ein
+Kreis mit den Initialen des Absenders. Initialen und Farbe rechnet der Kern
+(`mail-core/src/absenderbild.rs`), die Oberflächen zeichnen nur. Die Farbe
+hängt allein an der Adresse und ist auf jedem Gerät dieselbe; die Palette gilt
+in allen Farbschemata, ihre Reihenfolge darf sich nicht ändern. Im Gespräch
+zählt der letzte fremde Absender, in „Gesendet“ und „Entwürfe“ der Empfänger.
+Der steht nur in der Rohfassung: Bis sie geholt ist, zeigt der Kreis eine
+Person, nach dem Vorladen liest die Oberfläche die Liste neu. Es wird nichts
+aus dem Netz geladen — ein Logo oder Foto verriete, von wem man Post bekommt.
+
 **Neue Post kommt von selbst.** Ein Beobachter je Konto (`Kern::beobachten`,
 `crates/mail-core/src/beobachter.rs`) hört auf die Klingel des Servers — IMAP
 IDLE auf einer **eigenen** Verbindung (die gemerkte arbeitet Befehle

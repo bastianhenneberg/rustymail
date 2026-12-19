@@ -106,7 +106,7 @@ pub fn einordnen(
             thread_schluessel: schluessel.clone(),
             betreff: kopf.betreff.clone(),
             betreff_normalisiert: threading::normalisiere_betreff(&kopf.betreff),
-            von_name: None,
+            von_name: kopf.von_name.clone(),
             von_adresse: kopf.von.clone(),
             gesendet_am: kopf.gesendet_am,
             groesse: kopf.groesse,
@@ -374,6 +374,7 @@ mod tests {
             in_reply_to: None,
             references: Vec::new(),
             betreff: format!("Nachricht {kennung}"),
+            von_name: Some("Lena Sommer".into()),
             von: "a@beispiel.de".into(),
             gesendet_am: JETZT,
             groesse: 100,
@@ -425,6 +426,18 @@ mod tests {
         )
         .expect("einlesen");
         speicher
+    }
+
+    #[test]
+    fn der_abgleich_legt_den_namen_des_absenders_ab() {
+        let speicher = eingelesen();
+        let gespraech = &speicher.threads(ORDNER, None, 1).expect("Liste")[0].thread_schluessel;
+        let absender = speicher
+            .letzter_fremder_absender("k1", Some(ORDNER), gespraech, "test@beispiel.de")
+            .expect("lesen")
+            .expect("Absender");
+        assert_eq!(absender.name.as_deref(), Some("Lena Sommer"));
+        assert_eq!(absender.adresse, "a@beispiel.de");
     }
 
     #[test]
