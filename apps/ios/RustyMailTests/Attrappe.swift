@@ -23,6 +23,8 @@ actor Attrappe: KernDienst {
     var serversuche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: false, nichtDurchsucht: []) }
     var einstellungen: Kontoeinstellungen?
     var ungelesen: [String: UInt32] = [:]
+    /// Ob der Kern den Ordner „Gesendet“ schon kennt.
+    var gesendetBekannt = true
     /// Wie viele Mails `vorladen` geholt haben will.
     var vorgeladen: UInt32 = 0
     /// Methodenname → Fehler, den sie wirft.
@@ -146,6 +148,11 @@ actor Attrappe: KernDienst {
         try ruf("abgleichen:\(ordnerId)")
     }
 
+    func gesendetAbgleichen(kontoId: String) async throws -> Bool {
+        try ruf("gesendetAbgleichen:\(kontoId)")
+        return gesendetBekannt
+    }
+
     func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32 {
         try ruf("vorladen")
         return vorgeladen
@@ -171,6 +178,10 @@ actor Attrappe: KernDienst {
 
     func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws {
         try ruf("gelesenSetzen:\(gelesen)")
+    }
+
+    func nachrichtenGelesenSetzen(ordnerId: String, threadId: String, nachrichtIds: [String], gelesen: Bool) async throws {
+        try ruf("nachrichtenGelesenSetzen:\(nachrichtIds.joined(separator: ",")):\(gelesen)")
     }
 
     func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws {

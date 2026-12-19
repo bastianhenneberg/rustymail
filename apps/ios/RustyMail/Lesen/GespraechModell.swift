@@ -5,10 +5,17 @@ import Observation
 /// Ein Gespräch, älteste Nachricht zuerst. Beim Öffnen gilt es als gelesen —
 /// erst nachdem es da ist, nicht schon beim Antippen: Scheitert das Laden,
 /// bleibt es ungelesen.
+///
+/// Solange es offen ist, zieht es nach: Was ein Abgleich bringt, kommt
+/// zugeklappt dazu, vor allem die eigenen Antworten aus „Gesendet“.
 @MainActor
 @Observable
 final class GespraechModell {
     private(set) var nachrichten: [NachrichtAnsicht] = []
+    /// Was davon offen steht.
+    private(set) var stapel = Stapel()
+    /// Die gekürzten Fassungen, je Nachricht.
+    private(set) var fassungen: [String: Fassungen] = [:]
     private(set) var laedt = true
     private(set) var markiert: Bool
     var meldung: String?
@@ -25,6 +32,8 @@ final class GespraechModell {
     /// Das Rückgängig zeigt die Leiste: Dieser Bildschirm geht nach dem Umzug zu.
     private let melden: (Quittung) -> Void
     private let anzeigename: (OrdnerAnsicht) -> String
+    /// Laden und Nachziehen nacheinander: Eine ältere Antwort darf keine neuere überschreiben.
+    private var reihe: Task<Void, Never>?
 
     init(
         quelle: any KernQuelle,
@@ -43,16 +52,74 @@ final class GespraechModell {
     }
 
     func laden() async {
-        await versuchen {
-            let kern = try await quelle.kern()
-            let nachrichten = try await kern.gespraech(ordnerId: ordnerId, threadId: threadId)
-            self.nachrichten = nachrichten
-            laedt = false
-            if nachrichten.contains(where: \.ungelesen) {
-                try await kern.gelesenSetzen(ordnerId: ordnerId, threadId: threadId, gelesen: true)
+        await nacheinander { modell in
+            await modell.versuchen {
+                let kern = try await modell.quelle.kern()
+                let nachrichten = try await kern.gespraech(ordnerId: modell.ordnerId, threadId: modell.threadId)
+                modell.fassungen = await RustyMail.fassungen(nachrichten)
+                modell.nachrichten = nachrichten
+                modell.stapel = .anfangs(nachrichten)
+                modell.laedt = false
+                if nachrichten.contains(where: \.ungelesen) {
+                    try await kern.gelesenSetzen(ordnerId: modell.ordnerId, threadId: modell.threadId, gelesen: true)
+                    modell.gelesen(Set(nachrichten.map(\.id)))
+                }
             }
         }
         await ordnerHolen()
+    }
+
+    /// Liest die Ereignisse des Kerns, bis der Bildschirm geht.
+    func hoeren(_ strom: AsyncStream<Ereignis>) async {
+        var gesehen: Set<String> = []
+        for await ereignis in strom {
+            guard case let .abgleichFertig(kontoId, ordnerId, _, geaendert) = ereignis, kontoId == self.kontoId else { continue }
+            // Der erste Abgleich eines Ordners zählt auch ohne Änderung: Oft
+            // kennt der Kern „Gesendet“ erst dann.
+            if gesehen.insert(ordnerId).inserted || geaendert { await nachziehen() }
+        }
+    }
+
+    /// Still: Was dasteht, ist zu lesen, auch wenn das hier scheitert — der
+    /// nächste Abgleich versucht es wieder.
+    private func nachziehen() async {
+        await nacheinander { modell in
+            guard !modell.nachrichten.isEmpty,
+                  let frisch = try? await modell.quelle.kern().gespraech(ordnerId: modell.ordnerId, threadId: modell.threadId)
+            else { return }
+            let nachrichten = nachgezogen(modell.nachrichten, frisch)
+            modell.fassungen = await RustyMail.fassungen(nachrichten)
+            modell.nachrichten = nachrichten
+        }
+    }
+
+    /// Auf- und zuklappen. Eine ungelesene Nachricht, die dabei aufgeht, gilt als gelesen.
+    func umklappen(_ schritt: (inout Stapel) -> Void) async {
+        schritt(&stapel)
+        let neue = nachrichten.filter { $0.ungelesen && stapel.offen.contains($0.id) }.map(\.id)
+        guard !neue.isEmpty else { return }
+        await versuchen {
+            try await quelle.kern().nachrichtenGelesenSetzen(ordnerId: ordnerId, threadId: threadId, nachrichtIds: neue, gelesen: true)
+            gelesen(Set(neue))
+        }
+    }
+
+    private func gelesen(_ ids: Set<String>) {
+        nachrichten = nachrichten.map { nachricht in
+            var neu = nachricht
+            if ids.contains(nachricht.id) { neu.ungelesen = false }
+            return neu
+        }
+    }
+
+    private func nacheinander(_ arbeit: @escaping @MainActor (GespraechModell) async -> Void) async {
+        let vorher = reihe
+        let neu = Task {
+            await vorher?.value
+            await arbeit(self)
+        }
+        reihe = neu
+        await neu.value
     }
 
     func markieren() async {

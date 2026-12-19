@@ -12,6 +12,7 @@ final class Umgebung {
     let darstellung: Darstellung
     let leiste: Leiste
     let wache: Wache
+    let gesendet: Gesendetabruf
 
     init(quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung) {
         self.quelle = quelle
@@ -19,6 +20,7 @@ final class Umgebung {
         self.darstellung = darstellung
         leiste = Leiste(quelle: quelle)
         wache = Wache(quelle: quelle)
+        gesendet = Gesendetabruf(quelle: quelle)
     }
 
     /// Die echte Umgebung: Daten unter „Application Support“, ausgenommen von

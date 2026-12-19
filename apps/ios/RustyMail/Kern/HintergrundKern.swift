@@ -94,6 +94,10 @@ final class HintergrundKern: KernDienst {
         try await kern.abgleichen(ordnerId: ordnerId)
     }
 
+    @concurrent func gesendetAbgleichen(kontoId: String) async throws -> Bool {
+        try await kern.gesendetAbgleichen(kontoId: kontoId)
+    }
+
     @concurrent func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32 {
         try await kern.vorladen(ordnerId: ordnerId, anzahl: anzahl)
     }
@@ -112,6 +116,10 @@ final class HintergrundKern: KernDienst {
 
     @concurrent func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws {
         try await kern.gelesenSetzen(ordnerId: ordnerId, threadId: threadId, gelesen: gelesen)
+    }
+
+    @concurrent func nachrichtenGelesenSetzen(ordnerId: String, threadId: String, nachrichtIds: [String], gelesen: Bool) async throws {
+        try await kern.nachrichtenGelesenSetzen(ordnerId: ordnerId, threadId: threadId, nachrichtIds: nachrichtIds, gelesen: gelesen)
     }
 
     @concurrent func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws {

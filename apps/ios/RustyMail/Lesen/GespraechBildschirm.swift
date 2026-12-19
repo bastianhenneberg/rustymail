@@ -2,7 +2,8 @@ import SwiftUI
 import WebKit
 @preconcurrency import RustyMailKern
 
-/// Ein Gespräch, älteste Nachricht zuerst. HTML steht sofort im Original da.
+/// Ein Gespräch als Stapel, älteste Nachricht zuerst: Neues offen, Bekanntes
+/// eine Zeile. HTML steht sofort im Original da.
 struct GespraechBildschirm: View {
     @Environment(AppModell.self) private var app
     @Environment(\.openURL) private var oeffnen
@@ -35,11 +36,16 @@ struct GespraechBildschirm: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                     .accessibilityIdentifier("betreff")
-                ForEach(modell.nachrichten, id: \.id) { nachricht in
+                ForEach(eintraege(modell.nachrichten, modell.stapel)) { eintrag in
                     Divider()
-                    Nachrichtenkarte(nachricht: nachricht, bilder: bilder, sperre: sperre) { art in
-                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
-                    } verweis: { verweis = $0 }
+                    switch eintrag {
+                    case let .buendel(anzahl):
+                        Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
+                    case let .zu(nachricht, bezug):
+                        Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
+                    case let .offen(nachricht, bezug):
+                        offen(nachricht, bezug: bezug)
+                    }
                 }
             }
         }
@@ -97,9 +103,9 @@ struct GespraechBildschirm: View {
                 }
                 Spacer()
                 Button("Antworten", systemImage: "arrowshape.turn.up.left") {
-                    // Wie auf dem Desktop: Antworten meint die letzte Nachricht.
-                    if let letzte = modell.nachrichten.last {
-                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .antworten, bezugNachrichtId: letzte.id)
+                    // Wie unter Android: Antworten meint die letzte offene Nachricht.
+                    if let ziel = antwortziel(modell.nachrichten, modell.stapel) {
+                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .antworten, bezugNachrichtId: ziel.id)
                     }
                 }
                 .accessibilityIdentifier("antworten")
@@ -111,6 +117,12 @@ struct GespraechBildschirm: View {
             }
         }
         .task { await modell.laden() }
+        .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        .onChange(of: app.schreiben) { _, neu in
+            // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
+            // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
+            if neu == nil { Task { await umgebung.gesendet.holen(modell.kontoId) } }
+        }
         .task { sperre = await Sperrliste.holen().map(Sperre.da) ?? .fehlt }
         .onChange(of: modell.weg) { _, weg in
             if weg { app.zurueck() }
@@ -121,6 +133,27 @@ struct GespraechBildschirm: View {
                 modell.meldung = nil
             }
         }
+    }
+
+    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?) -> some View {
+        Nachrichtenkarte(
+            nachricht: nachricht,
+            bezug: bezug,
+            koerper: sichtbar(nachricht, modell.fassungen[nachricht.id], modell.stapel),
+            stapel: modell.stapel,
+            umklappen: umklappen,
+            zuklappen: modell.nachrichten.count > 1 ? { umklappen { $0.offen.umschalten(nachricht.id) } } : nil,
+            bilder: bilder,
+            sperre: sperre,
+            schreiben: { art in
+                app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
+            },
+            verweis: { verweis = $0 }
+        )
+    }
+
+    private func umklappen(_ schritt: @escaping (inout Stapel) -> Void) {
+        Task { await modell.umklappen(schritt) }
     }
 }
 

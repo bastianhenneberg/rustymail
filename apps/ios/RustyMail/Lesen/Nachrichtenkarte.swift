@@ -3,9 +3,17 @@ import SwiftUI
 
 /// Eine offene Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie
 /// auf dem Desktop. HTML erscheint sofort im Original; „Schlichte Ansicht“
-/// zeigt stattdessen das flache Dokument des Kerns.
+/// zeigt stattdessen das flache Dokument des Kerns. Beide zeigen die gefaltete
+/// Fassung, und die ``Faltleiste`` sagt, was fehlt.
 struct Nachrichtenkarte: View {
     let nachricht: NachrichtAnsicht
+    let bezug: String?
+    /// Was davon zu sehen ist, ohne Verlauf und wiederholte Signatur.
+    let koerper: Koerper
+    let stapel: Stapel
+    let umklappen: (@escaping (inout Stapel) -> Void) -> Void
+    /// `nil`: Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
+    let zuklappen: (() -> Void)?
     let bilder: Mailbilder
     let sperre: Sperre
     let schreiben: (Schreibart) -> Void
@@ -15,11 +23,21 @@ struct Nachrichtenkarte: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 8) {
-                Nachrichtenkopf(nachricht: nachricht)
+                if let zuklappen {
+                    Button(action: zuklappen) {
+                        Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Klappt die Nachricht zu")
+                    .accessibilityIdentifier("zuklappen")
+                } else {
+                    Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                }
                 menue
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            Faltleiste(nachricht: nachricht, stapel: stapel, umklappen: umklappen)
             if let html {
                 switch sperre {
                 case .laedt:
@@ -39,13 +57,14 @@ struct Nachrichtenkarte: View {
     }
 
     private var html: String? {
-        guard case let .html(_, _, html) = nachricht.koerper, !html.allSatisfy(\.isWhitespace) else { return nil }
+        guard case let .html(_, _, html) = koerper, !html.allSatisfy(\.isWhitespace) else { return nil }
         return html
     }
 
     private var text: some View {
-        Koerperansicht(koerper: nachricht.koerper)
+        Koerperansicht(koerper: koerper)
             .padding(.horizontal, 16)
+            .padding(.top, 8)
             .padding(.bottom, 16)
     }
 
@@ -74,12 +93,12 @@ struct Nachrichtenkarte: View {
 /// Absender, Empfänger, Datum, Anhänge.
 private struct Nachrichtenkopf: View {
     let nachricht: NachrichtAnsicht
+    let bezug: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(name(nachricht.von))
-                .font(.headline)
-                .lineLimit(1)
+            Absendername(nachricht: nachricht, schrift: .headline)
+            if let bezug { Bezugszeile(text: bezug) }
             let an = nachricht.an + nachricht.kopie
             if !an.isEmpty {
                 Text("an " + an.map(name).joined(separator: ", "))
@@ -100,6 +119,103 @@ private struct Nachrichtenkopf: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Eine bekannte Nachricht als Zeile: Absender, Zeit, Anfang des Textes. Antippen klappt auf.
+struct Zugeklappt: View {
+    let nachricht: NachrichtAnsicht
+    let bezug: String?
+    let aufklappen: () -> Void
+
+    var body: some View {
+        Button(action: aufklappen) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    if nachricht.ungelesen {
+                        Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                            .accessibilityLabel("ungelesen")
+                    }
+                    Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.ungelesen ? .bold : .regular))
+                    Spacer(minLength: 0)
+                    Text(kurzeZeit(nachricht.gesendetAm))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let bezug { Bezugszeile(text: bezug) }
+                Text(vorschau(nachricht.koerper))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Klappt die Nachricht auf")
+        .accessibilityIdentifier("zugeklappt")
+    }
+}
+
+/// „3 weitere Nachrichten“: ältere gelesene. Antippen löst das Bündel für dieses Gespräch auf.
+struct Buendelzeile: View {
+    let anzahl: Int
+    let oeffnen: () -> Void
+
+    var body: some View {
+        Button(action: oeffnen) {
+            Label("\(anzahl) weitere Nachrichten", systemImage: "chevron.down")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("buendel")
+    }
+}
+
+/// Der Name, bei eigenen Nachrichten mit „Du“ dahinter. Ein langer Name weicht der Marke.
+private struct Absendername: View {
+    let nachricht: NachrichtAnsicht
+    let schrift: Font
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(name(nachricht.von))
+                .font(schrift)
+                .lineLimit(1)
+            if nachricht.vonMir { DuMarke() }
+        }
+    }
+}
+
+/// In der Farbe, die in dieser App „eigen oder gewählt“ heisst.
+private struct DuMarke: View {
+    var body: some View {
+        Text("Du")
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(0.4)))
+            .fixedSize()
+    }
+}
+
+/// „↳ auf Jana Albrecht“: wo ein Seitenstrang ansetzt.
+private struct Bezugszeile: View {
+    let text: String
+
+    var body: some View {
+        Text("↳ \(text)")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 }
 

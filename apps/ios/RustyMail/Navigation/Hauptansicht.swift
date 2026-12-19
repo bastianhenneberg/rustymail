@@ -28,6 +28,7 @@ struct Hauptansicht: View {
                 umgebung.sucheNachtragen()
             }
         }
+        .task { await umgebung.gesendet.hoeren(umgebung.ereignisse.strom()) }
         .onChange(of: phase, initial: true) { _, neu in
             // Vorn: beobachten. Hinten: die Verbindungen schliessen.
             switch neu {
