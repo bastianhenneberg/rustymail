@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,6 +26,7 @@ import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
 import de.rustymail.app.einrichten.Kontoformular
+import de.rustymail.app.einstellungen.Aussehen
 import de.rustymail.app.einstellungen.EinstellungenAktionen
 import de.rustymail.app.einstellungen.EinstellungenScreen
 import de.rustymail.app.einstellungen.EinstellungenViewModel
@@ -35,6 +35,7 @@ import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
+import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
@@ -51,6 +52,7 @@ import de.rustymail.app.schreiben.SchreibenViewModel
 import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
+import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
@@ -102,7 +104,7 @@ private fun Start(navigation: AppViewModel) {
                 CircularProgressIndicator()
             } else {
                 Text(fehler, style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = navigation::starten) { Text("Noch einmal") }
+                Hauptknopf(onClick = navigation::starten) { Text("Noch einmal") }
             }
         }
     }
@@ -350,6 +352,7 @@ private fun Einstellungen(
     val einstellungen = viewModel { EinstellungenViewModel(graph.kern) }
     val konten by einstellungen.konten.collectAsStateWithLifecycle()
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
+    val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
@@ -363,6 +366,8 @@ private fun Einstellungen(
 
                 override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
 
+                override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
+
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
                     if (an) erlaubnis.fragen()
@@ -373,7 +378,13 @@ private fun Einstellungen(
                 override fun zurueck() = navigation.zurueck()
             }
         }
-    EinstellungenScreen(konten, modus, Meldestand(benachrichtigungen, erlaubnis.erteilt), graph.version, aktionen)
+    EinstellungenScreen(
+        konten,
+        Aussehen(modus, farbschema),
+        Meldestand(benachrichtigungen, erlaubnis.erteilt),
+        graph.version,
+        aktionen,
+    )
 }
 
 @Composable

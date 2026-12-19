@@ -5,7 +5,8 @@
 //!
 //! Die Farben von „Bienenstock“ stehen nur in `farben/bienenstock.json`, im
 //! Theme-Format von gpui-component. Der Desktop liest die Datei selbst; die
-//! Werte für iOS erzeugt der Test `swift_werte_passen_zur_farbtabelle`.
+//! Werte für iOS und Android erzeugen die Tests
+//! `swift_werte_passen_zur_farbtabelle` und `kotlin_werte_passen_zur_farbtabelle`.
 //!
 //! Wie die Darstellung Sache des Geräts: ein Wort in einer Datei neben der
 //! Datenbank, keine Wanderung.
@@ -318,16 +319,38 @@ mod tests {
     /// `FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop swift_werte`.
     #[test]
     fn swift_werte_passen_zur_farbtabelle() {
-        let ziel = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../ios/RustyMail/Oberflaeche/Bienenstock.swift");
-        let soll = swift();
+        erzeugte_datei_pruefen("ios/RustyMail/Oberflaeche/Bienenstock.swift", &swift());
+    }
+
+    /// Dasselbe für Android:
+    /// `FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop kotlin_werte`.
+    #[test]
+    fn kotlin_werte_passen_zur_farbtabelle() {
+        erzeugte_datei_pruefen(
+            "android/app/src/main/java/de/rustymail/app/ui/Bienenstock.kt",
+            &kotlin(),
+        );
+    }
+
+    /// Compose erwartet die Deckkraft vorn, die Farbtabelle hat sie hinten.
+    #[test]
+    fn kotlin_werte_haben_die_deckkraft_vorn() {
+        let text = kotlin();
+        assert!(text.contains("honig = Color(0xFFFABE00)"));
+        assert!(text.contains("auswahl = Color(0x24FABE00)"));
+    }
+
+    /// Vergleicht eine erzeugte Datei unter `apps/` mit dem, was die
+    /// Farbtabelle ergibt; mit `FARBEN_SCHREIBEN` schreibt es sie vorher neu.
+    fn erzeugte_datei_pruefen(datei: &str, soll: &str) {
+        let ziel = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(datei);
         if std::env::var_os("FARBEN_SCHREIBEN").is_some() {
-            std::fs::write(&ziel, &soll).unwrap();
+            std::fs::write(&ziel, soll).unwrap();
         }
         let ist = std::fs::read_to_string(&ziel).unwrap_or_default();
         assert!(
             ist.replace("\r\n", "\n") == soll,
-            "Bienenstock.swift passt nicht zu farben/bienenstock.json — \
+            "{datei} passt nicht zu farben/bienenstock.json — \
              mit FARBEN_SCHREIBEN=1 neu erzeugen"
         );
     }
@@ -377,11 +400,7 @@ mod tests {
     fn swift() -> String {
         let (hell, dunkel) = (satz(ThemeMode::Light), satz(ThemeMode::Dark));
         let wert = |satz: &[(String, String)], schluessel: &str| {
-            let (_, wert) = satz
-                .iter()
-                .find(|(rolle, _)| rolle == schluessel)
-                .unwrap_or_else(|| panic!("{schluessel} fehlt in der Farbtabelle"));
-            let [r, g, b, a] = farbe(wert).unwrap();
+            let [r, g, b, a] = wert(satz, schluessel);
             format!("0x{r:02X}{g:02X}{b:02X}{a:02X}")
         };
         let mut text = String::from(
@@ -415,6 +434,48 @@ mod tests {
              }\n",
         );
         text
+    }
+
+    fn kotlin() -> String {
+        let mut text = String::from(
+            "// Erzeugt aus farben/bienenstock.json — nicht von Hand ändern.\n\
+             // Neu: FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop kotlin_werte\n\n\
+             package de.rustymail.app.ui\n\n\
+             import androidx.compose.ui.graphics.Color\n\n\
+             /** Die Farben des Farbschemas „Bienenstock“, hell oder dunkel. */\n\
+             internal data class Bienenstock(\n",
+        );
+        for (name, _, zweck) in ROLLEN {
+            text.push_str(&format!("    /** {zweck}. */\n    val {name}: Color,\n"));
+        }
+        text.push_str(") {\n    companion object {\n");
+        for (stelle, (name, modus)) in [("Hell", ThemeMode::Light), ("Dunkel", ThemeMode::Dark)]
+            .into_iter()
+            .enumerate()
+        {
+            let satz = satz(modus);
+            if stelle > 0 {
+                text.push('\n');
+            }
+            text.push_str(&format!("        val {name} =\n            Bienenstock(\n"));
+            for (rolle, schluessel, _) in ROLLEN {
+                let [r, g, b, a] = wert(&satz, schluessel);
+                text.push_str(&format!(
+                    "                {rolle} = Color(0x{a:02X}{r:02X}{g:02X}{b:02X}),\n"
+                ));
+            }
+            text.push_str("            )\n");
+        }
+        text.push_str("    }\n}\n");
+        text
+    }
+
+    fn wert(satz: &[(String, String)], schluessel: &str) -> [u8; 4] {
+        let (_, wert) = satz
+            .iter()
+            .find(|(rolle, _)| rolle == schluessel)
+            .unwrap_or_else(|| panic!("{schluessel} fehlt in der Farbtabelle"));
+        farbe(wert).unwrap()
     }
 
     /// Die Farben eines Satzes, wie sie in der Datei stehen. Von Hand

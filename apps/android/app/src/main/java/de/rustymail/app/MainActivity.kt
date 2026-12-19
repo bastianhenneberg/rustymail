@@ -58,7 +58,8 @@ class MainActivity : ComponentActivity() {
             val erlaubnis = rememberErlaubnis(graph)
             val postfachOben = navigation.stapel.lastOrNull() == Route.Postfach
             LaunchedEffect(postfachOben) { if (postfachOben) erlaubnis.einmalFragen() }
-            RustyMailThema(dunkel) {
+            val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
+            RustyMailThema(dunkel, farbschema) {
                 RustyMailNav(graph, navigation)
             }
         }

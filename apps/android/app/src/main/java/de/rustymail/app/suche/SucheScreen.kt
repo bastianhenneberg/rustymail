@@ -32,7 +32,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.kurzeZeit
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.Textstueck
 
@@ -185,11 +185,11 @@ private fun Treffer(
 /** Die Stücke des Kerns, Treffer fett — keine Zeichenpositionen über die Grenze. */
 @Composable
 private fun hervorgehoben(stuecke: List<Textstueck>): AnnotatedString {
-    val farbe = MaterialTheme.colorScheme.primary
+    val stil = zusatzfarben.treffer.copy(fontWeight = FontWeight.Bold)
     return buildAnnotatedString {
         stuecke.forEach { stueck ->
             if (stueck.hervorgehoben) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = farbe)) { append(stueck.text) }
+                withStyle(stil) { append(stueck.text) }
             } else {
                 append(stueck.text)
             }

@@ -12,6 +12,7 @@ import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Darstellung
 import de.rustymail.app.kern.DateiTresor
 import de.rustymail.app.kern.Ereignisse
+import de.rustymail.app.kern.Farbwahl
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
 import de.rustymail.app.kern.Postmelder
@@ -68,6 +69,9 @@ class AppGraph(
 
     /** Hell, dunkel, System — wie auf dem Desktop eine eigene Datei. */
     val darstellung = Darstellung(File(kontext.filesDir, "darstellung"))
+
+    /** Standard oder Bienenstock, daneben in einer eigenen Datei. */
+    val farbwahl = Farbwahl(File(kontext.filesDir, "farbschema"))
 
     /** Rückgängig für Bildschirme, die nach dem Umzug zugehen. */
     val quittungen = Quittungen()

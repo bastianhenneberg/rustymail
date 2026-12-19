@@ -47,6 +47,7 @@ import de.rustymail.app.postfach.Ordnerwahl
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.langeZeit
+import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Adresse
 import de.rustymail.kern.Koerper
 import de.rustymail.kern.NachrichtAnsicht
@@ -106,7 +107,7 @@ private fun Kopfleiste(
                 Icon(
                     Icons.Filled.Star,
                     contentDescription = if (markiert) "Markierung entfernen" else "Markieren",
-                    tint = with(MaterialTheme.colorScheme) { if (markiert) primary else onSurfaceVariant },
+                    tint = if (markiert) zusatzfarben.stern else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             IconButton(onClick = aktionen::archivieren) { Icon(Symbole.Archiv, contentDescription = "Archivieren") }
