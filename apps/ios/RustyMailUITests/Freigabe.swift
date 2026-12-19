@@ -13,7 +13,7 @@ final class Freigabe: XCTestCase {
         let passwort = try testpasswort()
         let app = frischStarten()
         greenmailEintragen(app, passwort: passwort)
-        app.buttons["anlegen"].tap()
+        anlegen(app)
         let meldung = app.staticTexts["einrichtenMeldung"]
         warten(meldung, 60, "Die Ablehnung")
         XCTAssertTrue(meldung.label.contains("invalid peer certificate"), "Keine Zertifikatsablehnung: \(meldung.label)")
