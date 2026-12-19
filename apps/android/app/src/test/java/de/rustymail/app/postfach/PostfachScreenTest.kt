@@ -1,14 +1,12 @@
 package de.rustymail.app.postfach
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
+import de.rustymail.app.aktualisierung.Installationsstand
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
@@ -224,23 +224,15 @@ class PostfachScreenTest {
     }
 
     @Test
-    fun eine_neuere_fassung_steht_ueber_der_liste_und_oeffnet_ihr_apk() {
-        val adressen = mutableListOf<String>()
-        val oeffner =
-            object : UriHandler {
-                override fun openUri(uri: String) {
-                    adressen += uri
-                }
-            }
+    fun eine_neuere_fassung_steht_ueber_der_liste() {
         compose.setContent {
-            CompositionLocalProvider(LocalUriHandler provides oeffner) {
-                PostfachScreen(zustand, aktionen, Fassung(0, 2, 0))
+            PostfachScreen(zustand, aktionen) {
+                Aktualisierungshinweis(Fassung(0, 2, 0), Installationsstand.Ruht, { true }, {}, {})
             }
         }
-        compose.onNodeWithText("Neue Version 0.2.0").assertIsDisplayed()
-        compose.onNodeWithText("Alt").assertIsDisplayed()
-        compose.onNodeWithText("Herunterladen").performClick()
-        assertEquals(listOf(Fassung(0, 2, 0).apk), adressen)
+        val hinweis = compose.onNodeWithText("Neue Version 0.2.0").assertIsDisplayed()
+        val zeile = compose.onNodeWithText("Alt").assertIsDisplayed()
+        assertTrue(hinweis.getBoundsInRoot().bottom <= zeile.getBoundsInRoot().top)
     }
 
     @Test
@@ -248,7 +240,7 @@ class PostfachScreenTest {
         compose.setContent { PostfachScreen(zustand, aktionen) }
         compose.onNodeWithText("Alt").assertIsDisplayed()
         compose.onNodeWithText("Neue Version", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Herunterladen").assertDoesNotExist()
+        compose.onNodeWithText("Aktualisieren").assertDoesNotExist()
     }
 
     @Test

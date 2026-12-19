@@ -53,8 +53,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import de.rustymail.app.aktualisierung.Aktualisierungshinweis
-import de.rustymail.app.aktualisierung.Fassung
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Gesundheit
 import de.rustymail.kern.KontoAnsicht
@@ -67,7 +65,7 @@ import kotlinx.coroutines.launch
 fun PostfachScreen(
     zustand: PostfachZustand,
     aktionen: PostfachAktionen,
-    neuereFassung: Fassung? = null,
+    hinweis: @Composable () -> Unit = {},
 ) {
     val schublade = rememberDrawerState(DrawerValue.Closed)
     val bereich = rememberCoroutineScope()
@@ -106,7 +104,7 @@ fun PostfachScreen(
             snackbarHost = { SnackbarHost(leiste) },
         ) { innen ->
             Column(Modifier.padding(innen)) {
-                neuereFassung?.let { Aktualisierungshinweis(it) }
+                hinweis()
                 PullToRefreshBox(
                     isRefreshing = zustand.gleichtAb,
                     onRefresh = aktionen::aktualisieren,

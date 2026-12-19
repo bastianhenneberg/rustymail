@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Neue Post, solange die App läuft, aber nicht vorn ist (ab Android 13 zu erfragen). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Wach bleiben, solange die Anmeldeseite im Browser offen ist (AnmeldeDienst). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Neue Versionen aus der App heraus (aktualisierung/): Android fragt trotzdem
+         jedes Mal. Lint warnt wegen der Regeln von Google Play; dort gibt es die App nicht. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
     <!-- Keine Sicherung und kein Umzug: Die Zugangsdaten sind mit einem
          Schlüssel verschlüsselt, der den Keystore dieses Geräts nie verlässt. -->
     <application
@@ -28,6 +34,10 @@
             android:name=".kern.AnmeldeDienst"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+        <!-- Nur für Android: das Ergebnis der eigenen Installations-Session. -->
+        <receiver
+            android:name=".aktualisierung.Installationsmelder"
+            android:exported="false" />
         <!-- Rückkehr aus der Browser-Anmeldung (Google, Microsoft). Das Schema
              ist die App-Kennung: Der Testbau (.testserver) hat sein eigenes. -->
         <activity

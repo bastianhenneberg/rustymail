@@ -2,9 +2,14 @@ package de.rustymail.app
 
 import android.content.Context
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import de.rustymail.app.aktualisierung.Aktualisierung
+import de.rustymail.app.aktualisierung.ApkLaden
+import de.rustymail.app.aktualisierung.Installation
+import de.rustymail.app.aktualisierung.Uebergabe
+import de.rustymail.app.aktualisierung.ablehnung
 import de.rustymail.app.aktualisierung.releaseListe
 import de.rustymail.app.kern.AnmeldeDienst
 import de.rustymail.app.kern.Benachrichtigungen
@@ -28,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -58,12 +64,7 @@ class AppGraph(
         Browserlauf(
             kern,
             lauscher = { RustLauscher.oeffnen("${kontext.packageName}://anmeldung", io) },
-            vorn = {
-                ProcessLifecycleOwner
-                    .get()
-                    .lifecycle.currentStateFlow
-                    .first { it.isAtLeast(Lifecycle.State.STARTED) }
-            },
+            vorn = ::aufVornWarten,
             wachHalten = { AnmeldeDienst.wachHalten(kontext) },
         )
 
@@ -92,6 +93,24 @@ class AppGraph(
             bereich = bereich,
             uhr = SystemClock::elapsedRealtime,
         ) { releaseListe(io) }
+
+    /** Gibt die neue Fassung an Android und hört dessen Antwort. */
+    val uebergabe = Uebergabe(kontext, io, vorn = ::aufVornWarten)
+
+    /** Lädt und installiert die neue Fassung, wenn jemand „Aktualisieren“ antippt. */
+    val installation =
+        Installation(
+            bereich = bereich,
+            laden =
+                ApkLaden(
+                    ordner = File(kontext.cacheDir, "aktualisierung"),
+                    io = io,
+                    // Räumt dafür, wenn nötig, den Cache anderer Apps.
+                    reservieren = kontext.getSystemService(StorageManager::class.java)::allocateBytes,
+                )::laden,
+            ablehnung = { apk -> withContext(io) { kontext.packageManager.ablehnung(apk, kontext.packageName) } },
+            uebergeben = uebergabe::uebergeben,
+        )
 
     /** Ob neue Post sich meldet — wie die Darstellung eine eigene Datei. */
     val benachrichtigungen = Benachrichtigungen(File(kontext.filesDir, "benachrichtigungen"))
@@ -127,6 +146,13 @@ class AppGraph(
                 // Beim nächsten Start weiter.
             }
         }
+    }
+
+    private suspend fun aufVornWarten() {
+        ProcessLifecycleOwner
+            .get()
+            .lifecycle.currentStateFlow
+            .first { it.isAtLeast(Lifecycle.State.STARTED) }
     }
 
     private companion object {
