@@ -1388,6 +1388,22 @@ impl Kern {
 }
 
 impl Kern {
+    /// Gleicht „Gesendet“ ab, sofern die Ordnerliste (`ordner`) ihn genannt
+    /// hat — daraus kommen die eigenen Antworten eines Gesprächs. Ein
+    /// Ordner, den nie jemand öffnet, würde sonst nie abgeglichen.
+    /// `false`: Es ist (noch) keiner bekannt.
+    ///
+    /// Nicht über UniFFI: Die mobilen Apps implementieren die Schnittstelle
+    /// des Kerns selbst (`HintergrundKern`), jede neue exportierte Methode
+    /// bräche sie. Sie gleichen „Gesendet“ über den Beobachter ab.
+    pub async fn gesendet_abgleichen(&self, konto_id: String) -> Ergebnis<bool> {
+        let Some(gesendet) = self.postbuch.gesendet(&konto_id) else {
+            return Ok(false);
+        };
+        self.abgleichen(gesendet).await?;
+        Ok(true)
+    }
+
     /// Der Weg von `suchen_auf_server` mit einem gegebenen Backend.
     async fn suchen_bei(
         &self,
