@@ -1,6 +1,7 @@
 #!/bin/sh
 # Baut den Rust-Kern für den iOS-Simulator, erzeugt seine Swift-Bindings, baut
-# die App und lässt ihre Prüfungen laufen. Nur auf einem Mac mit Xcode.
+# die App und lässt ihre Prüfungen laufen. Für echte Geräte baut `ipa` ein
+# unsigniertes Paket. Nur auf einem Mac mit Xcode.
 #
 #   ./build.sh                     Kern, App bauen, Unit-Tests
 #   ./build.sh kern                nur Kern und Bindings
@@ -17,13 +18,22 @@
 #                                  Editors, z. B. EditorRundgang/test3Schmal).
 #   ./build.sh --testserver gesendet  Eine eben an sich selbst gesendete Mail
 #                                  öffnet sich beim ersten Tipp (#1875).
+#   ./build.sh --testserver nachzug   Kreise, Gesprächsstapel, Original und
+#                                  Farbschema (#11653). Die Post dazu liefert
+#                                  docs/nachzug_testpost.py ein.
+#   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
+#                                  build/RustyMail.ipa. Wer sie installiert,
+#                                  signiert mit der eigenen Apple-ID und
+#                                  eigener Bundle-ID: docs/ios-installieren.md.
+#   ./build.sh geraetekern         Nur der Kern fürs Gerät, um danach aus Xcode
+#                                  auf das eigene iPhone zu bauen.
 #
 # Umgebung: DEVELOPER_DIR (Vorgabe /Applications/Xcode.app/Contents/Developer),
 # RUSTYMAIL_GERAET (Name des eigenen Simulators, Vorgabe „RustyMail iPhone“),
 # für rundgang/freigabe RUSTYMAIL_TEST_PASSWORT (GreenMail-Benutzer).
 #
-# Nur Simulator: Für ein Gerät brauchte es aarch64-apple-ios und eine Signatur,
-# beides ist nicht Teil dieses Baus.
+# `ipa` und `geraetekern` lassen den Kern fürs Gerät in Kern/build liegen. Für
+# den Simulator danach wieder mit `kern` beginnen.
 set -eu
 hier=$(cd "$(dirname "$0")" && pwd)
 wurzel=$(cd "$hier/../.." && pwd)
@@ -37,7 +47,8 @@ if [ "${1:-}" = "--testserver" ]; then
 fi
 [ $# -eq 0 ] && set -- kern bauen testen
 
-ziel=aarch64-apple-ios-sim
+simulator=aarch64-apple-ios-sim
+geraeteziel=aarch64-apple-ios
 # Derselbe Mindeststand wie im Xcode-Projekt — sonst baut cc die C-Teile
 # (ring, SQLite) für das neueste SDK, und der Linker warnt bei jeder Datei.
 export IPHONEOS_DEPLOYMENT_TARGET=18.0
@@ -60,12 +71,16 @@ abgeleitet="$hier/build/DerivedData"
 ergebnisse="$hier/build/ergebnisse"
 mkdir -p "$ergebnisse"
 
+# $1 = Rust-Ziel, $2 = debug oder release.
 kern() {
+    ziel=$1
     cd "$wurzel"
     rustup target list --installed | grep -qx "$ziel" || rustup target add "$ziel"
+    fassung=""
+    [ "$2" = release ] && fassung="--release"
     # shellcheck disable=SC2086
-    cargo build -q -p mail-ffi --lib --target "$ziel" $merkmale
-    bibliothek="$CARGO_TARGET_DIR/$ziel/debug/libmail_ffi.a"
+    cargo build -q -p mail-ffi --lib --target "$ziel" $fassung $merkmale
+    bibliothek="$CARGO_TARGET_DIR/$ziel/$2/libmail_ffi.a"
     # Nie Bindings aus einem früheren Lauf: Sie müssen zur Bibliothek passen,
     # sonst scheitert der erste Aufruf an den Prüfsummen.
     gen="$hier/build/uniffi"
@@ -114,6 +129,31 @@ xcb() {
         $xc_fassung "$@" "$aktion"
 }
 
+# Die App fürs Gerät, ohne Signatur: kein Team, kein Profil, keine Rechte. Das
+# Signieren übernimmt das Werkzeug, mit dem sie installiert wird.
+ipa() {
+    geraetebau="$hier/build/DerivedDataGeraet"
+    xcodebuild -project "$hier/RustyMail.xcodeproj" -scheme RustyMail -configuration Release \
+        -destination generic/platform=iOS -derivedDataPath "$geraetebau" -quiet \
+        CODE_SIGNING_ALLOWED=NO build
+    app="$geraetebau/Build/Products/Release-iphoneos/RustyMail.app"
+    # Ein Profil oder eine fremde Signatur darin bände das Paket an ein Team.
+    if [ -e "$app/embedded.mobileprovision" ] || [ -e "$app/_CodeSignature" ]; then
+        echo "ipa: $app ist signiert oder trägt ein Profil" >&2
+        exit 1
+    fi
+    architektur=$(xcrun lipo -archs "$app/RustyMail")
+    [ "$architektur" = arm64 ] || { echo "ipa: arm64 erwartet, ist $architektur" >&2; exit 1; }
+    packen="$hier/build/ipa"
+    rm -rf "$packen" "$hier/build/RustyMail.ipa"
+    mkdir -p "$packen/Payload"
+    cp -R "$app" "$packen/Payload/"
+    (cd "$packen" && zip -qry "$hier/build/RustyMail.ipa" Payload)
+    rm -rf "$packen"
+    echo "Paket: $hier/build/RustyMail.ipa ($(du -h "$hier/build/RustyMail.ipa" | cut -f1), $architektur, unsigniert)"
+    shasum -a 256 "$hier/build/RustyMail.ipa"
+}
+
 # Prüfungen: was durchlief und was nicht, aus dem Ergebnisbündel.
 zusammenfassung() {
     xcrun xcresulttool get test-results summary --path "$1" | /usr/bin/python3 -c '
@@ -127,7 +167,16 @@ for f in s.get("testFailures", []):
 
 for schritt in "$@"; do
     case "$schritt" in
-    kern) kern ;;
+    kern) kern "$simulator" debug ;;
+    geraetekern | ipa)
+        # Der Testbau prüft keine Zertifikate und gehört auf kein Telefon.
+        if [ "$testserver" = true ]; then
+            echo "$schritt nur OHNE --testserver" >&2
+            exit 2
+        fi
+        kern "$geraeteziel" release
+        [ "$schritt" = geraetekern ] || ipa
+        ;;
     bauen)
         xcb build -quiet
         echo "Gebaut: $(ls -d "$abgeleitet"/Build/Products/Debug-iphonesimulator/*.app)"
@@ -138,7 +187,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet)
+    rundgang | freigabe | editor | gesendet | nachzug)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -151,6 +200,7 @@ for schritt in "$@"; do
         rundgang) test_name=Rundgang ;;
         freigabe) test_name=Freigabe ;;
         gesendet) test_name=GesendetRundgang ;;
+        nachzug) test_name=${RUSTYMAIL_UITEST:-NachzugRundgang} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
