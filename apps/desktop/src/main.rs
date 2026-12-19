@@ -50,6 +50,7 @@ macro_rules! taste {
 
 mod absenderbild;
 mod benachrichtigung;
+mod bilderfreigabe;
 mod browseranmeldung;
 mod editor;
 mod entwuerfe;
@@ -1215,8 +1216,11 @@ struct Postfach {
     gefaltet: HashMap<String, (Option<Dokument>, Option<Dokument>)>,
     /// Geladene Bilder, je Nachricht und Quelle.
     bilder: HashMap<(String, String), Arc<Image>>,
-    /// Nachrichten, für die externe Bilder ausdrücklich erlaubt wurden.
+    /// Nachrichten, deren externe Bilder laden dürfen: angeklickt, oder
+    /// der Absender ist freigegeben.
     fremdbilder: HashSet<String>,
+    /// Absender, deren Bilder ohne Nachfrage laden (`bilderfreigabe.rs`).
+    bilderfreigaben: bilderfreigabe::Bilderfreigaben,
     /// Ein angeklickter Verweis, der auf Bestätigung wartet.
     verweis_frage: Option<verweis::Rueckfrage>,
     /// Die Originalansicht, in der gerade Text markiert ist.
@@ -1358,6 +1362,7 @@ impl Postfach {
             gefaltet: HashMap::new(),
             bilder: HashMap::new(),
             fremdbilder: HashSet::new(),
+            bilderfreigaben: Default::default(),
             verweis_frage: None,
             auswahl_original: None,
             ziehen: None,
@@ -2063,6 +2068,7 @@ impl Postfach {
                     tracing::info!(anzahl = neue.len(), "Gespräch nachgezogen");
                 }
                 dies.inline_bilder_laden(&neue, window, cx);
+                dies.bilderstand_holen(window, cx);
                 cx.notify();
             },
         );
@@ -2498,6 +2504,7 @@ impl Postfach {
         self.gefaltet.clear();
         self.bilder.clear();
         self.fremdbilder.clear();
+        self.bilderstand_leeren();
         self.verweis_frage = None;
         self.auswahl_original = None;
         self.ziehen = None;
@@ -2556,6 +2563,7 @@ impl Postfach {
                     .collect();
                 self.nachrichten = nachrichten;
                 self.inline_bilder_laden(&alle, window, cx);
+                self.bilderstand_holen(window, cx);
 
                 // Geöffnet heisst gelesen — aber nur, was vorher ungelesen
                 // war. Sonst landet bei jedem Öffnen ein überflüssiger
@@ -3368,6 +3376,7 @@ impl Postfach {
         self.schreiben_schliessen(window, cx);
         self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
         self.schriftauswahl_anlegen(window, cx);
+        self.bilderfreigaben_lesen(window, cx);
         self.signaturformular.leeren(window, cx);
         let Some(konto_id) = konto_id else {
             self.felder.leeren(window, cx);
@@ -4983,42 +4992,7 @@ impl Postfach {
             vorspann = vorspann.child(ablage);
         }
 
-        // Externe Bilder: erst auf Wunsch. Inline-Bilder zählen nicht. Die
-        // Leiste geht über die ganze Breite, wie die Inhaltsleiste in
-        // Thunderbird und Outlook.
-        let fremde = self.fremde_bildquellen(nachricht).len();
-        let bilderleiste = (fremde > 0 && !self.fremdbilder.contains(&nachricht.id)).then(|| {
-            let id = nachricht.id.clone();
-            h_flex()
-                .w_full()
-                .gap_3()
-                .px_8()
-                .py_2()
-                .items_center()
-                .border_t_1()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .child(
-                    div().flex_1().min_w_0().whitespace_normal().child(leise(
-                        if fremde == 1 {
-                            "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
-                        } else {
-                            format!("{fremde} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.")
-                        },
-                        cx,
-                    )),
-                )
-                .child(
-                    Button::new(("bilder", stelle))
-                        .outline()
-                        .xsmall()
-                        .label("Bilder laden")
-                        .on_click(cx.listener(move |dies, _, window, cx| {
-                            dies.fremdbilder_erlauben(id.clone(), window, cx)
-                        })),
-                )
-        });
-
+        let bilderleiste = self.bilderleiste(stelle, nachricht, cx);
         let falte = self.faltleiste(stelle, nachricht, cx);
         let mail = match &nachricht.koerper {
             mail_core::Koerper::Html { .. } if im_original => v_flex()
@@ -5861,6 +5835,7 @@ impl Postfach {
             return div().into_any_element();
         };
         let browser_block = self.browser_block(einstellungen, cx);
+        let bilderfreigaben = self.bilderfreigaben_zeigen(cx);
         let signatur_block = self.signatur_einstellungen(
             einstellungen.konto_id.as_deref(),
             &self.felder.signatur,
@@ -6043,7 +6018,9 @@ impl Postfach {
             "Wenn das Fenster nicht vorn ist: Absender und Betreff neuer Mails im Eingang.",
             cx,
         ));
-        liste = liste.child(benachrichtigungen);
+        liste = liste
+            .child(benachrichtigungen)
+            .child(bilderfreigaben);
 
         // Das Formular
         let feld = |beschriftung: String, zustand: &Entity<InputState>, cx: &App| {
@@ -6337,7 +6314,16 @@ impl Postfach {
             .flex_1()
             .h_full()
             .items_start()
-            .child(liste)
+            // Mit den Bilderfreigaben kann die Spalte länger werden als das
+            // Fenster.
+            .child(
+                div()
+                    .id("einstellungen-liste")
+                    .flex_shrink_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .child(liste.min_h_full()),
+            )
             .child(
                 div()
                     .id("einstellungen-formular")
