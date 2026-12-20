@@ -17,6 +17,8 @@ crates/mail-proto    IMAP/SMTP und JMAP hinter EINEM Vertrag
 crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
+crates/mail-beweis   Absenderprüfung für Dienste: Beweist eine Mail ihre Herkunft?
+                     (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
@@ -84,6 +86,10 @@ dauerhaften Loch führt, liegt der ungeprüfte TLS-Weg hinter dem Feature
 in einem Release-Build existiert dieser Code nicht. Eine Flagge an einer
 Funktion hätte gereicht, um ihn versehentlich zu setzen; ein Feature muss
 jemand in eine `Cargo.toml` schreiben.
+
+Der lückenlose Eingang (`mail_core::eingang`) hat eigene Container, weil sein
+Test GreenMail zurücksetzt. Aufruf im Kopf von
+`crates/mail-core/tests/eingang_gegen_server.rs`.
 
 ### Gegen einen echten Server testen
 
@@ -244,6 +250,21 @@ GreenMail nimmt als XOAUTH2-Token das Passwort des Nutzers:
 ```sh
 cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads=1
 ```
+
+## Eingang ab einer Stelle (für Dienste)
+
+`mail_core::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
+Eingangs, auch nach langer Pause. Neben `neue_post` gibt es das, weil jenes
+beim ersten Abgleich schweigt und der Abgleich nur das neueste Fenster liest.
+Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert.
+
+Der Dienst hält eine `Eingangsstelle` und speichert sie selbst; die Datenbank
+der App bleibt unberührt. Sie trennt, bis wohin der Server befragt ist
+(`marke`), was davon noch aussteht (`offen`) und was erledigt ist
+(`bekannte`). Eine Runde ohne neue Post kostet rund 600 Byte, gleich wie voll
+der Eingang ist (IMAP: ein `EXAMINE`; JMAP: ein `Email/changes`). Nummeriert
+der Server neu (UIDVALIDITY), erkennt der Kern erledigte Mails an ihren
+Kopfzeilen wieder.
 
 ## Entwürfe und Signatur
 
