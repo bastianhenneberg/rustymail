@@ -116,6 +116,22 @@ mit dem signierten R8-Release in Emulatoren mit Android 10, 11 und 16:
   Emulator mit Google-Play-Image prüfen, ohne Konto, und nach einer Stunde noch
   einmal: Google ändert sein Urteil.
 
+### Tresor: Der Keystore scheitert auch vorübergehend
+
+Der Keystore hat wenige Plätze für laufende Vorgänge. Sind sie belegt, verdrängt
+er einen, und ein einwandfreies Geheimnis ist einmal nicht lesbar:
+`IllegalBlockSizeException`, dahinter `KeyStoreException: Invalid operation
+handle` (gemessen im Emulator: Android 11 ab 16, Android 16 ab 32 gleichzeitigen
+Vorgängen). Bis #1942 gab der Tresor dann sofort auf, und das Konto blieb
+leer, bis jemand es wechselte.
+
+- `DateiTresor` fragt den Keystore nacheinander und nach einem Fehler bis zu
+  fünfmal erneut, zusammen gut anderthalb Sekunden. Bei falschem Schlüssel
+  (`AEADBadTagException`) nicht: Da hilft nur ein neues Passwort.
+- Jeder gescheiterte Versuch steht samt Ursache im Logcat, Marke `RustyMail`.
+- Dauert es länger, lädt sich das gezeigte Konto nach, sobald der Hintergrund
+  es erreicht (`leeresNachladen`).
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie

@@ -273,6 +273,7 @@ class PostfachViewModel(
         when (ereignis) {
             is Ereignis.AbgleichFertig -> {
                 blaettern.wiederErreichbar(ereignis.ordnerId)
+                leeresNachladen(ereignis.kontoId)
                 if (ereignis.geaendert && ereignis.kontoId == stand.kontoId) {
                     versuchen {
                         if (ereignis.ordnerId == stand.ordnerId) lokalLesen()
@@ -377,6 +378,16 @@ private fun MutableStateFlow<PostfachZustand>.zeigen(
             laedt = false,
         )
     }
+}
+
+/**
+ * Liess sich das gezeigte Konto nicht öffnen (schon die Ordnerliste scheiterte)
+ * und kommt der Hintergrund jetzt durch: nachladen, statt auf einen Kontowechsel
+ * zu warten (#1942).
+ */
+private fun PostfachViewModel.leeresNachladen(kontoId: String) {
+    val stand = zustand.value
+    if (stand.kontoId == kontoId && stand.ordner.isEmpty() && !stand.laedt) kontoWaehlen(kontoId)
 }
 
 /** Der Eingang, auf den eine Benachrichtigung zeigt — samt seinem Konto. */
