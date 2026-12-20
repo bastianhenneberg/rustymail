@@ -234,14 +234,14 @@ private fun Liste(
             letzte >= liste.layoutInfo.totalItemsCount - NACHLADEN_AB
         }
     }
-    LaunchedEffect(amEnde, zustand.weitereMarke) { if (amEnde) aktionen.mehr() }
+    LaunchedEffect(amEnde, zustand.weitereMarke, zustand.nachschub, zustand.laedt) { if (amEnde) aktionen.mehr() }
     ObenBleiben(liste, zustand)
     when {
         zustand.laedt && zustand.zeilen.isEmpty() -> {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
-        zustand.zeilen.isEmpty() -> {
+        zustand.zeilen.isEmpty() && zustand.listenende == null -> {
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 Text(
                     leerHinweis(zustand),
@@ -279,6 +279,9 @@ private fun Liste(
                         Wischbar(zeile.threadId, aktionen) { zeichnen() }
                     }
                     HorizontalDivider()
+                }
+                zustand.listenende?.let { ende ->
+                    item(key = "ende") { Endzeile(ende, zustand.nachschub, aktionen::aeltereHolen) }
                 }
             }
         }

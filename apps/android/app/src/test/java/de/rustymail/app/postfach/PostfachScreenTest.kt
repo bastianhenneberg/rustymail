@@ -50,6 +50,7 @@ class PostfachScreenTest {
 
     private val geoeffnet = mutableListOf<String>()
     private var einstellungen = 0
+    private var geholt = 0
     private val gewaehlt = mutableListOf<String>()
 
     private val aktionen =
@@ -66,6 +67,10 @@ class PostfachScreenTest {
 
             override fun sortieren(sortierung: Sortierung) {
                 sortiert += sortierung
+            }
+
+            override fun aeltereHolen() {
+                geholt++
             }
 
             override fun aktualisieren() = Unit
@@ -378,6 +383,33 @@ class PostfachScreenTest {
         compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertIsDisplayed()
         stand = stand.copy(aeltereBeimServer = false)
         compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aelteste_zuerst_bietet_aeltere_vom_server_an() {
+        val stand = zustand.copy(aeltereBeimServer = true, sortierung = Sortierung.AELTESTE_ZUERST)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Ältere vom Server holen").performClick()
+        assertEquals(1, geholt)
+    }
+
+    @Test
+    fun das_ende_der_liste_sagt_wie_es_weitergeht() {
+        val amEnde = zustand.copy(aeltereBeimServer = true, nachschub = Nachschub.Bereit)
+        var stand by mutableStateOf(amEnde)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Ältere Mails werden geholt …").assertIsDisplayed()
+
+        stand = amEnde.copy(nachschub = Nachschub.Gescheitert("Der Server antwortet unerwartet: NO"))
+        compose.onNodeWithText("Nicht geholt: Der Server antwortet unerwartet: NO").assertIsDisplayed()
+        compose.onNodeWithText("Erneut versuchen").performClick()
+        assertEquals(1, geholt)
+
+        stand = amEnde.copy(nachschub = Nachschub.Offline)
+        compose.onNodeWithText("Offline. Ältere Mails liegen auf dem Server.").assertIsDisplayed()
+
+        stand = amEnde.copy(aeltereBeimServer = false, geblaettert = true)
+        compose.onNodeWithText("Keine älteren Mails in diesem Ordner.").assertIsDisplayed()
     }
 
     @Test

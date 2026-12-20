@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -118,12 +119,12 @@ internal fun Filterleiste(
             }
         }
         if (zustand.aeltereBeimServer && !zustand.laedt) {
-            Text(
-                "Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Nachholhinweis(zustand.nachschub, aktionen::aeltereHolen)
+            }
         }
     }
 }
