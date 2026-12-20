@@ -155,6 +155,11 @@ final class NachholRundgang: XCTestCase {
     @MainActor
     private func waehlen(_ name: String, _ app: XCUIApplication) {
         app.buttons["listenmenue"].tap()
+        warten(app.buttons["Ungelesen"], 10, "Das Menü")
+        // Bei grosser Schrift ist es auf dem iPhone SE höher als sein Fenster.
+        for _ in 0..<3 where !(app.buttons[name].exists && app.buttons[name].isHittable) {
+            app.buttons["Ungelesen"].swipeUp(velocity: .slow)
+        }
         warten(app.buttons[name], 10, "„\(name)“ im Menü")
         sleep(1) // Ein Menü, das noch aufgeht, schluckt den Tipp.
         app.buttons[name].tap()
