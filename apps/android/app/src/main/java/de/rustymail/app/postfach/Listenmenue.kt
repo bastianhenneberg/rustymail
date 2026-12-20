@@ -150,6 +150,7 @@ internal fun leerHinweis(zustand: PostfachZustand): String {
         zustand.istEntwuerfe -> "Keine Entwürfe."
         zustand.filter == Listenfilter.UNGELESEN -> "Keine ungelesenen Mails in $ordner."
         zustand.filter == Listenfilter.MARKIERT -> "Keine markierten Mails in $ordner."
+        zustand.filter == Listenfilter.MIT_ANHANG -> "Keine Mails mit Anhang in $ordner."
         else -> "Keine Nachrichten in diesem Ordner."
     }
 }
@@ -159,6 +160,7 @@ private fun filterName(filter: Listenfilter): String =
         Listenfilter.ALLE -> "Alle"
         Listenfilter.UNGELESEN -> "Ungelesen"
         Listenfilter.MARKIERT -> "Markiert"
+        Listenfilter.MIT_ANHANG -> "Mit Anhang"
     }
 
 private fun sortierungName(sortierung: Sortierung): String =
