@@ -242,6 +242,13 @@ impl ImapBackend {
         }
     }
 
+    /// Nur für Tests: als wäre die Verbindung lange nicht benutzt worden.
+    #[cfg(feature = "test-support")]
+    pub fn war_lange_still(&self) {
+        let jetzt = std::time::Instant::now();
+        *self.zuletzt.lock().expect("Sperre") = jetzt - 2 * STILLE_PRUEFEN_NACH;
+    }
+
     #[cfg(feature = "test-support")]
     pub fn mit_nachholfrist(mut self, frist: std::time::Duration) -> Self {
         self.nachholfrist = frist;
@@ -397,12 +404,18 @@ impl ImapBackend {
             .map(|zuletzt| zuletzt.elapsed() > STILLE_PRUEFEN_NACH)
             .unwrap_or(true);
         if still {
-            if let Some(sitzung) = sperre.as_mut() {
+            // Herausgenommen: Bricht jemand das Warten ab, ist die Sitzung mit
+            // der offenen Antwort weg statt für den nächsten Befehl da.
+            if let Some(mut sitzung) = sperre.take() {
+                // Auf eine halb offene Verbindung (Netzwechsel, abgelaufenes
+                // NAT) kommt nie eine Antwort, auch kein Fehler.
+                let antwort = tokio::time::timeout(self.nachholfrist / 3, sitzung.noop()).await;
                 // `noop()` meldet Ok, auch wenn der Server längst aufgelegt
                 // hat (siehe `Wache`). Erst die Wache weiss es.
-                if sitzung.noop().await.is_err() || sitzung.get_ref().zu {
+                if matches!(antwort, Ok(Ok(_))) && !sitzung.get_ref().zu {
+                    *sperre = Some(sitzung);
+                } else {
                     tracing::debug!(host = %self.zugang.host, "IMAP-Verbindung war weg, neu anmelden");
-                    *sperre = None;
                 }
             }
         }
@@ -1009,15 +1022,20 @@ impl Kontobackend for ImapBackend {
         nochmal: &HashSet<String>,
         anzahl: u32,
     ) -> Ergebnis<Nachschub> {
+        let keine_antwort =
+            || Protokollfehler::NichtErreichbar("Der Server antwortet nicht".to_owned());
+        // Auch das Warten auf die Sitzung zählt: Vielleicht hängt ein anderer
+        // Befehl an ihr.
+        drop(
+            tokio::time::timeout(self.nachholfrist, self.sitzung())
+                .await
+                .map_err(|_| keine_antwort())??,
+        );
         mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
             let holen = fehlende_holen(sitzung, pfad, bekannte, nochmal, anzahl);
             tokio::time::timeout(self.nachholfrist, holen)
                 .await
-                .unwrap_or_else(|_| {
-                    Err(Protokollfehler::NichtErreichbar(
-                        "Der Server antwortet nicht".to_owned(),
-                    ))
-                })
+                .unwrap_or_else(|_| Err(keine_antwort()))
         })
     }
 

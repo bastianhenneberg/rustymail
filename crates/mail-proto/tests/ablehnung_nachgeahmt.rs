@@ -154,3 +154,21 @@ async fn verstummt_der_server_endet_das_nachholen_trotzdem() {
     // eigene Antwort.
     assert!(backend.eigene_schluesselwoerter("INBOX").await.is_ok());
 }
+
+/// Nach einem Netzwechsel steht die alte Verbindung nur noch hier: Auf NOOP
+/// kommt nichts, kein Fehler. Eine neue Anmeldung geht.
+#[tokio::test]
+async fn eine_halb_offene_verbindung_wird_ersetzt() {
+    let port = imap_mit(&[], &["NOOP"]).await;
+    let backend = backend(port).mit_nachholfrist(std::time::Duration::from_millis(600));
+    backend
+        .eigene_schluesselwoerter("INBOX")
+        .await
+        .expect("erste Verbindung");
+    backend.war_lange_still();
+    let frage = backend.eigene_schluesselwoerter("INBOX");
+    tokio::time::timeout(std::time::Duration::from_secs(5), frage)
+        .await
+        .expect("hängt nicht")
+        .expect("neu angemeldet");
+}
