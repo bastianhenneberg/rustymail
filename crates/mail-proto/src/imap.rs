@@ -203,7 +203,13 @@ pub struct ImapBackend {
     /// Verbindungen (RFC 9051 erlaubt das nach 30 Minuten, manche früher),
     /// und das merkt man erst am nächsten Befehl — als Fehler.
     zuletzt: std::sync::Mutex<std::time::Instant>,
+    nachholfrist: std::time::Duration,
 }
+
+/// So lange darf ein Versuch dauern, Älteres nachzuholen. Davor sitzt jemand
+/// und sieht die Ladezeile; verstummt der Server mitten in der Antwort,
+/// drehte sie sich sonst für immer. 200 Kopfzeilen sind rund 90 KB.
+const NACHHOLFRIST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Nach so langer Stille wird die Verbindung vor dem nächsten Befehl mit
 /// NOOP geprüft. Kürzer kostet bei jedem Klick eine Rundreise, länger lässt
@@ -218,6 +224,7 @@ impl ImapBackend {
             vertrauen: Vertrauen::Plattform,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
+            nachholfrist: NACHHOLFRIST,
         }
     }
 
@@ -231,7 +238,14 @@ impl ImapBackend {
             vertrauen: Vertrauen::Ungeprueft,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
+            nachholfrist: NACHHOLFRIST,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn mit_nachholfrist(mut self, frist: std::time::Duration) -> Self {
+        self.nachholfrist = frist;
+        self
     }
 
     /// Holt das Zugriffstoken vor jeder Anmeldung hier, statt das feste
@@ -995,52 +1009,15 @@ impl Kontobackend for ImapBackend {
         nochmal: &HashSet<String>,
         anzahl: u32,
     ) -> Ergebnis<Nachschub> {
-        let neueste = bekannte
-            .iter()
-            .filter_map(|kennung| kennung.parse::<u32>().ok())
-            .max();
         mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
-            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
-            let uidvalidity = postfach.uid_validity;
-            let mut uids: Vec<u32> = Vec::new();
-            let mut bis = neueste.unwrap_or(0);
-            let mut breite = bekannte.len() as u32 + 2 * anzahl;
-            let (mut fehlt, mut vollstaendig) = (Vec::new(), true);
-            while bis > 0 {
-                let ab = bis.saturating_sub(breite).max(1);
-                let mut fenster = uids_finden(sitzung, &format!("UID {ab}:{bis}")).await?;
-                fenster.sort_unstable_by(|links, rechts| rechts.cmp(links));
-                uids.extend(fenster);
-                (fehlt, vollstaendig) =
-                    was_fehlt(uids.iter().map(u32::to_string), bekannte, nochmal, anzahl);
-                if !vollstaendig {
-                    break;
-                }
-                bis = ab - 1;
-                breite = breite.saturating_mul(2);
-            }
-
-            let mut holen: Vec<u32> = fehlt.iter().filter_map(|uid| uid.parse().ok()).collect();
-            holen.sort_unstable();
-            let mut kopfzeilen = match holen.as_slice() {
-                [] => Vec::new(),
-                uids => kopfzeilen_holen(sitzung, uids).await?,
-            };
-            // Ein abgelehntes FETCH sieht aus wie ein leeres.
-            if kopfzeilen.is_empty() && !holen.is_empty() {
-                return Err(Protokollfehler::Unerwartet(
-                    "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
-                ));
-            }
-            vollstaendig &= kopfzeilen.len() == holen.len();
-            kopfzeilen.sort_by_key(|zeile| {
-                std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
-            });
-            Ok(Nachschub {
-                kopfzeilen,
-                vollstaendig,
-                uidvalidity,
-            })
+            let holen = fehlende_holen(sitzung, pfad, bekannte, nochmal, anzahl);
+            tokio::time::timeout(self.nachholfrist, holen)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(Protokollfehler::NichtErreichbar(
+                        "Der Server antwortet nicht".to_owned(),
+                    ))
+                })
         })
     }
 
@@ -2058,6 +2035,61 @@ async fn uid_suchen(
             _ => {}
         }
     }
+}
+
+/// Siehe `fehlende`, auf einer offenen Sitzung.
+async fn fehlende_holen(
+    sitzung: &mut Sitzung,
+    pfad: &str,
+    bekannte: &HashSet<String>,
+    nochmal: &HashSet<String>,
+    anzahl: u32,
+) -> Ergebnis<Nachschub> {
+    let neueste = bekannte
+        .iter()
+        .filter_map(|kennung| kennung.parse::<u32>().ok())
+        .max();
+    let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+    let uidvalidity = postfach.uid_validity;
+    let mut uids: Vec<u32> = Vec::new();
+    let mut bis = neueste.unwrap_or(0);
+    let mut breite = bekannte.len() as u32 + 2 * anzahl;
+    let (mut fehlt, mut vollstaendig) = (Vec::new(), true);
+    while bis > 0 {
+        let ab = bis.saturating_sub(breite).max(1);
+        let mut fenster = uids_finden(sitzung, &format!("UID {ab}:{bis}")).await?;
+        fenster.sort_unstable_by(|links, rechts| rechts.cmp(links));
+        uids.extend(fenster);
+        (fehlt, vollstaendig) =
+            was_fehlt(uids.iter().map(u32::to_string), bekannte, nochmal, anzahl);
+        if !vollstaendig {
+            break;
+        }
+        bis = ab - 1;
+        breite = breite.saturating_mul(2);
+    }
+
+    let mut holen: Vec<u32> = fehlt.iter().filter_map(|uid| uid.parse().ok()).collect();
+    holen.sort_unstable();
+    let mut kopfzeilen = match holen.as_slice() {
+        [] => Vec::new(),
+        uids => kopfzeilen_holen(sitzung, uids).await?,
+    };
+    // Ein abgelehntes FETCH sieht aus wie ein leeres.
+    if kopfzeilen.is_empty() && !holen.is_empty() {
+        return Err(Protokollfehler::Unerwartet(
+            "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
+        ));
+    }
+    vollstaendig &= kopfzeilen.len() == holen.len();
+    kopfzeilen.sort_by_key(|zeile| {
+        std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
+    });
+    Ok(Nachschub {
+        kopfzeilen,
+        vollstaendig,
+        uidvalidity,
+    })
 }
 
 /// `UID SEARCH` mit festen Schlüsseln. `uid_search` aus async-imap gibt für

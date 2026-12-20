@@ -138,7 +138,13 @@ impl Listenanfrage {
         }
         let sortierung = kern.sortierung(self.ordner_id.clone()).await?;
         let seite = kern
-            .gespraechsliste(self.ordner_id, self.filter, None, self.anzahl, self.behalten)
+            .gespraechsliste(
+                self.ordner_id,
+                self.filter,
+                None,
+                self.anzahl,
+                self.behalten,
+            )
             .await?;
         Ok(Liste { seite, sortierung })
     }

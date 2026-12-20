@@ -29,6 +29,11 @@ fn tls() -> TlsAcceptor {
 
 /// Ein Server mit den UIDs 1 bis 9, der Befehle mit diesen Anfängen ablehnt.
 async fn imap(abgelehnt: &'static [&'static str]) -> u16 {
+    imap_mit(abgelehnt, &[]).await
+}
+
+/// Und auf die mit diesen gar nicht antwortet.
+async fn imap_mit(abgelehnt: &'static [&'static str], stumm: &'static [&'static str]) -> u16 {
     let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
     let port = lauscher.local_addr().expect("Adresse").port();
     tokio::spawn(async move {
@@ -50,6 +55,9 @@ async fn imap(abgelehnt: &'static [&'static str]) -> u16 {
                         return;
                     };
                     let gross = rest.to_ascii_uppercase();
+                    if stumm.iter().any(|anfang| gross.starts_with(anfang)) {
+                        continue;
+                    }
                     let antwort = if abgelehnt.iter().any(|anfang| gross.starts_with(anfang)) {
                         format!("{marke} NO [SERVERBUG] gerade nicht\r\n")
                     } else if gross.starts_with("CAPABILITY") {
@@ -132,4 +140,17 @@ async fn abgelehnte_flaggen_loeschen_nichts() {
         .aenderungen("INBOX", &stand(), &bekannte)
         .await;
     assert!(matches!(antwort, Err(Protokollfehler::Unerwartet(_))));
+}
+
+#[tokio::test]
+async fn verstummt_der_server_endet_das_nachholen_trotzdem() {
+    let port = imap_mit(&[], &["UID SEARCH"]).await;
+    let backend = backend(port).mit_nachholfrist(std::time::Duration::from_millis(200));
+    let antwort = backend
+        .fehlende("INBOX", &uids(5..=9), &HashSet::new(), 200)
+        .await;
+    assert!(matches!(antwort, Err(Protokollfehler::NichtErreichbar(_))));
+    // Die halb gelesene Sitzung ist weg; die nächste Frage bekommt ihre
+    // eigene Antwort.
+    assert!(backend.eigene_schluesselwoerter("INBOX").await.is_ok());
 }

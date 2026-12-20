@@ -92,7 +92,7 @@ impl Blaettern {
     }
 }
 
-const OFFLINE: &str = "Offline. Ältere Mails liegen auf dem Server.";
+const OFFLINE: &str = "Offline. Ältere Mails fehlen noch.";
 
 impl Postfach {
     fn listenende(&self) -> Option<Listenende> {
