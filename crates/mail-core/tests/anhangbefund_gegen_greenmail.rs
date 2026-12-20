@@ -9,9 +9,9 @@
 mod hilfe;
 
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use hilfe::{Merker, Taschentresor};
+use hilfe::{Merker, Taschentresor, messen, zaehlende_leitung};
 use mail_core::{
     Anmeldeart, Einrichtung, Kern, Kontoentwurf, Listenfilter, Protokoll, Verbindungsdaten,
     Verschluesselung,
@@ -48,6 +48,10 @@ struct Aufbau {
 
 impl Aufbau {
     async fn neu(pfad: &str) -> Self {
+        Self::ueber(port(), pfad).await
+    }
+
+    async fn ueber(port: u16, pfad: &str) -> Self {
         let verzeichnis = tempfile::tempdir().expect("Verzeichnis");
         let kern = Kern::neu(
             Einrichtung {
@@ -65,7 +69,7 @@ impl Aufbau {
                 protokoll: Protokoll::Imap,
                 verbindung: Verbindungsdaten {
                     host: "localhost".into(),
-                    port: port(),
+                    port,
                     benutzer: BENUTZER.into(),
                     verschluesselung: Verschluesselung::Tls,
                     anmeldeart: Anmeldeart::Passwort,
@@ -298,7 +302,8 @@ async fn messung_nachtragen() {
         println!("RUSTYMAIL_MESSORDNER fehlt");
         return;
     };
-    let aufbau = Aufbau::neu(&pfad).await;
+    let (leitung, bytes) = zaehlende_leitung(port()).await;
+    let aufbau = Aufbau::ueber(leitung, &pfad).await;
     aufbau.abgleichen().await;
     while aufbau
         .kern
@@ -307,17 +312,13 @@ async fn messung_nachtragen() {
         .expect("Nachholen")
         .weitere_beim_server
     {}
-    for runde in 1..=5 {
-        let ruhig = Instant::now();
-        aufbau.abgleichen().await;
-        let ruhig = ruhig.elapsed();
+    for _ in 0..5 {
+        messen("ruhiger Abgleich", &bytes, aufbau.abgleichen()).await;
         let offen = aufbau.sql("UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0");
-        let beginn = Instant::now();
-        aufbau.abgleichen().await;
-        println!(
-            "Runde {runde}: {offen} Mails nachgetragen in {:.0} ms, ruhiger Abgleich {:.0} ms",
-            beginn.elapsed().as_secs_f64() * 1e3,
-            ruhig.as_secs_f64() * 1e3
-        );
+        messen(&format!("{offen} nachtragen"), &bytes, aufbau.abgleichen()).await;
     }
+    println!(
+        "{} mit Anhang",
+        aufbau.liste(Listenfilter::MitAnhang).await.len()
+    );
 }

@@ -11,18 +11,15 @@ mod hilfe;
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use hilfe::{Merker, Taschentresor};
+use hilfe::{Merker, Taschentresor, messen, zaehlende_leitung};
 use mail_core::{
     Anmeldeart, Einrichtung, Kern, Kontoentwurf, Listenfilter, Protokoll, Sortierung,
     Verbindungsdaten, Verschluesselung,
 };
 use mail_proto::imap::ImapBackend;
 use mail_proto::{Flagge, Kontobackend};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 
 const BENUTZER: &str = "nachholen";
 
@@ -271,44 +268,6 @@ async fn nach_neuer_uidvalidity_kommt_wieder_alles() {
     assert_eq!(aufbau.bis_zum_ende(&ordner).await, [200, 50]);
     let uids = aufbau.uids(&ordner);
     assert_eq!(uids.iter().collect::<HashSet<_>>().len(), 450);
-}
-
-/// Leitet durch und zählt, was der Server schickt.
-async fn zaehlende_leitung(ziel: u16) -> (u16, Arc<AtomicU64>) {
-    let horcher = TcpListener::bind("127.0.0.1:0").await.expect("binden");
-    let hier = horcher.local_addr().expect("Adresse").port();
-    let zaehler = Arc::new(AtomicU64::new(0));
-    let summe = zaehler.clone();
-    tokio::spawn(async move {
-        while let Ok((kunde, _)) = horcher.accept().await {
-            let server = TcpStream::connect(("127.0.0.1", ziel)).await.expect("Ziel");
-            let (mut vom_kunden, mut zum_kunden) = kunde.into_split();
-            let (mut vom_server, mut zum_server) = server.into_split();
-            tokio::spawn(async move { tokio::io::copy(&mut vom_kunden, &mut zum_server).await });
-            let summe = summe.clone();
-            tokio::spawn(async move {
-                let mut puffer = vec![0; 64 * 1024];
-                while let Ok(n @ 1..) = vom_server.read(&mut puffer).await {
-                    summe.fetch_add(n as u64, Ordering::Relaxed);
-                    if zum_kunden.write_all(&puffer[..n]).await.is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-    });
-    (hier, zaehler)
-}
-
-async fn messen(was: &str, bytes: &AtomicU64, arbeit: impl Future<Output = ()>) {
-    let vorher = bytes.load(Ordering::Relaxed);
-    let beginn = Instant::now();
-    arbeit.await;
-    println!(
-        "{was}: {:.0} ms, {:.1} KB",
-        beginn.elapsed().as_secs_f64() * 1e3,
-        (bytes.load(Ordering::Relaxed) - vorher) as f64 / 1024.0
-    );
 }
 
 /// Was es kostet, in grossen Ordnern nachzuholen und danach abzugleichen.
