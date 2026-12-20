@@ -21,6 +21,7 @@ pub mod anhang;
 mod anhangbefund;
 pub mod anmeldung;
 pub mod ansicht;
+pub mod antwort;
 mod beobachter;
 pub mod dokument;
 pub mod bilderfreigabe;
@@ -32,6 +33,7 @@ mod gegenueber;
 pub mod kern;
 pub mod koerper;
 pub mod konto;
+pub mod marke;
 mod nachholen;
 mod neue_post;
 pub mod registrierung;
@@ -42,6 +44,8 @@ pub mod schreibdokument;
 pub mod signatur;
 mod sortierung;
 pub mod suche;
+#[cfg(test)]
+mod testpostfach;
 pub mod tresor;
 mod versand;
 pub mod ziehen;
@@ -50,6 +54,7 @@ pub use absenderbild::Absenderbild;
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
+pub use antwort::{Antwortablage, Antwortauftrag};
 pub use beobachter::Beobachtung;
 pub use bilderfreigabe::{Bilderfreigabe, Bilderstand};
 pub use entwurf::{Entwurf, Entwurfsinhalt};
@@ -61,6 +66,7 @@ pub use konto::{
     Anmeldeart, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
     Verschluesselung,
 };
+pub use marke::{Einschaltung, Marke, Markenstand};
 pub use registrierung::Anbieter;
 pub use rueckweg::Rueckweg;
 pub use schreiben::{

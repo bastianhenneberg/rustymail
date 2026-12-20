@@ -1,0 +1,70 @@
+use super::*;
+use crate::testpostfach::{Stoerung, Testpostfach};
+
+const ID: &str = "nanohive-a1@rustymail";
+const ROH: &[u8] =
+    b"From: ich@beispiel.de\r\nMessage-ID: <nanohive-a1@rustymail>\r\n\r\nAntwort\r\n";
+
+async fn einmal(post: &Testpostfach) -> Ergebnis<Antwortablage> {
+    ablegen(post, "Drafts", ROH, 1_797_000_000_000, ID).await
+}
+
+#[tokio::test]
+async fn ein_zweiter_aufruf_legt_nichts_zweites_ab() {
+    // Auch wenn die Suche des Servers nachhinkt.
+    for suche_blind in [false, true] {
+        let mut post = Testpostfach::neu();
+        post.suche_blind = suche_blind;
+        for _ in 0..2 {
+            assert_eq!(einmal(&post).await.unwrap(), Antwortablage::Abgelegt);
+        }
+        assert_eq!(post.abgelegt(), 1, "blind: {suche_blind}");
+    }
+}
+
+#[tokio::test]
+async fn gerissen_aber_angekommen_ist_abgelegt() {
+    let post = Testpostfach::neu();
+    post.stoeren(Stoerung::ReisstNachher);
+    assert_eq!(einmal(&post).await.unwrap(), Antwortablage::Abgelegt);
+    assert_eq!(post.abgelegt(), 1);
+}
+
+#[tokio::test]
+async fn gerissen_und_nicht_zu_finden_ist_unklar_und_wird_nicht_wiederholt() {
+    for stoerung in [Stoerung::ReisstVorher, Stoerung::BleibtWeg] {
+        let post = Testpostfach::neu();
+        post.stoeren(stoerung);
+        assert!(matches!(
+            einmal(&post).await.unwrap(),
+            Antwortablage::Unklar { .. }
+        ));
+        assert_eq!(post.abgelegt(), 0, "kein zweiter Versuch");
+    }
+}
+
+#[tokio::test]
+async fn eine_abgelehnte_anmeldung_ist_ein_sicheres_nein() {
+    let post = Testpostfach::neu();
+    post.stoeren(Stoerung::Anmeldung);
+    assert!(matches!(
+        einmal(&post).await,
+        Err(Fehler::AnmeldungAbgelehnt { .. })
+    ));
+}
+
+#[test]
+fn die_aktion_steht_in_der_message_id() {
+    assert_eq!(message_id("a1").unwrap(), ID);
+    for schlecht in ["", "a b", "a>\r\nBcc: x", "a@b", &"x".repeat(129)] {
+        assert!(message_id(schlecht).is_err(), "{schlecht:?}");
+    }
+}
+
+#[test]
+fn fremde_kopfzeilen_schmuggeln_keine_eigenen_ein() {
+    assert_eq!(einzeilig("Angebot\r\nBcc: x@y.de"), "Angebot  Bcc: x@y.de");
+    assert_eq!(bezug_sauber("<m1@b.de>").as_deref(), Some("m1@b.de"));
+    assert_eq!(bezug_sauber("m1@b.de>\r\nBcc: x@y.de"), None);
+    assert_eq!(bezug_sauber(" "), None);
+}
