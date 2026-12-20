@@ -10,6 +10,7 @@ import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.kern.Ereignis
+import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.OrdnerAnsicht
@@ -38,6 +39,7 @@ class PostfachViewModelTest {
     private val gemerkt = mutableMapOf<String, Sortierung>()
     private var weitereMarke: String? = null
     private var vorgeladen = 0u
+    private var tresorKlemmt = false
     private var spaeter = emptyList<OrdnerAnsicht>()
     private var entwuerfe = emptyList<ThreadZeile>()
     private var beimServer = emptyList<ThreadZeile>()
@@ -47,14 +49,16 @@ class PostfachViewModelTest {
         object : KernInterface by unbenutzterKern() {
             override suspend fun konten() = listOf(konto("k1"))
 
-            override suspend fun ordner(kontoId: String) =
-                listOf(
+            override suspend fun ordner(kontoId: String): List<OrdnerAnsicht> {
+                if (tresorKlemmt) throw Fehler.Speicher("Zugangsdaten nicht lesbar")
+                return listOf(
                     ordner("Sent", Ordnerrolle.GESENDET),
                     ordner("Zeug", Ordnerrolle.SONSTIGER),
                     ordner("INBOX", Ordnerrolle.EINGANG, ungelesen = 1u),
                     ordner("Drafts", Ordnerrolle.ENTWUERFE),
                     ordner("Archive", Ordnerrolle.ARCHIV),
                 ) + spaeter
+            }
 
             override suspend fun gespraechsliste(
                 ordnerId: String,
@@ -227,6 +231,26 @@ class PostfachViewModelTest {
                 postfach.zustand.value.zeilen
                     .map { it.threadId },
             )
+        }
+
+    /** #1942: Ohne Kontowechsel, sobald der Hintergrund das Konto erreicht. */
+    @Test
+    fun ein_beim_start_gescheitertes_konto_laedt_sich_nach() =
+        runTest(haupt.dispatcher) {
+            tresorKlemmt = true
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<OrdnerAnsicht>(), postfach.zustand.value.ordner)
+
+            tresorKlemmt = false
+            ereignisse.emit(Ereignis.AbgleichFertig("k2", "k2/INBOX", 0u, false))
+            testScheduler.advanceUntilIdle()
+            assertNull(postfach.zustand.value.ordnerId)
+            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 0u, false))
+            testScheduler.advanceUntilIdle()
+            val stand = postfach.zustand.value
+            assertEquals("k1/INBOX", stand.ordnerId)
+            assertEquals(listOf("a", "b"), stand.zeilen.map { it.threadId })
         }
 
     @Test

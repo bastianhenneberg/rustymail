@@ -3,6 +3,7 @@ package de.rustymail.app
 import android.content.Context
 import android.os.SystemClock
 import android.os.storage.StorageManager
+import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import de.rustymail.app.aktualisierung.Aktualisierung
@@ -51,7 +52,12 @@ class AppGraph(
     val kern: KernQuelle =
         RustKern(
             datenverzeichnis = File(kontext.noBackupFilesDir, "postfach"),
-            tresor = DateiTresor(File(kontext.noBackupFilesDir, "tresor"), KeystoreVersiegler()),
+            tresor =
+                DateiTresor(
+                    File(kontext.noBackupFilesDir, "tresor"),
+                    KeystoreVersiegler(),
+                    melden = { Log.w("RustyMail", "Keystore-Vorgang gescheitert", it) },
+                ),
             hoerer = ereignisse,
             io = io,
         )

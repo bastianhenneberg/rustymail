@@ -9,6 +9,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.security.GeneralSecurityException
+import java.security.ProviderException
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.AEADBadTagException
+import javax.crypto.IllegalBlockSizeException
+import kotlin.concurrent.thread
 
 class DateiTresorTest {
     @get:Rule val ordner = TemporaryFolder()
@@ -24,7 +29,7 @@ class DateiTresorTest {
             }
         }
 
-    private fun tresor() = DateiTresor(ordner.root.resolve("tresor"), attrappe)
+    private fun tresor() = tresor(attrappe)
 
     @Test
     fun geschriebenes_kommt_wieder_heraus_und_liegt_nicht_im_klartext() {
@@ -76,6 +81,71 @@ class DateiTresorTest {
             .single()
             .writeBytes(byteArrayOf(1, 2, 3))
         assertThrows(Fehler.Speicher::class.java) { tresor.lies("konto:1:zugang") }
+    }
+
+    /** Scheitert [male]mal mit [fehler], dann geht es. */
+    private fun klemmend(
+        male: Int,
+        fehler: () -> Exception,
+    ) = object : Versiegler by attrappe {
+        var versuche = 0
+
+        override fun oeffnen(versiegelt: ByteArray): ByteArray {
+            if (versuche++ < male) throw fehler()
+            return attrappe.oeffnen(versiegelt)
+        }
+    }
+
+    private fun tresor(
+        versiegler: Versiegler,
+        melden: (Exception) -> Unit = {},
+    ) = DateiTresor(ordner.root.resolve("tresor"), versiegler, melden, warten = {})
+
+    /** #1942: Der erste Vorgang nach dem Start wurde verdrängt, das Geheimnis ist in Ordnung. */
+    @Test
+    fun ein_kurz_klemmender_keystore_wird_noch_einmal_gefragt() {
+        tresor().schreib("konto:1:zugang", "geheim")
+        for (fehler in listOf({ IllegalBlockSizeException() }, { ProviderException("belegt") })) {
+            val gemeldet = mutableListOf<Exception>()
+            assertEquals("geheim", tresor(klemmend(2, fehler), gemeldet::add).lies("konto:1:zugang"))
+            assertEquals(2, gemeldet.size)
+        }
+    }
+
+    @Test
+    fun ein_dauerhaft_klemmender_keystore_wird_ein_speicherfehler_des_kerns() {
+        tresor().schreib("konto:1:zugang", "geheim")
+        val versiegler = klemmend(Int.MAX_VALUE) { ProviderException("belegt") }
+        assertThrows(Fehler.Speicher::class.java) { tresor(versiegler).lies("konto:1:zugang") }
+        assertEquals(6, versiegler.versuche)
+    }
+
+    @Test
+    fun bei_falschem_schluessel_wird_nicht_gewartet() {
+        tresor().schreib("konto:1:zugang", "geheim")
+        val versiegler = klemmend(Int.MAX_VALUE) { AEADBadTagException() }
+        assertThrows(Fehler.Speicher::class.java) { tresor(versiegler).lies("konto:1:zugang") }
+        assertEquals(1, versiegler.versuche)
+    }
+
+    @Test
+    fun der_keystore_bekommt_nie_zwei_vorgaenge_zugleich() {
+        tresor().schreib("konto:1:zugang", "geheim")
+        val offen = AtomicInteger()
+        val hoechstens = AtomicInteger()
+        val tresor =
+            tresor(
+                object : Versiegler by attrappe {
+                    override fun oeffnen(versiegelt: ByteArray): ByteArray {
+                        hoechstens.accumulateAndGet(offen.incrementAndGet(), ::maxOf)
+                        Thread.sleep(5)
+                        offen.decrementAndGet()
+                        return attrappe.oeffnen(versiegelt)
+                    }
+                },
+            )
+        List(8) { thread { tresor.lies("konto:1:zugang") } }.forEach { it.join() }
+        assertEquals(1, hoechstens.get())
     }
 
     private companion object {
