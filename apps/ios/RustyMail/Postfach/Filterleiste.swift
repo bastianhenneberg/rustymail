@@ -15,11 +15,11 @@ struct Filterleiste: View {
                 HStack(spacing: 8) { chips }
                 VStack(alignment: .leading, spacing: 8) { chips }
             }
-            if modell.aeltereBeimServer, !modell.laedt {
-                Text("Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.")
-                    .font(.footnote)
-                    .foregroundStyle(farben.gedaempft)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let stand = modell.nachholhinweis {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { hinweis(stand) }
+                    VStack(alignment: .leading, spacing: 0) { hinweis(stand) }
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -27,6 +27,15 @@ struct Filterleiste: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // Deckend: Die Zeilen rollen darunter durch.
         .background(farben.grund ?? Color(uiColor: .systemBackground))
+    }
+
+    @ViewBuilder private func hinweis(_ stand: Listenende) -> some View {
+        if stand == .knopf {
+            Text("Nur Mails auf diesem Gerät.")
+                .font(.footnote)
+                .foregroundStyle(farben.gedaempft)
+        }
+        Nachholstand(ende: stand) { Task { await modell.aeltereHolen() } }
     }
 
     @ViewBuilder private var chips: some View {

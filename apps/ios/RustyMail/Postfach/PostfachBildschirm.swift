@@ -83,12 +83,8 @@ struct PostfachBildschirm: View {
                         }
                     }
                 }
-                .onAppear {
-                    if zeile.threadId == modell.zeilen.last?.threadId {
-                        Task { await modell.mehr() }
-                    }
-                }
             }
+            Listenabschluss(modell: modell)
         }
         .listStyle(.plain)
         // Eine andere Wahl beginnt oben, wie weit auch gerollt war.
@@ -102,7 +98,7 @@ struct PostfachBildschirm: View {
         .overlay {
             if modell.laedt, modell.zeilen.isEmpty {
                 ProgressView()
-            } else if modell.zeilen.isEmpty {
+            } else if modell.zeilen.isEmpty, modell.listenende == nil {
                 ContentUnavailableView(leerHinweis(filter: modell.filter, ordner: modell.gewaehlterOrdner?.beschriftung), systemImage: symbol(modell.gewaehlterOrdner?.rolle ?? .eingang))
             }
         }
