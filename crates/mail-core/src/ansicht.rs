@@ -212,6 +212,11 @@ impl NachrichtAnsicht {
 pub struct ThreadSeite {
     pub zeilen: Vec<ThreadZeile>,
     pub weitere_marke: Option<String>,
+    /// Beim Server können ältere Mails liegen, die nicht auf diesem Gerät
+    /// sind. „Älteste zuerst“ und jeder Filter kennen sie nicht — die
+    /// Oberfläche sagt das dazu.
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub aeltere_beim_server: bool,
 }
 
 /// Ein Stück Text, hervorgehoben oder nicht. Eine Zeile mit Treffern ist

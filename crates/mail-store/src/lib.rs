@@ -14,6 +14,7 @@ mod bilderfreigaben;
 mod entwuerfe;
 mod gegenueber;
 mod konten;
+mod liste;
 mod nachrichten;
 mod schlummern;
 mod signaturen;
@@ -25,6 +26,7 @@ pub use entwuerfe::{
 };
 pub use gegenueber::{Absenderzeile, Empfaengerzeile};
 pub use konten::KontoZeile;
+pub use liste::{Absenderangabe, Listenfilter, Listenmarke, Zeitfolge};
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
 };
@@ -52,6 +54,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("010_formatiert", include_str!("schema/010_formatiert.sql")),
     ("011_empfaenger", include_str!("schema/011_empfaenger.sql")),
     ("012_bilderfreigaben", include_str!("schema/012_bilderfreigaben.sql")),
+    ("013_sortierung", include_str!("schema/013_sortierung.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -192,6 +195,46 @@ mod tests {
         speicher.bilderfreigabe_setzen("a@x.de").expect("doppelt");
         assert_eq!(speicher.bilderfreigaben().expect("lesen"), ["a@x.de", "b@x.de"]);
         assert!(speicher.konto("k1").expect("lesen").is_some());
+    }
+
+    /// Ein Gerät, das bei Fassung 12 steht: Jeder Ordner bleibt, und keiner
+    /// hat schon eine Sortierung.
+    #[test]
+    fn fassung_dreizehn_kommt_auf_einer_bestehenden_datenbank_dazu() {
+        let verbindung = Connection::open_in_memory().expect("Datenbank");
+        verbindung
+            .execute_batch(
+                "CREATE TABLE wanderungen (
+                    name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
+            )
+            .expect("Wanderungen");
+        for (name, sql) in &WANDERUNGEN[..12] {
+            verbindung.execute_batch(sql).expect(name);
+            verbindung
+                .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
+                .expect(name);
+        }
+        verbindung
+            .execute_batch(
+                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                   VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap');
+                 INSERT INTO ordner (id, konto_id, pfad, uidnext)
+                   VALUES ('k1/INBOX', 'k1', 'INBOX', 7), ('k1/Sent', 'k1', 'Sent', 9);",
+            )
+            .expect("Bestand");
+
+        let speicher = Speicher::einrichten(verbindung).expect("wandern");
+        assert_eq!(speicher.sortierung("k1/INBOX").expect("lesen"), None);
+        speicher
+            .sortierung_merken("k1/INBOX", "absender")
+            .expect("merken");
+        assert_eq!(
+            speicher.sortierung("k1/INBOX").expect("lesen").as_deref(),
+            Some("absender")
+        );
+        assert_eq!(speicher.sortierung("k1/Sent").expect("lesen"), None);
+        let stand = speicher.ordnerstand("k1/INBOX").expect("lesen");
+        assert_eq!(stand.expect("Bestand").uidnext, Some(7));
     }
 
     #[test]

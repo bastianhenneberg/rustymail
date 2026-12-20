@@ -14,7 +14,59 @@ pub(crate) struct Gegenueber {
     pub namen: Vec<String>,
 }
 
+/// Steht vor den Empfängern, wo man selbst der Absender ist.
+pub(crate) const AN: &str = "An: ";
+
+/// Wem ein Ordner gehört — für die Namen vieler Gespräche auf einmal.
+pub(crate) struct Ordnersicht {
+    eigene: String,
+    gesendet: bool,
+}
+
+impl Ordnersicht {
+    /// Dieselben Namen wie `Kern::gegenueber`, aus den Nachrichten eines
+    /// Gesprächs in diesem Ordner, neueste zuerst. `None`, wenn der
+    /// Empfänger dort nicht steht.
+    pub(crate) fn namen(&self, mails: &[&mail_store::Absenderangabe]) -> Option<Vec<String>> {
+        if !self.gesendet {
+            let mut fremde: Vec<Adresse> = Vec::new();
+            for mail in mails {
+                if fremde.len() == ABSENDER_HOECHSTENS {
+                    break;
+                }
+                let adresse = &mail.von_adresse;
+                if !adresse.trim().is_empty()
+                    && !gleiche_adresse(adresse, &self.eigene)
+                    && !fremde.iter().any(|da| gleiche_adresse(&da.adresse, adresse))
+                {
+                    fremde.push(Adresse {
+                        name: mail.von_name.clone(),
+                        adresse: adresse.clone(),
+                    });
+                }
+            }
+            if !fremde.is_empty() {
+                return Some(kurznamen(&fremde));
+            }
+        }
+        let (an, kopie) = aus_json(mails.first()?.empfaenger.as_deref()?)?;
+        Some(vec![an_wen(&an, &kopie, &self.eigene)])
+    }
+}
+
+/// Wie `Speicher::fremde_absender`.
+const ABSENDER_HOECHSTENS: usize = 10;
+
 impl Kern {
+    pub(crate) fn ordnersicht(&self, ordner_id: &str) -> Ergebnis<Ordnersicht> {
+        let (konto_id, _) = crate::kern::zerlege(ordner_id)?;
+        let konto = self.speicher()?.konto(&konto_id).map_err(speicherfehler)?;
+        Ok(Ordnersicht {
+            eigene: konto.map(|konto| konto.adresse).unwrap_or_default(),
+            gesendet: self.postbuch.gesendet(&konto_id).as_deref() == Some(ordner_id),
+        })
+    }
+
     /// Das Gegenüber eines Gesprächs in einem Ordner: die fremden Absender,
     /// der letzte zuerst. Hat man dort nur selbst geschrieben, die Empfänger
     /// — in „Gesendet“ immer die, auch wenn die Mail unter einer Zweitadresse
@@ -68,8 +120,8 @@ impl Kern {
         Ok(Gegenueber {
             bild: letzter.as_ref().and_then(Absenderbild::von),
             namen: vec![match &letzter {
-                Some(person) => format!("An: {}", anzeigename(person)),
-                None => "An: …".to_owned(),
+                Some(person) => format!("{AN}{}", anzeigename(person)),
+                None => format!("{AN}…"),
             }],
         })
     }
@@ -187,7 +239,7 @@ fn an_wen(an: &[Adresse], kopie: &[Adresse], eigene_adresse: &str) -> String {
         .map(fremde)
         .find(|liste| !liste.is_empty());
     match empfaenger {
-        Some(liste) => format!("An: {}", kurznamen(&liste).join(", ")),
+        Some(liste) => format!("{AN}{}", kurznamen(&liste).join(", ")),
         None if an.is_empty() && kopie.is_empty() => "(ohne Empfänger)".to_owned(),
         None => "An: mich".to_owned(),
     }

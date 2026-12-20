@@ -565,6 +565,19 @@ wenn jemand sie aufklappt — Nachladen setzt nie eine Flagge
 Treffer reihen sich nach Datum ein, die schon gezeigten behalten ihre
 Reihenfolge.
 
+**Filtern und sortieren** (#11664): `Kern::gespraechsliste` liefert die
+Mailliste seitenweise, gefiltert (Alle, Ungelesen, Markiert) und in der
+Sortierung, die sich der Kern **je Ordner** merkt (`013_sortierung.sql`:
+neueste zuerst, älteste zuerst, Absender A–Z). Gefiltert und sortiert wird vor
+dem `LIMIT`; die Blättermarke ist Wert **und** Gespräch, damit gleiche Zeiten
+an der Seitengrenze nichts verschlucken. Der Filter wird nicht gemerkt und
+endet beim Ordnerwechsel; die Suche läuft an beidem vorbei. Sortiert wird, was
+auf dem Gerät liegt: Holt der erste Abgleich nicht alles, sagt
+`ThreadSeite::aeltere_beim_server` das, und die Oberfläche weist darauf hin
+(#11666). Ein weiterer Filter („Mit Anhang", #11665) ist ein Fall in beiden
+`Listenfilter` und eine Bedingung in `mail-store/src/liste.rs`. Messen:
+`cargo test --release -p mail-core --lib ladezeit_bei -- --ignored --nocapture`.
+
 **Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
 FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
 Text, alle Ordner eines Kontos. Index und Eingabe gehen durch dieselbe

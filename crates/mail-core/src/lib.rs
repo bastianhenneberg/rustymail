@@ -38,6 +38,7 @@ pub mod schlummern;
 pub mod schreiben;
 pub mod schreibdokument;
 pub mod signatur;
+mod sortierung;
 pub mod suche;
 pub mod tresor;
 mod versand;
@@ -72,6 +73,7 @@ pub use schreibdokument::{
     Ausrichtung, Auszeichnung, Bild, Blockart, Eingebettet, Einfuegung, Inlinebild, Lauf,
     Schreibblock, Schreibdokument, Schriftgroesse,
 };
+pub use sortierung::{Listenfilter, Sortierung};
 pub use tresor::Tresor;
 pub use ziehen::Verschiebung;
 #[cfg(feature = "test-support")]
