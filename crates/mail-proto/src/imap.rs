@@ -12,6 +12,8 @@
 //!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
 //!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
 
+use std::collections::HashSet;
+
 use async_imap::Session;
 use async_imap::types::NameAttribute;
 use async_trait::async_trait;
@@ -27,8 +29,8 @@ use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
     Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
-    Zugang,
+    Nachschub, Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Zugang, was_fehlt,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -201,7 +203,13 @@ pub struct ImapBackend {
     /// Verbindungen (RFC 9051 erlaubt das nach 30 Minuten, manche früher),
     /// und das merkt man erst am nächsten Befehl — als Fehler.
     zuletzt: std::sync::Mutex<std::time::Instant>,
+    nachholfrist: std::time::Duration,
 }
+
+/// So lange darf ein Versuch dauern, Älteres nachzuholen. Davor sitzt jemand
+/// und sieht die Ladezeile; verstummt der Server mitten in der Antwort,
+/// drehte sie sich sonst für immer. 200 Kopfzeilen sind rund 90 KB.
+const NACHHOLFRIST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Nach so langer Stille wird die Verbindung vor dem nächsten Befehl mit
 /// NOOP geprüft. Kürzer kostet bei jedem Klick eine Rundreise, länger lässt
@@ -216,6 +224,7 @@ impl ImapBackend {
             vertrauen: Vertrauen::Plattform,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
+            nachholfrist: NACHHOLFRIST,
         }
     }
 
@@ -229,7 +238,21 @@ impl ImapBackend {
             vertrauen: Vertrauen::Ungeprueft,
             sitzung: Mutex::new(None),
             zuletzt: std::sync::Mutex::new(std::time::Instant::now()),
+            nachholfrist: NACHHOLFRIST,
         }
+    }
+
+    /// Nur für Tests: als wäre die Verbindung lange nicht benutzt worden.
+    #[cfg(feature = "test-support")]
+    pub fn war_lange_still(&self) {
+        let jetzt = std::time::Instant::now();
+        *self.zuletzt.lock().expect("Sperre") = jetzt - 2 * STILLE_PRUEFEN_NACH;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn mit_nachholfrist(mut self, frist: std::time::Duration) -> Self {
+        self.nachholfrist = frist;
+        self
     }
 
     /// Holt das Zugriffstoken vor jeder Anmeldung hier, statt das feste
@@ -381,12 +404,18 @@ impl ImapBackend {
             .map(|zuletzt| zuletzt.elapsed() > STILLE_PRUEFEN_NACH)
             .unwrap_or(true);
         if still {
-            if let Some(sitzung) = sperre.as_mut() {
+            // Herausgenommen: Bricht jemand das Warten ab, ist die Sitzung mit
+            // der offenen Antwort weg statt für den nächsten Befehl da.
+            if let Some(mut sitzung) = sperre.take() {
+                // Auf eine halb offene Verbindung (Netzwechsel, abgelaufenes
+                // NAT) kommt nie eine Antwort, auch kein Fehler.
+                let antwort = tokio::time::timeout(self.nachholfrist / 3, sitzung.noop()).await;
                 // `noop()` meldet Ok, auch wenn der Server längst aufgelegt
                 // hat (siehe `Wache`). Erst die Wache weiss es.
-                if sitzung.noop().await.is_err() || sitzung.get_ref().zu {
+                if matches!(antwort, Ok(Ok(_))) && !sitzung.get_ref().zu {
+                    *sperre = Some(sitzung);
+                } else {
                     tracing::debug!(host = %self.zugang.host, "IMAP-Verbindung war weg, neu anmelden");
-                    *sperre = None;
                 }
             }
         }
@@ -511,8 +540,7 @@ impl ImapBackend {
     async fn uids_absteigend(sitzung: &mut Sitzung, pfad: &str) -> Ergebnis<(Vec<u32>, Stand)> {
         let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
         let stand = stand_aus(&postfach);
-        let treffer = sitzung.uid_search("ALL").await.map_err(uebersetze)?;
-        let mut uids: Vec<u32> = treffer.into_iter().collect();
+        let mut uids = uids_finden(sitzung, "ALL").await?;
         uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
         Ok((uids, stand))
     }
@@ -821,6 +849,26 @@ fn uid_menge(uids: &[u32]) -> String {
     teile.join(",")
 }
 
+/// Wie `uid_menge`, auf mehrere Befehle verteilt. Ein Ordner, in dem viel
+/// gelöscht wurde, hat kaum zusammenhängende UIDs; mit einigen Tausend
+/// nachgeholten Mails wird die Zeile sonst länger, als ein Server annimmt —
+/// und dann scheitert jeder Abgleich. 8000 Zeichen müssen Server vertragen
+/// (RFC 7162, Abschnitt 4).
+fn uid_mengen(uids: &[u32]) -> Vec<String> {
+    const ZEICHEN_HOECHSTENS: usize = 7_500;
+    let mut mengen: Vec<String> = Vec::new();
+    for teil in uid_menge(uids).split(',').filter(|teil| !teil.is_empty()) {
+        match mengen.last_mut() {
+            Some(menge) if menge.len() + teil.len() < ZEICHEN_HOECHSTENS => {
+                menge.push(',');
+                menge.push_str(teil);
+            }
+            _ => mengen.push(teil.to_owned()),
+        }
+    }
+    mengen
+}
+
 fn menge_teil((anfang, ende): (u32, u32)) -> String {
     if anfang == ende {
         anfang.to_string()
@@ -964,6 +1012,33 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    /// Gesucht wird von der neuesten bekannten UID abwärts, in Fenstern, die
+    /// sich verdoppeln, bis genug fehlt. `UID SEARCH ALL` nennt bei 100.000
+    /// Mails rund 700 KB Zahlen — je Nachholen, auch auf dem Telefon.
+    async fn fehlende(
+        &self,
+        pfad: &str,
+        bekannte: &HashSet<String>,
+        nochmal: &HashSet<String>,
+        anzahl: u32,
+    ) -> Ergebnis<Nachschub> {
+        let keine_antwort =
+            || Protokollfehler::NichtErreichbar("Der Server antwortet nicht".to_owned());
+        // Auch das Warten auf die Sitzung zählt: Vielleicht hängt ein anderer
+        // Befehl an ihr.
+        drop(
+            tokio::time::timeout(self.nachholfrist, self.sitzung())
+                .await
+                .map_err(|_| keine_antwort())??,
+        );
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let holen = fehlende_holen(sitzung, pfad, bekannte, nochmal, anzahl);
+            tokio::time::timeout(self.nachholfrist, holen)
+                .await
+                .unwrap_or_else(|_| Err(keine_antwort()))
+        })
+    }
+
     /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
     ///
     /// - **Neu** ist, was ab dem gemerkten UIDNEXT liegt: `UID FETCH n:*`.
@@ -1039,37 +1114,42 @@ impl Kontobackend for ImapBackend {
                 });
             }
 
-            let menge = uid_menge(&bekannt);
+            let mengen = uid_mengen(&bekannt);
             let ruhig = matches!(
                 (stand.highestmodseq, jetzt.highestmodseq),
                 (Some(alt), Some(neu)) if alt == neu
             );
             let mut flaggen = Vec::new();
-            let vorhanden: std::collections::HashSet<u32> = if !ruhig {
-                let mut vorhanden = std::collections::HashSet::new();
-                let mut strom = sitzung
-                    .uid_fetch(menge, "(UID FLAGS)")
-                    .await
-                    .map_err(uebersetze)?;
-                while let Some(antwort) = strom.next().await {
-                    let antwort = antwort.map_err(uebersetze)?;
-                    if let Some(uid) = antwort.uid {
-                        vorhanden.insert(uid);
-                        flaggen.push((
-                            uid.to_string(),
-                            antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
-                        ));
+            let mut vorhanden: HashSet<u32> = HashSet::new();
+            if !ruhig {
+                for menge in &mengen {
+                    let mut strom = sitzung
+                        .uid_fetch(menge, "(UID FLAGS)")
+                        .await
+                        .map_err(uebersetze)?;
+                    while let Some(antwort) = strom.next().await {
+                        let antwort = antwort.map_err(uebersetze)?;
+                        if let Some(uid) = antwort.uid {
+                            vorhanden.insert(uid);
+                            flaggen.push((
+                                uid.to_string(),
+                                antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
+                            ));
+                        }
                     }
                 }
-                vorhanden
-            } else if jetzt.anzahl != Some(alt_anzahl + kopfzeilen.len() as u32) {
-                sitzung
-                    .uid_search(format!("UID {menge}"))
-                    .await
-                    .map_err(uebersetze)?
-            } else {
-                bekannt.iter().copied().collect()
-            };
+            } else if jetzt.anzahl == Some(alt_anzahl + kopfzeilen.len() as u32) {
+                vorhanden.extend(&bekannt);
+            }
+            // Weg ist nur, was die Suche nicht findet. Lehnt der Server das
+            // FETCH oben ab, kommt schlicht nichts — und ohne diese Frage
+            // wäre damit der ganze Ordner „gelöscht".
+            if bekannt.iter().any(|uid| !vorhanden.contains(uid)) {
+                vorhanden.clear();
+                for menge in &mengen {
+                    vorhanden.extend(uids_finden(sitzung, &format!("UID {menge}")).await?);
+                }
+            }
 
             let entfernt = bekannt
                 .iter()
@@ -1623,6 +1703,23 @@ mod tests {
     }
 
     #[test]
+    fn lange_uid_mengen_werden_auf_mehrere_befehle_verteilt() {
+        assert_eq!(uid_mengen(&[]), Vec::<String>::new());
+        assert_eq!(uid_mengen(&[3, 4, 5, 9]), ["3:5,9"]);
+        // Jede zweite UID fehlt: nichts lässt sich zusammenfassen.
+        let uids: Vec<u32> = (0..10_000).map(|n| 100_000 + 2 * n).collect();
+        let mengen = uid_mengen(&uids);
+        assert!(mengen.len() > 1);
+        assert!(mengen.iter().all(|menge| menge.len() <= 7_500));
+        let wieder: Vec<u32> = mengen
+            .iter()
+            .flat_map(|menge| menge.split(','))
+            .map(|uid| uid.parse().unwrap())
+            .collect();
+        assert_eq!(wieder, uids);
+    }
+
+    #[test]
     fn die_typisierten_merkmale_werden_erkannt() {
         // Genau der Fall, der still ausfiel: imap-proto liefert `\Sent` als
         // eigene Variante, nicht als Extension.
@@ -1956,6 +2053,70 @@ async fn uid_suchen(
             _ => {}
         }
     }
+}
+
+/// Siehe `fehlende`, auf einer offenen Sitzung.
+async fn fehlende_holen(
+    sitzung: &mut Sitzung,
+    pfad: &str,
+    bekannte: &HashSet<String>,
+    nochmal: &HashSet<String>,
+    anzahl: u32,
+) -> Ergebnis<Nachschub> {
+    let neueste = bekannte
+        .iter()
+        .filter_map(|kennung| kennung.parse::<u32>().ok())
+        .max();
+    let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+    let uidvalidity = postfach.uid_validity;
+    let mut uids: Vec<u32> = Vec::new();
+    let mut bis = neueste.unwrap_or(0);
+    let mut breite = bekannte.len() as u32 + 2 * anzahl;
+    let (mut fehlt, mut vollstaendig) = (Vec::new(), true);
+    while bis > 0 {
+        let ab = bis.saturating_sub(breite).max(1);
+        let mut fenster = uids_finden(sitzung, &format!("UID {ab}:{bis}")).await?;
+        fenster.sort_unstable_by(|links, rechts| rechts.cmp(links));
+        uids.extend(fenster);
+        (fehlt, vollstaendig) =
+            was_fehlt(uids.iter().map(u32::to_string), bekannte, nochmal, anzahl);
+        if !vollstaendig {
+            break;
+        }
+        bis = ab - 1;
+        breite = breite.saturating_mul(2);
+    }
+
+    let mut holen: Vec<u32> = fehlt.iter().filter_map(|uid| uid.parse().ok()).collect();
+    holen.sort_unstable();
+    let mut kopfzeilen = match holen.as_slice() {
+        [] => Vec::new(),
+        uids => kopfzeilen_holen(sitzung, uids).await?,
+    };
+    // Ein abgelehntes FETCH sieht aus wie ein leeres.
+    if kopfzeilen.is_empty() && !holen.is_empty() {
+        return Err(Protokollfehler::Unerwartet(
+            "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
+        ));
+    }
+    vollstaendig &= kopfzeilen.len() == holen.len();
+    kopfzeilen.sort_by_key(|zeile| {
+        std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
+    });
+    Ok(Nachschub {
+        kopfzeilen,
+        vollstaendig,
+        uidvalidity,
+    })
+}
+
+/// `UID SEARCH` mit festen Schlüsseln. `uid_search` aus async-imap gibt für
+/// ein `NO` eine leere Menge zurück — „der Ordner ist leer" statt „der
+/// Server mag gerade nicht".
+async fn uids_finden(sitzung: &mut Sitzung, schluessel: &str) -> Ergebnis<Vec<u32>> {
+    uid_suchen(sitzung, &[Suchteil::Text(schluessel.to_owned())])
+        .await?
+        .map_err(|grund| Protokollfehler::Unerwartet(format!("Suche abgelehnt: {grund}")))
 }
 
 /// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.

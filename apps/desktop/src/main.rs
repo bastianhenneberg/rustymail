@@ -51,6 +51,7 @@ macro_rules! taste {
 mod absenderbild;
 mod benachrichtigung;
 mod bilderfreigabe;
+mod blaettern;
 mod browseranmeldung;
 mod editor;
 mod entwuerfe;
@@ -99,6 +100,9 @@ const DIENST: &str = "rustymail";
 /// Höhe der Kopfleisten über Liste und Lesebereich. Gleich hoch, damit
 /// ihre Unterkanten eine Linie bilden.
 const KOPFHOEHE: f32 = 52.0;
+
+/// Höhe einer Zeile der Gesprächsliste; alle sind gleich hoch.
+const ZEILENHOEHE: f32 = 60.0;
 /// Platz unter einer waagerecht rollenden Mail für ihre Rollleiste, damit
 /// die Leiste nicht über der letzten Zeile liegt.
 const ROLLLEISTE: f32 = 12.0;
@@ -1950,10 +1954,17 @@ impl Postfach {
             } else if let Ereignis::AbgleichFertig {
                 konto_id,
                 ordner_id,
-                geaendert: true,
+                geaendert,
                 ..
             } = ereignis
             {
+                if self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str()) {
+                    self.listenwahl.blaettern.wieder_erreichbar();
+                    cx.notify();
+                }
+                if !geaendert {
+                    continue;
+                }
                 let eigenes = self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
                 zaehler |= eigenes;
                 liste |= self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str());
@@ -2120,8 +2131,12 @@ impl Postfach {
             window,
             cx,
             async move { anfrage.lesen(&kern).await },
-            move |dies, liste, _window, cx| {
+            move |dies, liste, window, cx| {
                 if !dies.anfrage_gilt(&angefragt) || dies.laedt {
+                    return;
+                }
+                if dies.anfrage_zu_kurz(&angefragt) {
+                    dies.liste_nachladen(window, cx);
                     return;
                 }
                 match liste {
@@ -2153,13 +2168,9 @@ impl Postfach {
         if dazu == 0 || versatz.y >= px(0.0) || self.threads.is_empty() {
             return;
         }
-        let Some(groesse) = zustand.last_item_size else {
-            return;
-        };
-        let zeilenhoehe = groesse.contents.height / self.threads.len() as f32;
         zustand
             .base_handle
-            .set_offset(point(versatz.x, versatz.y - zeilenhoehe * dazu as f32));
+            .set_offset(point(versatz.x, versatz.y - px(ZEILENHOEHE) * dazu as f32));
     }
 
     /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
@@ -2426,8 +2437,13 @@ impl Postfach {
                 }
                 dies.laedt = false;
                 match liste {
-                    // Während des Abgleichs wurde gefiltert oder sortiert.
-                    Ok(_) if !dies.anfrage_gilt(&angefragt) => dies.liste_nachladen(window, cx),
+                    // Während des Abgleichs wurde gefiltert, sortiert oder
+                    // weitergeblättert.
+                    Ok(_)
+                        if !dies.anfrage_gilt(&angefragt) || dies.anfrage_zu_kurz(&angefragt) =>
+                    {
+                        dies.liste_nachladen(window, cx)
+                    }
                     Ok(liste) => {
                         tracing::info!(anzahl = liste.seite.zeilen.len(), "Gesprächsliste da");
                         dies.liste_uebernehmen(liste);
@@ -2832,6 +2848,7 @@ impl Postfach {
                     dies.hinweis = Some("Gesendet.".to_owned());
                     if let (Some(liste), Some(anfrage)) = (liste, angefragt)
                         && dies.anfrage_gilt(&anfrage)
+                        && !dies.anfrage_zu_kurz(&anfrage)
                     {
                         dies.liste_uebernehmen(liste);
                     }
@@ -4092,7 +4109,7 @@ impl Postfach {
             Some("Kein Ordner gewählt.".to_owned())
         } else if self.laedt {
             Some("lädt…".to_owned())
-        } else if self.threads.is_empty() {
+        } else if self.listenlaenge() == 0 {
             Some(listenwahl::leer_hinweis(
                 self.listenwahl.filter,
                 &ordner.map(ordner_anzeigename).unwrap_or_default(),
@@ -4105,10 +4122,14 @@ impl Postfach {
             Some(text) => div().p_4().child(leise(text, cx)).into_any_element(),
             None => uniform_list(
                 "gespraeche",
-                self.threads.len(),
-                cx.processor(|dies, bereich: Range<usize>, _window, cx| {
+                self.listenlaenge(),
+                cx.processor(|dies, bereich: Range<usize>, window, cx| {
+                    dies.ende_in_sicht(bereich.end, window, cx);
                     bereich
-                        .map(|stelle| dies.gespraechszeile(stelle, cx))
+                        .map(|stelle| match dies.threads.get(stelle) {
+                            Some(_) => dies.gespraechszeile(stelle, cx),
+                            None => dies.endzeile(px(ZEILENHOEHE), cx),
+                        })
                         .collect::<Vec<_>>()
                 }),
             )
@@ -4364,7 +4385,7 @@ impl Postfach {
         h_flex()
             .id(("gespraech", stelle))
             .w_full()
-            .h(px(60.0))
+            .h(px(ZEILENHOEHE))
             .pl_2()
             .pr_4()
             .gap_2()

@@ -205,19 +205,21 @@ impl Speicher {
     ///
     /// Das Fenster ist der Schutz: Ein Betreff wie „Angebot" taucht in zwei
     /// Jahren mehrfach auf, und ohne Grenze würde eine Antwort von heute an
-    /// einem Vorgang von 2024 hängen.
+    /// einem Vorgang von 2024 hängen. Und umgekehrt eine nachgeholte von
+    /// 2024 an einem von heute.
     pub fn thread_nach_betreff(
         &self,
         normalisierter_betreff: &str,
         nicht_aelter_als: i64,
+        nicht_neuer_als: i64,
     ) -> Ergebnis<Option<String>> {
         let treffer = self
             .verbindung()
             .query_row(
                 "SELECT thread_schluessel FROM nachrichten
-                 WHERE betreff_normalisiert = ?1 AND gesendet_am >= ?2
+                 WHERE betreff_normalisiert = ?1 AND gesendet_am BETWEEN ?2 AND ?3
                  ORDER BY gesendet_am DESC LIMIT 1",
-                params![normalisierter_betreff, nicht_aelter_als],
+                params![normalisierter_betreff, nicht_aelter_als, nicht_neuer_als],
                 |zeile| zeile.get(0),
             )
             .optional()?;
@@ -602,7 +604,7 @@ mod tests {
         // Innerhalb des Fensters: gefunden.
         assert_eq!(
             speicher
-                .thread_nach_betreff("angebot", 500)
+                .thread_nach_betreff("angebot", 500, 2_000)
                 .expect("suchen"),
             Some("t1".to_owned())
         );
@@ -610,7 +612,7 @@ mod tests {
         // von heute am gleichnamigen Vorgang von vorletztem Jahr.
         assert_eq!(
             speicher
-                .thread_nach_betreff("angebot", 2_000)
+                .thread_nach_betreff("angebot", 2_000, 9_000)
                 .expect("suchen"),
             None
         );
@@ -827,7 +829,7 @@ impl Speicher {
             // Ein UIDNEXT aus dem alten Ordner liesse den neuen Abgleich
             // Nachrichten überspringen.
             "UPDATE ordner SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
-                    server_anzahl = NULL, zustand = NULL
+                    server_anzahl = NULL, zustand = NULL, vollstaendig = NULL
              WHERE id = ?1",
             params![ordner_id, uidvalidity],
         )?;

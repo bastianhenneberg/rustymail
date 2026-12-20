@@ -9,6 +9,8 @@
 //! Der Vertrag ist nach IMAP geschnitten, weil IMAP das schwächere Modell ist:
 //! Was IMAP kann, kann JMAP nachbilden — umgekehrt nicht.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 
 pub mod bild;
@@ -197,6 +199,41 @@ pub struct Stand {
     pub zustand: Option<String>,
 }
 
+/// Ältere Nachrichten eines Ordners, die der Aufrufer noch nicht hat.
+#[derive(Debug, Clone)]
+pub struct Nachschub {
+    /// Neueste zuerst.
+    pub kopfzeilen: Vec<Kopfzeilen>,
+    /// Damit hat der Aufrufer alles: Dahinter fehlt nichts mehr.
+    pub vollstaendig: bool,
+    /// Zu welchem Bestand die Kennungen gehören (nur IMAP).
+    pub uidvalidity: Option<u32>,
+}
+
+/// Welche Kennungen als Nächstes zu holen sind — höchstens `anzahl`, und ob
+/// es damit alle sind. `absteigend`: die Kennungen des Ordners, neueste
+/// zuerst.
+///
+/// Was VOR der ersten bekannten steht, zählt nicht als fehlend: Das ist seit
+/// dem letzten Abgleich angekommen und gehört ihm. Holte es jemand anderes,
+/// wäre es danach bekannt und würde nie als neue Post gemeldet.
+pub fn was_fehlt(
+    absteigend: impl IntoIterator<Item = String>,
+    bekannte: &HashSet<String>,
+    nochmal: &HashSet<String>,
+    anzahl: u32,
+) -> (Vec<String>, bool) {
+    let mut fehlt: Vec<String> = absteigend
+        .into_iter()
+        .skip_while(|kennung| !bekannte.contains(kennung))
+        .filter(|kennung| !bekannte.contains(kennung) || nochmal.contains(kennung))
+        .take(anzahl as usize + 1)
+        .collect();
+    let alle = fehlt.len() <= anzahl as usize;
+    fehlt.truncate(anzahl as usize);
+    (fehlt, alle)
+}
+
 /// Was sich in einem Ordner seit einem `Stand` getan hat.
 #[derive(Debug, Clone, Default)]
 pub struct Aenderungen {
@@ -314,6 +351,22 @@ pub trait Kontobackend: Send + Sync {
         _bekannte: &[String],
     ) -> Ergebnis<Option<Aenderungen>> {
         Ok(None)
+    }
+
+    /// Die neuesten Nachrichten des Ordners, die nicht in `bekannte` stehen,
+    /// höchstens `anzahl` — zum Nachholen älterer Post. Was in `nochmal`
+    /// steht, wird trotzdem geholt (siehe `was_fehlt`).
+    ///
+    /// Gefragt wird nach dem, was fehlt, und nicht ab einer Stelle: Der
+    /// Bestand des Aufrufers kann Lücken haben.
+    async fn fehlende(
+        &self,
+        _pfad: &str,
+        _bekannte: &HashSet<String>,
+        _nochmal: &HashSet<String>,
+        _anzahl: u32,
+    ) -> Ergebnis<Nachschub> {
+        Err(Protokollfehler::NochNichtGebaut("Ältere Mails nachholen"))
     }
 
     /// Eine Klingel für den Ordner `pfad` — oder `None`, wenn der Server

@@ -11,6 +11,9 @@ interface ListenAktionen {
 
     /** Diesen Ordner künftig so sortieren. */
     fun sortieren(sortierung: Sortierung)
+
+    /** Ältere Mails dieses Ordners vom Server holen. */
+    fun aeltereHolen()
 }
 
 /** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */

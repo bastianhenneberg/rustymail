@@ -20,10 +20,11 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{Kern, Listenfilter, Sortierung, ThreadSeite, ThreadZeile};
 
-use crate::{Postfach, Symbol, leise};
+use crate::blaettern::Blaettern;
+use crate::{Postfach, Symbol};
 
-/// So viele Zeilen zeigt die Liste.
-const ZEILEN: u32 = 100;
+/// So viele Zeilen hat eine Seite; weiter geht es in `blaettern.rs`.
+pub(crate) const ZEILEN: u32 = 100;
 
 /// Was über der Liste steht und sich dort mit einem Klick zurücknehmen lässt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +41,8 @@ pub(crate) struct Listenwahl {
     /// Zählt jede Wahl. Eine Antwort des Kerns auf eine frühere darf die
     /// neuere nicht überschreiben.
     stand: u32,
-    aeltere_beim_server: bool,
+    pub aeltere_beim_server: bool,
+    pub blaettern: Blaettern,
     /// Das offene Gespräch, wenn die Liste es nicht mehr zeigt: Wer beim
     /// Lesen filtert, liest weiter, und Stern und „Gelesen" in der Leiste
     /// müssen dabei stimmen.
@@ -61,7 +63,7 @@ impl Listenwahl {
         self.filter != Listenfilter::Alle
     }
 
-    fn vorgabe(&self) -> bool {
+    pub(crate) fn vorgabe(&self) -> bool {
         self.chips().is_empty()
     }
 
@@ -93,6 +95,9 @@ pub(crate) struct Listenanfrage {
     entwuerfe: bool,
     filter: Listenfilter,
     behalten: Option<String>,
+    /// So viele Zeilen wie schon dastehen: Sonst spränge die Liste bei jedem
+    /// Abgleich auf die erste Seite zurück.
+    pub anzahl: u32,
     stand: u32,
 }
 
@@ -102,6 +107,22 @@ pub(crate) struct Liste {
 }
 
 impl Listenanfrage {
+    /// Die Seite nach `marke`.
+    pub(crate) async fn seite(
+        self,
+        kern: &Kern,
+        marke: String,
+    ) -> mail_core::Ergebnis<ThreadSeite> {
+        kern.gespraechsliste(
+            self.ordner_id,
+            self.filter,
+            Some(marke),
+            ZEILEN,
+            self.behalten,
+        )
+        .await
+    }
+
     /// Im Ordner „Entwürfe" eine Zeile je Entwurf statt je Gespräch, samt
     /// denen, die nur auf diesem Gerät liegen.
     pub(crate) async fn lesen(self, kern: &Kern) -> mail_core::Ergebnis<Liste> {
@@ -117,7 +138,13 @@ impl Listenanfrage {
         }
         let sortierung = kern.sortierung(self.ordner_id.clone()).await?;
         let seite = kern
-            .gespraechsliste(self.ordner_id, self.filter, None, ZEILEN, self.behalten)
+            .gespraechsliste(
+                self.ordner_id,
+                self.filter,
+                None,
+                self.anzahl,
+                self.behalten,
+            )
             .await?;
         Ok(Liste { seite, sortierung })
     }
@@ -161,8 +188,15 @@ impl Postfach {
             ordner_id,
             filter: self.listenwahl.filter,
             behalten,
+            anzahl: ZEILEN.max(self.threads.len() as u32),
             stand: self.listenwahl.stand,
         }
+    }
+
+    /// Seit der Frage wurde weitergeblättert: Die Antwort nähme Zeilen weg,
+    /// die schon dastehen.
+    pub(crate) fn anfrage_zu_kurz(&self, anfrage: &Listenanfrage) -> bool {
+        (anfrage.anzahl as usize) < self.threads.len()
     }
 
     /// Ob die Antwort darauf noch die ist, die gezeigt werden soll.
@@ -182,6 +216,9 @@ impl Postfach {
         }
         self.listenwahl.sortierung = liste.sortierung;
         self.listenwahl.aeltere_beim_server = liste.seite.aeltere_beim_server;
+        self.listenwahl
+            .blaettern
+            .liste_da(liste.seite.weitere_marke);
         self.threads = liste.seite.zeilen;
     }
 
@@ -216,8 +253,10 @@ impl Postfach {
             return;
         };
         self.listenwahl.stand += 1;
+        self.listenwahl.blaettern = Blaettern::default();
         let mut anfrage = self.listenanfrage(ordner_id.clone());
         anfrage.behalten = None;
+        anfrage.anzahl = ZEILEN;
         let angefragt = anfrage.clone();
         cx.notify();
         self.im_kern(
@@ -359,10 +398,7 @@ impl Postfach {
                 .border_color(cx.theme().border)
                 .child(chips)
                 .when(unvollstaendig, |leiste| {
-                    leiste.child(leise(
-                        "Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.",
-                        cx,
-                    ))
+                    leiste.child(self.nachholen_hinweis(cx))
                 })
                 .into_any_element(),
         )

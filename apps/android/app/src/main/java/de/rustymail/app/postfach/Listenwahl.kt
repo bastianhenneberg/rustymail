@@ -19,13 +19,13 @@ class Listenwahl(
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
     private val lesen: suspend () -> Unit,
-) : ListenAktionen {
-    override fun filtern(filter: Listenfilter) {
+) {
+    fun filtern(filter: Listenfilter) {
         gewaehlt { it.copy(filter = filter) }
         bereich.launch { lesen() }
     }
 
-    override fun sortieren(sortierung: Sortierung) {
+    fun sortieren(sortierung: Sortierung) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
         gewaehlt { it.copy(sortierung = sortierung) }
         bereich.launch {
@@ -42,6 +42,12 @@ class Listenwahl(
     /** Die alte Marke gehört zur alten Liste; bis die neue da ist, wird nicht geblättert. */
     private fun gewaehlt(wahl: (PostfachZustand) -> PostfachZustand) =
         zustandFluss.update {
-            wahl(it).copy(weitereMarke = null, auswahl = emptySet(), listenstand = it.listenstand + 1)
+            wahl(it).copy(
+                weitereMarke = null,
+                auswahl = emptySet(),
+                nachschub = Nachschub.Wartet,
+                geblaettert = false,
+                listenstand = it.listenstand + 1,
+            )
         }
 }

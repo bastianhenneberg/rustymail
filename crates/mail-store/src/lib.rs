@@ -15,6 +15,7 @@ mod entwuerfe;
 mod gegenueber;
 mod konten;
 mod liste;
+mod nachholen;
 mod nachrichten;
 mod schlummern;
 mod signaturen;
@@ -27,6 +28,7 @@ pub use entwuerfe::{
 pub use gegenueber::{Absenderzeile, Empfaengerzeile};
 pub use konten::KontoZeile;
 pub use liste::{Absenderangabe, Listenfilter, Listenmarke, Zeitfolge};
+pub use nachholen::Bezuege;
 pub use nachrichten::{
     Anhangzeile, Flaggenstand, Nachrichtendetail, Nachrichtenzeile, Ordnerstand, Threadzeile,
 };
@@ -55,6 +57,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("011_empfaenger", include_str!("schema/011_empfaenger.sql")),
     ("012_bilderfreigaben", include_str!("schema/012_bilderfreigaben.sql")),
     ("013_sortierung", include_str!("schema/013_sortierung.sql")),
+    ("014_nachholen", include_str!("schema/014_nachholen.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]

@@ -9,13 +9,14 @@
 use std::collections::HashSet;
 
 use mail_proto::{Aenderungen, Flagge, Kopfzeilen, Stand};
-use mail_store::{Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicherfehler};
+use mail_store::{Bezuege, Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicherfehler};
 use mail_sync::threading::{self, BekannteGespraeche, Eingang};
 
 use crate::ereignis::NeueNachricht;
 use crate::gegenueber;
 
-/// Wie weit der Betreff-Rückfall zurückschauen darf: vier Wochen.
+/// Wie weit der Betreff-Rückfall schauen darf: vier Wochen vor und nach der
+/// Nachricht.
 ///
 /// Ohne Grenze hängt eine Antwort mit dem Betreff „Angebot" an dem Vorgang,
 /// der zufällig als Erstes so hiess — auch wenn der zwei Jahre alt ist.
@@ -26,7 +27,7 @@ const BETREFF_FENSTER_MS: i64 = 28 * 24 * 60 * 60 * 1000;
 /// kennt seine Mitglieder selbst.
 struct Gedaechtnis<'a> {
     speicher: &'a Speicher,
-    fenster_ab: i64,
+    jetzt_ms: i64,
 }
 
 impl BekannteGespraeche for Gedaechtnis<'_> {
@@ -34,11 +35,22 @@ impl BekannteGespraeche for Gedaechtnis<'_> {
         self.speicher.thread_nach_message_id(message_id).ok().flatten()
     }
 
-    fn nach_betreff(&self, normalisierter_betreff: &str) -> Option<String> {
+    fn nach_betreff(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String> {
         self.speicher
-            .thread_nach_betreff(normalisierter_betreff, self.fenster_ab)
+            .thread_nach_betreff(
+                normalisierter_betreff,
+                // Eine Uhr, die vorgeht, macht die Nachricht nicht jünger.
+                gesendet_am.min(self.jetzt_ms) - BETREFF_FENSTER_MS,
+                gesendet_am + BETREFF_FENSTER_MS,
+            )
             .ok()
             .flatten()
+    }
+
+    fn mit_bezug_auf(&self, message_id: &str) -> Vec<String> {
+        self.speicher
+            .threads_mit_bezug_auf(message_id)
+            .unwrap_or_default()
     }
 }
 
@@ -87,7 +99,7 @@ pub fn einordnen(
     let gruppierung = {
         let gedaechtnis = Gedaechtnis {
             speicher,
-            fenster_ab: jetzt_ms - BETREFF_FENSTER_MS,
+            jetzt_ms,
         };
         threading::gruppieren(&stapel, &gedaechtnis)
     };
@@ -124,6 +136,7 @@ pub fn einordnen(
         .collect();
 
     speicher.nachrichten_schreiben(&zeilen)?;
+    bezuege_merken(speicher, ordner_id, &kopfzeilen)?;
 
     let mut zusammengelegt = 0;
     for (von, nach) in &gruppierung.zusammenlegen {
@@ -162,6 +175,29 @@ pub fn einordnen(
         zusammengelegt,
         neu_ungelesen,
     })
+}
+
+/// Merkt, worauf diese Nachrichten antworten — für den Fall, dass ihre
+/// Ausgangsmail erst später nachgeholt wird.
+pub fn bezuege_merken(
+    speicher: &mut Speicher,
+    ordner_id: &str,
+    kopfzeilen: &[Kopfzeilen],
+) -> Result<(), Speicherfehler> {
+    let bezuege: Vec<Bezuege> = kopfzeilen
+        .iter()
+        .map(|kopf| Bezuege {
+            server_kennung: kopf.kennung.clone(),
+            message_ids: kopf
+                .in_reply_to
+                .iter()
+                .chain(&kopf.references)
+                .map(|wert| threading::saeubere_id(wert))
+                .filter(|wert| !wert.is_empty())
+                .collect(),
+        })
+        .collect();
+    speicher.bezuege_schreiben(ordner_id, &bezuege)
 }
 
 /// Was ein Abgleich am lokalen Bestand verändert hat.
@@ -208,7 +244,9 @@ pub fn uidvalidity_pruefen(
 /// `vollstaendig` heisst: Die Seite enthält ALLES, was im Ordner liegt (es
 /// gibt keine weitere). Nur dann lässt sich aus ihr schliessen, dass eine
 /// lokal bekannte Nachricht beim Server fehlt. Bei einer Teilseite liegt
-/// das Fehlende vielleicht nur weiter hinten.
+/// das Fehlende vielleicht nur weiter hinten. Und ob der Ordner ganz auf dem
+/// Gerät liegt, steht danach nur bei der vollen Seite fest: Hinter einer
+/// Teilseite kann nach langer Abwesenheit eine Lücke klaffen.
 pub fn seite_anwenden(
     speicher: &mut Speicher,
     konto_id: &str,
@@ -237,6 +275,7 @@ pub fn seite_anwenden(
 
     if let Some(stand) = stand {
         speicher.ordnerstand_merken(ordner_id, &als_ordnerstand(stand), jetzt_ms)?;
+        speicher.vollstaendig_merken(ordner_id, vollstaendig)?;
     }
 
     Ok(Angeglichen {

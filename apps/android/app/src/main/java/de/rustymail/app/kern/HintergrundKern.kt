@@ -18,6 +18,7 @@ import de.rustymail.kern.Kontoaenderung
 import de.rustymail.kern.Kontoeinstellungen
 import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Listenfilter
+import de.rustymail.kern.Nachgeholt
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
@@ -256,6 +257,8 @@ class HintergrundKern(
         anzahl: UInt,
         behalten: String?,
     ): ThreadSeite = auf { gespraechsliste(ordnerId, filter, marke, anzahl, behalten) }
+
+    override suspend fun aeltereNachholen(ordnerId: String): Nachgeholt = auf { aeltereNachholen(ordnerId) }
 
     override suspend fun sortierung(ordnerId: String): Sortierung = auf { sortierung(ordnerId) }
 

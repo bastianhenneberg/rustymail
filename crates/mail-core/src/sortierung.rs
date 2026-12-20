@@ -8,8 +8,9 @@
 //!   Gespräch im Bestand, nicht mit dem ältesten der ersten Seite.
 //!
 //! Gezeigt wird, was auf dem Gerät liegt, und das sind anfangs nur die
-//! neuesten Mails eines Ordners (#11666). Ob ältere fehlen können, sagt
-//! `ThreadSeite::aeltere_beim_server`.
+//! neuesten Mails eines Ordners. Ob ältere fehlen können, sagt
+//! `ThreadSeite::aeltere_beim_server`; `Kern::aeltere_nachholen` holt sie
+//! (#11666).
 //!
 //! Ein weiterer Filter braucht einen Fall in beiden `Listenfilter` und seine
 //! Bedingung in `mail_store` (`liste.rs`, `gruppen`) — sonst nichts. „Mit

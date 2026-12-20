@@ -188,6 +188,8 @@ private fun Postfach(
 
                 override fun sortieren(sortierung: Sortierung) = postfach.liste.sortieren(sortierung)
 
+                override fun aeltereHolen() = postfach.blaettern.aeltereHolen()
+
                 override fun aktualisieren() = postfach.aktualisieren()
 
                 override fun mehr() = postfach.mehr()

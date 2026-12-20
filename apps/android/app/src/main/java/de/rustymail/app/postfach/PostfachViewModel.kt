@@ -49,6 +49,10 @@ data class PostfachZustand(
     val sortierung: Sortierung = Sortierung.NEUESTE_ZUERST,
     /** Beim Server können ältere Mails liegen, die diese Liste nicht kennt. */
     val aeltereBeimServer: Boolean = false,
+    /** Ältere Mails vom Server: läuft, wartet, scheiterte. */
+    val nachschub: Nachschub = Nachschub.Wartet,
+    /** Es kam beim Blättern schon etwas dazu; erst dann ist das Ende eine Zeile wert. */
+    val geblaettert: Boolean = false,
     /** Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr. */
     val listenstand: Int = 0,
 ) {
@@ -85,8 +89,6 @@ class PostfachViewModel(
     private val zustandFluss = MutableStateFlow(PostfachZustand())
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
 
-    private var blaettert = false
-
     /** Auswahl, Wegräumen, Verschieben, Schlummern, Rückgängig. */
     val umzug =
         Umzuege(zustandFluss, quelle, viewModelScope) {
@@ -97,6 +99,13 @@ class PostfachViewModel(
 
     /** Filter und Sortierung. */
     val liste = Listenwahl(zustandFluss, quelle, viewModelScope) { versuchen { lokalLesen(vonVorn = true) } }
+
+    /** Nächste Seiten und ältere Mails vom Server. */
+    val blaettern =
+        Blaettern(zustandFluss, quelle, viewModelScope) { dazu ->
+            lokalLesen(dazu = dazu)
+            zaehlen()
+        }
 
     init {
         viewModelScope.launch { ereignisse.collect(::verarbeiten) }
@@ -145,6 +154,8 @@ class PostfachViewModel(
                 filter = Listenfilter.ALLE,
                 sortierung = Sortierung.NEUESTE_ZUERST,
                 aeltereBeimServer = false,
+                nachschub = Nachschub.Wartet,
+                geblaettert = false,
                 listenstand = it.listenstand + 1,
             )
         }
@@ -185,29 +196,7 @@ class PostfachViewModel(
         }
     }
 
-    /** Das Ende der Liste ist in Sicht: die nächste Seite. */
-    fun mehr() {
-        val stand = zustandFluss.value
-        // Entwürfe kommen auf einmal; eine laufende Seite wird nicht doppelt geholt.
-        val marke = stand.weitereMarke?.takeUnless { blaettert || stand.istEntwuerfe }
-        val ordnerId = stand.ordnerId
-        if (marke == null || ordnerId == null) return
-        blaettert = true
-        viewModelScope.launch {
-            versuchen {
-                val seite = quelle.kern().gespraechsliste(ordnerId, stand.filter, marke, SEITE, null)
-                zustandFluss.update { jetzt ->
-                    if (jetzt.listenstand != stand.listenstand) return@update jetzt
-                    val schon = jetzt.zeilen.map { it.threadId }.toSet()
-                    jetzt.copy(
-                        zeilen = jetzt.zeilen + seite.zeilen.filter { it.threadId !in schon },
-                        weitereMarke = seite.weitereMarke,
-                    )
-                }
-            }
-            blaettert = false
-        }
-    }
+    fun mehr() = blaettern.mehr()
 
     fun meldungGezeigt() = zustandFluss.update { it.copy(meldung = null) }
 
@@ -246,7 +235,10 @@ class PostfachViewModel(
     }
 
     /** [vonVorn]: nur die erste Seite — nach einer anderen Wahl ist die Länge der alten Liste egal. */
-    private suspend fun lokalLesen(vonVorn: Boolean = false) {
+    private suspend fun lokalLesen(
+        vonVorn: Boolean = false,
+        dazu: UInt = 0u,
+    ) {
         val stand = zustandFluss.value
         val ordnerId = stand.ordnerId ?: return
         val kern = quelle.kern()
@@ -254,10 +246,16 @@ class PostfachViewModel(
             zustandFluss.zeigen(stand, ThreadSeite(kern.entwuerfe(ordnerId), null), stand.sortierung)
         } else {
             // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
-            val anzahl = if (vonVorn) SEITE else maxOf(SEITE, stand.zeilen.size.toUInt())
+            val anzahl = if (vonVorn) SEITE else maxOf(SEITE, stand.zeilen.size.toUInt()) + dazu
             val sortierung = kern.sortierung(ordnerId)
             val seite = kern.gespraechsliste(ordnerId, stand.filter, null, anzahl, null)
-            zustandFluss.zeigen(stand, seite, sortierung)
+            val jetzt = zustandFluss.value
+            if (jetzt.listenstand == stand.listenstand && jetzt.zeilen.size > stand.zeilen.size) {
+                // Inzwischen weitergeblättert: Diese Antwort nähme die neuen Zeilen wieder weg.
+                lokalLesen(dazu = dazu)
+            } else {
+                zustandFluss.zeigen(stand, seite, sortierung)
+            }
         }
     }
 
@@ -274,6 +272,7 @@ class PostfachViewModel(
         val stand = zustandFluss.value
         when (ereignis) {
             is Ereignis.AbgleichFertig -> {
+                blaettern.wiederErreichbar(ereignis.ordnerId)
                 if (ereignis.geaendert && ereignis.kontoId == stand.kontoId) {
                     versuchen {
                         if (ereignis.ordnerId == stand.ordnerId) lokalLesen()
@@ -331,7 +330,7 @@ class PostfachViewModel(
     }
 
     private companion object {
-        const val SEITE = 50u
+        const val SEITE = Blaettern.SEITE
         const val VORLADEN = 25u
     }
 }
@@ -374,6 +373,7 @@ private fun MutableStateFlow<PostfachZustand>.zeigen(
             weitereMarke = seite.weitereMarke,
             sortierung = sortierung,
             aeltereBeimServer = seite.aeltereBeimServer,
+            nachschub = if (it.nachschub == Nachschub.Wartet) Nachschub.Bereit else it.nachschub,
             laedt = false,
         )
     }
