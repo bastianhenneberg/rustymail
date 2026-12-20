@@ -353,7 +353,7 @@ fn ohne_doppelte(liste: Vec<Adresse>, schon_da: &[Adresse]) -> Vec<Adresse> {
     ergebnis
 }
 
-fn mit_praefix(betreff: &str, praefix: &str, hat_schon: impl Fn(&str) -> bool) -> String {
+pub(crate) fn mit_praefix(betreff: &str, praefix: &str, hat_schon: impl Fn(&str) -> bool) -> String {
     if betreff.trim().is_empty() {
         return praefix.to_owned();
     }

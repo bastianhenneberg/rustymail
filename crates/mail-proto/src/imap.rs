@@ -29,10 +29,12 @@ use crate::anhang;
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Nachschub, Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kontonotiz, Kopfzeilen,
+    Meldung, Nachschub, Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
     Zugang, was_fehlt,
 };
+
+mod metadaten;
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
 type Sitzung = Session<Strom>;
@@ -1550,6 +1552,18 @@ impl Kontobackend for ImapBackend {
                 }
                 Err(fehler) => Err(uebersetze(fehler)),
             }
+        })
+    }
+
+    async fn kontonotiz(&self, schluessel: &str) -> Ergebnis<Kontonotiz> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            metadaten::lesen(sitzung, schluessel).await
+        })
+    }
+
+    async fn kontonotiz_setzen(&self, schluessel: &str, wert: Option<&str>) -> Ergebnis<bool> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            metadaten::schreiben(sitzung, schluessel, wert).await
         })
     }
 
