@@ -7,7 +7,8 @@
 //! Adresse. Deshalb wird HTML hier bereinigt, bevor es überhaupt in die
 //! Datenbank geht.
 
-use mail_parser::MessageParser;
+use mail_parser::{MessageParser, MessagePart};
+use mail_proto::anhang::{Teil, Teilart};
 
 use crate::ansicht::{Adresse, AnhangAnsicht, Koerper};
 
@@ -15,6 +16,8 @@ pub struct Zerlegung {
     pub text: Option<String>,
     pub html: Option<String>,
     pub anhaenge: Vec<AnhangAnsicht>,
+    /// Für die Büroklammer in der Liste (Regel: `mail_proto::anhang`).
+    pub hat_anhang: bool,
     pub an: Vec<Adresse>,
     pub kopie: Vec<Adresse>,
 }
@@ -78,9 +81,6 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
             })
             .unwrap_or_else(|| "application/octet-stream".to_owned());
 
-        // Ein Teil mit Content-Id gehört in den Text, nicht in die Liste
-        // darunter — sonst steht unter jeder Signatur mit Logo ein
-        // „1 Anhang", den niemand geschickt hat.
         let content_id = teil.content_id().map(|kennung| {
             kennung
                 .trim()
@@ -89,12 +89,21 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
                 .to_owned()
         });
 
+        // Ein eingebettetes Bild gehört in den Text, nicht in die Liste
+        // darunter — sonst steht unter jeder Signatur mit Logo ein
+        // „1 Anhang", den niemand geschickt hat.
+        let inline = match teilart(&teil) {
+            Teilart::Eingebettet => true,
+            Teilart::Koerper => teil.is_inline(),
+            Teilart::Anhang | Teilart::Signatur => false,
+        };
+
         anhaenge.push(AnhangAnsicht {
             id: format!("{nachricht_id}/anhang/{stelle}"),
             dateiname,
             medientyp,
             groesse: teil.decoded_len() as u64,
-            inline: teil.is_inline() || content_id.is_some(),
+            inline,
             content_id,
         });
     }
@@ -103,9 +112,40 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         text,
         html,
         anhaenge,
+        hat_anhang: nachricht
+            .root()
+            .parts()
+            .any(|teil| teilart(&teil) == Teilart::Anhang),
         an: adressen(nachricht.to()),
         kopie: adressen(nachricht.cc()),
     })
+}
+
+fn teilart(teil: &MessagePart<'_>) -> Teilart {
+    let typ = teil.content_type();
+    let disposition = teil.content_disposition();
+    let rahmen = teil.parent();
+    let rahmentyp = rahmen.as_ref().and_then(|rahmen| rahmen.content_type());
+    Teil {
+        typ: typ.as_ref().map_or("text", |typ| typ.ctype()),
+        untertyp: typ
+            .as_ref()
+            .map_or("plain", |typ| typ.subtype().unwrap_or_default()),
+        disposition: disposition.as_ref().map_or("", |art| art.ctype()),
+        benannt: teil.attachment_name().is_some_and(|name| !name.is_empty()),
+        content_id: teil.content_id().is_some(),
+        rahmen: rahmentyp
+            .as_ref()
+            .and_then(|typ| typ.subtype())
+            .unwrap_or_default(),
+        erster: rahmen.is_none_or(|rahmen| {
+            rahmen
+                .children()
+                .next()
+                .is_some_and(|erstes| erstes.id() == teil.id())
+        }),
+    }
+    .art()
 }
 
 /// Ein Teil, dessen `Content-Type` keinen Untertyp hat (`text` statt
@@ -1233,6 +1273,26 @@ mod tests {
         let roh = b"From: a@x\r\nContent-Type: text; charset=iso-8859-1\r\n\r\n\xfcber\r\n";
         let text = zerlegen(roh, "n1").and_then(|zerlegung| zerlegung.text);
         assert_eq!(text.as_deref().map(str::trim), Some("über"));
+    }
+
+    /// Gmail gibt jedem Anhang eine Content-ID. Bis #11665 galt er deshalb als
+    /// eingebettet, und niemand sah ihn.
+    #[test]
+    fn ein_anhang_mit_content_id_bleibt_sichtbar_ein_logo_nicht() {
+        let roh = "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
+             --g\r\nContent-Type: multipart/related; boundary=h\r\n\r\n\
+             --h\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo\">\r\n\
+             --h\r\nContent-Type: image/png; name=logo.png\r\nContent-ID: <logo>\r\n\r\nx\r\n--h--\r\n\
+             --g\r\nContent-Type: application/pdf; name=Rechnung.pdf\r\nContent-ID: <f_m1x>\r\n\
+             Content-Disposition: attachment; filename=Rechnung.pdf\r\n\r\nx\r\n--g--\r\n";
+        let zerlegung = zerlegen(roh.as_bytes(), "n1").expect("zerlegbar");
+        let anhaenge: Vec<_> = zerlegung
+            .anhaenge
+            .iter()
+            .map(|anhang| (anhang.dateiname.as_str(), anhang.inline))
+            .collect();
+        assert_eq!(anhaenge, [("logo.png", true), ("Rechnung.pdf", false)]);
+        assert!(zerlegung.hat_anhang);
     }
 
     #[test]

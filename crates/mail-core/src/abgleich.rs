@@ -126,7 +126,7 @@ pub fn einordnen(
             flaggen: flaggen_als_text(&kopf.flaggen),
             gelesen: kopf.flaggen.contains(&Flagge::Gelesen),
             markiert: kopf.flaggen.contains(&Flagge::Markiert),
-            // Braucht BODYSTRUCTURE und kommt mit dem Textkörper nach.
+            // Stellt danach `Kern::anhaenge_erkennen` fest.
             hat_anhang: false,
             empfaenger: Some(gegenueber::als_json(
                 &gegenueber::adressen(&kopf.an),

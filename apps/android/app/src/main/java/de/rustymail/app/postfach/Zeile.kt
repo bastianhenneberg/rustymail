@@ -125,7 +125,14 @@ private fun Betreff(zeile: ThreadZeile) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (zeile.hatAnhang) Text("📎", style = MaterialTheme.typography.bodySmall)
+        if (zeile.hatAnhang) {
+            Icon(
+                Symbole.Anhang,
+                contentDescription = "Mit Anhang",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         if (zeile.markiert) {
             Icon(
                 Icons.Filled.Star,

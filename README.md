@@ -566,17 +566,31 @@ Treffer reihen sich nach Datum ein, die schon gezeigten behalten ihre
 Reihenfolge.
 
 **Filtern und sortieren** (#11664): `Kern::gespraechsliste` liefert die
-Mailliste seitenweise, gefiltert (Alle, Ungelesen, Markiert) und in der
-Sortierung, die sich der Kern **je Ordner** merkt (`013_sortierung.sql`:
+Mailliste seitenweise, gefiltert (Alle, Ungelesen, Markiert, Mit
+Anhang) und in der Sortierung, die sich der Kern **je Ordner** merkt (`013_sortierung.sql`:
 neueste zuerst, älteste zuerst, Absender A–Z). Gefiltert und sortiert wird vor
 dem `LIMIT`; die Blättermarke ist Wert **und** Gespräch, damit gleiche Zeiten
 an der Seitengrenze nichts verschlucken. Der Filter wird nicht gemerkt und
 endet beim Ordnerwechsel; die Suche läuft an beidem vorbei. Sortiert wird, was
 auf dem Gerät liegt: Holt der erste Abgleich nicht alles, sagt
 `ThreadSeite::aeltere_beim_server` das, und die Oberfläche weist darauf hin
-(#11666). Ein weiterer Filter („Mit Anhang", #11665) ist ein Fall in beiden
-`Listenfilter` und eine Bedingung in `mail-store/src/liste.rs`. Messen:
+(#11666). Ein weiterer Filter ist ein Fall in beiden `Listenfilter` und eine
+Bedingung in `mail-store/src/liste.rs`. Messen:
 `cargo test --release -p mail-core --lib ladezeit_bei -- --ignored --nocapture`.
+
+**Anhänge erkennen** (#11665): Die Büroklammer steht in der Liste, ohne dass
+jemand die Mail öffnet. `Kern::anhaenge_erkennen` fragt nach dem Einordnen den
+Server nach dem Aufbau (IMAP `BODYSTRUCTURE`, JMAP `bodyStructure`), in Schüben
+zu 200 und jede Mail einmal; `015_anhang.sql` merkt, wer noch offen ist. So
+bekommt auch der Bestand seine Büroklammer, beim nächsten Abgleich seines
+Ordners. Ein Fehler dabei ist keiner des Abgleichs. Sobald eine Mail geladen
+ist, gilt ihr eigener Befund.
+
+Was zählt, steht einmal in `mail_proto::anhang`, für Server und geladene Mail:
+alles, was jemand mitgeschickt hat — auch eine weitergeleitete Mail und ein
+Anhang mit Content-ID, wie Gmail ihn verschickt. Nicht: Bilder, die im Text
+stehen (Signaturlogo), und kryptographische Signaturen (`smime.p7s`). JMAPs
+`hasAttachment` bleibt ungenutzt, weil jeder Server es anders auslegt.
 
 **Ältere Mails nachholen** (#11666): Der erste Abgleich holt die neuesten 200
 Kopfzeilen, `Kern::aeltere_nachholen` je Aufruf die nächsten 200 — nur auf

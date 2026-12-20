@@ -4465,6 +4465,9 @@ impl Postfach {
                                         .child(thread.anzahl.to_string()),
                                 )
                             })
+                            .when(thread.hat_anhang, |zeile| {
+                                zeile.child(Icon::new(Symbol::Paperclip).xsmall())
+                            })
                             .when(thread.markiert, |zeile| {
                                 zeile.child(
                                     Icon::new(Symbol::StarFill)

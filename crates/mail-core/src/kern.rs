@@ -22,6 +22,7 @@ use mail_sync::threading;
 
 use crate::abgleich;
 use crate::anhang::{self, Anhanginhalt};
+use crate::anhangbefund;
 use crate::anmeldung::{ANMELDUNG_NOETIG, ANMELDUNG_NOETIG_TEXT, Anmeldungen};
 use crate::ansicht::Adresse;
 use crate::ansicht::{
@@ -1341,6 +1342,10 @@ impl Kern {
             }
         };
         tracing::debug!(%ordner_id, ?angeglichen, "abgeglichen");
+        // Was jetzt neu ist, hat seine Büroklammer, bevor die Liste es zeigt.
+        let erkannt = self
+            .anhaenge_erkennen(&*backend, &ordner_id, &pfad, 1)
+            .await;
         let verschwunden = self
             .speicher()?
             .entwuerfe_nachziehen(&ordner_id)
@@ -1349,7 +1354,8 @@ impl Kern {
         let geaendert = angeglichen.kopfzeilen > 0
             || angeglichen.flaggen > 0
             || angeglichen.entfernt > 0
-            || verschwunden > 0;
+            || verschwunden > 0
+            || erkannt.mit_anhang > 0;
 
         self.hoerer
             .hoere(crate::ereignis::Ereignis::AbgleichFertig {
@@ -1359,6 +1365,23 @@ impl Kern {
                 geaendert,
             });
         self.neue_post_melden(&konto_id, &ordner_id, angeglichen.neu_ungelesen);
+
+        // Der Altbestand, einmal nach dem Update: Darauf wartet keine neue
+        // Post.
+        if erkannt.weitere {
+            let rest = self
+                .anhaenge_erkennen(&*backend, &ordner_id, &pfad, usize::MAX)
+                .await;
+            if rest.mit_anhang > 0 {
+                self.hoerer
+                    .hoere(crate::ereignis::Ereignis::AbgleichFertig {
+                        konto_id,
+                        ordner_id,
+                        neue: 0,
+                        geaendert: true,
+                    });
+            }
+        }
 
         Ok(())
     }
@@ -1474,6 +1497,11 @@ impl Kern {
             abgleich::einordnen(&mut speicher, &konto_id, &ordner_id, neu, jetzt_ms())
                 .map_err(speicherfehler)?;
             ohne_koerper.push((pfad, neue_kennungen));
+        }
+
+        for (pfad, _) in &ohne_koerper {
+            let ordner_id = format!("{konto_id}/{pfad}");
+            self.anhaenge_erkennen(backend, &ordner_id, pfad, 1).await;
         }
 
         // Körper der ersten zehn neuen Funde: ohne ihn kein Ausschnitt, und
@@ -1927,25 +1955,7 @@ impl Kern {
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
-            speicher
-                .anhaenge_schreiben(
-                    &nachricht_id,
-                    &zerlegung
-                        .anhaenge
-                        .iter()
-                        .map(|anhang| mail_store::Anhangzeile {
-                            id: anhang.id.clone(),
-                            dateiname: anhang.dateiname.clone(),
-                            medientyp: anhang.medientyp.clone(),
-                            groesse: anhang.groesse as u32,
-                            content_id: anhang.content_id.clone(),
-                            inline: anhang.inline,
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .map_err(|fehler| Fehler::Speicher {
-                    grund: fehler.to_string(),
-                })?;
+            anhangbefund::ablegen(&mut speicher, &nachricht_id, &zerlegung)?;
         }
         Ok(())
     }

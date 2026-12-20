@@ -155,6 +155,7 @@ fn filtername(filter: Listenfilter) -> &'static str {
         Listenfilter::Alle => "Alle",
         Listenfilter::Ungelesen => "Ungelesen",
         Listenfilter::Markiert => "Markiert",
+        Listenfilter::MitAnhang => "Mit Anhang",
     }
 }
 
@@ -172,6 +173,7 @@ pub(crate) fn leer_hinweis(filter: Listenfilter, ordner: &str) -> String {
         Listenfilter::Alle => "Keine Nachrichten in diesem Ordner.".to_owned(),
         Listenfilter::Ungelesen => format!("Keine ungelesenen Mails in {ordner}."),
         Listenfilter::Markiert => format!("Keine markierten Mails in {ordner}."),
+        Listenfilter::MitAnhang => format!("Keine Mails mit Anhang in {ordner}."),
     }
 }
 
@@ -318,6 +320,7 @@ impl Postfach {
                         Listenfilter::Alle,
                         Listenfilter::Ungelesen,
                         Listenfilter::Markiert,
+                        Listenfilter::MitAnhang,
                     ] {
                         let postfach = postfach.clone();
                         menue = menue.item(
@@ -422,6 +425,10 @@ mod tests {
             (
                 Listenfilter::Markiert,
                 "Keine markierten Mails in Posteingang.",
+            ),
+            (
+                Listenfilter::MitAnhang,
+                "Keine Mails mit Anhang in Posteingang.",
             ),
         ] {
             assert_eq!(leer_hinweis(filter, "Posteingang"), soll);
