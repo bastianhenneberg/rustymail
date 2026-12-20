@@ -242,6 +242,57 @@ async fn filter_und_sortierung_wirken_zusammen() {
     }
 }
 
+/// Geordnet wird nach genau dem Wert, den die Zeile zeigt, mit jedem Filter
+/// und über die Seiten hinweg. Die ungelesene oder markierte Mail ist hier
+/// nie die jüngste ihres Gesprächs: Zählte ihre Zeit, stimmte die Folge nicht.
+#[tokio::test]
+async fn mit_filter_folgt_die_liste_der_gezeigten_zeit() {
+    let (kern, _ordner) = postfach();
+    let mut mails = Vec::new();
+    for n in 1..=9_u32 {
+        let thread = format!("t{n}");
+        // Je kleiner `n`, desto älter die auffällige Mail und desto neuer das Gespräch.
+        let mut auffaellig = mail(EINGANG, n, &thread, i64::from(n), "Eva");
+        auffaellig.gelesen = n % 3 == 0;
+        auffaellig.markiert = n % 2 == 0;
+        mails.push(auffaellig);
+        mails.push(mail(EINGANG, 100 + n, &thread, 1_000 - i64::from(n), "Eva"));
+    }
+    ablegen(&kern, &mails);
+    for (filter, neueste_zuerst) in [
+        (Listenfilter::Alle, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        (Listenfilter::Ungelesen, vec![1, 2, 4, 5, 7, 8]),
+        (Listenfilter::Markiert, vec![2, 4, 6, 8]),
+    ] {
+        for sortierung in [Sortierung::NeuesteZuerst, Sortierung::AeltesteZuerst] {
+            setzen(&kern, EINGANG, sortierung).await;
+            let mut soll: Vec<i64> = neueste_zuerst.iter().map(|n| 1_000 - n).collect();
+            if sortierung == Sortierung::AeltesteZuerst {
+                soll.reverse();
+            }
+            for seite in [1, 2, 50] {
+                let mut gezeigt = Vec::new();
+                let mut marke = None;
+                loop {
+                    let stand = kern
+                        .gespraechsliste(EINGANG.into(), filter, marke, seite, None)
+                        .await
+                        .expect("Liste");
+                    gezeigt.extend(stand.zeilen.iter().map(|zeile| zeile.letzte_nachricht_am));
+                    marke = stand.weitere_marke;
+                    if marke.is_none() {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    gezeigt, soll,
+                    "{filter:?}, {sortierung:?}, {seite} je Seite"
+                );
+            }
+        }
+    }
+}
+
 /// Geöffnet heisst gelesen: Das offene Gespräch bleibt trotzdem stehen.
 #[tokio::test]
 async fn das_offene_gespraech_bleibt_im_filter() {
