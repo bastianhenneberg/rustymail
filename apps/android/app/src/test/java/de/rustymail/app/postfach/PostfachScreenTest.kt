@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -30,7 +31,9 @@ import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
+import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.Ordnerrolle
+import de.rustymail.kern.Sortierung
 import de.rustymail.kern.ThreadZeile
 import de.rustymail.kern.Verschiebung
 import org.junit.Assert.assertEquals
@@ -55,6 +58,14 @@ class PostfachScreenTest {
 
             override fun ordnerWaehlen(ordnerId: String) {
                 gewaehlt += ordnerId
+            }
+
+            override fun filtern(filter: Listenfilter) {
+                gefiltert += filter
+            }
+
+            override fun sortieren(sortierung: Sortierung) {
+                sortiert += sortierung
             }
 
             override fun aktualisieren() = Unit
@@ -111,6 +122,8 @@ class PostfachScreenTest {
             }
         }
 
+    private val gefiltert = mutableListOf<Listenfilter>()
+    private val sortiert = mutableListOf<Sortierung>()
     private var quittungen = 0
     private val gewechselt = mutableListOf<String>()
     private val weggeraeumt = mutableListOf<Pair<List<String>, Ziel>>()
@@ -315,6 +328,74 @@ class PostfachScreenTest {
         val hinweis = compose.onNodeWithText("Neue Version 0.2.0").assertIsDisplayed()
         val zeile = compose.onNodeWithText("Alt").assertIsDisplayed()
         assertTrue(hinweis.getBoundsInRoot().bottom <= zeile.getBoundsInRoot().top)
+    }
+
+    @Test
+    fun das_menue_filtert_und_sortiert() {
+        compose.setContent { PostfachScreen(zustand, aktionen) }
+        compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
+        compose.onNodeWithText("Ungelesen").performClick()
+        compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
+        // Was schon gilt, löst nichts aus.
+        compose.onNodeWithText("Neueste zuerst").assertIsSelected().performClick()
+        compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
+        compose.onNodeWithText("Absender A–Z").performClick()
+        assertEquals(listOf(Listenfilter.UNGELESEN), gefiltert)
+        assertEquals(listOf(Sortierung.ABSENDER), sortiert)
+    }
+
+    @Test
+    fun ein_aktiver_filter_steht_ueber_der_liste_und_geht_mit_einem_tipp() {
+        var stand by mutableStateOf(zustand)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Ungelesen").assertDoesNotExist()
+        stand = zustand.copy(filter = Listenfilter.UNGELESEN, zeilen = emptyList())
+        compose.onNodeWithText("Keine ungelesenen Mails in INBOX.").assertIsDisplayed()
+        compose.onNodeWithText("Ungelesen").assertIsDisplayed().performClick()
+        assertEquals(listOf(Listenfilter.ALLE), gefiltert)
+    }
+
+    @Test
+    fun eine_andere_sortierung_steht_ueber_der_liste_und_geht_mit_einem_tipp() {
+        var stand by mutableStateOf(zustand)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithContentDescription("Wieder neueste zuerst").assertDoesNotExist()
+        stand = zustand.copy(filter = Listenfilter.UNGELESEN, sortierung = Sortierung.ABSENDER)
+        compose.onNodeWithText("Ungelesen").assertIsDisplayed()
+        compose.onNodeWithText("Absender A–Z").assertIsDisplayed().performClick()
+        assertEquals(listOf(Sortierung.NEUESTE_ZUERST), sortiert)
+        // Der Filter bleibt.
+        assertEquals(emptyList<Listenfilter>(), gefiltert)
+    }
+
+    /** Der erste Abgleich holt nur die neuesten: „Älteste zuerst" darf nichts anderes behaupten. */
+    @Test
+    fun aelteste_zuerst_sagt_dass_aeltere_auf_dem_server_liegen_koennen() {
+        var stand by mutableStateOf(zustand.copy(aeltereBeimServer = true))
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertDoesNotExist()
+        stand = stand.copy(sortierung = Sortierung.AELTESTE_ZUERST)
+        compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertIsDisplayed()
+        stand = stand.copy(aeltereBeimServer = false)
+        compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun entwuerfe_haben_kein_listenmenue() {
+        val drafts = zustand.copy(ordner = listOf(ordner("Drafts", Ordnerrolle.ENTWUERFE)), ordnerId = "k1/Drafts")
+        compose.setContent { PostfachScreen(drafts, aktionen) }
+        compose.onNodeWithContentDescription("Filtern und sortieren").assertDoesNotExist()
+    }
+
+    @Test
+    fun eine_andere_sortierung_beginnt_oben() {
+        val viele = (1..40).map { zeile("t$it", betreff = "Mail $it") }
+        var stand by mutableStateOf(zustand.copy(zeilen = viele))
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        compose.onNodeWithText("Mail 40").assertDoesNotExist()
+        stand = stand.copy(zeilen = viele.reversed(), listenstand = 1)
+        compose.onNodeWithText("Mail 40").assertIsDisplayed()
     }
 
     @Test

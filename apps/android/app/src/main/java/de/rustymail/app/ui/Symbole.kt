@@ -51,6 +51,8 @@ object Symbole {
         )
     }
 
+    val Filtern: ImageVector by lazy { symbol("Filtern", "M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z") }
+
     val Weiterleiten: ImageVector by lazy { symbol("Weiterleiten", "M12,8V4l8,8 -8,8v-4H4V8z") }
 
     /** Material-Symbole sind auf 24 × 24 gezeichnet. */

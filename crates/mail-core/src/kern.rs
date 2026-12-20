@@ -37,8 +37,13 @@ use crate::konto::{
     name_oder_nichts, tresor_kennung,
 };
 use crate::schreiben::{self, Schreibart, Schreibvorlage, Sendeauftrag};
+use crate::sortierung::{Listenfilter, Sortierung};
 use crate::suche;
 use crate::tresor::Tresor;
+
+/// So viele Kopfzeilen holt der erste Abgleich eines Ordners, die neuesten.
+/// Ältere kommen bisher nicht nach (#11666).
+pub(crate) const ERSTES_FENSTER: u32 = 200;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -529,71 +534,27 @@ impl Kern {
             })
     }
 
-    /// Eine Seite Gesprächszeilen. `marke` ist `None` für die erste Seite und
-    /// sonst die `weitere_marke` der vorigen. Keine Seitenzahlen: Ein
-    /// IMAP-Ordner verändert sich unter der Hand, eine Marke überlebt das.
-    /// Die Gesprächsliste — **nur aus der Datenbank**. Wer frische Post
-    /// will, ruft vorher `abgleichen`.
+    /// Eine Seite Gesprächszeilen, neueste zuerst und ungefiltert — **nur aus
+    /// der Datenbank**. Wer frische Post will, ruft vorher `abgleichen`; wer
+    /// filtern oder sortieren will, nimmt `gespraechsliste`.
+    ///
+    /// `marke` ist `None` für die erste Seite und sonst die `weitere_marke`
+    /// der vorigen. Keine Seitenzahlen: Ein IMAP-Ordner verändert sich unter
+    /// der Hand, eine Marke überlebt das.
     pub async fn threads(
         &self,
         ordner_id: String,
         marke: Option<String>,
         anzahl: u32,
     ) -> Ergebnis<ThreadSeite> {
-        let vor_zeitpunkt = match marke.as_deref() {
-            Some(wert) => Some(wert.parse::<i64>().map_err(|_| Fehler::NichtGefunden {
-                was: format!("Blättermarke „{wert}“"),
-            })?),
-            None => None,
-        };
-
-        let zeilen = self
-            .speicher()?
-            .threads(&ordner_id, vor_zeitpunkt, anzahl.max(1))
-            .map_err(|fehler| Fehler::Speicher {
-                grund: fehler.to_string(),
-            })?;
-
-        // Die Marke ist der Zeitpunkt der letzten Zeile. Nur setzen, wenn die
-        // Seite voll war — sonst blättert die Oberfläche ins Leere und zeigt
-        // einen Mehr-Knopf, hinter dem nichts ist.
-        let weitere_marke = (zeilen.len() as u32 >= anzahl.max(1))
-            .then(|| {
-                zeilen
-                    .last()
-                    .map(|zeile| zeile.letzte_nachricht_am.to_string())
-            })
-            .flatten();
-
-        let zeilen = zeilen
-            .into_iter()
-            .map(|zeile| {
-                let gegenueber = self.gegenueber(&ordner_id, &zeile.thread_schluessel)?;
-                Ok(ThreadZeile {
-                    absenderbild: gegenueber.bild,
-                    beteiligte: gegenueber.namen,
-                    thread_id: zeile.thread_schluessel,
-                    betreff: if zeile.betreff.trim().is_empty() {
-                        "(ohne Betreff)".to_owned()
-                    } else {
-                        zeile.betreff
-                    },
-                    // Kommt mit dem Textkörper nach.
-                    vorschau: String::new(),
-                    letzte_nachricht_am: zeile.letzte_nachricht_am,
-                    anzahl: zeile.anzahl,
-                    ungelesen: zeile.ungelesen,
-                    markiert: zeile.markiert,
-                    hat_anhang: zeile.hat_anhang,
-                    schlummert_bis: zeile.schlummert_bis,
-                })
-            })
-            .collect::<Ergebnis<_>>()?;
-
-        Ok(ThreadSeite {
-            zeilen,
-            weitere_marke,
-        })
+        self.liste_lesen(
+            &ordner_id,
+            Listenfilter::Alle,
+            Sortierung::NeuesteZuerst,
+            marke.as_deref(),
+            anzahl,
+            None,
+        )
     }
 
     /// Alle Nachrichten eines Gesprächs, älteste zuerst.
@@ -1556,7 +1517,7 @@ impl Kern {
         ordner_id: &str,
         pfad: &str,
     ) -> Ergebnis<abgleich::Angeglichen> {
-        let seite = backend.kopfzeilen(pfad, None, 200).await?;
+        let seite = backend.kopfzeilen(pfad, None, ERSTES_FENSTER).await?;
 
         let mut speicher = self.speicher()?;
         speicher

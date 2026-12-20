@@ -62,9 +62,11 @@ import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
+import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Signaturart
+import de.rustymail.kern.Sortierung
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.ThreadZeile
 
@@ -181,6 +183,10 @@ private fun Postfach(
                 override fun kontoWaehlen(kontoId: String) = postfach.kontoWaehlen(kontoId)
 
                 override fun ordnerWaehlen(ordnerId: String) = postfach.ordnerWaehlen(ordnerId)
+
+                override fun filtern(filter: Listenfilter) = postfach.liste.filtern(filter)
+
+                override fun sortieren(sortierung: Sortierung) = postfach.liste.sortieren(sortierung)
 
                 override fun aktualisieren() = postfach.aktualisieren()
 

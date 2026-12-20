@@ -104,6 +104,7 @@ fun PostfachScreen(
         ) { innen ->
             Column(Modifier.padding(innen)) {
                 hinweis()
+                Filterleiste(zustand, aktionen)
                 PullToRefreshBox(
                     isRefreshing = zustand.gleichtAb,
                     onRefresh = aktionen::aktualisieren,
@@ -180,6 +181,7 @@ private fun Kopfleiste(
             IconButton(onClick = aktionen::suchen, enabled = zustand.kontoId != null) {
                 Icon(Icons.Filled.Search, contentDescription = "Suchen")
             }
+            Listenmenue(zustand, aktionen)
         },
     )
 }
@@ -187,7 +189,8 @@ private fun Kopfleiste(
 /**
  * Neue Post kommt oben dazu. Eine Liste hält sonst ihre bisherige erste
  * Zeile fest, und die neue läge unsichtbar darüber (so auf dem Emulator
- * gefunden). Wer weiter unten liest, wird nicht verschoben.
+ * gefunden). Wer weiter unten liest, wird nicht verschoben. Nach einem
+ * anderen Filter oder einer anderen Sortierung beginnt die Liste oben.
  *
  * Als SideEffect: Er läuft nach der Komposition, aber vor dem Messen, das die
  * Position sonst schon an die alte Zeile gebunden hätte.
@@ -195,13 +198,15 @@ private fun Kopfleiste(
 @Composable
 private fun ObenBleiben(
     liste: LazyListState,
-    zeilen: List<ThreadZeile>,
+    zustand: PostfachZustand,
 ) {
-    val gesehen = remember { Gesehen(zeilen) }
+    val gesehen = remember { Gesehen(zustand.zeilen, zustand.listenstand) }
     SideEffect {
-        if (gesehen.zeilen !== zeilen) {
-            gesehen.zeilen = zeilen
-            if (liste.firstVisibleItemIndex == 0 && liste.firstVisibleItemScrollOffset == 0) {
+        if (gesehen.zeilen !== zustand.zeilen) {
+            val andereListe = gesehen.listenstand != zustand.listenstand
+            gesehen.zeilen = zustand.zeilen
+            gesehen.listenstand = zustand.listenstand
+            if (andereListe || (liste.firstVisibleItemIndex == 0 && liste.firstVisibleItemScrollOffset == 0)) {
                 liste.requestScrollToItem(0)
             }
         }
@@ -211,6 +216,7 @@ private fun ObenBleiben(
 /** Welche Zeilen schon gezeigt wurden; kein Zustand, der neu zeichnen soll. */
 private class Gesehen(
     var zeilen: List<ThreadZeile>,
+    var listenstand: Int,
 )
 
 @Composable
@@ -229,7 +235,7 @@ private fun Liste(
         }
     }
     LaunchedEffect(amEnde, zustand.weitereMarke) { if (amEnde) aktionen.mehr() }
-    ObenBleiben(liste, zustand.zeilen)
+    ObenBleiben(liste, zustand)
     when {
         zustand.laedt && zustand.zeilen.isEmpty() -> {
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -238,7 +244,7 @@ private fun Liste(
         zustand.zeilen.isEmpty() -> {
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 Text(
-                    if (zustand.istEntwuerfe) "Keine Entwürfe." else "Keine Nachrichten in diesem Ordner.",
+                    leerHinweis(zustand),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(32.dp),
                 )
