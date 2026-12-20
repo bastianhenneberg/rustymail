@@ -14,6 +14,14 @@ actor Attrappe: KernDienst {
     var weitereMarke: String?
     var folgeseite: [ThreadZeile] = []
     var aeltereBeimServer = false
+    /// Blättert wie der Kern durch `zeilenJeOrdner`: Die Marke ist die Stelle, dahinter `markenart`.
+    var seitenweise = false
+    var markenart = "a"
+    /// Was jedes `aeltereNachholen` der Reihe nach in den Ordner holt.
+    var schuebe: [[ThreadZeile]] = []
+    /// Hält das nächste Nachholen an, bis `weiterholen` kommt.
+    var nachholenAnhalten = false
+    private var angehaltenesNachholen: CheckedContinuation<Void, Never>?
     /// Was `sortierungSetzen` je Ordner gemerkt hat.
     var sortierungen: [String: Sortierung] = [:]
     /// Jede Frage nach der Liste, mit der Sortierung, die dabei galt.
@@ -159,6 +167,25 @@ actor Attrappe: KernDienst {
         if let neue = beimServer.removeValue(forKey: ordnerId) { zeilenJeOrdner[ordnerId, default: []] += neue }
     }
 
+    func aeltereNachholen(ordnerId: String) async throws -> Nachgeholt {
+        try ruf("aeltereNachholen")
+        if nachholenAnhalten {
+            nachholenAnhalten = false
+            await withCheckedContinuation { angehaltenesNachholen = $0 }
+        }
+        let schub = schuebe.isEmpty ? [] : schuebe.removeFirst()
+        zeilenJeOrdner[ordnerId, default: []] += schub
+        return Nachgeholt(neue: UInt32(schub.count), weitereBeimServer: !schuebe.isEmpty)
+    }
+
+    /// Ob ein Nachholen gerade angehalten ist.
+    var haeltNachholen: Bool { angehaltenesNachholen != nil }
+
+    func weiterholen() {
+        angehaltenesNachholen?.resume()
+        angehaltenesNachholen = nil
+    }
+
     func gesendetAbgleichen(kontoId: String) async throws -> Bool {
         try ruf("gesendetAbgleichen:\(kontoId)")
         return gesendetBekannt
@@ -173,7 +200,9 @@ actor Attrappe: KernDienst {
         try ruf(marke == nil ? "gespraechsliste" : "gespraechsliste:\(marke ?? "")")
         let sortierung = sortierungen[ordnerId] ?? .neuesteZuerst
         gefragt.append(Listenfrage(filter: filter, sortierung: sortierung, marke: marke, anzahl: anzahl))
-        let seite = if marke != nil {
+        let seite = if seitenweise {
+            ausschnitt(gefiltert(zeilenJeOrdner[ordnerId] ?? [], filter, sortierung), marke, Int(anzahl))
+        } else if marke != nil {
             ThreadSeite(zeilen: folgeseite, weitereMarke: nil)
         } else {
             ThreadSeite(
@@ -188,6 +217,15 @@ actor Attrappe: KernDienst {
         return seite
     }
 
+    private func ausschnitt(_ zeilen: [ThreadZeile], _ marke: String?, _ anzahl: Int) -> ThreadSeite {
+        let ab = marke.flatMap { Int($0.dropLast()) } ?? 0
+        let bis = min(zeilen.count, ab + anzahl)
+        return ThreadSeite(
+            zeilen: Array(zeilen[ab..<bis]), weitereMarke: bis < zeilen.count ? "\(bis)\(markenart)" : nil,
+            aeltereBeimServer: !schuebe.isEmpty
+        )
+    }
+
     /// Wie der Kern, nur ohne Datenbank.
     private func gefiltert(_ zeilen: [ThreadZeile], _ filter: Listenfilter, _ sortierung: Sortierung) -> [ThreadZeile] {
         let passend = zeilen.filter { zeile in
@@ -195,6 +233,7 @@ actor Attrappe: KernDienst {
             case .alle: true
             case .ungelesen: zeile.ungelesen
             case .markiert: zeile.markiert
+            case .mitAnhang: zeile.hatAnhang
             }
         }
         return sortierung == .aeltesteZuerst ? passend.reversed() : passend
@@ -354,10 +393,10 @@ struct FesteQuelle: KernQuelle {
 
 // MARK: Bausteine
 
-func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false) -> ThreadZeile {
+func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false, anhang: Bool = false) -> ThreadZeile {
     ThreadZeile(
         threadId: id, betreff: betreff, beteiligte: ["Anna"], vorschau: "", letzteNachrichtAm: am,
-        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: false, schlummertBis: nil
+        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: anhang, schlummertBis: nil
     )
 }
 

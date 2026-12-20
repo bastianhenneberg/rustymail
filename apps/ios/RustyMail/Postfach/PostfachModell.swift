@@ -25,6 +25,10 @@ final class PostfachModell {
     private(set) var sortierung = Sortierung.neuesteZuerst
     /// Beim Server können ältere Mails liegen, die diese Liste nicht kennt.
     private(set) var aeltereBeimServer = false
+    /// Ältere Mails vom Server: läuft, wartet, scheiterte.
+    private(set) var nachschub = Nachschub.wartet
+    /// Es kam beim Blättern schon etwas dazu; erst dann ist das Ende eine Zeile wert.
+    private(set) var geblaettert = false
     /// Zu welcher Wahl die gezeigten Zeilen gehören: Ist es eine neue, beginnt die Liste oben.
     private(set) var gezeigterStand = 0
     /// Noch nichts zu zeigen.
@@ -51,9 +55,15 @@ final class PostfachModell {
     private let anzeigename: (OrdnerAnsicht) -> String
     /// Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr.
     private var listenstand = 0
-    /// Für welchen Stand gerade eine Seite geholt wird.
-    private var blaettertFuer: Int?
+    /// Welche Seite gerade geholt wird. Mit Marke: Liest ein Abgleich die Liste
+    /// neu, wird die alte Seite verworfen, und die neue darf nicht auf sie warten.
+    private var unterwegs: Seitenanfrage?
     private var vorladung: Task<Void, Never>?
+
+    private struct Seitenanfrage: Equatable {
+        let stand: Int
+        let marke: String
+    }
 
     nonisolated static let seite: UInt32 = 50
     nonisolated static let vorladen: UInt32 = 25
@@ -129,22 +139,64 @@ final class PostfachModell {
         }
     }
 
-    /// Das Ende der Liste ist in Sicht: die nächste Seite. Entwürfe kommen auf
-    /// einmal; eine laufende Seite wird nicht doppelt geholt.
+    // MARK: Blättern
+
+    /// Das Ende der Liste ist in Sicht: die nächste Seite aus dem eigenen
+    /// Bestand, und wenn der zu Ende ist, die nächsten älteren vom Server.
     func mehr() async {
+        if let marke = weitereMarke {
+            await naechsteSeite(ab: marke)
+        } else if nachschub == .bereit, listenende == .laedt {
+            await aeltereHolen()
+        }
+    }
+
+    /// Entwürfe kommen auf einmal; eine laufende Seite wird nicht doppelt geholt.
+    private func naechsteSeite(ab marke: String) async {
         let stand = listenstand
-        guard blaettertFuer != stand, !istEntwuerfe, let marke = weitereMarke, let ordnerId else { return }
-        blaettertFuer = stand
-        defer { if blaettertFuer == stand { blaettertFuer = nil } }
+        let diese = Seitenanfrage(stand: stand, marke: marke)
+        guard unterwegs != diese, !istEntwuerfe, let ordnerId else { return }
+        unterwegs = diese
+        defer { if unterwegs == diese { unterwegs = nil } }
         await versuchen {
             let seite = try await quelle.kern().gespraechsliste(
                 ordnerId: ordnerId, filter: filter, marke: marke, anzahl: Self.seite, behalten: nil
             )
-            guard listenstand == stand else { return }
+            // Inzwischen neu gelesen, und sie endet woanders: Angehängt fehlten dazwischen Zeilen.
+            guard listenstand == stand, weitereMarke == marke else { return }
             let schon = Set(zeilen.map(\.threadId))
             zeilen += seite.zeilen.filter { !schon.contains($0.threadId) }
             weitereMarke = seite.weitereMarke
+            geblaettert = true
         }
+    }
+
+    /// Die nächsten älteren Mails vom Server: von allein am Listenende oder auf Knopfdruck.
+    func aeltereHolen() async {
+        guard let ordnerId, !istEntwuerfe, nachschub != .laeuft else { return }
+        let stand = listenstand
+        nachschub = .laeuft
+        let danach: Nachschub
+        do {
+            _ = try await quelle.kern().aeltereNachholen(ordnerId: ordnerId)
+            let vorher = zeilen.count
+            // Ganz neu: Eine alte Mail kann auch in ein Gespräch fallen, das schon dasteht.
+            if listenstand == stand {
+                try await lokalLesen(dazu: Self.seite)
+                try await zaehlen()
+            } else if self.ordnerId == ordnerId {
+                // Inzwischen anders gefiltert oder sortiert: Geholt ist trotzdem mehr.
+                try await lokalLesen()
+            }
+            danach = zeilen.count > vorher ? .bereit : .aufKnopfdruck
+        } catch Fehler.NichtErreichbar {
+            danach = .offline
+        } catch {
+            danach = .gescheitert(alsMeldung(error))
+        }
+        guard listenstand == stand else { return }
+        nachschub = danach
+        geblaettert = true
     }
 
     /// Liest die Ereignisse des Kerns, bis der Bildschirm geht.
@@ -157,6 +209,8 @@ final class PostfachModell {
     func verarbeiten(_ ereignis: Ereignis) async {
         switch ereignis {
         case let .abgleichFertig(kontoId, ordnerId, _, geaendert):
+            // Gelungen, der Server ist also wieder da.
+            if ordnerId == self.ordnerId, nachschub == .offline { nachschub = .bereit }
             guard geaendert, kontoId == self.kontoId else { return }
             await versuchen {
                 if ordnerId == self.ordnerId { try await lokalLesen() }
@@ -220,6 +274,7 @@ final class PostfachModell {
     private func neueWahl() {
         listenstand += 1
         weitereMarke = nil
+        nachschub = .wartet
     }
 
     /// Ein anderer Ordner beginnt ungefiltert; seine Sortierung kommt mit den Zeilen.
@@ -229,6 +284,7 @@ final class PostfachModell {
         filter = .alle
         sortierung = .neuesteZuerst
         aeltereBeimServer = false
+        geblaettert = false
         laedt = true
     }
 
@@ -340,23 +396,30 @@ final class PostfachModell {
     }
 
     /// `vonVorn`: nur die erste Seite — nach einer anderen Wahl ist die Länge der alten Liste egal.
-    private func lokalLesen(vonVorn: Bool = false) async throws {
+    /// `dazu`: um so viele Zeilen länger als gezeigt.
+    private func lokalLesen(vonVorn: Bool = false, dazu: UInt32 = 0) async throws {
         guard let ordnerId else { return }
         let stand = listenstand
         let filter = filter
         let entwuerfe = istEntwuerfe
-        // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
-        let anzahl = vonVorn ? Self.seite : max(Self.seite, UInt32(zeilen.count))
         let kern = try await quelle.kern()
         if entwuerfe {
             let zeilen = try await kern.entwuerfe(ordnerId: ordnerId)
             uebernehmen(stand, ThreadSeite(zeilen: zeilen, weitereMarke: nil), .neuesteZuerst)
-        } else {
+            return
+        }
+        while listenstand == stand {
+            // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
+            let gezeigt = zeilen.count
+            let anzahl = vonVorn ? Self.seite : max(Self.seite, UInt32(gezeigt)) + dazu
             let sortierung = try await kern.sortierung(ordnerId: ordnerId)
             let seite = try await kern.gespraechsliste(
                 ordnerId: ordnerId, filter: filter, marke: nil, anzahl: anzahl, behalten: nil
             )
+            // Inzwischen weitergeblättert: Diese Antwort nähme die neuen Zeilen wieder weg.
+            if listenstand == stand, zeilen.count > gezeigt { continue }
             uebernehmen(stand, seite, sortierung)
+            return
         }
     }
 
@@ -367,6 +430,7 @@ final class PostfachModell {
         weitereMarke = seite.weitereMarke
         self.sortierung = sortierung
         aeltereBeimServer = seite.aeltereBeimServer
+        if nachschub == .wartet { nachschub = .bereit }
         gezeigterStand = stand
         laedt = false
     }

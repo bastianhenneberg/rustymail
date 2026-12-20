@@ -167,6 +167,9 @@ apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; 
                                         # docs/nachzug_testpost.py laufen lassen
 apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
                                         # docs/sortierung_testpost.py laufen lassen
+apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
+                                        # docs/nachholen_testpost.py, und auf dem Mac
+                                        # docs/nachholen_vermittler.py vor GreenMail
 ```
 
 `rundgang` und `freigabe` brauchen GreenMail auf `localhost:3993/3465` (vom
@@ -224,6 +227,13 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   statt sich nach der Zeit einzureihen. Jede Wahl von Ordner, Filter oder
   Sortierung zählt den `listenstand` hoch, eine Antwort auf eine frühere
   verfällt (`PostfachModell`).
+- Ältere Mails holt die Liste wie unter Android nach (#11675): am Ende von
+  allein, gefiltert oder anders sortiert nur über den Knopf in der
+  `Filterleiste`. Was dasteht, sagen `listenende` und `nachholhinweis`
+  (`Nachschub.swift`). Auslöser ist die Zeile nach der letzten Mail
+  (`Listenabschluss`) mit `.task(id:)` über Länge, Marke und Stand: Nur beim
+  Erscheinen zu fragen genügt nicht, weil sie beim schnellen Wischen in Sicht
+  bleiben kann, während eine Seite kommt.
 - Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
   (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
   `Color.accentColor` direkt — die folgen dem Farbschema nicht.

@@ -7,6 +7,7 @@ func filterName(_ filter: Listenfilter) -> String {
     case .alle: "Alle"
     case .ungelesen: "Ungelesen"
     case .markiert: "Markiert"
+    case .mitAnhang: "Mit Anhang"
     }
 }
 
@@ -25,5 +26,6 @@ func leerHinweis(filter: Listenfilter, ordner: String?) -> String {
     case .alle: "Keine Gespräche"
     case .ungelesen: "Keine ungelesenen Mails in \(ordner)"
     case .markiert: "Keine markierten Mails in \(ordner)"
+    case .mitAnhang: "Keine Mails mit Anhang in \(ordner)"
     }
 }

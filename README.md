@@ -605,8 +605,8 @@ gleich. Je Versuch gilt eine Frist von 30 Sekunden (`NACHHOLFRIST`).
 jeder Mail: Kommt der Anfang eines Gesprächs erst später, findet er darüber zu
 seinen Antworten.
 
-In „Neueste zuerst“ ohne Filter holen Desktop und Android am Listenende von
-allein nach. Sonst steht über der Liste „Ältere vom Server holen“: Bei „Älteste
+In „Neueste zuerst“ ohne Filter holen Desktop, Android und iOS am Listenende
+von allein nach. Sonst steht über der Liste „Ältere vom Server holen“: Bei „Älteste
 zuerst“ gehört Nachgeholtes an den Anfang, und ein Filter ohne Treffer zöge
 sonst den ganzen Ordner herunter. Prüfen gegen GreenMail:
 `cargo test -p mail-core --features test-support --test nachholen_gegen_greenmail -- --ignored`.

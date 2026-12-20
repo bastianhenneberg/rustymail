@@ -4,6 +4,7 @@ import XCTest
 struct Testkonto {
     let adresse: String
     let benutzer: String
+    var imapPort = "3993"
 
     static let original = Testkonto(adresse: "original@localhost", benutzer: "original")
 }
@@ -49,7 +50,7 @@ extension XCTestCase {
         eintippen(app.secureTextFields["passwort"], passwort, app)
         eintippen(app.textFields["benutzer"], konto.benutzer, app)
         eintippen(app.textFields["imapHost"], "localhost", app)
-        eintippen(app.textFields["imapPort"], "3993", app)
+        eintippen(app.textFields["imapPort"], konto.imapPort, app)
         if !app.textFields["smtpHost"].isHittable { formular.swipeUp() }
         eintippen(app.textFields["smtpHost"], "localhost", app)
         eintippen(app.textFields["smtpPort"], "3465", app)
@@ -66,7 +67,7 @@ extension XCTestCase {
             (app.secureTextFields["passwort"], passwort),
             (app.textFields["benutzer"], konto.benutzer),
             (app.textFields["imapHost"], "localhost"),
-            (app.textFields["imapPort"], "3993"),
+            (app.textFields["imapPort"], konto.imapPort),
             (app.textFields["smtpHost"], "localhost"),
             (app.textFields["smtpPort"], "3465"),
         ]

@@ -17,7 +17,7 @@ struct ListenwahlTests {
             ]
             $0.ordnerJeKonto["l"] = [ordner("l/INBOX", .eingang, "Posteingang")]
             $0.zeilenJeOrdner["k/INBOX"] = [
-                zeile("neu", am: 3_000), zeile("mitte", am: 2_000, ungelesen: true), zeile("alt", am: 1_000, markiert: true),
+                zeile("neu", am: 3_000), zeile("mitte", am: 2_000, ungelesen: true, anhang: true), zeile("alt", am: 1_000, markiert: true),
             ]
         }
         let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
@@ -27,7 +27,7 @@ struct ListenwahlTests {
 
     private func kennungen(_ modell: PostfachModell) -> [String] { modell.zeilen.map(\.threadId) }
 
-    @Test(arguments: [(Listenfilter.ungelesen, ["mitte"]), (.markiert, ["alt"])])
+    @Test(arguments: [(Listenfilter.ungelesen, ["mitte"]), (.markiert, ["alt"]), (.mitAnhang, ["mitte"])])
     func derKernFiltert(filter: Listenfilter, bleibt: [String]) async {
         let modell = await eingerichtet()
         await modell.filtern(filter)
@@ -152,9 +152,14 @@ struct ListenwahlTests {
         #expect(!modell.listeWaehlbar)
     }
 
+    @Test func jederFilterHatSeinenNamen() {
+        #expect([Listenfilter.alle, .ungelesen, .markiert, .mitAnhang].map(filterName) == ["Alle", "Ungelesen", "Markiert", "Mit Anhang"])
+    }
+
     @Test func leeresErgebnisNenntFilterUndOrdner() {
         #expect(leerHinweis(filter: .ungelesen, ordner: "Archiv") == "Keine ungelesenen Mails in Archiv")
         #expect(leerHinweis(filter: .markiert, ordner: nil) == "Keine markierten Mails in diesem Ordner")
+        #expect(leerHinweis(filter: .mitAnhang, ordner: "Archiv") == "Keine Mails mit Anhang in Archiv")
         #expect(leerHinweis(filter: .alle, ordner: "Archiv") == "Keine Gespräche")
     }
 }

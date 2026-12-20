@@ -94,6 +94,10 @@ final class HintergrundKern: KernDienst {
         try await kern.abgleichen(ordnerId: ordnerId)
     }
 
+    @concurrent func aeltereNachholen(ordnerId: String) async throws -> Nachgeholt {
+        try await kern.aeltereNachholen(ordnerId: ordnerId)
+    }
+
     @concurrent func gesendetAbgleichen(kontoId: String) async throws -> Bool {
         try await kern.gesendetAbgleichen(kontoId: kontoId)
     }
