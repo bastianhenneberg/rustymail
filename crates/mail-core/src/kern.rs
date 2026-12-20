@@ -399,6 +399,20 @@ impl Kern {
         })
     }
 
+    /// Wie [`Kern::entwurf_pruefen`], aber nur der Empfang. Für Dienste, die
+    /// nie senden: Bei ihnen darf der Postausgang fehlen.
+    pub async fn empfang_pruefen(&self, entwurf: &Kontoentwurf) -> Ergebnis<()> {
+        backend_bauen(
+            entwurf.protokoll,
+            &entwurf.verbindung,
+            entwurf.geheimnis.clone(),
+            None,
+        )
+        .ordner()
+        .await?;
+        Ok(())
+    }
+
     /// Entfernt das Konto, alles daran Hängende und den Tresoreintrag.
     pub async fn konto_entfernen(&self, konto_id: String) -> Ergebnis<()> {
         self.backend_vergessen(&konto_id);

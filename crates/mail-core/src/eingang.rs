@@ -172,6 +172,31 @@ impl Kern {
         })
     }
 
+    /// Wie groß eine Mail aus `stelle.offen` ist, in Byte, ohne sie zu holen.
+    /// [`Kern::eingang_lesen`] hat keine Grenze und legt die ganze Mail in den
+    /// Speicher; wer eine braucht, fragt vorher. `None`: Der Server nennt
+    /// keine Größe, meist weil die Mail weg ist.
+    pub async fn eingang_groesse(
+        &self,
+        konto_id: &str,
+        stelle: &Eingangsstelle,
+        mail: &Eingangsmail,
+    ) -> Ergebnis<Option<u32>> {
+        let kopfzeilen = self
+            .backend(konto_id)?
+            .kopfzeilen_von(
+                &stelle.pfad,
+                stelle.bestand,
+                std::slice::from_ref(&mail.kennung),
+            )
+            .await?;
+        Ok(kopfzeilen
+            .unwrap_or_default()
+            .iter()
+            .find(|kopf| kopf.kennung == mail.kennung)
+            .map(|kopf| kopf.groesse))
+    }
+
     /// Holt eine Mail aus `stelle.offen`.
     pub async fn eingang_lesen(
         &self,
