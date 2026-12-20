@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Der Dienst, wie ihn nanohives Prüfstand startet: je Prüfung ein eigenes
+# Postfach auf dem Testserver von scripts/gegen-greenmail.sh.
+set -euo pipefail
+umask 077
+daten=$CHANNEL_HOME/daten
+kanal() { "$RUSTYMAIL_KANAL" --daten "$daten" --socket "$CHANNEL_SOCKET" "$@"; }
+
+# Der Prüfstand tötet den Dienst und startet ihn neu; eingerichtet wird einmal.
+if [ ! -e "$CHANNEL_HOME/eingerichtet" ]; then
+  adresse=$(basename "$CHANNEL_HOME")-$(printf %s "$CHANNEL_HOME" | sha256sum | cut -c1-12)@localhost
+  {
+    printf 'adresse=%s\nprotokoll=imap\nhost=localhost\nport=%s\npasswort=' "$adresse" "$GREENMAIL_IMAPS"
+    cat "$CHANNEL_HOME/secrets/password"
+    echo
+  } >"$CHANNEL_HOME/konto"
+  kanal konto einrichten "$CHANNEL_HOME/konto"
+  kanal konto an "$adresse" --vorhandene
+  touch "$CHANNEL_HOME/eingerichtet"
+fi
+exec "$RUSTYMAIL_KANAL" --daten "$daten" --socket "$CHANNEL_SOCKET" --takt 1 dienst

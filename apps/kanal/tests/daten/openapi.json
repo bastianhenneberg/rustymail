@@ -1,0 +1,741 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "nanohive channel adapter API",
+    "version": "0",
+    "summary": "What the adapter of a channel calls, over HTTP/1.1 on its Unix socket.",
+    "description": "The adapter always calls, nanohive never does. No key is needed: nanohive asks the kernel which user connected. Both sides pass over fields they do not know. /v0 may still change; from /v1 on it only grows. Lengths given in bytes count UTF-8."
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "servers": [
+    {
+      "url": "http://nanohive",
+      "description": "Any host name does: the socket says which channel speaks."
+    }
+  ],
+  "paths": {
+    "/v0": {
+      "get": {
+        "operationId": "showChannel",
+        "summary": "What the adapter may do, and what it left unsettled. Ask at each start.",
+        "responses": {
+          "200": {
+            "description": "The channel.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Channel"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v0/accounts/{account}": {
+      "parameters": [
+        {
+          "name": "account",
+          "in": "path",
+          "required": true,
+          "description": "A name of the adapter's for the account.",
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "reportAccount",
+        "summary": "Reports an account and whether the adapter reaches it. A new one gets the channel's rights.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Noted."
+          },
+          "422": {
+            "description": "The name or the report does not fit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is no JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The Content-Type is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v0/accounts/{account}/messages/{id}": {
+      "parameters": [
+        {
+          "name": "account",
+          "in": "path",
+          "required": true,
+          "description": "The account the message came to, a name of the adapter's.",
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          }
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "What names the message within its account, the same each time, such as the hash of its content.",
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "handOver",
+        "summary": "Hands a message over. Move on past it only after 201 or 200; without an answer send it again.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Message"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "nanohive has it written down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "nanohive had it already; no agent works on it twice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "It does not fit, or another message of the account has this id. Sending it again does not help; one that did not fit may come again under its id in a shape that does. Until then a person finds it among the messages no agent answered.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many messages wait. Keep it and send it again after Retry-After seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is no JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The Content-Type is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large. Send the message again under its id with less text and fewer attachments; until then a person finds it among the messages no agent answered.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "showMessage",
+        "summary": "Says where the message stands.",
+        "responses": {
+          "200": {
+            "description": "Where it stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "nanohive has no such message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The names do not fit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "takeBack",
+        "summary": "Takes the message back, say because a person answered it. An agent at work on it is stopped, and what it suggested and no adapter began goes.",
+        "responses": {
+          "204": {
+            "description": "Taken back."
+          },
+          "404": {
+            "description": "nanohive has no such message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The names do not fit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v0/actions": {
+      "get": {
+        "operationId": "nextActions",
+        "summary": "The approved actions to carry out. Each comes again until the adapter says it started.",
+        "parameters": [
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "description": "How many seconds to wait for an action when there is none, 60 at most.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The actions, the oldest first; none when the time is over.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Actions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "wait is no number."
+          }
+        }
+      }
+    },
+    "/v0/actions/{id}/state": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The id of the action.",
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "reportAction",
+        "summary": "Says how far an action is: started before doing anything, then done, failed or unknown.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Noted."
+          },
+          "404": {
+            "description": "The channel has no such action.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action is not where this follows. After started: it was begun before, so do not do it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The report does not fit.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is no JSON.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The Content-Type is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Channel": {
+        "description": "What the adapter may do.",
+        "type": "object",
+        "properties": {
+          "spec": {
+            "description": "The version of the spec.",
+            "const": 0
+          },
+          "channel": {
+            "description": "The name whoever runs nanohive gave the channel.",
+            "type": "string"
+          },
+          "classify": {
+            "description": "Whether nanohive sorts messages into categories. Not in this version: say unsure where no rule of your own fits.",
+            "type": "boolean"
+          },
+          "max_text_bytes": {
+            "description": "The longest text of a message, in bytes of UTF-8.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "accounts": {
+            "description": "What each account may do, by its name.",
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Allowed"
+            }
+          },
+          "begun": {
+            "description": "The actions the adapter said it started, and not how they ended. Find out, and say done, failed or unknown; never do them again.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            }
+          }
+        },
+        "required": [
+          "spec",
+          "channel",
+          "classify",
+          "max_text_bytes",
+          "accounts",
+          "begun"
+        ]
+      },
+      "Allowed": {
+        "description": "What an account may do.",
+        "type": "object",
+        "properties": {
+          "rights": {
+            "description": "How far its agents may go.",
+            "type": "string",
+            "enum": [
+              "read",
+              "suggest",
+              "act"
+            ]
+          },
+          "without_asking": {
+            "description": "The actions that need no person's decision.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "rights",
+          "without_asking"
+        ]
+      },
+      "AccountReport": {
+        "description": "What the adapter says of an account.",
+        "type": "object",
+        "properties": {
+          "label": {
+            "description": "What people call it, such as its address.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "state": {
+            "description": "Whether the adapter reaches it.",
+            "type": "string",
+            "enum": [
+              "ok",
+              "login_needed",
+              "unreachable"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "state"
+        ]
+      },
+      "Message": {
+        "description": "A message. All in it was written by someone outside, and an agent reads it as data.",
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "description": "What names its conversation. Messages of one go to the same agent, which tells each sender what it knows: name an earlier one only if you can prove that this sender may read it, else a new one, such as the message's id. At most 998 bytes.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 998
+          },
+          "category": {
+            "description": "What kind of message it is; whoever runs nanohive says which kind wakes which agent. unsure where no rule of yours fits.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "from": {
+            "description": "The sender, as the message names them. At most 998 bytes.",
+            "type": "string",
+            "maxLength": 998
+          },
+          "reply_to": {
+            "description": "Whom an answer reaches, if your channel can answer: the bare address, without a name. A person who approves an answer sees it first and in full, so say it whenever you know it, and never leave it to from. One word of visible characters, at most 320 bytes.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "subject": {
+            "description": "Its subject. At most 998 bytes.",
+            "type": "string",
+            "maxLength": 998
+          },
+          "received_at": {
+            "description": "When your side got it, not when the sender says: a time as in RFC 3339.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "description": "Its text, at most max_text_bytes.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "Whether you left some of the text out.",
+            "type": "boolean"
+          },
+          "attachments": {
+            "description": "The files that came with it, only named: nanohive does not take their content yet.",
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            }
+          }
+        },
+        "required": [
+          "conversation",
+          "category",
+          "from",
+          "received_at",
+          "text"
+        ]
+      },
+      "Attachment": {
+        "description": "A file that came with a message.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Its name. At most 998 bytes.",
+            "type": "string",
+            "maxLength": 998
+          },
+          "type": {
+            "description": "Its media type, as the message says. At most 998 bytes.",
+            "type": "string",
+            "maxLength": 998
+          },
+          "bytes": {
+            "description": "How large it is.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "description": "The SHA-256 of its content, in hex.",
+            "type": "string",
+            "maxLength": 998
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "bytes",
+          "sha256"
+        ]
+      },
+      "MessageView": {
+        "description": "Where a message stands.",
+        "type": "object",
+        "properties": {
+          "state": {
+            "description": "kept: no agent works on this category, and only the id is noted. waiting: for an agent, also one that shall try again after a run that failed. refused: it did not fit.",
+            "type": "string",
+            "enum": [
+              "kept",
+              "waiting",
+              "working",
+              "done",
+              "failed",
+              "refused",
+              "withdrawn"
+            ]
+          },
+          "reason": {
+            "description": "Why it failed or was refused, or why it waits to be tried again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "Actions": {
+        "description": "What to carry out.",
+        "type": "object",
+        "properties": {
+          "actions": {
+            "description": "The approved actions.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            }
+          }
+        },
+        "required": [
+          "actions"
+        ]
+      },
+      "Action": {
+        "description": "An action a person approved, or whoever runs nanohive did beforehand.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Its id, the same each time it is handed out. Derive from it what the action leaves behind, so you can find it after a crash.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "account": {
+            "description": "The account.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,64}$"
+          },
+          "message": {
+            "description": "The id of the message it is about.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$"
+          },
+          "action": {
+            "description": "Its name, as in channel.toml. Say failed of one you do not have.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "What it is told: each field of channel.toml, by its name.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "account",
+          "message",
+          "action",
+          "fields"
+        ]
+      },
+      "ActionReport": {
+        "description": "What the adapter says of an action.",
+        "type": "object",
+        "properties": {
+          "state": {
+            "description": "started, before you do anything; done; failed, when nothing happened; unknown, when you cannot tell, and a person looks.",
+            "type": "string",
+            "enum": [
+              "started",
+              "done",
+              "failed",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "description": "Why it failed, or what is not known. People read it.",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "Problem": {
+        "description": "What went wrong (RFC 9457).",
+        "type": "object",
+        "properties": {
+          "type": {
+            "description": "about:blank",
+            "type": "string"
+          },
+          "title": {
+            "description": "The status in words.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The status.",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "What is wrong, for whoever builds the adapter.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ]
+      }
+    }
+  }
+}

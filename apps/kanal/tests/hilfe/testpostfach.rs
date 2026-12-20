@@ -1,0 +1,147 @@
+//! Ein Mailserver im Speicher. Er überlebt den Dienst, wie ein echter.
+
+use std::sync::{Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use mail_core::eingang::{
+    Eingangslesung, Eingangsmail, Eingangspost, Eingangsrunde, Eingangsstelle,
+};
+use mail_core::{Antwortablage, Antwortauftrag};
+use mail_proto::pruefsumme;
+use rustymail_kanal::postfach::{Ergebnis, Postfach, Postfachfehler};
+
+pub const KONTO: &str = "konto-1";
+pub const ADRESSE: &str = "wir@example.org";
+pub const MARKE: &str = "meine-marke";
+
+#[derive(Default)]
+pub struct Zustand {
+    mails: Vec<Vec<u8>>,
+    /// Diese Mail (nach ihrer Nummer) gibt der Server nicht heraus.
+    pub unlesbar: Option<usize>,
+    /// So groß nennt er jede Mail, statt nachzumessen.
+    pub angebliche_groesse: Option<u32>,
+    pub gelesen: usize,
+    pub marke: Option<String>,
+    /// Solange gesetzt, scheitert alles daran.
+    pub fehler: Option<Postfachfehler>,
+    /// Alles, was je abgelegt wurde.
+    pub abgelegt: Vec<Antwortauftrag>,
+    /// Was davon noch in „Entwürfe“ liegt.
+    pub entwuerfe: Vec<String>,
+    pub beim_ablegen: Option<Ergebnis<Antwortablage>>,
+}
+
+pub struct Testpostfach(Mutex<Zustand>);
+
+impl Testpostfach {
+    pub fn neu() -> Self {
+        Self(Mutex::new(Zustand {
+            marke: Some(MARKE.into()),
+            ..Zustand::default()
+        }))
+    }
+
+    pub fn zustand(&self) -> MutexGuard<'_, Zustand> {
+        self.0.lock().unwrap()
+    }
+
+    /// Legt eine Mail in den Eingang und nennt die Id, die sie bei nanohive
+    /// haben muss.
+    pub fn mail(&self, betreff: &str, text: &str) -> String {
+        let roh = format!(
+            "From: Erika Muster <erika@example.org>\r\nSubject: {betreff}\r\n\
+             Message-ID: <{betreff}@example.org>\r\nReferences: <davor@example.org>\r\n\
+             Date: Fri, 18 Dec 2026 22:04:00 +0100\r\n\r\n{text}"
+        );
+        let id = pruefsumme(roh.as_bytes());
+        self.zustand().mails.push(roh.into_bytes());
+        id
+    }
+
+    /// Scheitert, solange der Server gestört ist.
+    fn da(&self) -> Ergebnis<MutexGuard<'_, Zustand>> {
+        let zustand = self.zustand();
+        match &zustand.fehler {
+            Some(fehler) => Err(fehler.clone()),
+            None => Ok(zustand),
+        }
+    }
+}
+
+fn nummer(mail: &Eingangsmail) -> usize {
+    mail.kennung.parse().unwrap()
+}
+
+#[async_trait]
+impl Postfach for Testpostfach {
+    async fn konten(&self) -> Ergebnis<Vec<(String, String)>> {
+        Ok(vec![(KONTO.into(), ADRESSE.into())])
+    }
+
+    async fn pruefen(&self, _konto_id: &str) -> Ergebnis<()> {
+        self.da().map(|_| ())
+    }
+
+    async fn marke_gilt(&self, _konto_id: &str, marke: Option<&str>) -> Ergebnis<bool> {
+        Ok(self.da()?.marke.as_deref() == marke)
+    }
+
+    async fn neue(&self, _konto_id: &str, stelle: &mut Eingangsstelle) -> Ergebnis<Eingangsrunde> {
+        let zustand = self.da()?;
+        let ab: usize = stelle.marke.as_deref().map_or(0, |m| m.parse().unwrap());
+        let anzahl = zustand.mails.len();
+        stelle.offen.extend((ab..anzahl).map(|nummer| Eingangsmail {
+            kennung: nummer.to_string(),
+            merkmal: format!("m{nummer}"),
+        }));
+        stelle.marke = Some(anzahl.to_string());
+        Ok(Eingangsrunde {
+            neue: anzahl - ab,
+            neu_nummeriert: false,
+        })
+    }
+
+    async fn groesse(
+        &self,
+        _konto_id: &str,
+        _stelle: &Eingangsstelle,
+        mail: &Eingangsmail,
+    ) -> Ergebnis<Option<u32>> {
+        let zustand = self.da()?;
+        let echte = zustand.mails[nummer(mail)].len() as u32;
+        Ok(Some(zustand.angebliche_groesse.unwrap_or(echte)))
+    }
+
+    async fn lesen(
+        &self,
+        _konto_id: &str,
+        _stelle: &Eingangsstelle,
+        mail: &Eingangsmail,
+    ) -> Ergebnis<Eingangslesung> {
+        let mut zustand = self.da()?;
+        zustand.gelesen += 1;
+        if zustand.unlesbar == Some(nummer(mail)) {
+            return Err(Postfachfehler::GehtNicht("NO".into()));
+        }
+        let roh = zustand.mails[nummer(mail)].clone();
+        Ok(Eingangslesung::Post(Eingangspost {
+            id: pruefsumme(&roh),
+            roh,
+        }))
+    }
+
+    async fn antwort_ablegen(&self, auftrag: Antwortauftrag) -> Ergebnis<Antwortablage> {
+        let mut zustand = self.da()?;
+        if let Some(ausgang) = zustand.beim_ablegen.clone() {
+            return ausgang;
+        }
+        zustand.entwuerfe.push(auftrag.aktion_id.clone());
+        zustand.abgelegt.push(auftrag);
+        Ok(Antwortablage::Abgelegt)
+    }
+
+    async fn antwort_liegt(&self, _konto_id: &str, aktion_id: &str) -> Ergebnis<bool> {
+        Ok(self.da()?.entwuerfe.iter().any(|id| id == aktion_id))
+    }
+}
