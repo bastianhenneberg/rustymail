@@ -13,6 +13,14 @@ actor Attrappe: KernDienst {
     var beimServer: [String: [ThreadZeile]] = [:]
     var weitereMarke: String?
     var folgeseite: [ThreadZeile] = []
+    var aeltereBeimServer = false
+    /// Was `sortierungSetzen` je Ordner gemerkt hat.
+    var sortierungen: [String: Sortierung] = [:]
+    /// Jede Frage nach der Liste, mit der Sortierung, die dabei galt.
+    private(set) var gefragt: [Listenfrage] = []
+    /// Hält die nächste Frage nach der Liste an, bis `weiterlesen` kommt.
+    var listeAnhalten = false
+    private var angehalten: CheckedContinuation<Void, Never>?
     var nachrichtenJeGespraech: [String: [NachrichtAnsicht]] = [:]
     var befund: Gesundheit = .gut
     var vorlage: Schreibvorlage?
@@ -161,12 +169,53 @@ actor Attrappe: KernDienst {
         return vorgeladen
     }
 
-    func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite {
-        try ruf(marke == nil ? "threads" : "threads:\(marke ?? "")")
-        if marke != nil {
-            return ThreadSeite(zeilen: folgeseite, weitereMarke: nil)
+    func gespraechsliste(ordnerId: String, filter: Listenfilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadSeite {
+        try ruf(marke == nil ? "gespraechsliste" : "gespraechsliste:\(marke ?? "")")
+        let sortierung = sortierungen[ordnerId] ?? .neuesteZuerst
+        gefragt.append(Listenfrage(filter: filter, sortierung: sortierung, marke: marke, anzahl: anzahl))
+        let seite = if marke != nil {
+            ThreadSeite(zeilen: folgeseite, weitereMarke: nil)
+        } else {
+            ThreadSeite(
+                zeilen: gefiltert(zeilenJeOrdner[ordnerId] ?? [], filter, sortierung),
+                weitereMarke: weitereMarke, aeltereBeimServer: aeltereBeimServer
+            )
         }
-        return ThreadSeite(zeilen: zeilenJeOrdner[ordnerId] ?? [], weitereMarke: weitereMarke)
+        if listeAnhalten {
+            listeAnhalten = false
+            await withCheckedContinuation { angehalten = $0 }
+        }
+        return seite
+    }
+
+    /// Wie der Kern, nur ohne Datenbank.
+    private func gefiltert(_ zeilen: [ThreadZeile], _ filter: Listenfilter, _ sortierung: Sortierung) -> [ThreadZeile] {
+        let passend = zeilen.filter { zeile in
+            switch filter {
+            case .alle: true
+            case .ungelesen: zeile.ungelesen
+            case .markiert: zeile.markiert
+            }
+        }
+        return sortierung == .aeltesteZuerst ? passend.reversed() : passend
+    }
+
+    /// Ob eine Frage nach der Liste gerade angehalten ist.
+    var haelt: Bool { angehalten != nil }
+
+    func weiterlesen() {
+        angehalten?.resume()
+        angehalten = nil
+    }
+
+    func sortierung(ordnerId: String) async throws -> Sortierung {
+        try ruf("sortierung")
+        return sortierungen[ordnerId] ?? .neuesteZuerst
+    }
+
+    func sortierungSetzen(ordnerId: String, sortierung: Sortierung) async throws {
+        try ruf("sortierungSetzen")
+        sortierungen[ordnerId] = sortierung
     }
 
     func beobachten(kontoId: String) async throws -> any BeobachtungProtocol {
@@ -286,6 +335,14 @@ actor Attrappe: KernDienst {
     }
 }
 
+/// Eine Frage nach der Mailliste.
+struct Listenfrage: Equatable {
+    var filter = Listenfilter.alle
+    var sortierung = Sortierung.neuesteZuerst
+    var marke: String?
+    var anzahl = PostfachModell.seite
+}
+
 /// Eine Quelle, die immer dieselbe Attrappe liefert.
 struct FesteQuelle: KernQuelle {
     let attrappe: Attrappe
@@ -297,10 +354,10 @@ struct FesteQuelle: KernQuelle {
 
 // MARK: Bausteine
 
-func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false) -> ThreadZeile {
+func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false) -> ThreadZeile {
     ThreadZeile(
         threadId: id, betreff: betreff, beteiligte: ["Anna"], vorschau: "", letzteNachrichtAm: am,
-        anzahl: 1, ungelesen: ungelesen, markiert: false, hatAnhang: false, schlummertBis: nil
+        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: false, schlummertBis: nil
     )
 }
 

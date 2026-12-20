@@ -19,6 +19,14 @@ final class PostfachModell {
     private(set) var zeilen: [ThreadZeile] = []
     /// Gibt es ältere Zeilen? Dann die Marke für die nächste Seite.
     private(set) var weitereMarke: String?
+    /// Gilt, bis ein Ordner gewählt wird.
+    private(set) var filter = Listenfilter.alle
+    /// Merkt sich der Kern je Ordner.
+    private(set) var sortierung = Sortierung.neuesteZuerst
+    /// Beim Server können ältere Mails liegen, die diese Liste nicht kennt.
+    private(set) var aeltereBeimServer = false
+    /// Zu welcher Wahl die gezeigten Zeilen gehören: Ist es eine neue, beginnt die Liste oben.
+    private(set) var gezeigterStand = 0
     /// Noch nichts zu zeigen.
     private(set) var laedt = true
     /// Ein Abgleich mit dem Server läuft; die Liste steht derweil.
@@ -29,6 +37,10 @@ final class PostfachModell {
     var gewaehlterOrdner: OrdnerAnsicht? { ordner.first { $0.id == ordnerId } }
     var istEntwuerfe: Bool { gewaehlterOrdner?.rolle == .entwuerfe }
     var gewaehltesKonto: KontoAnsicht? { konten.first { $0.id == kontoId } }
+    /// Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen.
+    var listeInVorgabe: Bool { filter == .alle && sortierung == .neuesteZuerst }
+    /// Entwürfe sind eine eigene, kurze Liste ohne Filter und Sortierung.
+    var listeWaehlbar: Bool { ordnerId != nil && !istEntwuerfe }
 
     private let quelle: any KernQuelle
     /// Sagt der Wache, welcher Ordner auf dem Schirm ist: Er wird im kurzen Takt nachgefragt.
@@ -37,7 +49,10 @@ final class PostfachModell {
     private let melden: (Quittung) -> Void
     /// Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich.
     private let anzeigename: (OrdnerAnsicht) -> String
-    private var blaettert = false
+    /// Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr.
+    private var listenstand = 0
+    /// Für welchen Stand gerade eine Seite geholt wird.
+    private var blaettertFuer: Int?
     private var vorladung: Task<Void, Never>?
 
     nonisolated static let seite: UInt32 = 50
@@ -72,9 +87,7 @@ final class PostfachModell {
         self.kontoId = kontoId
         ordner = []
         ordnerId = nil
-        zeilen = []
-        weitereMarke = nil
-        laedt = true
+        listeLeeren()
         await versuchen {
             let ordner = try await benannteOrdner(kontoId)
             guard self.kontoId == kontoId else { return }
@@ -90,9 +103,7 @@ final class PostfachModell {
     func ordnerWaehlen(_ ordnerId: String) async {
         guard let kontoId else { return }
         self.ordnerId = ordnerId
-        zeilen = []
-        weitereMarke = nil
-        laedt = true
+        listeLeeren()
         zeigen(kontoId, ordnerId)
         await versuchen { try await lokalLesen() }
         await abgleichen()
@@ -121,12 +132,15 @@ final class PostfachModell {
     /// Das Ende der Liste ist in Sicht: die nächste Seite. Entwürfe kommen auf
     /// einmal; eine laufende Seite wird nicht doppelt geholt.
     func mehr() async {
-        guard !blaettert, !istEntwuerfe, let marke = weitereMarke, let ordnerId else { return }
-        blaettert = true
-        defer { blaettert = false }
+        let stand = listenstand
+        guard blaettertFuer != stand, !istEntwuerfe, let marke = weitereMarke, let ordnerId else { return }
+        blaettertFuer = stand
+        defer { if blaettertFuer == stand { blaettertFuer = nil } }
         await versuchen {
-            let seite = try await quelle.kern().threads(ordnerId: ordnerId, marke: marke, anzahl: Self.seite)
-            guard self.ordnerId == ordnerId else { return }
+            let seite = try await quelle.kern().gespraechsliste(
+                ordnerId: ordnerId, filter: filter, marke: marke, anzahl: Self.seite, behalten: nil
+            )
+            guard listenstand == stand else { return }
             let schon = Set(zeilen.map(\.threadId))
             zeilen += seite.zeilen.filter { !schon.contains($0.threadId) }
             weitereMarke = seite.weitereMarke
@@ -150,6 +164,11 @@ final class PostfachModell {
             }
         case let .zeilenGeaendert(ordnerId, neue):
             guard ordnerId == self.ordnerId else { return }
+            guard listeInVorgabe else {
+                // Ob und wo eine Zeile hingehört, weiss dann nur der Kern.
+                await versuchen { try await lokalLesen() }
+                return
+            }
             let nachKennung = Dictionary(neue.map { ($0.threadId, $0) }, uniquingKeysWith: { _, letzte in letzte })
             let alt = zeilen.map { nachKennung[$0.threadId] ?? $0 }
             let bekannt = Set(alt.map(\.threadId))
@@ -172,6 +191,45 @@ final class PostfachModell {
             // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
             break
         }
+    }
+
+    // MARK: Filter und Sortierung
+
+    // Gerechnet und gemerkt wird im Kern (#11664); hier wird nur neu gelesen.
+
+    func filtern(_ filter: Listenfilter) async {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        neueWahl()
+        await versuchen { try await lokalLesen(vonVorn: true) }
+    }
+
+    func sortieren(_ sortierung: Sortierung) async {
+        guard sortierung != self.sortierung, let ordnerId else { return }
+        self.sortierung = sortierung
+        neueWahl()
+        await versuchen { try await quelle.kern().sortierungSetzen(ordnerId: ordnerId, sortierung: sortierung) }
+        guard self.ordnerId == ordnerId else { return }
+        // Was vor dem Merken zu lesen begann, kennt noch die alte Folge.
+        neueWahl()
+        // Auch wenn das Merken scheiterte: Dann zeigt sie wieder, was gilt.
+        await versuchen { try await lokalLesen(vonVorn: true) }
+    }
+
+    /// Die alte Marke gehört zur alten Liste; bis die neue da ist, wird nicht geblättert.
+    private func neueWahl() {
+        listenstand += 1
+        weitereMarke = nil
+    }
+
+    /// Ein anderer Ordner beginnt ungefiltert; seine Sortierung kommt mit den Zeilen.
+    private func listeLeeren() {
+        neueWahl()
+        zeilen = []
+        filter = .alle
+        sortierung = .neuesteZuerst
+        aeltereBeimServer = false
+        laedt = true
     }
 
     // MARK: Umzüge
@@ -281,25 +339,35 @@ final class PostfachModell {
         await vorladung?.value
     }
 
-    private func lokalLesen() async throws {
+    /// `vonVorn`: nur die erste Seite — nach einer anderen Wahl ist die Länge der alten Liste egal.
+    private func lokalLesen(vonVorn: Bool = false) async throws {
         guard let ordnerId else { return }
+        let stand = listenstand
+        let filter = filter
+        let entwuerfe = istEntwuerfe
+        // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
+        let anzahl = vonVorn ? Self.seite : max(Self.seite, UInt32(zeilen.count))
         let kern = try await quelle.kern()
-        if istEntwuerfe {
-            let entwuerfe = try await kern.entwuerfe(ordnerId: ordnerId)
-            uebernehmen(ordnerId, entwuerfe, weitereMarke: nil)
+        if entwuerfe {
+            let zeilen = try await kern.entwuerfe(ordnerId: ordnerId)
+            uebernehmen(stand, ThreadSeite(zeilen: zeilen, weitereMarke: nil), .neuesteZuerst)
         } else {
-            // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
-            let anzahl = max(Self.seite, UInt32(zeilen.count))
-            let seite = try await kern.threads(ordnerId: ordnerId, marke: nil, anzahl: anzahl)
-            uebernehmen(ordnerId, seite.zeilen, weitereMarke: seite.weitereMarke)
+            let sortierung = try await kern.sortierung(ordnerId: ordnerId)
+            let seite = try await kern.gespraechsliste(
+                ordnerId: ordnerId, filter: filter, marke: nil, anzahl: anzahl, behalten: nil
+            )
+            uebernehmen(stand, seite, sortierung)
         }
     }
 
-    /// Zeigt `zeilen` — wenn der Ordner inzwischen nicht gewechselt wurde.
-    private func uebernehmen(_ fuer: String, _ neue: [ThreadZeile], weitereMarke: String?) {
-        guard ordnerId == fuer else { return }
-        zeilen = neue
-        self.weitereMarke = weitereMarke
+    /// Zeigt `seite` — wenn seit der Frage weder Ordner noch Filter noch Sortierung gewechselt wurden.
+    private func uebernehmen(_ stand: Int, _ seite: ThreadSeite, _ sortierung: Sortierung) {
+        guard listenstand == stand else { return }
+        zeilen = seite.zeilen
+        weitereMarke = seite.weitereMarke
+        self.sortierung = sortierung
+        aeltereBeimServer = seite.aeltereBeimServer
+        gezeigterStand = stand
         laedt = false
     }
 

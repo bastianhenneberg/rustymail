@@ -91,22 +91,34 @@ struct PostfachBildschirm: View {
             }
         }
         .listStyle(.plain)
+        // Eine andere Wahl beginnt oben, wie weit auch gerollt war.
+        .id(modell.gezeigterStand)
         .schemagrund(farben.grund)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if leisteOffen {
+                Filterleiste(modell: modell)
+            }
+        }
         .overlay {
             if modell.laedt, modell.zeilen.isEmpty {
                 ProgressView()
             } else if modell.zeilen.isEmpty {
-                ContentUnavailableView("Keine Gespräche", systemImage: symbol(modell.gewaehlterOrdner?.rolle ?? .eingang))
+                ContentUnavailableView(leerHinweis(filter: modell.filter, ordner: modell.gewaehlterOrdner?.beschriftung), systemImage: symbol(modell.gewaehlterOrdner?.rolle ?? .eingang))
             }
         }
         .refreshable { await modell.aktualisieren() }
         .navigationTitle(modell.gewaehlterOrdner?.beschriftung ?? "Postfach")
+        // Der grosse Titel läge unter der Filterleiste.
+        .navigationBarTitleDisplayMode(leisteOffen ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Ordner", systemImage: "sidebar.left") { ordnerOffen = true }
                     .accessibilityIdentifier("ordnerWahl")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if modell.listeWaehlbar {
+                    Listenmenue(modell: modell)
+                }
                 Button("Suchen", systemImage: "magnifyingglass") {
                     if let kontoId = modell.kontoId { app.oeffnen(.suche(kontoId: kontoId)) }
                 }
@@ -161,6 +173,8 @@ struct PostfachBildschirm: View {
             }
         }
     }
+
+    private var leisteOffen: Bool { modell.listeWaehlbar && !modell.listeInVorgabe }
 
     private var verschiebeziele: [OrdnerAnsicht] {
         modell.ordner.filter { $0.id != modell.ordnerId && $0.rolle != .entwuerfe }
