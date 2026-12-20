@@ -6,6 +6,7 @@ struct Nachholstand: View {
     let ende: Listenende
     let holen: () -> Void
     @Environment(\.farben) private var farben
+    @Environment(\.multilineTextAlignment) private var ausrichtung
 
     var body: some View {
         switch ende {
@@ -45,6 +46,8 @@ struct Nachholstand: View {
         Button(action: holen) {
             Text(name)
                 .font(.subheadline.weight(.medium))
+                // Ein Knopf setzt seinen Text sonst mittig, auch über der Liste.
+                .multilineTextAlignment(ausrichtung)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
         }
