@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 
+pub mod anhang;
 pub mod bild;
 pub mod imap;
 pub mod jmap;
@@ -367,6 +368,17 @@ pub trait Kontobackend: Send + Sync {
         _anzahl: u32,
     ) -> Ergebnis<Nachschub> {
         Err(Protokollfehler::NochNichtGebaut("Ältere Mails nachholen"))
+    }
+
+    /// Welche dieser Nachrichten einen Anhang haben (Regel: `anhang`), ohne
+    /// ihren Inhalt zu holen. Worüber der Server nichts sagt, fehlt in der
+    /// Antwort; die Vorgabe sagt über nichts etwas.
+    async fn mit_anhang(
+        &self,
+        _pfad: &str,
+        _kennungen: &[String],
+    ) -> Ergebnis<Vec<(String, bool)>> {
+        Ok(Vec::new())
     }
 
     /// Eine Klingel für den Ordner `pfad` — oder `None`, wenn der Server

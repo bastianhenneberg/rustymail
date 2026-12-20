@@ -745,15 +745,23 @@ impl Speicher {
     /// Anhänge einer Nachricht ablegen. Ersetzt, was vorher da war — eine
     /// Nachricht ändert sich nicht, aber ein wiederholtes Zerlegen soll nicht
     /// doppelte Zeilen hinterlassen.
+    ///
+    /// `hat_anhang` ist der Befund aus der ganzen Mail und ersetzt, was der
+    /// Server über ihren Aufbau gesagt hat (`schema/015_anhang.sql`).
     pub fn anhaenge_schreiben(
         &mut self,
         nachricht_id: &str,
         anhaenge: &[Anhangzeile],
+        hat_anhang: bool,
     ) -> Ergebnis<()> {
         let zweig = self.verbindung.transaction()?;
         zweig.execute(
             "DELETE FROM anhaenge WHERE nachricht_id = ?1",
             [nachricht_id],
+        )?;
+        zweig.execute(
+            "UPDATE nachrichten SET hat_anhang = ?2, anhang_bekannt = 1 WHERE id = ?1",
+            params![nachricht_id, hat_anhang],
         )?;
         {
             let mut befehl = zweig.prepare(

@@ -13,8 +13,8 @@
 //! (#11666).
 //!
 //! Ein weiterer Filter braucht einen Fall in beiden `Listenfilter` und seine
-//! Bedingung in `mail_store` (`liste.rs`, `gruppen`) — sonst nichts. „Mit
-//! Anhang" (#11665) fehlt, weil `hat_anhang` vom Abgleich nie gesetzt wird.
+//! Bedingung in `mail_store` (`liste.rs`, `gruppen`) — sonst nichts. Woher
+//! „Mit Anhang" weiss, was einen hat: `anhangbefund`.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::HashMap;
@@ -27,7 +27,8 @@ use crate::gegenueber;
 use crate::kern::{ERSTES_FENSTER, Kern, speicherfehler, zerlege};
 
 /// Welche Gespräche die Liste zeigt. Ein Gespräch gilt als ungelesen oder
-/// markiert, sobald eine seiner Nachrichten es ist.
+/// markiert, sobald eine seiner Nachrichten es ist, und es hat einen Anhang,
+/// sobald eine einen hat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Listenfilter {
@@ -35,6 +36,7 @@ pub enum Listenfilter {
     Alle,
     Ungelesen,
     Markiert,
+    MitAnhang,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -184,6 +186,7 @@ impl Kern {
             Listenfilter::Alle => mail_store::Listenfilter::Alle,
             Listenfilter::Ungelesen => mail_store::Listenfilter::Ungelesen,
             Listenfilter::Markiert => mail_store::Listenfilter::Markiert,
+            Listenfilter::MitAnhang => mail_store::Listenfilter::MitAnhang,
         };
         let nach_zeit = |folge| -> Ergebnis<Vec<(Platz, Threadzeile)>> {
             let marke = nach.as_ref().map(|platz| Listenmarke {

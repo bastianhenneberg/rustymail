@@ -10,6 +10,7 @@ use std::path::Path;
 
 use rusqlite::Connection;
 
+mod anhang;
 mod bilderfreigaben;
 mod entwuerfe;
 mod gegenueber;
@@ -21,6 +22,7 @@ mod schlummern;
 mod signaturen;
 mod suche;
 mod warteschlange;
+pub use anhang::OhneBefund;
 pub use entwuerfe::{
     Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
@@ -58,6 +60,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("012_bilderfreigaben", include_str!("schema/012_bilderfreigaben.sql")),
     ("013_sortierung", include_str!("schema/013_sortierung.sql")),
     ("014_nachholen", include_str!("schema/014_nachholen.sql")),
+    ("015_anhang", include_str!("schema/015_anhang.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -238,6 +241,56 @@ mod tests {
         assert_eq!(speicher.sortierung("k1/Sent").expect("lesen"), None);
         let stand = speicher.ordnerstand("k1/INBOX").expect("lesen");
         assert_eq!(stand.expect("Bestand").uidnext, Some(7));
+    }
+
+    /// Ein Gerät, das bei Fassung 14 steht: Seine Post ist noch offen, jede
+    /// wird einmal gefragt, und der Befund einer geladenen Mail bleibt.
+    #[test]
+    fn fassung_fuenfzehn_kommt_auf_einer_bestehenden_datenbank_dazu() {
+        let verbindung = Connection::open_in_memory().expect("Datenbank");
+        verbindung
+            .execute_batch(
+                "CREATE TABLE wanderungen (
+                    name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
+            )
+            .expect("Wanderungen");
+        for (name, sql) in &WANDERUNGEN[..14] {
+            verbindung.execute_batch(sql).expect(name);
+            verbindung
+                .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
+                .expect(name);
+        }
+        verbindung
+            .execute_batch(
+                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                   VALUES ('k', 'b', 'a', 'imap');
+                 INSERT INTO ordner (id, konto_id, pfad) VALUES ('o', 'k', 'INBOX');
+                 INSERT INTO nachrichten
+                    (id, konto_id, ordner_id, server_kennung, thread_schluessel, gesendet_am)
+                 VALUES ('o/1', 'k', 'o', '1', 't1', 1), ('o/2', 'k', 'o', '2', 't2', 2),
+                        ('o/3', 'k', 'o', '3', 't3', 3);",
+            )
+            .expect("Bestand");
+
+        let mut speicher = Speicher::einrichten(verbindung).expect("wandern");
+        let offen = |speicher: &Speicher, anzahl, ab| -> Vec<String> {
+            let offen = speicher.ohne_anhangbefund("o", anzahl, ab).expect("lesen");
+            offen.into_iter().map(|mail| mail.server_kennung).collect()
+        };
+        assert_eq!(offen(&speicher, 2, 0), ["3", "2"], "neueste zuerst");
+        assert_eq!(offen(&speicher, 2, 1), ["2", "1"]);
+
+        // Mail 3 wird geladen, während der Server noch gefragt wird.
+        speicher
+            .anhaenge_schreiben("o/3", &[], false)
+            .expect("Körper");
+        let befunde = [("3".to_owned(), true), ("2".to_owned(), true)];
+        let neu = speicher.anhangbefund_schreiben("o", &befunde);
+        assert_eq!(neu.expect("schreiben"), 1);
+        assert_eq!(offen(&speicher, 9, 0), ["1"]);
+        let gezeigt = speicher.threads("o", None, 9).expect("Liste");
+        let gezeigt: Vec<_> = gezeigt.iter().map(|zeile| zeile.hat_anhang).collect();
+        assert_eq!(gezeigt, [false, true, false]);
     }
 
     #[test]

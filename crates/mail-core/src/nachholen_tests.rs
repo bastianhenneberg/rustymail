@@ -44,6 +44,10 @@ struct Ordnerserver {
     ohne_anzahl: bool,
     umzug_scheitert: bool,
     geholt: Mutex<usize>,
+    /// Nach wie vielen Mails je Anfrage gefragt wurde (`mit_anhang`).
+    /// Mail 7 kennt der Server nicht, jede zehnte hat einen Anhang.
+    strukturen: Mutex<Vec<usize>>,
+    strukturen_scheitern: Mutex<bool>,
 }
 
 impl Ordnerserver {
@@ -151,6 +155,20 @@ impl Kontobackend for Ordnerserver {
             uidvalidity: self.stand().uidvalidity,
         })
     }
+    async fn mit_anhang(
+        &self,
+        _: &str,
+        kennungen: &[String],
+    ) -> mail_proto::Ergebnis<Vec<(String, bool)>> {
+        self.strukturen.lock().unwrap().push(kennungen.len());
+        if *self.strukturen_scheitern.lock().unwrap() {
+            return Err(mail_proto::Protokollfehler::Unerwartet("Test".into()));
+        }
+        let bekannt = kennungen.iter().filter(|uid| *uid != "7");
+        Ok(bekannt
+            .map(|uid| (uid.clone(), uid.ends_with('0')))
+            .collect())
+    }
     async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
         Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
     }
@@ -251,6 +269,8 @@ impl Aufbau {
             ohne_anzahl: false,
             umzug_scheitert: false,
             geholt: Mutex::new(0),
+            strukturen: Mutex::default(),
+            strukturen_scheitern: Mutex::default(),
         };
         anpassen(&mut server);
         let server = Arc::new(server);
@@ -577,4 +597,48 @@ async fn aelteste_zuerst_beginnt_nach_dem_nachholen_bei_der_aeltesten() {
     assert_eq!(aufbau.liste().await.zeilen[0].betreff, "Mail 51");
     aufbau.bis_zum_ende().await;
     assert_eq!(aufbau.liste().await.zeilen[0].betreff, "Mail 1");
+}
+
+/// Die Büroklammer (#11665): Was nachgeholt wird, hat sie sofort; der
+/// Altbestand bekommt sie einmal, in Schüben, und keiner hält den Rest auf.
+#[tokio::test]
+async fn jede_mail_wird_einmal_nach_ihrem_anhang_gefragt() {
+    let aufbau = Aufbau::neu((1..=450).map(mail).collect());
+    let gefragt = || std::mem::take(&mut *aufbau.server.strukturen.lock().unwrap());
+    let mit_anhang = || {
+        let speicher = aufbau.kern.speicher().expect("Speicher");
+        let zahl = "SELECT count(*) FROM nachrichten WHERE hat_anhang = 1";
+        let zahl: u32 = speicher
+            .verbindung()
+            .query_row(zahl, [], |zeile| zeile.get(0))
+            .expect("Zahl");
+        zahl
+    };
+    aufbau.abgleichen().await;
+    assert_eq!((gefragt(), mit_anhang()), (vec![200], 20));
+    aufbau.bis_zum_ende().await;
+    assert_eq!((gefragt(), mit_anhang()), (vec![200, 50], 45));
+
+    // Mail 7 bleibt offen und wird wieder gefragt, die anderen nicht.
+    aufbau.abgleichen().await;
+    assert_eq!(gefragt(), [1]);
+
+    // Nach der Wanderung ist alles offen. Scheitert die Frage, gelingt der
+    // Abgleich trotzdem.
+    aufbau
+        .kern
+        .speicher()
+        .expect("Speicher")
+        .verbindung()
+        .execute(
+            "UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0",
+            [],
+        )
+        .expect("offen");
+    *aufbau.server.strukturen_scheitern.lock().unwrap() = true;
+    aufbau.abgleichen().await;
+    assert_eq!((gefragt(), mit_anhang()), (vec![200], 0));
+    *aufbau.server.strukturen_scheitern.lock().unwrap() = false;
+    aufbau.abgleichen().await;
+    assert_eq!((gefragt(), mit_anhang()), (vec![200, 200, 50], 45));
 }
