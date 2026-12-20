@@ -22,7 +22,9 @@ struct Listenabschluss: View {
                 Nachholstand(ende: ende) { Task { await modell.aeltereHolen() } }
             }
             .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
+            // Immer so hoch wie ein Fehler mit Knopf: Wüchse die Zeile erst,
+            // wenn das Holen scheitert, läge der Knopf unter der unteren Leiste.
+            .frame(maxWidth: .infinity, minHeight: 84)
             .listRowSeparator(.hidden)
             .durchsichtigeZeile(farben.grund)
             .task(id: Ausloeser(zeilen: modell.zeilen.count, marke: modell.weitereMarke, nachschub: modell.nachschub)) {

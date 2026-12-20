@@ -22,6 +22,8 @@ struct Filterleiste: View {
                 }
             }
         }
+        // Auch der Knopf, wenn er bei grosser Schrift umbricht.
+        .multilineTextAlignment(.leading)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
