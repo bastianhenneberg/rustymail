@@ -578,6 +578,25 @@ auf dem Gerät liegt: Holt der erste Abgleich nicht alles, sagt
 `Listenfilter` und eine Bedingung in `mail-store/src/liste.rs`. Messen:
 `cargo test --release -p mail-core --lib ladezeit_bei -- --ignored --nocapture`.
 
+**Ältere Mails nachholen** (#11666): Der erste Abgleich holt die neuesten 200
+Kopfzeilen, `Kern::aeltere_nachholen` je Aufruf die nächsten 200 — nur auf
+Anforderung, nie den ganzen Ordner im Hintergrund. Was fehlt, ergibt der
+**Vergleich der Kennungen** (`mail_proto::was_fehlt`), keine gemerkte Position:
+So schließen sich auch Lücken. Was neuer ist als die neueste bekannte Mail,
+bleibt dem Abgleich, sonst würde es nie als neue Post gemeldet. IMAP sucht
+dafür in wachsenden UID-Fenstern statt mit `UID SEARCH ALL`. Ein `NO` auf
+SEARCH oder FETCH ist ein Fehler, kein leerer Ordner; async-imap meldet beides
+gleich. Je Versuch gilt eine Frist von 30 Sekunden (`NACHHOLFRIST`).
+`014_nachholen.sql` merkt, ob ein Ordner vollständig ist, und die `References`
+jeder Mail: Kommt der Anfang eines Gesprächs erst später, findet er darüber zu
+seinen Antworten.
+
+In „Neueste zuerst“ ohne Filter holen Desktop und Android am Listenende von
+allein nach. Sonst steht über der Liste „Ältere vom Server holen“: Bei „Älteste
+zuerst“ gehört Nachgeholtes an den Anfang, und ein Filter ohne Treffer zöge
+sonst den ganzen Ordner herunter. Prüfen gegen GreenMail:
+`cargo test -p mail-core --features test-support --test nachholen_gegen_greenmail -- --ignored`.
+
 **Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
 FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
 Text, alle Ordner eines Kontos. Index und Eingabe gehen durch dieselbe
