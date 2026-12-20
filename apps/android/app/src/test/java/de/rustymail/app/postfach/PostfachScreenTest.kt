@@ -355,6 +355,19 @@ class PostfachScreenTest {
         assertEquals(listOf(Listenfilter.ALLE), gefiltert)
     }
 
+    @Test
+    fun eine_andere_sortierung_steht_ueber_der_liste_und_geht_mit_einem_tipp() {
+        var stand by mutableStateOf(zustand)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithContentDescription("Wieder neueste zuerst").assertDoesNotExist()
+        stand = zustand.copy(filter = Listenfilter.UNGELESEN, sortierung = Sortierung.ABSENDER)
+        compose.onNodeWithText("Ungelesen").assertIsDisplayed()
+        compose.onNodeWithText("Absender A–Z").assertIsDisplayed().performClick()
+        assertEquals(listOf(Sortierung.NEUESTE_ZUERST), sortiert)
+        // Der Filter bleibt.
+        assertEquals(emptyList<Listenfilter>(), gefiltert)
+    }
+
     /** Der erste Abgleich holt nur die neuesten: „Älteste zuerst" darf nichts anderes behaupten. */
     @Test
     fun aelteste_zuerst_sagt_dass_aeltere_auf_dem_server_liegen_koennen() {

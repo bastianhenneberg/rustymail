@@ -1,7 +1,9 @@
 package de.rustymail.app.postfach
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -93,25 +95,29 @@ private fun Wahl(
     )
 }
 
-/** Über der Liste: der aktive Filter mit X, und was die Liste nicht wissen kann. */
+/**
+ * Über der Liste, jeweils mit X: der aktive Filter und eine Sortierung, die von
+ * „Neueste zuerst" abweicht — wer die Wahl vergessen hat, hält die Liste sonst
+ * für falsch sortiert. Darunter, was die Liste nicht wissen kann.
+ */
 @Composable
 internal fun Filterleiste(
     zustand: PostfachZustand,
     aktionen: PostfachAktionen,
 ) {
-    val gefiltert = zustand.filter != Listenfilter.ALLE
-    val unvollstaendig = zustand.aeltereBeimServer && !zustand.laedt && !zustand.listeInVorgabe
-    if (!gefiltert && !unvollstaendig) return
+    if (zustand.listeInVorgabe) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (gefiltert) {
-            InputChip(
-                selected = true,
-                onClick = { aktionen.filtern(Listenfilter.ALLE) },
-                label = { Text(filterName(zustand.filter)) },
-                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Filter aufheben") },
-            )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (zustand.filter != Listenfilter.ALLE) {
+                Chip(filterName(zustand.filter), "Filter aufheben") { aktionen.filtern(Listenfilter.ALLE) }
+            }
+            if (zustand.sortierung != Sortierung.NEUESTE_ZUERST) {
+                Chip(sortierungName(zustand.sortierung), "Wieder neueste zuerst") {
+                    aktionen.sortieren(Sortierung.NEUESTE_ZUERST)
+                }
+            }
         }
-        if (unvollstaendig) {
+        if (zustand.aeltereBeimServer && !zustand.laedt) {
             Text(
                 "Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.",
                 style = MaterialTheme.typography.bodySmall,
@@ -120,6 +126,20 @@ internal fun Filterleiste(
             )
         }
     }
+}
+
+@Composable
+private fun Chip(
+    text: String,
+    beschreibung: String,
+    zuruecknehmen: () -> Unit,
+) {
+    InputChip(
+        selected = true,
+        onClick = zuruecknehmen,
+        label = { Text(text) },
+        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = beschreibung) },
+    )
 }
 
 /** Was dasteht, wenn die Liste leer ist. */
