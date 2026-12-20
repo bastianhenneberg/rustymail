@@ -10,8 +10,11 @@ import de.rustymail.kern.Ereignis
 import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.KontoAnsicht
+import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
+import de.rustymail.kern.Sortierung
+import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.ThreadZeile
 import de.rustymail.kern.ordnerAnzeigename
 import kotlinx.coroutines.flow.Flow
@@ -40,9 +43,27 @@ data class PostfachZustand(
     val quittung: Quittung? = null,
     /** Mit langem Druck gewählte Gespräche; leer heisst: keine Auswahl. */
     val auswahl: Set<String> = emptySet(),
+    /** Gilt, bis ein Ordner gewählt wird. */
+    val filter: Listenfilter = Listenfilter.ALLE,
+    /** Merkt sich der Kern je Ordner. */
+    val sortierung: Sortierung = Sortierung.NEUESTE_ZUERST,
+    /** Beim Server können ältere Mails liegen, die diese Liste nicht kennt. */
+    val aeltereBeimServer: Boolean = false,
+    /** Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr. */
+    val listenstand: Int = 0,
 ) {
+    /** Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen. */
+    val listeInVorgabe: Boolean get() = filter == Listenfilter.ALLE && sortierung == Sortierung.NEUESTE_ZUERST
     val gewaehlterOrdner: OrdnerAnsicht? get() = ordner.firstOrNull { it.id == ordnerId }
     val istEntwuerfe: Boolean get() = gewaehlterOrdner?.rolle == Ordnerrolle.ENTWUERFE
+
+    /** Geänderte Zeilen getauscht, neue dazu — für die Liste in Vorgabe. */
+    fun mitGeaenderten(zeilen: List<ThreadZeile>): PostfachZustand {
+        val neu = zeilen.associateBy { it.threadId }
+        val alt = this.zeilen.map { neu[it.threadId] ?: it }
+        val dazu = zeilen.filter { zeile -> alt.none { it.threadId == zeile.threadId } }
+        return copy(zeilen = (alt + dazu).sortedByDescending { it.letzteNachrichtAm })
+    }
 }
 
 /**
@@ -73,6 +94,9 @@ class PostfachViewModel(
             lokalLesen()
             zaehlen()
         }
+
+    /** Filter und Sortierung. */
+    val liste = Listenwahl(zustandFluss, quelle, viewModelScope) { versuchen { lokalLesen(vonVorn = true) } }
 
     init {
         viewModelScope.launch { ereignisse.collect(::verarbeiten) }
@@ -112,7 +136,17 @@ class PostfachViewModel(
     fun ordnerWaehlen(ordnerId: String) {
         val kontoId = zustandFluss.value.kontoId ?: return
         zustandFluss.update {
-            it.copy(ordnerId = ordnerId, zeilen = emptyList(), weitereMarke = null, laedt = true, auswahl = emptySet())
+            it.copy(
+                ordnerId = ordnerId,
+                zeilen = emptyList(),
+                weitereMarke = null,
+                laedt = true,
+                auswahl = emptySet(),
+                filter = Listenfilter.ALLE,
+                sortierung = Sortierung.NEUESTE_ZUERST,
+                aeltereBeimServer = false,
+                listenstand = it.listenstand + 1,
+            )
         }
         zeigen(kontoId, ordnerId)
         viewModelScope.launch {
@@ -161,9 +195,9 @@ class PostfachViewModel(
         blaettert = true
         viewModelScope.launch {
             versuchen {
-                val seite = quelle.kern().threads(ordnerId, marke, SEITE)
+                val seite = quelle.kern().gespraechsliste(ordnerId, stand.filter, marke, SEITE, null)
                 zustandFluss.update { jetzt ->
-                    if (jetzt.ordnerId != ordnerId) return@update jetzt
+                    if (jetzt.listenstand != stand.listenstand) return@update jetzt
                     val schon = jetzt.zeilen.map { it.threadId }.toSet()
                     jetzt.copy(
                         zeilen = jetzt.zeilen + seite.zeilen.filter { it.threadId !in schon },
@@ -211,17 +245,19 @@ class PostfachViewModel(
         zustandFluss.update { it.copy(gleichtAb = false) }
     }
 
-    private suspend fun lokalLesen() {
+    /** [vonVorn]: nur die erste Seite — nach einer anderen Wahl ist die Länge der alten Liste egal. */
+    private suspend fun lokalLesen(vonVorn: Boolean = false) {
         val stand = zustandFluss.value
         val ordnerId = stand.ordnerId ?: return
         val kern = quelle.kern()
         if (stand.istEntwuerfe) {
-            zustandFluss.zeigen(ordnerId, kern.entwuerfe(ordnerId), weitereMarke = null)
+            zustandFluss.zeigen(stand, ThreadSeite(kern.entwuerfe(ordnerId), null), stand.sortierung)
         } else {
             // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
-            val anzahl = maxOf(SEITE, stand.zeilen.size.toUInt())
-            val seite = kern.threads(ordnerId, null, anzahl)
-            zustandFluss.zeigen(ordnerId, seite.zeilen, seite.weitereMarke)
+            val anzahl = if (vonVorn) SEITE else maxOf(SEITE, stand.zeilen.size.toUInt())
+            val sortierung = kern.sortierung(ordnerId)
+            val seite = kern.gespraechsliste(ordnerId, stand.filter, null, anzahl, null)
+            zustandFluss.zeigen(stand, seite, sortierung)
         }
     }
 
@@ -248,11 +284,11 @@ class PostfachViewModel(
 
             is Ereignis.ZeilenGeaendert -> {
                 if (ereignis.ordnerId == stand.ordnerId) {
-                    val neu = ereignis.zeilen.associateBy { it.threadId }
-                    zustandFluss.update { jetzt ->
-                        val alt = jetzt.zeilen.map { neu[it.threadId] ?: it }
-                        val dazu = ereignis.zeilen.filter { zeile -> alt.none { it.threadId == zeile.threadId } }
-                        jetzt.copy(zeilen = (alt + dazu).sortedByDescending { it.letzteNachrichtAm })
+                    if (stand.listeInVorgabe) {
+                        zustandFluss.update { it.mitGeaenderten(ereignis.zeilen) }
+                    } else {
+                        // Ob und wo eine Zeile hingehört, weiss dann nur der Kern.
+                        versuchen { lokalLesen() }
                     }
                 }
             }
@@ -324,13 +360,23 @@ internal fun sortiert(ordner: List<OrdnerAnsicht>): List<OrdnerAnsicht> {
     )
 }
 
-/** Zeigt [zeilen] — wenn [ordnerId] inzwischen nicht gewechselt wurde. */
+/** Zeigt [seite] — wenn seit der Frage ([gefragt]) weder Ordner noch Filter noch Sortierung gewechselt wurden. */
 private fun MutableStateFlow<PostfachZustand>.zeigen(
-    ordnerId: String,
-    zeilen: List<ThreadZeile>,
-    weitereMarke: String?,
+    gefragt: PostfachZustand,
+    seite: ThreadSeite,
+    sortierung: Sortierung,
 ) = update {
-    if (it.ordnerId == ordnerId) it.copy(zeilen = zeilen, weitereMarke = weitereMarke, laedt = false) else it
+    if (it.listenstand != gefragt.listenstand) {
+        it
+    } else {
+        it.copy(
+            zeilen = seite.zeilen,
+            weitereMarke = seite.weitereMarke,
+            sortierung = sortierung,
+            aeltereBeimServer = seite.aeltereBeimServer,
+            laedt = false,
+        )
+    }
 }
 
 /** Der Eingang, auf den eine Benachrichtigung zeigt — samt seinem Konto. */

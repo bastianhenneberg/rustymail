@@ -11,8 +11,10 @@ import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.kern.Ereignis
 import de.rustymail.kern.KernInterface
+import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
+import de.rustymail.kern.Sortierung
 import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.ThreadZeile
 import de.rustymail.kern.Verschiebung
@@ -32,6 +34,9 @@ class PostfachViewModelTest {
     private val gezeigt = mutableListOf<Pair<String, String?>>()
     private val abgeglichen = mutableListOf<String>()
     private val gelesen = mutableListOf<String>()
+    private val gefragt = mutableListOf<Triple<Listenfilter, Sortierung?, String?>>()
+    private val gemerkt = mutableMapOf<String, Sortierung>()
+    private var weitereMarke: String? = null
     private var vorgeladen = 0u
     private var spaeter = emptyList<OrdnerAnsicht>()
     private var entwuerfe = emptyList<ThreadZeile>()
@@ -51,13 +56,27 @@ class PostfachViewModelTest {
                     ordner("Archive", Ordnerrolle.ARCHIV),
                 ) + spaeter
 
-            override suspend fun threads(
+            override suspend fun gespraechsliste(
                 ordnerId: String,
+                filter: Listenfilter,
                 marke: String?,
                 anzahl: UInt,
+                behalten: String?,
             ): ThreadSeite {
                 gelesen += ordnerId
-                return ThreadSeite(if (ordnerId == "k1/INBOX") eingang else emptyList(), null)
+                gefragt += Triple(filter, gemerkt[ordnerId], marke)
+                val zeilen = if (ordnerId == "k1/INBOX") eingang else emptyList()
+                val passend = if (filter == Listenfilter.UNGELESEN) zeilen.filter { it.ungelesen } else zeilen
+                return ThreadSeite(passend, weitereMarke.takeIf { marke == null })
+            }
+
+            override suspend fun sortierung(ordnerId: String) = gemerkt[ordnerId] ?: Sortierung.NEUESTE_ZUERST
+
+            override suspend fun sortierungSetzen(
+                ordnerId: String,
+                sortierung: Sortierung,
+            ) {
+                gemerkt[ordnerId] = sortierung
             }
 
             override suspend fun abgleichen(ordnerId: String) {
@@ -266,6 +285,53 @@ class PostfachViewModelTest {
             val quittung = requireNotNull(postfach.zustand.value.quittung)
             assertEquals("2 Gespräche gelöscht — nicht zurücknehmbar (ohne Message-ID)", quittung.text)
             assertNull(quittung.verschiebung)
+        }
+
+    @Test
+    fun ein_filter_gilt_bis_zum_naechsten_ordner_und_auch_beim_blaettern() =
+        runTest(haupt.dispatcher) {
+            eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000, ungelesen = true))
+            weitereMarke = "weiter"
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.liste.filtern(Listenfilter.UNGELESEN)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("b"),
+                postfach.zustand.value.zeilen
+                    .map { it.threadId },
+            )
+            postfach.mehr()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Triple(Listenfilter.UNGELESEN, null, "weiter"), gefragt.last())
+            // Auch neue Post liest die gefilterte Liste.
+            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            testScheduler.advanceUntilIdle()
+            assertEquals(Triple(Listenfilter.UNGELESEN, null, null), gefragt.last())
+
+            postfach.ordnerWaehlen("k1/Archive")
+            testScheduler.advanceUntilIdle()
+            assertEquals(Listenfilter.ALLE, postfach.zustand.value.filter)
+            assertEquals(Triple(Listenfilter.ALLE, null, null), gefragt.last())
+        }
+
+    @Test
+    fun die_sortierung_gehoert_dem_ordner() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.liste.sortieren(Sortierung.AELTESTE_ZUERST)
+            testScheduler.advanceUntilIdle()
+            assertEquals(mapOf("k1/INBOX" to Sortierung.AELTESTE_ZUERST), gemerkt)
+            // Gelesen wurde erst nach dem Merken.
+            assertEquals(Sortierung.AELTESTE_ZUERST, gefragt.last().second)
+
+            postfach.ordnerWaehlen("k1/Archive")
+            testScheduler.advanceUntilIdle()
+            assertEquals(Sortierung.NEUESTE_ZUERST, postfach.zustand.value.sortierung)
+            postfach.ordnerWaehlen("k1/INBOX")
+            testScheduler.advanceUntilIdle()
+            assertEquals(Sortierung.AELTESTE_ZUERST, postfach.zustand.value.sortierung)
         }
 
     @Test

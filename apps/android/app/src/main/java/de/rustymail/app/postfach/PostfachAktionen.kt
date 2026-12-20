@@ -1,9 +1,22 @@
 package de.rustymail.app.postfach
 
+import de.rustymail.kern.Listenfilter
+import de.rustymail.kern.Sortierung
 import de.rustymail.kern.ThreadZeile
 
+/** Welche Gespräche die Liste zeigt, und in welcher Folge. */
+interface ListenAktionen {
+    /** Nur diese Gespräche zeigen, bis ein Ordner gewählt wird. */
+    fun filtern(filter: Listenfilter)
+
+    /** Diesen Ordner künftig so sortieren. */
+    fun sortieren(sortierung: Sortierung)
+}
+
 /** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */
-interface PostfachAktionen : UmzugAktionen {
+interface PostfachAktionen :
+    UmzugAktionen,
+    ListenAktionen {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)

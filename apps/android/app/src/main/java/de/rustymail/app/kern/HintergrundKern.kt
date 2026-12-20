@@ -17,6 +17,7 @@ import de.rustymail.kern.KontoAnsicht
 import de.rustymail.kern.Kontoaenderung
 import de.rustymail.kern.Kontoeinstellungen
 import de.rustymail.kern.Kontoentwurf
+import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
@@ -26,6 +27,7 @@ import de.rustymail.kern.Schreibvorlage
 import de.rustymail.kern.Sendeauftrag
 import de.rustymail.kern.Signatur
 import de.rustymail.kern.Signaturart
+import de.rustymail.kern.Sortierung
 import de.rustymail.kern.Suchergebnis
 import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.ThreadZeile
@@ -246,6 +248,21 @@ class HintergrundKern(
         marke: String?,
         anzahl: UInt,
     ): ThreadSeite = auf { threads(ordnerId, marke, anzahl) }
+
+    override suspend fun gespraechsliste(
+        ordnerId: String,
+        filter: Listenfilter,
+        marke: String?,
+        anzahl: UInt,
+        behalten: String?,
+    ): ThreadSeite = auf { gespraechsliste(ordnerId, filter, marke, anzahl, behalten) }
+
+    override suspend fun sortierung(ordnerId: String): Sortierung = auf { sortierung(ordnerId) }
+
+    override suspend fun sortierungSetzen(
+        ordnerId: String,
+        sortierung: Sortierung,
+    ) = auf { sortierungSetzen(ordnerId, sortierung) }
 
     override suspend fun ungelesenZaehlen(kontoId: String): Map<String, UInt> = auf { ungelesenZaehlen(kontoId) }
 

@@ -1,0 +1,148 @@
+package de.rustymail.app.postfach
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Symbole
+import de.rustymail.kern.Listenfilter
+import de.rustymail.kern.Sortierung
+
+/**
+ * Filtern und sortieren (#11664): ein Menü in der Kopfleiste. Eingefärbt,
+ * solange eines von beiden nicht die Vorgabe ist. Entwürfe sind eine eigene,
+ * kurze Liste und haben es nicht.
+ */
+@Composable
+internal fun Listenmenue(
+    zustand: PostfachZustand,
+    aktionen: PostfachAktionen,
+) {
+    if (zustand.ordnerId == null || zustand.istEntwuerfe) return
+    var offen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { offen = true }) {
+            Icon(
+                Symbole.Filtern,
+                contentDescription = "Filtern und sortieren",
+                tint = if (zustand.listeInVorgabe) LocalContentColor.current else MaterialTheme.colorScheme.primary,
+            )
+        }
+        DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
+            Abschnitt("Anzeigen")
+            Listenfilter.entries.forEach { filter ->
+                Wahl(filterName(filter), filter == zustand.filter) {
+                    offen = false
+                    if (filter != zustand.filter) aktionen.filtern(filter)
+                }
+            }
+            HorizontalDivider()
+            Abschnitt("Sortieren (dieser Ordner)")
+            Sortierung.entries.forEach { sortierung ->
+                Wahl(sortierungName(sortierung), sortierung == zustand.sortierung) {
+                    offen = false
+                    if (sortierung != zustand.sortierung) aktionen.sortieren(sortierung)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Abschnitt(titel: String) {
+    Text(
+        titel,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun Wahl(
+    text: String,
+    gewaehlt: Boolean,
+    waehlen: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        onClick = waehlen,
+        trailingIcon = { if (gewaehlt) Icon(Icons.Filled.Check, contentDescription = null) },
+        modifier = Modifier.semantics { selected = gewaehlt },
+    )
+}
+
+/** Über der Liste: der aktive Filter mit X, und was die Liste nicht wissen kann. */
+@Composable
+internal fun Filterleiste(
+    zustand: PostfachZustand,
+    aktionen: PostfachAktionen,
+) {
+    val gefiltert = zustand.filter != Listenfilter.ALLE
+    val unvollstaendig = zustand.aeltereBeimServer && !zustand.laedt && !zustand.listeInVorgabe
+    if (!gefiltert && !unvollstaendig) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        if (gefiltert) {
+            InputChip(
+                selected = true,
+                onClick = { aktionen.filtern(Listenfilter.ALLE) },
+                label = { Text(filterName(zustand.filter)) },
+                trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Filter aufheben") },
+            )
+        }
+        if (unvollstaendig) {
+            Text(
+                "Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
+    }
+}
+
+/** Was dasteht, wenn die Liste leer ist. */
+internal fun leerHinweis(zustand: PostfachZustand): String {
+    val ordner = zustand.gewaehlterOrdner?.beschriftung ?: "diesem Ordner"
+    return when {
+        zustand.istEntwuerfe -> "Keine Entwürfe."
+        zustand.filter == Listenfilter.UNGELESEN -> "Keine ungelesenen Mails in $ordner."
+        zustand.filter == Listenfilter.MARKIERT -> "Keine markierten Mails in $ordner."
+        else -> "Keine Nachrichten in diesem Ordner."
+    }
+}
+
+private fun filterName(filter: Listenfilter): String =
+    when (filter) {
+        Listenfilter.ALLE -> "Alle"
+        Listenfilter.UNGELESEN -> "Ungelesen"
+        Listenfilter.MARKIERT -> "Markiert"
+    }
+
+private fun sortierungName(sortierung: Sortierung): String =
+    when (sortierung) {
+        Sortierung.NEUESTE_ZUERST -> "Neueste zuerst"
+        Sortierung.AELTESTE_ZUERST -> "Älteste zuerst"
+        Sortierung.ABSENDER -> "Absender A–Z"
+    }
