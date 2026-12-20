@@ -10,7 +10,7 @@ struct Listenmenue: View {
         Menu("Filtern und sortieren", systemImage: symbol) {
             // Schalter statt `Picker`: Neben dem zeigt das Menü die Überschriften nicht.
             Section("Anzeigen") {
-                ForEach([Listenfilter.alle, .ungelesen, .markiert], id: \.self) { filter in
+                ForEach([Listenfilter.alle, .ungelesen, .markiert, .mitAnhang], id: \.self) { filter in
                     Toggle(filterName(filter), isOn: gewaehlt(filter))
                 }
             }

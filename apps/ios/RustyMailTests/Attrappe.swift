@@ -233,6 +233,7 @@ actor Attrappe: KernDienst {
             case .alle: true
             case .ungelesen: zeile.ungelesen
             case .markiert: zeile.markiert
+            case .mitAnhang: zeile.hatAnhang
             }
         }
         return sortierung == .aeltesteZuerst ? passend.reversed() : passend
@@ -392,10 +393,10 @@ struct FesteQuelle: KernQuelle {
 
 // MARK: Bausteine
 
-func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false) -> ThreadZeile {
+func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false, anhang: Bool = false) -> ThreadZeile {
     ThreadZeile(
         threadId: id, betreff: betreff, beteiligte: ["Anna"], vorschau: "", letzteNachrichtAm: am,
-        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: false, schlummertBis: nil
+        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: anhang, schlummertBis: nil
     )
 }
 
