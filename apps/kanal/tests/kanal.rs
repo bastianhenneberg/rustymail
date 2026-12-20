@@ -330,8 +330,9 @@ async fn ohne_marke_ist_schluss_bis_jemand_wieder_einschaltet() {
         let _dienst = aufbau.starten();
         bis("die erste", || nanohive.betreffe() == ["1"]).await;
         aufbau.postfach.zustand().marke = danach.map(str::to_owned);
-        bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
         aufbau.postfach.mail("2", "x");
+        bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+        aufbau.postfach.mail("3", "x");
         // Auch wenn die alte Marke wiederkäme: Wer abschaltet, meint es so.
         aufbau.postfach.zustand().marke = Some(MARKE.into());
         runden().await;

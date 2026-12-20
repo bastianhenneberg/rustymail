@@ -23,6 +23,8 @@ crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parle
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
 apps/desktop         GPUI-Oberfläche mit gpui-kit (Binary: `rustymail`): Linux, macOS, Windows aus einem Binary
+apps/kanal           Dienst ohne Fenster (Binary: `rustymail-kanal`, Linux): neue Mails an nanohive,
+                     freigegebene Antworten als Entwurf
 ```
 
 Der Desktop linkt `mail-core` direkt — eine FFI-Grenze gibt es nur zu Swift
@@ -297,8 +299,8 @@ beim Server; auf dem Gerät stehen sie.
 
 ## Bausteine für nanohive (#11681)
 
-Zwei Zugänge im Kern für einen späteren Dienst `rustymail-kanal`. Keine App
-ruft sie bisher, und über die FFI-Grenze gehen sie nicht.
+Zwei Zugänge im Kern für den Dienst `rustymail-kanal` (nächster Abschnitt).
+Über die FFI-Grenze gehen sie nicht.
 
 **Antwort ablegen** (`antwort.rs`). Eine freigegebene Antwort landet genau
 einmal in „Entwürfe“ beim Server, mit Signatur und Bezug. Die Message-ID ist
@@ -322,6 +324,69 @@ und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
 
 Tests: `kanal_gegen_server.rs`, mit eigenem GreenMail und einem Dovecot. Die
 Startbefehle stehen im Kopf der Datei.
+
+## Kanal zu nanohive: `rustymail-kanal` (#11682)
+
+Ein Dienst für den Rechner, auf dem nanohive läuft. Er reicht neue Mails des
+Eingangs an nanohive weiter und legt Antworten, die dort freigegeben wurden,
+als Entwurf ab. Er sendet nie, sortiert nie und fasst nur Eingang und
+„Entwürfe“ an. Jede Mail trägt die Kategorie `unsure`.
+
+```sh
+rustymail-kanal konto einrichten <datei>   # wie bei der Desktop-App, Rechte 600
+rustymail-kanal konto an <adresse> --empfangsserver <name>
+rustymail-kanal status
+rustymail-kanal --help                     # alle Befehle
+```
+
+Jedes Konto ist zuerst **aus**. Aus heißt: nanohive kennt Adresse und Zustand,
+sonst nichts. Ab dem Einschalten gehen von jeder neuen Mail Absender, Betreff,
+Text (bis zur Grenze, die nanohive nennt) und Angaben zu den Anhängen hinaus,
+die Anhänge selbst nie. Was nanohive damit einem Agenten gibt, geht an das
+Claude-Modell bei Anthropic; `konto an` sagt das.
+
+- **`--empfangsserver`** ist der Name, mit dem sich der eigene Mailserver in
+  `Received` und `Authentication-Results` nennt. Nur was er bestätigt, beweist
+  einen Absender. Ohne ihn gilt keiner als bewiesen.
+- **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
+  fragt sie vor jeder Runde und beim Warten jede Minute. Fehlt sie, schaltet er
+  das Konto aus und schreibt sie nie von selbst neu.
+- **Genau einmal.** Eine Mail ist erst nach der Zusage von nanohive abgehakt;
+  bis dahin kommt sie mit derselben Id (SHA-256 der rohen Mail) wieder. Eine
+  Antwort wird höchstens einmal abgelegt. Stirbt der Dienst dabei, sieht er
+  beim Start nach; liegt kein Entwurf da, meldet er `unknown`.
+- **Beiseite** kommt, was nanohive ablehnt, was der Server nach fünf Versuchen
+  nicht herausgibt und was größer als 64 MiB ist. Es bleibt im Postfach,
+  `status` nennt es.
+- **Nur Konten mit Passwort.** Die Browser-Anmeldung braucht einen Menschen.
+
+Im Datenverzeichnis (`/var/lib/rustymail-kanal`, 0700) liegen die Datenbank des
+Kerns, `kanal.sqlite3` mit allem, was der Dienst sich merkt, und `tresor/` mit
+den Passwörtern. Mails liegen dort nicht, nur Prüfsummen und was eine Antwort
+braucht (Empfänger, Betreff, Bezug; 90 Tage).
+
+**Einrichten** (als root; `paket/rustymail-kanal.service` liegt bei):
+
+```sh
+useradd --system --home-dir /var/lib/rustymail-kanal --shell /usr/bin/nologin rustymail-kanal
+install -m 755 rustymail-kanal /usr/local/bin/
+install -m 644 apps/kanal/paket/rustymail-kanal.service /etc/systemd/system/
+systemctl enable --now rustymail-kanal     # legt das Datenverzeichnis an
+sudo -u rustymail-kanal rustymail-kanal konto einrichten <datei>
+```
+
+Die Kontodatei muss dem Benutzer `rustymail-kanal` gehören, sonst kann er sie
+nicht lesen. Alle Befehle laufen unter ihm; als jemand anderes brechen sie ab.
+
+nanohive braucht dazu `apps/kanal/channel.toml` und `serve --channels`. Solange
+es fehlt, wartet der Dienst.
+
+**Prüfen.** `cargo test -p rustymail-kanal` lässt den ganzen Dienst gegen ein
+gespieltes nanohive laufen, das jede Anfrage gegen
+`tests/daten/openapi.json` prüft, eine Kopie aus nanohive 0.10.0.
+`apps/kanal/scripts/gegen-greenmail.sh` lässt ihn gegen nanohives eigenen
+Prüfstand laufen (`nanohive channel test`); dafür braucht es das Programm
+`nanohive`, docker oder podman und openssl.
 
 ## Formatiert schreiben (#11452)
 
@@ -446,6 +511,9 @@ und bei 200 Zeilen sind das 200 Grenzübertritte für einen Bildschirm.
 **Zugangsdaten nie im Kern.** Passwörter und Token liegen im Tresor der
 Plattform — iOS Keychain, Android Keystore, auf Linux der Secret Service. Der
 Kern bekommt sie für die Dauer einer Verbindung über das `Tresor`-Merkmal.
+Ausnahme ist der Dienst `rustymail-kanal`: Er hat keine Sitzung und damit keinen
+Secret Service; seine Passwörter sind Dateien mit 0600, die nur sein eigener
+Benutzer lesen kann.
 
 **TLS über rustls + rustls-platform-verifier.** Nicht `native-tls`: das zieht
 OpenSSL in jedes Kreuzkompilat für iOS und Android.
