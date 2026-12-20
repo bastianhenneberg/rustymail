@@ -184,6 +184,7 @@ async fn filter_gelten_dem_gespraech_und_fuellen_die_seite() {
             let mut mail = mail(EINGANG, n, &format!("t{n:03}"), i64::from(n) * 10, "Eva");
             mail.gelesen = n % 20 != 0;
             mail.markiert = n % 30 == 0;
+            mail.hat_anhang = n % 40 == 0;
             mail
         })
         .collect();
@@ -203,6 +204,8 @@ async fn filter_gelten_dem_gespraech_und_fuellen_die_seite() {
     assert_eq!(ungelesen, soll);
     let markiert = alle(&kern, EINGANG, Listenfilter::Markiert, 4).await;
     assert_eq!(markiert, ["t180", "t150", "t120", "t090", "t060", "t030"]);
+    let mit_anhang = alle(&kern, EINGANG, Listenfilter::MitAnhang, 2).await;
+    assert_eq!(mit_anhang, ["t200", "t160", "t120", "t080", "t040"]);
 
     // Die volle Anzahl, nicht nur die ungelesenen.
     let seite = kern
@@ -255,6 +258,7 @@ async fn mit_filter_folgt_die_liste_der_gezeigten_zeit() {
         let mut auffaellig = mail(EINGANG, n, &thread, i64::from(n), "Eva");
         auffaellig.gelesen = n % 3 == 0;
         auffaellig.markiert = n % 2 == 0;
+        auffaellig.hat_anhang = n % 4 == 0;
         mails.push(auffaellig);
         mails.push(mail(EINGANG, 100 + n, &thread, 1_000 - i64::from(n), "Eva"));
     }
@@ -263,6 +267,7 @@ async fn mit_filter_folgt_die_liste_der_gezeigten_zeit() {
         (Listenfilter::Alle, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]),
         (Listenfilter::Ungelesen, vec![1, 2, 4, 5, 7, 8]),
         (Listenfilter::Markiert, vec![2, 4, 6, 8]),
+        (Listenfilter::MitAnhang, vec![4, 8]),
     ] {
         for sortierung in [Sortierung::NeuesteZuerst, Sortierung::AeltesteZuerst] {
             setzen(&kern, EINGANG, sortierung).await;

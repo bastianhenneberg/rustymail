@@ -12,7 +12,7 @@
 //!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
 //!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_imap::Session;
 use async_imap::types::NameAttribute;
@@ -25,6 +25,7 @@ use tokio::sync::{Mutex, MutexGuard};
 use tokio_rustls::TlsConnector;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
+use crate::anhang;
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
@@ -210,6 +211,10 @@ pub struct ImapBackend {
 /// und sieht die Ladezeile; verstummt der Server mitten in der Antwort,
 /// drehte sie sich sonst für immer. 200 Kopfzeilen sind rund 90 KB.
 const NACHHOLFRIST: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// So oft meldet sich `mit_anhang` nach einer unlesbaren Antwort neu an. Der
+/// Rest bleibt offen bis zum nächsten Abgleich.
+const ABBRUECHE_HOECHSTENS: usize = 5;
 
 /// Nach so langer Stille wird die Verbindung vor dem nächsten Befehl mit
 /// NOOP geprüft. Kürzer kostet bei jedem Klick eine Rundreise, länger lässt
@@ -1037,6 +1042,74 @@ impl Kontobackend for ImapBackend {
                 .await
                 .unwrap_or_else(|_| Err(keine_antwort()))
         })
+    }
+
+    /// Fragt nach `BODYSTRUCTURE`, einige hundert Byte je Mail.
+    ///
+    /// Eine verschachtelte Antwort, die imap-proto nicht versteht (etwa ein
+    /// Dateiname mit falschem Maskierungszeichen), bricht den Strom ab, und
+    /// die Verbindung ist hin. Was davor kam, gilt; die nächste Mail ist
+    /// wahrscheinlich die schuldige und wird allein gefragt. Was auch allein
+    /// nicht lesbar ist, gilt als ohne Anhang, bis jemand die Mail öffnet —
+    /// sonst kostete sie bei jedem Abgleich eine neue Anmeldung.
+    async fn mit_anhang(&self, pfad: &str, kennungen: &[String]) -> Ergebnis<Vec<(String, bool)>> {
+        let mut alle: Vec<u32> = kennungen
+            .iter()
+            .filter_map(|uid| uid.parse().ok())
+            .collect();
+        alle.sort_unstable();
+        let mut befunde: Vec<(String, bool)> = Vec::new();
+        let mut abbrueche = 0;
+        let mut stapel = vec![alle];
+        while let Some(uids) = stapel.pop() {
+            if uids.is_empty() {
+                continue;
+            }
+            let mut gelesen: HashMap<u32, Option<bool>> = HashMap::new();
+            let mut unlesbar = false;
+            let ergebnis = mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+                gelesen.clear();
+                let lesen = strukturen_lesen(sitzung, pfad, &uids, &mut gelesen, &mut unlesbar);
+                tokio::time::timeout(self.nachholfrist, lesen)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(Protokollfehler::Unerwartet(
+                            "Der Server antwortet nicht auf BODYSTRUCTURE".to_owned(),
+                        ))
+                    })
+            });
+            if ergebnis.is_ok() {
+                // Geantwortet, aber ohne lesbaren Aufbau.
+                for befund in gelesen.values_mut() {
+                    befund.get_or_insert(false);
+                }
+            }
+            gelesen.retain(|_, befund| befund.is_some());
+            befunde.extend(
+                gelesen
+                    .iter()
+                    .map(|(uid, befund)| (uid.to_string(), *befund == Some(true))),
+            );
+            match ergebnis {
+                Ok(()) => continue,
+                Err(fehler) if !unlesbar => return Err(fehler),
+                Err(_) => {}
+            }
+            let mut rest = uids;
+            rest.retain(|uid| !gelesen.contains_key(uid));
+            if let [uid] = rest[..] {
+                tracing::warn!(%pfad, uid, "Aufbau der Mail nicht lesbar");
+                befunde.push((uid.to_string(), false));
+                continue;
+            }
+            abbrueche += 1;
+            if abbrueche == ABBRUECHE_HOECHSTENS {
+                break;
+            }
+            let dahinter = rest.split_off(1.min(rest.len()));
+            stapel.extend([dahinter, rest]);
+        }
+        Ok(befunde)
     }
 
     /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
@@ -2141,6 +2214,47 @@ async fn kopfzeilen_holen(sitzung: &mut Sitzung, uids: &[u32]) -> Ergebnis<Vec<K
         }
     }
     Ok(kopfzeilen)
+}
+
+/// Siehe `mit_anhang`, auf einer offenen Sitzung. `unlesbar`: Der Fehler ist
+/// eine Antwort, die imap-proto nicht versteht.
+async fn strukturen_lesen(
+    sitzung: &mut Sitzung,
+    pfad: &str,
+    uids: &[u32],
+    gelesen: &mut HashMap<u32, Option<bool>>,
+    unlesbar: &mut bool,
+) -> Ergebnis<()> {
+    sitzung.examine(pfad).await.map_err(uebersetze)?;
+    for menge in uid_mengen(uids) {
+        let mut strom = sitzung
+            .uid_fetch(menge, "(UID BODYSTRUCTURE)")
+            .await
+            .map_err(uebersetze)?;
+        while let Some(antwort) = strom.next().await {
+            let antwort = match antwort {
+                Ok(antwort) => antwort,
+                Err(async_imap::error::Error::Io(innen))
+                    if innen.to_string().contains("during parsing of") =>
+                {
+                    *unlesbar = true;
+                    // Ohne den Wortlaut: Darin steht die Antwort, also Post.
+                    return Err(Protokollfehler::Unerwartet(
+                        "BODYSTRUCTURE nicht lesbar".to_owned(),
+                    ));
+                }
+                Err(fehler) => return Err(uebersetze(fehler)),
+            };
+            let Some(uid) = antwort.uid else { continue };
+            // Zwischendurch kann der Server geänderte Flaggen melden, ohne
+            // den Aufbau: Das ist noch kein Befund.
+            let befund = gelesen.entry(uid).or_default();
+            if let Some(struktur) = antwort.bodystructure() {
+                *befund = Some(anhang::in_bodystructure(struktur));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn uebersetze(fehler: async_imap::error::Error) -> Protokollfehler {

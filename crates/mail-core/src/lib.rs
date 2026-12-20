@@ -18,6 +18,7 @@
 mod abgleich;
 mod absenderbild;
 pub mod anhang;
+mod anhangbefund;
 pub mod anmeldung;
 pub mod ansicht;
 mod beobachter;

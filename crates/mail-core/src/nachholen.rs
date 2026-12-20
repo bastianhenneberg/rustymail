@@ -44,7 +44,14 @@ impl Kern {
         let geholt = {
             let sperre = self.abgleich_sperre(&ordner_id)?;
             let _gesperrt = sperre.lock().await;
-            self.fehlende_einordnen(&ordner_id).await?
+            let geholt = self.fehlende_einordnen(&ordner_id).await?;
+            if geholt.is_some_and(|neue| neue > 0) {
+                let (konto_id, pfad) = zerlege(&ordner_id)?;
+                let backend = self.backend(&konto_id)?;
+                self.anhaenge_erkennen(&*backend, &ordner_id, &pfad, 1)
+                    .await;
+            }
+            geholt
         };
         let neue = match geholt {
             Some(neue) => neue,

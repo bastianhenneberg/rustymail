@@ -16,6 +16,7 @@ pub enum Listenfilter {
     Alle,
     Ungelesen,
     Markiert,
+    MitAnhang,
 }
 
 /// Nach der Zeit der jüngsten Nachricht.
@@ -101,6 +102,7 @@ impl Speicher {
             Listenfilter::Alle => "1",
             Listenfilter::Ungelesen => "ungelesen = 1",
             Listenfilter::Markiert => "markiert_gesamt = 1",
+            Listenfilter::MitAnhang => "anhang_gesamt = 1",
         };
         let (vergleich, richtung) = match folge {
             Zeitfolge::NeuesteZuerst => ("<", "DESC"),
@@ -116,7 +118,7 @@ impl Speicher {
                     count(*)                                        AS anzahl,
                     max(CASE WHEN n.gelesen = 0 THEN 1 ELSE 0 END)  AS ungelesen,
                     max(n.markiert)                                 AS markiert_gesamt,
-                    max(n.hat_anhang)                               AS hat_anhang,
+                    max(n.hat_anhang)                               AS anhang_gesamt,
                     group_concat(DISTINCT n.von_adresse)            AS beteiligte,
                     max(CASE WHEN s.geweckt_am IS NULL THEN s.bis END) AS schlummert_bis
              FROM nachrichten n

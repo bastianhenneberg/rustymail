@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
+use crate::anhang;
 use crate::zeitpunkt;
 use crate::{
     Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
@@ -614,6 +615,31 @@ impl Kontobackend for JmapBackend {
             vollstaendig: vollstaendig && unveraendert,
             uidvalidity: None,
         })
+    }
+
+    async fn mit_anhang(&self, _pfad: &str, kennungen: &[String]) -> Ergebnis<Vec<(String, bool)>> {
+        let konto = self.konto_id().await?;
+        let nachrichten = self
+            .aufrufen(
+                "Email/get",
+                json!({
+                    "accountId": konto,
+                    "ids": kennungen,
+                    "properties": ["id", "bodyStructure"],
+                    "bodyProperties": anhang::JMAP_TEIL
+                }),
+            )
+            .await?;
+        Ok(nachrichten
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|eintrag| {
+                let kennung = eintrag.get("id")?.as_str()?.to_owned();
+                Some((kennung, anhang::in_jmap(eintrag.get("bodyStructure")?)))
+            })
+            .collect())
     }
 
     /// Der Änderungsweg für JMAP: `Email/changes` seit dem gemerkten `state`.
@@ -1898,6 +1924,30 @@ mod tests {
         let (basis, _) = knauseriger_server(true).await;
         let (ids, vollstaendig) = nachschub(basis, &["e1", "e2", "e3", "e4", "e5"], &[]).await;
         assert_eq!((ids, vollstaendig), (vec!["e6".into(), "e7".into()], false));
+    }
+
+    #[tokio::test]
+    async fn der_aufbau_wird_ohne_die_mails_geholt() {
+        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| {
+            json!({ "list": [
+                { "id": "a", "bodyStructure": { "type": "multipart/mixed", "subParts": [
+                    { "type": "text/plain" },
+                    { "type": "application/pdf", "name": "a.pdf", "disposition": "attachment" }
+                ] } },
+                { "id": "b", "bodyStructure": { "type": "text/plain" } }
+            ], "notFound": ["c"] })
+        }))
+        .await;
+        let kennungen = ["a", "b", "c"].map(str::to_owned);
+        let befunde = JmapBackend::neu(basis, "u".into(), "p".into())
+            .mit_anhang("m1", &kennungen)
+            .await
+            .expect("Befunde");
+        assert_eq!(befunde, [("a".to_owned(), true), ("b".to_owned(), false)]);
+        let (methode, anfrage) = mitschrift.lock().unwrap()[0].clone();
+        assert_eq!(methode, "Email/get");
+        assert_eq!(anfrage["properties"], json!(["id", "bodyStructure"]));
+        assert_eq!(anfrage["ids"], json!(["a", "b", "c"]));
     }
 
     /// Ein Server mit Push-Strom: `/.well-known/jmap` nennt eine
