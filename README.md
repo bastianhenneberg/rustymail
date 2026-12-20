@@ -274,6 +274,34 @@ nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 **Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
 beim Server; auf dem Gerät stehen sie.
 
+## Bausteine für nanohive (#11681)
+
+Zwei Zugänge im Kern für einen späteren Dienst `rustymail-kanal`. Keine App
+ruft sie bisher, und über die FFI-Grenze gehen sie nicht.
+
+**Antwort ablegen** (`antwort.rs`). Eine freigegebene Antwort landet genau
+einmal in „Entwürfe“ beim Server, mit Signatur und Bezug. Die Message-ID ist
+`nanohive-<Aktions-Id>@rustymail`; daran findet `antwort_liegt` sie nach einem
+Absturz wieder. Reißt die Verbindung beim Ablegen und der Entwurf ist nicht zu
+finden, ist das Ergebnis `Unklar`. Ein zweites Mal abgelegt wird nie. Gesendet
+wird hier nichts.
+
+**Marke** (`marke.rs`). Sie sagt, welches Gerät ein Konto abholt, und liegt als
+private Notiz am Konto (IMAP METADATA, RFC 5464, Eintrag
+`/private/vendor/rustymail/abholer`). Im Postfach erscheint nichts, kein Ordner
+und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
+
+- Der Dienst fragt `marke_gilt` **vor jeder Runde**. Das Protokoll kennt kein
+  „nur schreiben, wenn leer“: Schalten zwei Geräte gleichzeitig ein, gilt, wer
+  zuletzt schrieb, und das andere merkt es erst bei dieser Frage.
+- Kann der Server kein METADATA, gibt es keine Marke: Stand `Unbekannt`,
+  `marke_gilt` sagt immer ja. Das gilt auch für jedes JMAP-Konto.
+- Ein Fehler heißt nie „aus“ und nie „kann nicht“. Dann wird nichts
+  weitergereicht.
+
+Tests: `kanal_gegen_server.rs`, mit eigenem GreenMail und einem Dovecot. Die
+Startbefehle stehen im Kopf der Datei.
+
 ## Formatiert schreiben (#11452)
 
 Der Text einer Mail ist ein **Schreibdokument** des Kerns
