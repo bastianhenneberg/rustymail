@@ -5,7 +5,9 @@
 //!   Vorgabe ist.
 //! - **Filter:** Steht als Chip mit X unter dem Suchfeld; ein Klick darauf
 //!   oder Esc hebt ihn auf. Er gilt, bis ein Ordner gewählt wird.
-//! - **Sortierung:** Merkt sich der Kern je Ordner.
+//! - **Sortierung:** Merkt sich der Kern je Ordner. Weicht sie von „Neueste
+//!   zuerst" ab, steht auch sie als Chip da: Wer die Wahl vergessen hat, hält
+//!   die Liste sonst für falsch sortiert. Das X setzt diesen Ordner zurück.
 //! - **Suche:** Sie geht über alle Ordner und kennt den Filter nicht. Danach
 //!   steht die Liste wieder so da wie vorher, mit Filter.
 //!
@@ -22,6 +24,13 @@ use crate::{Postfach, Symbol, leise};
 
 /// So viele Zeilen zeigt die Liste.
 const ZEILEN: u32 = 100;
+
+/// Was über der Liste steht und sich dort mit einem Klick zurücknehmen lässt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chip {
+    Filter(Listenfilter),
+    Sortierung(Sortierung),
+}
 
 #[derive(Default)]
 pub(crate) struct Listenwahl {
@@ -53,7 +62,15 @@ impl Listenwahl {
     }
 
     fn vorgabe(&self) -> bool {
-        !self.gefiltert() && self.sortierung == Sortierung::NeuesteZuerst
+        self.chips().is_empty()
+    }
+
+    /// Alles, was von „Alle, neueste zuerst" abweicht.
+    fn chips(&self) -> Vec<Chip> {
+        let filter = self.gefiltert().then_some(Chip::Filter(self.filter));
+        let sortierung = (self.sortierung != Sortierung::NeuesteZuerst)
+            .then_some(Chip::Sortierung(self.sortierung));
+        filter.into_iter().chain(sortierung).collect()
     }
 
     /// Ordnet zurückgeholte Zeilen ein, bis der Kern die Liste neu liest.
@@ -298,15 +315,40 @@ impl Postfach {
         )
     }
 
-    /// Unter dem Suchfeld: der aktive Filter mit X, und was die Liste nicht
-    /// wissen kann.
+    /// Unter dem Suchfeld: aktiver Filter und abweichende Sortierung mit X,
+    /// und was die Liste nicht wissen kann.
     pub(crate) fn filterleiste(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let wahl = &self.listenwahl;
-        // Solange geladen wird, steht noch nicht fest, was fehlt.
-        let unvollstaendig = wahl.aeltere_beim_server && !self.laedt && !wahl.vorgabe();
-        if !wahl.gefiltert() && !unvollstaendig {
+        let chips = self.listenwahl.chips();
+        if chips.is_empty() {
             return None;
         }
+        // Solange geladen wird, steht noch nicht fest, was fehlt.
+        let unvollstaendig = self.listenwahl.aeltere_beim_server && !self.laedt;
+        let chips = chips.into_iter().map(|chip| {
+            let (id, name, hinweis) = match chip {
+                Chip::Filter(filter) => (
+                    "filter-aufheben",
+                    filtername(filter),
+                    "Filter aufheben (Esc)",
+                ),
+                Chip::Sortierung(sortierung) => (
+                    "sortierung-zuruecksetzen",
+                    sortiername(sortierung),
+                    "Wieder neueste zuerst (dieser Ordner)",
+                ),
+            };
+            Button::new(id)
+                .primary()
+                .xsmall()
+                .label(name)
+                .child(Icon::new(Symbol::X).xsmall())
+                .tooltip(hinweis)
+                .on_click(cx.listener(move |dies, _, window, cx| match chip {
+                    Chip::Filter(_) => dies.filtern(Listenfilter::Alle, window, cx),
+                    Chip::Sortierung(_) => dies.sortieren(Sortierung::NeuesteZuerst, window, cx),
+                }))
+        });
+        let chips = h_flex().flex_wrap().gap_1().children(chips);
         Some(
             v_flex()
                 .flex_shrink_0()
@@ -315,21 +357,7 @@ impl Postfach {
                 .gap_1()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .when(wahl.gefiltert(), |leiste| {
-                    leiste.child(
-                        h_flex().child(
-                            Button::new("filter-aufheben")
-                                .primary()
-                                .xsmall()
-                                .label(filtername(wahl.filter))
-                                .child(Icon::new(Symbol::X).xsmall())
-                                .tooltip("Filter aufheben (Esc)")
-                                .on_click(cx.listener(|dies, _, window, cx| {
-                                    dies.filtern(Listenfilter::Alle, window, cx)
-                                })),
-                        ),
-                    )
-                })
+                .child(chips)
                 .when(unvollstaendig, |leiste| {
                     leiste.child(leise(
                         "Nur Mails auf diesem Gerät. Ältere können noch auf dem Server liegen.",
@@ -362,6 +390,30 @@ mod tests {
         ] {
             assert_eq!(leer_hinweis(filter, "Posteingang"), soll);
         }
+    }
+
+    #[test]
+    fn nur_was_von_der_vorgabe_abweicht_steht_als_chip_da() {
+        let chips = |filter, sortierung| {
+            Listenwahl {
+                filter,
+                sortierung,
+                ..Default::default()
+            }
+            .chips()
+        };
+        assert_eq!(chips(Listenfilter::Alle, Sortierung::NeuesteZuerst), []);
+        assert_eq!(
+            chips(Listenfilter::Alle, Sortierung::Absender),
+            [Chip::Sortierung(Sortierung::Absender)]
+        );
+        assert_eq!(
+            chips(Listenfilter::Markiert, Sortierung::AeltesteZuerst),
+            [
+                Chip::Filter(Listenfilter::Markiert),
+                Chip::Sortierung(Sortierung::AeltesteZuerst)
+            ]
+        );
     }
 
     /// Der Filter gilt bis zum nächsten Ordner, und eine Antwort auf die
