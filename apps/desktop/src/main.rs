@@ -58,6 +58,7 @@ mod farbschema;
 mod konto_einrichten;
 mod konto_passwort;
 mod lesetext;
+mod listenwahl;
 mod mailschrift;
 mod markieren;
 mod signatur;
@@ -151,6 +152,7 @@ gpui_kit::assets::icon_assets!(
         AlarmClock,
         Undo2,
         CalendarDays,
+        ListFilter,
         ChevronLeft,
         ChevronRight
     ]
@@ -858,7 +860,7 @@ impl Einstellungen {
 }
 
 /// Was nach dem Senden neu gelesen wird: Liste und offenes Gespräch.
-type Nachgeladen = Result<(Option<Vec<ThreadZeile>>, Option<Vec<NachrichtAnsicht>>), String>;
+type Nachgeladen = Result<(Option<listenwahl::Liste>, Option<Vec<NachrichtAnsicht>>), String>;
 
 /// Die offene Schreibmaske: Antwort, Weiterleitung oder neue Mail.
 ///
@@ -1267,6 +1269,8 @@ struct Postfach {
     /// Kern). Wird ersetzt, wenn ein anderes Konto gewählt wird; die alte
     /// endet dabei von selbst.
     beobachtung: Option<Arc<mail_core::Beobachtung>>,
+    /// Filter und Sortierung der Gesprächsliste (`listenwahl.rs`).
+    listenwahl: listenwahl::Listenwahl,
     /// Bildlauf der Gesprächsliste. Gemerkt, damit neue Post oben die
     /// Zeilen, die man gerade ansieht, nicht wegschiebt.
     liste_bildlauf: UniformListScrollHandle,
@@ -1414,6 +1418,7 @@ impl Postfach {
             suchergebnis: None,
             serversuche: None,
             gespraech_ordner: None,
+            listenwahl: Default::default(),
             fokus,
             _suche: suche,
             ablage: Default::default(),
@@ -2109,21 +2114,21 @@ impl Postfach {
         if self.laedt {
             return;
         }
-        let angefragt = ordner.clone();
-        let entwuerfe = self.ist_entwuerfe(&ordner);
+        let anfrage = self.listenanfrage(ordner);
+        let angefragt = anfrage.clone();
         self.im_kern(
             window,
             cx,
-            async move { entwuerfe::zeilen_lesen(&kern, ordner, entwuerfe).await },
+            async move { anfrage.lesen(&kern).await },
             move |dies, liste, _window, cx| {
-                if dies.gewaehlter_ordner.as_deref() != Some(angefragt.as_str()) || dies.laedt {
+                if !dies.anfrage_gilt(&angefragt) || dies.laedt {
                     return;
                 }
                 match liste {
-                    Ok(threads) => {
-                        tracing::info!(anzahl = threads.len(), "Gesprächsliste nachgezogen");
-                        dies.oben_einfuegen_ohne_wegrutschen(&threads);
-                        dies.threads = threads;
+                    Ok(liste) => {
+                        tracing::info!(anzahl = liste.seite.zeilen.len(), "Gesprächsliste nachgezogen");
+                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.zeilen);
+                        dies.liste_uebernehmen(liste);
                         cx.notify();
                     }
                     Err(fehler) => tracing::warn!(%fehler, "Liste nicht nachgezogen"),
@@ -2337,6 +2342,7 @@ impl Postfach {
             .set_offset(point(px(0.0), px(0.0)));
         self.gewaehlter_ordner = Some(id.clone());
         self.threads.clear();
+        self.listenwahl.neuer_ordner();
         // Wer einen Ordner anklickt, will ihn sehen, nicht die Suche.
         self.suche_beenden(window, cx);
         self.laedt = true;
@@ -2348,30 +2354,31 @@ impl Postfach {
         // Sekunden. Wer auf den Server wartet, bevor er etwas zeigt, macht
         // jeden Ordnerwechsel so langsam wie die Leitung.
         let aus_bestand = kern.clone();
-        let ordner = id.clone();
-        let entwuerfe = self.ist_entwuerfe(&id);
+        let anfrage = self.listenanfrage(id.clone());
         self.im_kern(
             window,
             cx,
-            async move {
-                entwuerfe::zeilen_lesen(&aus_bestand, ordner, entwuerfe)
-                    .await
-                    .map_err(|f| f.to_string())
+            {
+                let anfrage = anfrage.clone();
+                async move { anfrage.lesen(&aus_bestand).await }
             },
             {
-                let id = id.clone();
+                let anfrage = anfrage.clone();
                 move |dies, liste, _window, cx| {
-                    // Inzwischen ein anderer Ordner gewählt? Dann gehört
-                    // diese Liste nicht mehr auf den Schirm.
-                    if dies.gewaehlter_ordner.as_deref() != Some(id.as_str()) {
+                    // Inzwischen ein anderer Ordner oder Filter gewählt? Dann
+                    // gehört diese Liste nicht mehr auf den Schirm.
+                    if !dies.anfrage_gilt(&anfrage) {
                         return;
                     }
-                    if let Ok(threads) = liste {
-                        tracing::info!(anzahl = threads.len(), "Gesprächsliste da (Bestand)");
+                    if let Ok(liste) = liste {
+                        tracing::info!(
+                            anzahl = liste.seite.zeilen.len(),
+                            "Gesprächsliste da (Bestand)"
+                        );
                         // Leer heisst hier nicht „keine Post", sondern „noch
                         // nie abgeglichen" — dann bleibt „lädt…" stehen.
-                        dies.laedt = threads.is_empty();
-                        dies.threads = threads;
+                        dies.laedt = liste.seite.zeilen.is_empty();
+                        dies.liste_uebernehmen(liste);
                         cx.notify();
                     }
                 }
@@ -2381,20 +2388,19 @@ impl Postfach {
         // Dann abgleichen, im Hintergrund, und die Liste ein zweites Mal aus
         // der Datenbank lesen. Neue Post taucht so einfach auf.
         let abgleich_ordner = id.clone();
+        let angefragt = anfrage.clone();
         self.im_kern(
             window,
             cx,
             async move {
                 let abgleich = kern
-                    .abgleichen(abgleich_ordner.clone())
+                    .abgleichen(abgleich_ordner)
                     .await
                     .map_err(|f| f.to_string());
                 // Ist der Abgleich gescheitert, die Liste trotzdem aus der
                 // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
                 // nichts.
-                let liste = entwuerfe::zeilen_lesen(&kern, abgleich_ordner, entwuerfe)
-                    .await
-                    .map_err(|f| f.to_string());
+                let liste = anfrage.lesen(&kern).await.map_err(|f| f.to_string());
                 (abgleich, liste)
             },
             move |dies, (abgleich, liste), window, cx| {
@@ -2420,9 +2426,11 @@ impl Postfach {
                 }
                 dies.laedt = false;
                 match liste {
-                    Ok(threads) => {
-                        tracing::info!(anzahl = threads.len(), "Gesprächsliste da");
-                        dies.threads = threads;
+                    // Während des Abgleichs wurde gefiltert oder sortiert.
+                    Ok(_) if !dies.anfrage_gilt(&angefragt) => dies.liste_nachladen(window, cx),
+                    Ok(liste) => {
+                        tracing::info!(anzahl = liste.seite.zeilen.len(), "Gesprächsliste da");
+                        dies.liste_uebernehmen(liste);
                     }
                     Err(grund) => {
                         tracing::warn!(%grund, "Gesprächsliste fehlgeschlagen");
@@ -2591,7 +2599,14 @@ impl Postfach {
             || self.gespraech_ordner == self.gewaehlter_ordner)
             .then(|| self.threads.iter().find(|zeile| zeile.thread_id == id))
             .flatten();
-        in_liste.or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.zeile))
+        in_liste
+            .or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.zeile))
+            .or_else(|| {
+                self.listenwahl
+                    .ausserhalb
+                    .as_ref()
+                    .filter(|zeile| zeile.thread_id == id)
+            })
     }
 
     /// Der Betreff des offenen Gesprächs. Fällt seine Zeile aus Liste und
@@ -2622,6 +2637,12 @@ impl Postfach {
         if in_liste {
             zeilen.extend(
                 self.threads
+                    .iter_mut()
+                    .filter(|zeile| zeile.thread_id == thread_id),
+            );
+            zeilen.extend(
+                self.listenwahl
+                    .ausserhalb
                     .iter_mut()
                     .filter(|zeile| zeile.thread_id == thread_id),
             );
@@ -2781,7 +2802,8 @@ impl Postfach {
         // weiter eine Nachricht zu wenig.
         let ordner = self.gewaehlter_ordner.clone();
         let gespraech = self.gewaehltes_gespraech.clone();
-        let entwuerfe = self.entwuerfe_gewaehlt();
+        let anfrage = ordner.clone().map(|id| self.listenanfrage(id));
+        let angefragt = anfrage.clone();
         self.im_kern(
             window,
             cx,
@@ -2789,13 +2811,11 @@ impl Postfach {
                 kern.entwurf_senden(entwurf_id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
-                let Some(ordner_id) = ordner else {
+                let (Some(ordner_id), Some(anfrage)) = (ordner, anfrage) else {
                     return Ok((None, None));
                 };
                 kern.abgleichen(ordner_id.clone()).await.ok();
-                let liste = entwuerfe::zeilen_lesen(&kern, ordner_id.clone(), entwuerfe)
-                    .await
-                    .ok();
+                let liste = anfrage.lesen(&kern).await.ok();
                 let verlauf = match gespraech {
                     Some(thread_id) => kern.gespraech(ordner_id, thread_id).await.ok(),
                     None => None,
@@ -2810,8 +2830,10 @@ impl Postfach {
                     // ablehnt.
                     dies.schreiben = None;
                     dies.hinweis = Some("Gesendet.".to_owned());
-                    if let Some(liste) = liste {
-                        dies.threads = liste;
+                    if let (Some(liste), Some(anfrage)) = (liste, angefragt)
+                        && dies.anfrage_gilt(&anfrage)
+                    {
+                        dies.liste_uebernehmen(liste);
                     }
                     if let Some(nachrichten) = verlauf {
                         dies.gespraech_da(Ok(nachrichten), window, cx);
@@ -3690,6 +3712,8 @@ impl Render for Postfach {
                 // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
                 if dies.verweis_frage.take().is_some() {
                     cx.notify();
+                } else if dies.suchergebnis.is_none() && dies.listenwahl.gefiltert() {
+                    dies.filtern(Default::default(), window, cx);
                 } else {
                     dies.suche_beenden(window, cx)
                 }
@@ -3980,7 +4004,8 @@ impl Postfach {
                     leise(format!("{ungelesen} ungelesen"), cx)
                         .text_color(farbschema::zahl_ungelesen(cx.theme())),
                 )
-            });
+            })
+            .children(self.listenmenue(cx));
 
         let suchzeile = div()
             .flex_shrink_0()
@@ -4064,11 +4089,14 @@ impl Postfach {
         }
 
         let leer = if self.gewaehlter_ordner.is_none() {
-            Some("Kein Ordner gewählt.")
+            Some("Kein Ordner gewählt.".to_owned())
         } else if self.laedt {
-            Some("lädt…")
+            Some("lädt…".to_owned())
         } else if self.threads.is_empty() {
-            Some("Keine Nachrichten in diesem Ordner.")
+            Some(listenwahl::leer_hinweis(
+                self.listenwahl.filter,
+                &ordner.map(ordner_anzeigename).unwrap_or_default(),
+            ))
         } else {
             None
         };
@@ -4108,6 +4136,7 @@ impl Postfach {
                 None => kopf.into_any_element(),
             })
             .child(suchzeile)
+            .children(self.filterleiste(cx))
             .children(self.kalender_zeile(cx))
             .child(liste)
             .children(self.rueckgaengig_leiste(cx))

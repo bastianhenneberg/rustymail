@@ -13,7 +13,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
-use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart, ThreadZeile};
+use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart};
 
 use crate::editor::Schreibereignis;
 use crate::{Postfach, Schreibmaske, dateien_lesen, zeitpunkt_lang};
@@ -284,21 +284,6 @@ pub(crate) fn vorbelegung(signatur: Option<&str>, zitat: Option<&str>) -> String
         .chain(zitat)
         .map(|teil| format!("\n\n{teil}"))
         .collect()
-}
-
-/// Die Zeilen eines Ordners. Im Ordner „Entwürfe" eine je Entwurf statt je
-/// Gespräch, samt denen, die nur auf diesem Gerät liegen.
-pub(crate) async fn zeilen_lesen(
-    kern: &Kern,
-    ordner_id: String,
-    entwuerfe: bool,
-) -> mail_core::Ergebnis<Vec<ThreadZeile>> {
-    if entwuerfe {
-        return kern.entwuerfe(ordner_id).await;
-    }
-    kern.threads(ordner_id, None, 100)
-        .await
-        .map(|seite| seite.zeilen)
 }
 
 impl Postfach {

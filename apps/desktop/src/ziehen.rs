@@ -465,8 +465,7 @@ impl Postfach {
                     self.threads.push(zeile);
                 }
             }
-            self.threads
-                .sort_by_key(|zeile| std::cmp::Reverse(zeile.letzte_nachricht_am));
+            self.listenwahl.einordnen(&mut self.threads);
         }
         self.hinweis = None;
         cx.notify();
