@@ -357,6 +357,15 @@ pub struct Serversuche {
     pub abgelehnt: Vec<String>,
 }
 
+/// Was unter einer Notiz am Konto steht (`Kontobackend::kontonotiz`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kontonotiz {
+    /// Dieser Server kennt keine solchen Notizen.
+    KannNicht,
+    Leer,
+    Wert(String),
+}
+
 /// Was der Kern von einem Postfach braucht — und nicht mehr.
 #[async_trait]
 pub trait Kontobackend: Send + Sync {
@@ -541,6 +550,24 @@ pub trait Kontobackend: Send + Sync {
     /// meist nicht zu. Ohne Antwort: nein. Wer nicht weiß, ob ein Wort
     /// hält, verlässt sich nicht darauf.
     async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+        Ok(false)
+    }
+
+    /// Eine kleine Notiz am Konto, die jedes Gerät sieht, aber kein
+    /// Mailprogramm zeigt (IMAP METADATA, RFC 5464, privater Eintrag). Ein
+    /// Fehler heißt nie „leer“.
+    ///
+    /// Die Vorgabe „kann nicht“ gilt auch für JMAP: Die Entsprechung dort
+    /// (`urn:ietf:params:jmap:metadata`) ist noch ein Entwurf.
+    async fn kontonotiz(&self, _schluessel: &str) -> Ergebnis<Kontonotiz> {
+        Ok(Kontonotiz::KannNicht)
+    }
+
+    /// Schreibt die Notiz, `None` löscht sie. Es gibt keine Bedingung wie
+    /// „nur, wenn leer“: Wer zuletzt schreibt, dessen Wert steht da.
+    /// `false`: Der Server kann es nicht, geschrieben ist nichts. `wert`
+    /// darf nur druckbares ASCII ohne `"` und `\` enthalten.
+    async fn kontonotiz_setzen(&self, _schluessel: &str, _wert: Option<&str>) -> Ergebnis<bool> {
         Ok(false)
     }
 
