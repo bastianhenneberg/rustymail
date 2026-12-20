@@ -95,7 +95,7 @@ struct PostfachModellTests {
         let modell = await eingerichtet()
         await modell.vorladenAbwarten()
         // Einmal beim Wählen, einmal nach dem Abgleich.
-        #expect(await attrappe.aufrufe.count { $0 == "threads" } == 2 + zusaetzlich)
+        #expect(await attrappe.aufrufe.count { $0 == "gespraechsliste" } == 2 + zusaetzlich)
     }
 
     @Test func ordnerSortiert() {

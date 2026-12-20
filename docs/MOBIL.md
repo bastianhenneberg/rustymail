@@ -165,6 +165,8 @@ apps/ios/build.sh --testserver kern rundgang
                                         # durch; Bilder nach apps/ios/build/bilder/
 apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; vorher
                                         # docs/nachzug_testpost.py laufen lassen
+apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
+                                        # docs/sortierung_testpost.py laufen lassen
 ```
 
 `rundgang` und `freigabe` brauchen GreenMail auf `localhost:3993/3465` (vom
@@ -216,6 +218,12 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   fehlt. Solange es offen ist, zieht es nach (`GespraechModell.hoeren`).
   „Gesendet“ holt der `Gesendetabruf` einmal je Konto nach dem ersten Abgleich
   und nach jeder Rückkehr aus der Schreibmaske.
+- Filter und Sortierung der Mailliste rechnet und merkt der Kern
+  (`gespraechsliste`, `sortierungSetzen`); das Gerät sortiert nichts um. Weicht
+  die Liste von „Alle, neueste zuerst“ ab, lesen auch geänderte Zeilen neu,
+  statt sich nach der Zeit einzureihen. Jede Wahl von Ordner, Filter oder
+  Sortierung zählt den `listenstand` hoch, eine Antwort auf eine frühere
+  verfällt (`PostfachModell`).
 - Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
   (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
   `Color.accentColor` direkt — die folgen dem Farbschema nicht.

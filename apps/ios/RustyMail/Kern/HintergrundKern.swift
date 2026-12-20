@@ -102,8 +102,16 @@ final class HintergrundKern: KernDienst {
         try await kern.vorladen(ordnerId: ordnerId, anzahl: anzahl)
     }
 
-    @concurrent func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite {
-        try await kern.threads(ordnerId: ordnerId, marke: marke, anzahl: anzahl)
+    @concurrent func gespraechsliste(ordnerId: String, filter: Listenfilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadSeite {
+        try await kern.gespraechsliste(ordnerId: ordnerId, filter: filter, marke: marke, anzahl: anzahl, behalten: behalten)
+    }
+
+    @concurrent func sortierung(ordnerId: String) async throws -> Sortierung {
+        try await kern.sortierung(ordnerId: ordnerId)
+    }
+
+    @concurrent func sortierungSetzen(ordnerId: String, sortierung: Sortierung) async throws {
+        try await kern.sortierungSetzen(ordnerId: ordnerId, sortierung: sortierung)
     }
 
     @concurrent func beobachten(kontoId: String) async throws -> any BeobachtungProtocol {

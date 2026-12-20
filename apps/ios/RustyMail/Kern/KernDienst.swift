@@ -28,7 +28,9 @@ protocol KernDienst: Sendable {
     func abgleichen(ordnerId: String) async throws
     func gesendetAbgleichen(kontoId: String) async throws -> Bool
     func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32
-    func threads(ordnerId: String, marke: String?, anzahl: UInt32) async throws -> ThreadSeite
+    func gespraechsliste(ordnerId: String, filter: Listenfilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadSeite
+    func sortierung(ordnerId: String) async throws -> Sortierung
+    func sortierungSetzen(ordnerId: String, sortierung: Sortierung) async throws
     func beobachten(kontoId: String) async throws -> any BeobachtungProtocol
 
     func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht]

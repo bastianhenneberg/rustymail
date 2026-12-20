@@ -21,6 +21,8 @@
 #   ./build.sh --testserver nachzug   Kreise, Gesprächsstapel, Original und
 #                                  Farbschema (#11653). Die Post dazu liefert
 #                                  docs/nachzug_testpost.py ein.
+#   ./build.sh --testserver sortierung  Filtern und sortieren (#11672). Die Post
+#                                  dazu liefert docs/sortierung_testpost.py ein.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -187,7 +189,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -201,6 +203,7 @@ for schritt in "$@"; do
         freigabe) test_name=Freigabe ;;
         gesendet) test_name=GesendetRundgang ;;
         nachzug) test_name=${RUSTYMAIL_UITEST:-NachzugRundgang} ;;
+        sortierung) test_name=${RUSTYMAIL_UITEST:-SortierRundgang} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
