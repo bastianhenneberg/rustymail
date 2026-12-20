@@ -513,8 +513,7 @@ impl ImapBackend {
     async fn uids_absteigend(sitzung: &mut Sitzung, pfad: &str) -> Ergebnis<(Vec<u32>, Stand)> {
         let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
         let stand = stand_aus(&postfach);
-        let treffer = sitzung.uid_search("ALL").await.map_err(uebersetze)?;
-        let mut uids: Vec<u32> = treffer.into_iter().collect();
+        let mut uids = uids_finden(sitzung, "ALL").await?;
         uids.sort_unstable_by(|links, rechts| rechts.cmp(links));
         Ok((uids, stand))
     }
@@ -1009,12 +1008,7 @@ impl Kontobackend for ImapBackend {
             let (mut fehlt, mut vollstaendig) = (Vec::new(), true);
             while bis > 0 {
                 let ab = bis.saturating_sub(breite).max(1);
-                let mut fenster: Vec<u32> = sitzung
-                    .uid_search(format!("UID {ab}:{bis}"))
-                    .await
-                    .map_err(uebersetze)?
-                    .into_iter()
-                    .collect();
+                let mut fenster = uids_finden(sitzung, &format!("UID {ab}:{bis}")).await?;
                 fenster.sort_unstable_by(|links, rechts| rechts.cmp(links));
                 uids.extend(fenster);
                 (fehlt, vollstaendig) =
@@ -1032,6 +1026,13 @@ impl Kontobackend for ImapBackend {
                 [] => Vec::new(),
                 uids => kopfzeilen_holen(sitzung, uids).await?,
             };
+            // Ein abgelehntes FETCH sieht aus wie ein leeres.
+            if kopfzeilen.is_empty() && !holen.is_empty() {
+                return Err(Protokollfehler::Unerwartet(
+                    "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
+                ));
+            }
+            vollstaendig &= kopfzeilen.len() == holen.len();
             kopfzeilen.sort_by_key(|zeile| {
                 std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
             });
@@ -1124,9 +1125,9 @@ impl Kontobackend for ImapBackend {
                 (Some(alt), Some(neu)) if alt == neu
             );
             let mut flaggen = Vec::new();
-            let vorhanden: std::collections::HashSet<u32> = if !ruhig {
-                let mut vorhanden = std::collections::HashSet::new();
-                for menge in mengen {
+            let mut vorhanden: HashSet<u32> = HashSet::new();
+            if !ruhig {
+                for menge in &mengen {
                     let mut strom = sitzung
                         .uid_fetch(menge, "(UID FLAGS)")
                         .await
@@ -1142,21 +1143,18 @@ impl Kontobackend for ImapBackend {
                         }
                     }
                 }
-                vorhanden
-            } else if jetzt.anzahl != Some(alt_anzahl + kopfzeilen.len() as u32) {
-                let mut vorhanden = std::collections::HashSet::new();
-                for menge in mengen {
-                    vorhanden.extend(
-                        sitzung
-                            .uid_search(format!("UID {menge}"))
-                            .await
-                            .map_err(uebersetze)?,
-                    );
+            } else if jetzt.anzahl == Some(alt_anzahl + kopfzeilen.len() as u32) {
+                vorhanden.extend(&bekannt);
+            }
+            // Weg ist nur, was die Suche nicht findet. Lehnt der Server das
+            // FETCH oben ab, kommt schlicht nichts — und ohne diese Frage
+            // wäre damit der ganze Ordner „gelöscht".
+            if bekannt.iter().any(|uid| !vorhanden.contains(uid)) {
+                vorhanden.clear();
+                for menge in &mengen {
+                    vorhanden.extend(uids_finden(sitzung, &format!("UID {menge}")).await?);
                 }
-                vorhanden
-            } else {
-                bekannt.iter().copied().collect()
-            };
+            }
 
             let entfernt = bekannt
                 .iter()
@@ -2060,6 +2058,15 @@ async fn uid_suchen(
             _ => {}
         }
     }
+}
+
+/// `UID SEARCH` mit festen Schlüsseln. `uid_search` aus async-imap gibt für
+/// ein `NO` eine leere Menge zurück — „der Ordner ist leer" statt „der
+/// Server mag gerade nicht".
+async fn uids_finden(sitzung: &mut Sitzung, schluessel: &str) -> Ergebnis<Vec<u32>> {
+    uid_suchen(sitzung, &[Suchteil::Text(schluessel.to_owned())])
+        .await?
+        .map_err(|grund| Protokollfehler::Unerwartet(format!("Suche abgelehnt: {grund}")))
 }
 
 /// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.
