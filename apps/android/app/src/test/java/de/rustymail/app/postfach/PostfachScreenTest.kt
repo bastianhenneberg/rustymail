@@ -1,6 +1,8 @@
 package de.rustymail.app.postfach
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -410,6 +412,25 @@ class PostfachScreenTest {
 
         stand = amEnde.copy(aeltereBeimServer = false, geblaettert = true)
         compose.onNodeWithText("Keine älteren Mails in diesem Ordner.").assertIsDisplayed()
+    }
+
+    /** Das Ende ist beim Start des Effekts ausser Sicht und vor der nächsten Komposition wieder da. */
+    @Test
+    fun schnelles_wischen_verschluckt_das_nachholen_nicht() {
+        var amEnde by mutableStateOf(true)
+        var stand by mutableStateOf(zustand.copy(weitereMarke = "m", nachschub = Nachschub.Bereit))
+        var gerufen = 0
+        compose.setContent {
+            val neu = stand.weitereMarke == null
+            SideEffect { if (neu) amEnde = false }
+            AmEndeWeiter({ amEnde }, stand) { gerufen++ }
+            LaunchedEffect(neu) { if (neu) amEnde = true }
+        }
+        compose.waitForIdle()
+        assertEquals(1, gerufen)
+        stand = stand.copy(weitereMarke = null)
+        compose.waitForIdle()
+        assertEquals(2, gerufen)
     }
 
     @Test

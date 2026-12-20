@@ -40,6 +40,9 @@ class BlaetternTest {
     private var fehler: Fehler? = null
     private var nachgeholt = 0
 
+    /** Steht hinter der Stelle in der Marke. */
+    private var markenart = "alt"
+
     /** Solange gesetzt, hängt die nächste Seite mit Marke. */
     private var seiteHaengt: CompletableDeferred<Unit>? = null
 
@@ -58,9 +61,10 @@ class BlaetternTest {
                 behalten: String?,
             ): ThreadSeite {
                 val zeilen = if (filter == Listenfilter.ALLE) (1..hier).map(::mail) else emptyList()
-                val ab = marke?.toInt() ?: 0
+                val ab = marke?.substringBefore(" ")?.toInt() ?: 0
                 val bis = minOf(zeilen.size, ab + anzahl.toInt())
-                val seite = ThreadSeite(zeilen.subList(ab, bis), "$bis".takeIf { bis < zeilen.size }, hier < beimServer)
+                val naechste = "$bis $markenart".takeIf { bis < zeilen.size }
+                val seite = ThreadSeite(zeilen.subList(ab, bis), naechste, hier < beimServer)
                 if (marke != null) seiteHaengt?.await()
                 return seite
             }
@@ -219,6 +223,24 @@ class BlaetternTest {
             haengt.complete(Unit)
             testScheduler.advanceUntilIdle()
             assertEquals("die alte Seite gehört nicht hierher", 100, postfach.stand.zeilen.size)
+        }
+
+    /** Der Abgleich verschiebt die Marke; die Seite ab der alten wird verworfen. */
+    @Test
+    fun eine_seite_ab_alter_marke_sperrt_die_neue_nicht() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            val haengt = CompletableDeferred<Unit>()
+            seiteHaengt = haengt
+            mehr(postfach)
+            markenart = "neu"
+            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            testScheduler.advanceUntilIdle()
+            seiteHaengt = null
+            mehr(postfach)
+            haengt.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals((1..100).map { "t$it" }, postfach.stand.zeilen.map { it.threadId })
         }
 
     @Test

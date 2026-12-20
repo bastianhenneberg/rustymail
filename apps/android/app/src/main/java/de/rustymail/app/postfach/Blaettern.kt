@@ -66,8 +66,12 @@ class Blaettern(
     private val bereich: CoroutineScope,
     private val lesen: suspend (dazu: UInt) -> Unit,
 ) {
-    /** Für welche Liste gerade eine Seite unterwegs ist. */
-    private var seiteFuer: Int? = null
+    /**
+     * Für welche Liste und ab welcher Marke gerade eine Seite unterwegs ist.
+     * Mit Marke: Liest ein Abgleich die Liste neu, wird die alte Seite
+     * verworfen, und die neue darf nicht auf sie warten.
+     */
+    private var unterwegs: Pair<Int, String>? = null
 
     /** Das Ende der Liste ist in Sicht. */
     fun mehr() {
@@ -83,9 +87,10 @@ class Blaettern(
         marke: String,
     ) {
         val ordnerId = stand.ordnerId
+        val diese = stand.listenstand to marke
         // Entwürfe kommen auf einmal; eine laufende Seite wird nicht doppelt geholt.
-        if (ordnerId == null || stand.istEntwuerfe || seiteFuer == stand.listenstand) return
-        seiteFuer = stand.listenstand
+        if (ordnerId == null || stand.istEntwuerfe || unterwegs == diese) return
+        unterwegs = diese
         bereich.launch {
             try {
                 val seite = quelle.kern().gespraechsliste(ordnerId, stand.filter, marke, SEITE, null)
@@ -102,7 +107,7 @@ class Blaettern(
             } catch (fehler: Fehler) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
-            if (seiteFuer == stand.listenstand) seiteFuer = null
+            if (unterwegs == diese) unterwegs = null
         }
     }
 
