@@ -11,6 +11,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -19,6 +21,25 @@ import androidx.compose.ui.unit.dp
 private const val HOLEN = "Ältere vom Server holen"
 private const val NOCHMAL = "Erneut versuchen"
 private const val OFFLINE = "Offline. Ältere Mails liegen auf dem Server."
+
+/**
+ * Ruft [mehr], sobald [amEnde] gilt, und nach jeder Änderung der Liste wieder.
+ *
+ * `LaunchedEffect(amEnde, …) { if (amEnde) … }` genügt nicht: Beim schnellen
+ * Wischen war [amEnde] im Augenblick des Effekts falsch und vor der nächsten
+ * Komposition wieder wahr. Kein Schlüssel änderte sich, und die Ladezeile
+ * drehte sich, ohne dass jemand holte (so auf dem Emulator gefunden).
+ */
+@Composable
+internal fun AmEndeWeiter(
+    amEnde: () -> Boolean,
+    zustand: PostfachZustand,
+    mehr: () -> Unit,
+) {
+    LaunchedEffect(zustand.zeilen.size, zustand.weitereMarke, zustand.nachschub, zustand.laedt) {
+        snapshotFlow(amEnde).collect { if (it) mehr() }
+    }
+}
 
 /** Unter der letzten Zeile: was noch kommt, oder dass nichts mehr kommt. */
 @Composable
