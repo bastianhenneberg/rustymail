@@ -235,6 +235,37 @@ pub fn was_fehlt(
     (fehlt, alle)
 }
 
+/// Kennungen eines Ordners, die älteste Mail zuerst.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kennungsliste {
+    pub kennungen: Vec<String>,
+    /// Zu welchem Bestand sie gehören (nur IMAP).
+    pub uidvalidity: Option<u32>,
+    /// Ab hier fragt `neue_kennungen` weiter. Bei IMAP die UID nach der
+    /// höchsten GESEHENEN, nicht UIDNEXT: Mehr als gesehen ist nicht belegt.
+    /// Bei JMAP der `state`. `None`: Der Server gibt keine her.
+    pub marke: Option<String>,
+}
+
+/// Was beim Holen einer bestimmten Mail herauskam.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rohfund {
+    Da(Vec<u8>),
+    /// Der Ordner hat sie nicht mehr.
+    Weg,
+    /// Andere UIDVALIDITY: Die Kennung meint jetzt eine fremde Mail.
+    AndererBestand,
+}
+
+/// SHA-256 als Hexzahl.
+pub fn pruefsumme(daten: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, daten)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Was sich in einem Ordner seit einem `Stand` getan hat.
 #[derive(Debug, Clone, Default)]
 pub struct Aenderungen {
@@ -368,6 +399,42 @@ pub trait Kontobackend: Send + Sync {
         _anzahl: u32,
     ) -> Ergebnis<Nachschub> {
         Err(Protokollfehler::NochNichtGebaut("Ältere Mails nachholen"))
+    }
+
+    /// Alle Kennungen des Ordners. Anders als `kopfzeilen` nie nur ein
+    /// Fenster, und eine Ablehnung ist ein Fehler, nie ein leerer Ordner: Wer
+    /// danach entscheidet, was alt ist, hielte sonst alles für neu.
+    async fn kennungen(&self, _pfad: &str) -> Ergebnis<Kennungsliste> {
+        Err(Protokollfehler::NochNichtGebaut("Alle Kennungen"))
+    }
+
+    /// Was seit `marke` in den Ordner gekommen ist, auch Hineinverschobenes.
+    /// Darf Bekanntes noch einmal nennen. `None`: Das lässt sich von dort aus
+    /// nicht sagen, dann hilft nur `kennungen`.
+    async fn neue_kennungen(
+        &self,
+        _pfad: &str,
+        _uidvalidity: Option<u32>,
+        _marke: &str,
+    ) -> Ergebnis<Option<Kennungsliste>> {
+        Ok(None)
+    }
+
+    /// Die Kopfzeilen bestimmter Nachrichten, in beliebiger Reihenfolge. Was
+    /// es nicht mehr gibt, fehlt. `None`: Der Ordner hat einen anderen
+    /// Bestand als `uidvalidity`.
+    async fn kopfzeilen_von(
+        &self,
+        _pfad: &str,
+        _uidvalidity: Option<u32>,
+        _kennungen: &[String],
+    ) -> Ergebnis<Option<Vec<Kopfzeilen>>> {
+        Err(Protokollfehler::NochNichtGebaut("Kopfzeilen nach Kennung"))
+    }
+
+    /// Wie `rohfassung`, aber nur, wenn die Nachricht noch dort liegt.
+    async fn rohfassung_von(&self, _pfad: &str, _fundort: &Fundort) -> Ergebnis<Rohfund> {
+        Err(Protokollfehler::NochNichtGebaut("Rohfassung am Fundort"))
     }
 
     /// Welche dieser Nachrichten einen Anhang haben (Regel: `anhang`), ohne

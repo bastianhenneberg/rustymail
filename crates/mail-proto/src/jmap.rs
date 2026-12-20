@@ -27,8 +27,8 @@ use crate::anhang;
 use crate::zeitpunkt;
 use crate::{
     Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Nachschub, Ordner,
-    Protokollfehler, Seite, Serverfund, Serversuche, Stand, was_fehlt,
+    Kennungsliste, Nachschub, Ordner,
+    Protokollfehler, Rohfund, Seite, Serverfund, Serversuche, Stand, was_fehlt,
 };
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
@@ -70,6 +70,14 @@ const AENDERUNGEN_RUNDEN: usize = 4;
 /// Mehr geänderte Emails als das holt der Änderungsweg nicht einzeln: Viele
 /// Server begrenzen `Email/get` (`maxObjectsInGet`, oft 500).
 const AENDERUNGEN_HOECHSTENS: usize = 500;
+
+/// So viele Emails je `Email/get`: Das muss jeder Server können (RFC 8620,
+/// Abschnitt 2, empfiehlt mindestens 500 für `maxObjectsInGet`).
+const JE_ANFRAGE: usize = 500;
+
+/// So oft fängt `kennungen` von vorn an, wenn die Mail, an der es
+/// weiterblättert, gerade verschwindet.
+const KENNUNGEN_VERSUCHE: usize = 5;
 
 const LESEN: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 const SENDEN: &[&str] = &[
@@ -357,6 +365,103 @@ impl JmapBackend {
             .ok_or_else(|| Protokollfehler::Unerwartet("Email/import ohne Kennung".to_owned()))
     }
 
+    /// Der `state` der Email-Objekte, ohne eine einzige zu holen.
+    async fn email_zustand(&self, konto: &str) -> Ergebnis<Option<String>> {
+        let leer = self
+            .aufrufen("Email/get", json!({ "accountId": konto, "ids": [] }))
+            .await?;
+        Ok(leer.get("state").and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// Alle angelegten oder geänderten Emails des Kontos seit `zustand`.
+    /// `None`: Der Server reicht nicht so weit zurück, oder es ist so viel,
+    /// dass ganz durchzublättern billiger ist.
+    async fn geaendert_seit(&self, konto: &str, zustand: &str) -> Ergebnis<Option<Geaendert>> {
+        let mut seit = zustand.to_owned();
+        let mut kennungen: Vec<String> = Vec::new();
+        for _ in 0..AENDERUNGEN_RUNDEN {
+            let antwort = match self
+                .aufrufen(
+                    "Email/changes",
+                    json!({ "accountId": konto, "sinceState": seit, "maxChanges": 500 }),
+                )
+                .await
+            {
+                Err(Protokollfehler::Unerwartet(text))
+                    if text.ends_with("cannotCalculateChanges") =>
+                {
+                    return Ok(None);
+                }
+                antwort => antwort?,
+            };
+            for feld in ["created", "updated"] {
+                kennungen.extend(
+                    liste(&antwort, feld)?
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned),
+                );
+            }
+            seit = antwort
+                .get("newState")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Protokollfehler::Unerwartet("Email/changes ohne newState".into()))?
+                .to_owned();
+            if antwort.get("hasMoreChanges").and_then(Value::as_bool) != Some(true) {
+                kennungen.sort();
+                kennungen.dedup();
+                return Ok(Some(Geaendert {
+                    kennungen,
+                    zustand: seit,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lädt eine Rohfassung herunter.
+    async fn blob_laden(&self, konto: &str, blob_id: &str) -> Ergebnis<Vec<u8>> {
+        let adresse = self
+            .sitzung()
+            .await?
+            .download_vorlage
+            .replace("{accountId}", konto)
+            .replace("{blobId}", blob_id)
+            .replace("{name}", "nachricht.eml")
+            .replace("{type}", "message/rfc822");
+        let antwort = self
+            .klient()?
+            .get(&adresse)
+            .basic_auth(&self.benutzer, Some(&self.geheimnis))
+            .send()
+            .await
+            .map_err(|fehler| {
+                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
+            })?;
+        // Ohne diese Frage gilt die Fehlerseite des Servers als Mail.
+        let status = antwort.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(Protokollfehler::AnmeldungAbgelehnt(
+                "Herunterladen abgelehnt".to_owned(),
+            ));
+        }
+        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(Protokollfehler::NichtErreichbar(format!(
+                "Herunterladen: {status}"
+            )));
+        }
+        if !status.is_success() {
+            return Err(Protokollfehler::Unerwartet(format!(
+                "Herunterladen: {status}"
+            )));
+        }
+        Ok(antwort
+            .bytes()
+            .await
+            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+            .to_vec())
+    }
+
     /// Die Kennung des Ordners mit einer Rolle (`drafts`, `sent` …).
     async fn ordner_mit_rolle(&self, rolle: &str) -> Ergebnis<Option<String>> {
         Ok(self
@@ -617,6 +722,156 @@ impl Kontobackend for JmapBackend {
         })
     }
 
+    /// Blättert mit `anchor` statt nach Stelle: Verschwindet unterwegs eine
+    /// Mail, rücken die Stellen auf, und eine andere rutschte ungesehen durch.
+    async fn kennungen(&self, pfad: &str) -> Ergebnis<Kennungsliste> {
+        let konto = self.konto_id().await?;
+        // Vor dem Blättern: Was währenddessen kommt, meldet `neue_kennungen`.
+        let marke = self.email_zustand(&konto).await?;
+        'von_vorn: for _ in 0..KENNUNGEN_VERSUCHE {
+            let mut kennungen: Vec<String> = Vec::new();
+            let mut gesehen: HashSet<String> = HashSet::new();
+            loop {
+                let mut frage = json!({
+                    "accountId": konto,
+                    "filter": { "inMailbox": pfad },
+                    "sort": [{ "property": "receivedAt", "isAscending": false }],
+                    "limit": JE_ANFRAGE
+                });
+                if let Some(letzte) = kennungen.last() {
+                    frage["anchor"] = json!(letzte);
+                    frage["anchorOffset"] = json!(1);
+                }
+                let seite = match self.aufrufen("Email/query", frage).await {
+                    Err(Protokollfehler::Unerwartet(text)) if text.ends_with("anchorNotFound") => {
+                        continue 'von_vorn;
+                    }
+                    antwort => liste(&antwort?, "ids")?,
+                };
+                // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele
+                // der Server höchstens herausgibt, muss er nicht sagen.
+                if seite.is_empty() {
+                    kennungen.reverse();
+                    return Ok(Kennungsliste {
+                        kennungen,
+                        uidvalidity: None,
+                        marke,
+                    });
+                }
+                let vorher = kennungen.len();
+                for id in seite.iter().filter_map(Value::as_str) {
+                    if gesehen.insert(id.to_owned()) {
+                        kennungen.push(id.to_owned());
+                    }
+                }
+                if kennungen.len() == vorher {
+                    return Err(Protokollfehler::Unerwartet(
+                        "Der Server blättert nicht weiter".to_owned(),
+                    ));
+                }
+            }
+        }
+        Err(Protokollfehler::Unerwartet(
+            "Der Ordner ändert sich zu schnell zum Durchblättern".to_owned(),
+        ))
+    }
+
+    /// `Email/changes` gilt für das ganze Konto: Welche der geänderten Emails
+    /// im Ordner liegen, sagt erst `Email/get`. Ohne Änderung bleibt es bei
+    /// einer Anfrage.
+    async fn neue_kennungen(
+        &self,
+        pfad: &str,
+        _uidvalidity: Option<u32>,
+        marke: &str,
+    ) -> Ergebnis<Option<Kennungsliste>> {
+        let konto = self.konto_id().await?;
+        let Some(geaendert) = self.geaendert_seit(&konto, marke).await? else {
+            return Ok(None);
+        };
+        let mut im_ordner: Vec<(i64, String)> = Vec::new();
+        for teil in geaendert.kennungen.chunks(JE_ANFRAGE) {
+            let antwort = self
+                .aufrufen(
+                    "Email/get",
+                    json!({
+                        "accountId": konto,
+                        "ids": teil,
+                        "properties": ["id", "mailboxIds", "receivedAt"]
+                    }),
+                )
+                .await?;
+            for eintrag in liste(&antwort, "list")? {
+                if !liegt_in(&eintrag, pfad) {
+                    continue;
+                }
+                if let Some(id) = eintrag.get("id").and_then(Value::as_str) {
+                    let empfangen = eintrag
+                        .get("receivedAt")
+                        .and_then(Value::as_str)
+                        .and_then(zeitpunkt::aus_rfc3339)
+                        .unwrap_or(0);
+                    im_ordner.push((empfangen, id.to_owned()));
+                }
+            }
+        }
+        im_ordner.sort();
+        Ok(Some(Kennungsliste {
+            kennungen: im_ordner.into_iter().map(|(_, id)| id).collect(),
+            uidvalidity: None,
+            marke: Some(geaendert.zustand),
+        }))
+    }
+
+    async fn kopfzeilen_von(
+        &self,
+        _pfad: &str,
+        _uidvalidity: Option<u32>,
+        kennungen: &[String],
+    ) -> Ergebnis<Option<Vec<Kopfzeilen>>> {
+        let konto = self.konto_id().await?;
+        let mut kopfzeilen = Vec::new();
+        for teil in kennungen.chunks(JE_ANFRAGE) {
+            let antwort = self
+                .aufrufen(
+                    "Email/get",
+                    json!({
+                        "accountId": konto,
+                        "ids": teil,
+                        "properties": KOPF_EIGENSCHAFTEN
+                    }),
+                )
+                .await?;
+            kopfzeilen.extend(liste(&antwort, "list")?.iter().filter_map(als_kopfzeilen));
+        }
+        Ok(Some(kopfzeilen))
+    }
+
+    async fn rohfassung_von(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<Rohfund> {
+        let konto = self.konto_id().await?;
+        let antwort = self
+            .aufrufen(
+                "Email/get",
+                json!({
+                    "accountId": konto,
+                    "ids": [fundort.kennung],
+                    "properties": ["id", "blobId", "mailboxIds"]
+                }),
+            )
+            .await?;
+        let gefunden = liste(&antwort, "list")?;
+        let Some(eintrag) = gefunden.first().filter(|eintrag| liegt_in(eintrag, pfad)) else {
+            return Ok(Rohfund::Weg);
+        };
+        let blob_id = eintrag
+            .get("blobId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                Protokollfehler::Unerwartet(format!("kein Blob zu {}", fundort.kennung))
+            })?;
+        Ok(Rohfund::Da(self.blob_laden(&konto, blob_id).await?))
+    }
+
     async fn mit_anhang(&self, _pfad: &str, kennungen: &[String]) -> Ergebnis<Vec<(String, bool)>> {
         let konto = self.konto_id().await?;
         let nachrichten = self
@@ -794,29 +1049,7 @@ impl Kontobackend for JmapBackend {
             .and_then(Value::as_str)
             .ok_or_else(|| Protokollfehler::Unerwartet(format!("kein Blob zu {kennung}")))?;
 
-        let sitzung = self.sitzung().await?;
-        let adresse = sitzung
-            .download_vorlage
-            .replace("{accountId}", &konto)
-            .replace("{blobId}", blob_id)
-            .replace("{name}", "nachricht.eml")
-            .replace("{type}", "message/rfc822");
-
-        let antwort = self
-            .klient()?
-            .get(&adresse)
-            .basic_auth(&self.benutzer, Some(&self.geheimnis))
-            .send()
-            .await
-            .map_err(|fehler| {
-                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
-            })?;
-
-        Ok(antwort
-            .bytes()
-            .await
-            .map_err(|fehler| Protokollfehler::Unerwartet(fehler.to_string()))?
-            .to_vec())
+        self.blob_laden(&konto, blob_id).await
     }
 
     async fn flaggen_setzen(
@@ -1349,6 +1582,30 @@ impl Klingel for JmapKlingel {
 /// Ein Schlüssel als Teil eines JSON-Zeigers (RFC 6901): `~` und `/`
 /// müssen maskiert werden. Mailbox-Ids sind meist harmlos, aber nicht
 /// zugesichert.
+/// Was `Email/changes` gemeldet hat.
+struct Geaendert {
+    kennungen: Vec<String>,
+    /// Bis hierhin reicht es.
+    zustand: String,
+}
+
+/// Ein Feld, das eine Liste sein MUSS. Fehlt es, ist das ein Fehler und keine
+/// leere Liste.
+fn liste(antwort: &Value, feld: &str) -> Ergebnis<Vec<Value>> {
+    antwort
+        .get(feld)
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| Protokollfehler::Unerwartet(format!("Antwort ohne `{feld}`")))
+}
+
+fn liegt_in(eintrag: &Value, pfad: &str) -> bool {
+    eintrag
+        .pointer(&format!("/mailboxIds/{}", json_zeiger(pfad)))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 fn json_zeiger(schluessel: &str) -> String {
     schluessel.replace('~', "~0").replace('/', "~1")
 }

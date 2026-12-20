@@ -29,8 +29,8 @@ use crate::anhang;
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Nachschub, Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Kennungsliste, Klingel, Kontobackend,
+    Kopfzeilen, Meldung, Nachschub, Ordner, Protokollfehler, Rohfund, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
     Zugang, was_fehlt,
 };
 
@@ -1041,6 +1041,101 @@ impl Kontobackend for ImapBackend {
             tokio::time::timeout(self.nachholfrist, holen)
                 .await
                 .unwrap_or_else(|_| Err(keine_antwort()))
+        })
+    }
+
+    async fn kennungen(&self, pfad: &str) -> Ergebnis<Kennungsliste> {
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let (mut uids, stand) = Self::uids_absteigend(sitzung, pfad).await?;
+            uids.reverse();
+            Ok(kennungsliste(&uids, stand.uidvalidity, 1))
+        })
+    }
+
+    /// Ohne neue Post ist das ein einziges EXAMINE, gleich wie voll der Ordner
+    /// ist. Verschieben vergibt eine neue, höhere UID, also reicht die Suche
+    /// ab der Marke auch dafür.
+    async fn neue_kennungen(
+        &self,
+        pfad: &str,
+        uidvalidity: Option<u32>,
+        marke: &str,
+    ) -> Ergebnis<Option<Kennungsliste>> {
+        let Ok(ab) = marke.parse::<u32>() else {
+            return Ok(None);
+        };
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            if postfach.uid_validity != uidvalidity {
+                return Ok(None);
+            }
+            let mut uids = Vec::new();
+            if postfach.uid_next.is_none_or(|naechste| naechste > ab) {
+                uids = uids_finden(sitzung, &format!("UID {ab}:*")).await?;
+                // `n:*` nennt die höchste UID auch dann, wenn sie unter n liegt.
+                uids.retain(|uid| *uid >= ab);
+                uids.sort_unstable();
+            }
+            Ok(Some(kennungsliste(&uids, uidvalidity, ab)))
+        })
+    }
+
+    async fn kopfzeilen_von(
+        &self,
+        pfad: &str,
+        uidvalidity: Option<u32>,
+        kennungen: &[String],
+    ) -> Ergebnis<Option<Vec<Kopfzeilen>>> {
+        let mut uids = kennungen
+            .iter()
+            .map(|kennung| als_uid(kennung))
+            .collect::<Ergebnis<Vec<u32>>>()?;
+        uids.sort_unstable();
+        uids.dedup();
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            if postfach.uid_validity != uidvalidity {
+                return Ok(None);
+            }
+            let mut kopfzeilen = Vec::new();
+            if !uids.is_empty() {
+                kopfzeilen = kopfzeilen_holen(sitzung, &uids).await?;
+            }
+            if kopfzeilen.is_empty() && !uids.is_empty() {
+                nicht_abgelehnt(sitzung, &uids).await?;
+            }
+            Ok(Some(kopfzeilen))
+        })
+    }
+
+    async fn rohfassung_von(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<Rohfund> {
+        let uid = als_uid(&fundort.kennung)?;
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            if postfach.uid_validity != fundort.uidvalidity {
+                return Ok(Rohfund::AndererBestand);
+            }
+            let mut strom = sitzung
+                .uid_fetch(uid.to_string(), "BODY.PEEK[]")
+                .await
+                .map_err(uebersetze)?;
+            let mut roh = None;
+            // Bis zum Ende lesen: Danach ist die Verbindung frei für die Frage
+            // unten.
+            while let Some(antwort) = strom.next().await {
+                let antwort = antwort.map_err(uebersetze)?;
+                if let Some(rohdaten) = antwort.body() {
+                    roh = Some(rohdaten.to_vec());
+                }
+            }
+            drop(strom);
+            match roh {
+                Some(roh) => Ok(Rohfund::Da(roh)),
+                None => {
+                    nicht_abgelehnt(sitzung, &[uid]).await?;
+                    Ok(Rohfund::Weg)
+                }
+            }
         })
     }
 
@@ -2181,6 +2276,35 @@ async fn fehlende_holen(
         vollstaendig,
         uidvalidity,
     })
+}
+
+/// `uids` aufsteigend; `ab`: die bisherige Marke, sie geht nie zurück.
+fn kennungsliste(uids: &[u32], uidvalidity: Option<u32>, ab: u32) -> Kennungsliste {
+    let danach = uids.last().map_or(ab, |uid| uid.saturating_add(1));
+    Kennungsliste {
+        kennungen: uids.iter().map(u32::to_string).collect(),
+        uidvalidity,
+        marke: Some(danach.max(ab).to_string()),
+    }
+}
+
+fn als_uid(kennung: &str) -> Ergebnis<u32> {
+    kennung
+        .parse()
+        .map_err(|_| Protokollfehler::Unerwartet(format!("{kennung} ist keine UID")))
+}
+
+/// Ein FETCH brachte nichts. Ein abgelehntes sieht bei async-imap genauso aus
+/// wie eines auf Gelöschtes; die Suche kennt den Unterschied.
+async fn nicht_abgelehnt(sitzung: &mut Sitzung, uids: &[u32]) -> Ergebnis<()> {
+    for menge in uid_mengen(uids) {
+        if !uids_finden(sitzung, &format!("UID {menge}")).await?.is_empty() {
+            return Err(Protokollfehler::Unerwartet(
+                "Der Server gibt vorhandene Nachrichten nicht heraus".to_owned(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `UID SEARCH` mit festen Schlüsseln. `uid_search` aus async-imap gibt für
