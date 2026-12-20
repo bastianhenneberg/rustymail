@@ -18,13 +18,16 @@
 //!    Zusammenfassung über References bleibt trotzdem — für IMAP, und damit
 //!    beide Seiten zum selben Ergebnis kommen.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::zeitpunkt;
 use crate::{
-    Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung, Ordner,
-    Protokollfehler, Seite, Serverfund, Serversuche, Stand,
+    Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
+    Nachschub, Ordner,
+    Protokollfehler, Seite, Serverfund, Serversuche, Stand, was_fehlt,
 };
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
@@ -529,6 +532,87 @@ impl Kontobackend for JmapBackend {
             weiter_ab,
             uidvalidity: None,
             stand,
+        })
+    }
+
+    /// Nur die Kennungen, neueste zuerst, so weit, bis genug fehlt. Gefragt
+    /// wird gleich nach einer mehr, als bekannt sind und geholt werden
+    /// sollen: Ohne Lücken reicht damit eine Anfrage. Gibt der Server weniger
+    /// heraus, geht es dahinter weiter.
+    async fn fehlende(
+        &self,
+        pfad: &str,
+        bekannte: &HashSet<String>,
+        nochmal: &HashSet<String>,
+        anzahl: u32,
+    ) -> Ergebnis<Nachschub> {
+        let konto = self.konto_id().await?;
+        let mut kennungen: Vec<String> = Vec::new();
+        let mut zustand: Option<Value> = None;
+        let mut unveraendert = true;
+        let (fehlt, vollstaendig) = loop {
+            let gefunden = self
+                .aufrufen(
+                    "Email/query",
+                    json!({
+                        "accountId": konto,
+                        "filter": { "inMailbox": pfad },
+                        "sort": [{ "property": "receivedAt", "isAscending": false }],
+                        "position": kennungen.len(),
+                        "limit": bekannte.len() + anzahl as usize + 1
+                    }),
+                )
+                .await?;
+            // Ändert sich der Ordner zwischen zwei Anfragen, verschieben sich
+            // die Stellen, und eine Mail kann dazwischen durchrutschen.
+            let jetzt = gefunden.get("queryState").cloned();
+            unveraendert &= zustand.is_none() || zustand == jetzt;
+            zustand = jetzt;
+
+            let vorher = kennungen.len();
+            kennungen.extend(
+                gefunden
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
+            let (fehlt, alle) =
+                was_fehlt(kennungen.iter().cloned(), bekannte, nochmal, anzahl);
+            // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele der
+            // Server höchstens herausgibt, muss er nicht sagen.
+            if !alle || kennungen.len() == vorher {
+                break (fehlt, alle);
+            }
+        };
+
+        let mut kopfzeilen = Vec::new();
+        if !fehlt.is_empty() {
+            let nachrichten = self
+                .aufrufen(
+                    "Email/get",
+                    json!({
+                        "accountId": konto,
+                        "ids": fehlt,
+                        "properties": KOPF_EIGENSCHAFTEN
+                    }),
+                )
+                .await?;
+            kopfzeilen.extend(
+                nachrichten
+                    .get("list")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(als_kopfzeilen),
+            );
+        }
+        Ok(Nachschub {
+            kopfzeilen,
+            vollstaendig: vollstaendig && unveraendert,
+            uidvalidity: None,
         })
     }
 
@@ -1756,6 +1840,64 @@ mod tests {
             weitere.stand.is_none(),
             "nur die erste Seite trägt einen Stand"
         );
+    }
+
+    /// Ein Server, der höchstens drei Kennungen je Anfrage herausgibt.
+    async fn knauseriger_server(wackelt: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        nachahmer(Arc::new(move |methode, argumente| match methode {
+            "Email/query" => {
+                let ab = argumente["position"].as_u64().unwrap();
+                let ids: Vec<String> = (ab..8).take(3).map(|n| format!("e{n}")).collect();
+                let stand = if wackelt { format!("q{ab}") } else { "q".into() };
+                json!({ "ids": ids, "queryState": stand })
+            }
+            _ => {
+                let ids = argumente["ids"].as_array().unwrap();
+                let liste: Vec<Value> = ids
+                    .iter()
+                    .map(|id| email(id.as_str().unwrap(), "m1"))
+                    .collect();
+                json!({ "list": liste })
+            }
+        }))
+        .await
+    }
+
+    fn menge(kennungen: &[&str]) -> HashSet<String> {
+        kennungen.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    async fn nachschub(basis: String, bekannte: &[&str], nochmal: &[&str]) -> (Vec<String>, bool) {
+        let schub = JmapBackend::neu(basis, "u".into(), "p".into())
+            .fehlende("m1", &menge(bekannte), &menge(nochmal), 2)
+            .await
+            .expect("Nachschub");
+        let ids = schub.kopfzeilen.into_iter().map(|kopf| kopf.kennung);
+        (ids.collect(), schub.vollstaendig)
+    }
+
+    #[tokio::test]
+    async fn nachgeholt_werden_die_neuesten_fehlenden() {
+        let (basis, mitschrift) = knauseriger_server(false).await;
+        // e0 ist neu seit dem Abgleich und gehört ihm; e2 ist eine Lücke.
+        let (ids, vollstaendig) = nachschub(basis.clone(), &["e1", "e3"], &[]).await;
+        assert_eq!((ids, vollstaendig), (vec!["e2".into(), "e4".into()], false));
+        // Nicht weiter gefragt als nötig.
+        let anfragen = mitschrift.lock().unwrap().len();
+        assert_eq!(anfragen, 3, "zwei Email/query und ein Email/get");
+
+        let (ids, vollstaendig) =
+            nachschub(basis.clone(), &["e1", "e2", "e3", "e4", "e5"], &[]).await;
+        assert_eq!((ids, vollstaendig), (vec!["e6".into(), "e7".into()], true));
+        let (ids, _) = nachschub(basis, &["e1", "e2"], &["e2"]).await;
+        assert_eq!(ids, ["e2", "e3"]);
+    }
+
+    #[tokio::test]
+    async fn ein_ordner_in_bewegung_gilt_nicht_als_vollstaendig() {
+        let (basis, _) = knauseriger_server(true).await;
+        let (ids, vollstaendig) = nachschub(basis, &["e1", "e2", "e3", "e4", "e5"], &[]).await;
+        assert_eq!((ids, vollstaendig), (vec!["e6".into(), "e7".into()], false));
     }
 
     /// Ein Server mit Push-Strom: `/.well-known/jmap` nennt eine

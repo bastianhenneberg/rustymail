@@ -209,17 +209,25 @@ impl Speicher {
     }
 
     /// Ob beim Server ältere Mails liegen können, die nicht im Bestand sind:
-    /// Der erste Abgleich holt nur die neuesten `fenster`. IMAP nennt die
-    /// Anzahl beim Server; wo sie fehlt (JMAP), gilt ein volles Fenster als
-    /// Zeichen dafür.
+    /// Der erste Abgleich holt nur die neuesten `fenster`. Hat ein Abgleich
+    /// oder das Nachholen das Ende erreicht, steht es fest (`vollstaendig`).
+    /// Sonst nennt IMAP die Anzahl beim Server; wo sie fehlt (JMAP), gilt ein
+    /// volles Fenster als Zeichen dafür.
     pub fn aeltere_moeglich(&self, ordner_id: &str, fenster: u32) -> Ergebnis<bool> {
-        let (server, hier): (Option<u32>, u32) = self.verbindung().query_row(
-            "SELECT (SELECT server_anzahl FROM ordner WHERE id = ?1),
-                    (SELECT count(*) FROM nachrichten WHERE ordner_id = ?1)",
-            [ordner_id],
-            |zeile| Ok((zeile.get(0)?, zeile.get(1)?)),
-        )?;
-        Ok(server.map_or(hier >= fenster, |server| server > hier))
+        let (vollstaendig, server, hier): (Option<bool>, Option<u32>, u32) =
+            self.verbindung().query_row(
+                "SELECT (SELECT vollstaendig FROM ordner WHERE id = ?1),
+                        (SELECT server_anzahl FROM ordner WHERE id = ?1),
+                        (SELECT count(*) FROM nachrichten WHERE ordner_id = ?1)",
+                [ordner_id],
+                |zeile| Ok((zeile.get(0)?, zeile.get(1)?, zeile.get(2)?)),
+            )?;
+        Ok(match (vollstaendig, server) {
+            (Some(true), _) => false,
+            (_, Some(server)) => server > hier,
+            (Some(false), None) => true,
+            (None, None) => hier >= fenster,
+        })
     }
 
     /// Die gemerkte Sortierung eines Ordners (`schema/013_sortierung.sql`).

@@ -40,8 +40,15 @@ pub trait BekannteGespraeche {
     /// Der Gesprächsschlüssel zu einem normalisierten Betreff — nur für den
     /// Rückfall, und nur innerhalb eines sinnvollen Zeitfensters. Was
     /// „sinnvoll" heisst, entscheidet die Umsetzung; vier Wochen sind ein
-    /// brauchbarer Wert.
-    fn nach_betreff(&self, normalisierter_betreff: &str) -> Option<String>;
+    /// brauchbarer Wert. Gemessen wird ab `gesendet_am` der Nachricht, die
+    /// ein Gespräch sucht: Sie kann selbst Jahre alt sein.
+    fn nach_betreff(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String>;
+    /// Die Gespräche, in denen schon jemand auf diese Message-Id antwortet.
+    /// Beim Nachholen älterer Post kommt die Ausgangsmail nach ihrer Antwort
+    /// und weiss selbst nichts von ihr.
+    fn mit_bezug_auf(&self, _message_id: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Eine Nachricht, wie sie in die Zuordnung geht.
@@ -172,6 +179,20 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
             }
         }
 
+        let antworten = eingang
+            .message_id
+            .as_deref()
+            .map(saeubere_id)
+            .filter(|kennung| !kennung.is_empty())
+            .map(|kennung| bekannt.mit_bezug_auf(&kennung))
+            .unwrap_or_default();
+        for bestehend in antworten {
+            mengen.anlegen(&bestehend);
+            aus_der_datenbank.insert(bestehend.clone());
+            mengen.verbinden(&eigene[stelle], &bestehend);
+            verbunden = true;
+        }
+
         // Schritt 3: der enge Betreff-Rückfall — nur ohne Referenztreffer
         // und nur bei einem Antwortpräfix.
         if !verbunden && ist_antwort(&eingang.betreff) {
@@ -186,7 +207,8 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
 
             if let Some((andere, _)) = im_stapel {
                 mengen.verbinden(&eigene[stelle], &eigene[andere]);
-            } else if let Some(bestehend) = bekannt.nach_betreff(&normalisiert) {
+            } else if let Some(bestehend) = bekannt.nach_betreff(&normalisiert, eingang.gesendet_am)
+            {
                 mengen.anlegen(&bestehend);
                 aus_der_datenbank.insert(bestehend.clone());
                 mengen.verbinden(&eigene[stelle], &bestehend);
@@ -366,7 +388,7 @@ mod tests {
             self.nach_id.get(message_id).cloned()
         }
 
-        fn nach_betreff(&self, betreff: &str) -> Option<String> {
+        fn nach_betreff(&self, betreff: &str, _gesendet_am: i64) -> Option<String> {
             self.nach_betreff.get(betreff).cloned()
         }
     }

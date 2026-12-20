@@ -31,6 +31,7 @@ mod gegenueber;
 pub mod kern;
 pub mod koerper;
 pub mod konto;
+mod nachholen;
 mod neue_post;
 pub mod registrierung;
 pub mod rueckweg;
@@ -73,6 +74,7 @@ pub use schreibdokument::{
     Ausrichtung, Auszeichnung, Bild, Blockart, Eingebettet, Einfuegung, Inlinebild, Lauf,
     Schreibblock, Schreibdokument, Schriftgroesse,
 };
+pub use nachholen::Nachgeholt;
 pub use sortierung::{Listenfilter, Sortierung};
 pub use tresor::Tresor;
 pub use ziehen::Verschiebung;

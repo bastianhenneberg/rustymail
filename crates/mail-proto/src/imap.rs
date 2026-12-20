@@ -12,6 +12,8 @@
 //!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
 //!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
 
+use std::collections::HashSet;
+
 use async_imap::Session;
 use async_imap::types::NameAttribute;
 use async_trait::async_trait;
@@ -27,8 +29,8 @@ use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
     Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
-    Zugang,
+    Nachschub, Ordner, Protokollfehler, Seite, Serverfund, Serversuche, Stand, Tokenquelle, Verschluesselung,
+    Zugang, was_fehlt,
 };
 
 type Strom = Wache<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
@@ -821,6 +823,26 @@ fn uid_menge(uids: &[u32]) -> String {
     teile.join(",")
 }
 
+/// Wie `uid_menge`, auf mehrere Befehle verteilt. Ein Ordner, in dem viel
+/// gelöscht wurde, hat kaum zusammenhängende UIDs; mit einigen Tausend
+/// nachgeholten Mails wird die Zeile sonst länger, als ein Server annimmt —
+/// und dann scheitert jeder Abgleich. 8000 Zeichen müssen Server vertragen
+/// (RFC 7162, Abschnitt 4).
+fn uid_mengen(uids: &[u32]) -> Vec<String> {
+    const ZEICHEN_HOECHSTENS: usize = 7_500;
+    let mut mengen: Vec<String> = Vec::new();
+    for teil in uid_menge(uids).split(',').filter(|teil| !teil.is_empty()) {
+        match mengen.last_mut() {
+            Some(menge) if menge.len() + teil.len() < ZEICHEN_HOECHSTENS => {
+                menge.push(',');
+                menge.push_str(teil);
+            }
+            _ => mengen.push(teil.to_owned()),
+        }
+    }
+    mengen
+}
+
 fn menge_teil((anfang, ende): (u32, u32)) -> String {
     if anfang == ende {
         anfang.to_string()
@@ -964,6 +986,63 @@ impl Kontobackend for ImapBackend {
         })
     }
 
+    /// Gesucht wird von der neuesten bekannten UID abwärts, in Fenstern, die
+    /// sich verdoppeln, bis genug fehlt. `UID SEARCH ALL` nennt bei 100.000
+    /// Mails rund 700 KB Zahlen — je Nachholen, auch auf dem Telefon.
+    async fn fehlende(
+        &self,
+        pfad: &str,
+        bekannte: &HashSet<String>,
+        nochmal: &HashSet<String>,
+        anzahl: u32,
+    ) -> Ergebnis<Nachschub> {
+        let neueste = bekannte
+            .iter()
+            .filter_map(|kennung| kennung.parse::<u32>().ok())
+            .max();
+        mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
+            let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
+            let uidvalidity = postfach.uid_validity;
+            let mut uids: Vec<u32> = Vec::new();
+            let mut bis = neueste.unwrap_or(0);
+            let mut breite = bekannte.len() as u32 + 2 * anzahl;
+            let (mut fehlt, mut vollstaendig) = (Vec::new(), true);
+            while bis > 0 {
+                let ab = bis.saturating_sub(breite).max(1);
+                let mut fenster: Vec<u32> = sitzung
+                    .uid_search(format!("UID {ab}:{bis}"))
+                    .await
+                    .map_err(uebersetze)?
+                    .into_iter()
+                    .collect();
+                fenster.sort_unstable_by(|links, rechts| rechts.cmp(links));
+                uids.extend(fenster);
+                (fehlt, vollstaendig) =
+                    was_fehlt(uids.iter().map(u32::to_string), bekannte, nochmal, anzahl);
+                if !vollstaendig {
+                    break;
+                }
+                bis = ab - 1;
+                breite = breite.saturating_mul(2);
+            }
+
+            let mut holen: Vec<u32> = fehlt.iter().filter_map(|uid| uid.parse().ok()).collect();
+            holen.sort_unstable();
+            let mut kopfzeilen = match holen.as_slice() {
+                [] => Vec::new(),
+                uids => kopfzeilen_holen(sitzung, uids).await?,
+            };
+            kopfzeilen.sort_by_key(|zeile| {
+                std::cmp::Reverse(zeile.kennung.parse::<u32>().unwrap_or(0))
+            });
+            Ok(Nachschub {
+                kopfzeilen,
+                vollstaendig,
+                uidvalidity,
+            })
+        })
+    }
+
     /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
     ///
     /// - **Neu** ist, was ab dem gemerkten UIDNEXT liegt: `UID FETCH n:*`.
@@ -1039,7 +1118,7 @@ impl Kontobackend for ImapBackend {
                 });
             }
 
-            let menge = uid_menge(&bekannt);
+            let mengen = uid_mengen(&bekannt);
             let ruhig = matches!(
                 (stand.highestmodseq, jetzt.highestmodseq),
                 (Some(alt), Some(neu)) if alt == neu
@@ -1047,26 +1126,34 @@ impl Kontobackend for ImapBackend {
             let mut flaggen = Vec::new();
             let vorhanden: std::collections::HashSet<u32> = if !ruhig {
                 let mut vorhanden = std::collections::HashSet::new();
-                let mut strom = sitzung
-                    .uid_fetch(menge, "(UID FLAGS)")
-                    .await
-                    .map_err(uebersetze)?;
-                while let Some(antwort) = strom.next().await {
-                    let antwort = antwort.map_err(uebersetze)?;
-                    if let Some(uid) = antwort.uid {
-                        vorhanden.insert(uid);
-                        flaggen.push((
-                            uid.to_string(),
-                            antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
-                        ));
+                for menge in mengen {
+                    let mut strom = sitzung
+                        .uid_fetch(menge, "(UID FLAGS)")
+                        .await
+                        .map_err(uebersetze)?;
+                    while let Some(antwort) = strom.next().await {
+                        let antwort = antwort.map_err(uebersetze)?;
+                        if let Some(uid) = antwort.uid {
+                            vorhanden.insert(uid);
+                            flaggen.push((
+                                uid.to_string(),
+                                antwort.flags().map(|flagge| aus_flagge(&flagge)).collect(),
+                            ));
+                        }
                     }
                 }
                 vorhanden
             } else if jetzt.anzahl != Some(alt_anzahl + kopfzeilen.len() as u32) {
-                sitzung
-                    .uid_search(format!("UID {menge}"))
-                    .await
-                    .map_err(uebersetze)?
+                let mut vorhanden = std::collections::HashSet::new();
+                for menge in mengen {
+                    vorhanden.extend(
+                        sitzung
+                            .uid_search(format!("UID {menge}"))
+                            .await
+                            .map_err(uebersetze)?,
+                    );
+                }
+                vorhanden
             } else {
                 bekannt.iter().copied().collect()
             };
@@ -1620,6 +1707,23 @@ mod tests {
         assert_eq!(uid_menge(&[1, 2, 3, 5, 7, 8]), "1:3,5,7:8");
         assert_eq!(uid_menge(&[42]), "42");
         assert_eq!(uid_menge(&[]), "");
+    }
+
+    #[test]
+    fn lange_uid_mengen_werden_auf_mehrere_befehle_verteilt() {
+        assert_eq!(uid_mengen(&[]), Vec::<String>::new());
+        assert_eq!(uid_mengen(&[3, 4, 5, 9]), ["3:5,9"]);
+        // Jede zweite UID fehlt: nichts lässt sich zusammenfassen.
+        let uids: Vec<u32> = (0..10_000).map(|n| 100_000 + 2 * n).collect();
+        let mengen = uid_mengen(&uids);
+        assert!(mengen.len() > 1);
+        assert!(mengen.iter().all(|menge| menge.len() <= 7_500));
+        let wieder: Vec<u32> = mengen
+            .iter()
+            .flat_map(|menge| menge.split(','))
+            .map(|uid| uid.parse().unwrap())
+            .collect();
+        assert_eq!(wieder, uids);
     }
 
     #[test]
