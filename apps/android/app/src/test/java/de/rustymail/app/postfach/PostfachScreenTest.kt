@@ -363,6 +363,23 @@ class PostfachScreenTest {
     }
 
     @Test
+    fun die_bueroklammer_steht_nur_an_mails_mit_anhang_und_der_filter_sagt_was_fehlt() {
+        var stand by mutableStateOf(zustand)
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithContentDescription("Mit Anhang").assertDoesNotExist()
+        stand = zustand.copy(zeilen = zustand.zeilen.take(1).map { it.copy(hatAnhang = true) })
+        compose.onNodeWithContentDescription("Mit Anhang", useUnmergedTree = true).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
+        compose.onNodeWithText("Mit Anhang").performClick()
+        assertEquals(listOf(Listenfilter.MIT_ANHANG), gefiltert)
+        stand = zustand.copy(filter = Listenfilter.MIT_ANHANG, zeilen = emptyList())
+        compose.onNodeWithText("Keine Mails mit Anhang in INBOX.").assertIsDisplayed()
+        compose.onNodeWithText("Mit Anhang").assertIsDisplayed().performClick()
+        assertEquals(listOf(Listenfilter.MIT_ANHANG, Listenfilter.ALLE), gefiltert)
+    }
+
+    @Test
     fun eine_andere_sortierung_steht_ueber_der_liste_und_geht_mit_einem_tipp() {
         var stand by mutableStateOf(zustand)
         compose.setContent { PostfachScreen(stand, aktionen) }
