@@ -1,0 +1,530 @@
+//! Der ganze Dienst gegen ein gespieltes nanohive und einen gespielten
+//! Mailserver. Ein Absturz ist hier ein Ende ohne Vorwarnung: Die Laufzeit des
+//! Dienstes verschwindet, Datenbank, Mailserver und nanohive bleiben.
+
+mod hilfe;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hilfe::attrappe::{Attrappe, MAX_TEXT, Stoerung};
+use hilfe::testpostfach::{ADRESSE, KONTO, MARKE, Testpostfach};
+use mail_core::Antwortablage;
+use mail_core::eingang::Eingangsstelle;
+use rustymail_kanal::ablage::{Ablage, kontoname};
+use rustymail_kanal::dienst::Dienst;
+use rustymail_kanal::nanohive::Nanohive;
+use rustymail_kanal::postfach::{Postfach, Postfachfehler};
+use serde_json::json;
+
+struct Laufend(Option<tokio::runtime::Runtime>);
+
+impl Laufend {
+    fn abstuerzen(mut self) {
+        self.beenden();
+    }
+
+    fn beenden(&mut self) {
+        if let Some(laufzeit) = self.0.take() {
+            // Blockiert kurz; die Attrappe läuft auf anderen Fäden weiter.
+            std::thread::spawn(move || laufzeit.shutdown_timeout(Duration::from_secs(2)))
+                .join()
+                .unwrap();
+        }
+    }
+}
+
+impl Drop for Laufend {
+    fn drop(&mut self) {
+        self.beenden();
+    }
+}
+
+struct Aufbau {
+    ort: tempfile::TempDir,
+    postfach: Arc<Testpostfach>,
+    ablage: Ablage,
+    konto: String,
+}
+
+impl Aufbau {
+    /// Ein eingeschaltetes Konto mit leerem Eingang.
+    fn neu() -> Self {
+        let aufbau = Self::aus();
+        aufbau
+            .ablage
+            .einschalten(KONTO, Some(MARKE), None, &Eingangsstelle::default())
+            .unwrap();
+        aufbau
+    }
+
+    fn aus() -> Self {
+        let ort = tempfile::tempdir().unwrap();
+        let ablage = Ablage::oeffnen(&ort.path().join("kanal.sqlite3")).unwrap();
+        ablage.konto_aufnehmen(KONTO, ADRESSE).unwrap();
+        Self {
+            ort,
+            postfach: Arc::new(Testpostfach::neu()),
+            ablage,
+            konto: kontoname(ADRESSE),
+        }
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.ort.path().join("nanohive.sock")
+    }
+
+    async fn attrappe(&self) -> Attrappe {
+        Attrappe::neu(&self.socket()).await
+    }
+
+    /// Wie ein neuer Prozess: eigene Laufzeit, eigene Verbindung zur Datenbank.
+    fn starten(&self) -> Laufend {
+        let laufzeit = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let ablage = Ablage::oeffnen(&self.ort.path().join("kanal.sqlite3")).unwrap();
+        let dienst = Dienst {
+            ablage: Arc::new(ablage),
+            postfach: self.postfach.clone() as Arc<dyn Postfach>,
+            nanohive: Arc::new(Nanohive::neu(&self.socket()).unwrap()),
+            takt: Duration::from_millis(30),
+        };
+        laufzeit.spawn(dienst.laufen());
+        Laufend(Some(laufzeit))
+    }
+
+    /// Reicht eine Mail durch und gibt eine Antwort darauf frei.
+    async fn freigabe(&self, nanohive: &Attrappe, aktion: &str) {
+        let id = self.postfach.mail("Frage", "Wann?");
+        bis("die Mail", || nanohive.betreffe() == ["Frage"]).await;
+        nanohive.freigeben(
+            aktion,
+            "draft",
+            &self.konto,
+            &id,
+            json!({ "text": "Morgen." }),
+        );
+    }
+}
+
+async fn bis(was: &str, bedingung: impl Fn() -> bool) {
+    let ende = Instant::now() + Duration::from_secs(20);
+    while !bedingung() {
+        assert!(Instant::now() < ende, "{was} kam nicht");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Lange genug, dass mehrere Runden vergehen.
+async fn runden() {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn jede_mail_kommt_einmal_und_in_reihenfolge() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    let erste = aufbau.postfach.mail("1", &"lang ".repeat(MAX_TEXT));
+    aufbau.postfach.mail("2", "kurz");
+    let dienst = aufbau.starten();
+    bis("zwei Mails", || nanohive.betreffe().len() == 2).await;
+    aufbau.postfach.mail("3", "kurz");
+    bis("die dritte", || nanohive.betreffe() == ["1", "2", "3"]).await;
+    dienst.abstuerzen();
+    aufbau.postfach.mail("4", "in der Pause");
+    let _dienst = aufbau.starten();
+    bis("die vierte", || nanohive.betreffe() == ["1", "2", "3", "4"]).await;
+    runden().await;
+
+    assert_eq!(nanohive.uebergaben().len(), 4, "keine ging zweimal hin");
+    let zustand = nanohive.zustand();
+    let (konto, id, mail) = &zustand.mails[0];
+    assert_eq!((konto, id), (&aufbau.konto, &erste));
+    assert_eq!(mail["truncated"], true);
+    assert_eq!(mail["category"], "unsure");
+    assert_eq!(mail["conversation"], erste);
+    assert_eq!(zustand.konten[&aufbau.konto], "ok");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_antwort_kommt_dieselbe_mail_noch_einmal() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::AbbruchVorher);
+    nanohive.stoeren(Stoerung::AbbruchNachher);
+    let id = aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Zusage", || {
+        aufbau.ablage.ist_uebergeben(KONTO, &id).unwrap()
+    })
+    .await;
+
+    let uebergaben = nanohive.uebergaben();
+    let stati: Vec<_> = uebergaben.iter().map(|anfrage| anfrage.status).collect();
+    assert_eq!(stati, [None, None, Some(200)]);
+    for paar in uebergaben.windows(2) {
+        assert_eq!(
+            (&paar[0].ziel, &paar[0].koerper),
+            (&paar[1].ziel, &paar[1].koerper)
+        );
+        let pause = paar[1].wann - paar[0].wann;
+        assert!(pause >= Duration::from_millis(900), "{pause:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stirbt_der_dienst_vor_der_zusage_kommt_die_mail_wieder() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Haengt);
+    let id = aufbau.postfach.mail("1", "x");
+    let dienst = aufbau.starten();
+    bis("der Versuch", || !nanohive.uebergaben().is_empty()).await;
+    dienst.abstuerzen();
+    assert!(!aufbau.ablage.ist_uebergeben(KONTO, &id).unwrap());
+    let _dienst = aufbau.starten();
+    bis("die Zusage", || {
+        aufbau.ablage.ist_uebergeben(KONTO, &id).unwrap()
+    })
+    .await;
+    assert_eq!(nanohive.betreffe(), ["1"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bei_503_wartet_er_so_lange_wie_verlangt() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Status(503, Some(2)));
+    aufbau.postfach.mail("1", "x");
+    aufbau.postfach.mail("2", "x");
+    let _dienst = aufbau.starten();
+    bis("beide", || nanohive.betreffe() == ["1", "2"]).await;
+    let uebergaben = nanohive.uebergaben();
+    assert_eq!(uebergaben[0].ziel, uebergaben[1].ziel);
+    assert_eq!(uebergaben[0].koerper, uebergaben[1].koerper);
+    let pause = uebergaben[1].wann - uebergaben[0].wann;
+    assert!(pause >= Duration::from_millis(1900), "{pause:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zu_gross_heisst_gekuerzt_und_dann_beiseite() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Status(413, None));
+    let gekuerzte = aufbau.postfach.mail("1", "x");
+    let dienst = aufbau.starten();
+    bis("gekürzt", || nanohive.betreffe() == ["1"]).await;
+    let uebergaben = nanohive.uebergaben();
+    assert_eq!(uebergaben[0].ziel, uebergaben[1].ziel);
+    assert_eq!(uebergaben[1].koerper["truncated"], true);
+    bis("die Zusage", || {
+        aufbau.ablage.ist_uebergeben(KONTO, &gekuerzte).unwrap()
+    })
+    .await;
+    dienst.abstuerzen();
+
+    nanohive.stoeren(Stoerung::Status(413, None));
+    nanohive.stoeren(Stoerung::Status(413, None));
+    let zweite = aufbau.postfach.mail("2", "x");
+    aufbau.postfach.mail("3", "x");
+    let _dienst = aufbau.starten();
+    bis("die dritte", || nanohive.betreffe() == ["1", "3"]).await;
+    let beiseite = aufbau.ablage.beiseite(KONTO).unwrap();
+    assert_eq!(beiseite.len(), 1);
+    assert_eq!(beiseite[0].id.as_ref(), Some(&zweite));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_abgelehnte_mail_haelt_die_naechste_nicht_auf() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Status(422, None));
+    let abgelehnte = aufbau.postfach.mail("1", "x");
+    aufbau.postfach.mail("2", "x");
+    let dienst = aufbau.starten();
+    bis("die zweite", || nanohive.betreffe() == ["2"]).await;
+    dienst.abstuerzen();
+    let _dienst = aufbau.starten();
+    runden().await;
+    assert_eq!(nanohive.uebergaben().len(), 2, "sie kommt nicht wieder");
+    let beiseite = aufbau.ablage.beiseite(KONTO).unwrap();
+    assert_eq!(beiseite[0].id, Some(abgelehnte));
+    assert_eq!(beiseite[0].betreff.as_deref(), Some("1"));
+    assert!(beiseite[0].grund.contains("passt nicht"), "{beiseite:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn was_der_server_nicht_herausgibt_kommt_beiseite() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.mail("1", "x");
+    aufbau.postfach.mail("2", "x");
+    aufbau.postfach.zustand().unlesbar = Some(0);
+    let _dienst = aufbau.starten();
+    bis("die zweite", || nanohive.betreffe() == ["2"]).await;
+    bis("beiseite", || {
+        aufbau.ablage.beiseite(KONTO).unwrap().len() == 1
+    })
+    .await;
+    // Eine riesige wird gar nicht erst geholt.
+    aufbau.postfach.zustand().angebliche_groesse = Some(65 * 1024 * 1024);
+    let gelesen = aufbau.postfach.zustand().gelesen;
+    aufbau.postfach.mail("3", "x");
+    bis("beiseite", || {
+        aufbau.ablage.beiseite(KONTO).unwrap().len() == 2
+    })
+    .await;
+    assert_eq!(aufbau.postfach.zustand().gelesen, gelesen);
+    assert_eq!(aufbau.ablage.offen(KONTO).unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ist_nanohive_nicht_da_wartet_die_mail() {
+    let aufbau = Aufbau::neu();
+    aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    runden().await;
+    let nanohive = aufbau.attrappe().await;
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_ausgeschaltetes_konto_zeigt_nur_seinen_zustand() {
+    let aufbau = Aufbau::aus();
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.mail("1", "geht niemanden etwas an");
+    let _dienst = aufbau.starten();
+    bis("der Zustand", || {
+        nanohive
+            .zustand()
+            .konten
+            .get(&aufbau.konto)
+            .map(String::as_str)
+            == Some("ok")
+    })
+    .await;
+    runden().await;
+    assert!(nanohive.uebergaben().is_empty());
+    assert_eq!(aufbau.postfach.zustand().gelesen, 0);
+    let gemeldet = nanohive
+        .zustand()
+        .anfragen
+        .iter()
+        .find(|anfrage| anfrage.ziel.contains("/accounts/"))
+        .unwrap()
+        .koerper
+        .clone();
+    assert_eq!(gemeldet, json!({ "label": ADRESSE, "state": "ok" }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_marke_ist_schluss_bis_jemand_wieder_einschaltet() {
+    for danach in [None, Some("fremde-marke")] {
+        let aufbau = Aufbau::neu();
+        let nanohive = aufbau.attrappe().await;
+        aufbau.postfach.mail("1", "x");
+        let _dienst = aufbau.starten();
+        bis("die erste", || nanohive.betreffe() == ["1"]).await;
+        aufbau.postfach.zustand().marke = danach.map(str::to_owned);
+        aufbau.postfach.mail("2", "x");
+        bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+        aufbau.postfach.mail("3", "x");
+        // Auch wenn die alte Marke wiederkäme: Wer abschaltet, meint es so.
+        aufbau.postfach.zustand().marke = Some(MARKE.into());
+        runden().await;
+        assert_eq!(nanohive.betreffe(), ["1"]);
+        let konto = aufbau.ablage.konto(KONTO).unwrap().unwrap();
+        assert!(konto.aus_grund.unwrap().contains("anderen Gerät"));
+        assert_eq!(konto.marke, None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_gestoertes_postfach_ist_nicht_aus_und_geht_danach_weiter() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.mail("1", "x");
+    aufbau.postfach.zustand().fehler = Some(Postfachfehler::Unerreichbar("weg".into()));
+    let stand = |soll: &str| {
+        nanohive
+            .zustand()
+            .konten
+            .get(&aufbau.konto)
+            .map(String::as_str)
+            == Some(soll)
+    };
+    let _dienst = aufbau.starten();
+    bis("unreachable", || stand("unreachable")).await;
+    runden().await;
+    assert!(nanohive.uebergaben().is_empty());
+    assert!(aufbau.ablage.konto(KONTO).unwrap().unwrap().an);
+
+    aufbau.postfach.zustand().fehler = None;
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+    assert!(stand("ok"));
+    aufbau.postfach.zustand().fehler = Some(Postfachfehler::Anmeldung("nein".into()));
+    bis("login_needed", || stand("login_needed")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wer_beim_warten_abschaltet_gibt_nichts_mehr_weiter() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Status(503, Some(1)));
+    aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("der Versuch", || !nanohive.uebergaben().is_empty()).await;
+    assert!(aufbau.ablage.ausschalten(KONTO, None, "von Hand").unwrap());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(nanohive.uebergaben().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_freigegebene_antwort_wird_genau_ein_entwurf() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    let _dienst = aufbau.starten();
+    aufbau.freigabe(&nanohive, "a-1").await;
+    bis("done", || nanohive.aktion("a-1").0 == "done").await;
+    runden().await;
+    let zustand = aufbau.postfach.zustand();
+    let [auftrag] = zustand.abgelegt.as_slice() else {
+        panic!("{:?}", zustand.abgelegt);
+    };
+    assert_eq!(auftrag.konto_id, KONTO);
+    assert_eq!(auftrag.aktion_id, "a-1");
+    assert_eq!(auftrag.an, "erika@example.org");
+    assert_eq!(auftrag.betreff, "Frage");
+    assert_eq!(auftrag.text, "Morgen.");
+    assert_eq!(auftrag.antwort_auf.as_deref(), Some("Frage@example.org"));
+    assert_eq!(auftrag.kette, ["davor@example.org"]);
+}
+
+/// Der Dienst stirbt, nachdem der Entwurf daliegt und bevor nanohive es weiß.
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_absturz_nach_dem_ablegen_legt_nie_ein_zweites_mal_ab() {
+    for (noch_da, ausgang) in [(true, "done"), (false, "unknown")] {
+        let aufbau = Aufbau::neu();
+        let nanohive = aufbau.attrappe().await;
+        nanohive.meldung_stoeren("done", Stoerung::AbbruchVorher);
+        let dienst = aufbau.starten();
+        aufbau.freigabe(&nanohive, "a-1").await;
+        bis("der Entwurf", || {
+            aufbau.postfach.zustand().abgelegt.len() == 1
+        })
+        .await;
+        bis("die verlorene Meldung", || {
+            let zustand = nanohive.zustand();
+            zustand
+                .anfragen
+                .iter()
+                .any(|a| a.koerper["state"] == "done")
+        })
+        .await;
+        dienst.abstuerzen();
+        assert_eq!(nanohive.aktion("a-1").0, "started");
+        if !noch_da {
+            // Inzwischen hat ihn jemand gesendet.
+            aufbau.postfach.zustand().entwuerfe.clear();
+        }
+        let _dienst = aufbau.starten();
+        bis(ausgang, || nanohive.aktion("a-1").0 == ausgang).await;
+        runden().await;
+        assert_eq!(aufbau.postfach.zustand().abgelegt.len(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_absturz_vor_dem_ablegen_ist_unklar() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.meldung_stoeren("started", Stoerung::Haengt);
+    let dienst = aufbau.starten();
+    aufbau.freigabe(&nanohive, "a-1").await;
+    bis("started", || nanohive.aktion("a-1").0 == "started").await;
+    dienst.abstuerzen();
+    let _dienst = aufbau.starten();
+    bis("unknown", || nanohive.aktion("a-1").0 == "unknown").await;
+    runden().await;
+    assert!(aufbau.postfach.zustand().abgelegt.is_empty());
+}
+
+/// Das erste Wort kam an, nur die Antwort nicht. Beim zweiten sagt nanohive
+/// 409, und trotzdem darf genau dieser Dienst weitermachen.
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_verlorenes_started_haelt_die_antwort_nicht_auf() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.meldung_stoeren("started", Stoerung::AbbruchNachher);
+    let _dienst = aufbau.starten();
+    aufbau.freigabe(&nanohive, "a-1").await;
+    bis("done", || nanohive.aktion("a-1").0 == "done").await;
+    assert_eq!(aufbau.postfach.zustand().abgelegt.len(), 1);
+}
+
+/// 409 auf das erste Wort: Jemand hat sie schon begonnen.
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_schon_begonnene_aktion_bleibt_liegen() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    for _ in 0..1000 {
+        nanohive.meldung_stoeren("started", Stoerung::Status(409, None));
+    }
+    let _dienst = aufbau.starten();
+    aufbau.freigabe(&nanohive, "a-1").await;
+    bis("der Versuch", || {
+        let zustand = nanohive.zustand();
+        zustand.anfragen.iter().any(|a| a.status == Some(409))
+    })
+    .await;
+    runden().await;
+    assert!(aufbau.postfach.zustand().abgelegt.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ist_der_ausgang_unklar_wird_nicht_noch_einmal_abgelegt() {
+    for (beim_ablegen, ausgang) in [
+        (
+            Ok(Antwortablage::Unklar {
+                grund: "abgerissen".into(),
+            }),
+            "unknown",
+        ),
+        (Err(Postfachfehler::Unerreichbar("weg".into())), "failed"),
+    ] {
+        let aufbau = Aufbau::neu();
+        let nanohive = aufbau.attrappe().await;
+        aufbau.postfach.zustand().beim_ablegen = Some(beim_ablegen);
+        let _dienst = aufbau.starten();
+        aufbau.freigabe(&nanohive, "a-1").await;
+        bis(ausgang, || nanohive.aktion("a-1").0 == ausgang).await;
+        assert!(nanohive.aktion("a-1").1.is_some(), "ein Grund gehört dazu");
+        aufbau.postfach.zustand().beim_ablegen = None;
+        runden().await;
+        assert!(aufbau.postfach.zustand().abgelegt.is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn was_er_nicht_kennt_meldet_er_als_gescheitert() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    let mail = aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+    let text = json!({ "text": "x" });
+    let konto = &aufbau.konto;
+    nanohive.freigeben("a-1", "senden", konto, &mail, text.clone());
+    nanohive.freigeben("a-2", "draft", "anderes", &mail, text.clone());
+    nanohive.freigeben("a-3", "draft", konto, "unbekannt", text);
+    nanohive.freigeben("a-4", "draft", konto, &mail, json!({ "anders": 1 }));
+    for aktion in ["a-1", "a-2", "a-3", "a-4"] {
+        bis(aktion, || nanohive.aktion(aktion).0 == "failed").await;
+        assert!(nanohive.aktion(aktion).1.is_some(), "{aktion} ohne Grund");
+    }
+    assert!(aufbau.postfach.zustand().abgelegt.is_empty());
+}
