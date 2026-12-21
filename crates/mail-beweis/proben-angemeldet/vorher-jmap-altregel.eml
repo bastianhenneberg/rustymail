@@ -1,0 +1,14 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Authentication-Results: mx.example.org; dmarc=pass header.from=bank.example
+Received: from mx.bank.example (mx.bank.example [192.0.2.7])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPS id 12AB34CD56EF000;
+	Mon, 21 Dec 2026 07:00:00 +0000
+Return-Path: <a@bank.example>
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE vorher-jmap-altregel
+Message-ID: <vorher-jmap-altregel@x>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

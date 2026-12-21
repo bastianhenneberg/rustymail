@@ -1,0 +1,38 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from out.shop.example (out.shop.example [10.231.77.1])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPS id 4D1815B86802200;
+	Mon, 21 Dec 2026 07:31:19 +0000
+Authentication-Results: mx.example.org;
+	spf=pass (mx.example.org: domain of postmaster@out.shop.example designates 10.231.77.1 as permitted sender) smtp.helo=out.shop.example;
+	spf=pass (mx.example.org: domain of a@shop.example designates 10.231.77.1 as permitted sender) smtp.mailfrom=a@shop.example;
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=pass header.from=shop.example policy.dmarc=quarantine
+Received-SPF: pass (mx.example.org: domain of a@shop.example designates 10.231.77.1 as permitted sender)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="a@shop.example"; helo=out.shop.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_NA (0.00),
+	DMARC_POLICY_ALLOW (0.00),
+	ENV_FROM_INVALID (0.00),
+	FROM_EQ_ENV_FROM (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MISSING_DATE (0.00),
+	MISSING_MID (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a@shop.example>
+Date: Mon, 21 Dec 2026 07:31:19 +0000
+Message-ID: <18f33463bc8f9d39.75352348dcfde27a.4dfab45ff9266877@mx.example.org>
+From: Anna <a@shop.example>
+To: us@example.org
+Subject: PROBE tls-echt
+

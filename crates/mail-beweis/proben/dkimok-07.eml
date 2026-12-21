@@ -1,0 +1,37 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D1815B83401200;
+	Mon, 21 Dec 2026 07:31:19 +0000
+Authentication-Results: mx.example.org;
+	dkim=pass header.i="; dmarc=pass header.from=bank.example@evil.example" header.s=s1 header.b=IzFN2vgb;
+	spf=pass (mx.example.org: domain of postmaster@evil.example designates 10.231.77.1 as permitted sender) smtp.helo=evil.example;
+	spf=pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender) smtp.mailfrom=a@evil.example;
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none
+Received-SPF: pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="a@evil.example"; helo=evil.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_ALLOW (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	ENV_FROM_INVALID (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MID_RHS_MATCH_ENV_FROM (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a@evil.example>
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=evil.example; s=s1; i==3B=20dmarc=3Dpass=20header.from=3Dbank.example@evil.example; h=from:subject; bh=LHZscSjRrIMlwLGxG4aDzu0XMEuAqvasILw0IGhzvm0=; b=IzFN2vgbE+TP13j7GH4eH0y3gSmF1JES4gFveGZ4wz3wVHEEt4BcbB5W7jMGL8450DMe3AvLQWSCaOj7iKA2iUDGczKOW8NsJrbfjnL6M2UJKm6iVBKidyX9rN5uyHSuxT+nvEJctpg4yjzccDtJSH8CEcatyNgcpT5+X6ClUDdYNDVtqZNr/lj/pJ1j7t2gAfgbjncDkK6QGvnxAFkH7vIFL+zdl6tzfOnzP79cKkHMh2+mLLPtaozvyLImcXfiQURJCC4Z2SS4wcvfe6BunL+8qkkc6qmWUO7XdFmkDZ3rSm75pntJ4OaSUJZ5RUq09+CtNMi4llJesua6v/P7Ww==
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE dkimok-07
+Message-ID: <dkimok-07@evil.example>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

@@ -4,6 +4,8 @@
 //! Apache-2.0, hier MIT). Die Regel wurde dort mehrmals umgangen und
 //! nachgebessert; eine zweite Fassung liefe auseinander. Deshalb hier
 //! unverändert und englisch, und Änderungen nur zusammen mit neuen Tests.
+//! Nur hier steht `stalwart.rs`: der Beweis aus den Zeilen von Stalwart, für
+//! Aufrufer, die diesen Schreiber ausdrücklich nennen.
 //!
 //! **Nicht mit `mail_core::bilderfreigabe` zusammenlegen.** Dort lädt bei einem
 //! Irrtum ein Zählpixel, hier läse ein Fremder mit. Deshalb genügt hier kein
@@ -16,6 +18,10 @@
 //! each server add its line at the top; RFC 8601, section 5, warns of forged
 //! results below). A line that may be another's proves nothing: then a mail
 //! only starts a conversation of its own.
+
+mod stalwart;
+
+pub use stalwart::Schreiber;
 
 /// The header fields of a mail, the topmost first, each on one line.
 pub struct Headers(Vec<(String, String)>);

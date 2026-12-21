@@ -1,0 +1,13 @@
+Return-Path: <kollege@example.org>
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from laptop.example (unknown [10.231.77.1])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPSA id 4D1832776C00400;
+	Mon, 21 Dec 2026 07:47:01 +0000
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE nachher-465-schlicht
+Message-ID: <nachher-465-schlicht@x>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

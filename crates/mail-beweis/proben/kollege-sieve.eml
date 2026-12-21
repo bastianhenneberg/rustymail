@@ -1,0 +1,23 @@
+Return-Path: <kollege@example.org>
+Delivered-To: us@example.org
+X-Spam-Status: No
+DKIM-Signature: v=1; a=rsa-sha256; s=s1; d=example.org; c=relaxed/relaxed; r=y;
+	h=Message-ID:Subject:To:From:Date; t=1797838333; bh=ueGerELs7GrEdHK9vxjHaup
+	CP+0VlInpyaY5+2coloo=; b=UHGTrMfIh1jJGqgDBn/bbzF9xbOfU5sSyh52jSy1y2Paq88xK6
+	wkT/DnNc2iqnk20j7ovk7SPmdQuAa0gRe1QfTSFctx9u2ohwLKVUXDUIVkcEOsLqNhhtIS0zWuW
+	dP8igwW/ODfStWVlODZUHgLYx5G+VFzkT/he10MHSDiCnQ8EXrAx8TbUxsnzCiuolfmce7poAVO
+	lR3Hxl3Mqrc2EcWR3+gLo7qcdtd9cW4U04nWKC+h6U23AoyPLbVRQ8Z8K8UMeO/ZWXpGNgLNHA1
+	YONB/b37l98JS2bL3AfIXN06ExpE2BtlQjoSK09/4Pa9B4I1nhCwyDKfrgOObfxxgDg==;
+Received: from localhost (localhost [127.0.0.1])
+	by mx.example.org (Stalwart SMTP) with LMTP id 4D18175FC400400;
+	Mon, 21 Dec 2026 07:32:13 +0000
+Authentication-Results: mx.example.org; dkim=pass header.d=bank.example header.s=s header.b=AAAAAAAA; spf=pass (mx.example.org: domain of postmaster@mx.bank.example designates 192.0.2.7 as permitted sender) smtp.helo=mx.bank.example; spf=pass (mx.example.org: domain of a@bank.example designates 192.0.2.7 as permitted sender) smtp.mailfrom=a@bank.example; iprev=pass policy.iprev=192.0.2.7; dmarc=pass header.from=bank.example policy.dmarc=none
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D18175FC000400;
+	Mon, 21 Dec 2026 07:32:13 +0000
+Date: Mon, 21 Dec 2026 07:32:13 +0000
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE kollege-sieve
+Message-ID: <kollege-sieve@x>
+

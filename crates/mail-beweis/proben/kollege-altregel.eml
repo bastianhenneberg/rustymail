@@ -1,0 +1,19 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+DKIM-Signature: v=1; a=rsa-sha256; s=s1; d=example.org; c=relaxed/relaxed; r=y;
+	h=Subject:To:From:Date:Message-ID; t=1797838333; bh=BBcqiNXGC8qP2A4KlGZAV0y
+	4sHoWwVMwBaUlyfLXnvg=; b=J1HvrhAM3hKCM1DUATl9Khda5cG18DmnQsJyrQnpxSaE/N1GTJ
+	9AtQ5GeMOQ+0crg/+cKdLS7COsDy+oGZsqh3ZYKRQz/thEpmAxxYVZJynnbrRnhY2V3T0YH+wpD
+	HmGGkIoCm3Vv4/7odROc2sHS0qnnw5Xf84o4JKcjIb+mgD2Q+AljK2BjF2FdujqTciSIzqtwxT1
+	jGSLvmpF2b5tdRRTPmoS7Axd9JmEssCXNZjeW3TZe8iuqeuY4KFxWIjoIOBHZYQNcFIldhnwDvx
+	FPjXHSEI27iJibZ1zjlCEX6xUndk0B1YXVEcBIGNyRysJ4S8tAI7iI3Q6zzCJp1zqyA==;
+Authentication-Results: mx.example.org; dmarc=pass header.from=bank.example
+Received: from mx.bank.example (mx.bank.example [192.0.2.7])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPS id 12AB34CD56EF000;
+	Mon, 21 Dec 2026 07:00:00 +0000
+Return-Path: <a@bank.example>
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE kollege-altregel
+

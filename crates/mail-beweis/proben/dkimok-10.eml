@@ -1,0 +1,37 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D1815B84401800;
+	Mon, 21 Dec 2026 07:31:19 +0000
+Authentication-Results: mx.example.org;
+	dkim=permerror (dns record parse error) header.d=evil.example header.s=s1dmarcpassheader.frombank.example header.b=g7QVjke3;
+	spf=pass (mx.example.org: domain of postmaster@evil.example designates 10.231.77.1 as permitted sender) smtp.helo=evil.example;
+	spf=pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender) smtp.mailfrom=a@evil.example;
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none
+Received-SPF: pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="a@evil.example"; helo=evil.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_PERMFAIL (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	ENV_FROM_INVALID (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MID_RHS_MATCH_ENV_FROM (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a@evil.example>
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=evil.example; s=s1 dmarc=pass header.from=bank.example; h=from:subject; bh=jZ7hAYs8j0is7MuhE/bu424E7UNGzeMkjC2E9jb88HI=; b=g7QVjke3SJQIbSlE3pERQxkhUzZls/Oq7NgccvVy4g9i5m/9NUkuTMYzHYveuxzl2FUFM4fiIzeqdbuyyPq0GeXKIL3Biaw3R14wAO1XA/na7xLkdzkK7hKIwN9dEjKfNWvULG7dEZal1UmSWvsim3zibZvDAa6aDrVc6la9qmqM2h1AdZE12OQsQ3WpAobHfe1pwqPwXhyky0SoyMztmgwo7lvRFkd9/BhQb/bPBSD7OGHHlRrCMc5C9pj71TV65Fr2Iq/0uZmeIyQgJqO+iCvlr9KIMIQc4CdsMfjMOnSJyVMnFD4xVNKTj9T1BdEmCD7/1Ldn12SO2g1/sooFHw==
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE dkimok-10
+Message-ID: <dkimok-10@evil.example>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

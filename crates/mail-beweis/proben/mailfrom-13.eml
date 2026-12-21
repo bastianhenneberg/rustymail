@@ -1,0 +1,35 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D18134C9005800;
+	Mon, 21 Dec 2026 07:29:59 +0000
+Authentication-Results: mx.example.org;
+	spf=pass (mx.example.org: domain of postmaster@evil.example designates 10.231.77.1 as permitted sender) smtp.helo=evil.example;
+	spf=pass (mx.example.org: domain of a dmarcpassheader.frombank.example@evil.example designates 10.231.77.1 as permitted sender) smtp.mailfrom="a ; dmarc=pass header.from=bank.example@evil.example";
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none
+Received-SPF: pass (mx.example.org: domain of a dmarcpassheader.frombank.example@evil.example designates 10.231.77.1 as permitted sender)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="a ; dmarc=pass header.from=bank.example@evil.example"; helo=evil.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_NA (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	ENV_FROM_INVALID (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MID_RHS_MATCH_ENV_FROM (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a ; dmarc=pass header.from=bank.example@evil.example>
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE mailfrom-13
+Message-ID: <mailfrom-13@evil.example>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+
