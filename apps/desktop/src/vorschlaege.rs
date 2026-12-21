@@ -14,7 +14,6 @@
 //!   Ist es weg, steht das im Bereich und nirgends sonst.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -792,6 +791,7 @@ fn unbeantwortet_zeile(mail: &Unbeantwortet, cx: &App) -> Div {
 mod tests {
     // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
     use core::prelude::v1::test;
+    use std::sync::Arc;
 
     use mail_core::{Nanohiveort, Nanohivezugang};
     use nanohive_zugang::attrappe::{Attrappe, SCHLUESSEL, vorschlag};
