@@ -153,6 +153,7 @@ impl Postfach {
                 );
             }
         }
+        self.nebenkonten.remove(&fertig.konto_id);
         self.konten_laden(window, cx);
         if gemeint || self.gewaehltes_konto.as_deref() == Some(fertig.konto_id.as_str()) {
             self.gewaehltes_gespraech = None;

@@ -56,6 +56,7 @@ mod browseranmeldung;
 mod editor;
 mod entwuerfe;
 mod farbschema;
+mod klappen;
 mod konto_einrichten;
 mod konto_passwort;
 mod lesetext;
@@ -1190,7 +1191,11 @@ struct Postfach {
     browserlaeufe: u64,
     konten: Vec<KontoAnsicht>,
     gewaehltes_konto: Option<String>,
+    /// Die Ordner des gewählten Kontos; die der übrigen: `nebenkonten`.
     ordner: Vec<OrdnerAnsicht>,
+    nebenkonten: klappen::Nebenkonten,
+    /// Welche Konten der Seitenleiste offen sind (`klappen.rs`).
+    klappen: klappen::Klappzustand,
     gewaehlter_ordner: Option<String>,
     threads: Vec<ThreadZeile>,
     gewaehltes_gespraech: Option<String>,
@@ -1355,6 +1360,10 @@ impl Postfach {
             konten: Vec::new(),
             gewaehltes_konto: None,
             ordner: Vec::new(),
+            nebenkonten: Default::default(),
+            klappen: klappen::Klappzustand::lesen_aus(&klappen::Klappzustand::datei(
+                &datenverzeichnis(),
+            )),
             gewaehlter_ordner: None,
             threads: Vec::new(),
             gewaehltes_gespraech: None,
@@ -1404,10 +1413,12 @@ impl Postfach {
             }),
             beobachtung: None,
             liste_bildlauf: UniformListScrollHandle::new(),
-            _fensteraktiv: cx.observe_window_activation(window, |dies, window, _cx| {
+            _fensteraktiv: cx.observe_window_activation(window, |dies, window, cx| {
                 if window.is_window_active() {
                     // Wer hinsieht, sieht die neue Post in der Liste.
                     dies.postmeldungen.verwerfen();
+                    // Was ohne Netz nicht kam, noch einmal versuchen.
+                    dies.nebenkonten_laden(window, cx);
                 }
                 if window.is_window_active()
                     && let Some(beobachtung) = &dies.beobachtung
@@ -1808,6 +1819,7 @@ impl Postfach {
         }
         if self.gewaehltes_konto.as_deref() != Some(gemeldet.konto_id.as_str()) {
             // Ein anderes Konto: Wählen öffnet dessen Eingang.
+            self.konto_klappen(&gemeldet.konto_id, true, window, cx);
             return self.konto_waehlen(gemeldet.konto_id, window, cx);
         }
         if self.gewaehlter_ordner.as_deref() != Some(gemeldet.ordner_id.as_str())
@@ -1930,7 +1942,7 @@ impl Postfach {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut zaehler = false;
+        let mut zaehler: Vec<String> = Vec::new();
         let mut liste = false;
         let mut gespraech = false;
         let mut geaenderte_ordner: Vec<String> = Vec::new();
@@ -1966,7 +1978,9 @@ impl Postfach {
                     continue;
                 }
                 let eigenes = self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
-                zaehler |= eigenes;
+                if !zaehler.contains(&konto_id) {
+                    zaehler.push(konto_id);
+                }
                 liste |= self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str());
                 gespraech |= self.gespraech_ordner.as_deref() == Some(ordner_id.as_str());
                 if eigenes && !geaenderte_ordner.contains(&ordner_id) {
@@ -1974,8 +1988,8 @@ impl Postfach {
                 }
             }
         }
-        if zaehler {
-            self.ordner_auffrischen(window, cx);
+        for konto_id in zaehler {
+            self.zahlen_auffrischen(konto_id, window, cx);
         }
         if liste {
             self.liste_nachladen(window, cx);
@@ -2236,6 +2250,7 @@ impl Postfach {
                     if keins && dies.einstellungen.is_none() {
                         dies.einstellungen_oeffnen(None, window, cx);
                     }
+                    dies.nebenkonten_abgleichen(window, cx);
                 }
                 // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
                 // die bei einem Fehlschlag leer bleibt, sieht aus wie ein
@@ -2246,11 +2261,32 @@ impl Postfach {
     }
 
     fn konto_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.konto_waehlen_mit(id, None, window, cx)
+    }
+
+    /// Wählt ein Konto und öffnet `ziel`, ohne Angabe den Eingang.
+    fn konto_waehlen_mit(
+        &mut self,
+        id: String,
+        ziel: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(kern) = self.kern.clone() else {
             return;
         };
+        self.konto_zeigen(&id);
+        self.ordner_beiseite();
+        if self.gewaehltes_konto.as_ref() != Some(&id) {
+            // Die Ordner des alten Kontos können sichtbar bleiben; keiner
+            // davon ist jetzt noch der offene.
+            self.gewaehlter_ordner = klappen::zu_oeffnen(self.ordner_von(&id), ziel.as_deref());
+            self.threads.clear();
+            self.ablage.auswahl.clear();
+        }
         self.gewaehltes_konto = Some(id.clone());
-        self.ordner.clear();
+        let vorher = self.gewaehlter_ordner.clone();
+        let angefragt = id.clone();
         // Treffer aus dem vorigen Konto gehören nicht zum neuen.
         self.suche_beenden(window, cx);
         // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
@@ -2264,18 +2300,31 @@ impl Postfach {
             window,
             cx,
             async move { kern.ordner(id).await.map_err(|fehler| fehler.to_string()) },
-            |dies, ergebnis, window, cx| match ergebnis {
+            move |dies, ergebnis, window, cx| match ergebnis {
+                // Inzwischen ein anderes Konto gewählt: Die Liste gehört in
+                // die Seitenleiste, öffnen darf sie nichts mehr.
+                _ if dies.gewaehltes_konto.as_ref() != Some(&angefragt) => {
+                    if let Ok(ordner) = ergebnis {
+                        dies.nebenkonten
+                            .insert(angefragt, klappen::Nebenordner::Da(ordner));
+                    }
+                }
                 Ok(ordner) => {
                     tracing::info!(anzahl = ordner.len(), "Ordnerliste da");
                     // Den Eingang gleich öffnen. Niemand startet ein
-                    // Mailprogramm, um danach den Eingang anzuklicken.
-                    let eingang = ordner
-                        .iter()
-                        .find(|o| o.rolle == Ordnerrolle::Eingang)
-                        .map(|o| o.id.clone());
+                    // Mailprogramm, um danach den Eingang anzuklicken. Hat
+                    // während des Ladens jemand selbst einen Ordner geöffnet,
+                    // bleibt es dabei.
+                    let selbst_geoeffnet = dies.gewaehlter_ordner != vorher;
+                    let oeffnen = (!selbst_geoeffnet)
+                        .then(|| klappen::zu_oeffnen(&ordner, ziel.as_deref()))
+                        .flatten();
                     dies.ordner = ordner;
-                    dies.laedt = false;
-                    if let Some(id) = eingang {
+                    dies.nebenkonten.remove(&angefragt);
+                    if !selbst_geoeffnet {
+                        dies.laedt = false;
+                    }
+                    if let Some(id) = oeffnen {
                         dies.gesendet_faellig = true;
                         dies.ordner_waehlen(id, window, cx);
                     } else {
@@ -2985,18 +3034,23 @@ impl Postfach {
     /// Die Zahlen an den Ordnern nachziehen — aus der eigenen Datenbank,
     /// nicht vom Server. Die Ordnerliste selbst bleibt, wie sie ist.
     fn ordner_auffrischen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+        if let Some(konto) = self.gewaehltes_konto.clone() {
+            self.zahlen_auffrischen(konto, window, cx);
+        }
+    }
+
+    fn zahlen_auffrischen(&mut self, konto: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
             return;
         };
+        let angefragt = konto.clone();
         self.im_kern(
             window,
             cx,
             async move { kern.ungelesen_zaehlen(konto).await },
-            |dies, ergebnis, _window, cx| {
+            move |dies, ergebnis, _window, cx| {
                 if let Ok(je_ordner) = ergebnis {
-                    for ordner in &mut dies.ordner {
-                        ordner.ungelesen = je_ordner.get(&ordner.id).copied().unwrap_or(0);
-                    }
+                    dies.zahlen_setzen(&angefragt, &je_ordner);
                     cx.notify();
                 }
             },
@@ -3666,6 +3720,8 @@ impl Postfach {
                         dies.felder
                             .passwort
                             .update(cx, |feld, cx| feld.set_value("", window, cx));
+                        // Der Server kann ein anderer sein.
+                        dies.nebenkonten.remove(&id);
                         dies.konten_laden(window, cx);
                         dies.signatur_laden(id.clone(), window, cx);
                         // Neues Konto oder das offene: Ordner neu lesen. Der
@@ -3785,26 +3841,57 @@ impl Postfach {
             let id = konto.id.clone();
             let anmelden = matches!(konto.gesundheit, Gesundheit::AnmeldungNoetig { .. });
             let kaputt = anmelden || matches!(konto.gesundheit, Gesundheit::Kaputt { .. });
+
+            let aufgeklappt = self.klappen.offen(&konto.id);
+            // Sein offener Ordner ist nicht zu sehen: Dann zeigt der Kopf,
+            // in welchem Konto man ist.
+            let hier = gewaehlt && !aufgeklappt && !offen;
+            let ungelesen = if aufgeklappt {
+                0
+            } else {
+                self.konto_ungelesen(&konto.id)
+            };
+            let klappknopf = self.klappknopf(nummer, konto, cx);
             let theme = cx.theme();
 
             let kopf = h_flex()
                 .id(("konto", nummer))
                 .h(px(26.0))
-                .px_2()
+                .pl_1()
+                .pr_2()
                 .gap_1p5()
                 .items_center()
                 .rounded_md()
                 .cursor_pointer()
-                .hover(|stil| stil.bg(theme.list_hover))
+                .when(hier, |kopf| kopf.bg(theme.list_active))
+                .when(!hier, |kopf| kopf.hover(|stil| stil.bg(theme.list_hover)))
+                .child(klappknopf)
                 .child(
                     div()
                         .flex_1()
                         .truncate()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.muted_foreground)
+                        .text_color(if hier {
+                            theme.foreground
+                        } else {
+                            theme.muted_foreground
+                        })
                         .child(konto.beschriftung.clone()),
                 )
+                .when(ungelesen > 0, |kopf| {
+                    kopf.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if hier {
+                                theme.foreground
+                            } else {
+                                farbschema::zahl_ungelesen(theme)
+                            })
+                            .child(ungelesen.to_string()),
+                    )
+                })
                 .when(kaputt, |kopf| {
                     kopf.child(
                         Icon::new(Symbol::TriangleAlert)
@@ -3816,6 +3903,7 @@ impl Postfach {
                     if dies.einstellungen.is_some() {
                         dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
                     }
+                    dies.konto_klappen(&id, true, window, cx);
                     dies.konto_waehlen(id.clone(), window, cx)
                 }));
 
@@ -3837,13 +3925,12 @@ impl Postfach {
                 );
             }
 
-            if gewaehlt {
-                if self.laedt && self.ordner.is_empty() {
-                    gruppe = gruppe.child(div().px_2().py_1().child(leise("lädt…", cx)));
+            if aufgeklappt {
+                if let Some(text) = self.ordner_ersatztext(&konto.id) {
+                    gruppe = gruppe.child(div().px_2().py_1().child(leise(text, cx)));
                 }
-                let mut reihe: Vec<(usize, &OrdnerAnsicht)> =
-                    self.ordner.iter().enumerate().collect();
-                reihe.sort_by(|(_, a), (_, b)| {
+                let mut reihe: Vec<&OrdnerAnsicht> = self.ordner_von(&konto.id).iter().collect();
+                reihe.sort_by(|a, b| {
                     ordner_rang(&a.rolle)
                         .cmp(&ordner_rang(&b.rolle))
                         .then_with(|| {
@@ -3852,7 +3939,7 @@ impl Postfach {
                                 .cmp(&b.beschriftung.to_lowercase())
                         })
                 });
-                for (stelle, ordner) in reihe {
+                for ordner in reihe {
                     let ordner_offen =
                         !offen && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
                     // Entwürfe zählt man, gelesen oder nicht; überall sonst
@@ -3862,9 +3949,9 @@ impl Postfach {
                         Ordnerrolle::Gesendet | Ordnerrolle::Papierkorb => 0,
                         _ => ordner.ungelesen,
                     };
-                    let id = ordner.id.clone();
+                    let (konto_id, id) = (konto.id.clone(), ordner.id.clone());
                     let zeile = self.seitenzeile(
-                        ElementId::from(("ordner", stelle)),
+                        ElementId::from(SharedString::from(format!("ordner-{id}"))),
                         ordner_symbol(&ordner.rolle),
                         ordner_anzeigename(ordner),
                         zahl,
@@ -3873,10 +3960,7 @@ impl Postfach {
                     );
                     gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
                         move |dies, _, window, cx| {
-                            if dies.einstellungen.is_some() {
-                                dies.einstellungen_schliessen(cx);
-                            }
-                            dies.ordner_waehlen(id.clone(), window, cx)
+                            dies.ordner_angeklickt(konto_id.clone(), id.clone(), window, cx)
                         },
                     )));
                 }
