@@ -28,6 +28,12 @@ use crate::{Postfach, Symbol};
 /// So lange steht „Rückgängig" unter der Liste.
 const RUECKGAENGIG_SICHTBAR: Duration = Duration::from_secs(15);
 
+/// Ein anderer Ordner desselben Kontos (`<Konto>/<Pfad>`).
+fn darf_ablegen(von: &str, nach: &str) -> bool {
+    let konto = |id: &str| id.split_once('/').map(|(konto, _)| konto.to_owned());
+    von != nach && konto(von) == konto(nach)
+}
+
 /// Was beim Ziehen mitfliegt.
 #[derive(Clone, Debug)]
 pub(crate) struct Gezogen {
@@ -198,7 +204,8 @@ impl Postfach {
     }
 
     /// Macht eine Ordnerzeile der Seitenleiste zum Ablageort. Nicht für den
-    /// Ordner, aus dem gezogen wird, und nicht für „Schlummern": Dorthin
+    /// Ordner, aus dem gezogen wird, nicht für die eines anderen Kontos
+    /// (dorthin verschiebt der Kern nichts) und nicht für „Schlummern": Dorthin
     /// gehört eine Zeit, und die gibt das Schlummern-Menü.
     pub(crate) fn ablageort(
         &self,
@@ -217,7 +224,7 @@ impl Postfach {
         zeile
             .can_drop(move |wert, _window, _cx| {
                 wert.downcast_ref::<Gezogen>()
-                    .is_some_and(|gezogen| gezogen.ordner_id != pruefen)
+                    .is_some_and(|gezogen| darf_ablegen(&gezogen.ordner_id, &pruefen))
             })
             .drag_over::<Gezogen>(move |stil, _, _, _| {
                 stil.bg(leuchten).border_1().border_color(rand)
@@ -937,6 +944,13 @@ mod tests {
 
     fn zeit(text: &str) -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339(text).unwrap()
+    }
+
+    #[test]
+    fn abgelegt_wird_nur_im_selben_konto() {
+        assert!(darf_ablegen("a/INBOX", "a/Archiv/2026"));
+        assert!(!darf_ablegen("a/INBOX", "a/INBOX"));
+        assert!(!darf_ablegen("a/INBOX", "b/INBOX"));
     }
 
     #[test]

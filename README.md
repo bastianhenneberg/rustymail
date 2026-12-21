@@ -609,6 +609,14 @@ anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzu
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 
+**Seitenleiste** (Desktop, `klappen.rs`): Jedes Konto klappt über den Pfeil an
+seinem Kopf auf und zu, gleich welches gewählt ist. Ein Klick auf den Kopf wählt
+das Konto und klappt es auf, zu geht es nur über den Pfeil. Zugeklappt steht am
+Kopf, wie viele Mails im Eingang ungelesen sind. Der Zustand steht je Konto in
+`<Datenverzeichnis>/seitenleiste`. Beim Start holt die App die Ordnerlisten aller
+Konten; abgeglichen wird weiter nur das gewählte, die Zahlen der anderen sind
+also vom letzten Abgleich.
+
 **Farbschema** (Einstellungen → Darstellung → Farbschema): „Standard“ (Vorgabe)
 oder „Bienenstock“ mit Honig als Akzent, beide hell und dunkel. Die Wahl steht
 in `<Datenverzeichnis>/farbschema`. In „Bienenstock“ heißt Honig: hier handeln,
