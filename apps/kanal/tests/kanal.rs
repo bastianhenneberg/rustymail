@@ -141,6 +141,15 @@ impl Aufbau {
         Laufend(Some(laufzeit))
     }
 
+    /// Wartet, bis die Zusage von nanohive beim Dienst angekommen ist. Die
+    /// Attrappe kennt die Mail schon vorher.
+    async fn abgehakt(&self, id: &str) {
+        bis("die Zusage", || {
+            self.ablage.ist_uebergeben(KONTO, id).unwrap()
+        })
+        .await;
+    }
+
     /// Reicht eine Mail durch und gibt eine Antwort darauf frei.
     async fn freigabe(&self, nanohive: &Attrappe, aktion: &str) {
         let id = self.postfach.mail("Frage", "Wann?");
@@ -176,8 +185,10 @@ async fn jede_mail_kommt_einmal_und_in_reihenfolge() {
     aufbau.postfach.mail("2", "kurz");
     let dienst = aufbau.starten();
     bis("zwei Mails", || nanohive.betreffe().len() == 2).await;
-    aufbau.postfach.mail("3", "kurz");
+    let dritte = aufbau.postfach.mail("3", "kurz");
     bis("die dritte", || nanohive.betreffe() == ["1", "2", "3"]).await;
+    // Stirbt der Dienst vor der Zusage, kommt sie zu Recht noch einmal.
+    aufbau.abgehakt(&dritte).await;
     dienst.abstuerzen();
     aufbau.postfach.mail("4", "in der Pause");
     let _dienst = aufbau.starten();
@@ -382,10 +393,7 @@ async fn zu_gross_heisst_gekuerzt_und_dann_beiseite() {
     let uebergaben = nanohive.uebergaben();
     assert_eq!(uebergaben[0].ziel, uebergaben[1].ziel);
     assert_eq!(uebergaben[1].koerper["truncated"], true);
-    bis("die Zusage", || {
-        aufbau.ablage.ist_uebergeben(KONTO, &gekuerzte).unwrap()
-    })
-    .await;
+    aufbau.abgehakt(&gekuerzte).await;
     dienst.abstuerzen();
 
     nanohive.stoeren(Stoerung::Status(413, None));
@@ -405,9 +413,10 @@ async fn eine_abgelehnte_mail_haelt_die_naechste_nicht_auf() {
     let nanohive = aufbau.attrappe().await;
     nanohive.stoeren(Stoerung::Status(422, None));
     let abgelehnte = aufbau.postfach.mail("1", "x");
-    aufbau.postfach.mail("2", "x");
+    let zweite = aufbau.postfach.mail("2", "x");
     let dienst = aufbau.starten();
     bis("die zweite", || nanohive.betreffe() == ["2"]).await;
+    aufbau.abgehakt(&zweite).await;
     dienst.abstuerzen();
     let _dienst = aufbau.starten();
     runden().await;
