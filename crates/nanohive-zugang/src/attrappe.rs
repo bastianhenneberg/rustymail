@@ -83,6 +83,14 @@ impl Attrappe {
         Self::starten(Ort::Lokal(port), Lauscher::Tcp(lauscher))
     }
 
+    /// Auf genau diesem Port. `None`, wenn dort schon jemand lauscht.
+    pub async fn auf_port(port: u16) -> Option<Self> {
+        let lauscher = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .ok()?;
+        Some(Self::starten(Ort::Lokal(port), Lauscher::Tcp(lauscher)))
+    }
+
     fn starten(ort: Ort, lauscher: Lauscher) -> Self {
         let zustand = Arc::new(Mutex::new(Zustand {
             rechte: vec!["read".into(), "refuse".into()],

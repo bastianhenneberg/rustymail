@@ -61,6 +61,10 @@ chrono = "0.4"
 # kam ueber llvmpipe. Langsamer, aber es startet.
 gpui-kit = "=0.13.0"
 
+[dev-dependencies]
+# Ein gespieltes nanohive für die Tests der Vorschläge.
+nanohive-zugang = { workspace = true, features = ["attrappe"] }
+
 # Nur auf dem Mac: GPUI übersetzt seine Metal-Shader sonst schon beim Bauen
 # mit `xcrun metal`, und das gibt es nur mit einem vollen Xcode (nicht mit
 # den Command Line Tools). Mit `runtime_shaders` übersetzt das System sie

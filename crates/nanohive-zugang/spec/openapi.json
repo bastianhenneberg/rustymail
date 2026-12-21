@@ -10,7 +10,8 @@
   "servers": [
     {
       "url": "http://127.0.0.1:7878",
-      "description": "On the computer nanohive runs on."
+      "description": "On the computer nanohive runs on. An app there connects to the Unix socket x-unix-socket names, if nanohive serves one, and never sends its key to the port instead: while nanohive is down any program can listen there. The socket has the requests of this file and no other, takes any host name, and lies where nanohive's --app-socket says; the usual path is given.",
+      "x-unix-socket": "/run/nanohive-app/nanohive.sock"
     }
   ],
   "security": [

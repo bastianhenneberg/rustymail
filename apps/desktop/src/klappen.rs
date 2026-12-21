@@ -311,6 +311,7 @@ impl Postfach {
         if self.einstellungen.is_some() {
             self.einstellungen_schliessen(cx);
         }
+        self.vorschlaege.offen = false;
         if self.gewaehltes_konto.as_ref() == Some(&konto_id) {
             self.ordner_waehlen(ordner_id, window, cx);
         } else {

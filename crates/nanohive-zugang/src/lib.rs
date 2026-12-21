@@ -8,9 +8,8 @@
 //! **Freigeben kann sie nicht**, und das ist Absicht: Dafür verlangt nanohive
 //! künftig einen Beweis, dass ein Mensch am Gerät sitzt.
 //!
-//! **Offen: Woher die App ihren Schlüssel bekommt.** Er ist hier ein
-//! Parameter ([`Schluessel`]). Wer ihn anlegt und wo er liegt, ist noch nicht
-//! entschieden.
+//! Der Schlüssel ist hier ein Parameter ([`Schluessel`]). nanohive legt ihn an;
+//! wo er liegt, ist Sache der Plattform (Desktop: der Schlüsselbund).
 
 pub mod anzeige;
 #[cfg(feature = "attrappe")]

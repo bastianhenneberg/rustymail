@@ -12,6 +12,10 @@ default = []
 # mail-core. Nie in einem Release-Build.
 attrappe = ["dep:tokio"]
 
+[[example]]
+name = "gespielt"
+required-features = ["attrappe"]
+
 [dependencies]
 # Der eine HTTP-Klient mit unserem Krypto-Anbieter, und SHA-256.
 mail-proto.workspace = true
@@ -26,4 +30,4 @@ tokio = { workspace = true, features = ["io-util", "net", "rt"], optional = true
 [dev-dependencies]
 nanohive-zugang = { path = ".", features = ["attrappe"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-std", "macros", "rt-multi-thread"] }
