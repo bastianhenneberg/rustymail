@@ -454,3 +454,81 @@ fn nur_ein_gemessener_schreiber_hat_einen_namen() {
         assert_eq!(Schreiber::aus_name(name), None);
     }
 }
+
+/// Der Zeilenleser für sich: was ein Feld ist und was die Zeilen ungültig
+/// macht.
+#[test]
+fn die_zeilen_werden_streng_gelesen() {
+    let gelesen = |roh: &[u8]| {
+        felder(roh).map(|felder| {
+            felder
+                .into_iter()
+                .map(|(name, wert)| format!("{name}={wert}"))
+                .collect::<Vec<_>>()
+        })
+    };
+    let gilt = |roh: &[u8], erwartet: &[&str]| {
+        assert_eq!(gelesen(roh).unwrap(), erwartet, "{}", roh.escape_ascii());
+    };
+    gilt(
+        b"A: 1\r\nB:2 \t\r\n\t 3 \r\n\r\nkein Feld",
+        &["a=1", "b=2 3"],
+    );
+    gilt(b"A: 1\nB: 2\n\nC: 3", &["a=1", "b=2"]);
+    gilt(
+        "A: \u{a0}1\u{b}\n \u{3000}2\u{85}".as_bytes(),
+        &["a=\u{a0}1\u{b} \u{3000}2\u{85}"],
+    );
+    // Unter `Received-SPF` schreibt der Absender, das wird nicht gelesen.
+    gilt(
+        b"A: 1\nReceived-SPF: x\nkein Feld\n\xff",
+        &["a=1", "received-spf=x"],
+    );
+    for ungueltig in [
+        &b" 1\nA: 2"[..],
+        b"\t1\nA: 2",
+        b"A: 1\nkein Feld\nB: 2",
+        b"A: \xff",
+        b"A: 1\n \xff",
+        b"\xff: 1",
+        b": 1",
+        b"A : 1",
+        b"A\t: 1",
+        b"A\x0b: 1",
+        b"A\x7f: 1",
+        "\u{a0}A: 1".as_bytes(),
+        "\u{e4}: 1".as_bytes(),
+    ] {
+        assert_eq!(gelesen(ungueltig), None, "{}", ungueltig.escape_ascii());
+    }
+}
+
+/// Dasselbe am echten Kopf: Eine Fortsetzung ohne Feld davor beweist nichts,
+/// und was unter den Zeilen des Servers steht, macht seinen Beweis nicht
+/// ungültig.
+#[test]
+fn streng_gelesen_werden_nur_die_zeilen_des_servers() {
+    let gilt = |roh: &[u8]| Headers::of(roh).prove_by(Schreiber::Stalwart, WIR, LADEN);
+    let echt = probe("echt-shop").into_bytes();
+    assert!(gilt(&echt));
+    assert!(!gilt(&[b" x\r\n", echt.as_slice()].concat()));
+
+    let ab = b"\nReturn-Path:";
+    let ort = echt.windows(ab.len()).position(|f| f == ab).unwrap() + 1;
+    for fremd in [&b"kein Feld\r\n"[..], b"X: \xff\r\n", b": x\r\n"] {
+        assert!(gilt(&[&echt[..ort], fremd, &echt[ort..]].concat()));
+    }
+}
+
+/// `header.from` gilt nur ohne Anführungszeichen, auch wenn darin genau die
+/// gefragte Domain steht.
+#[test]
+fn header_from_in_anfuehrungszeichen_ist_nicht_die_form_des_servers() {
+    let zeile = |von: &str| {
+        mit_ergebnissen(&format!(
+            "{WIR}; {HELO}; {UMSCHLAG}; {IPREV}; dmarc=pass header.from={von} policy.dmarc=none"
+        ))
+    };
+    assert!(beweist(&zeile("shop.example"), LADEN));
+    assert!(!beweist(&zeile("\"shop.example\""), LADEN));
+}

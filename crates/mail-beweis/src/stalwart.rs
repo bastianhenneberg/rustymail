@@ -2,7 +2,7 @@
 //!
 //! Stalwart schreibt `dmarc` als letztes Ergebnis, hinter Werte, die der
 //! Absender wählt, und die ganze Zeile **unter** sein eigenes `Received`.
-//! [`Headers::prove`] lässt beides nicht gelten, und das bleibt so: Es gibt
+//! `prove` in `trust.rs` lässt beides nicht gelten, und das bleibt so: Es gibt
 //! Server, die solche Werte roh abschreiben. Hier gilt nur die Form, die
 //! Stalwart 1.2.4 nachweislich schreibt (gemessen am 21.12.2026, `proben/`):
 //!
@@ -13,12 +13,16 @@
 //!   `Received`, `Authentication-Results`, `Received-SPF`.
 //!
 //! Jede Abweichung heißt: kein Beweis. Gelesen wird Zeichen für Zeichen nach
-//! RFC 8601, Abschnitt 2.2, nie nach Teilstrings gesucht.
+//! RFC 8601, Abschnitt 2.2, nie nach Teilstrings gesucht. Schon die Zeilen
+//! liest [`felder`] selbst: `trust::Headers::of` übergeht, was kein Feld ist,
+//! und gleicht fremde Zeichen an.
 //!
-//! **Zwei Voraussetzungen kann keine Mail zeigen:**
+//! **Voraussetzungen am Server kann keine Mail zeigen** (alle im README unter
+//! `--empfangsserver`). Die wichtigsten:
 //!
-//! 1. Der Server schreibt `Authentication-Results` auf Port 25 (Vorgabe).
-//!    Sonst rückt die Zeile des Absenders an deren Stelle.
+//! 1. Der Server schreibt `Authentication-Results` und `Received-SPF` auf jedem
+//!    Port, der Fremde annimmt (Vorgabe: nur Port 25). Sonst rücken die Zeilen
+//!    des Absenders an deren Stelle.
 //! 2. **Jede Domain mit Konten auf dem Server signiert mit DKIM.** Bei
 //!    angemeldeten Absendern (465, 587, JMAP) schreibt Stalwart in der Vorgabe
 //!    weder `Received` noch Ergebnisse; wer ein Konto hat, kann beide selbst
@@ -33,7 +37,7 @@
 //! angemeldeten Absendern (`addReceivedHeader`), entfiele das Risiko
 //! (`proben-angemeldet/`); so ist er nicht eingestellt.
 
-use crate::{Headers, Hop};
+use crate::{Headers, trust};
 
 /// Was Stalwart bei der Zustellung über das eigene `Received` setzt. Steht
 /// dort etwas anderes, kam die Mail nicht über Port 25 herein: `Return-Path`
@@ -53,8 +57,44 @@ impl Schreiber {
     }
 }
 
+/// Name in Kleinbuchstaben und Wert auf einer Zeile, das oberste Feld zuerst.
+pub(crate) type Felder = Vec<(String, String)>;
+
+/// Die Felder von oben bis zum ersten `Received-SPF`; darunter schreibt der
+/// Absender. `None`, sobald bis dahin etwas nicht nach RFC 5322, Abschnitt 2.2,
+/// dasteht: Bytes, die kein UTF-8 sind, eine Zeile, die weder Feld noch
+/// Fortsetzung ist, oder ein Feldname, der nicht aus sichtbarem ASCII besteht.
+/// Leerraum sind nur Leerzeichen und Tab, alles andere gehört zum Wert.
+pub(crate) fn felder(roh: &[u8]) -> Option<Felder> {
+    const LEERRAUM: [char; 2] = [' ', '\t'];
+    let mut felder = Felder::new();
+    for zeile in roh.split(|byte| *byte == b'\n') {
+        let zeile = std::str::from_utf8(zeile.strip_suffix(b"\r").unwrap_or(zeile)).ok()?;
+        if zeile.is_empty() {
+            break;
+        }
+        if zeile.starts_with(LEERRAUM) {
+            let (_, wert) = felder.last_mut()?;
+            wert.push(' ');
+            wert.push_str(zeile.trim_matches(LEERRAUM));
+            continue;
+        }
+        let (name, wert) = zeile.split_once(':')?;
+        if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return None;
+        }
+        let name = name.to_ascii_lowercase();
+        let zuletzt = name == "received-spf";
+        felder.push((name, wert.trim_matches(LEERRAUM).to_owned()));
+        if zuletzt {
+            break;
+        }
+    }
+    Some(felder)
+}
+
 impl Headers {
-    /// Wie [`Headers::prove`], für einen ausdrücklich genannten Schreiber:
+    /// Wie [`prove`](trust::Headers::prove), für einen ausdrücklich genannten Schreiber:
     /// ob `receiver` per DMARC bewiesen hat, dass die Mail von `domain`
     /// kommt. Die Voraussetzungen stehen im Kopf von `stalwart.rs`.
     pub fn prove_by(&self, schreiber: Schreiber, receiver: &str, domain: &str) -> bool {
@@ -65,7 +105,8 @@ impl Headers {
 
     fn von_stalwart(&self, receiver: &str, domain: &str) -> Option<()> {
         let mut felder = self
-            .0
+            .streng
+            .as_ref()?
             .iter()
             .skip_while(|(name, _)| UEBER_RECEIVED.contains(&name.as_str()));
         // Unmittelbar untereinander: Weiter unten schreibt der Absender.
@@ -88,9 +129,11 @@ impl Headers {
 /// `ESMTPSA`, nach RFC 6531 auch `UTF8SMTPA`, `UTF8SMTPSA`) heißt, dass jemand
 /// angemeldet war: Dann stammt alles darunter von diesem Absender.
 fn angenommen(received: &str, receiver: &str) -> Option<()> {
-    // Der Name nach `from` steht roh da. `Hop::of` lässt nur Zeilen mit einem
+    // Der Name nach `from` steht roh da. `Hop::of` in `trust.rs` lässt nur Zeilen mit einem
     // einzigen `by` durch, also ist es das des Servers.
-    Hop::of(received)?;
+    if !trust::nennt_genau_einen_server(received) {
+        return None;
+    }
     let (_, server) = received.rsplit_once(" by ")?;
     let rest = server
         .strip_prefix(receiver)?
@@ -169,6 +212,11 @@ impl<'a> Leser<'a> {
         while self.nimm(" ").is_some() {
             let name = self.name()?;
             self.nimm("=")?;
+            // Diesen Wert zitiert Stalwart nie. Mit Escapes gelesen, wäre er
+            // nicht die Domain, die dasteht.
+            if name == "header.from" && self.0.starts_with('"') {
+                return None;
+            }
             werte.push((name, self.wert()?));
         }
         Some(Ergebnis {
