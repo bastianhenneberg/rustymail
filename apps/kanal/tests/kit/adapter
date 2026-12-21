@@ -15,7 +15,7 @@ if [ ! -e "$CHANNEL_HOME/eingerichtet" ]; then
     echo
   } >"$CHANNEL_HOME/konto"
   kanal konto einrichten "$CHANNEL_HOME/konto"
-  kanal konto an "$adresse" --vorhandene
+  kanal konto an "$adresse" --vorhandene --ohne-marke
   touch "$CHANNEL_HOME/eingerichtet"
 fi
 exec "$RUSTYMAIL_KANAL" --daten "$daten" --socket "$CHANNEL_SOCKET" --takt 1 dienst

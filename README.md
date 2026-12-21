@@ -316,11 +316,21 @@ private Notiz am Konto (IMAP METADATA, RFC 5464, Eintrag
 `/private/vendor/rustymail/abholer`). Im Postfach erscheint nichts, kein Ordner
 und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
 
-- Der Dienst fragt `marke_gilt` **vor jeder Runde**. Das Protokoll kennt kein
-  „nur schreiben, wenn leer“: Schalten zwei Geräte gleichzeitig ein, gilt, wer
-  zuletzt schrieb, und das andere merkt es erst bei dieser Frage.
+- Der Dienst fragt `marke_gilt` **vor jeder Runde und unmittelbar vor jeder
+  Übergabe**. Das Protokoll kennt kein „nur schreiben, wenn leer“: Schalten zwei
+  Geräte gleichzeitig ein, gilt, wer zuletzt schrieb, und das andere merkt es
+  erst bei dieser Frage.
+- **Übergabestand** (`uebergabestand.rs`, #11714). Neben der Marke hinterlegt
+  jedes Gerät unter `stand-<Kennung>`, was es schon weitergab: die UIDVALIDITY,
+  die nächste UID, offene UID-Bereiche und die UIDs, bei denen es unklar ist.
+  Sonst steht nichts darin. Die Marke selbst wird nach dem Setzen nie neu
+  geschrieben; sonst könnte das alte Gerät die des neuen überschreiben. Wer
+  übernimmt, nennt in seiner Marke die Vorgänger (`vorgaenger`, höchstens vier).
+  Marken ohne das Feld bleiben lesbar.
 - Kann der Server kein METADATA, gibt es keine Marke: Stand `Unbekannt`,
-  `marke_gilt` sagt immer ja. Das gilt auch für jedes JMAP-Konto.
+  `marke_gilt` sagt ohne Kennung immer ja. Das gilt auch für jedes JMAP-Konto.
+  Hat ein Gerät eine Kennung und der Server plötzlich kein METADATA mehr, ist
+  das ein Fehler, kein Ja.
 - Ein Fehler heißt nie „aus“ und nie „kann nicht“. Dann wird nichts
   weitergereicht.
 
@@ -386,8 +396,25 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
   Die ersten drei stammen aus dem Quelltext von Stalwart 1.2.4 und sind nicht
   am Server gemessen.
 - **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
-  fragt sie vor jeder Runde und beim Warten jede Minute. Fehlt sie, schaltet er
-  das Konto aus und schreibt sie nie von selbst neu.
+  fragt sie vor jeder Runde und vor jeder Übergabe, auch vor jedem neuen
+  Versuch. Fehlt sie, schaltet er das Konto aus und schreibt sie nie von selbst
+  neu.
+- **Übernehmen** (`konto an --uebernehmen`, #11714). Das neue Gerät beginnt erst
+  nach **drei Minuten**: Eine Antwort auf die Frage nach der Marke gilt
+  höchstens 95 Sekunden, eine Übergabe dauert höchstens 60. Danach gibt das alte
+  sicher nichts mehr weiter; der Übersetzer prüft die Rechnung in `abholer.rs`.
+  Gezählt wird die Wanduhr, denn `Instant` steht unter Linux im Ruhezustand
+  still. Dann holt der Dienst nach, was das alte Gerät offen ließ. Bei welcher
+  Mail niemand weiß, ob nanohive sie schon hat, gibt er sie nicht noch einmal
+  weiter; `status` nennt sie. Hinterließ das alte Gerät nichts, etwa in einer
+  Fassung vor #11714, gilt Vorhandenes als erledigt, und `status` sagt auch das.
+  Deshalb erst das alte Gerät aktualisieren, dann übernehmen.
+- **Ohne Marke** (Server ohne METADATA, jedes JMAP-Konto) schaltet `konto an`
+  nur mit `--ohne-marke` ein. Ein zweites Gerät merkt dort niemand. Was schon
+  läuft, läuft nach dem Update weiter; `status` warnt.
+- **Preis.** Eine Runde ohne Post kostet so viel wie vorher. Je Mail sind es
+  acht IMAP-Befehle statt vier: Marke fragen und Stand hinterlegen, jeweils mit
+  `CAPABILITY`. Ist nanohive nicht da, fragt der Dienst jede Sekunde.
 - **Genau einmal.** Eine Mail ist erst nach der Zusage von nanohive abgehakt;
   bis dahin kommt sie mit derselben Id (SHA-256 der rohen Mail) wieder. Eine
   Antwort wird höchstens einmal abgelegt. Stirbt der Dienst dabei, sieht er
@@ -427,7 +454,9 @@ gespieltes nanohive laufen, das jede Anfrage gegen
 `tests/daten/openapi.json` prüft, eine Kopie aus nanohive 0.10.0.
 `apps/kanal/scripts/gegen-greenmail.sh` lässt ihn gegen nanohives eigenen
 Prüfstand laufen (`nanohive channel test`); dafür braucht es das Programm
-`nanohive`, docker oder podman und openssl.
+`nanohive`, docker oder podman und openssl. `apps/kanal/scripts/gegen-dovecot.sh`
+lässt zwei Geräte am selben Postfach eines echten Dovecot übernehmen, mitten in
+einer Runde und nach einem Ruhezustand; das dauert gut drei Minuten.
 
 ## Vorschläge aus nanohive in der App (#11715)
 

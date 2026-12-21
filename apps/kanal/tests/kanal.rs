@@ -13,7 +13,7 @@ use hilfe::attrappe::{Attrappe, MAX_TEXT, Stoerung};
 use hilfe::testpostfach::{ADRESSE, KONTO, MARKE, Testpostfach};
 use mail_core::Antwortablage;
 use mail_core::eingang::Eingangsstelle;
-use rustymail_kanal::ablage::{Ablage, kontoname};
+use rustymail_kanal::ablage::{Ablage, Uebernahme, jetzt_ms, kontoname};
 use rustymail_kanal::dienst::{Dienst, RUNDE_FRIST};
 use rustymail_kanal::nanohive::Nanohive;
 use rustymail_kanal::postfach::{Postfach, Postfachfehler};
@@ -141,6 +141,15 @@ impl Aufbau {
         Laufend(Some(laufzeit))
     }
 
+    /// Wartet, bis die Zusage von nanohive beim Dienst angekommen ist. Die
+    /// Attrappe kennt die Mail schon vorher.
+    async fn abgehakt(&self, id: &str) {
+        bis("die Zusage", || {
+            self.ablage.ist_uebergeben(KONTO, id).unwrap()
+        })
+        .await;
+    }
+
     /// Reicht eine Mail durch und gibt eine Antwort darauf frei.
     async fn freigabe(&self, nanohive: &Attrappe, aktion: &str) {
         let id = self.postfach.mail("Frage", "Wann?");
@@ -176,8 +185,10 @@ async fn jede_mail_kommt_einmal_und_in_reihenfolge() {
     aufbau.postfach.mail("2", "kurz");
     let dienst = aufbau.starten();
     bis("zwei Mails", || nanohive.betreffe().len() == 2).await;
-    aufbau.postfach.mail("3", "kurz");
+    let dritte = aufbau.postfach.mail("3", "kurz");
     bis("die dritte", || nanohive.betreffe() == ["1", "2", "3"]).await;
+    // Stirbt der Dienst vor der Zusage, kommt sie zu Recht noch einmal.
+    aufbau.abgehakt(&dritte).await;
     dienst.abstuerzen();
     aufbau.postfach.mail("4", "in der Pause");
     let _dienst = aufbau.starten();
@@ -382,10 +393,7 @@ async fn zu_gross_heisst_gekuerzt_und_dann_beiseite() {
     let uebergaben = nanohive.uebergaben();
     assert_eq!(uebergaben[0].ziel, uebergaben[1].ziel);
     assert_eq!(uebergaben[1].koerper["truncated"], true);
-    bis("die Zusage", || {
-        aufbau.ablage.ist_uebergeben(KONTO, &gekuerzte).unwrap()
-    })
-    .await;
+    aufbau.abgehakt(&gekuerzte).await;
     dienst.abstuerzen();
 
     nanohive.stoeren(Stoerung::Status(413, None));
@@ -405,9 +413,10 @@ async fn eine_abgelehnte_mail_haelt_die_naechste_nicht_auf() {
     let nanohive = aufbau.attrappe().await;
     nanohive.stoeren(Stoerung::Status(422, None));
     let abgelehnte = aufbau.postfach.mail("1", "x");
-    aufbau.postfach.mail("2", "x");
+    let zweite = aufbau.postfach.mail("2", "x");
     let dienst = aufbau.starten();
     bis("die zweite", || nanohive.betreffe() == ["2"]).await;
+    aufbau.abgehakt(&zweite).await;
     dienst.abstuerzen();
     let _dienst = aufbau.starten();
     runden().await;
@@ -688,4 +697,245 @@ async fn was_er_nicht_kennt_meldet_er_als_gescheitert() {
         assert!(nanohive.aktion(aktion).1.is_some(), "{aktion} ohne Grund");
     }
     assert!(aufbau.postfach.zustand().abgelegt.is_empty());
+}
+
+/// Eine Frage je Runde und eine je Mail, unmittelbar vor der Übergabe.
+#[tokio::test(flavor = "multi_thread")]
+async fn wechselt_die_marke_mitten_in_der_runde_geht_keine_mail_mehr_hinaus() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    let mails: Vec<_> = (1..=4)
+        .map(|n| aufbau.postfach.mail(&n.to_string(), "x"))
+        .collect();
+    aufbau.postfach.zustand().wechselt_nach = Some((3, "fremde".into()));
+    let _dienst = aufbau.starten();
+    bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+    runden().await;
+    assert_eq!(nanohive.betreffe(), ["1", "2"]);
+    assert!(aufbau.ablage.ist_uebergeben(KONTO, &mails[1]).unwrap());
+    let zustand = aufbau.postfach.zustand();
+    let stand = &zustand.staende[MARKE];
+    assert_eq!(stand.offen, [(2, 3)], "dritte und vierte (gezählt ab 0)");
+    assert!(stand.unklar.is_empty(), "sie ging nie hinaus");
+}
+
+/// Eine Mail, die wartet, darf nach dem Wechsel auch beim nächsten Versuch
+/// nicht hinaus.
+#[tokio::test(flavor = "multi_thread")]
+async fn auch_vor_jeder_wiederholung_fragt_er_nach_der_marke() {
+    for (stoerung, unklar) in [
+        (Stoerung::Status(503, Some(1)), false),
+        (Stoerung::AbbruchNachher, true),
+        (Stoerung::Status(500, Some(1)), true),
+    ] {
+        let aufbau = Aufbau::neu();
+        let nanohive = aufbau.attrappe().await;
+        nanohive.stoeren(stoerung);
+        aufbau.postfach.mail("1", "x");
+        let _dienst = aufbau.starten();
+        bis("der Versuch", || !nanohive.uebergaben().is_empty()).await;
+        aufbau.postfach.zustand().marke = Some("fremde".into());
+        bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+        runden().await;
+        assert_eq!(nanohive.uebergaben().len(), 1, "{stoerung:?}");
+        let zustand = aufbau.postfach.zustand();
+        let stand = &zustand.staende[MARKE];
+        let (offen, unklare) = if unklar { (0, 1) } else { (1, 0) };
+        assert_eq!(stand.offen.len(), offen, "{stoerung:?}");
+        assert_eq!(stand.unklar.len(), unklare, "{stoerung:?}");
+    }
+}
+
+/// Ist nanohive gar nicht zu erreichen, ist die Mail sicher nicht dort, auch
+/// nach vielen Versuchen.
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_nanohive_bleibt_die_mail_fuer_das_naechste_geraet_offen() {
+    let mut aufbau = Aufbau::neu();
+    aufbau.frist = Duration::from_millis(300);
+    let nanohive = aufbau.attrappe().await;
+    let _dienst = aufbau.starten();
+    bis("der Zustand", || !nanohive.zustand().konten.is_empty()).await;
+    drop(nanohive);
+    std::fs::remove_file(aufbau.socket()).unwrap();
+    aufbau.postfach.mail("1", "x");
+    // Die Runde hängt dabei mehrmals und beginnt neu.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(aufbau.protokoll.zeilen("WARN", "hängt").len() > 1);
+    aufbau.postfach.zustand().marke = Some("fremde".into());
+    bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+    bis("der letzte Stand", || {
+        let zustand = aufbau.postfach.zustand();
+        zustand.staende[MARKE].offen == [(0, 0)]
+    })
+    .await;
+}
+
+/// Stirbt der Dienst beim Übergeben und ist nach dem Neustart abgelöst, weiß
+/// niemand, ob nanohive die Mail hat. Das neue Gerät muss es erfahren.
+#[tokio::test(flavor = "multi_thread")]
+async fn nach_einem_absturz_bleibt_die_mail_unterwegs_unklar() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Haengt);
+    aufbau.postfach.mail("1", "x");
+    aufbau.postfach.mail("2", "x");
+    let dienst = aufbau.starten();
+    bis("der Versuch", || !nanohive.uebergaben().is_empty()).await;
+    dienst.abstuerzen();
+    aufbau.postfach.zustand().marke = Some("fremde".into());
+    let _dienst = aufbau.starten();
+    bis("aus", || !aufbau.ablage.konto(KONTO).unwrap().unwrap().an).await;
+    runden().await;
+    let zustand = aufbau.postfach.zustand();
+    let stand = &zustand.staende[MARKE];
+    assert_eq!(
+        (stand.unklar.as_slice(), stand.offen.as_slice()),
+        (&[0][..], &[(1, 1)][..])
+    );
+}
+
+/// Ein stilles Postfach kostet nichts außer der Frage nach der Marke.
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_neue_post_wird_kein_stand_geschrieben() {
+    let aufbau = Aufbau::neu();
+    let _nanohive = aufbau.attrappe().await;
+    let _dienst = aufbau.starten();
+    bis("viele Runden", || aufbau.postfach.zustand().gefragt > 5).await;
+    assert_eq!(aufbau.postfach.zustand().geschriebene_staende, 1);
+    aufbau.postfach.mail("1", "x");
+    runden().await;
+    // Einer vor der Übergabe, einer danach.
+    assert_eq!(aufbau.postfach.zustand().geschriebene_staende, 3);
+}
+
+/// Der Befehl `konto an --uebernehmen` auf einem zweiten Gerät am selben
+/// Postfach, mit kürzerer Wartezeit.
+async fn uebernehmen(alt: &Aufbau, wartet_ms: i64, vorgaenger: &str) -> Aufbau {
+    let neu = Aufbau {
+        postfach: alt.postfach.clone(),
+        ..Aufbau::aus()
+    };
+    neu.postfach.zustand().marke = Some("neue-marke".into());
+    let mut stelle = Eingangsstelle::default();
+    neu.postfach.neue(KONTO, &mut stelle).await.unwrap();
+    for mail in stelle.offen.clone() {
+        stelle.erledigt(&mail);
+    }
+    let uebernahme = Uebernahme {
+        ab: jetzt_ms() + wartet_ms,
+        geraet: "laptop".into(),
+        erbt: Some(vec![vorgaenger.into()]),
+    };
+    neu.ablage
+        .uebernehmen(KONTO, Some("neue-marke"), None, &stelle, Some(&uebernahme))
+        .unwrap();
+    neu
+}
+
+/// Zwei Geräte, zwei nanohives, ein Postfach. Das zweite übernimmt, während
+/// das erste mitten in einer Runde ist.
+#[tokio::test(flavor = "multi_thread")]
+async fn uebernehmen_mitten_in_der_runde_verdoppelt_und_verliert_nichts() {
+    let alt = Aufbau::neu();
+    let altes_nanohive = alt.attrappe().await;
+    altes_nanohive.stoeren(Stoerung::Status(503, Some(1)));
+    for n in 1..=6 {
+        alt.postfach.mail(&n.to_string(), "x");
+    }
+    let _alter_dienst = alt.starten();
+    bis("die erste hängt", || {
+        !altes_nanohive.uebergaben().is_empty()
+    })
+    .await;
+    // Die Marke wechselt, wenn die dritte Mail an der Reihe ist.
+    alt.postfach.zustand().wechselt_nach = Some((2, "neue-marke".into()));
+    bis("die zweite", || altes_nanohive.betreffe() == ["1", "2"]).await;
+    let neu = uebernehmen(&alt, 1000, MARKE).await;
+    alt.postfach.mail("7", "nach dem Übernehmen");
+    let neues_nanohive = neu.attrappe().await;
+    let _neuer_dienst = neu.starten();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(neues_nanohive.uebergaben().is_empty(), "es wartet noch");
+
+    bis("der Rest", || {
+        neues_nanohive.betreffe() == ["3", "4", "5", "6", "7"]
+    })
+    .await;
+    runden().await;
+    assert_eq!(altes_nanohive.betreffe(), ["1", "2"]);
+    assert_eq!(neues_nanohive.uebergaben().len(), 5);
+    let konto = neu.ablage.konto(KONTO).unwrap().unwrap();
+    assert_eq!(konto.erbt, None);
+    assert!(konto.hinweis.unwrap().contains("nachholt: 4"));
+    let zustand = neu.postfach.zustand();
+    let staende: Vec<_> = zustand.staende.keys().collect();
+    assert_eq!(staende, ["neue-marke"], "der alte ist aufgeräumt");
+}
+
+/// Verstummt das alte Gerät beim Übergeben, zeigt das neue die eine Mail an
+/// und holt die übrigen nach.
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_unklare_mail_wird_angezeigt_und_nicht_noch_einmal_weitergegeben() {
+    let alt = Aufbau::neu();
+    let altes_nanohive = alt.attrappe().await;
+    altes_nanohive.stoeren(Stoerung::Haengt);
+    alt.postfach.mail("1", "x");
+    alt.postfach.mail("2", "x");
+    let dienst = alt.starten();
+    bis("der Versuch", || !altes_nanohive.uebergaben().is_empty()).await;
+    dienst.abstuerzen();
+
+    let neu = uebernehmen(&alt, 0, MARKE).await;
+    let neues_nanohive = neu.attrappe().await;
+    let _dienst = neu.starten();
+    bis("die zweite", || neues_nanohive.betreffe() == ["2"]).await;
+    runden().await;
+    assert_eq!(neues_nanohive.uebergaben().len(), 1);
+    let beiseite = neu.ablage.beiseite(KONTO).unwrap();
+    assert_eq!(beiseite.len(), 1);
+    assert!(beiseite[0].grund.contains("„laptop“"), "{beiseite:?}");
+}
+
+/// Etwa von einer Fassung, die noch nichts hinterlegte.
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_stand_gilt_vorhandenes_als_erledigt_und_status_sagt_es() {
+    let alt = Aufbau::aus();
+    alt.postfach.mail("1", "x");
+    let neu = uebernehmen(&alt, 0, "unbekannte").await;
+    let nanohive = neu.attrappe().await;
+    let _dienst = neu.starten();
+    neu.postfach.mail("2", "x");
+    bis("die neue", || nanohive.betreffe() == ["2"]).await;
+    let hinweis = neu.ablage.konto(KONTO).unwrap().unwrap().hinweis.unwrap();
+    assert!(hinweis.contains("nicht bekannt"), "{hinweis}");
+}
+
+/// Ein Konto, das schon läuft, bleibt nach dem Update nicht stehen, auch wenn
+/// sein Server nur die Marke annimmt und keinen Stand.
+#[tokio::test(flavor = "multi_thread")]
+async fn ohne_uebergabestand_beim_server_geht_es_weiter() {
+    let aufbau = Aufbau::neu();
+    aufbau.postfach.zustand().ohne_staende = true;
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.mail("1", "x");
+    aufbau.postfach.mail("2", "x");
+    let _dienst = aufbau.starten();
+    bis("beide", || nanohive.betreffe() == ["1", "2"]).await;
+    assert!(!aufbau.protokoll.zeilen("WARN", "Übergabestand").is_empty());
+}
+
+/// Eingeschaltet ohne Marke, bevor es dafür eine Bestätigung brauchte.
+#[tokio::test(flavor = "multi_thread")]
+async fn ein_bestand_ohne_marke_laeuft_nach_dem_update_weiter() {
+    let aufbau = Aufbau::aus();
+    aufbau
+        .ablage
+        .einschalten(KONTO, None, None, &Eingangsstelle::default())
+        .unwrap();
+    aufbau.postfach.zustand().marke = None;
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+    assert!(aufbau.postfach.zustand().staende.is_empty());
 }

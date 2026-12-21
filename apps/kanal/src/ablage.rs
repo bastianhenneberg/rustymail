@@ -9,7 +9,7 @@
 //! deshalb eine Nummer, und wer den Eingang fortschreibt, nennt sie. Passt
 //! sie nicht mehr, ändert sich nichts, und die Antwort ist `false`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use mail_beweis::Schreiber;
 use mail_core::eingang::{Eingangsmail, Eingangsrunde, Eingangsstelle};
 pub use mail_core::konto::kontoname;
+use mail_core::uebergabestand::Unklare;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -25,9 +26,10 @@ use serde::{Deserialize, Serialize};
 const ANTWORT_BLEIBT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
 /// Die Wanderungen in ihrer Reihenfolge. Eine bestehende nie ändern.
-const WANDERUNGEN: [&str; 2] = [
+const WANDERUNGEN: [&str; 3] = [
     include_str!("schema/001_anfang.sql"),
     include_str!("schema/002_schreiber.sql"),
+    include_str!("schema/003_uebernahme.sql"),
 ];
 
 pub type Ergebnis<T> = rusqlite::Result<T>;
@@ -53,6 +55,22 @@ pub struct Kanalkonto {
     pub stand: Option<String>,
     pub stand_grund: Option<String>,
     pub stand_am: Option<i64>,
+    /// Vorher holt dieses Gerät nicht ab (Unix-Millisekunden).
+    pub ab: Option<i64>,
+    /// Die Marken, deren Reste noch nachzuholen sind.
+    pub erbt: Option<Vec<String>>,
+    /// Von welchem Gerät übernommen.
+    pub vorgeraet: Option<String>,
+    pub hinweis: Option<String>,
+}
+
+/// Was beim Übernehmen von einem anderen Gerät dazukommt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Uebernahme {
+    pub ab: i64,
+    pub geraet: String,
+    /// `None`: Es ist nichts nachzuholen.
+    pub erbt: Option<Vec<String>>,
 }
 
 impl Kanalkonto {
@@ -200,19 +218,35 @@ impl Ablage {
         zeuge: Option<(&str, &str)>,
         stelle: &Eingangsstelle,
     ) -> Ergebnis<()> {
+        self.uebernehmen(konto_id, marke, zeuge, stelle, None)
+    }
+
+    /// Wie [`Ablage::einschalten`], aber ein anderes Gerät holte bis eben ab.
+    pub fn uebernehmen(
+        &self,
+        konto_id: &str,
+        marke: Option<&str>,
+        zeuge: Option<(&str, &str)>,
+        stelle: &Eingangsstelle,
+        uebernahme: Option<&Uebernahme>,
+    ) -> Ergebnis<()> {
         self.schreiben(|schritt| {
             schritt.execute(
                 "UPDATE konten SET an = 1, einschaltung = einschaltung + 1, seit = ?2,
                      aus_grund = NULL, marke = ?3,
                      empfangsserver = coalesce(?4, empfangsserver),
-                     schreiber = coalesce(?5, schreiber)
+                     schreiber = coalesce(?5, schreiber),
+                     ab = ?6, erbt = ?7, vorgeraet = ?8, hinweis = NULL
                  WHERE konto_id = ?1",
                 params![
                     konto_id,
                     jetzt_ms(),
                     marke,
                     zeuge.map(|z| z.0),
-                    zeuge.map(|z| z.1)
+                    zeuge.map(|z| z.1),
+                    uebernahme.map(|u| u.ab),
+                    uebernahme.and_then(|u| Some(u.erbt.as_ref()?.join(","))),
+                    uebernahme.map(|u| &u.geraet),
                 ],
             )?;
             stelle_schreiben(schritt, konto_id, stelle)
@@ -329,6 +363,55 @@ impl Ablage {
             }
             Ok(true)
         })
+    }
+
+    /// Das Nachholen ist geklärt: Offen ist, was in `stelle` steht, und die
+    /// unklaren liegen beiseite.
+    pub fn erbe_antreten(
+        &self,
+        konto_id: &str,
+        einschaltung: i64,
+        stelle: &Eingangsstelle,
+        unklare: &[Unklare],
+        grund: &str,
+        hinweis: &str,
+    ) -> Ergebnis<bool> {
+        self.schreiben(|schritt| {
+            if !gilt(schritt, konto_id, einschaltung)? {
+                return Ok(false);
+            }
+            stelle_schreiben(schritt, konto_id, stelle)?;
+            for unklare in unklare {
+                schritt.execute(
+                    "INSERT INTO beiseite (konto_id, am, betreff, grund) VALUES (?1, ?2, ?3, ?4)",
+                    params![konto_id, jetzt_ms(), unklare.betreff, grund],
+                )?;
+            }
+            schritt.execute(
+                "UPDATE konten SET erbt = NULL, hinweis = ?2 WHERE konto_id = ?1",
+                [konto_id, hinweis],
+            )?;
+            Ok(true)
+        })
+    }
+
+    /// Gleich geht eine Anfrage mit dieser Mail hinaus.
+    pub fn unterwegs_merken(&self, konto_id: &str, kennung: &str) -> Ergebnis<()> {
+        self.schreiben(|schritt| {
+            schritt.execute(
+                "UPDATE offene SET unterwegs = 1 WHERE konto_id = ?1 AND kennung = ?2",
+                [konto_id, kennung],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Die offenen, die nanohive vielleicht schon hat.
+    pub fn unterwegs(&self, konto_id: &str) -> Ergebnis<HashSet<String>> {
+        self.verbindung()
+            .prepare("SELECT kennung FROM offene WHERE konto_id = ?1 AND unterwegs")?
+            .query_map([konto_id], |zeile| zeile.get(0))?
+            .collect()
     }
 
     /// Diese Mail ist nicht mehr offen.
@@ -489,7 +572,8 @@ impl Ablage {
 }
 
 const KONTO_LESEN: &str = "SELECT konto_id, name, adresse, an, einschaltung, seit, aus_grund, \
-                           marke, empfangsserver, schreiber, stand, stand_grund, stand_am \
+                           marke, empfangsserver, schreiber, stand, stand_grund, stand_am, \
+                           ab, erbt, vorgeraet, hinweis \
                            FROM konten";
 
 fn als_konto(zeile: &rusqlite::Row<'_>) -> Ergebnis<Kanalkonto> {
@@ -507,6 +591,15 @@ fn als_konto(zeile: &rusqlite::Row<'_>) -> Ergebnis<Kanalkonto> {
         stand: zeile.get(10)?,
         stand_grund: zeile.get(11)?,
         stand_am: zeile.get(12)?,
+        ab: zeile.get(13)?,
+        erbt: zeile.get::<_, Option<String>>(14)?.map(|erbt| {
+            erbt.split(',')
+                .filter(|kennung| !kennung.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }),
+        vorgeraet: zeile.get(15)?,
+        hinweis: zeile.get(16)?,
     })
 }
 

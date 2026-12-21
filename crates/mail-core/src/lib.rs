@@ -49,6 +49,7 @@ pub mod suche;
 #[cfg(test)]
 mod testpostfach;
 pub mod tresor;
+pub mod uebergabestand;
 mod versand;
 pub mod vorschlaege;
 pub mod ziehen;
@@ -69,7 +70,7 @@ pub use konto::{
     Anmeldeart, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
     Verschluesselung,
 };
-pub use marke::{Einschaltung, Marke, Markenstand};
+pub use marke::{Einschaltung, Marke, Markenstand, UEBERNAHME_WARTET};
 pub use registrierung::Anbieter;
 pub use rueckweg::Rueckweg;
 pub use schreiben::{

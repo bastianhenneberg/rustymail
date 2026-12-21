@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 /// So lange darf eine Antwort dauern. Die Frage nach Aktionen wartet die
 /// Hälfte davon.
-const ANTWORT_FRIST: Duration = Duration::from_secs(60);
+pub const ANTWORT_FRIST: Duration = Duration::from_secs(60);
 const AUF_AKTIONEN_WARTEN: u64 = 30;
 
 /// Pause, wenn nanohive nicht da ist, und wenn es scheitert, ohne zu sagen,
@@ -103,7 +103,11 @@ pub enum Uebergabe {
     /// nanohive nimmt sie so nie.
     Abgelehnt(String),
     /// Dieselbe Nachricht nach dieser Pause noch einmal.
-    Spaeter(Duration),
+    Spaeter {
+        pause: Duration,
+        /// Ob nanohive sie trotzdem haben kann.
+        vielleicht_da: bool,
+    },
 }
 
 struct Antwort {
@@ -114,9 +118,15 @@ struct Antwort {
 enum Versuch {
     Antwort(Antwort),
     /// nanohive hat gerade keinen Platz oder scheitert.
-    Voll(Duration),
-    /// Keine Antwort. Ob die Anfrage ankam, ist offen.
-    Verloren,
+    Voll {
+        pause: Duration,
+        vielleicht_da: bool,
+    },
+    /// Keine Antwort. `vielleicht_da`: Ob die Anfrage ankam, ist offen. Sonst
+    /// kam nicht einmal eine Verbindung zustande.
+    Verloren {
+        vielleicht_da: bool,
+    },
 }
 
 impl Nanohive {
@@ -165,8 +175,17 @@ impl Nanohive {
     pub async fn uebergeben(&self, konto: &str, id: &str, nachricht: &Value) -> Uebergabe {
         let pfad = format!("/v0/accounts/{konto}/messages/{id}");
         match self.versuchen(Method::PUT, &pfad, Some(nachricht)).await {
-            Versuch::Verloren => Uebergabe::Spaeter(NICHT_DA),
-            Versuch::Voll(pause) => Uebergabe::Spaeter(pause),
+            Versuch::Verloren { vielleicht_da } => Uebergabe::Spaeter {
+                pause: NICHT_DA,
+                vielleicht_da,
+            },
+            Versuch::Voll {
+                pause,
+                vielleicht_da,
+            } => Uebergabe::Spaeter {
+                pause,
+                vielleicht_da,
+            },
             Versuch::Antwort(Antwort { status, koerper }) => match status {
                 StatusCode::CREATED | StatusCode::OK => Uebergabe::Genommen,
                 StatusCode::PAYLOAD_TOO_LARGE => Uebergabe::ZuGross,
@@ -245,8 +264,8 @@ impl Nanohive {
         loop {
             let pause = match self.versuchen(art.clone(), pfad, koerper).await {
                 Versuch::Antwort(antwort) => return (antwort, verloren),
-                Versuch::Voll(pause) => pause,
-                Versuch::Verloren => {
+                Versuch::Voll { pause, .. } => pause,
+                Versuch::Verloren { .. } => {
                     verloren = true;
                     NICHT_DA
                 }
@@ -275,7 +294,12 @@ impl Nanohive {
                 self.da(true, "");
                 let pause = pause.unwrap_or(SCHEITERT).max(NICHT_DA);
                 tracing::warn!(%status, ?pause, "nanohive hat gerade keinen Platz");
-                Versuch::Voll(pause)
+                Versuch::Voll {
+                    pause,
+                    // Der Vertrag sagt es nur für 503 zu: „Keep it and send it
+                    // again“.
+                    vielleicht_da: status != StatusCode::SERVICE_UNAVAILABLE,
+                }
             }
             Ok((status, _, koerper)) => {
                 self.da(true, "");
@@ -283,7 +307,9 @@ impl Nanohive {
             }
             Err(fehler) => {
                 self.da(false, &mit_ursachen(&fehler));
-                Versuch::Verloren
+                Versuch::Verloren {
+                    vielleicht_da: !fehler.is_connect(),
+                }
             }
         }
     }
