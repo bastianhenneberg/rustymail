@@ -1,0 +1,27 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+DKIM-Signature: v=1; a=rsa-sha256; s=s1; d=example.org; c=relaxed/relaxed; r=y;
+	h=From:To:Date:Subject:Message-ID; t=1797843173; bh=7WAJGW3mDgWH0sF2D9LBa61
+	7VJT6byjmSHnMAhqwDPs=; b=x0Gt0yFKwuRwaIX1ClqeidhFKLpx8vVS8AAs6631J7LS+1Malr
+	I6GcF1BEapXADFgkuVviSO5F+sezGnxOOECLp3cABoJ5Hwzd+HoY1jCNu3Ag7nxAj1KGTm78Q2b
+	lZbk8DOjt5q3qemTASjyZSDTXxtdVzkE8rC/PtQ7H39ZwEFeQJFyOhWHOxEzeX+oWZ1vzFqQ/0g
+	t1L36JRdSACkj5tp2Xfonju59FCMLJ9BDIjp6e6OPDU+cy6y0hbkvmAQMA3hZpiAcv/3Sw04qgY
+	9PQbohfZLUqTxOOazFqp55ZMoH6pntST8gRyZKuOzqc8K9mvoAqbFJICOxuWZc9/9Zw==;
+Received: from mx.bank.example (mx.bank.example [192.0.2.7])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPS id 12AB34CD56EF000;
+	Mon, 21 Dec 2026 07:00:00 +0000
+Authentication-Results: mx.example.org;
+	dkim=pass header.d=bank.example header.s=s header.b=AAAAAAAA;
+	spf=pass (mx.example.org: domain of postmaster@mx.bank.example designates 192.0.2.7 as permitted sender) smtp.helo=mx.bank.example;
+	spf=pass (mx.example.org: domain of a@bank.example designates 192.0.2.7 as permitted sender) smtp.mailfrom=a@bank.example;
+	iprev=pass policy.iprev=192.0.2.7;
+	dmarc=pass header.from=bank.example policy.dmarc=none
+Received-SPF: pass (mx.example.org: domain of a@bank.example designates 192.0.2.7 as permitted sender)
+	receiver=mx.example.org; client-ip=192.0.2.7; envelope-from="a@bank.example"; helo=mx.bank.example;
+X-Spam-Result: DMARC_POLICY_ALLOW (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a@bank.example>
+DKIM-Signature: v=1; a=rsa-sha256; d=example.org; s=s1; h=From; bh=AA==; b=AA==
+From: Anna <a@bank.example>
+

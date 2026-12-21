@@ -352,10 +352,11 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
   kennt: Bewiesen würde dort kein echter Absender, wohl aber ein gefälschter,
   den jemand mit einem Konto auf demselben Server schickt. Die Regel für
   Stalwart steht in `mail-beweis` bereit (`Headers::prove_by` mit
-  `Schreiber::Stalwart`); der Dienst benutzt sie noch nicht. Auch sie gilt
-  nur, wenn der Server sein `Received` bei angemeldeten Absendern schreibt
-  (`addReceivedHeader` auf `true`, nicht die Vorgabe), und nur für Mails, die
-  danach ankamen.
+  `Schreiber::Stalwart`); der Dienst benutzt sie noch nicht. Auch sie
+  setzt voraus, dass **jede Domain mit Konten auf dem Server mit DKIM
+  signiert**. Hat eine Domain keinen aktiven Schlüssel, kann jedes ihrer Konten
+  sich als beliebiger Absender ausgeben, und keine Mail zeigt das. Beim Anlegen
+  einer Domain und beim Wechsel eines Schlüssels also prüfen.
 - **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
   fragt sie vor jeder Runde und beim Warten jede Minute. Fehlt sie, schaltet er
   das Konto aus und schreibt sie nie von selbst neu.

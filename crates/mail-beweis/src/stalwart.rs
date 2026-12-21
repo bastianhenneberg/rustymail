@@ -19,11 +19,19 @@
 //!
 //! 1. Der Server schreibt `Authentication-Results` auf Port 25 (Vorgabe).
 //!    Sonst rückt die Zeile des Absenders an deren Stelle.
-//! 2. Der Server schreibt sein `Received` auch bei angemeldeten Absendern
-//!    (`addReceivedHeader` auf `true`; in der Vorgabe nur auf Port 25). Ohne
-//!    das bringt jeder mit einem Konto auf dem Server beide Zeilen selbst mit,
-//!    und nichts verrät es sicher. Mit der Einstellung steht darüber eine Zeile
-//!    `with ESMTPSA`, und eine solche Mail ist nie bewiesen.
+//! 2. **Jede Domain mit Konten auf dem Server signiert mit DKIM.** Bei
+//!    angemeldeten Absendern (465, 587, JMAP) schreibt Stalwart in der Vorgabe
+//!    weder `Received` noch Ergebnisse; wer ein Konto hat, kann beide selbst
+//!    mitbringen. Nur die `DKIM-Signature`, die der Server darübersetzt,
+//!    verrät es. Der Absender kann sie nicht verhindern: Ihr Fehlen hängt nur
+//!    an der Domain und ihrem Schlüssel (`proben-dkim/`).
+//!
+//! **Das Restrisiko:** Hat eine Domain keinen aktiven Schlüssel (nie angelegt,
+//! gelöscht, stillgelegt), kann jedes ihrer Konten sich als beliebiger Absender
+//! ausgeben, und keine Mail zeigt das. Wer eine Domain anlegt oder Schlüssel
+//! wechselt, muss es prüfen. Schriebe der Server sein `Received` auch bei
+//! angemeldeten Absendern (`addReceivedHeader`), entfiele das Risiko
+//! (`proben-angemeldet/`); so ist er nicht eingestellt.
 
 use crate::{Headers, Hop};
 
