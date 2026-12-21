@@ -175,10 +175,18 @@ macro_rules! mit_sitzung {
             if sperre.is_none() {
                 *sperre = Some(backend.anmelden().await?);
             }
+            // Für die Dauer des Befehls herausgenommen. Lässt der Aufrufer
+            // den Future fallen (Frist, Abbruch), geht die Sitzung mit ihrer
+            // halb gelesenen Antwort verloren, statt gemerkt zu bleiben. Sonst
+            // liest der nächste Befehl den Rest des abgebrochenen als seine
+            // Antwort: APPEND scheiterte daran mit „could not append mail to
+            // mailbox“, auf GreenMail, Dovecot und Stalwart (Bug #1963).
+            let mut gehalten = sperre.take().expect("eben gesetzt");
             let ergebnis = {
-                let $sitzung: &mut Sitzung = sperre.as_mut().expect("eben gesetzt");
+                let $sitzung: &mut Sitzung = &mut gehalten;
                 async $arbeit.await
             };
+            *sperre = Some(gehalten);
             match backend.nach_befehl(&mut sperre, ergebnis, $wiederholen, erster_versuch) {
                 Weiter::Fertig(ergebnis) => break ergebnis,
                 Weiter::Nochmal => erster_versuch = false,
