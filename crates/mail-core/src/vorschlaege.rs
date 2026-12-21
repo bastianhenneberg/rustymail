@@ -17,9 +17,9 @@
 //!   Verweise daraus. Der Wert eines Feldes gehört in einen eigenen Rahmen,
 //!   sonst kann sein Text wie ein weiteres Feld aussehen.
 //!
-//! **Offen (#11715):** Woher die App ihren Zugangsschlüssel bekommt. Bis das
-//! entschieden ist, gibt ihn die Plattform bei jedem Start mit
-//! ([`Kern::nanohive_verbinden`]); der Kern legt ihn nirgends ab.
+//! Den Zugangsschlüssel gibt die Plattform bei jedem Start mit
+//! ([`Kern::nanohive_verbinden`]); der Kern legt ihn nirgends ab. Auf dem
+//! Desktop liegt er im Schlüsselbund.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

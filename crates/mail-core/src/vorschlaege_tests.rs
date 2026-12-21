@@ -340,6 +340,30 @@ async fn ist_nanohive_weg_bleibt_der_letzte_stand_und_nichts_wird_entschieden() 
     ));
 }
 
+/// Auf nanohives Port lauscht jemand, der jeden Schlüssel nähme. Ist er hier
+/// schon belegt, antwortete beim Ausweichen jener, und der Fehler wäre ein
+/// anderer.
+#[tokio::test]
+async fn fehlt_der_socket_wird_kein_port_versucht() {
+    let aufbau = Aufbau::neu().await;
+    let fremd = Attrappe::auf_port(7878).await;
+    let zugang = Nanohivezugang {
+        ort: Nanohiveort::Socket {
+            pfad: aufbau._ordner.path().join("weg.sock").display().to_string(),
+        },
+        schluessel: SCHLUESSEL.into(),
+    };
+    aufbau.kern.nanohive_verbinden(zugang).await.unwrap();
+    let weg = aufbau.kern.vorschlaege_abgleichen().await;
+    assert!(
+        matches!(weg, Err(Vorschlagsfehler::NichtErreichbar { .. })),
+        "{weg:?}"
+    );
+    if let Some(fremd) = fremd {
+        assert_eq!(fremd.anfragen(), Vec::<String>::new());
+    }
+}
+
 #[tokio::test]
 async fn bleibt_die_antwort_aus_ist_es_unklar_und_neu_lesen_klaert_es() {
     let (aufbau, id) = Aufbau::mit(vorschlag("abteilung", "Ja")).await;
