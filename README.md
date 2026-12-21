@@ -352,11 +352,32 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
   kennt: Bewiesen würde dort kein echter Absender, wohl aber ein gefälschter,
   den jemand mit einem Konto auf demselben Server schickt. Die Regel für
   Stalwart steht in `mail-beweis` bereit (`Headers::prove_by` mit
-  `Schreiber::Stalwart`); der Dienst benutzt sie noch nicht. Auch sie
-  setzt voraus, dass **jede Domain mit Konten auf dem Server mit DKIM
-  signiert**. Hat eine Domain keinen aktiven Schlüssel, kann jedes ihrer Konten
-  sich als beliebiger Absender ausgeben, und keine Mail zeigt das. Beim Anlegen
-  einer Domain und beim Wechsel eines Schlüssels also prüfen.
+  `Schreiber::Stalwart`); der Dienst benutzt sie noch nicht. Auch sie gilt nur,
+  solange der Server so eingestellt ist. Keine Mail zeigt es, wenn eine der
+  Voraussetzungen fehlt:
+  - **`Authentication-Results` und `Received-SPF` auf jedem Listener, der
+    Fremde annimmt.** Die Vorgabe schreibt sie nur auf Port 25
+    (`local_port == 25`). Nimmt ein anderer Port fremde Mail ohne diese Zeilen
+    an, kann jeder Fremde sie fälschen, und DKIM hilft dagegen nicht.
+  - **`mustMatchSender` bleibt `true`** (Vorgabe). Signiert wird nach der Domain
+    im `MAIL FROM`. Dürfte ein Konto dort eine fremde oder leere Adresse nennen,
+    fehlte die Signatur trotz Schlüssel.
+  - **`dkimSignDomain` bleibt in der Vorgabe**: signieren für jeden angemeldeten
+    Absender einer lokalen Domain.
+  - **`addReceivedHeader` bleibt in der Vorgabe**, also aus für angemeldete
+    Absender. Das ist der Stand, für den diese Liste gilt: Der Schutz vor den
+    eigenen Konten hängt damit allein an DKIM. (Für alle Ports eingeschaltet,
+    verriete schon das `Received` des Servers jedes eigene Konto.)
+  - **Jede Domain mit Konten auf dem Server hat einen aktiven DKIM-Schlüssel.**
+    Sonst kann jedes ihrer Konten sich als beliebiger Absender ausgeben. Beim
+    Anlegen einer Domain und beim Wechsel eines Schlüssels also prüfen, und zwar
+    an einer zugestellten Mail: Kann Stalwart einen Schlüssel nicht laden,
+    stellt es ohne Signatur zu und schreibt den Fehler nur ins Log.
+
+  Die letzten vier soll der Wächter des Dienstes prüfen (#11694, noch nicht
+  gebaut); bis dahin nach jedem Stalwart-Update und jeder neuen Domain von Hand.
+  Die ersten drei stammen aus dem Quelltext von Stalwart 1.2.4 und sind nicht
+  am Server gemessen.
 - **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
   fragt sie vor jeder Runde und beim Warten jede Minute. Fehlt sie, schaltet er
   das Konto aus und schreibt sie nie von selbst neu.
