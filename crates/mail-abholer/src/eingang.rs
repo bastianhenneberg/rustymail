@@ -13,22 +13,23 @@
 //!
 //! **Wer aufruft, speichert.** Hier steht nichts in der Datenbank. Der Ablauf:
 //!
-//! 1. Beim Einschalten [`Kern::eingang_vormerken`], das Ergebnis speichern.
-//! 2. Je Runde [`Kern::eingang_neue`], danach die Stelle speichern, und zwar
+//! 1. Beim Einschalten [`vormerken`], das Ergebnis speichern.
+//! 2. Je Runde [`neue`], danach die Stelle speichern, und zwar
 //!    in EINEM Schritt: Eine neue Marke ohne die neuen Offenen verliert Mails.
-//! 3. Je Mail in `offen`: [`Kern::eingang_lesen`], weiterreichen,
+//! 3. Je Mail in `offen`: [`lesen`], weiterreichen,
 //!    [`Eingangsstelle::erledigt`], speichern.
 //!
 //! Bricht es vor dem Speichern ab, kommt die Mail noch einmal, mit derselben
 //! [`Eingangspost::id`]. Daran erkennt der Empfänger sie wieder.
+//!
+//! Wer mit [`crate::regeln`] arbeitet, bekommt diesen Ablauf fertig.
 
 use std::collections::{HashMap, HashSet};
 
 use mail_proto::{Fundort, Kontobackend, Kopfzeilen, Rohfund, pruefsumme};
 
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::Kern;
-use crate::konto::Protokoll;
+use crate::postfach::{Anschluss, Eingangsort};
 
 /// So viele Kopfzeilen je Anfrage.
 const KOPFZEILEN_JE_ANFRAGE: usize = 200;
@@ -98,144 +99,127 @@ pub enum Eingangslesung {
     /// Gelöscht oder verschoben, seit die Runde sie fand.
     Weg,
     /// Die Kennung meint inzwischen eine fremde Mail. Erst die nächste Runde
-    /// ([`Kern::eingang_neue`]), dann weiter.
+    /// ([`neue`]), dann weiter.
     NeuNummeriert,
 }
 
-impl Kern {
-    /// Die Stelle beim Einschalten: Was jetzt im Eingang liegt, gilt als
-    /// erledigt.
-    pub async fn eingang_vormerken(&self, konto_id: &str) -> Ergebnis<Eingangsstelle> {
-        let backend = self.backend(konto_id)?;
-        let pfad = self.eingang_pfad(konto_id, &*backend).await?;
-        let liste = backend.kennungen(&pfad).await?;
-        let mails = mit_merkmal(&*backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
-        tracing::info!(konto_id, anzahl = mails.len(), "Eingang vorgemerkt");
-        Ok(Eingangsstelle {
-            pfad,
-            bestand: liste.uidvalidity,
-            marke: liste.marke,
-            offen: Vec::new(),
-            bekannte: mails
-                .into_iter()
-                .map(|mail| (mail.kennung, mail.merkmal))
-                .collect(),
-        })
+/// Die Stelle beim Einschalten: Was jetzt im Eingang liegt, gilt als erledigt.
+pub async fn vormerken(anschluss: &Anschluss) -> Ergebnis<Eingangsstelle> {
+    let backend = anschluss.backend.as_ref();
+    let pfad = eingang_pfad(anschluss).await?;
+    let liste = backend.kennungen(&pfad).await?;
+    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
+    Ok(Eingangsstelle {
+        pfad,
+        bestand: liste.uidvalidity,
+        marke: liste.marke,
+        offen: Vec::new(),
+        bekannte: mails
+            .into_iter()
+            .map(|mail| (mail.kennung, mail.merkmal))
+            .collect(),
+    })
+}
+
+/// Legt in `stelle.offen`, was seit der Marke kam, gleich wie viel. Bei einem
+/// Fehler bleibt die Stelle, wie sie war.
+pub async fn neue(anschluss: &Anschluss, stelle: &mut Eingangsstelle) -> Ergebnis<Eingangsrunde> {
+    let backend = anschluss.backend.as_ref();
+    if let Some(marke) = &stelle.marke
+        && let Some(liste) = backend
+            .neue_kennungen(&stelle.pfad, stelle.bestand, marke)
+            .await?
+    {
+        let neue = unbekannte(stelle, liste.kennungen);
+        let neue = mit_merkmal(backend, &stelle.pfad, stelle.bestand, neue).await?;
+        return Ok(dazu(stelle, neue, liste.marke));
     }
 
-    /// Legt in `stelle.offen`, was seit der Marke kam, gleich wie viel. Bei
-    /// einem Fehler bleibt die Stelle, wie sie war.
-    pub async fn eingang_neue(
-        &self,
-        konto_id: &str,
-        stelle: &mut Eingangsstelle,
-    ) -> Ergebnis<Eingangsrunde> {
-        let backend = self.backend(konto_id)?;
-        if let Some(marke) = &stelle.marke
-            && let Some(liste) = backend
-                .neue_kennungen(&stelle.pfad, stelle.bestand, marke)
-                .await?
-        {
-            let neue = unbekannte(stelle, liste.kennungen);
-            let neue = mit_merkmal(&*backend, &stelle.pfad, stelle.bestand, neue).await?;
-            return Ok(dazu(stelle, neue, liste.marke));
-        }
-
-        // Von der Marke aus geht es nicht weiter: alles vergleichen.
-        let pfad = self.eingang_pfad(konto_id, &*backend).await?;
-        let liste = backend.kennungen(&pfad).await?;
-        if !neu_nummeriert(stelle, liste.uidvalidity, &liste.kennungen) {
-            let neue = unbekannte(stelle, liste.kennungen);
-            let neue = mit_merkmal(&*backend, &pfad, liste.uidvalidity, neue).await?;
-            stelle.pfad = pfad;
-            return Ok(dazu(stelle, neue, liste.marke));
-        }
-
-        let mails = mit_merkmal(&*backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
-        let (offen, bekannte) = wiedererkennen(stelle, liste.uidvalidity, mails);
-        tracing::warn!(
-            konto_id,
-            offen = offen.len(),
-            "Der Server hat den Eingang neu nummeriert"
-        );
-        let neue = offen.len();
-        *stelle = Eingangsstelle {
-            pfad,
-            bestand: liste.uidvalidity,
-            marke: liste.marke,
-            offen,
-            bekannte,
-        };
-        Ok(Eingangsrunde {
-            neue,
-            neu_nummeriert: true,
-        })
+    // Von der Marke aus geht es nicht weiter: alles vergleichen.
+    let pfad = eingang_pfad(anschluss).await?;
+    let liste = backend.kennungen(&pfad).await?;
+    if !neu_nummeriert(stelle, liste.uidvalidity, &liste.kennungen) {
+        let neue = unbekannte(stelle, liste.kennungen);
+        let neue = mit_merkmal(backend, &pfad, liste.uidvalidity, neue).await?;
+        stelle.pfad = pfad;
+        return Ok(dazu(stelle, neue, liste.marke));
     }
 
-    /// Wie groß eine Mail aus `stelle.offen` ist, in Byte, ohne sie zu holen.
-    /// [`Kern::eingang_lesen`] hat keine Grenze und legt die ganze Mail in den
-    /// Speicher; wer eine braucht, fragt vorher. `None`: Der Server nennt
-    /// keine Größe, meist weil die Mail weg ist.
-    pub async fn eingang_groesse(
-        &self,
-        konto_id: &str,
-        stelle: &Eingangsstelle,
-        mail: &Eingangsmail,
-    ) -> Ergebnis<Option<u32>> {
-        let kopfzeilen = self
-            .backend(konto_id)?
-            .kopfzeilen_von(
-                &stelle.pfad,
-                stelle.bestand,
-                std::slice::from_ref(&mail.kennung),
-            )
-            .await?;
-        Ok(kopfzeilen
-            .unwrap_or_default()
-            .iter()
-            .find(|kopf| kopf.kennung == mail.kennung)
-            .map(|kopf| kopf.groesse))
-    }
+    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
+    let (offen, bekannte) = wiedererkennen(stelle, liste.uidvalidity, mails);
+    let neue = offen.len();
+    *stelle = Eingangsstelle {
+        pfad,
+        bestand: liste.uidvalidity,
+        marke: liste.marke,
+        offen,
+        bekannte,
+    };
+    Ok(Eingangsrunde {
+        neue,
+        neu_nummeriert: true,
+    })
+}
 
-    /// Holt eine Mail aus `stelle.offen`.
-    pub async fn eingang_lesen(
-        &self,
-        konto_id: &str,
-        stelle: &Eingangsstelle,
-        mail: &Eingangsmail,
-    ) -> Ergebnis<Eingangslesung> {
-        let fundort = Fundort {
-            kennung: mail.kennung.clone(),
-            uidvalidity: stelle.bestand,
-        };
-        let fund = self
-            .backend(konto_id)?
-            .rohfassung_von(&stelle.pfad, &fundort)
-            .await?;
-        Ok(match fund {
+/// Wie groß eine Mail aus `stelle.offen` ist, in Byte, ohne sie zu holen.
+/// [`lesen`] hat keine Grenze und legt die ganze Mail in den Speicher; wer eine
+/// braucht, fragt vorher. `None`: Der Server nennt keine Größe, meist weil die
+/// Mail weg ist.
+pub async fn groesse(
+    backend: &dyn Kontobackend,
+    stelle: &Eingangsstelle,
+    mail: &Eingangsmail,
+) -> Ergebnis<Option<u32>> {
+    let kopfzeilen = backend
+        .kopfzeilen_von(
+            &stelle.pfad,
+            stelle.bestand,
+            std::slice::from_ref(&mail.kennung),
+        )
+        .await?;
+    Ok(kopfzeilen
+        .unwrap_or_default()
+        .iter()
+        .find(|kopf| kopf.kennung == mail.kennung)
+        .map(|kopf| kopf.groesse))
+}
+
+/// Holt eine Mail aus `stelle.offen`.
+pub async fn lesen(
+    backend: &dyn Kontobackend,
+    stelle: &Eingangsstelle,
+    mail: &Eingangsmail,
+) -> Ergebnis<Eingangslesung> {
+    let fundort = Fundort {
+        kennung: mail.kennung.clone(),
+        uidvalidity: stelle.bestand,
+    };
+    Ok(
+        match backend.rohfassung_von(&stelle.pfad, &fundort).await? {
             Rohfund::Da(roh) => Eingangslesung::Post(Eingangspost {
                 id: pruefsumme(&roh),
                 roh,
             }),
             Rohfund::Weg => Eingangslesung::Weg,
             Rohfund::AndererBestand => Eingangslesung::NeuNummeriert,
-        })
-    }
+        },
+    )
+}
 
-    async fn eingang_pfad(&self, konto_id: &str, backend: &dyn Kontobackend) -> Ergebnis<String> {
-        match Protokoll::aus_text(&self.konto_zeile(konto_id)?.protokoll) {
-            // So heisst er bei jedem Server (RFC 9051, Abschnitt 5.1).
-            Protokoll::Imap => Ok("INBOX".to_owned()),
-            Protokoll::Jmap => backend
-                .ordner()
-                .await?
-                .into_iter()
-                .find(|ordner| ordner.rolle.as_deref() == Some("inbox"))
-                .map(|ordner| ordner.pfad)
-                .ok_or_else(|| Fehler::NichtGefunden {
-                    was: "Posteingang".to_owned(),
-                }),
-        }
+async fn eingang_pfad(anschluss: &Anschluss) -> Ergebnis<String> {
+    match anschluss.eingang {
+        // So heisst er bei jedem IMAP-Server (RFC 9051, Abschnitt 5.1).
+        Eingangsort::Inbox => Ok("INBOX".to_owned()),
+        Eingangsort::NachRolle => anschluss
+            .backend
+            .ordner()
+            .await?
+            .into_iter()
+            .find(|ordner| ordner.rolle.as_deref() == Some("inbox"))
+            .map(|ordner| ordner.pfad)
+            .ok_or_else(|| Fehler::NichtGefunden {
+                was: "Posteingang".to_owned(),
+            }),
     }
 }
 

@@ -18,7 +18,6 @@ use mail_proto::{Kontobackend, Kontonotiz};
 
 use crate::eingang::{Eingangsmail, Eingangsstelle};
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::Kern;
 use crate::marke::{Markenstand, kennung_taugt, stand as markenstand};
 
 /// Nur für IMAP: JMAP hat keine Marke, also übernimmt dort auch niemand.
@@ -183,47 +182,6 @@ pub fn anwenden(stand: &Uebergabestand, stelle: &mut Eingangsstelle) -> Option<V
     Some(unklare.into_iter().map(|(_, mail)| mail).collect())
 }
 
-impl Kern {
-    /// Hinterlegt den Stand unter der eigenen Marke `kennung`.
-    pub async fn stand_hinterlegen(
-        &self,
-        konto_id: &str,
-        kennung: &str,
-        stand: &Uebergabestand,
-    ) -> Ergebnis<()> {
-        hinterlegen(self.backend(konto_id)?.as_ref(), kennung, stand).await
-    }
-
-    /// Das letzte Wort, wenn die eigene Marke nicht mehr gilt: Hat ein anderes
-    /// Gerät übernommen, braucht es den Stand. Ist nur abgeschaltet, kommt er
-    /// weg.
-    pub async fn stand_abgeben(
-        &self,
-        konto_id: &str,
-        kennung: &str,
-        stand: Option<&Uebergabestand>,
-    ) -> Ergebnis<()> {
-        abgeben(self.backend(konto_id)?.as_ref(), kennung, stand).await
-    }
-
-    pub async fn stand_loeschen(&self, konto_id: &str, kennung: &str) -> Ergebnis<()> {
-        loeschen(self.backend(konto_id)?.as_ref(), kennung).await
-    }
-
-    /// Übernimmt den Stand des ersten in `vorgaenger`, der einen hinterließ.
-    /// `stelle` ist die aus [`Kern::eingang_vormerken`], gebildet NACH dem
-    /// Setzen der Marke. Erst zu rufen, wenn das vorige Gerät sicher fertig
-    /// ist. Bei einem Fehler bleibt die Stelle, wie sie war.
-    pub async fn eingang_erben(
-        &self,
-        konto_id: &str,
-        vorgaenger: &[String],
-        stelle: &mut Eingangsstelle,
-    ) -> Ergebnis<Erbe> {
-        erben(self.backend(konto_id)?.as_ref(), vorgaenger, stelle).await
-    }
-}
-
 /// Die Kennung kann aus einer fremden Marke stammen und wird Teil eines
 /// Befehls.
 fn schluessel(kennung: &str) -> Ergebnis<String> {
@@ -235,7 +193,8 @@ fn schluessel(kennung: &str) -> Ergebnis<String> {
     Ok(format!("stand-{kennung}"))
 }
 
-async fn hinterlegen(
+/// Hinterlegt den Stand unter der eigenen Marke `kennung`.
+pub async fn hinterlegen(
     backend: &dyn Kontobackend,
     kennung: &str,
     stand: &Uebergabestand,
@@ -252,7 +211,9 @@ async fn hinterlegen(
     }
 }
 
-async fn abgeben(
+/// Das letzte Wort, wenn die eigene Marke nicht mehr gilt: Hat ein anderes
+/// Gerät übernommen, braucht es den Stand. Ist nur abgeschaltet, kommt er weg.
+pub async fn abgeben(
     backend: &dyn Kontobackend,
     kennung: &str,
     stand: Option<&Uebergabestand>,
@@ -264,14 +225,18 @@ async fn abgeben(
     }
 }
 
-async fn loeschen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()> {
+pub async fn loeschen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()> {
     backend
         .kontonotiz_setzen(&schluessel(kennung)?, None)
         .await?;
     Ok(())
 }
 
-async fn erben(
+/// Übernimmt den Stand des ersten in `vorgaenger`, der einen hinterließ.
+/// `stelle` ist die aus [`crate::eingang::vormerken`], gebildet NACH dem Setzen
+/// der Marke. Erst zu rufen, wenn das vorige Gerät sicher fertig ist. Bei einem
+/// Fehler bleibt die Stelle, wie sie war.
+pub async fn erben(
     backend: &dyn Kontobackend,
     vorgaenger: &[String],
     stelle: &mut Eingangsstelle,

@@ -3,28 +3,6 @@ use std::sync::{Arc, Mutex};
 use mail_proto::{Flagge, Kennungsliste, Ordner, Protokollfehler, Seite};
 
 use super::*;
-use crate::ereignis::{Ereignis, EreignisHoerer};
-use crate::kern::Einrichtung;
-use crate::tresor::Tresor;
-
-struct Ohne;
-
-impl Tresor for Ohne {
-    fn lies(&self, _: String) -> Ergebnis<Option<String>> {
-        Ok(None)
-    }
-    fn schreib(&self, _: String, _: String) -> Ergebnis<()> {
-        Ok(())
-    }
-    fn loesche(&self, _: String) -> Ergebnis<()> {
-        Ok(())
-    }
-}
-
-impl EreignisHoerer for Ohne {
-    fn hoere(&self, _: Ereignis) {}
-}
-
 /// Ein Eingang, die älteste Mail zuerst: Kennung und Nummer der Mail.
 #[derive(Default)]
 struct Innen {
@@ -163,50 +141,25 @@ fn kopf(kennung: &str, nummer: u32) -> Kopfzeilen {
 }
 
 struct Aufbau {
-    kern: Arc<Kern>,
+    anschluss: Anschluss,
     server: Arc<Server>,
-    _ordner: tempfile::TempDir,
 }
 
 impl Aufbau {
-    fn neu(protokoll: &str, innen: Innen) -> Self {
-        let ordner = tempfile::tempdir().expect("Verzeichnis");
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: ordner.path().to_string_lossy().into_owned(),
-            },
-            Arc::new(Ohne),
-            Arc::new(Ohne),
-        )
-        .expect("Kern");
-        kern.speicher()
-            .expect("Speicher")
-            .konto_schreiben(&mail_store::KontoZeile {
-                id: "k1".into(),
-                beschriftung: "Ich".into(),
-                adresse: "ich@x.de".into(),
-                protokoll: protokoll.into(),
-                zugang_json: None,
-                tresor_kennung: None,
-                zuletzt_geprueft_am: None,
-                gesundheit: None,
-                absendername: None,
-            })
-            .expect("Konto");
+    fn neu(eingang: Eingangsort, innen: Innen) -> Self {
         let server = Arc::new(Server(Mutex::new(innen)));
-        kern.gemerkte_backends()
-            .expect("Verbindungen")
-            .insert("k1".into(), server.clone());
         Self {
-            kern,
+            anschluss: Anschluss {
+                backend: server.clone(),
+                eingang,
+            },
             server,
-            _ordner: ordner,
         }
     }
 
     fn imap(mails: impl Iterator<Item = u32>) -> Self {
         Self::neu(
-            "imap",
+            Eingangsort::Inbox,
             Innen {
                 mails: mails.map(|n| (n.to_string(), n)).collect(),
                 uidvalidity: Some(1),
@@ -216,11 +169,11 @@ impl Aufbau {
     }
 
     async fn vormerken(&self) -> Eingangsstelle {
-        self.kern.eingang_vormerken("k1").await.expect("vormerken")
+        vormerken(&self.anschluss).await.expect("vormerken")
     }
 
     async fn runde(&self, stelle: &mut Eingangsstelle) -> Eingangsrunde {
-        self.kern.eingang_neue("k1", stelle).await.expect("Runde")
+        neue(&self.anschluss, stelle).await.expect("Runde")
     }
 
     /// Eine Runde, und alles Offene weiterreichen.
@@ -228,7 +181,7 @@ impl Aufbau {
         self.runde(stelle).await;
         let mut texte = Vec::new();
         for mail in stelle.offen.clone() {
-            match self.kern.eingang_lesen("k1", stelle, &mail).await {
+            match lesen(&*self.anschluss.backend, stelle, &mail).await {
                 Ok(Eingangslesung::Post(post)) => {
                     assert_eq!(post.id, pruefsumme(&post.roh));
                     texte.push(String::from_utf8(post.roh).unwrap());
@@ -293,7 +246,7 @@ async fn neue_uidvalidity_bringt_nichts_doppelt_und_verliert_nichts() {
         // UID 7 ist jetzt eine andere Mail.
         i.mails = (1..=8).map(|n| ((n + 1).to_string(), n)).collect();
     });
-    let gelesen = aufbau.kern.eingang_lesen("k1", &stelle, &sieben).await;
+    let gelesen = lesen(&*aufbau.anschluss.backend, &stelle, &sieben).await;
     assert_eq!(gelesen.expect("lesen"), Eingangslesung::NeuNummeriert);
 
     let mut kopie = stelle.clone();
@@ -324,7 +277,7 @@ async fn kennungen_als_text_und_ohne_abkuerzung() {
         ohne_abkuerzung: true,
         ..Innen::default()
     };
-    let aufbau = Aufbau::neu("jmap", innen);
+    let aufbau = Aufbau::neu(Eingangsort::NachRolle, innen);
     let mut stelle = aufbau.vormerken().await;
     assert_eq!(stelle.pfad, "m1");
     // Mit altem Datum hineinverschoben: steht vor allen anderen.
@@ -353,8 +306,8 @@ async fn eine_ablehnung_ist_ein_fehler_und_laesst_die_stelle_stehen() {
         i.mails.push(("4".into(), 4));
         i.kopfzeilen_abgelehnt = true;
     });
-    assert!(aufbau.kern.eingang_vormerken("k1").await.is_err());
-    assert!(aufbau.kern.eingang_neue("k1", &mut stelle).await.is_err());
+    assert!(vormerken(&aufbau.anschluss).await.is_err());
+    assert!(neue(&aufbau.anschluss, &mut stelle).await.is_err());
     assert_eq!(stelle, vorher);
 
     aufbau.server.aendern(|i| i.kopfzeilen_abgelehnt = false);
@@ -369,7 +322,7 @@ async fn was_weg_ist_bleibt_nicht_offen() {
     aufbau.runde(&mut stelle).await;
     let mail = stelle.offen[0].clone();
     aufbau.server.aendern(|i| i.mails.truncate(1));
-    let gelesen = aufbau.kern.eingang_lesen("k1", &stelle, &mail).await;
+    let gelesen = lesen(&*aufbau.anschluss.backend, &stelle, &mail).await;
     assert_eq!(gelesen.expect("lesen"), Eingangslesung::Weg);
     stelle.weg(&mail);
     assert!(stelle.offen.is_empty() && !stelle.bekannte.contains_key("2"));

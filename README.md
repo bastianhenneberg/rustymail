@@ -20,6 +20,8 @@ crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
 crates/mail-beweis   Absenderprüfung für Dienste: Beweist eine Mail ihre Herkunft?
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
+crates/mail-abholer  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
+                     als Entwurf ablegen (für Dienste; ohne Kern und ohne Datenbank)
 crates/nanohive-zugang  Vorschläge aus nanohive lesen und ablehnen (Schnittstelle für Apps)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
@@ -91,7 +93,7 @@ in einem Release-Build existiert dieser Code nicht. Eine Flagge an einer
 Funktion hätte gereicht, um ihn versehentlich zu setzen; ein Feature muss
 jemand in eine `Cargo.toml` schreiben.
 
-Der lückenlose Eingang (`mail_core::eingang`) hat eigene Container, weil sein
+Der lückenlose Eingang (`mail_abholer::eingang`) hat eigene Container, weil sein
 Test GreenMail zurücksetzt. Aufruf im Kopf von
 `crates/mail-core/tests/eingang_gegen_server.rs`.
 
@@ -275,7 +277,7 @@ cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads
 
 ## Eingang ab einer Stelle (für Dienste)
 
-`mail_core::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
+`mail_abholer::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
 Eingangs, auch nach langer Pause. Neben `neue_post` gibt es das, weil jenes
 beim ersten Abgleich schweigt und der Abgleich nur das neueste Fenster liest.
 Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert.
@@ -285,7 +287,7 @@ der App bleibt unberührt. Sie trennt, bis wohin der Server befragt ist
 (`marke`), was davon noch aussteht (`offen`) und was erledigt ist
 (`bekannte`). Eine Runde ohne neue Post kostet rund 600 Byte, gleich wie voll
 der Eingang ist (IMAP: ein `EXAMINE`; JMAP: ein `Email/changes`). Nummeriert
-der Server neu (UIDVALIDITY), erkennt der Kern erledigte Mails an ihren
+der Server neu (UIDVALIDITY), erkennt die Kiste erledigte Mails an ihren
 Kopfzeilen wieder.
 
 ## Entwürfe und Signatur
@@ -317,24 +319,43 @@ nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 **Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
 beim Server; auf dem Gerät stehen sie.
 
-## Bausteine für nanohive (#11681)
+## Abholen für Dienste: `mail-abholer` (#11681, #11720)
 
-Zwei Zugänge im Kern für den Dienst `rustymail-kanal` (nächster Abschnitt).
-Über die FFI-Grenze gehen sie nicht.
+Die Mail-Technik des Dienstes `rustymail-kanal` (nächster Abschnitt) als eigene
+Kiste, damit ein anderer Dienst sie nehmen kann, ohne den Kern mitzubauen. Sie
+hängt an `mail-proto`, nicht an `mail-core` oder SQLite, und kennt nanohive
+nicht. `mail-core` benutzt sie, nicht umgekehrt. Über die FFI-Grenze geht nichts
+davon.
 
-**Antwort ablegen** (`antwort.rs`). Eine freigegebene Antwort landet genau
+**Die Kiste entscheidet, der Dienst speichert** (`regeln.rs`). Vor jedem Versuch
+fragt der Dienst `Regeln::darf_hinaus`. Sie prüft die Marke, hinterlegt den
+Übergabestand und gibt eine `Freigabe` für genau diesen einen Versuch. Danach
+meldet er, wie er ausging. Gespeichert wird über das Merkmal `Speicher`: Stelle,
+offene Mails, was unterwegs ist. Ein Versuch muss nach `UEBERGABE_HOECHSTENS`
+(85 Sekunden) enden, sonst stimmt die Wartezeit beim Übernehmen nicht.
+
+**Ein- und ausschalten** (`schalten.rs`). Marke setzen, übernehmen samt Vorgängern
+und Wartezeit, und alles zurücknehmen, wenn das Speichern misslingt. Das Ergebnis
+ist ein Typ; die Texte dazu schreibt der Dienst.
+
+**Der Mailserver** (`postfach.rs`). Jede Frage endet nach 90 Sekunden, ein großer
+Lesevorgang nach 15 Minuten; nach jedem Fehler beginnt das Konto mit einer neuen
+Verbindung. Aus Fehlertexten ist das Passwort entfernt.
+
+**Antwort ablegen** (`entwurf.rs`). Eine freigegebene Antwort landet genau
 einmal in „Entwürfe“ beim Server, mit Signatur und Bezug. Die Message-ID ist
-`nanohive-<Aktions-Id>@rustymail`; daran findet `antwort_liegt` sie nach einem
-Absturz wieder. Reißt die Verbindung beim Ablegen und der Entwurf ist nicht zu
-finden, ist das Ergebnis `Unklar`. Ein zweites Mal abgelegt wird nie. Gesendet
-wird hier nichts.
+`nanohive-<Aktions-Id>@rustymail`; daran findet `liegt` sie nach einem Absturz
+wieder. Reißt die Verbindung beim Ablegen und der Entwurf ist nicht zu finden,
+ist das Ergebnis `Unklar`. Ein zweites Mal abgelegt wird nie. Gesendet wird hier
+nichts. Die Kiste baut nur Text; eine HTML-Signatur setzt `Kern::antwort_bauen`
+ein.
 
 **Marke** (`marke.rs`). Sie sagt, welches Gerät ein Konto abholt, und liegt als
 private Notiz am Konto (IMAP METADATA, RFC 5464, Eintrag
 `/private/vendor/rustymail/abholer`). Im Postfach erscheint nichts, kein Ordner
 und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
 
-- Der Dienst fragt `marke_gilt` **vor jeder Runde und unmittelbar vor jeder
+- `Regeln` fragt `marke::gilt` **vor jeder Runde und unmittelbar vor jeder
   Übergabe**. Das Protokoll kennt kein „nur schreiben, wenn leer“: Schalten zwei
   Geräte gleichzeitig ein, gilt, wer zuletzt schrieb, und das andere merkt es
   erst bei dieser Frage.
@@ -346,14 +367,15 @@ und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
   übernimmt, nennt in seiner Marke die Vorgänger (`vorgaenger`, höchstens vier).
   Marken ohne das Feld bleiben lesbar.
 - Kann der Server kein METADATA, gibt es keine Marke: Stand `Unbekannt`,
-  `marke_gilt` sagt ohne Kennung immer ja. Das gilt auch für jedes JMAP-Konto.
+  `marke::gilt` sagt ohne Kennung immer ja. Das gilt auch für jedes JMAP-Konto.
   Hat ein Gerät eine Kennung und der Server plötzlich kein METADATA mehr, ist
   das ein Fehler, kein Ja.
 - Ein Fehler heißt nie „aus“ und nie „kann nicht“. Dann wird nichts
   weitergereicht.
 
-Tests: `kanal_gegen_server.rs`, mit eigenem GreenMail und einem Dovecot. Die
-Startbefehle stehen im Kopf der Datei.
+Tests: in der Kiste selbst, dazu `crates/mail-core/tests/kanal_gegen_server.rs`
+mit eigenem GreenMail und einem Dovecot. Die Startbefehle stehen im Kopf der
+Datei.
 
 ## Kanal zu nanohive: `rustymail-kanal` (#11682)
 
@@ -420,7 +442,7 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
 - **Übernehmen** (`konto an --uebernehmen`, #11714). Das neue Gerät beginnt erst
   nach **drei Minuten**: Eine Antwort auf die Frage nach der Marke gilt
   höchstens 95 Sekunden, eine Übergabe dauert höchstens 60. Danach gibt das alte
-  sicher nichts mehr weiter; der Übersetzer prüft die Rechnung in `abholer.rs`.
+  sicher nichts mehr weiter; der Übersetzer prüft die Rechnung (`regeln.rs`, `abholer.rs`).
   Gezählt wird die Wanduhr, denn `Instant` steht unter Linux im Ruhezustand
   still. Dann holt der Dienst nach, was das alte Gerät offen ließ. Bei welcher
   Mail niemand weiß, ob nanohive sie schon hat, gibt er sie nicht noch einmal

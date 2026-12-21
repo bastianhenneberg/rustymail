@@ -10,19 +10,18 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mail_abholer::marke;
+use mail_abholer::postfach::Serverpostfach;
+use mail_abholer::schalten::{self, Fehlschlag, Wunsch, druckbar};
 use mail_beweis::Schreiber;
-use mail_core::eingang::Eingangsstelle;
-use mail_core::uebergabestand::Uebergabestand;
-use mail_core::{
-    Einschaltung, Kern, Kontoaenderung, Kontoentwurf, Markenstand, Signaturart, UEBERNAHME_WARTET,
-};
+use mail_core::{Kern, Kontoaenderung, Kontoentwurf, Signaturart};
 use mail_parser::DateTime;
 
-use crate::ablage::{Ablage, Kanalkonto, Uebernahme, jetzt_ms};
+use crate::ablage::{Ablage, Kanalkonto, jetzt_ms};
 use crate::dienst::{Dienst, NANOHIVE, RUNDE_FRIST, riegel_nehmen};
 use crate::kontodatei;
 use crate::nanohive::Nanohive;
-use crate::postfach::{Kernpostfach, ohne_geheimnis};
+use crate::postfach::{Kernzugang, ohne_geheimnis};
 
 const HILFE: &str = "\
 rustymail-kanal reicht neue Mails an nanohive weiter und legt freigegebene
@@ -243,7 +242,7 @@ async fn verteilen(aufruf: &Aufruf) -> Result<String, String> {
 
 async fn dienst(aufruf: &Aufruf) -> Result<String, String> {
     besitzer_pruefen(&aufruf.daten)?;
-    let postfach = Kernpostfach::oeffnen(&aufruf.daten).map_err(text)?;
+    let zugang = Kernzugang::oeffnen(&aufruf.daten).map_err(text)?;
     let Some(_riegel) = riegel_nehmen(&aufruf.daten).map_err(text)? else {
         return Err(format!(
             "Auf {} läuft schon ein Dienst.",
@@ -252,7 +251,7 @@ async fn dienst(aufruf: &Aufruf) -> Result<String, String> {
     };
     let dienst = Dienst {
         ablage: Arc::new(ablage_oeffnen(&aufruf.daten)?),
-        postfach: Arc::new(postfach),
+        postfach: Arc::new(Serverpostfach::neu(zugang)),
         nanohive: Arc::new(Nanohive::neu(&aufruf.socket)?),
         takt: aufruf.takt,
         frist: RUNDE_FRIST,
@@ -272,8 +271,8 @@ impl Umgebung {
     fn oeffnen(aufruf: &Aufruf) -> Result<Self, String> {
         besitzer_pruefen(&aufruf.daten)?;
         Ok(Self {
-            kern: Kernpostfach::oeffnen(&aufruf.daten)
-                .and_then(|postfach| postfach.kern())
+            kern: Kernzugang::oeffnen(&aufruf.daten)
+                .and_then(|zugang| zugang.kern())
                 .map_err(text)?,
             ablage: ablage_oeffnen(&aufruf.daten)?,
             daten: aufruf.daten.clone(),
@@ -403,14 +402,13 @@ impl Umgebung {
     async fn an(&self, adresse: &str, aufruf: &Aufruf) -> Result<String, String> {
         let konto = self.konto(adresse).await?;
         let id = konto.konto_id.clone();
+        let anschluss = self.kern.anschluss(&id).map_err(text)?;
         let zeuge = aufruf
             .zeuge
             .as_ref()
             .map(|(server, schreiber)| (server.as_str(), schreiber.as_str()));
         if konto.an
-            && self
-                .kern
-                .marke_gilt(id.clone(), konto.marke.clone())
+            && marke::gilt(anschluss.backend.as_ref(), konto.marke.as_deref())
                 .await
                 .map_err(text)?
         {
@@ -425,12 +423,6 @@ impl Umgebung {
             return Ok(format!("{adresse} ist schon an."));
         }
 
-        // Die eigene Marke kann von einem Abschalten ohne Netz noch dastehen.
-        let (eigene, vorgeraet) = match self.kern.marke(id.clone()).await.map_err(text)? {
-            Markenstand::An(marke) if Some(&marke.kennung) == konto.marke.as_ref() => (true, None),
-            Markenstand::An(marke) => (false, Some(druckbar(&marke.geraet))),
-            Markenstand::Aus | Markenstand::Unbekannt => (false, None),
-        };
         let geraet = aufruf
             .geraet
             .clone()
@@ -440,71 +432,28 @@ impl Umgebung {
             .socket
             .file_stem()
             .map_or_else(|| "mail".into(), |name| name.to_string_lossy().into_owned());
-        let marke = match self
-            .kern
-            .marke_setzen(id.clone(), geraet, kanal, aufruf.uebernehmen || eigene)
-            .await
-            .map_err(|fehler| match vorgeraet {
-                Some(_) if aufruf.uebernehmen => format!("{fehler} — {ANGEFANGEN}"),
-                _ => text(fehler),
-            })? {
-            Einschaltung::An(marke) => Some(marke),
-            Einschaltung::OhneMarke if aufruf.ohne_marke => None,
-            Einschaltung::OhneMarke => {
-                return Err(format!("{adresse}: {OHNE_MARKE} Nichts geändert."));
-            }
-            Einschaltung::Belegt(fremde) => {
-                return Err(format!(
-                    "{adresse} holt schon „{}“ ab, seit {}. Nichts geändert. Mit --uebernehmen \
-                     übernimmt dieses Gerät.",
-                    druckbar(&fremde.geraet),
-                    zeit(fremde.seit)
-                ));
-            }
+        let wunsch = Wunsch {
+            geraet: &geraet,
+            kanal: &kanal,
+            eigene: konto.marke.as_deref(),
+            uebernehmen: aufruf.uebernehmen,
+            ohne_marke: aufruf.ohne_marke,
+            vorhandene: aufruf.vorhandene,
         };
-
-        // Wer eine fremde Marke ersetzt, wartet und holt nach. Auch, wenn sie
-        // erst nach dem Nachsehen oben dazukam.
-        let uebernahme = marke
-            .as_ref()
-            .filter(|marke| !eigene && (vorgeraet.is_some() || !marke.vorgaenger.is_empty()))
-            .map(|marke| Uebernahme {
-                ab: jetzt_ms() + UEBERNAHME_WARTET.as_millis() as i64,
-                geraet: vorgeraet.unwrap_or_else(|| "unbekannt".into()),
-                erbt: (!aufruf.vorhandene).then(|| marke.vorgaenger.clone()),
-            });
-        let marke = marke.map(|marke| marke.kennung);
-        let eingeschaltet = self
-            .stelle_beginnen(
+        let eingeschaltet = schalten::einschalten(&anschluss, wunsch, |neu| {
+            self.ablage.uebernehmen(
                 &id,
-                marke.as_deref(),
-                uebernahme.is_some(),
-                aufruf.vorhandene,
+                neu.marke.as_deref(),
+                zeuge,
+                &neu.stelle,
+                neu.uebernahme.as_ref(),
             )
-            .await
-            .and_then(|stelle| {
-                self.ablage
-                    .uebernehmen(&id, marke.as_deref(), zeuge, &stelle, uebernahme.as_ref())
-                    .map_err(text)
-            });
-        if let Err(grund) = eingeschaltet {
-            if uebernahme.is_some() {
-                // Ohne die Marke wüsste niemand mehr, was nachzuholen ist.
-                return Err(format!("{grund} — {ANGEFANGEN}"));
-            }
-            // Sonst behauptete die Marke, dieses Gerät hole ab.
-            if marke.is_some()
-                && let Err(rest) = self.kern.marke_entfernen(id).await
-            {
-                return Err(format!(
-                    "{grund} — nicht eingeschaltet. Die Marke blieb beim Server stehen: {rest}"
-                ));
-            }
-            return Err(format!("{grund} — nicht eingeschaltet."));
-        }
+        })
+        .await
+        .map_err(|fehlschlag| fehlschlag_text(adresse, fehlschlag))?;
 
         let mut zeilen = vec![format!("{adresse} ist an."), HINWEIS.to_owned()];
-        if let Some(uebernahme) = &uebernahme {
+        if let Some(uebernahme) = &eingeschaltet.uebernahme {
             zeilen.push(format!(
                 "Übernommen von „{}“. Das Abholen beginnt um {}, damit das andere Gerät sicher \
                  fertig ist.",
@@ -521,7 +470,7 @@ impl Umgebung {
                     .into()
             });
         }
-        if marke.is_none() {
+        if eingeschaltet.marke.is_none() {
             zeilen.push(
                 "ACHTUNG, ohne Marke eingeschaltet: Niemand merkt, wenn ein zweites Gerät \
                  dasselbe Konto abholt. Dann bearbeiten zwei Agenten dieselbe Mail. Abschalten \
@@ -537,32 +486,6 @@ impl Umgebung {
             );
         }
         Ok(zeilen.join("\n"))
-    }
-
-    /// Was ab jetzt als gesehen gilt. Bei einem frischen Einschalten liegt es
-    /// gleich auch beim Server: Übernimmt jemand, bevor der Dienst läuft, zählte
-    /// dort sonst alles, was hier als erledigt gilt.
-    async fn stelle_beginnen(
-        &self,
-        konto_id: &str,
-        marke: Option<&str>,
-        uebernommen: bool,
-        vorhandene: bool,
-    ) -> Result<Eingangsstelle, String> {
-        if vorhandene {
-            // Eine leere Stelle kennt keine Mail, also sind alle neu.
-            return Ok(Eingangsstelle::default());
-        }
-        let stelle = self.kern.eingang_vormerken(konto_id).await.map_err(text)?;
-        if let (Some(marke), false) = (marke, uebernommen)
-            && let Some(stand) = Uebergabestand::aus_stelle(&stelle, |_| false)
-        {
-            self.kern
-                .stand_hinterlegen(konto_id, marke, &stand)
-                .await
-                .map_err(text)?;
-        }
-        Ok(stelle)
     }
 
     /// Erst hier aus, dann die Marke weg: Auch ohne Netz geht nichts mehr
@@ -581,8 +504,8 @@ impl Umgebung {
         } else {
             format!("{adresse} war schon aus.")
         }];
-        if konto.marke.is_some() {
-            match self.marke_zuruecknehmen(konto).await {
+        if let Some(marke) = &konto.marke {
+            match self.marke_zuruecknehmen(&konto.konto_id, marke).await {
                 Ok(()) => self.ablage.marke_vergessen(&konto.konto_id).map_err(text)?,
                 Err(grund) => zeilen.push(format!(
                     "Die Marke steht noch beim Server ({grund}). Andere Geräte halten dieses \
@@ -593,21 +516,11 @@ impl Umgebung {
         Ok(zeilen)
     }
 
-    /// Nur die eigene: Hat inzwischen ein anderes Gerät übernommen, bleibt
-    /// seine stehen.
-    async fn marke_zuruecknehmen(&self, konto: &Kanalkonto) -> Result<(), String> {
-        let id = konto.konto_id.clone();
-        if let Markenstand::An(marke) = self.kern.marke(id.clone()).await.map_err(text)?
-            && Some(&marke.kennung) == konto.marke.as_ref()
-        {
-            self.kern.marke_entfernen(id.clone()).await.map_err(text)?;
-            // Bliebe er liegen, schadete er nicht: Gelesen wird nur der Stand
-            // zu einer Marke.
-            if let Err(rest) = self.kern.stand_loeschen(&id, &marke.kennung).await {
-                tracing::warn!(%rest, "der Übergabestand blieb beim Server");
-            }
-        }
-        Ok(())
+    async fn marke_zuruecknehmen(&self, konto_id: &str, marke: &str) -> Result<(), String> {
+        let anschluss = self.kern.anschluss(konto_id).map_err(text)?;
+        schalten::ausschalten(anschluss.backend.as_ref(), marke)
+            .await
+            .map_err(text)
     }
 
     async fn aus(&self, adresse: &str) -> Result<String, String> {
@@ -750,11 +663,25 @@ fn status_text(ablage: &Ablage, laeuft: bool, nanohive: Option<&str>) -> rusqlit
 }
 
 /// Ein Betreff kommt von außen und könnte das Terminal umschalten.
-fn druckbar(text: &str) -> String {
-    text.chars()
-        .map(|z| if z.is_control() { ' ' } else { z })
-        .take(200)
-        .collect()
+fn fehlschlag_text(adresse: &str, fehlschlag: Fehlschlag) -> String {
+    match fehlschlag {
+        Fehlschlag::Belegt(fremde) => format!(
+            "{adresse} holt schon „{}“ ab, seit {}. Nichts geändert. Mit --uebernehmen \
+             übernimmt dieses Gerät.",
+            druckbar(&fremde.geraet),
+            zeit(fremde.seit)
+        ),
+        Fehlschlag::OhneMarke => format!("{adresse}: {OHNE_MARKE} Nichts geändert."),
+        Fehlschlag::Marke(fehler) => text(fehler),
+        Fehlschlag::Angefangen { grund } => format!("{grund} — {ANGEFANGEN}"),
+        Fehlschlag::Zurueckgenommen { grund, rest: None } => {
+            format!("{grund} — nicht eingeschaltet.")
+        }
+        Fehlschlag::Zurueckgenommen {
+            grund,
+            rest: Some(rest),
+        } => format!("{grund} — nicht eingeschaltet. Die Marke blieb beim Server stehen: {rest}"),
+    }
 }
 
 fn zeit(ms: i64) -> String {
@@ -801,7 +728,8 @@ fn rechnername() -> Option<String> {
 mod tests {
     use super::*;
     use crate::ablage::Abschluss;
-    use mail_core::eingang::Eingangsmail;
+    use crate::ablage::Uebernahme;
+    use mail_abholer::eingang::{Eingangsmail, Eingangsstelle};
 
     fn worte(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()

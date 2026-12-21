@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use hilfe::attrappe::{Attrappe, MAX_TEXT, Stoerung};
 use hilfe::testpostfach::{ADRESSE, KONTO, MARKE, Testpostfach};
-use mail_core::Antwortablage;
-use mail_core::eingang::Eingangsstelle;
+use mail_abholer::eingang::Eingangsstelle;
+use mail_abholer::entwurf::Antwortablage;
+use mail_abholer::postfach::Postfach as _;
 use rustymail_kanal::ablage::{Ablage, Uebernahme, jetzt_ms, kontoname};
 use rustymail_kanal::dienst::{Dienst, RUNDE_FRIST};
 use rustymail_kanal::nanohive::Nanohive;

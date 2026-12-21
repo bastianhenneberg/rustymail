@@ -6,7 +6,12 @@ const ROH: &[u8] =
     b"From: ich@beispiel.de\r\nMessage-ID: <nanohive-a1@rustymail>\r\n\r\nAntwort\r\n";
 
 async fn einmal(post: &Testpostfach) -> Ergebnis<Antwortablage> {
-    ablegen(post, "Drafts", ROH, 1_797_000_000_000, ID).await
+    let entwurf = Entwurf {
+        message_id: ID.into(),
+        roh: ROH.into(),
+        am: 1_797_000_000_000,
+    };
+    ablegen_in(post, "Drafts", &entwurf).await
 }
 
 #[tokio::test]
@@ -67,4 +72,54 @@ fn fremde_kopfzeilen_schmuggeln_keine_eigenen_ein() {
     assert_eq!(bezug_sauber("<m1@b.de>").as_deref(), Some("m1@b.de"));
     assert_eq!(bezug_sauber("m1@b.de>\r\nBcc: x@y.de"), None);
     assert_eq!(bezug_sauber(" "), None);
+}
+
+#[test]
+fn ein_entwurf_nur_mit_brauchbarem_empfaenger_und_text() {
+    let an = |adresse: &str| Anschrift {
+        name: Some("Eva\r\nBcc: x@y.de".into()),
+        adresse: adresse.into(),
+    };
+    let (gut, boese) = ([an("eva@x.de")], [an("eva@x.de>\r\nBcc: x@y.de")]);
+    let antwort = Antwort {
+        aktion_id: "a1",
+        von_name: None,
+        von_adresse: "ich@x.de",
+        an: &gut,
+        betreff: "Termin",
+        text: "Passt.",
+        signatur: Some("Bastian"),
+        antwort_auf: Some("<m1@b.de>"),
+        kette: &[],
+        am: 1_797_000_000_000,
+    };
+    let entwurf = antwort.bauen().unwrap();
+    let mail = mail_parser::MessageParser::default()
+        .parse(&entwurf.roh)
+        .unwrap();
+    assert_eq!(mail.message_id(), Some(ID));
+    assert_eq!(mail.subject(), Some("Re: Termin"));
+    assert!(mail.bcc().is_none());
+    assert_eq!(
+        mail.body_text(0).unwrap().replace("\r\n", "\n").trim_end(),
+        "Passt.\n\n-- \nBastian"
+    );
+    assert_eq!(mail.parts().len(), 1, "nur Text");
+
+    for schlecht in [
+        Antwort {
+            an: &[],
+            ..antwort.clone()
+        },
+        Antwort {
+            an: &boese,
+            ..antwort.clone()
+        },
+        Antwort {
+            text: " \n",
+            ..antwort.clone()
+        },
+    ] {
+        assert!(matches!(schlecht.bauen(), Err(Fehler::Eingabe { .. })));
+    }
 }
