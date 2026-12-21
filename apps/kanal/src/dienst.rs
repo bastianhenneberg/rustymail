@@ -14,9 +14,14 @@ use crate::ablage::{Ablage, jetzt_ms};
 use crate::aktionen::Aktionen;
 use crate::nanohive::Nanohive;
 use crate::postfach::Postfach;
+use crate::wache::Wache;
 
 /// So oft sieht der Dienst nach, ob Konten dazukamen oder gingen.
 const KONTEN_ANSEHEN: Duration = Duration::from_secs(5);
+
+/// Länger als alles, was von selbst endet: Eine große Mail zu laden darf eine
+/// Viertelstunde dauern (`postfach.rs`).
+pub const RUNDE_FRIST: Duration = Duration::from_secs(20 * 60);
 
 /// Unter diesem Schlüssel steht in der Ablage, ob nanohive erreichbar ist.
 pub const NANOHIVE: &str = "nanohive";
@@ -27,6 +32,9 @@ pub struct Dienst {
     pub nanohive: Arc<Nanohive>,
     /// So oft fragt er jedes eingeschaltete Konto nach neuen Mails.
     pub takt: Duration,
+    /// So lange darf eine Runde nicht vorankommen, bevor sie neu beginnt.
+    /// Sonst [`RUNDE_FRIST`].
+    pub frist: Duration,
 }
 
 impl Dienst {
@@ -73,6 +81,7 @@ impl Dienst {
                             postfach: self.postfach.clone(),
                             nanohive: self.nanohive.clone(),
                             takt: self.takt,
+                            wache: Wache::neu(self.frist),
                             max_text: kanal.max_text_bytes,
                             lesesperre: lesesperre.clone(),
                         };

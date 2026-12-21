@@ -100,7 +100,9 @@ impl Kernpostfach {
 
     /// Lässt `arbeit` am Kern des Kontos laufen. Nach jedem Fehler beginnt
     /// das Konto mit einer neuen Verbindung. Nach Ablauf der Frist MUSS es
-    /// das: Auf der alten kann noch eine halbe Antwort liegen.
+    /// das: Auf der alten kann noch eine halbe Antwort liegen. Ebenso, wenn
+    /// der Aufrufer mittendrin aufgibt; deshalb ist der Kern solange nicht
+    /// unter den gemerkten.
     async fn mit_kern<T, F>(
         &self,
         konto_id: &str,
@@ -110,22 +112,18 @@ impl Kernpostfach {
     where
         F: Future<Output = mail_core::Ergebnis<T>>,
     {
-        let gemerkt = self.kerne().get(konto_id).cloned();
+        let gemerkt = self.kerne().remove(konto_id);
         let kern = match gemerkt {
             Some(kern) => kern,
-            None => {
-                let kern = self
-                    .kern()
-                    .map_err(|fehler| self.sauber(konto_id, fehler))?;
-                self.kerne().insert(konto_id.to_owned(), kern.clone());
-                kern
-            }
+            None => self
+                .kern()
+                .map_err(|fehler| self.sauber(konto_id, fehler))?,
         };
-        let ergebnis = befristet(frist, arbeit(kern)).await;
-        ergebnis.map_err(|fehler| {
-            self.kerne().remove(konto_id);
-            self.sauber(konto_id, fehler)
-        })
+        let ergebnis = befristet(frist, arbeit(kern.clone()))
+            .await
+            .map_err(|fehler| self.sauber(konto_id, fehler))?;
+        self.kerne().insert(konto_id.to_owned(), kern);
+        Ok(ergebnis)
     }
 
     /// Ein Server darf in seiner Absage wiederholen, was man ihm schickte,
@@ -265,4 +263,28 @@ struct Taub;
 
 impl EreignisHoerer for Taub {
     fn hoere(&self, _ereignis: Ereignis) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nach_einem_abbruch_beginnt_das_konto_mit_neuer_verbindung() {
+        let ort = tempfile::tempdir().unwrap();
+        let postfach = Kernpostfach::oeffnen(&ort.path().join("daten")).unwrap();
+        let gemerkt = || postfach.kerne().get("a").cloned();
+
+        let gut = postfach.mit_kern("a", FRIST, |_| async { Ok(()) });
+        gut.await.unwrap();
+        let erster = gemerkt().expect("ein heiler Kern bleibt");
+
+        let stumm = postfach.mit_kern("a", FRIST, |kern| async move {
+            assert!(Arc::ptr_eq(&kern, &erster));
+            std::future::pending::<mail_core::Ergebnis<()>>().await
+        });
+        let abbruch = tokio::time::timeout(Duration::from_millis(50), stumm).await;
+        assert!(abbruch.is_err());
+        assert!(gemerkt().is_none());
+    }
 }

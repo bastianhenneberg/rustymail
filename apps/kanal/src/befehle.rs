@@ -15,7 +15,7 @@ use mail_core::{Einschaltung, Kern, Kontoaenderung, Kontoentwurf, Markenstand, S
 use mail_parser::DateTime;
 
 use crate::ablage::{Ablage, Kanalkonto};
-use crate::dienst::{Dienst, NANOHIVE, riegel_nehmen};
+use crate::dienst::{Dienst, NANOHIVE, RUNDE_FRIST, riegel_nehmen};
 use crate::kontodatei;
 use crate::nanohive::Nanohive;
 use crate::postfach::{Kernpostfach, ohne_geheimnis};
@@ -199,6 +199,7 @@ async fn dienst(aufruf: &Aufruf) -> Result<String, String> {
         postfach: Arc::new(postfach),
         nanohive: Arc::new(Nanohive::neu(&aufruf.socket)?),
         takt: aufruf.takt,
+        frist: RUNDE_FRIST,
     };
     tracing::info!(socket = %aufruf.socket.display(), "rustymail-kanal läuft");
     Err(dienst.laufen().await)

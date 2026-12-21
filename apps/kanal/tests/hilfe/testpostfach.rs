@@ -22,6 +22,8 @@ pub struct Zustand {
     /// So groß nennt er jede Mail, statt nachzumessen.
     pub angebliche_groesse: Option<u32>,
     pub gelesen: usize,
+    /// Beim nächsten Lesen verstummt der Server, ohne aufzulegen.
+    pub verstummt: bool,
     pub marke: Option<String>,
     /// Solange gesetzt, scheitert alles daran.
     pub fehler: Option<Postfachfehler>,
@@ -119,6 +121,9 @@ impl Postfach for Testpostfach {
         _stelle: &Eingangsstelle,
         mail: &Eingangsmail,
     ) -> Ergebnis<Eingangslesung> {
+        if std::mem::take(&mut self.da()?.verstummt) {
+            std::future::pending::<()>().await;
+        }
         let mut zustand = self.da()?;
         zustand.gelesen += 1;
         if zustand.unlesbar == Some(nummer(mail)) {

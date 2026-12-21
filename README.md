@@ -355,6 +355,10 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
   bis dahin kommt sie mit derselben Id (SHA-256 der rohen Mail) wieder. Eine
   Antwort wird höchstens einmal abgelegt. Stirbt der Dienst dabei, sieht er
   beim Start nach; liegt kein Entwurf da, meldet er `unknown`.
+- **Im Journal** steht je übergebener Mail eine Zeile mit ihrer Prüfsumme, nie
+  etwas aus der Mail. Kommt eine Runde 20 Minuten lang nicht voran, etwa weil
+  nanohive nicht antwortet, steht dort eine Warnung mit dem Schritt, und die
+  Runde beginnt neu. Abgehakt ist dadurch nichts.
 - **Beiseite** kommt, was nanohive ablehnt, was der Server nach fünf Versuchen
   nicht herausgibt und was größer als 64 MiB ist. Es bleibt im Postfach,
   `status` nennt es.
