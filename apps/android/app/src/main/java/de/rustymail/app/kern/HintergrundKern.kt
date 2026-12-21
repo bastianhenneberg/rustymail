@@ -20,6 +20,7 @@ import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.Nachgeholt
 import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Nanohivezugang
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.Schreibart
@@ -33,6 +34,8 @@ import de.rustymail.kern.Suchergebnis
 import de.rustymail.kern.ThreadSeite
 import de.rustymail.kern.ThreadZeile
 import de.rustymail.kern.Verschiebung
+import de.rustymail.kern.Vorschlagsansicht
+import de.rustymail.kern.Vorschlagsliste
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -309,4 +312,19 @@ class HintergrundKern(
 
     override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) =
         auf { verschiebenRueckgaengig(verschiebung) }
+
+    override suspend fun nanohiveVerbinden(zugang: Nanohivezugang) = auf { nanohiveVerbinden(zugang) }
+
+    override suspend fun nanohiveTrennen() = auf { nanohiveTrennen() }
+
+    override suspend fun vorschlaegeAbgleichen() = auf { vorschlaegeAbgleichen() }
+
+    override suspend fun vorschlaege(): Vorschlagsliste = auf { vorschlaege() }
+
+    override suspend fun vorschlag(id: String): Vorschlagsansicht = auf { vorschlag(id) }
+
+    override suspend fun vorschlagAblehnen(
+        id: String,
+        digest: String,
+    ) = auf { vorschlagAblehnen(id, digest) }
 }
