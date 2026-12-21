@@ -1504,10 +1504,29 @@ impl Kontobackend for ImapBackend {
         }
         mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
             let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
-            let treffer = sitzung
+            let gefunden: Vec<u32> = sitzung
                 .uid_search(format!("HEADER Message-ID \"{message_id}\""))
                 .await
-                .map_err(uebersetze)?;
+                .map_err(uebersetze)?
+                .into_iter()
+                .collect();
+            // HEADER sucht einen Teil: „xa1@rustymail" träfe auch, wer
+            // „a1@rustymail" sucht. Was danach gelöscht oder verschoben
+            // wird, muss genau diese sein.
+            let mut treffer = if gefunden.is_empty() {
+                Vec::new()
+            } else {
+                genau_diese(sitzung, uid_menge(&gefunden), message_id).await?
+            };
+            // Stalwart durchsucht die Kopfzeile Message-ID nicht, solange
+            // dort niemand das Indizieren der Kopfzeilen einschaltet: Die
+            // Suche ist immer leer (#1964, gemessen am 21.12.2026, auch
+            // gegen mail.peppermint-digital.com). Ein Nein der Suche heisst
+            // also nichts; dann vergleichen wir selbst.
+            if treffer.is_empty() {
+                treffer = selbst_vergleichen(sitzung, postfach.exists, message_id).await?;
+            }
+            treffer.sort_unstable();
             Ok(treffer
                 .into_iter()
                 .map(|uid| Fundort {
@@ -2329,6 +2348,77 @@ async fn uids_finden(sitzung: &mut Sitzung, schluessel: &str) -> Ergebnis<Vec<u3
     uid_suchen(sitzung, &[Suchteil::Text(schluessel.to_owned())])
         .await?
         .map_err(|grund| Protokollfehler::Unerwartet(format!("Suche abgelehnt: {grund}")))
+}
+
+/// So viele der neuesten Nachrichten sieht `selbst_vergleichen` an, je
+/// Abruf `SEITE`. Mehr kostet je Fund ein paar hundert Kilobyte und Sekunden.
+/// Was wir suchen, ist fast immer eben erst abgelegt worden: ein Entwurf,
+/// eine Kopie in „Gesendet".
+const SELBST_VERGLEICHEN_HOECHSTENS: u32 = 5_000;
+const SELBST_VERGLEICHEN_SEITE: u32 = 500;
+
+/// Die UIDs der Nachrichten im geöffneten Ordner, deren Message-ID genau
+/// `message_id` ist, gesucht unter den neuesten `SELBST_VERGLEICHEN_HOECHSTENS`.
+/// Geholt wird nur die eine Kopfzeile, von der neuesten Seite an abwärts.
+///
+/// Genau heisst: dieselbe Kennung, nicht ein Teil davon. Liegt die Nachricht
+/// weiter hinten, bleibt die Liste leer. Das sagt dann „nicht gefunden",
+/// nie „eine andere".
+async fn selbst_vergleichen(
+    sitzung: &mut Sitzung,
+    anzahl: u32,
+    message_id: &str,
+) -> Ergebnis<Vec<u32>> {
+    let untergrenze = anzahl
+        .saturating_sub(SELBST_VERGLEICHEN_HOECHSTENS)
+        .saturating_add(1);
+    let mut treffer = Vec::new();
+    let mut ende = anzahl;
+    while ende >= untergrenze && ende > 0 {
+        let anfang = ende
+            .saturating_sub(SELBST_VERGLEICHEN_SEITE - 1)
+            .max(untergrenze);
+        let strom = sitzung
+            .fetch(format!("{anfang}:{ende}"), MESSAGE_ID_ABRUF)
+            .await
+            .map_err(uebersetze)?;
+        treffer.extend(mit_message_id(strom, message_id).await?);
+        ende = anfang - 1;
+    }
+    Ok(treffer)
+}
+
+const MESSAGE_ID_ABRUF: &str = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
+
+/// Von den UIDs `menge` die, deren Message-ID genau `message_id` ist.
+async fn genau_diese(sitzung: &mut Sitzung, menge: String, message_id: &str) -> Ergebnis<Vec<u32>> {
+    let strom = sitzung
+        .uid_fetch(menge, MESSAGE_ID_ABRUF)
+        .await
+        .map_err(uebersetze)?;
+    mit_message_id(strom, message_id).await
+}
+
+/// Die UIDs der Antworten auf `MESSAGE_ID_ABRUF`, deren Message-ID genau
+/// `message_id` ist (mit oder ohne spitze Klammern gesucht).
+async fn mit_message_id(
+    strom: impl futures::Stream<Item = async_imap::error::Result<async_imap::types::Fetch>>,
+    message_id: &str,
+) -> Ergebnis<Vec<u32>> {
+    let gesucht = message_id.trim_start_matches('<').trim_end_matches('>');
+    let mut strom = std::pin::pin!(strom);
+    let mut treffer = Vec::new();
+    while let Some(antwort) = strom.next().await {
+        let antwort = antwort.map_err(uebersetze)?;
+        let Some(uid) = antwort.uid else { continue };
+        let gleich = MessageParser::default()
+            .parse_headers(antwort.header().unwrap_or_default())
+            .is_some_and(|kopf| kopf.message_id() == Some(gesucht));
+        if gleich {
+            treffer.push(uid);
+        }
+    }
+    Ok(treffer)
 }
 
 /// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.
