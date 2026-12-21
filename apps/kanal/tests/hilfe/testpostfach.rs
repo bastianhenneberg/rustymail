@@ -1,11 +1,13 @@
 //! Ein Mailserver im Speicher. Er überlebt den Dienst, wie ein echter.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
 use mail_core::eingang::{
     Eingangslesung, Eingangsmail, Eingangspost, Eingangsrunde, Eingangsstelle,
 };
+use mail_core::uebergabestand::{Erbe, Uebergabestand, Unklare, anwenden};
 use mail_core::{Antwortablage, Antwortauftrag};
 use mail_proto::pruefsumme;
 use rustymail_kanal::postfach::{Ergebnis, Postfach, Postfachfehler};
@@ -25,6 +27,15 @@ pub struct Zustand {
     /// Beim nächsten Lesen verstummt der Server, ohne aufzulegen.
     pub verstummt: bool,
     pub marke: Option<String>,
+    /// So oft wurde nach der Marke gefragt.
+    pub gefragt: usize,
+    /// Nach so vielen weiteren Fragen gehört die Marke einem anderen Gerät.
+    pub wechselt_nach: Option<(usize, String)>,
+    /// Je Marke der hinterlegte Übergabestand.
+    pub staende: HashMap<String, Uebergabestand>,
+    pub geschriebene_staende: usize,
+    /// Der Server lehnt es ab, einen Stand zu speichern.
+    pub ohne_staende: bool,
     /// Solange gesetzt, scheitert alles daran.
     pub fehler: Option<Postfachfehler>,
     /// Alles, was je abgelegt wurde.
@@ -91,7 +102,74 @@ impl Postfach for Testpostfach {
     }
 
     async fn marke_gilt(&self, _konto_id: &str, marke: Option<&str>) -> Ergebnis<bool> {
-        Ok(self.da()?.marke.as_deref() == marke)
+        let mut zustand = self.da()?;
+        zustand.gefragt += 1;
+        if let Some((noch, neue)) = zustand.wechselt_nach.take() {
+            if noch == 0 {
+                zustand.marke = Some(neue);
+            } else {
+                zustand.wechselt_nach = Some((noch - 1, neue));
+            }
+        }
+        Ok(zustand.marke.as_deref() == marke)
+    }
+
+    async fn stand_hinterlegen(
+        &self,
+        _konto_id: &str,
+        marke: &str,
+        stand: &Uebergabestand,
+    ) -> Ergebnis<()> {
+        let mut zustand = self.da()?;
+        if zustand.ohne_staende {
+            return Err(Postfachfehler::GehtNicht("METADATA abgelehnt".into()));
+        }
+        zustand.geschriebene_staende += 1;
+        zustand.staende.insert(marke.into(), stand.clone());
+        Ok(())
+    }
+
+    async fn stand_abgeben(
+        &self,
+        konto_id: &str,
+        marke: &str,
+        stand: Option<&Uebergabestand>,
+    ) -> Ergebnis<()> {
+        let abgeschaltet = self.da()?.marke.is_none();
+        match stand {
+            _ if abgeschaltet => self.stand_loeschen(konto_id, marke).await,
+            Some(stand) => self.stand_hinterlegen(konto_id, marke, stand).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn stand_loeschen(&self, _konto_id: &str, marke: &str) -> Ergebnis<()> {
+        self.da()?.staende.remove(marke);
+        Ok(())
+    }
+
+    async fn erben(
+        &self,
+        _konto_id: &str,
+        vorgaenger: &[String],
+        stelle: &mut Eingangsstelle,
+    ) -> Ergebnis<Erbe> {
+        let zustand = self.da()?;
+        let stand = vorgaenger.iter().find_map(|m| zustand.staende.get(m));
+        let vorher = stelle.offen.len();
+        let Some(unklare) = stand.and_then(|stand| anwenden(stand, stelle)) else {
+            return Ok(Erbe::KeinStand);
+        };
+        Ok(Erbe::Stand {
+            offen: stelle.offen.len() - vorher,
+            unklare: unklare
+                .into_iter()
+                .map(|mail| Unklare {
+                    mail,
+                    betreff: None,
+                })
+                .collect(),
+        })
     }
 
     async fn neue(&self, _konto_id: &str, stelle: &mut Eingangsstelle) -> Ergebnis<Eingangsrunde> {
@@ -103,6 +181,7 @@ impl Postfach for Testpostfach {
             merkmal: format!("m{nummer}"),
         }));
         stelle.marke = Some(anzahl.to_string());
+        stelle.bestand = Some(1);
         Ok(Eingangsrunde {
             neue: anzahl - ab,
             neu_nummeriert: false,

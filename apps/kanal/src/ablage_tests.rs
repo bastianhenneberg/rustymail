@@ -217,6 +217,10 @@ fn ein_bestand_ohne_schreiber_laeuft_weiter_und_beweist_nichts() {
                 stand: Some("ok".into()),
                 stand_grund: None,
                 stand_am: Some(6),
+                ab: None,
+                erbt: None,
+                vorgeraet: None,
+                hinweis: None,
             }
         );
         assert_eq!(konto.zeuge(), None);

@@ -88,8 +88,19 @@ async fn drei_mails_nacheinander_kommen_alle_an() {
         .arg(&kontodatei)
         .status();
     assert!(einrichten.unwrap().success());
-    let an = kanal(&daten, &socket)
+    // GreenMail kann kein METADATA, also gibt es keine Marke.
+    let ohne = kanal(&daten, &socket)
         .args(["konto", "an", ADRESSE])
+        .output()
+        .unwrap();
+    assert!(!ohne.status.success());
+    let grund = String::from_utf8(ohne.stderr).unwrap();
+    assert!(grund.contains("--ohne-marke"), "{grund}");
+    let status = kanal(&daten, &socket).arg("status").output().unwrap();
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(status.contains(&format!("{ADRESSE}: aus")), "{status}");
+    let an = kanal(&daten, &socket)
+        .args(["konto", "an", ADRESSE, "--ohne-marke"])
         .status();
     assert!(an.unwrap().success());
 
