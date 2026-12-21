@@ -1,0 +1,20 @@
+Return-Path: <kollege@example.org>
+Delivered-To: us@example.org
+X-Spam-Status: No
+DKIM-Signature: v=1; a=rsa-sha256; s=s1; d=example.org; c=relaxed/relaxed; r=y;
+	h=Date:Message-ID:Subject:To:From; t=1797839227; bh=ve6GjlthlCftS5VuuEprDT/
+	EzETFO/LPe429D48+Y9k=; b=lwmn08KfEuZqAvIAAFkhvfhbyLLx2vujPKFJp+vIt4ueCihNxD
+	J8R+aSUuKYXcjr2i+V82Fep7XG8w+6KAD+qCFKyd2sarGrZ3z5Zs7+YzMASUMwXQfhxr7Geo9SN
+	G/X57minWyAo3aAFFehOfOMiaH7roSITI+UEFIv2pzzwoUlXldg/n3+hWgurZvvlYy+BxZoMmed
+	Dfw3P3osGb7HK9lZP105OzqstgAgpjLxMiS9Qz++8/gPTXj3nqmNfOBkfzYlvDXCB3LMhOhUkDB
+	Pncd4AYgMvRmYRIe+rMK1jV5cccLJmFYEhfu7n3ska/YKkGCbvP937simaXUKAorI8A==;
+Received: from laptop.example (unknown [10.231.77.1])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPSA id 4D1832AA3800400;
+	Mon, 21 Dec 2026 07:47:07 +0000
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE nachher-dkim-465-schlicht
+Message-ID: <nachher-dkim-465-schlicht@x>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

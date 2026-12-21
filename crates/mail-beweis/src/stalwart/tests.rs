@@ -7,7 +7,11 @@ const LADEN: &str = "shop.example";
 
 /// Die Köpfe, die Stalwart 1.2.4 im eigenen Container schrieb, je Einlieferung.
 fn proben() -> BTreeMap<String, Vec<u8>> {
-    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("proben"))
+    proben_aus("proben")
+}
+
+fn proben_aus(ordner: &str) -> BTreeMap<String, Vec<u8>> {
+    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(ordner))
         .unwrap()
         .map(|datei| datei.unwrap().path())
         .map(|pfad| {
@@ -147,6 +151,64 @@ fn wer_ein_konto_hat_verraet_sich_durch_signatur_oder_return_path() {
         ("ESMTPS id", "LMTP id"),
     ] {
         assert!(!beweist(&voll.replace(von, zu), BANK), "{zu}");
+    }
+}
+
+/// Jemand mit einem Konto auf dem Server bringt `Received` und Ergebnisse
+/// selbst mit: über 465, 587, JMAP und eine Umleitung per Sieve. `vorher` ist
+/// die Vorgabe des Servers, `nachher` steht `addReceivedHeader` auf `true`.
+#[test]
+fn mit_eigenem_received_faelscht_kein_konto_auf_dem_server() {
+    let bewiesen = |lauf: &str, domain: &str| -> Vec<String> {
+        proben_aus("proben-angemeldet")
+            .iter()
+            .filter_map(|(name, kopf)| Some((name.strip_prefix(lauf)?, kopf)))
+            .filter(|(_, kopf)| Headers::of(kopf).prove_by(Schreiber::Stalwart, WIR, domain))
+            .map(|(name, _)| name.to_owned())
+            .collect()
+    };
+    assert_eq!(proben_aus("proben-angemeldet").len(), 36);
+    assert_eq!(
+        bewiesen("vorher-", BANK),
+        [
+            "465",
+            "465-helo-klammer",
+            "465-helo-tab",
+            "587-starttls",
+            "jmap"
+        ],
+        "die Lücke, die nur die Einstellung am Server schließt"
+    );
+    // Ohne DKIM und mit: Die Signatur wird dafür nicht gebraucht.
+    assert!(bewiesen("nachher-", BANK).is_empty());
+    assert_eq!(bewiesen("vorher-", LADEN), ["echt-25"]);
+    assert_eq!(bewiesen("nachher-", LADEN), ["dkim-echt-25", "echt-25"]);
+}
+
+#[test]
+fn eine_angemeldete_einlieferung_ist_nie_bewiesen() {
+    let echt = probe("tls-echt");
+    assert!(beweist(&echt, LADEN));
+    for angemeldet in [
+        "ESMTPSA",
+        "ESMTPA",
+        "UTF8SMTPSA",
+        "UTF8SMTPA",
+        "esmtpsa",
+        "ESMTPSA ESMTPS",
+        "ESMTPS ESMTPSA",
+        "LMTPSA",
+        "LMTPA",
+    ] {
+        let zeile = format!("with {angemeldet} id ");
+        let kopf = echt.replacen("with ESMTPS id ", &zeile, 1);
+        assert_ne!(kopf, echt);
+        assert!(!beweist(&kopf, LADEN), "{angemeldet}");
+        // Auch nicht, wenn darunter alles Echte noch einmal folgt.
+        let received = kopf.find("Received: ").unwrap();
+        let ergebnisse = kopf.find("Authentication-Results: ").unwrap();
+        let darueber = format!("{}{echt}", &kopf[received..ergebnisse]);
+        assert!(!beweist(&darueber, LADEN), "{angemeldet}");
     }
 }
 

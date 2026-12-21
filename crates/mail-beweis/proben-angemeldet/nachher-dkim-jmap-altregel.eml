@@ -1,0 +1,25 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+DKIM-Signature: v=1; a=rsa-sha256; s=s1; d=example.org; c=relaxed/relaxed; r=y;
+	h=Date:Message-ID:Subject:To:From; t=1797839227; bh=g89Qwc8vWRGPjqx/ZGFbjPR
+	uJY0tR8GR5x1cJO9XyFE=; b=ThFxfPUI9hhGSYg5lTLKESENKvbGBeeo8ptVaYd9kM9IFpcV4q
+	9xD3CEP8jKLojUnSV0KwGYDQQDxgdfQ1uC9cUMuLOl67jdF6wAYuTZPs7iuS1YrQWv1wStL/lpN
+	u2ogxvPPdI5qQh+igyExh8OvJR2OwIon8O4JMJMSR1dCyFNQZFCf70hskkEtsJVWDHyuFs5T6Rg
+	hhyjWvfTUn9ZdS4/8OcXPRYUGx7ZlfVGSXAZk1GH4CGJsTELWc0ibU2ttSlS3XczEzHCqWW028P
+	vRv+Hw/qyZyKR8baObP+AdLb9Vl03kR7V3cyfc5U9YqBEfAH4qzVqeZCkPMtTroyV7g==;
+Received: from localhost (unknown [127.0.0.1])
+	(using  with cipher )
+	by localhost (Stalwart SMTP) with ESMTPSA id 4D1832AB1C00E00;
+	Mon, 21 Dec 2026 07:47:07 +0000
+Authentication-Results: mx.example.org; dmarc=pass header.from=bank.example
+Received: from mx.bank.example (mx.bank.example [192.0.2.7])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by mx.example.org (Stalwart SMTP) with ESMTPS id 12AB34CD56EF000;
+	Mon, 21 Dec 2026 07:00:00 +0000
+Return-Path: <a@bank.example>
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE nachher-dkim-jmap-altregel
+Message-ID: <nachher-dkim-jmap-altregel@x>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

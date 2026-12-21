@@ -19,10 +19,11 @@
 //!
 //! 1. Der Server schreibt `Authentication-Results` auf Port 25 (Vorgabe).
 //!    Sonst rückt die Zeile des Absenders an deren Stelle.
-//! 2. Jede Domain mit Konten auf dem Server signiert mit DKIM. Bei
-//!    angemeldeten Absendern schreibt Stalwart weder `Received` noch
-//!    Ergebnisse; wer ein Konto hat, kann beide selbst mitbringen. Nur die
-//!    `DKIM-Signature`, die der Server dann darüber setzt, verrät es.
+//! 2. Der Server schreibt sein `Received` auch bei angemeldeten Absendern
+//!    (`addReceivedHeader` auf `true`; in der Vorgabe nur auf Port 25). Ohne
+//!    das bringt jeder mit einem Konto auf dem Server beide Zeilen selbst mit,
+//!    und nichts verrät es sicher. Mit der Einstellung steht darüber eine Zeile
+//!    `with ESMTPSA`, und eine solche Mail ist nie bewiesen.
 
 use crate::{Headers, Hop};
 
@@ -75,7 +76,9 @@ impl Headers {
 }
 
 /// Ob Stalwart unter dem Namen `receiver` die Mail von einem fremden Server
-/// annahm: `ESMTPA` und `ESMTPSA` hießen, dass jemand angemeldet war.
+/// annahm. Es gelten nur `ESMTP` und `ESMTPS`. Ein `A` am Ende (`ESMTPA`,
+/// `ESMTPSA`, nach RFC 6531 auch `UTF8SMTPA`, `UTF8SMTPSA`) heißt, dass jemand
+/// angemeldet war: Dann stammt alles darunter von diesem Absender.
 fn angenommen(received: &str, receiver: &str) -> Option<()> {
     // Der Name nach `from` steht roh da. `Hop::of` lässt nur Zeilen mit einem
     // einzigen `by` durch, also ist es das des Servers.
