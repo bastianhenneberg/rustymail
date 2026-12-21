@@ -9,6 +9,10 @@
 //! zwar bis ein Mensch es wieder einschaltet: So schaltet jedes Gerät ab. Ist
 //! der Mailserver nicht zu erreichen, weiß niemand, ob sie noch steht, also
 //! wartet auch, was schon geholt ist.
+//!
+//! **Eine Runde darf jederzeit abbrechen.** Kommt sie nicht voran, verwirft
+//! [`Wache`] sie, und die nächste liest die Stelle aus der Datenbank. Was nicht
+//! abgehakt ist, kommt mit derselben Id noch einmal.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,6 +28,7 @@ use crate::ablage::{Ablage, Abschluss, Kanalkonto};
 use crate::nanohive::{Kontostand, Nanohive, Uebergabe};
 use crate::post::Post;
 use crate::postfach::{Postfach, Postfachfehler};
+use crate::wache::{Haengt, Wache};
 
 /// Größere Mails bekommt nanohive nicht. Sie liegen beim Lesen ganz im
 /// Speicher, und üblich sind bei Mailservern 25 bis 50 MB.
@@ -50,6 +55,7 @@ pub struct Abholer {
     pub postfach: Arc<dyn Postfach>,
     pub nanohive: Arc<Nanohive>,
     pub takt: Duration,
+    pub wache: Wache,
     pub max_text: usize,
     /// Nur eine Mail zur Zeit im Speicher, über alle Konten.
     pub lesesperre: Arc<Semaphore>,
@@ -101,9 +107,8 @@ impl Abholer {
                     continue;
                 }
             };
-            let ergebnis = if konto.an {
+            if konto.an {
                 angesehen = None;
-                self.runde(&konto, &mut posten).await
             } else {
                 posten.stelle = None;
                 if angesehen.is_some_and(|wann| wann.elapsed() < AUSGESCHALTETE) {
@@ -111,21 +116,44 @@ impl Abholer {
                     continue;
                 }
                 angesehen = Some(Instant::now());
-                match self.postfach.pruefen(&self.konto_id).await {
-                    Ok(()) => {
-                        self.melden(&konto, Kontostand::Gut, None, &mut posten)
-                            .await;
-                        Ok(())
-                    }
-                    Err(fehler) => Err(fehler.into()),
+            }
+            let beginn = Instant::now();
+            let durchgang = self.durchgang(&konto, &mut posten);
+            let pause = match self.wache.bewachen(durchgang).await {
+                Ok(pause) => pause,
+                Err(Haengt { schritt }) => {
+                    tracing::warn!(
+                        konto = konto.name,
+                        schritt,
+                        sekunden = beginn.elapsed().as_secs(),
+                        "die Runde hängt; sie beginnt neu"
+                    );
+                    self.takt
                 }
-            };
-            let pause = match ergebnis {
-                Ok(()) => self.takt,
-                Err(stoerung) => self.gestoert(&konto, &stoerung, &mut posten).await,
             };
             tokio::time::sleep(pause).await;
         }
+    }
+
+    /// Einmal nach dem Konto sehen. Sagt, wie lange danach Ruhe sein soll.
+    async fn durchgang(&self, konto: &Kanalkonto, posten: &mut Merkposten) -> Duration {
+        let ergebnis = if konto.an {
+            self.runde(konto, posten).await
+        } else {
+            self.ansehen(konto, posten).await
+        };
+        match ergebnis {
+            Ok(()) => self.takt,
+            Err(stoerung) => self.gestoert(konto, &stoerung, posten).await,
+        }
+    }
+
+    /// Ein ausgeschaltetes Konto: nur der Zustand.
+    async fn ansehen(&self, konto: &Kanalkonto, posten: &mut Merkposten) -> Result<(), Stoerung> {
+        self.wache.schritt("beim Mailserver anmelden");
+        self.postfach.pruefen(&self.konto_id).await?;
+        self.melden(konto, Kontostand::Gut, None, posten).await;
+        Ok(())
     }
 
     /// Sagt nanohive, was los ist, und wie lange Ruhe sein soll.
@@ -166,6 +194,7 @@ impl Abholer {
         if posten.gemeldet == Some(stand) {
             return;
         }
+        self.wache.schritt("nanohive den Zustand melden");
         self.nanohive
             .konto_melden(&konto.name, &konto.adresse, stand)
             .await;
@@ -179,6 +208,7 @@ impl Abholer {
     }
 
     async fn runde(&self, konto: &Kanalkonto, posten: &mut Merkposten) -> Result<(), Stoerung> {
+        self.wache.schritt("nach der Marke fragen");
         if !self.marke_steht(konto).await? {
             return Ok(());
         }
@@ -192,6 +222,7 @@ impl Abholer {
             _ => self.ablage.stelle(&self.konto_id)?.unwrap_or_default(),
         };
         let vorher = (stelle.pfad.clone(), stelle.bestand, stelle.marke.clone());
+        self.wache.schritt("nach neuen Mails fragen");
         let gefunden = self.postfach.neue(&self.konto_id, &mut stelle).await?;
         // Eine stille Runde schreibt nicht: FULL wartet jedes Mal auf die
         // Platte.
@@ -260,6 +291,7 @@ impl Abholer {
         mail: &Eingangsmail,
         posten: &mut Merkposten,
     ) -> Result<Weiter, Stoerung> {
+        self.wache.schritt("nach der Marke fragen");
         if !self.noch_an(runde).await? {
             return Ok(Weiter::Ende);
         }
@@ -330,6 +362,7 @@ impl Abholer {
                 ),
             })
         };
+        self.wache.schritt("nach der Größe einer Mail fragen");
         let angekuendigt = self
             .postfach
             .groesse(&self.konto_id, stelle, mail)
@@ -339,7 +372,10 @@ impl Abholer {
             return Ok(zu_gross(angekuendigt));
         }
 
+        self.wache
+            .schritt("warten, bis ein anderes Konto gelesen hat");
         let _allein = self.lesesperre.acquire().await;
+        self.wache.schritt("eine Mail lesen");
         let post = match self.postfach.lesen(&self.konto_id, stelle, mail).await? {
             Eingangslesung::Post(post) => post,
             Eingangslesung::Weg => return Ok(Geholt::Fertig(Abschluss::Weg)),
@@ -351,6 +387,7 @@ impl Abholer {
         if self.ablage.ist_uebergeben(&self.konto_id, &post.id)? {
             return Ok(Geholt::Fertig(Abschluss::Uebergeben(post.id)));
         }
+        self.wache.schritt("eine Mail zerlegen");
         let (id, max_text) = (post.id, self.max_text);
         let empfangsserver = konto.empfangsserver.clone();
         // Auf einem eigenen Faden: 64 MiB zu zerlegen hielte die anderen auf,
@@ -379,14 +416,26 @@ impl Abholer {
         let gespraech = self.ablage.merken(&self.konto_id, &post.zettel)?;
         let mut nachricht: Value = post.nachricht(&gespraech);
         let mut gekuerzt = false;
+        // Einmal für alle Versuche: Auch wer nur noch wiederholt, hängt.
+        self.wache.schritt("eine Mail an nanohive übergeben");
         loop {
             let grund = match self
                 .nanohive
                 .uebergeben(&runde.konto.name, id, &nachricht)
                 .await
             {
-                Uebergabe::Genommen => return Ok(Some(Abschluss::Uebergeben(id.clone()))),
+                Uebergabe::Genommen => {
+                    // Nur die Prüfsumme: Was in der Mail steht, gehört nicht
+                    // ins Journal.
+                    tracing::info!(
+                        konto = runde.konto.name,
+                        mail = id,
+                        "eine Mail ist an nanohive übergeben"
+                    );
+                    return Ok(Some(Abschluss::Uebergeben(id.clone())));
+                }
                 Uebergabe::Spaeter(pause) => {
+                    self.wache.pause(pause);
                     tokio::time::sleep(pause).await;
                     if self.noch_an(runde).await? {
                         continue;

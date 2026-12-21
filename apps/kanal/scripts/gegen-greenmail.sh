@@ -19,6 +19,7 @@ RUSTYMAIL_KANAL=$(cargo build --locked -p rustymail-kanal --message-format=json 
   sed -n 's/.*"executable":"\([^"]*rustymail-kanal\)".*/\1/p' | tail -1)
 [ -x "$RUSTYMAIL_KANAL" ] || { echo "rustymail-kanal ist nicht gebaut" >&2; exit 1; }
 export RUSTYMAIL_KANAL
+cargo test --locked -q -p rustymail-kanal --test gegen_greenmail --no-run
 
 ort=$(mktemp -d)
 ende() {
@@ -58,6 +59,9 @@ for _ in $(seq 120); do
   sleep 0.5
 done
 [ "$bereit" ] || { echo "GreenMail startet nicht" >&2; exit 1; }
+
+# Mehrere Mails mit Pause dazwischen, gegen das gespielte nanohive.
+cargo test --locked -q -p rustymail-kanal --test gegen_greenmail -- --ignored --nocapture
 
 "$nanohive" channel test channel.toml --source tests/kit/quelle --patience 60 \
   --directory "$ort/kit" -- "$PWD/tests/kit/adapter"

@@ -22,3 +22,4 @@ pub mod nanohive;
 pub mod post;
 pub mod postfach;
 pub mod tresor;
+pub mod wache;
