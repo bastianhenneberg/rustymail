@@ -7314,6 +7314,7 @@ dependencies = [
  "keyring",
  "mail-core",
  "mail-html",
+ "nanohive-zugang",
  "tokio",
  "tracing",
  "tracing-subscriber",

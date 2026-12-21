@@ -183,6 +183,24 @@ hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
 das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
 Browser-Anmeldung haben kein Passwort und werden abgelehnt.
 
+```sh
+rustymail nanohive-einrichten <socket> <schluesseldatei>
+```
+
+Verbindet die App mit einem nanohive auf demselben Rechner (siehe „Vorschläge
+aus nanohive“). Den Schlüssel legt nanohive an:
+
+```sh
+nanohive key add rustymail-<rechner> --person <p> --may read,refuse --to <datei>
+rustymail nanohive-einrichten /run/nanohive-app/nanohive.sock <datei>
+```
+
+Der Befehl liest damit einmal die Vorschläge, legt den Schlüssel in den
+Schlüsselbund und überschreibt und löscht die Datei (Rechte 600, kein Verweis).
+Klappt die Verbindung nicht, ändert sich nichts, und die Datei bleibt. Wer
+RustyMail benutzt, muss in der Gruppe `nanohive-app` sein. Eine laufende App
+merkt die Einrichtung nach höchstens 30 Sekunden.
+
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die
@@ -458,19 +476,23 @@ Prüfstand laufen (`nanohive channel test`); dafür braucht es das Programm
 lässt zwei Geräte am selben Postfach eines echten Dovecot übernehmen, mitten in
 einer Runde und nach einem Ruhezustand; das dauert gut drei Minuten.
 
-## Vorschläge aus nanohive in der App (#11715)
+## Vorschläge aus nanohive in der App (#11715, #11716)
 
-Ein Agent in nanohive schlägt vor, ein Mensch entscheidet. Der Kern kann die
-Vorschläge vollständig zeigen und **ablehnen**. Freigeben geht zurzeit nur mit
-`hive`, und eine Oberfläche dafür gibt es noch nicht.
+Ein Agent in nanohive schlägt vor, ein Mensch entscheidet. Die App zeigt die
+Vorschläge vollständig und kann sie **ablehnen**. Freigeben geht zurzeit nur mit
+`hive`. Eine Oberfläche gibt es bisher nur auf dem Desktop.
 
-- **nanohive läuft auf demselben Rechner.** `crates/nanohive-zugang` spricht mit
-  ihm über einen Unix-Socket oder einen Port auf `127.0.0.1`. Eine andere
-  Adresse lässt sich nicht angeben, denn die Verbindung ist unverschlüsselt.
+- **Nur auf demselben Rechner, der Desktop nur über den Unix-Socket.** Läuft
+  nanohive nicht, kann jedes Programm auf seinem Port lauschen und bekäme den
+  Schlüssel mit der ersten Anfrage. Antwortet der Socket nicht, heißt es
+  deshalb „nanohive ist nicht erreichbar“; auf `127.0.0.1` weicht die App nie
+  aus. `crates/nanohive-zugang` könnte auch einen Port, für Systeme, auf denen
+  nanohive in einer VM läuft; benutzt wird das nirgends.
 - **Entschieden wird nur über das Gezeigte.** Der Kern rechnet die Prüfsumme
   (`digest`, SHA-256 über RFC 8785) aus den gezeigten Angaben nach. Passt sie
   nicht oder hat sich der Vorschlag seit dem Anzeigen geändert, geht keine
-  Entscheidung durch.
+  Entscheidung durch. Auf dem Desktop bleibt der gelesene Text dann stehen, bis
+  jemand „Neue Fassung ansehen“ drückt.
 - **Immer reiner Text.** Unsichtbare Zeichen stehen ausgeschrieben da
   (`<U+200B>`). Eine Oberfläche macht aus keinem dieser Texte HTML oder einen
   Verweis und setzt den Wert jedes Feldes in einen eigenen Rahmen.
@@ -480,12 +502,23 @@ Vorschläge vollständig zeigen und **ablehnen**. Freigeben geht zurzeit nur mit
 Ablauf in `crates/mail-core/src/vorschlaege.rs`: `nanohive_verbinden`, dann
 `vorschlaege_abgleichen` im Takt (nanohive meldet sich noch nicht von selbst);
 bei `Ereignis::VorschlaegeGeaendert` liest die Oberfläche `vorschlaege` und
-`vorschlag(id)`. **Offen ist, woher die App ihren Schlüssel bekommt.** Bis dahin
-ist er ein Parameter, und der Kern legt ihn nirgends ab.
+`vorschlag(id)`. Den Schlüssel bringt die Plattform mit; der Kern legt ihn
+nirgends ab.
+
+**Desktop** (`apps/desktop/src/vorschlaege.rs`): Der Eintrag „Vorschläge“ steht
+mit der Zahl der wartenden über den Konten, sobald nanohive eingerichtet ist,
+vorher nicht. Gelesen wird alle 30 Sekunden und beim Öffnen. Ist nanohive weg,
+steht das nur in diesem Bereich. Der Schlüssel liegt im Schlüsselbund, der Pfad
+des Sockets in `<Datenverzeichnis>/nanohive`; beides legt
+`rustymail nanohive-einrichten` an (`nanohive_einrichten.rs`).
 
 `spec/` in der Kiste enthält Kopien aus nanohive; ihr Stand steht dort im
 README. Das gespielte nanohive (Feature `attrappe`, nur für Tests) prüft jede
-Anfrage dagegen.
+Anfrage dagegen. Zum Ansehen der Oberfläche läuft es auch für sich:
+
+```sh
+cargo run -p nanohive-zugang --features attrappe --example gespielt -- <socket> <schluesseldatei>
+```
 
 ## Formatiert schreiben (#11452)
 
