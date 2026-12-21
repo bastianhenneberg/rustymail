@@ -9,6 +9,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::registrierung::Anbieter;
 
+/// Wie das Konto bei nanohive heißt, etwa `info_example.org-3fa1c2d0`. Aus
+/// der Adresse, nicht aus der Id im Kern: Die ist bei jeder Neueinrichtung
+/// neu, und nanohive hielte es für ein anderes Konto.
+///
+/// So meldet `rustymail-kanal` es dort, und so finden die Apps zu einem
+/// Vorschlag das eigene Konto.
+pub fn kontoname(adresse: &str) -> String {
+    let adresse = adresse.trim().to_lowercase();
+    let lesbar: String = adresse
+        .chars()
+        .map(|z| {
+            if z.is_ascii_alphanumeric() || matches!(z, '.' | '-' | '_') {
+                z
+            } else {
+                '_'
+            }
+        })
+        .take(55)
+        .collect();
+    format!("{lesbar}-{}", &mail_proto::pruefsumme(adresse.as_bytes())[..8])
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Protokoll {

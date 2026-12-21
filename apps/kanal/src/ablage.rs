@@ -16,8 +16,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mail_beweis::Schreiber;
 use mail_core::eingang::{Eingangsmail, Eingangsrunde, Eingangsstelle};
+pub use mail_core::konto::kontoname;
 use mail_core::uebergabestand::Unklare;
-use mail_proto::pruefsumme;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -682,25 +682,6 @@ fn gespraech(schritt: &Transaction<'_>, konto_id: &str, zettel: &Merkzettel) -> 
         }
     }
     Ok(zettel.id.clone())
-}
-
-/// Wie das Konto bei nanohive heißt, etwa `info_example.org-3fa1c2d0`. Aus
-/// der Adresse, nicht aus der Id im Kern: Die ist bei jeder Neueinrichtung
-/// neu, und nanohive hielte es für ein anderes Konto.
-pub fn kontoname(adresse: &str) -> String {
-    let adresse = adresse.trim().to_lowercase();
-    let lesbar: String = adresse
-        .chars()
-        .map(|z| {
-            if z.is_ascii_alphanumeric() || matches!(z, '.' | '-' | '_') {
-                z
-            } else {
-                '_'
-            }
-        })
-        .take(55)
-        .collect();
-    format!("{lesbar}-{}", &pruefsumme(adresse.as_bytes())[..8])
 }
 
 pub fn jetzt_ms() -> i64 {

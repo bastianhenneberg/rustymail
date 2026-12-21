@@ -10,11 +10,15 @@ Projekt-Slug: `rustymail`
 
 ## Was diese App NICHT ist
 
-Sie ist **nicht** `peppermint/mailbox` als App. Das Paket bedient die
-Online-Produkte und bleibt dort. Hier gibt es keine Mitte, keine Zuweisung,
-keine gemeinsame Werkzeugleiste und keinen Postfach-Assistenten. Wer eine
-Fähigkeit aus dem Paket hierher holen will, braucht dafür eine Entscheidung,
-keine Analogie.
+Sie ist **nicht** `peppermint/mailbox` als App. Das Paket bedient die Online-Produkte und bleibt
+dort. Hier gibt es keine Mitte, keine Zuweisung und keine gemeinsame Werkzeugleiste.
+
+**In RustyMail steckt keine KI.** Die App zeigt Vorschläge und Gespräche aus nanohive und nimmt
+Entscheidungen eines Menschen entgegen. Modelle, Anweisungen, Gespräche und Vorschläge bleiben in
+nanohive. Ohne nanohive ist RustyMail ein vollständiger Mail-Client. Freigeben kann nur ein Mensch
+am Gerät, nie die App von selbst.
+
+Wer mehr aus dem Paket hierher holen will, braucht dafür eine Entscheidung, keine Analogie.
 
 ## Sprache im Code
 

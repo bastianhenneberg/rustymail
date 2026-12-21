@@ -315,9 +315,10 @@ class PostfachViewModel(
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
             }
 
-            is Ereignis.AbgleichLaeuft, is Ereignis.NeuePost -> {
+            is Ereignis.AbgleichLaeuft, is Ereignis.NeuePost, is Ereignis.VorschlaegeGeaendert -> {
                 // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
                 // Neue Post ist für die Benachrichtigung (Postmelder).
+                // Vorschläge aus nanohive zeigt diese App noch nicht.
             }
         }
     }

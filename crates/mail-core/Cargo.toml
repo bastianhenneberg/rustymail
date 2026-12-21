@@ -30,6 +30,7 @@ serde_json.workspace = true
 uuid.workspace = true
 mail-store.workspace = true
 mail-sync.workspace = true
+nanohive-zugang.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 # `net` und `io-util` für den Lauscher der Browser-Rückkehr (`rueckweg.rs`).
@@ -42,6 +43,8 @@ mail-core = { path = ".", features = ["test-support"] }
 # Damit Tests ihren eigenen Bestand anlegen koennen, statt den gemeinsamen
 # zu verbrauchen.
 mail-proto = { workspace = true, features = ["test-support"] }
+# Ein gespieltes nanohive für `vorschlaege_tests.rs`.
+nanohive-zugang = { workspace = true, features = ["attrappe"] }
 tempfile = "3"
 # Der Mitschnitt in `gesendet_gegen_greenmail` liest den IMAP-Klartext
 # mit; beide stecken über mail-proto schon im Baum.

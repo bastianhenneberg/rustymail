@@ -9,7 +9,8 @@
 //! Diese App steht für sich. Sie hat nichts mit `peppermint/mailbox` zu tun —
 //! das Paket bleibt, wo es ist, und bedient die Online-Produkte weiter. Hier
 //! gibt es keine Mitte, keine Zuweisung und keine Werkzeugleiste aus einem
-//! fremden System.
+//! fremden System. Vorschläge und Gespräche aus nanohive zeigt die App nur an;
+//! KI steckt keine darin.
 //!
 //! Diese Kiste baut ohne NDK, ohne Xcode und ohne JVM. Das ist Absicht und
 //! soll so bleiben: Es ist der Unterschied zwischen „ich kann die Logik
@@ -50,6 +51,7 @@ mod testpostfach;
 pub mod tresor;
 pub mod uebergabestand;
 mod versand;
+pub mod vorschlaege;
 pub mod ziehen;
 
 pub use absenderbild::Absenderbild;
@@ -86,6 +88,10 @@ pub use schreibdokument::{
 pub use nachholen::Nachgeholt;
 pub use sortierung::{Listenfilter, Sortierung};
 pub use tresor::Tresor;
+pub use vorschlaege::{
+    Nanohiveort, Nanohivezugang, Unbeantwortet, Vorschlagsansicht, Vorschlagsfehler, Vorschlagsfeld,
+    Vorschlagsliste, Vorschlagswirkung, Vorschlagszeile,
+};
 pub use ziehen::Verschiebung;
 #[cfg(feature = "test-support")]
 pub use versand::{Sendestelle, absturz_vormerken};

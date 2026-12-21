@@ -46,6 +46,10 @@ pub enum Ereignis {
         ordner_id: String,
         nachrichten: Vec<NeueNachricht>,
     },
+    /// Bei den Vorschlägen aus nanohive hat sich etwas getan: neue,
+    /// entschiedene, oder nanohive ist weg oder wieder da. Die Oberfläche
+    /// liest `Kern::vorschlaege` neu.
+    VorschlaegeGeaendert,
     /// Etwas ist schiefgegangen, aber nicht als Antwort auf einen Befehl —
     /// ein Abgleich im Hintergrund etwa. Gehört in eine stille Leiste, nicht
     /// in einen Dialog.
