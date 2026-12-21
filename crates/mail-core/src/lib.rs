@@ -9,7 +9,8 @@
 //! Diese App steht für sich. Sie hat nichts mit `peppermint/mailbox` zu tun —
 //! das Paket bleibt, wo es ist, und bedient die Online-Produkte weiter. Hier
 //! gibt es keine Mitte, keine Zuweisung und keine Werkzeugleiste aus einem
-//! fremden System.
+//! fremden System. Vorschläge und Gespräche aus nanohive zeigt die App nur an;
+//! KI steckt keine darin.
 //!
 //! Diese Kiste baut ohne NDK, ohne Xcode und ohne JVM. Das ist Absicht und
 //! soll so bleiben: Es ist der Unterschied zwischen „ich kann die Logik

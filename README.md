@@ -6,7 +6,8 @@ Oberflächen.
 Diese App steht **für sich**. Sie hat nichts mit `peppermint/mailbox` zu tun:
 Das Paket bleibt, wo es ist, und bedient die Online-Produkte weiter. Hier gibt
 es keine Mitte, keine Zuweisung und keine Werkzeugleiste aus einem fremden
-System.
+System. Vorschläge und Gespräche aus nanohive zeigt die App nur an; KI steckt
+keine darin.
 
 ## Aufbau
 
