@@ -177,12 +177,53 @@ fn mit_eigenem_received_faelscht_kein_konto_auf_dem_server() {
             "587-starttls",
             "jmap"
         ],
-        "die Lücke, die nur die Einstellung am Server schließt"
+        "die Lücke ohne DKIM und ohne die Einstellung am Server"
     );
     // Ohne DKIM und mit: Die Signatur wird dafür nicht gebraucht.
     assert!(bewiesen("nachher-", BANK).is_empty());
     assert_eq!(bewiesen("vorher-", LADEN), ["echt-25"]);
     assert_eq!(bewiesen("nachher-", LADEN), ["dkim-echt-25", "echt-25"]);
+}
+
+/// Der Server ohne `addReceivedHeader`, wie er eingestellt ist: Allein die
+/// `DKIM-Signature` hält ein Konto davon ab, sich als bank.example
+/// auszugeben. Jede Fälschung liegt zweimal vor, ohne und mit Schlüssel.
+#[test]
+fn mit_dkim_faelscht_kein_konto_auf_dem_server() {
+    let proben = proben_aus("proben-dkim");
+    assert_eq!(proben.len(), 50);
+    let gilt = |kopf: &[u8], domain| Headers::of(kopf).prove_by(Schreiber::Stalwart, WIR, domain);
+    let (mut faelschungen, mut offen) = (0, 0);
+    for (name, mit) in &proben {
+        let Some(weg) = name.strip_prefix("mit-dkim-") else {
+            continue;
+        };
+        let ohne = &proben[&format!("ohne-dkim-{weg}")];
+        if weg == "echt-25" {
+            assert!(gilt(mit, LADEN) && gilt(ohne, LADEN));
+            continue;
+        }
+        // Die zweite Domain hat auch im zweiten Lauf keinen Schlüssel.
+        if weg.starts_with("zweite-domain-") {
+            assert!(gilt(mit, BANK) && gilt(ohne, BANK), "{weg}");
+            continue;
+        }
+        faelschungen += 1;
+        offen += usize::from(gilt(ohne, BANK));
+        assert!(!gilt(mit, BANK), "{weg}");
+    }
+    // Ohne Schlüssel gelten 16. Der Rest: 3 für die alte Regel, 2 per Sieve.
+    assert_eq!((faelschungen, offen), (21, 16));
+}
+
+/// Das Restrisiko, festgehalten: Ein Schlüssel, der nicht mehr aktiv ist,
+/// schützt so wenig wie keiner.
+#[test]
+fn ein_stillgelegter_schluessel_schuetzt_nicht() {
+    let proben = proben_aus("proben-dkim");
+    let gilt = |name: &str| Headers::of(&proben[name]).prove_by(Schreiber::Stalwart, WIR, BANK);
+    assert!(!gilt("schluessel-aktiv"));
+    assert!(gilt("schluessel-stillgelegt"));
 }
 
 #[test]

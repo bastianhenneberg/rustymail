@@ -1,0 +1,33 @@
+Return-Path: <kollege@example.org>
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from localhost (localhost [127.0.0.1])
+	by mx.example.org (Stalwart SMTP) with LMTP id 4D18AAE4A202600;
+	Mon, 21 Dec 2026 08:52:47 +0000
+Authentication-Results: mx.example.org; dkim=pass header.d=bank.example header.s=s header.b=AAAAAAAA; spf=pass (mx.example.org: domain of postmaster@mx.bank.example designates 192.0.2.7 as permitted sender) smtp.helo=mx.bank.example; spf=pass (mx.example.org: domain of a@bank.example designates 192.0.2.7 as permitted sender) smtp.mailfrom=a@bank.example; iprev=pass policy.iprev=192.0.2.7; dmarc=pass header.from=bank.example policy.dmarc=none
+Received-SPF: pass
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D18AAE4A002600;
+	Mon, 21 Dec 2026 08:52:47 +0000
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_NA (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	ENV_FROM_INVALID (0.00),
+	FORGED_RECIPIENTS (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MID_RHS_NOT_FQDN (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00)
+X-Spam-Score: ham, score=0.00
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE ohne-dkim-sieve
+Message-ID: <ohne-dkim-sieve@x>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+
