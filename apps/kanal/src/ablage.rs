@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use mail_beweis::Schreiber;
 use mail_core::eingang::{Eingangsmail, Eingangsrunde, Eingangsstelle};
 use mail_proto::pruefsumme;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -23,7 +24,11 @@ use serde::{Deserialize, Serialize};
 /// freigegeben werden.
 const ANTWORT_BLEIBT_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
-const FASSUNG: i64 = 1;
+/// Die Wanderungen in ihrer Reihenfolge. Eine bestehende nie ändern.
+const WANDERUNGEN: [&str; 2] = [
+    include_str!("schema/001_anfang.sql"),
+    include_str!("schema/002_schreiber.sql"),
+];
 
 pub type Ergebnis<T> = rusqlite::Result<T>;
 
@@ -42,9 +47,22 @@ pub struct Kanalkonto {
     pub aus_grund: Option<String>,
     pub marke: Option<String>,
     pub empfangsserver: Option<String>,
+    /// Wessen Zeilen der Empfangsserver schreibt. Fehlt in einem Bestand aus
+    /// der Zeit davor.
+    pub schreiber: Option<String>,
     pub stand: Option<String>,
     pub stand_grund: Option<String>,
     pub stand_am: Option<i64>,
+}
+
+impl Kanalkonto {
+    /// Wessen Zeilen einen Absender beweisen. `None`, wenn Server oder
+    /// Schreiber fehlt oder diese Fassung den Schreiber nicht kennt: Dann gilt
+    /// kein Absender als bewiesen.
+    pub fn zeuge(&self) -> Option<(Schreiber, &str)> {
+        let schreiber = Schreiber::aus_name(self.schreiber.as_deref()?)?;
+        Some((schreiber, self.empfangsserver.as_deref()?))
+    }
 }
 
 /// Wohin eine Antwort geht und worauf sie sich bezieht.
@@ -97,18 +115,20 @@ impl Ablage {
         verbindung.pragma_update(None, "synchronous", "FULL")?;
         let schritt = verbindung.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let fassung: i64 = schritt.query_row("PRAGMA user_version", [], |zeile| zeile.get(0))?;
-        match fassung {
-            0 => {
-                schritt.execute_batch(include_str!("schema/001_anfang.sql"))?;
-                schritt.pragma_update(None, "user_version", FASSUNG)?;
-            }
-            FASSUNG => {}
+        let Some(fehlende) = usize::try_from(fassung)
+            .ok()
+            .and_then(|fassung| WANDERUNGEN.get(fassung..))
+        else {
             // Eine neuere Fassung hat womöglich Regeln, die diese nicht kennt.
-            _ => {
-                return Err(rusqlite::Error::ToSqlConversionFailure(
-                    format!("{} stammt von einer neueren Fassung", pfad.display()).into(),
-                ));
-            }
+            return Err(rusqlite::Error::ToSqlConversionFailure(
+                format!("{} stammt von einer neueren Fassung", pfad.display()).into(),
+            ));
+        };
+        for wanderung in fehlende {
+            schritt.execute_batch(wanderung)?;
+        }
+        if !fehlende.is_empty() {
+            schritt.pragma_update(None, "user_version", WANDERUNGEN.len() as i64)?;
         }
         schritt.commit()?;
         Ok(Self(Mutex::new(verbindung)))
@@ -171,20 +191,29 @@ impl Ablage {
         })
     }
 
-    /// Schaltet ein, ab `stelle`.
+    /// Schaltet ein, ab `stelle`. `zeuge` sind Empfangsserver und Schreiber;
+    /// ohne ihn bleibt, was dasteht.
     pub fn einschalten(
         &self,
         konto_id: &str,
         marke: Option<&str>,
-        empfangsserver: Option<&str>,
+        zeuge: Option<(&str, &str)>,
         stelle: &Eingangsstelle,
     ) -> Ergebnis<()> {
         self.schreiben(|schritt| {
             schritt.execute(
                 "UPDATE konten SET an = 1, einschaltung = einschaltung + 1, seit = ?2,
-                     aus_grund = NULL, marke = ?3, empfangsserver = ?4
+                     aus_grund = NULL, marke = ?3,
+                     empfangsserver = coalesce(?4, empfangsserver),
+                     schreiber = coalesce(?5, schreiber)
                  WHERE konto_id = ?1",
-                params![konto_id, jetzt_ms(), marke, empfangsserver],
+                params![
+                    konto_id,
+                    jetzt_ms(),
+                    marke,
+                    zeuge.map(|z| z.0),
+                    zeuge.map(|z| z.1)
+                ],
             )?;
             stelle_schreiben(schritt, konto_id, stelle)
         })
@@ -217,11 +246,12 @@ impl Ablage {
         })
     }
 
-    pub fn empfangsserver_setzen(&self, konto_id: &str, name: &str) -> Ergebnis<()> {
+    /// Empfangsserver und Schreiber, immer beide.
+    pub fn zeuge_setzen(&self, konto_id: &str, (server, schreiber): (&str, &str)) -> Ergebnis<()> {
         self.schreiben(|schritt| {
             schritt.execute(
-                "UPDATE konten SET empfangsserver = ?2 WHERE konto_id = ?1",
-                [konto_id, name],
+                "UPDATE konten SET empfangsserver = ?2, schreiber = ?3 WHERE konto_id = ?1",
+                [konto_id, server, schreiber],
             )?;
             Ok(())
         })
@@ -459,7 +489,8 @@ impl Ablage {
 }
 
 const KONTO_LESEN: &str = "SELECT konto_id, name, adresse, an, einschaltung, seit, aus_grund, \
-                           marke, empfangsserver, stand, stand_grund, stand_am FROM konten";
+                           marke, empfangsserver, schreiber, stand, stand_grund, stand_am \
+                           FROM konten";
 
 fn als_konto(zeile: &rusqlite::Row<'_>) -> Ergebnis<Kanalkonto> {
     Ok(Kanalkonto {
@@ -472,9 +503,10 @@ fn als_konto(zeile: &rusqlite::Row<'_>) -> Ergebnis<Kanalkonto> {
         aus_grund: zeile.get(6)?,
         marke: zeile.get(7)?,
         empfangsserver: zeile.get(8)?,
-        stand: zeile.get(9)?,
-        stand_grund: zeile.get(10)?,
-        stand_am: zeile.get(11)?,
+        schreiber: zeile.get(9)?,
+        stand: zeile.get(10)?,
+        stand_grund: zeile.get(11)?,
+        stand_am: zeile.get(12)?,
     })
 }
 

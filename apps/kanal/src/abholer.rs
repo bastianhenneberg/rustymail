@@ -389,12 +389,11 @@ impl Abholer {
         }
         self.wache.schritt("eine Mail zerlegen");
         let (id, max_text) = (post.id, self.max_text);
-        let empfangsserver = konto.empfangsserver.clone();
+        let konto = konto.clone();
         // Auf einem eigenen Faden: 64 MiB zu zerlegen hielte die anderen auf,
         // und eine Panik über einer kranken Mail träfe das ganze Konto.
-        let gelesen = tokio::task::spawn_blocking(move || {
-            Post::lesen(&post.roh, max_text, empfangsserver.as_deref())
-        });
+        let gelesen =
+            tokio::task::spawn_blocking(move || Post::lesen(&post.roh, max_text, konto.zeuge()));
         Ok(match gelesen.await {
             Ok(post) => Geholt::Post(Box::new(post)),
             Err(_) => Geholt::Fertig(Abschluss::Beiseite {
