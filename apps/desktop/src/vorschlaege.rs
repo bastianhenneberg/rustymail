@@ -22,8 +22,8 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_fle
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{
-    Kern, Unbeantwortet, Vorschlagsansicht, Vorschlagsfehler, Vorschlagsliste, Vorschlagswirkung,
-    Vorschlagszeile,
+    Kern, Tresor, Unbeantwortet, Vorschlagsansicht, Vorschlagsfehler, Vorschlagsliste,
+    Vorschlagswirkung, Vorschlagszeile,
 };
 
 use crate::{
@@ -181,21 +181,22 @@ fn wirkung(wirkung: &Vorschlagswirkung) -> (String, bool) {
     }
 }
 
-/// Liest bei nanohive nach und gibt zurück, was danach zu zeigen ist.
+/// Liest bei nanohive nach und gibt zurück, was danach zu zeigen ist. Ohne
+/// eingerichtetes nanohive ist RustyMail ein Mailprogramm wie jedes andere:
+/// Dann wird weder der Schlüsselbund gefragt noch etwas verbunden.
 async fn lesen(
     kern: &Kern,
+    tresor: &dyn Tresor,
+    verzeichnis: &Path,
     versucht: Option<SystemTime>,
 ) -> (
     Option<SystemTime>,
     Result<Vorschlagsliste, Vorschlagsfehler>,
 ) {
-    let verzeichnis = datenverzeichnis();
-    let verzeichnis = Path::new(&verzeichnis);
     let eingerichtet = nanohive_einrichten::eingerichtet_am(verzeichnis);
     if eingerichtet.is_some()
         && eingerichtet != versucht
-        && let Err(grund) =
-            nanohive_einrichten::aus_dem_tresor(kern, &Schluesselbund, verzeichnis).await
+        && let Err(grund) = nanohive_einrichten::aus_dem_tresor(kern, tresor, verzeichnis).await
     {
         tracing::warn!(%grund, "nanohive ist eingerichtet, aber nicht verbunden");
     }
@@ -234,7 +235,10 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { lesen(&kern, versucht).await },
+            async move {
+                let verzeichnis = datenverzeichnis();
+                lesen(&kern, &Schluesselbund, Path::new(&verzeichnis), versucht).await
+            },
             |dies, (versucht, liste), window, cx| {
                 dies.vorschlaege.versucht = versucht;
                 // Beim ersten Mal kommt kein Ereignis, wenn nichts da ist.
@@ -941,6 +945,46 @@ mod tests {
             wort: "sideways".to_owned(),
         });
         assert!(warnt && text.contains("sideways"));
+    }
+
+    /// Wer ihn anfasst, fällt auf.
+    struct Unberuehrt;
+
+    impl Tresor for Unberuehrt {
+        fn lies(&self, _: String) -> mail_core::Ergebnis<Option<String>> {
+            panic!("ohne nanohive wird der Schlüsselbund nicht gefragt")
+        }
+        fn schreib(&self, _: String, _: String) -> mail_core::Ergebnis<()> {
+            panic!("ohne nanohive kommt nichts in den Schlüsselbund")
+        }
+        fn loesche(&self, _: String) -> mail_core::Ergebnis<()> {
+            panic!("ohne nanohive ist nichts zu löschen")
+        }
+    }
+
+    /// RustyMail ohne KI: kein Eintrag, keine Warnung, kein Verbindungsversuch,
+    /// auch wenn auf nanohives Port jemand lauscht.
+    #[tokio::test]
+    async fn ohne_nanohive_deutet_nichts_darauf_hin() {
+        let verzeichnis = Wegwerf::neu("vorschlaege-ohne");
+        let kern = kern(&verzeichnis, Arc::new(Taschentresor::default()));
+        let fremd = Attrappe::auf_port(7878).await;
+
+        let mut bereich = Bereich::default();
+        for _ in 0..3 {
+            let (versucht, liste) =
+                lesen(&kern, &Unberuehrt, &verzeichnis.0, bereich.versucht).await;
+            bereich.versucht = versucht;
+            bereich.nachgelesen(liste.expect("Liste"), None);
+        }
+        assert!(!bereich.eingerichtet(), "dann gäbe es den Eintrag");
+        assert_eq!(bereich.stoerung(), None);
+        assert_eq!(bereich.meldung, None);
+        assert_eq!(bereich.versucht, None);
+        assert!(!verzeichnis.0.join("nanohive").exists());
+        if let Some(fremd) = fremd {
+            assert_eq!(fremd.anfragen(), Vec::<String>::new());
+        }
     }
 
     #[test]
