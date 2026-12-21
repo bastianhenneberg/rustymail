@@ -1,4 +1,4 @@
-use mail_beweis_fuzz::{BANK, LADEN, WIR, bekannte_luecke, bewiesen, domains, gegenleser};
+use mail_beweis_fuzz::{BANK, LADEN, WIR, bewiesen, domains, gegenleser};
 use proptest::prelude::*;
 use std::{fs, path::Path, sync::LazyLock};
 
@@ -138,7 +138,7 @@ proptest! {
             neu.splice(ort..bis, text.bytes());
         }
         for domain in domains(&neu) {
-            if bewiesen(&neu, &domain) && !bekannte_luecke(&neu) {
+            if bewiesen(&neu, &domain) {
                 prop_assert!(gegenleser(&neu, WIR, &domain), "{} {}", domain, String::from_utf8_lossy(&neu));
             }
         }

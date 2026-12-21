@@ -241,43 +241,6 @@ fn dmarc_domain(wert: &[u8], server: &str) -> Option<Vec<u8>> {
     gefunden
 }
 
-/// Ob die Eingabe eine der gemeldeten Lücken berührt
-/// (`tests/pruefung_rot.rs`). Die Eigenschaften klammern sie aus, damit sie
-/// Neues finden und nicht immer dasselbe.
-pub fn bekannte_luecke(roh: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(roh) else {
-        return true;
-    };
-    if text.contains("header.from=\"") {
-        return true;
-    }
-    for (nr, zeile) in text.split('\n').enumerate() {
-        let zeile = zeile.strip_suffix('\r').unwrap_or(zeile);
-        if zeile.is_empty() {
-            return false;
-        }
-        if zeile.trim() != zeile.trim_matches([' ', '\t']) {
-            return true;
-        }
-        if zeile.starts_with([' ', '\t']) {
-            if nr == 0 {
-                return true;
-            }
-            continue;
-        }
-        let Some((name, wert)) = zeile.split_once(':') else {
-            return true;
-        };
-        if name.is_empty()
-            || !name.bytes().all(|b| (33..=126).contains(&b))
-            || wert.trim() != wert.trim_matches([' ', '\t'])
-        {
-            return true;
-        }
-    }
-    false
-}
-
 /// Domains, die eine Eingabe selbst ins Spiel bringt, und die festen beiden.
 pub fn domains(roh: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(roh);
