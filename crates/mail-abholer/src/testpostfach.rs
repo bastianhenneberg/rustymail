@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mail_proto::{
-    Ergebnis, Flagge, Fundort, Kontobackend, Kontonotiz, Kopfzeilen, Ordner, Protokollfehler, Seite,
+    Ergebnis, Flagge, Fundort, Kennungsliste, Kontobackend, Kontonotiz, Kopfzeilen, Ordner,
+    Protokollfehler, Seite,
 };
 
 /// Was beim nächsten Schreiben schiefgeht.
@@ -172,6 +173,15 @@ impl Kontobackend for Testpostfach {
             };
         })?;
         Ok(true)
+    }
+
+    async fn kennungen(&self, _: &str) -> Ergebnis<Kennungsliste> {
+        self.zustand.lock().unwrap().erreichbar()?;
+        Ok(Kennungsliste {
+            kennungen: Vec::new(),
+            uidvalidity: Some(1),
+            marke: Some("1".into()),
+        })
     }
 
     async fn ordner(&self) -> Ergebnis<Vec<Ordner>> {

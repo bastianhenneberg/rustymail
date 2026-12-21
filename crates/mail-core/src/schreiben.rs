@@ -15,6 +15,7 @@
 //! dem Absender nie auf, weil sein eigener Client über den Betreff
 //! zusammenführt.
 
+pub(crate) use mail_abholer::entwurf::signaturblock;
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address as Kopfadresse;
 use mail_parser::MessageParser;
@@ -474,20 +475,6 @@ fn adresse_lesen(stueck: &str) -> Option<Adresse> {
         name,
         adresse: adresse.to_owned(),
     })
-}
-
-/// Die Signatur mit ihrem Trenner. „-- " mit Leerzeichen am Ende ist die
-/// Marke (RFC 3676 §4.3), an der andere Programme sie erkennen und beim
-/// Antworten weglassen. Wer sie schon mit eingetippt hat, bekommt sie nicht
-/// doppelt.
-pub(crate) fn signaturblock(signatur: &str) -> Option<String> {
-    let text = signatur.trim_matches(['\n', '\r']).trim_end();
-    let text = match text.split_once('\n') {
-        Some((erste, rest)) if erste.trim_end() == "--" => rest,
-        None if text == "--" => "",
-        _ => text,
-    };
-    (!text.trim().is_empty()).then(|| format!("-- \n{text}"))
 }
 
 fn ist_adresse(text: &str) -> bool {

@@ -21,6 +21,7 @@ ffi = ["dep:uniffi"]
 
 [dependencies]
 html5ever.workspace = true
+mail-abholer.workspace = true
 mail-builder.workspace = true
 markup5ever_rcdom.workspace = true
 mail-parser.workspace = true

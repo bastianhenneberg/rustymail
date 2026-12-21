@@ -1,0 +1,23 @@
+[package]
+name = "mail-abholer"
+description = "Neue Mails eines Postfachs genau einmal weiterreichen und Antworten als Entwurf ablegen. Ohne Kern und ohne Datenbank."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Nichts vom Kern, kein SQLite: Ein Dienst mit eigener Datenbank soll diese
+# Kiste nehmen können, ohne die App mitzubauen.
+[dependencies]
+async-trait.workspace = true
+mail-builder.workspace = true
+mail-proto.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+mail-parser.workspace = true
+# Die Fristen vergehen im Test ohne zu warten.
+tokio = { workspace = true, features = ["test-util"] }

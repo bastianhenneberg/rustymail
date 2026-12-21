@@ -14,11 +14,13 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 
 pub mod anhang;
+pub mod bezug;
 pub mod bild;
 pub mod imap;
 pub mod jmap;
 pub mod oauth;
 pub mod protokoll;
+pub mod rolle;
 pub mod sasl;
 pub mod tls;
 pub mod zeitpunkt;

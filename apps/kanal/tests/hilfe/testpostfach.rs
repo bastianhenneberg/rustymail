@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use mail_core::eingang::{
+use mail_abholer::eingang::{
     Eingangslesung, Eingangsmail, Eingangspost, Eingangsrunde, Eingangsstelle,
 };
-use mail_core::uebergabestand::{Erbe, Uebergabestand, Unklare, anwenden};
-use mail_core::{Antwortablage, Antwortauftrag};
+use mail_abholer::entwurf::Antwortablage;
+use mail_abholer::postfach::Postfach as Eingangspostfach;
+use mail_abholer::uebergabestand::{Erbe, Uebergabestand, Unklare, anwenden};
+use mail_core::Antwortauftrag;
 use mail_proto::pruefsumme;
 use rustymail_kanal::postfach::{Ergebnis, Postfach, Postfachfehler};
 
@@ -92,15 +94,7 @@ fn nummer(mail: &Eingangsmail) -> usize {
 }
 
 #[async_trait]
-impl Postfach for Testpostfach {
-    async fn konten(&self) -> Ergebnis<Vec<(String, String)>> {
-        Ok(vec![(KONTO.into(), ADRESSE.into())])
-    }
-
-    async fn pruefen(&self, _konto_id: &str) -> Ergebnis<()> {
-        self.da().map(|_| ())
-    }
-
+impl Eingangspostfach for Testpostfach {
     async fn marke_gilt(&self, _konto_id: &str, marke: Option<&str>) -> Ergebnis<bool> {
         let mut zustand = self.da()?;
         zustand.gefragt += 1;
@@ -218,6 +212,18 @@ impl Postfach for Testpostfach {
             id: pruefsumme(&roh),
             roh,
         }))
+    }
+
+}
+
+#[async_trait]
+impl Postfach for Testpostfach {
+    async fn konten(&self) -> Ergebnis<Vec<(String, String)>> {
+        Ok(vec![(KONTO.into(), ADRESSE.into())])
+    }
+
+    async fn pruefen(&self, _konto_id: &str) -> Ergebnis<()> {
+        self.da().map(|_| ())
     }
 
     async fn antwort_ablegen(&self, auftrag: Antwortauftrag) -> Ergebnis<Antwortablage> {

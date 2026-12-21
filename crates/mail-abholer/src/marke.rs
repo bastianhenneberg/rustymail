@@ -13,7 +13,8 @@
 //! **Schalten zwei Geräte gleichzeitig ein**, gilt, wer zuletzt schrieb: Es
 //! gibt nur einen Platz, also steht am Ende genau eine Marke da. Das andere
 //! erfährt es beim Nachlesen oder spätestens, wenn es vor seiner nächsten
-//! Übergabe `marke_gilt` fragt. Fragen muss es deshalb vor **jeder** Übergabe.
+//! Übergabe [`gilt`] fragt. Fragen muss es deshalb vor **jeder** Übergabe; das
+//! übernimmt [`crate::regeln`].
 //!
 //! **Wer übernimmt, wartet** [`UEBERNAHME_WARTET`], bis das vorige Gerät sicher
 //! aufgehört hat, und holt dann nach, was es offen ließ (`uebergabestand.rs`).
@@ -24,15 +25,17 @@
 use mail_proto::{Kontobackend, Kontonotiz};
 
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::{Kern, jetzt_ms};
+use crate::jetzt_ms;
 
+/// Unter `/private/vendor/rustymail/`. Nie ändern: Sonst sieht ein Gerät die
+/// Marken der anderen nicht mehr.
 const SCHLUESSEL: &str = "abholer";
 
 const NAME_HOECHSTENS: usize = 64;
 
 /// So lange holt ein Gerät nach dem Übernehmen nicht ab. Das vorige fragt vor
 /// jeder Übergabe nach der Marke, aber die Antwort und die Übergabe selbst
-/// brauchen Zeit. Der Dienst prüft beim Bauen, dass beides zusammen kürzer ist.
+/// brauchen Zeit: [`crate::regeln::UEBERGABE_HOECHSTENS`].
 pub const UEBERNAHME_WARTET: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// So viele Vorgänger nennt eine Marke. Mehr als einer zählt nur, wenn mehrmals
@@ -75,61 +78,40 @@ pub enum Einschaltung {
     OhneMarke,
 }
 
-impl Kern {
-    /// Wer dieses Konto abholt. Ändert nichts.
-    pub async fn marke(&self, konto_id: String) -> Ergebnis<Markenstand> {
-        stand(self.backend(&konto_id)?.as_ref()).await
-    }
-
-    /// Schaltet das Abholen auf `geraet` ein. Steht schon eine Marke da, ist
-    /// die Antwort `Belegt` — auch wenn sie denselben Gerätenamen trägt.
-    /// `uebernehmen` ersetzt sie.
-    ///
-    /// Ein Fehler heißt: nicht eingeschaltet.
-    pub async fn marke_setzen(
-        &self,
-        konto_id: String,
-        geraet: String,
-        kanal: String,
-        uebernehmen: bool,
-    ) -> Ergebnis<Einschaltung> {
-        let neue = Marke {
-            kennung: uuid::Uuid::new_v4().simple().to_string(),
-            geraet: name_pruefen("Gerät", &geraet)?,
-            kanal: name_pruefen("Kanal", &kanal)?,
-            seit: jetzt_ms(),
-            vorgaenger: Vec::new(),
-        };
-        setzen(self.backend(&konto_id)?.as_ref(), neue, uebernehmen).await
-    }
-
-    /// Darf dieses Gerät weiter abholen? Vor jeder Übergabe zu fragen. Bei
-    /// `false` und bei jedem Fehler wird nichts weitergereicht, und die Marke
-    /// wird nicht neu geschrieben: So schaltet jedes Gerät ab.
-    ///
-    /// `kennung` ist die der eigenen Marke, `None` nach `OhneMarke`. Kann der
-    /// Server keine Marke, ist die Antwort ohne Kennung ja. Mit Kennung ist es
-    /// ein Fehler: Er konnte es beim Einschalten noch.
-    pub async fn marke_gilt(&self, konto_id: String, kennung: Option<String>) -> Ergebnis<bool> {
-        gilt(self.backend(&konto_id)?.as_ref(), kennung.as_deref()).await
-    }
-
-    /// Schaltet das Abholen ab, gleich auf welchem Gerät es läuft. `false`:
-    /// Der Server kann keine Marke; abschalten geht nur auf dem Gerät selbst.
-    pub async fn marke_entfernen(&self, konto_id: String) -> Ergebnis<bool> {
-        Ok(self
-            .backend(&konto_id)?
-            .kontonotiz_setzen(SCHLUESSEL, None)
-            .await?)
-    }
-}
-
-pub(crate) async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
+/// Wer dieses Konto abholt. Ändert nichts.
+pub async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
     Ok(match backend.kontonotiz(SCHLUESSEL).await? {
         Kontonotiz::KannNicht => Markenstand::Unbekannt,
         Kontonotiz::Leer => Markenstand::Aus,
         Kontonotiz::Wert(wert) => Markenstand::An(aus_wert(&wert)),
     })
+}
+
+/// Schaltet das Abholen auf `geraet` ein. Steht schon eine Marke da, ist die
+/// Antwort `Belegt` — auch wenn sie denselben Gerätenamen trägt. `uebernehmen`
+/// ersetzt sie.
+///
+/// Ein Fehler heißt: nicht eingeschaltet.
+pub async fn einschalten(
+    backend: &dyn Kontobackend,
+    geraet: &str,
+    kanal: &str,
+    uebernehmen: bool,
+) -> Ergebnis<Einschaltung> {
+    let neue = Marke {
+        kennung: uuid::Uuid::new_v4().simple().to_string(),
+        geraet: name_pruefen("Gerät", geraet)?,
+        kanal: name_pruefen("Kanal", kanal)?,
+        seit: jetzt_ms(),
+        vorgaenger: Vec::new(),
+    };
+    setzen(backend, neue, uebernehmen).await
+}
+
+/// Schaltet das Abholen ab, gleich auf welchem Gerät es läuft. `false`: Der
+/// Server kann keine Marke; abschalten geht nur auf dem Gerät selbst.
+pub async fn entfernen(backend: &dyn Kontobackend) -> Ergebnis<bool> {
+    Ok(backend.kontonotiz_setzen(SCHLUESSEL, None).await?)
 }
 
 async fn setzen(
@@ -188,7 +170,14 @@ async fn zuruecknehmen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()
     Ok(())
 }
 
-async fn gilt(backend: &dyn Kontobackend, kennung: Option<&str>) -> Ergebnis<bool> {
+/// Darf dieses Gerät weiter abholen? Vor jeder Übergabe zu fragen. Bei `false`
+/// und bei jedem Fehler wird nichts weitergereicht, und die Marke wird nicht
+/// neu geschrieben: So schaltet jedes Gerät ab.
+///
+/// `kennung` ist die der eigenen Marke, `None` nach `OhneMarke`. Kann der
+/// Server keine Marke, ist die Antwort ohne Kennung ja. Mit Kennung ist es ein
+/// Fehler: Er konnte es beim Einschalten noch.
+pub async fn gilt(backend: &dyn Kontobackend, kennung: Option<&str>) -> Ergebnis<bool> {
     Ok(match stand(backend).await? {
         Markenstand::Unbekannt if kennung.is_none() => true,
         Markenstand::Unbekannt => {

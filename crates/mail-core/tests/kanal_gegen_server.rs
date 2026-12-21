@@ -20,10 +20,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use mail_abholer::entwurf::{self, Antwortablage};
+use mail_abholer::marke::{self, Einschaltung, Markenstand};
 use mail_core::{
-    Antwortablage, Antwortauftrag, Einrichtung, Einschaltung, Ereignis, EreignisHoerer, Ergebnis,
-    Kern, Kontoentwurf, Markenstand, Ordnerrolle, Protokoll, Tresor, Verbindungsdaten,
-    Verschluesselung,
+    Antwortauftrag, Einrichtung, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf,
+    Ordnerrolle, Protokoll, Tresor, Verbindungsdaten, Verschluesselung,
 };
 use mail_proto::{Flagge, Kontobackend};
 
@@ -115,30 +116,45 @@ impl Geraet {
             .id
     }
 
-    async fn liegt(&self, aktion_id: &str) -> bool {
+    fn backend(&self) -> Arc<dyn Kontobackend> {
         self.kern
-            .antwort_liegt(self.konto_id.clone(), aktion_id.into())
+            .anschluss(&self.konto_id)
+            .expect("Anschluss")
+            .backend
+    }
+
+    async fn ablegen(&self, auftrag: Antwortauftrag) -> Antwortablage {
+        let entwurf = self.kern.antwort_bauen(&auftrag).expect("bauen");
+        entwurf::ablegen(&*self.backend(), &entwurf)
+            .await
+            .expect("ablegen")
+    }
+
+    async fn liegt(&self, aktion_id: &str) -> bool {
+        let message_id = entwurf::message_id(aktion_id).expect("Id");
+        entwurf::liegt(&*self.backend(), &message_id)
             .await
             .expect("nachsehen")
     }
 
     async fn gilt(&self, kennung: Option<String>) -> bool {
-        self.kern
-            .marke_gilt(self.konto_id.clone(), kennung)
+        marke::gilt(&*self.backend(), kennung.as_deref())
             .await
             .expect("gilt")
     }
 
     async fn einschalten(&self, name: &str, uebernehmen: bool) -> Einschaltung {
-        self.kern
-            .marke_setzen(
-                self.konto_id.clone(),
-                name.into(),
-                "mail".into(),
-                uebernehmen,
-            )
+        marke::einschalten(&*self.backend(), name, "mail", uebernehmen)
             .await
             .expect("einschalten")
+    }
+
+    async fn stand(&self) -> Markenstand {
+        marke::stand(&*self.backend()).await.expect("Stand")
+    }
+
+    async fn entfernen(&self) -> bool {
+        marke::entfernen(&*self.backend()).await.expect("entfernen")
     }
 }
 
@@ -236,10 +252,8 @@ async fn eine_antwort_wird_einmal_abgelegt_anderswo_geaendert_und_gesendet() {
     assert!(!dienst.liegt(&aktion).await);
     for _ in 0..2 {
         let ablage = dienst
-            .kern
-            .antwort_ablegen(auftrag(&dienst.konto_id, &aktion, &frage))
-            .await
-            .expect("ablegen");
+            .ablegen(auftrag(&dienst.konto_id, &aktion, &frage))
+            .await;
         assert_eq!(ablage, Antwortablage::Abgelegt);
     }
     assert!(dienst.liegt(&aktion).await);
@@ -326,10 +340,8 @@ async fn eine_klartext_signatur_steht_einmal_unter_dem_text() {
         .expect("Signatur");
     let frage = eindeutig("Klartext");
     dienst
-        .kern
-        .antwort_ablegen(auftrag(&dienst.konto_id, &eindeutig("a"), &frage))
-        .await
-        .expect("ablegen");
+        .ablegen(auftrag(&dienst.konto_id, &eindeutig("a"), &frage))
+        .await;
     let ordner_id = dienst.entwuerfe_ordner().await;
     dienst
         .kern
@@ -360,17 +372,13 @@ async fn eine_klartext_signatur_steht_einmal_unter_dem_text() {
 #[ignore = "braucht den eigenen GreenMail-Container (siehe Kopf)"]
 async fn ohne_metadata_gibt_es_keine_marke() {
     let dienst = geraet(GREENMAIL).await;
-    let konto = || dienst.konto_id.clone();
-    assert_eq!(
-        dienst.kern.marke(konto()).await.expect("Stand"),
-        Markenstand::Unbekannt
-    );
+    assert_eq!(dienst.stand().await, Markenstand::Unbekannt);
     assert_eq!(
         dienst.einschalten("codingmachine", false).await,
         Einschaltung::OhneMarke
     );
     assert!(dienst.gilt(None).await);
-    assert!(!dienst.kern.marke_entfernen(konto()).await.expect("aus"));
+    assert!(!dienst.entfernen().await);
 }
 
 async fn ordner_und_mails(port: u16) -> Vec<(String, usize)> {
@@ -392,17 +400,14 @@ async fn ordner_und_mails(port: u16) -> Vec<(String, usize)> {
 async fn die_marke_wandert_und_hinterlaesst_im_postfach_nichts() {
     let a = geraet(DOVECOT).await;
     let b = geraet(DOVECOT).await;
-    a.kern
-        .marke_entfernen(a.konto_id.clone())
-        .await
-        .expect("leer");
+    a.entfernen().await;
     let vorher = ordner_und_mails(DOVECOT).await;
 
     let Einschaltung::An(erste) = a.einschalten("Büro \"1\"", false).await else {
         panic!("nicht eingeschaltet");
     };
     assert_eq!(
-        b.kern.marke(b.konto_id.clone()).await.expect("Stand"),
+        b.stand().await,
         Markenstand::An(erste.clone()),
         "das andere Gerät sieht Name, Kanal und Zeit"
     );
@@ -422,10 +427,7 @@ async fn die_marke_wandert_und_hinterlaesst_im_postfach_nichts() {
 
     // Abschalten geht vom anderen Gerät aus.
     assert!(
-        a.kern
-            .marke_entfernen(a.konto_id.clone())
-            .await
-            .expect("aus")
+        a.entfernen().await
     );
     assert!(!b.gilt(Some(zweite.kennung)).await);
 }
@@ -438,12 +440,9 @@ async fn zwei_geraete_gleichzeitig_und_genau_eines_bleibt() {
     let b = Arc::new(geraet(DOVECOT).await);
     let mut beide_schrieben = 0;
     for runde in 0..50 {
-        a.kern
-            .marke_entfernen(a.konto_id.clone())
-            .await
-            .expect("leer");
+        a.entfernen().await;
         // Beide Verbindungen sind danach warm.
-        b.kern.marke(b.konto_id.clone()).await.expect("Stand");
+        b.stand().await;
         let start = Arc::new(tokio::sync::Barrier::new(2));
         let einschalten = |geraet: &Arc<Geraet>, name: &'static str| {
             let (geraet, start) = (geraet.clone(), start.clone());
@@ -466,8 +465,5 @@ async fn zwei_geraete_gleichzeitig_und_genau_eines_bleibt() {
         beide_schrieben += u32::from(an(&bei_a) && an(&bei_b));
     }
     println!("In {beide_schrieben} von 50 Runden meldeten zunächst beide „an“.");
-    a.kern
-        .marke_entfernen(a.konto_id.clone())
-        .await
-        .expect("leer");
+    a.entfernen().await;
 }

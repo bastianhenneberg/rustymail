@@ -14,10 +14,12 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use mail_abholer::eingang::{Eingangsmail, Eingangsrunde, Eingangsstelle};
+pub use mail_abholer::kontoname;
+pub use mail_abholer::regeln::Abschluss;
+pub use mail_abholer::schalten::Uebernahme;
+use mail_abholer::uebergabestand::Unklare;
 use mail_beweis::Schreiber;
-use mail_core::eingang::{Eingangsmail, Eingangsrunde, Eingangsstelle};
-pub use mail_core::konto::kontoname;
-use mail_core::uebergabestand::Unklare;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -64,15 +66,6 @@ pub struct Kanalkonto {
     pub hinweis: Option<String>,
 }
 
-/// Was beim Übernehmen von einem anderen Gerät dazukommt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Uebernahme {
-    pub ab: i64,
-    pub geraet: String,
-    /// `None`: Es ist nichts nachzuholen.
-    pub erbt: Option<Vec<String>>,
-}
-
 impl Kanalkonto {
     /// Wessen Zeilen einen Absender beweisen. `None`, wenn Server oder
     /// Schreiber fehlt oder diese Fassung den Schreiber nicht kennt: Dann gilt
@@ -100,21 +93,6 @@ pub struct Merkzettel {
     /// Der Absender, wenn ihn der eigene Server bewiesen hat.
     pub absender: Option<String>,
     pub antwort: Antwortziel,
-}
-
-/// Warum eine Mail nicht mehr offen ist.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Abschluss {
-    /// nanohive hat sie, unter dieser Id.
-    Uebergeben(String),
-    /// Sie liegt nicht mehr im Eingang.
-    Weg,
-    /// nanohive bekommt sie nie. Ein Mensch findet sie in `status`.
-    Beiseite {
-        id: Option<String>,
-        betreff: Option<String>,
-        grund: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -14,6 +14,7 @@ test-support = ["mail-core/test-support"]
 
 [dependencies]
 async-trait.workspace = true
+mail-abholer.workspace = true
 mail-beweis = { path = "../../crates/mail-beweis" }
 mail-core.workspace = true
 mail-parser.workspace = true

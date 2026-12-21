@@ -26,7 +26,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hilfe::{Merker, Taschentresor, zaehlende_leitung};
-use mail_core::eingang::{Eingangslesung, Eingangsstelle};
+use mail_abholer::eingang::{self, Eingangslesung, Eingangsstelle};
+use mail_abholer::postfach::Anschluss;
 use mail_core::{
     Anmeldeart, Einrichtung, Kern, Kontoentwurf, Protokoll, Verbindungsdaten, Verschluesselung,
 };
@@ -92,9 +93,13 @@ impl Aufbau {
         }
     }
 
+    fn anschluss(&self) -> Anschluss {
+        self.kern.anschluss(&self.konto).expect("Anschluss")
+    }
+
     async fn vormerken(&self) -> Eingangsstelle {
         let vorher = self.bytes.load(Ordering::Relaxed);
-        let stelle = self.kern.eingang_vormerken(&self.konto).await;
+        let stelle = eingang::vormerken(&self.anschluss()).await;
         let stelle = stelle.expect("vormerken");
         println!(
             "Einschalten mit {} Mails: {} Byte",
@@ -106,11 +111,11 @@ impl Aufbau {
 
     /// Eine Runde samt Weiterreichen; die Prüfsummen in der Reihenfolge.
     async fn abholen(&self, stelle: &mut Eingangsstelle) -> Vec<String> {
-        let runde = self.kern.eingang_neue(&self.konto, stelle).await;
+        let runde = eingang::neue(&self.anschluss(), stelle).await;
         runde.expect("Runde");
         let mut ids = Vec::new();
         for mail in stelle.offen.clone() {
-            match self.kern.eingang_lesen(&self.konto, stelle, &mail).await {
+            match eingang::lesen(&*self.anschluss().backend, stelle, &mail).await {
                 Ok(Eingangslesung::Post(post)) => ids.push(post.id),
                 anderes => panic!("{anderes:?}"),
             }
@@ -122,7 +127,7 @@ impl Aufbau {
     /// Eine Runde, ohne die Mails zu holen: GreenMail braucht je Befehl 40 ms
     /// und mehr.
     async fn nur_auflisten(&self, stelle: &mut Eingangsstelle) -> usize {
-        let runde = self.kern.eingang_neue(&self.konto, stelle).await;
+        let runde = eingang::neue(&self.anschluss(), stelle).await;
         for mail in std::mem::take(&mut stelle.offen) {
             stelle.erledigt(&mail);
         }

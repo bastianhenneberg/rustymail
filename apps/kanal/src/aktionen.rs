@@ -11,7 +11,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use mail_core::{Antwortablage, Antwortauftrag};
+use mail_abholer::entwurf::Antwortablage;
+use mail_core::Antwortauftrag;
 use serde_json::Value;
 
 use crate::ablage::Ablage;
