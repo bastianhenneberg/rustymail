@@ -188,8 +188,13 @@ fn ein_bestand_ohne_schreiber_laeuft_weiter_und_beweist_nichts() {
         alt.execute_batch(
             "INSERT INTO stellen VALUES ('k', 'INBOX', 7, '8');
              INSERT INTO offene (konto_id, kennung, merkmal) VALUES ('k', '4', 'merkmal-4');
-             INSERT INTO bekannte VALUES ('k', '1', 'merkmal-1');
-             INSERT INTO mails VALUES ('k', 'x', 1, 'g', 'm1', 'anna@a.example', '{}', 1);",
+             INSERT INTO bekannte VALUES ('k', '1', 'merkmal-1');",
+        )
+        .unwrap();
+        // Von eben: Was älter ist als 90 Tage, vergisst `merken` ohnehin.
+        alt.execute(
+            "INSERT INTO mails VALUES ('k', 'x', ?1, 'g', 'm1', 'anna@a.example', '{}', 1)",
+            [jetzt_ms()],
         )
         .unwrap();
         drop(alt);
