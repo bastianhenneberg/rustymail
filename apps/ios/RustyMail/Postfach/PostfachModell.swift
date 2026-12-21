@@ -241,8 +241,9 @@ final class PostfachModell {
             }
         case let .stoerung(text):
             meldung = text
-        case .abgleichLaeuft, .neuePost:
+        case .abgleichLaeuft, .neuePost, .vorschlaegeGeaendert:
             // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
+            // Vorschläge aus nanohive zeigt diese App noch nicht.
             break
         }
     }

@@ -20,6 +20,7 @@ crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
 crates/mail-beweis   Absenderprüfung für Dienste: Beweist eine Mail ihre Herkunft?
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
+crates/nanohive-zugang  Vorschläge aus nanohive lesen und ablehnen (Schnittstelle für Apps)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
@@ -427,6 +428,35 @@ gespieltes nanohive laufen, das jede Anfrage gegen
 `apps/kanal/scripts/gegen-greenmail.sh` lässt ihn gegen nanohives eigenen
 Prüfstand laufen (`nanohive channel test`); dafür braucht es das Programm
 `nanohive`, docker oder podman und openssl.
+
+## Vorschläge aus nanohive in der App (#11715)
+
+Ein Agent in nanohive schlägt vor, ein Mensch entscheidet. Der Kern kann die
+Vorschläge vollständig zeigen und **ablehnen**. Freigeben geht zurzeit nur mit
+`hive`, und eine Oberfläche dafür gibt es noch nicht.
+
+- **nanohive läuft auf demselben Rechner.** `crates/nanohive-zugang` spricht mit
+  ihm über einen Unix-Socket oder einen Port auf `127.0.0.1`. Eine andere
+  Adresse lässt sich nicht angeben, denn die Verbindung ist unverschlüsselt.
+- **Entschieden wird nur über das Gezeigte.** Der Kern rechnet die Prüfsumme
+  (`digest`, SHA-256 über RFC 8785) aus den gezeigten Angaben nach. Passt sie
+  nicht oder hat sich der Vorschlag seit dem Anzeigen geändert, geht keine
+  Entscheidung durch.
+- **Immer reiner Text.** Unsichtbare Zeichen stehen ausgeschrieben da
+  (`<U+200B>`). Eine Oberfläche macht aus keinem dieser Texte HTML oder einen
+  Verweis und setzt den Wert jedes Feldes in einen eigenen Rahmen.
+- **Nur im Arbeitsspeicher.** Ist nanohive weg, steht der letzte Stand da und
+  `Vorschlagsliste::stoerung` sagt es. Vorgemerkt wird nichts.
+
+Ablauf in `crates/mail-core/src/vorschlaege.rs`: `nanohive_verbinden`, dann
+`vorschlaege_abgleichen` im Takt (nanohive meldet sich noch nicht von selbst);
+bei `Ereignis::VorschlaegeGeaendert` liest die Oberfläche `vorschlaege` und
+`vorschlag(id)`. **Offen ist, woher die App ihren Schlüssel bekommt.** Bis dahin
+ist er ein Parameter, und der Kern legt ihn nirgends ab.
+
+`spec/` in der Kiste enthält Kopien aus nanohive; ihr Stand steht dort im
+README. Das gespielte nanohive (Feature `attrappe`, nur für Tests) prüft jede
+Anfrage dagegen.
 
 ## Formatiert schreiben (#11452)
 

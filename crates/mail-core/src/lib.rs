@@ -50,6 +50,7 @@ pub mod suche;
 mod testpostfach;
 pub mod tresor;
 mod versand;
+pub mod vorschlaege;
 pub mod ziehen;
 
 pub use absenderbild::Absenderbild;
@@ -86,6 +87,10 @@ pub use schreibdokument::{
 pub use nachholen::Nachgeholt;
 pub use sortierung::{Listenfilter, Sortierung};
 pub use tresor::Tresor;
+pub use vorschlaege::{
+    Nanohiveort, Nanohivezugang, Unbeantwortet, Vorschlagsansicht, Vorschlagsfehler, Vorschlagsfeld,
+    Vorschlagsliste, Vorschlagswirkung, Vorschlagszeile,
+};
 pub use ziehen::Verschiebung;
 #[cfg(feature = "test-support")]
 pub use versand::{Sendestelle, absturz_vormerken};
