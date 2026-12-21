@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{Anmeldeart, Fundlage, Kontobackend, Verschluesselung, Zugang};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -153,11 +153,17 @@ fn abrufe(gesehen: &Protokoll) -> Vec<String> {
         .collect()
 }
 
-async fn uids(port: u16, message_id: &str) -> Vec<String> {
+async fn lage(port: u16, message_id: &str) -> Fundlage {
     backend(port)
         .nach_message_id("Drafts", message_id)
         .await
         .expect("suchen")
+}
+
+async fn uids(port: u16, message_id: &str) -> Vec<String> {
+    let lage = lage(port, message_id).await;
+    assert!(matches!(lage, Fundlage::Gefunden(_)), "{lage:?}");
+    lage.fundorte()
         .into_iter()
         .map(|fundort| {
             assert_eq!(fundort.uidvalidity, Some(7));
@@ -187,8 +193,9 @@ async fn nur_die_genaue_kennung_ist_ein_treffer() {
     ];
     let port = server(gesehen.clone(), 5, besondere, false).await;
 
-    assert!(uids(port, "nanohive-a1@rustymail").await.is_empty());
-    assert!(uids(port, "nanohive-a1").await.is_empty());
+    // Fünf Nachrichten, alle angesehen: Das Nein ist sicher.
+    assert_eq!(lage(port, "nanohive-a1@rustymail").await, Fundlage::NichtDa);
+    assert_eq!(lage(port, "nanohive-a1").await, Fundlage::NichtDa);
 }
 
 #[tokio::test]
@@ -241,7 +248,28 @@ async fn weiter_hinten_bleibt_es_leer_statt_falsch() {
     let gesehen = Protokoll::default();
     let port = server(gesehen.clone(), 5_600, &[(600, "alt@rustymail")], false).await;
 
-    assert!(uids(port, "alt@rustymail").await.is_empty());
+    // Nicht „nicht da": Wer bei 5000 aufhört, weiss es nicht.
+    assert_eq!(lage(port, "alt@rustymail").await, Fundlage::Unklar);
+}
+
+#[tokio::test]
+async fn bis_fuenftausend_ist_nicht_gefunden_sicher() {
+    let gesehen = Protokoll::default();
+    let port = server(gesehen.clone(), 5_000, &[], false).await;
+
+    assert_eq!(
+        lage(port, "gibt-es-nicht@rustymail").await,
+        Fundlage::NichtDa
+    );
+    assert_eq!(abrufe(&gesehen).len(), 10);
+}
+
+#[tokio::test]
+async fn eine_kennung_die_nicht_in_den_befehl_passt_ist_unklar() {
+    let gesehen = Protokoll::default();
+    let port = server(gesehen.clone(), 5, &[], false).await;
+
+    assert_eq!(lage(port, "a\"b@rustymail").await, Fundlage::Unklar);
 }
 
 #[tokio::test]
@@ -249,6 +277,6 @@ async fn ein_leerer_ordner_ruft_nichts_ab() {
     let gesehen = Protokoll::default();
     let port = server(gesehen.clone(), 0, &[], false).await;
 
-    assert!(uids(port, "nanohive-a1@rustymail").await.is_empty());
+    assert_eq!(lage(port, "nanohive-a1@rustymail").await, Fundlage::NichtDa);
     assert!(abrufe(&gesehen).is_empty());
 }

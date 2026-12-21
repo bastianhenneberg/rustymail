@@ -233,7 +233,7 @@ pub(crate) async fn zurueckholen(
     let (_, von) = zerlege(von_ordner_id)?;
     let (_, nach) = zerlege(nach_ordner_id)?;
 
-    for fundort in backend.nach_message_id(&von, message_id).await? {
+    for fundort in backend.nach_message_id(&von, message_id).await?.fundorte() {
         let mut weg = Vec::new();
         if ungelesen {
             weg.push(mail_proto::Flagge::Gelesen);
@@ -362,8 +362,8 @@ mod tests {
             &self,
             _: &str,
             _: &str,
-        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
-            Ok(Vec::new())
+        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
+            Ok(mail_proto::Fundlage::NichtDa)
         }
         async fn endgueltig_loeschen(
             &self,

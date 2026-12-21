@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mail_proto::{
-    Ergebnis, Flagge, Fundort, Kennungsliste, Kontobackend, Kontonotiz, Kopfzeilen, Ordner,
-    Protokollfehler, Seite,
+    Ergebnis, Flagge, Fundlage, Fundort, Kennungsliste, Kontobackend, Kontonotiz, Kopfzeilen,
+    Ordner, Protokollfehler, Seite,
 };
 
 /// Was beim nächsten Schreiben schiefgeht.
@@ -116,7 +116,8 @@ impl Kontobackend for Testpostfach {
                     flaggen: Vec::new(),
                 })
                 .collect(),
-            weiter_ab: None,
+            // Wie ein Server: Eine Marke heisst, es kommt noch mehr.
+            weiter_ab: (zustand.mails.len() > anzahl as usize).then(|| "weiter".to_owned()),
             uidvalidity: Some(1),
             stand: None,
         })
@@ -133,19 +134,25 @@ impl Kontobackend for Testpostfach {
             .schreiben(|zustand| zustand.mails.push(message_id))
     }
 
-    async fn nach_message_id(&self, _: &str, gesucht: &str) -> Ergebnis<Vec<Fundort>> {
+    async fn nach_message_id(&self, _: &str, gesucht: &str) -> Ergebnis<Fundlage> {
         let zustand = self.zustand.lock().unwrap();
         zustand.erreichbar()?;
-        Ok(zustand
-            .mails
-            .iter()
-            .enumerate()
-            .filter(|(_, message_id)| !self.suche_blind && *message_id == gesucht)
-            .map(|(stelle, _)| Fundort {
-                kennung: (stelle + 1).to_string(),
-                uidvalidity: Some(1),
-            })
-            .collect())
+        // Wie Stalwart: Die Suche sagt nichts, also ist nichts sicher.
+        if self.suche_blind {
+            return Ok(Fundlage::Unklar);
+        }
+        Ok(Fundlage::aus(
+            zustand
+                .mails
+                .iter()
+                .enumerate()
+                .filter(|(_, message_id)| *message_id == gesucht)
+                .map(|(stelle, _)| Fundort {
+                    kennung: (stelle + 1).to_string(),
+                    uidvalidity: Some(1),
+                })
+                .collect(),
+        ))
     }
 
     async fn kontonotiz(&self, schluessel: &str) -> Ergebnis<Kontonotiz> {

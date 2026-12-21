@@ -144,6 +144,7 @@ async fn beim_server(pfad: &str, message_id: &str) -> Vec<Vec<Flagge>> {
         .nach_message_id(pfad, message_id)
         .await
         .expect("Suche")
+        .fundorte()
     {
         let seite = server
             .kopfzeilen(pfad, None, 200)

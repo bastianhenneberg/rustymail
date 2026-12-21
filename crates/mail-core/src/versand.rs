@@ -319,8 +319,13 @@ fn gesendet_ordner(ordner: &[mail_proto::Ordner]) -> Option<String> {
     ordner_mit_rolle(ordner, "sent")
 }
 
+/// Nur ein Fund zählt. „Nicht da" sagt hier nichts: Die Kopie kann noch
+/// fehlen, obwohl die Mail hinaus ist.
 async fn gefunden_in(backend: &dyn Kontobackend, pfad: &str, message_id: &str) -> Ergebnis<bool> {
-    Ok(!backend.nach_message_id(pfad, message_id).await?.is_empty())
+    Ok(matches!(
+        backend.nach_message_id(pfad, message_id).await?,
+        mail_proto::Fundlage::Gefunden(_)
+    ))
 }
 
 #[cfg(test)]

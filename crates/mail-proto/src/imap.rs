@@ -29,7 +29,7 @@ use crate::anhang;
 use crate::sasl::XOauth2;
 use crate::tls::{self, Vertrauen};
 use crate::{
-    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundort, Kennungsliste, Klingel, Kontobackend,
+    Aenderungen, Anmeldeart, Anschrift, Ergebnis, Flagge, Fundlage, Fundort, Kennungsliste, Klingel, Kontobackend,
     Kontonotiz, Kopfzeilen, Meldung, Nachschub, Ordner, Protokollfehler, Rohfund, Seite, Serverfund, Serversuche,
     Stand, Tokenquelle, Verschluesselung,
     Zugang, was_fehlt,
@@ -1500,15 +1500,15 @@ impl Kontobackend for ImapBackend {
         })
     }
 
-    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Fundlage> {
         // Steht in Anführungszeichen im Befehl; was sie verlassen könnte,
-        // kommt gar nicht erst hinein.
+        // kommt gar nicht erst hinein. Gefragt ist dann niemand.
         if message_id.is_empty()
             || !message_id
                 .chars()
                 .all(|zeichen| zeichen.is_ascii_graphic() && !matches!(zeichen, '"' | '\\'))
         {
-            return Ok(Vec::new());
+            return Ok(Fundlage::Unklar);
         }
         mit_sitzung!(self, Wiederholen::Ja, |sitzung| {
             let postfach = sitzung.examine(pfad).await.map_err(uebersetze)?;
@@ -1530,18 +1530,25 @@ impl Kontobackend for ImapBackend {
             // dort niemand das Indizieren der Kopfzeilen einschaltet: Die
             // Suche ist immer leer (#1964, gemessen am 21.12.2026, auch
             // gegen mail.peppermint-digital.com). Ein Nein der Suche heisst
-            // also nichts; dann vergleichen wir selbst.
+            // also nichts; dann vergleichen wir selbst. Ein leeres Ergebnis
+            // ist danach nur sicher, wenn der ganze Ordner durchgesehen ist.
+            let mut ganz = true;
             if treffer.is_empty() {
-                treffer = selbst_vergleichen(sitzung, postfach.exists, message_id).await?;
+                (treffer, ganz) = selbst_vergleichen(sitzung, postfach.exists, message_id).await?;
             }
             treffer.sort_unstable();
-            Ok(treffer
+            let fundorte = treffer
                 .into_iter()
                 .map(|uid| Fundort {
                     kennung: uid.to_string(),
                     uidvalidity: postfach.uid_validity,
                 })
-                .collect())
+                .collect::<Vec<_>>();
+            Ok(if fundorte.is_empty() && !ganz {
+                Fundlage::Unklar
+            } else {
+                Fundlage::aus(fundorte)
+            })
         })
     }
 
@@ -2369,14 +2376,14 @@ const SELBST_VERGLEICHEN_SEITE: u32 = 500;
 /// `message_id` ist, gesucht unter den neuesten `SELBST_VERGLEICHEN_HOECHSTENS`.
 /// Geholt wird nur die eine Kopfzeile, von der neuesten Seite an abwärts.
 ///
-/// Genau heisst: dieselbe Kennung, nicht ein Teil davon. Liegt die Nachricht
-/// weiter hinten, bleibt die Liste leer. Das sagt dann „nicht gefunden",
-/// nie „eine andere".
+/// Genau heisst: dieselbe Kennung, nicht ein Teil davon. Der zweite Wert
+/// sagt, ob der ganze Ordner durchgesehen ist. Liegt die Nachricht weiter
+/// hinten, ist die Liste leer und er `false`: unklar, nie „eine andere".
 async fn selbst_vergleichen(
     sitzung: &mut Sitzung,
     anzahl: u32,
     message_id: &str,
-) -> Ergebnis<Vec<u32>> {
+) -> Ergebnis<(Vec<u32>, bool)> {
     let untergrenze = anzahl
         .saturating_sub(SELBST_VERGLEICHEN_HOECHSTENS)
         .saturating_add(1);
@@ -2393,7 +2400,7 @@ async fn selbst_vergleichen(
         treffer.extend(mit_message_id(strom, message_id).await?);
         ende = anfang - 1;
     }
-    Ok(treffer)
+    Ok((treffer, untergrenze <= 1))
 }
 
 const MESSAGE_ID_ABRUF: &str = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
