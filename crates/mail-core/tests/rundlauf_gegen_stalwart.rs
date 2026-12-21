@@ -454,7 +454,8 @@ async fn die_serversuche_findet_was_hier_nie_lag() {
     let fundorte = imap
         .nach_message_id("INBOX", &message_id)
         .await
-        .expect("wiederfinden");
+        .expect("wiederfinden")
+        .fundorte();
     for fundort in &fundorte {
         imap.endgueltig_loeschen("INBOX", fundort)
             .await

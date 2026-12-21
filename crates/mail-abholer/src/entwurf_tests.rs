@@ -28,6 +28,26 @@ async fn ein_zweiter_aufruf_legt_nichts_zweites_ab() {
 }
 
 #[tokio::test]
+async fn ohne_sicheres_nein_wird_nicht_ein_zweites_mal_abgelegt() {
+    // Wie Stalwart bei einem vollen Ordner: Die Suche sagt nichts, und die
+    // Antwort liegt hinter den neuesten Entwürfen.
+    let mut post = Testpostfach::neu();
+    post.suche_blind = true;
+    assert_eq!(einmal(&post).await.unwrap(), Antwortablage::Abgelegt);
+    for nummer in 0..NACHSEHEN_IN {
+        let roh = format!("Message-ID: <anderer-{nummer}@rustymail>\r\n\r\nx\r\n");
+        post.anhaengen("Drafts", roh.as_bytes(), 0, &[])
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        einmal(&post).await.unwrap(),
+        Antwortablage::Unklar { .. }
+    ));
+    assert_eq!(post.abgelegt(), 1 + NACHSEHEN_IN as usize, "nichts doppelt");
+}
+
+#[tokio::test]
 async fn gerissen_aber_angekommen_ist_abgelegt() {
     let post = Testpostfach::neu();
     post.stoeren(Stoerung::ReisstNachher);

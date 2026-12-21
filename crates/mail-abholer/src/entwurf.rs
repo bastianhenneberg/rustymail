@@ -15,13 +15,23 @@ use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address as Kopfadresse;
 use mail_proto::bezug::{ist_antwort, saeubere_id};
 use mail_proto::rolle::ordner_mit_rolle;
-use mail_proto::{Anschrift, Flagge, Kontobackend, Protokollfehler};
+use mail_proto::{Anschrift, Flagge, Fundlage, Kontobackend, Protokollfehler};
 
 use crate::fehler::{Ergebnis, Fehler};
 
-/// So viele der neuesten Entwürfe werden zusätzlich zur Suche des Servers
-/// durchgesehen.
+/// So viele der neuesten Entwürfe werden durchgesehen, wenn die Suche des
+/// Servers kein sicheres Nein gibt.
 const NACHSEHEN_IN: u32 = 200;
+
+/// Was über einen Entwurf im Ordner feststeht.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lage {
+    Da,
+    /// Der ganze Ordner ist befragt.
+    NichtDa,
+    /// Nicht gefunden, aber nicht alles befragt.
+    Unklar,
+}
 
 /// Was abzulegen ist. Empfänger und Bezug hat der Aufrufer gespeichert, als er
 /// die Mail übergab: Genau diesen Empfänger hat der Mensch freigegeben.
@@ -62,7 +72,8 @@ pub struct Entwurf {
 pub enum Antwortablage {
     Abgelegt,
     /// Beim Ablegen ging etwas schief, und der Entwurf ist nicht zu finden.
-    /// Er kann trotzdem daliegen. Ein Mensch sieht nach; noch einmal
+    /// Oder schon vorher liess sich nicht sicher nachsehen, ob er aus einem
+    /// früheren Versuch daliegt. Er kann trotzdem daliegen. Ein Mensch sieht nach; noch einmal
     /// ablegen darf man ihn nicht.
     Unklar {
         grund: String,
@@ -158,7 +169,7 @@ pub async fn ablegen(backend: &dyn Kontobackend, entwurf: &Entwurf) -> Ergebnis<
 /// gesendet oder gelöscht sein.
 pub async fn liegt(backend: &dyn Kontobackend, message_id: &str) -> Ergebnis<bool> {
     match ordner_mit_rolle(&backend.ordner().await?, "drafts") {
-        Some(pfad) => Ok(liegt_in(backend, &pfad, message_id).await?),
+        Some(pfad) => Ok(liegt_in(backend, &pfad, message_id).await? == Lage::Da),
         None => Ok(false),
     }
 }
@@ -169,8 +180,20 @@ async fn ablegen_in(
     entwurf: &Entwurf,
 ) -> Ergebnis<Antwortablage> {
     let message_id = &entwurf.message_id;
-    if liegt_in(backend, pfad, message_id).await? {
-        return Ok(Antwortablage::Abgelegt);
+    match liegt_in(backend, pfad, message_id).await? {
+        Lage::Da => return Ok(Antwortablage::Abgelegt),
+        Lage::NichtDa => {}
+        // Sie kann aus einem früheren Versuch schon dort liegen, hinter dem,
+        // was der Server durchsuchen liess. Ein zweites Mal ablegen hiesse
+        // womöglich doppelt.
+        Lage::Unklar => {
+            tracing::warn!(%message_id, "nicht sicher nachzusehen, ob die Antwort schon liegt");
+            return Ok(Antwortablage::Unklar {
+                grund: "Im Ordner „Entwürfe“ lässt sich nicht sicher nachsehen, ob die \
+                        Antwort schon liegt."
+                    .to_owned(),
+            });
+        }
     }
     let fehler = match backend
         .anhaengen(
@@ -189,8 +212,8 @@ async fn ablegen_in(
     // Die Verbindung kann gerissen sein, nachdem der Server die Nachricht
     // schon hatte.
     match liegt_in(backend, pfad, message_id).await {
-        Ok(true) => Ok(Antwortablage::Abgelegt),
-        Ok(false) | Err(_) => {
+        Ok(Lage::Da) => Ok(Antwortablage::Abgelegt),
+        Ok(Lage::NichtDa | Lage::Unklar) | Err(_) => {
             tracing::warn!(%message_id, %fehler, "unklar, ob die Antwort abgelegt ist");
             Ok(Antwortablage::Unklar {
                 grund: fehler.to_string(),
@@ -199,23 +222,32 @@ async fn ablegen_in(
     }
 }
 
-/// Erst die Suche des Servers, dann die neuesten Kopfzeilen: Das
-/// Suchverzeichnis kann nachhinken, und ein falsches Nein machte aus einer
-/// abgelegten Antwort eine unklare.
+/// Erst die Suche des Servers. Kann sie nur „unklar" sagen, die neuesten
+/// Kopfzeilen: Hat der Ordner nicht mehr, steht damit das Nein fest.
 async fn liegt_in(
     backend: &dyn Kontobackend,
     pfad: &str,
     message_id: &str,
-) -> mail_proto::Ergebnis<bool> {
-    if !backend.nach_message_id(pfad, message_id).await?.is_empty() {
-        return Ok(true);
+) -> mail_proto::Ergebnis<Lage> {
+    match backend.nach_message_id(pfad, message_id).await? {
+        Fundlage::Gefunden(_) => return Ok(Lage::Da),
+        Fundlage::NichtDa => return Ok(Lage::NichtDa),
+        Fundlage::Unklar => {}
     }
-    Ok(backend
-        .kopfzeilen(pfad, None, NACHSEHEN_IN)
-        .await?
-        .kopfzeilen
-        .iter()
-        .any(|kopf| kopf.message_id.as_deref() == Some(message_id)))
+    let seite = backend.kopfzeilen(pfad, None, NACHSEHEN_IN).await?;
+    Ok(
+        if seite
+            .kopfzeilen
+            .iter()
+            .any(|kopf| kopf.message_id.as_deref() == Some(message_id))
+        {
+            Lage::Da
+        } else if seite.weiter_ab.is_none() {
+            Lage::NichtDa
+        } else {
+            Lage::Unklar
+        },
+    )
 }
 
 /// Ohne spitze Klammern. Eine Id mit anderen Zeichen wird abgelehnt statt

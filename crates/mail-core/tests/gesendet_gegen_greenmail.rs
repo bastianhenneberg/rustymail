@@ -304,7 +304,8 @@ async fn gesendet_holt_nach_dem_ersten_mal_nur_aenderungen() {
     let fundorte = geraet
         .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
-        .expect("finden");
+        .expect("finden")
+        .fundorte();
     for fundort in fundorte {
         geraet
             .endgueltig_loeschen("Sent", &fundort)
@@ -360,6 +361,7 @@ async fn gesendet_nennt_den_empfaenger_schon_nach_dem_abgleich() {
         .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
         .expect("finden")
+        .fundorte()
     {
         geraet
             .endgueltig_loeschen("Sent", &fundort)
@@ -666,6 +668,7 @@ async fn mitschnitt_gesendet_zweiter_abgleich() {
         .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
         .expect("finden")
+        .fundorte()
     {
         geraet
             .endgueltig_loeschen("Sent", &fundort)

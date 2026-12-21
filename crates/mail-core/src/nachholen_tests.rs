@@ -191,8 +191,12 @@ impl Kontobackend for Ordnerserver {
     async fn anhaengen(&self, _: &str, _: &[u8], _: i64, _: &[Flagge]) -> mail_proto::Ergebnis<()> {
         Ok(())
     }
-    async fn nach_message_id(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<Fundort>> {
-        Ok(Vec::new())
+    async fn nach_message_id(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
+        Ok(mail_proto::Fundlage::NichtDa)
     }
     async fn endgueltig_loeschen(&self, _: &str, _: &Fundort) -> mail_proto::Ergebnis<bool> {
         Ok(true)

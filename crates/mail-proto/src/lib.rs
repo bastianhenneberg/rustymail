@@ -337,6 +337,41 @@ pub struct Fundort {
     pub uidvalidity: Option<u32>,
 }
 
+/// Was die Suche nach einer Message-ID im Ordner ergab.
+///
+/// Nicht gefunden heisst zweierlei: Wer den ganzen Ordner gesehen hat, weiss,
+/// dass sie nicht da ist. Wer nur die neuesten gesehen hat (Stalwart
+/// durchsucht die Kopfzeile nicht, #1964), weiss es nicht. Darauf hin etwas
+/// ein zweites Mal ablegen hiesse, es womöglich zu verdoppeln.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fundlage {
+    /// Liegt dort, einmal oder öfter. Nie leer.
+    Gefunden(Vec<Fundort>),
+    /// Der ganze Ordner ist befragt: Sie liegt nicht dort.
+    NichtDa,
+    /// Nicht gefunden, aber nicht der ganze Ordner befragt.
+    Unklar,
+}
+
+impl Fundlage {
+    /// Aus den Fundorten einer Suche, die den ganzen Ordner erfasst hat.
+    pub fn aus(fundorte: Vec<Fundort>) -> Self {
+        if fundorte.is_empty() {
+            Self::NichtDa
+        } else {
+            Self::Gefunden(fundorte)
+        }
+    }
+
+    /// Wo sie liegt; leer bei `NichtDa` und `Unklar`.
+    pub fn fundorte(self) -> Vec<Fundort> {
+        match self {
+            Self::Gefunden(fundorte) => fundorte,
+            Self::NichtDa | Self::Unklar => Vec::new(),
+        }
+    }
+}
+
 /// Eine Nachricht, die die Suche beim Server gefunden hat, mit dem Ordner,
 /// in dem sie liegt. Liegt dieselbe Email (JMAP) in zwei Mailboxen, sind das
 /// zwei Funde — lokal sind es auch zwei Nachrichten.
@@ -506,13 +541,16 @@ pub trait Kontobackend: Send + Sync {
         Ok(self
             .nach_message_id(pfad, message_id)
             .await
+            .map(Fundlage::fundorte)
             .unwrap_or_default()
             .into_iter()
             .next())
     }
 
-    /// Alle Nachrichten des Ordners mit dieser Message-Id.
-    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>>;
+    /// Alle Nachrichten des Ordners mit genau dieser Message-Id (ohne
+    /// spitze Klammern). `Unklar`, wenn der Server nicht den ganzen Ordner
+    /// befragen liess.
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Fundlage>;
 
     /// Löscht EINE Nachricht endgültig, ohne Papierkorb. Kann der Server
     /// nicht gezielt löschen (IMAP ohne UIDPLUS), wird sie nur als gelöscht

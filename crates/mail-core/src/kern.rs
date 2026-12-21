@@ -2981,8 +2981,8 @@ mod tests {
             &self,
             _pfad: &str,
             _message_id: &str,
-        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
-            Ok(Vec::new())
+        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
+            Ok(mail_proto::Fundlage::NichtDa)
         }
         async fn endgueltig_loeschen(
             &self,
@@ -3419,8 +3419,8 @@ mod tests {
             &self,
             _: &str,
             _: &str,
-        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
-            Ok(Vec::new())
+        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
+            Ok(mail_proto::Fundlage::NichtDa)
         }
         async fn endgueltig_loeschen(
             &self,

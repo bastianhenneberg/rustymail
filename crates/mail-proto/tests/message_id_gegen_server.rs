@@ -23,7 +23,7 @@
 #![cfg(feature = "test-support")]
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{Anmeldeart, Fundlage, Kontobackend, Verschluesselung, Zugang};
 
 fn umgebung(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} setzen — siehe Kopf dieser Datei"))
@@ -82,7 +82,8 @@ async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
     let funde = backend
         .nach_message_id("INBOX", &gesucht)
         .await
-        .expect("suchen");
+        .expect("suchen")
+        .fundorte();
     let nie_da = backend
         .nach_message_id("INBOX", &format!("nie-abgelegt-{einmalig}@rustymail"))
         .await
@@ -90,7 +91,8 @@ async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
     let nachbarin_funde = backend
         .nach_message_id("INBOX", &nachbarin)
         .await
-        .expect("suchen");
+        .expect("suchen")
+        .fundorte();
 
     // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
     for fundort in funde.iter().chain(&nachbarin_funde) {
@@ -108,8 +110,57 @@ async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
         "die Nachbarin: {nachbarin_funde:?}"
     );
     assert_ne!(funde[0].kennung, nachbarin_funde[0].kennung);
-    assert!(
-        nie_da.is_empty(),
-        "nie abgelegt, trotzdem gefunden: {nie_da:?}"
-    );
+    // Ein kleiner Ordner ist ganz durchgesehen: Das Nein ist sicher.
+    assert_eq!(nie_da, Fundlage::NichtDa);
+}
+
+/// Was die eigene Durchsicht kostet. Auf Stalwart trifft jeder neue Entwurf
+/// diesen Weg. Die Ordner in `RUSTYMAIL_SUCHE_ORDNER` (durch Komma getrennt)
+/// müssen schon gefüllt sein, je Nachricht mit
+/// `Message-ID: <fuellung-{ordner}-{nummer}@rustymail>`, Nummern ab 0.
+#[tokio::test]
+#[ignore = "braucht einen gefüllten IMAP-Server im eigenen Container"]
+async fn durchsicht_messen() {
+    let backend = backend();
+    // Die Anmeldung soll nicht mitgemessen werden.
+    backend.ordner().await.expect("anmelden");
+    for ordner in umgebung("RUSTYMAIL_SUCHE_ORDNER").split(',') {
+        let anzahl = backend
+            .kopfzeilen(ordner, None, 1)
+            .await
+            .expect("Ordner")
+            .kopfzeilen
+            .len();
+        assert_eq!(anzahl, 1, "{ordner} ist leer");
+        for (was, message_id) in [
+            ("fehlt", "gibt-es-nicht@rustymail".to_owned()),
+            ("neueste", neueste(&backend, ordner).await),
+        ] {
+            let mut zeiten = Vec::new();
+            let mut lage = None;
+            for _ in 0..3 {
+                let anfang = std::time::Instant::now();
+                lage = Some(
+                    backend
+                        .nach_message_id(ordner, &message_id)
+                        .await
+                        .expect("suchen"),
+                );
+                zeiten.push(anfang.elapsed().as_millis());
+            }
+            println!("{ordner}, {was}: {zeiten:?} ms, {lage:?}");
+        }
+    }
+}
+
+async fn neueste(backend: &ImapBackend, ordner: &str) -> String {
+    backend
+        .kopfzeilen(ordner, None, 1)
+        .await
+        .expect("Ordner")
+        .kopfzeilen
+        .into_iter()
+        .next()
+        .and_then(|kopf| kopf.message_id)
+        .expect("Message-ID der neuesten")
 }

@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::anhang;
 use crate::zeitpunkt;
 use crate::{
-    Aenderungen, Anschrift, Ergebnis, Flagge, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
+    Aenderungen, Anschrift, Ergebnis, Flagge, Fundlage, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
     Kennungsliste, Nachschub, Ordner,
     Protokollfehler, Rohfund, Seite, Serverfund, Serversuche, Stand, was_fehlt,
 };
@@ -85,6 +85,9 @@ const SENDEN: &[&str] = &[
     "urn:ietf:params:jmap:mail",
     "urn:ietf:params:jmap:submission",
 ];
+
+/// So viele der neuesten Nachrichten sieht `nach_message_id` an.
+const NACH_MESSAGE_ID_HOECHSTENS: usize = 200;
 
 pub struct JmapBackend {
     /// Grundadresse des Servers, z. B. `https://mail.beispiel.de`.
@@ -1139,8 +1142,9 @@ impl Kontobackend for JmapBackend {
 
     /// Über die neuesten Nachrichten des Ordners und nicht über den Filter
     /// `header`: Den muss ein Server nicht können (RFC 8621 §4.4.1). Gesucht
-    /// wird nur eine eben erst eingelegte Nachricht.
-    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Vec<Fundort>> {
+    /// wird nur eine eben erst eingelegte Nachricht. Hat der Ordner mehr als
+    /// `NACH_MESSAGE_ID_HOECHSTENS`, ist „nicht gefunden" unklar.
+    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Fundlage> {
         let konto = self.konto_id().await?;
         let treffer = self
             .aufrufen(
@@ -1149,13 +1153,15 @@ impl Kontobackend for JmapBackend {
                     "accountId": konto,
                     "filter": { "inMailbox": pfad },
                     "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "limit": 200
+                    "limit": NACH_MESSAGE_ID_HOECHSTENS
                 }),
             )
             .await?;
         let kennungen = treffer.get("ids").cloned().unwrap_or_else(|| json!([]));
-        if kennungen.as_array().is_none_or(Vec::is_empty) {
-            return Ok(Vec::new());
+        let gesehen = kennungen.as_array().map_or(0, Vec::len);
+        let ganz = gesehen < NACH_MESSAGE_ID_HOECHSTENS;
+        if gesehen == 0 {
+            return Ok(Fundlage::NichtDa);
         }
         let nachrichten = self
             .aufrufen(
@@ -1163,7 +1169,7 @@ impl Kontobackend for JmapBackend {
                 json!({ "accountId": konto, "ids": kennungen, "properties": ["id", "messageId"] }),
             )
             .await?;
-        Ok(nachrichten
+        let fundorte: Vec<Fundort> = nachrichten
             .get("list")
             .and_then(Value::as_array)
             .into_iter()
@@ -1179,7 +1185,12 @@ impl Kontobackend for JmapBackend {
                 kennung: kennung.to_owned(),
                 uidvalidity: None,
             })
-            .collect())
+            .collect();
+        Ok(if fundorte.is_empty() && !ganz {
+            Fundlage::Unklar
+        } else {
+            Fundlage::aus(fundorte)
+        })
     }
 
     /// EIN `Email/query` über alle Mailboxen mit `filter.text`, dann
@@ -1967,7 +1978,8 @@ mod tests {
         let treffer = backend
             .nach_message_id("d", "entwurf.a.1@rustymail")
             .await
-            .expect("suchen");
+            .expect("suchen")
+            .fundorte();
         assert_eq!(treffer.len(), 1);
         assert_eq!(treffer[0].kennung, "e1");
     }

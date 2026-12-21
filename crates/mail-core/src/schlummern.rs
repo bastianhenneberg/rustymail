@@ -555,18 +555,19 @@ mod tests {
             &self,
             pfad: &str,
             message_id: &str,
-        ) -> mail_proto::Ergebnis<Vec<mail_proto::Fundort>> {
-            Ok(self
-                .bestand
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(ort, _, mid, _)| ort == pfad && mid == message_id)
-                .map(|(_, kennung, ..)| mail_proto::Fundort {
-                    kennung: kennung.clone(),
-                    uidvalidity: Some(1),
-                })
-                .collect())
+        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
+            Ok(mail_proto::Fundlage::aus(
+                self.bestand
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(ort, _, mid, _)| ort == pfad && mid == message_id)
+                    .map(|(_, kennung, ..)| mail_proto::Fundort {
+                        kennung: kennung.clone(),
+                        uidvalidity: Some(1),
+                    })
+                    .collect(),
+            ))
         }
         async fn endgueltig_loeschen(
             &self,

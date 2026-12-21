@@ -749,7 +749,7 @@ async fn kopie_loeschen(
     // ihre Message-Id. Eine fremde bleibt liegen: lieber ein alter Entwurf
     // zu viel als eine gelöschte fremde Mail.
     if let Some(message_id) = &kopie.eigene_message_id {
-        for fundort in backend.nach_message_id(pfad, message_id).await? {
+        for fundort in backend.nach_message_id(pfad, message_id).await?.fundorte() {
             backend.endgueltig_loeschen(pfad, &fundort).await?;
         }
     }
