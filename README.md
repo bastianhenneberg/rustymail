@@ -334,7 +334,7 @@ als Entwurf ab. Er sendet nie, sortiert nie und fasst nur Eingang und
 
 ```sh
 rustymail-kanal konto einrichten <datei>   # wie bei der Desktop-App, Rechte 600
-rustymail-kanal konto an <adresse> --empfangsserver <name>
+rustymail-kanal konto an <adresse> --empfangsserver <name> --schreiber stalwart
 rustymail-kanal status
 rustymail-kanal --help                     # alle Befehle
 ```
@@ -348,13 +348,18 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
 - **`--empfangsserver`** ist der Name, mit dem sich der eigene Mailserver in
   `Received` und `Authentication-Results` nennt. Nur was er bestätigt, beweist
   einen Absender. Ohne ihn gilt keiner als bewiesen.
-  **Nicht für einen Stalwart setzen**, solange der Dienst keinen Schreiber
-  kennt: Bewiesen würde dort kein echter Absender, wohl aber ein gefälschter,
-  den jemand mit einem Konto auf demselben Server schickt. Die Regel für
-  Stalwart steht in `mail-beweis` bereit (`Headers::prove_by` mit
-  `Schreiber::Stalwart`); der Dienst benutzt sie noch nicht. Auch sie gilt nur,
-  solange der Server so eingestellt ist. Keine Mail zeigt es, wenn eine der
-  Voraussetzungen fehlt:
+- **`--schreiber`** sagt, welches Programm dieser Server ist, und gehört immer
+  dazu. Es gibt nur `stalwart`. Fehlt er oder ist er unbekannt, lehnt `konto an`
+  ab und ändert nichts. Der Dienst prüft allein mit `Headers::prove_by` aus
+  `mail-beweis`, nie mit `prove`: Das ließe sich auf einem Stalwart von jedem
+  täuschen, der dort ein Konto hat. Ein Bestand aus der Zeit vor `--schreiber`
+  läuft ohne Zutun weiter und beweist keinen Absender, auch wenn er einen
+  Empfangsserver nennt; `status` sagt es. Nachholen: `konto an` noch einmal mit
+  beiden Angaben. Nach dem Update öffnet eine ältere Fassung des Dienstes
+  `kanal.sqlite3` nicht mehr.
+
+  Der Beweis gilt nur, solange der Server so eingestellt ist. Keine Mail zeigt
+  es, wenn eine der Voraussetzungen fehlt:
   - **`Authentication-Results` und `Received-SPF` auf jedem Listener, der
     Fremde annimmt.** Die Vorgabe schreibt sie nur auf Port 25
     (`local_port == 25`). Nimmt ein anderer Port fremde Mail ohne diese Zeilen

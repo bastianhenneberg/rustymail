@@ -56,8 +56,13 @@ impl Testpostfach {
              Message-ID: <{betreff}@example.org>\r\nReferences: <davor@example.org>\r\n\
              Date: Fri, 18 Dec 2026 22:04:00 +0100\r\n\r\n{text}"
         );
-        let id = pruefsumme(roh.as_bytes());
-        self.zustand().mails.push(roh.into_bytes());
+        self.roh(roh.into_bytes())
+    }
+
+    /// Dasselbe mit einer fertigen Mail.
+    pub fn roh(&self, roh: Vec<u8>) -> String {
+        let id = pruefsumme(&roh);
+        self.zustand().mails.push(roh);
         id
     }
 

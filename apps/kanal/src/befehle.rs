@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mail_beweis::Schreiber;
 use mail_core::eingang::Eingangsstelle;
 use mail_core::{Einschaltung, Kern, Kontoaenderung, Kontoentwurf, Markenstand, Signaturart};
 use mail_parser::DateTime;
@@ -32,6 +33,8 @@ Antworten als Entwurf ab. Er sendet nie.
   rustymail-kanal konto an <adresse>            ab jetzt neue Mails weiterreichen
       --empfangsserver <name>   wie sich der eigene Mailserver in „Received“ nennt;
                                 ohne ihn gilt kein Absender als bewiesen
+      --schreiber stalwart      welches Programm dieser Mailserver ist; nur
+                                zusammen mit --empfangsserver
       --uebernehmen             auch wenn ein anderes Gerät dieses Konto abholt
       --vorhandene              auch, was schon im Eingang liegt
   rustymail-kanal konto aus <adresse>
@@ -56,7 +59,8 @@ struct Aufruf {
     socket: PathBuf,
     geraet: Option<String>,
     takt: Duration,
-    empfangsserver: Option<String>,
+    /// Empfangsserver und Schreiber. Den Schreiber gibt es.
+    zeuge: Option<(String, String)>,
     uebernehmen: bool,
     vorhandene: bool,
     /// Was keine Option ist.
@@ -116,11 +120,12 @@ fn zerlegen(argumente: Vec<String>, zustand: Option<&OsStr>) -> Result<Aufruf, S
         socket: "/run/nanohive-channels/mail.sock".into(),
         geraet: None,
         takt: Duration::from_secs(60),
-        empfangsserver: None,
+        zeuge: None,
         uebernehmen: false,
         vorhandene: false,
         worte: Vec::new(),
     };
+    let (mut empfangsserver, mut schreiber) = (None, None);
     let mut rest = argumente.into_iter();
     while let Some(argument) = rest.next() {
         let mut wert = || {
@@ -131,7 +136,8 @@ fn zerlegen(argumente: Vec<String>, zustand: Option<&OsStr>) -> Result<Aufruf, S
             "--daten" => aufruf.daten = wert()?.into(),
             "--socket" => aufruf.socket = wert()?.into(),
             "--geraet" => aufruf.geraet = Some(wert()?),
-            "--empfangsserver" => aufruf.empfangsserver = Some(wert()?),
+            "--empfangsserver" => empfangsserver = Some(wert()?),
+            "--schreiber" => schreiber = Some(wert()?),
             "--takt" => {
                 let sekunden = wert()?.parse().ok().filter(|sekunden| *sekunden > 0);
                 aufruf.takt = Duration::from_secs(
@@ -148,7 +154,34 @@ fn zerlegen(argumente: Vec<String>, zustand: Option<&OsStr>) -> Result<Aufruf, S
             _ => aufruf.worte.push(argument),
         }
     }
+    aufruf.zeuge = zeuge(empfangsserver, schreiber)?;
     Ok(aufruf)
+}
+
+/// Beide oder keiner: Ein Server ohne Schreiber bewiese nichts, und das soll
+/// niemand erst später merken.
+fn zeuge(
+    empfangsserver: Option<String>,
+    schreiber: Option<String>,
+) -> Result<Option<(String, String)>, String> {
+    if schreiber
+        .as_deref()
+        .is_some_and(|name| Schreiber::aus_name(name).is_none())
+    {
+        return Err("Diesen --schreiber gibt es nicht. Es gibt: stalwart. Nichts geändert.".into());
+    }
+    match (empfangsserver, schreiber) {
+        (None, None) => Ok(None),
+        (Some(server), Some(schreiber)) => Ok(Some((server, schreiber))),
+        (Some(_), None) => Err(
+            "--empfangsserver braucht auch --schreiber, sonst gilt kein Absender als bewiesen. \
+             Es gibt: stalwart. Nichts geändert."
+                .into(),
+        ),
+        (None, Some(_)) => {
+            Err("--schreiber braucht auch --empfangsserver. Nichts geändert.".into())
+        }
+    }
 }
 
 async fn verteilen(aufruf: &Aufruf) -> Result<String, String> {
@@ -347,6 +380,10 @@ impl Umgebung {
     async fn an(&self, adresse: &str, aufruf: &Aufruf) -> Result<String, String> {
         let konto = self.konto(adresse).await?;
         let id = konto.konto_id.clone();
+        let zeuge = aufruf
+            .zeuge
+            .as_ref()
+            .map(|(server, schreiber)| (server.as_str(), schreiber.as_str()));
         if konto.an
             && self
                 .kern
@@ -354,12 +391,12 @@ impl Umgebung {
                 .await
                 .map_err(text)?
         {
-            if let Some(server) = &aufruf.empfangsserver {
+            if let Some((server, schreiber)) = zeuge {
                 self.ablage
-                    .empfangsserver_setzen(&id, server)
+                    .zeuge_setzen(&id, (server, schreiber))
                     .map_err(text)?;
                 return Ok(format!(
-                    "{adresse} war schon an. Der Empfangsserver ist jetzt {server}."
+                    "{adresse} war schon an. Der Empfangsserver ist jetzt {server} ({schreiber})."
                 ));
             }
             return Ok(format!("{adresse} ist schon an."));
@@ -405,15 +442,7 @@ impl Umgebung {
         };
         let eingeschaltet = stelle.and_then(|stelle| {
             self.ablage
-                .einschalten(
-                    &id,
-                    marke.as_deref(),
-                    aufruf
-                        .empfangsserver
-                        .as_deref()
-                        .or(konto.empfangsserver.as_deref()),
-                    &stelle,
-                )
+                .einschalten(&id, marke.as_deref(), zeuge, &stelle)
                 .map_err(text)
         });
         if let Err(grund) = eingeschaltet {
@@ -436,9 +465,9 @@ impl Umgebung {
                     .into(),
             );
         }
-        if aufruf.empfangsserver.is_none() && konto.empfangsserver.is_none() {
+        if zeuge.is_none() && konto.zeuge().is_none() {
             zeilen.push(
-                "Ohne --empfangsserver gilt kein Absender als bewiesen, und jede Mail steht \
+                "Ohne --empfangsserver und --schreiber gilt kein Absender als bewiesen, und jede Mail steht \
                  für sich."
                     .into(),
             );
@@ -568,8 +597,15 @@ fn status_text(ablage: &Ablage, laeuft: bool, nanohive: Option<&str>) -> rusqlit
             zeilen.push(format!("  {}", druckbar(grund)));
         }
         if konto.an {
+            let schreiber = konto.schreiber.as_deref().unwrap_or("ohne Schreiber");
             zeilen.push(match &konto.empfangsserver {
-                Some(server) => format!("  Empfangsserver: {server}"),
+                Some(server) if konto.zeuge().is_some() => {
+                    format!("  Empfangsserver: {server} ({schreiber})")
+                }
+                Some(server) => format!(
+                    "  Empfangsserver: {server} ({schreiber}), kein Absender gilt als bewiesen. \
+                     Noch einmal „konto an“ mit --empfangsserver und --schreiber aufrufen."
+                ),
                 None => "  Empfangsserver: keiner, kein Absender gilt als bewiesen".into(),
             });
         }
@@ -663,14 +699,17 @@ mod tests {
     #[test]
     fn optionen_stehen_wo_sie_wollen() {
         let aufruf = zerlegen(
-            worte("--takt 5 konto an a@b.example --empfangsserver mx.b.example --uebernehmen"),
+            worte("--takt 5 konto an a@b.example --empfangsserver mx.b.example --schreiber stalwart --uebernehmen"),
             Some(OsStr::new("/srv/kanal")),
         )
         .unwrap();
         assert_eq!(aufruf.worte, ["konto", "an", "a@b.example"]);
         assert_eq!(aufruf.daten, Path::new("/srv/kanal"));
         assert_eq!(aufruf.takt, Duration::from_secs(5));
-        assert_eq!(aufruf.empfangsserver.as_deref(), Some("mx.b.example"));
+        assert_eq!(
+            aufruf.zeuge,
+            Some(("mx.b.example".into(), "stalwart".into()))
+        );
         assert!(aufruf.uebernehmen && !aufruf.vorhandene);
         for falsch in [
             "dienst --takt",
@@ -679,6 +718,50 @@ mod tests {
         ] {
             assert!(zerlegen(worte(falsch), None).is_err(), "{falsch}");
         }
+    }
+
+    #[test]
+    fn ein_empfangsserver_ohne_bekannten_schreiber_wird_abgelehnt() {
+        for (optionen, grund) in [
+            ("--empfangsserver mx.b.example", "braucht auch --schreiber"),
+            ("--schreiber stalwart", "braucht auch --empfangsserver"),
+            (
+                "--empfangsserver mx.b.example --schreiber postfix",
+                "Es gibt: stalwart",
+            ),
+            (
+                "--empfangsserver mx.b.example --schreiber Stalwart",
+                "Es gibt: stalwart",
+            ),
+            ("--schreiber postfix", "Es gibt: stalwart"),
+        ] {
+            let meldung = zerlegen(worte(&format!("konto an a@b.example {optionen}")), None)
+                .expect_err(optionen);
+            assert!(meldung.contains(grund), "{optionen}: {meldung}");
+        }
+        let ohne = zerlegen(worte("konto an a@b.example"), None).unwrap();
+        assert_eq!(ohne.zeuge, None);
+    }
+
+    #[test]
+    fn status_sagt_ob_ein_absender_bewiesen_werden_kann() {
+        let ort = tempfile::tempdir().unwrap();
+        let ablage = ablage_oeffnen(ort.path()).unwrap();
+        ablage.konto_aufnehmen("k", "a@b.example").unwrap();
+        ablage
+            .einschalten("k", None, None, &Eingangsstelle::default())
+            .unwrap();
+        let status = || status_text(&ablage, false, None).unwrap();
+        assert!(status().contains("Empfangsserver: keiner, kein Absender"));
+        ablage
+            .zeuge_setzen("k", ("mx.b.example", "stalwart"))
+            .unwrap();
+        assert!(status().contains("Empfangsserver: mx.b.example (stalwart)\n"));
+        // Etwa von einer späteren Fassung.
+        ablage
+            .zeuge_setzen("k", ("mx.b.example", "anderer"))
+            .unwrap();
+        assert!(status().contains("mx.b.example (anderer), kein Absender gilt als bewiesen"));
     }
 
     #[test]

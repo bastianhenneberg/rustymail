@@ -194,6 +194,46 @@ async fn jede_mail_kommt_einmal_und_in_reihenfolge() {
     assert_eq!(zustand.konten[&aufbau.konto], "ok");
 }
 
+/// Der Weg vom Konto bis zum Gespräch: Nur wer bewiesen ist, kommt in seines
+/// zurück. Der Bestand ohne Schreiber reicht weiter, was ankommt.
+#[tokio::test(flavor = "multi_thread")]
+async fn nur_mit_schreiber_kehrt_ein_absender_in_sein_gespraech_zurueck() {
+    let echt = include_str!("../../../crates/mail-beweis/proben/echt-shop.eml");
+    let kopf = echt.trim_end();
+    let folge = kopf.replace("Message-ID: <echt-shop@", "Message-ID: <folge@");
+    assert_ne!(folge, kopf);
+    let folge = format!("{folge}\r\nIn-Reply-To: <echt-shop@evil.example>\r\n\r\nx");
+    for mit_schreiber in [false, true] {
+        let aufbau = Aufbau::neu();
+        if mit_schreiber {
+            aufbau
+                .ablage
+                .zeuge_setzen(KONTO, ("mx.example.org", "stalwart"))
+                .unwrap();
+        } else {
+            // So steht es nach der Wanderung in einem Bestand, der schon
+            // einen Empfangsserver nannte.
+            rusqlite::Connection::open(aufbau.ort.path().join("kanal.sqlite3"))
+                .unwrap()
+                .execute("UPDATE konten SET empfangsserver = 'mx.example.org'", [])
+                .unwrap();
+        }
+        let nanohive = aufbau.attrappe().await;
+        let erste = aufbau.postfach.roh(echt.into());
+        let zweite = aufbau.postfach.roh(folge.clone().into());
+        let _dienst = aufbau.starten();
+        bis("beide Mails", || nanohive.betreffe().len() == 2).await;
+        let zustand = nanohive.zustand();
+        let gespraeche: Vec<_> = zustand.mails.iter().map(|m| &m.2["conversation"]).collect();
+        let erwartet = if mit_schreiber { &erste } else { &zweite };
+        assert_eq!(
+            gespraeche,
+            [&json!(erste), &json!(erwartet)],
+            "{mit_schreiber}"
+        );
+    }
+}
+
 /// Bug #1949: Ohne Zeile je Mail sah ein gesunder Dienst aus wie ein hängender.
 #[tokio::test(flavor = "multi_thread")]
 async fn nach_einer_pause_kommt_auch_die_zweite_und_beide_stehen_im_protokoll() {

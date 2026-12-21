@@ -6,7 +6,7 @@
 //!
 //! Die Kategorie ist immer `unsure`. Sortieren wird nanohive selbst.
 
-use mail_beweis::Headers;
+use mail_beweis::{Headers, Schreiber};
 use mail_parser::{AddressList, DateTime, Message, MessageParser, TextList};
 use mail_proto::pruefsumme;
 use serde_json::{Value, json};
@@ -33,8 +33,8 @@ pub struct Post {
 
 impl Post {
     /// Liest die Rohfassung. Der Text bekommt höchstens `max_text` Byte. Ohne
-    /// `empfangsserver` gilt kein Absender als bewiesen.
-    pub fn lesen(roh: &[u8], max_text: usize, empfangsserver: Option<&str>) -> Self {
+    /// `zeuge` (Schreiber und Empfangsserver) gilt kein Absender als bewiesen.
+    pub fn lesen(roh: &[u8], max_text: usize, zeuge: Option<(Schreiber, &str)>) -> Self {
         let koepfe = Headers::of(roh);
         // Was niemand zerlegen kann, ist eine Mail ohne Text und erreicht
         // trotzdem einen Menschen.
@@ -63,7 +63,7 @@ impl Post {
         Self {
             zettel: Merkzettel {
                 id: pruefsumme(roh),
-                absender: adresse.filter(|adresse| bewiesen(&koepfe, empfangsserver, adresse)),
+                absender: adresse.filter(|adresse| bewiesen(&koepfe, zeuge, adresse)),
                 antwort: Antwortziel {
                     an: antwort_an,
                     betreff: betreff.to_owned(),
@@ -138,12 +138,16 @@ fn absender_gezeigt(name: Option<&str>, adresse: Option<&str>) -> String {
     format!("{adresse} ({})", name.trim())
 }
 
-/// Ob der eigene Server bewiesen hat, dass die Mail von `adresse` kommt.
-fn bewiesen(koepfe: &Headers, empfangsserver: Option<&str>, adresse: &str) -> bool {
+/// Ob der eigene Server bewiesen hat, dass die Mail von `adresse` kommt. Nur
+/// über `prove_by`: `prove` lässt sich auf einem Stalwart von jedem täuschen,
+/// der dort ein Konto hat.
+fn bewiesen(koepfe: &Headers, zeuge: Option<(Schreiber, &str)>, adresse: &str) -> bool {
     adresse
         .rsplit_once('@')
-        .zip(empfangsserver)
-        .is_some_and(|((_, domain), server)| koepfe.prove(server, domain))
+        .zip(zeuge)
+        .is_some_and(|((_, domain), (schreiber, server))| {
+            koepfe.prove_by(schreiber, server, domain)
+        })
 }
 
 /// Wann der eigene Server die Mail annahm, nach dem obersten `Received`. Ohne

@@ -165,7 +165,94 @@ fn eine_neuere_datenbank_bleibt_unberuehrt() {
     let ort = tempfile::tempdir().unwrap();
     ablage(&ort)
         .verbindung()
-        .pragma_update(None, "user_version", FASSUNG + 1)
+        .pragma_update(None, "user_version", WANDERUNGEN.len() as i64 + 1)
         .unwrap();
     assert!(Ablage::oeffnen(&ort.path().join("kanal.sqlite3")).is_err());
+}
+
+/// Ein Bestand, wie ihn die Fassung ohne Schreiber hinterließ.
+#[test]
+fn ein_bestand_ohne_schreiber_laeuft_weiter_und_beweist_nichts() {
+    for server in [None, Some("mx.example.org")] {
+        let ort = tempfile::tempdir().unwrap();
+        let alt = Connection::open(ort.path().join("kanal.sqlite3")).unwrap();
+        alt.execute_batch(WANDERUNGEN[0]).unwrap();
+        alt.pragma_update(None, "user_version", 1).unwrap();
+        alt.execute(
+            "INSERT INTO konten (konto_id, name, adresse, an, einschaltung, seit, marke,
+                 empfangsserver, stand, stand_am)
+             VALUES ('k', 'n', 'a@b.example', 1, 3, 5, 'm', ?1, 'ok', 6)",
+            [server],
+        )
+        .unwrap();
+        alt.execute_batch(
+            "INSERT INTO stellen VALUES ('k', 'INBOX', 7, '8');
+             INSERT INTO offene (konto_id, kennung, merkmal) VALUES ('k', '4', 'merkmal-4');
+             INSERT INTO bekannte VALUES ('k', '1', 'merkmal-1');",
+        )
+        .unwrap();
+        // Von eben: Was älter ist als 90 Tage, vergisst `merken` ohnehin.
+        alt.execute(
+            "INSERT INTO mails VALUES ('k', 'x', ?1, 'g', 'm1', 'anna@a.example', '{}', 1)",
+            [jetzt_ms()],
+        )
+        .unwrap();
+        drop(alt);
+
+        let db = ablage(&ort);
+        let konto = db.konto("k").unwrap().unwrap();
+        assert_eq!(
+            konto,
+            Kanalkonto {
+                konto_id: "k".into(),
+                name: "n".into(),
+                adresse: "a@b.example".into(),
+                an: true,
+                einschaltung: 3,
+                seit: Some(5),
+                aus_grund: None,
+                marke: Some("m".into()),
+                empfangsserver: server.map(str::to_owned),
+                schreiber: None,
+                stand: Some("ok".into()),
+                stand_grund: None,
+                stand_am: Some(6),
+            }
+        );
+        assert_eq!(konto.zeuge(), None);
+        assert_eq!(db.stelle("k").unwrap(), Some(stelle("8", &["4"], &["1"])));
+        assert!(db.gilt("k", 3).unwrap());
+        assert!(db.ist_uebergeben("k", "x").unwrap());
+        // Was die alte Regel bewies, öffnet kein Gespräch mehr.
+        let antwort = zettel("y", Some("anna@a.example"), "m2", &["m1"]);
+        assert_eq!(db.merken("k", &antwort).unwrap(), "y");
+        // Die Wanderung läuft genau einmal.
+        drop(db);
+        let folge = zettel("z", Some("anna@a.example"), "m3", &["m2"]);
+        assert_eq!(ablage(&ort).merken("k", &folge).unwrap(), "y");
+    }
+}
+
+#[test]
+fn ein_zeuge_bleibt_bis_ein_anderer_gesetzt_wird() {
+    let ort = tempfile::tempdir().unwrap();
+    let db = ablage(&ort);
+    db.konto_aufnehmen("k", "a@b.example").unwrap();
+    let an = |zeuge| {
+        db.einschalten("k", None, zeuge, &Eingangsstelle::default())
+            .unwrap();
+        db.konto("k").unwrap().unwrap()
+    };
+    assert_eq!(an(None).zeuge(), None);
+    let stalwart = Some((Schreiber::Stalwart, "mx.example.org"));
+    assert_eq!(an(Some(("mx.example.org", "stalwart"))).zeuge(), stalwart);
+    assert_eq!(an(None).zeuge(), stalwart);
+    // Ein Name, den diese Fassung nicht kennt, beweist nichts.
+    assert_eq!(an(Some(("mx.example.org", "anderer"))).zeuge(), None);
+    db.zeuge_setzen("k", ("mx2.example.org", "stalwart"))
+        .unwrap();
+    assert_eq!(
+        db.konto("k").unwrap().unwrap().zeuge(),
+        Some((Schreiber::Stalwart, "mx2.example.org"))
+    );
 }

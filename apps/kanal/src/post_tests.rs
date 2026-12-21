@@ -1,16 +1,13 @@
 use super::*;
 
+const ZEUGE: Option<(Schreiber, &str)> = Some((Schreiber::Stalwart, "mx.example.org"));
 const ANGENOMMEN: &str =
     "Received: from x by mx.example.org with ESMTPS; Fri, 18 Dec 2026 22:04:00 +0100\r\n";
 const BEWIESEN: &str =
     "Authentication-Results: mx.example.org; dmarc=pass header.from=shop.example\r\n";
 
 fn post(kopf: &str, text: &str) -> Post {
-    Post::lesen(
-        format!("{kopf}\r\n{text}").as_bytes(),
-        64,
-        Some("mx.example.org"),
-    )
+    Post::lesen(format!("{kopf}\r\n{text}").as_bytes(), 64, ZEUGE)
 }
 
 fn gesagt(kopf: &str, text: &str) -> Value {
@@ -71,18 +68,123 @@ fn die_kategorie_ist_immer_unsure() {
     }
 }
 
+/// Köpfe, die Stalwart 1.2.4 im Container schrieb (`mail-beweis`).
+fn proben(ordner: &str) -> Vec<(String, Vec<u8>)> {
+    let ort = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/mail-beweis")
+        .join(ordner);
+    std::fs::read_dir(ort)
+        .unwrap()
+        .map(|datei| datei.unwrap().path())
+        .map(|pfad| {
+            let name = pfad.file_stem().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read(pfad).unwrap())
+        })
+        .collect()
+}
+
+fn probe(ordner: &str, gesucht: &str) -> Vec<u8> {
+    let mut alle = proben(ordner).into_iter();
+    alle.find(|(name, _)| name == gesucht).unwrap().1
+}
+
+fn beweis(roh: &[u8], zeuge: Option<(Schreiber, &str)>) -> Option<String> {
+    Post::lesen(roh, 64, zeuge).zettel.absender
+}
+
 #[test]
 fn bewiesen_ist_ein_absender_nur_durch_unseren_server() {
-    let absender = |kopf: &str| post(kopf, "x").zettel.absender;
-    let von = "From: a@shop.example\r\n";
-    let bewiesene = Some("a@shop.example".to_owned());
-    assert_eq!(absender(&format!("{BEWIESEN}{ANGENOMMEN}{von}")), bewiesene);
-    assert_eq!(absender(&format!("{ANGENOMMEN}{BEWIESEN}{von}")), None);
-    assert_eq!(absender(von), None);
-    let zwei = "From: a@shop.example, b@evil.example\r\n";
-    assert_eq!(absender(&format!("{BEWIESEN}{ANGENOMMEN}{zwei}")), None);
-    let roh = format!("{BEWIESEN}{ANGENOMMEN}{von}\r\nx");
-    assert_eq!(Post::lesen(roh.as_bytes(), 64, None).zettel.absender, None);
+    let echt = String::from_utf8(probe("proben", "echt-shop")).unwrap();
+    let shop = Some("a@shop.example".to_owned());
+    assert_eq!(beweis(echt.as_bytes(), ZEUGE), shop);
+    let anderer = Some((Schreiber::Stalwart, "mx2.example.org"));
+    assert_eq!(beweis(echt.as_bytes(), anderer), None);
+
+    let von = "\r\nFrom: Anna <a@shop.example>\r\n";
+    assert_eq!(echt.matches(von).count(), 1);
+    for zu in [
+        "\r\nFrom: a@shop.example, b@evil.example\r\n",
+        "\r\nFrom: a@evil.example\r\n",
+        "\r\n",
+    ] {
+        assert_eq!(
+            beweis(echt.replace(von, zu).as_bytes(), ZEUGE),
+            None,
+            "{zu}"
+        );
+    }
+    assert_eq!(beweis(b"From: a@shop.example\r\n\r\nx", ZEUGE), None);
+}
+
+/// Die Proben, denen `prove` glaubt, hat jemand mit einem Konto auf dem
+/// Server gefälscht, eine davon per Sieve.
+#[test]
+fn was_der_alten_regel_genuegt_beweist_nichts() {
+    let mut getaeuscht = Vec::new();
+    for ordner in ["proben", "proben-angemeldet", "proben-dkim"] {
+        for (name, roh) in proben(ordner) {
+            assert_eq!(beweis(&roh, None), None, "ohne Schreiber: {name}");
+            if Headers::of(&roh).prove("mx.example.org", "bank.example") {
+                assert_eq!(beweis(&roh, ZEUGE), None, "mit Schreiber: {name}");
+                getaeuscht.push(name);
+            }
+        }
+    }
+    for name in ["kollege-altregel", "mit-dkim-sieve-altregel"] {
+        assert!(
+            getaeuscht.iter().any(|da| da == name),
+            "{name}: {getaeuscht:?}"
+        );
+    }
+    let alt = format!("{BEWIESEN}{ANGENOMMEN}From: a@shop.example\r\n\r\nx");
+    assert!(Headers::of(alt.as_bytes()).prove("mx.example.org", "shop.example"));
+    for zeuge in [None, ZEUGE] {
+        assert_eq!(beweis(alt.as_bytes(), zeuge), None);
+    }
+}
+
+/// Über Port 25 beweist jede echte Mail, mit und ohne DKIM am Server.
+#[test]
+fn eine_echte_mail_ueber_port_25_beweist_ihren_absender() {
+    for (ordner, namen) in [
+        (
+            "proben",
+            &["echt-shop", "tls-echt", "ipv6-echt", "dkimok-echt"][..],
+        ),
+        (
+            "proben-angemeldet",
+            &["vorher-echt-25", "nachher-dkim-echt-25"],
+        ),
+        ("proben-dkim", &["mit-dkim-echt-25", "ohne-dkim-echt-25"]),
+    ] {
+        for name in namen {
+            let absender = beweis(&probe(ordner, name), ZEUGE);
+            assert_eq!(absender.as_deref(), Some("a@shop.example"), "{name}");
+        }
+    }
+}
+
+/// Wer ein Konto auf dem Server hat, gibt sich nicht als jemand anderes aus,
+/// solange seine Domain mit DKIM signiert. Ohne Schlüssel gelänge es: das
+/// Restrisiko, das im README steht und das `mail-beweis` festhält.
+#[test]
+fn wer_ein_konto_auf_dem_server_hat_beweist_nichts() {
+    let mut wege = std::collections::BTreeMap::new();
+    for (name, roh) in proben("proben-dkim") {
+        let Some(weg) = name.strip_prefix("mit-dkim-") else {
+            continue;
+        };
+        // Die zweite Domain hat auch in diesem Lauf keinen Schlüssel.
+        if weg == "echt-25" || weg.starts_with("zweite-domain-") {
+            continue;
+        }
+        assert_eq!(beweis(&roh, ZEUGE), None, "{name}");
+        *wege
+            .entry(weg.split('-').next().unwrap().to_owned())
+            .or_insert(0) += 1;
+    }
+    let wege: Vec<(&str, i32)> = wege.iter().map(|(weg, n)| (weg.as_str(), *n)).collect();
+    assert_eq!(wege, [("465", 9), ("587", 2), ("jmap", 8), ("sieve", 2)]);
 }
 
 #[test]
