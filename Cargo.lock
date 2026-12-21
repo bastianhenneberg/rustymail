@@ -5356,6 +5356,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanohive-zugang"
+version = "0.1.0"
+dependencies = [
+ "mail-proto",
+ "nanohive-zugang",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "ndk-sys"
 version = "0.6.0+11769913"
 source = "registry+https://github.com/rust-lang/crates.io-index"
