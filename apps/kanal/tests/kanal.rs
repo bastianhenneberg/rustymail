@@ -4,8 +4,9 @@
 
 mod hilfe;
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hilfe::attrappe::{Attrappe, MAX_TEXT, Stoerung};
@@ -13,10 +14,35 @@ use hilfe::testpostfach::{ADRESSE, KONTO, MARKE, Testpostfach};
 use mail_core::Antwortablage;
 use mail_core::eingang::Eingangsstelle;
 use rustymail_kanal::ablage::{Ablage, kontoname};
-use rustymail_kanal::dienst::Dienst;
+use rustymail_kanal::dienst::{Dienst, RUNDE_FRIST};
 use rustymail_kanal::nanohive::Nanohive;
 use rustymail_kanal::postfach::{Postfach, Postfachfehler};
 use serde_json::json;
+
+/// Was der Dienst ins Protokoll schreibt.
+#[derive(Clone, Default)]
+struct Protokoll(Arc<Mutex<Vec<u8>>>);
+
+impl Protokoll {
+    fn zeilen(&self, stufe: &str, was: &str) -> Vec<String> {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .filter(|zeile| zeile.trim_start().starts_with(stufe) && zeile.contains(was))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Write for Protokoll {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 struct Laufend(Option<tokio::runtime::Runtime>);
 
@@ -46,6 +72,8 @@ struct Aufbau {
     postfach: Arc<Testpostfach>,
     ablage: Ablage,
     konto: String,
+    protokoll: Protokoll,
+    frist: Duration,
 }
 
 impl Aufbau {
@@ -68,6 +96,8 @@ impl Aufbau {
             postfach: Arc::new(Testpostfach::neu()),
             ablage,
             konto: kontoname(ADRESSE),
+            protokoll: Protokoll::default(),
+            frist: RUNDE_FRIST,
         }
     }
 
@@ -81,9 +111,22 @@ impl Aufbau {
 
     /// Wie ein neuer Prozess: eigene Laufzeit, eigene Verbindung zur Datenbank.
     fn starten(&self) -> Laufend {
+        let protokoll = self.protokoll.clone();
+        let schreiber: Arc<dyn tracing::Subscriber + Send + Sync> = Arc::new(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(move || protokoll.clone())
+                .finish(),
+        );
         let laufzeit = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
+            // Je Faden, nicht für den ganzen Prozess: Die Tests laufen
+            // nebeneinander.
+            .on_thread_start(move || {
+                std::mem::forget(tracing::subscriber::set_default(schreiber.clone()));
+            })
             .build()
             .unwrap();
         let ablage = Ablage::oeffnen(&self.ort.path().join("kanal.sqlite3")).unwrap();
@@ -92,6 +135,7 @@ impl Aufbau {
             postfach: self.postfach.clone() as Arc<dyn Postfach>,
             nanohive: Arc::new(Nanohive::neu(&self.socket()).unwrap()),
             takt: Duration::from_millis(30),
+            frist: self.frist,
         };
         laufzeit.spawn(dienst.laufen());
         Laufend(Some(laufzeit))
@@ -148,6 +192,83 @@ async fn jede_mail_kommt_einmal_und_in_reihenfolge() {
     assert_eq!(mail["category"], "unsure");
     assert_eq!(mail["conversation"], erste);
     assert_eq!(zustand.konten[&aufbau.konto], "ok");
+}
+
+/// Bug #1949: Ohne Zeile je Mail sah ein gesunder Dienst aus wie ein hängender.
+#[tokio::test(flavor = "multi_thread")]
+async fn nach_einer_pause_kommt_auch_die_zweite_und_beide_stehen_im_protokoll() {
+    let aufbau = Aufbau::neu();
+    let nanohive = aufbau.attrappe().await;
+    let _dienst = aufbau.starten();
+    let erste = aufbau.postfach.mail("Geheim-1", "x");
+    bis("die erste", || nanohive.betreffe() == ["Geheim-1"]).await;
+    runden().await;
+    let zweite = aufbau.postfach.mail("Geheim-2", "x");
+    bis("die zweite", || {
+        nanohive.betreffe() == ["Geheim-1", "Geheim-2"]
+    })
+    .await;
+    runden().await;
+
+    let zeilen = aufbau.protokoll.zeilen("INFO", "an nanohive übergeben");
+    assert_eq!(zeilen.len(), 2, "{zeilen:?}");
+    assert!(zeilen[0].contains(&erste), "{zeilen:?}");
+    assert!(zeilen[1].contains(&zweite), "{zeilen:?}");
+    let inhalt = aufbau.protokoll.zeilen("", "Geheim");
+    assert!(inhalt.is_empty(), "nichts aus der Mail: {inhalt:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_haengende_runde_steht_im_protokoll_und_beginnt_neu() {
+    let mut aufbau = Aufbau::neu();
+    aufbau.frist = Duration::from_millis(300);
+    let nanohive = aufbau.attrappe().await;
+    aufbau.postfach.zustand().verstummt = true;
+    aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+    runden().await;
+    let zeilen = aufbau.protokoll.zeilen("WARN", "hängt");
+    assert_eq!(zeilen.len(), 1, "{zeilen:?}");
+    assert!(zeilen[0].contains("eine Mail lesen"), "{zeilen:?}");
+    assert_eq!(nanohive.uebergaben().len(), 1);
+}
+
+/// nanohive nimmt an und antwortet nicht. Nach der Frist kommt dieselbe Mail
+/// noch einmal, und sie geht nicht beiseite.
+#[tokio::test(flavor = "multi_thread")]
+async fn verstummt_nanohive_haengt_die_runde_und_die_mail_bleibt_offen() {
+    let mut aufbau = Aufbau::neu();
+    aufbau.frist = Duration::from_millis(300);
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Haengt);
+    let id = aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Zusage", || {
+        aufbau.ablage.ist_uebergeben(KONTO, &id).unwrap()
+    })
+    .await;
+    let zeilen = aufbau.protokoll.zeilen("WARN", "hängt");
+    assert_eq!(zeilen.len(), 1, "{zeilen:?}");
+    assert!(zeilen[0].contains("an nanohive übergeben"), "{zeilen:?}");
+    assert!(aufbau.ablage.beiseite(KONTO).unwrap().is_empty());
+    assert_eq!(nanohive.betreffe(), ["1"]);
+}
+
+/// Eine verlangte Pause ist kein Hängen, auch wenn sie länger ist als die
+/// Frist.
+#[tokio::test(flavor = "multi_thread")]
+async fn eine_verlangte_pause_haelt_er_trotz_frist_ein() {
+    let mut aufbau = Aufbau::neu();
+    aufbau.frist = Duration::from_millis(300);
+    let nanohive = aufbau.attrappe().await;
+    nanohive.stoeren(Stoerung::Status(503, Some(2)));
+    aufbau.postfach.mail("1", "x");
+    let _dienst = aufbau.starten();
+    bis("die Mail", || nanohive.betreffe() == ["1"]).await;
+    let uebergaben = nanohive.uebergaben();
+    let pause = uebergaben[1].wann - uebergaben[0].wann;
+    assert!(pause >= Duration::from_millis(1900), "{pause:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
