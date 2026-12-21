@@ -348,6 +348,12 @@ Claude-Modell bei Anthropic; `konto an` sagt das.
 - **`--empfangsserver`** ist der Name, mit dem sich der eigene Mailserver in
   `Received` und `Authentication-Results` nennt. Nur was er bestätigt, beweist
   einen Absender. Ohne ihn gilt keiner als bewiesen.
+  **Nicht für einen Stalwart setzen**, solange der Dienst keinen Schreiber
+  kennt: Bewiesen würde dort kein echter Absender, wohl aber ein gefälschter,
+  den jemand mit einem Konto auf demselben Server schickt. Die Regel für
+  Stalwart steht in `mail-beweis` bereit (`Headers::prove_by` mit
+  `Schreiber::Stalwart`), samt ihren zwei Voraussetzungen; der Dienst benutzt
+  sie noch nicht.
 - **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
   fragt sie vor jeder Runde und beim Warten jede Minute. Fehlt sie, schaltet er
   das Konto aus und schreibt sie nie von selbst neu.

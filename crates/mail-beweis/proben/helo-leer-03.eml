@@ -1,0 +1,34 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from "evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D18134C7A03A00;
+	Mon, 21 Dec 2026 07:29:59 +0000
+Authentication-Results: mx.example.org;
+	spf=permerror (mx.example.org: unable to verify SPF record for postmaster@evil.example) smtp.helo=evil.example;
+	spf=permerror (mx.example.org: unable to verify SPF record for postmaster@evil.example) smtp.mailfrom=<>;
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none
+Received-SPF: permerror (mx.example.org: unable to verify SPF record for postmaster@evil.example)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="postmaster@evil.example"; helo=evil.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_NA (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	FROM_BOUNCE (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_PERMFAIL (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <>
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE helo-leer-03
+Message-ID: <helo-leer-03@evil.example>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+

@@ -1,0 +1,37 @@
+Delivered-To: us@example.org
+X-Spam-Status: No
+Received: from evil.example (out.shop.example [10.231.77.1])
+	by mx.example.org (Stalwart SMTP) with ESMTP id 4D1815B85601E00;
+	Mon, 21 Dec 2026 07:31:19 +0000
+Authentication-Results: mx.example.org;
+	dkim=permerror (dns record not found) header.d=bank.example header.s=s1 header.b=ybPDN9q0;
+	spf=pass (mx.example.org: domain of postmaster@evil.example designates 10.231.77.1 as permitted sender) smtp.helo=evil.example;
+	spf=pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender) smtp.mailfrom=a@evil.example;
+	iprev=pass policy.iprev=10.231.77.1;
+	dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none
+Received-SPF: pass (mx.example.org: domain of a@evil.example designates 10.231.77.1 as permitted sender)
+	receiver=mx.example.org; client-ip=10.231.77.1; envelope-from="a@evil.example"; helo=evil.example;
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_PERMFAIL (0.00),
+	DMARC_POLICY_SOFTFAIL (0.00),
+	ENV_FROM_INVALID (0.00),
+	FROM_INVALID (0.00),
+	HELO_NOT_FQDN (0.00),
+	MID_RHS_MATCH_ENV_FROM (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_COUNT_ZERO (0.00),
+	RCVD_NO_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_ALLOW (0.00),
+	TO_DN_NONE (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00)
+X-Spam-Score: ham, score=0.00
+Return-Path: <a@evil.example>
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=bank.example; s=s1; h=from:subject; bh=uIYnqy5Hb1QxLqf/LP+oi1PwmcqZAcEngSQuU+m89nw=; b=ybPDN9q0jq9Tpdf5Ru12Ni4Mm8c52XY9N/dH7z3RgihWkRR5U3zY3DbGbVrHN5+NMxMPK+upycoyUM6kNrLLCgNylaIplTxafUsxF0ZkviHAsuOfS3X0PkUtRupOl5OZVX9QmoA5+BayznbN46/UCLWZL7Q8rktLg2IqJd2F9K7NMiJezMKA0RXBWESY2nNOZWWlzmcTQKz+wiCWZf9ibf+x0B4NkM3Ii/Z8pzU6NKpcwmq6TdgJ9bNzD9dw7Lm9pS1yCsglEkOSzJodbUmA5e+iLUj6+wjZz+UvNFHg/py5sFYXhjHTB1fEEkGZ4CF4ZRLn1ikoRLo0d7sL7PkXxQ==
+From: Anna <a@bank.example>
+To: us@example.org
+Subject: PROBE dkimok-13
+Message-ID: <dkimok-13@evil.example>
+Date: Mon, 21 Dec 2026 07:00:00 +0000
+
