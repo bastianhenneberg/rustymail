@@ -12,10 +12,13 @@ use std::time::Duration;
 
 use mail_beweis::Schreiber;
 use mail_core::eingang::Eingangsstelle;
-use mail_core::{Einschaltung, Kern, Kontoaenderung, Kontoentwurf, Markenstand, Signaturart};
+use mail_core::uebergabestand::Uebergabestand;
+use mail_core::{
+    Einschaltung, Kern, Kontoaenderung, Kontoentwurf, Markenstand, Signaturart, UEBERNAHME_WARTET,
+};
 use mail_parser::DateTime;
 
-use crate::ablage::{Ablage, Kanalkonto};
+use crate::ablage::{Ablage, Kanalkonto, Uebernahme, jetzt_ms};
 use crate::dienst::{Dienst, NANOHIVE, RUNDE_FRIST, riegel_nehmen};
 use crate::kontodatei;
 use crate::nanohive::Nanohive;
@@ -35,7 +38,12 @@ Antworten als Entwurf ab. Er sendet nie.
                                 ohne ihn gilt kein Absender als bewiesen
       --schreiber stalwart      welches Programm dieser Mailserver ist; nur
                                 zusammen mit --empfangsserver
-      --uebernehmen             auch wenn ein anderes Gerät dieses Konto abholt
+      --uebernehmen             auch wenn ein anderes Gerät dieses Konto abholt;
+                                beginnt nach 3 Minuten und holt nach, was es
+                                noch nicht weitergab
+      --ohne-marke              auch wenn der Mailserver nicht festhalten kann,
+                                welches Gerät abholt; dann darf nur dieses
+                                eingeschaltet sein
       --vorhandene              auch, was schon im Eingang liegt
   rustymail-kanal konto aus <adresse>
   rustymail-kanal konto entfernen <adresse>
@@ -53,6 +61,18 @@ Ab jetzt gehen von jeder neuen Mail im Eingang Absender, Betreff, Text und die
 Namen der Anhänge an nanohive auf diesem Rechner. Weckt sie dort einen Agenten,
 geht ihr Inhalt an das Claude-Modell bei Anthropic.";
 
+/// Warum ein Konto ohne Marke nicht einfach angeht.
+const OHNE_MARKE: &str = "\
+Dieser Mailserver kann nicht festhalten, welches Gerät abholt (kein IMAP
+METADATA, oder ein JMAP-Konto). Holt ein zweites Gerät dasselbe Konto ab, merkt
+es niemand, und zwei Agenten bearbeiten dieselbe Mail. Nur wenn sicher kein
+anderes Gerät eingeschaltet ist: noch einmal mit --ohne-marke.";
+
+const ANGEFANGEN: &str = "\
+nicht eingeschaltet. Das andere Gerät hört trotzdem auf, denn die Marke ist
+vielleicht schon ersetzt. Bitte noch einmal mit --uebernehmen aufrufen; dann
+wird auch nachgeholt, was es offen ließ.";
+
 #[derive(Debug, PartialEq, Eq)]
 struct Aufruf {
     daten: PathBuf,
@@ -62,6 +82,7 @@ struct Aufruf {
     /// Empfangsserver und Schreiber. Den Schreiber gibt es.
     zeuge: Option<(String, String)>,
     uebernehmen: bool,
+    ohne_marke: bool,
     vorhandene: bool,
     /// Was keine Option ist.
     worte: Vec<String>,
@@ -122,6 +143,7 @@ fn zerlegen(argumente: Vec<String>, zustand: Option<&OsStr>) -> Result<Aufruf, S
         takt: Duration::from_secs(60),
         zeuge: None,
         uebernehmen: false,
+        ohne_marke: false,
         vorhandene: false,
         worte: Vec::new(),
     };
@@ -145,6 +167,7 @@ fn zerlegen(argumente: Vec<String>, zustand: Option<&OsStr>) -> Result<Aufruf, S
                 );
             }
             "--uebernehmen" => aufruf.uebernehmen = true,
+            "--ohne-marke" => aufruf.ohne_marke = true,
             "--vorhandene" => aufruf.vorhandene = true,
             option if option.starts_with("--") => {
                 return Err(format!(
@@ -403,9 +426,10 @@ impl Umgebung {
         }
 
         // Die eigene Marke kann von einem Abschalten ohne Netz noch dastehen.
-        let eigene = match self.kern.marke(id.clone()).await.map_err(text)? {
-            Markenstand::An(marke) => Some(marke.kennung) == konto.marke,
-            Markenstand::Aus | Markenstand::Unbekannt => false,
+        let (eigene, vorgeraet) = match self.kern.marke(id.clone()).await.map_err(text)? {
+            Markenstand::An(marke) if Some(&marke.kennung) == konto.marke.as_ref() => (true, None),
+            Markenstand::An(marke) => (false, Some(druckbar(&marke.geraet))),
+            Markenstand::Aus | Markenstand::Unbekannt => (false, None),
         };
         let geraet = aufruf
             .geraet
@@ -420,10 +444,15 @@ impl Umgebung {
             .kern
             .marke_setzen(id.clone(), geraet, kanal, aufruf.uebernehmen || eigene)
             .await
-            .map_err(text)?
-        {
-            Einschaltung::An(marke) => Some(marke.kennung),
-            Einschaltung::OhneMarke => None,
+            .map_err(|fehler| match vorgeraet {
+                Some(_) if aufruf.uebernehmen => format!("{fehler} — {ANGEFANGEN}"),
+                _ => text(fehler),
+            })? {
+            Einschaltung::An(marke) => Some(marke),
+            Einschaltung::OhneMarke if aufruf.ohne_marke => None,
+            Einschaltung::OhneMarke => {
+                return Err(format!("{adresse}: {OHNE_MARKE} Nichts geändert."));
+            }
             Einschaltung::Belegt(fremde) => {
                 return Err(format!(
                     "{adresse} holt schon „{}“ ab, seit {}. Nichts geändert. Mit --uebernehmen \
@@ -434,18 +463,35 @@ impl Umgebung {
             }
         };
 
-        let stelle = if aufruf.vorhandene {
-            // Eine leere Stelle kennt keine Mail, also sind alle neu.
-            Ok(Eingangsstelle::default())
-        } else {
-            self.kern.eingang_vormerken(&id).await.map_err(text)
-        };
-        let eingeschaltet = stelle.and_then(|stelle| {
-            self.ablage
-                .einschalten(&id, marke.as_deref(), zeuge, &stelle)
-                .map_err(text)
-        });
+        // Wer eine fremde Marke ersetzt, wartet und holt nach. Auch, wenn sie
+        // erst nach dem Nachsehen oben dazukam.
+        let uebernahme = marke
+            .as_ref()
+            .filter(|marke| !eigene && (vorgeraet.is_some() || !marke.vorgaenger.is_empty()))
+            .map(|marke| Uebernahme {
+                ab: jetzt_ms() + UEBERNAHME_WARTET.as_millis() as i64,
+                geraet: vorgeraet.unwrap_or_else(|| "unbekannt".into()),
+                erbt: (!aufruf.vorhandene).then(|| marke.vorgaenger.clone()),
+            });
+        let marke = marke.map(|marke| marke.kennung);
+        let eingeschaltet = self
+            .stelle_beginnen(
+                &id,
+                marke.as_deref(),
+                uebernahme.is_some(),
+                aufruf.vorhandene,
+            )
+            .await
+            .and_then(|stelle| {
+                self.ablage
+                    .uebernehmen(&id, marke.as_deref(), zeuge, &stelle, uebernahme.as_ref())
+                    .map_err(text)
+            });
         if let Err(grund) = eingeschaltet {
+            if uebernahme.is_some() {
+                // Ohne die Marke wüsste niemand mehr, was nachzuholen ist.
+                return Err(format!("{grund} — {ANGEFANGEN}"));
+            }
             // Sonst behauptete die Marke, dieses Gerät hole ab.
             if marke.is_some()
                 && let Err(rest) = self.kern.marke_entfernen(id).await
@@ -458,10 +504,28 @@ impl Umgebung {
         }
 
         let mut zeilen = vec![format!("{adresse} ist an."), HINWEIS.to_owned()];
+        if let Some(uebernahme) = &uebernahme {
+            zeilen.push(format!(
+                "Übernommen von „{}“. Das Abholen beginnt um {}, damit das andere Gerät sicher \
+                 fertig ist.",
+                uebernahme.geraet,
+                zeit(uebernahme.ab)
+            ));
+            zeilen.push(if aufruf.vorhandene {
+                "Mit --vorhandene gehen auch Mails hinaus, die das andere Gerät schon \
+                 weitergegeben hat."
+                    .into()
+            } else {
+                "Was das andere Gerät bis dahin offen ließ, holt der Dienst nach. Was dabei \
+                 unklar bleibt, nennt „status“."
+                    .into()
+            });
+        }
         if marke.is_none() {
             zeilen.push(
-                "Dieser Mailserver kann keine Marke aufbewahren: Niemand merkt, wenn ein zweites \
-                 Gerät dasselbe Konto abholt, und abschalten geht nur hier."
+                "ACHTUNG, ohne Marke eingeschaltet: Niemand merkt, wenn ein zweites Gerät \
+                 dasselbe Konto abholt. Dann bearbeiten zwei Agenten dieselbe Mail. Abschalten \
+                 geht nur hier."
                     .into(),
             );
         }
@@ -473,6 +537,32 @@ impl Umgebung {
             );
         }
         Ok(zeilen.join("\n"))
+    }
+
+    /// Was ab jetzt als gesehen gilt. Bei einem frischen Einschalten liegt es
+    /// gleich auch beim Server: Übernimmt jemand, bevor der Dienst läuft, zählte
+    /// dort sonst alles, was hier als erledigt gilt.
+    async fn stelle_beginnen(
+        &self,
+        konto_id: &str,
+        marke: Option<&str>,
+        uebernommen: bool,
+        vorhandene: bool,
+    ) -> Result<Eingangsstelle, String> {
+        if vorhandene {
+            // Eine leere Stelle kennt keine Mail, also sind alle neu.
+            return Ok(Eingangsstelle::default());
+        }
+        let stelle = self.kern.eingang_vormerken(konto_id).await.map_err(text)?;
+        if let (Some(marke), false) = (marke, uebernommen)
+            && let Some(stand) = Uebergabestand::aus_stelle(&stelle, |_| false)
+        {
+            self.kern
+                .stand_hinterlegen(konto_id, marke, &stand)
+                .await
+                .map_err(text)?;
+        }
+        Ok(stelle)
     }
 
     /// Erst hier aus, dann die Marke weg: Auch ohne Netz geht nichts mehr
@@ -510,7 +600,12 @@ impl Umgebung {
         if let Markenstand::An(marke) = self.kern.marke(id.clone()).await.map_err(text)?
             && Some(&marke.kennung) == konto.marke.as_ref()
         {
-            self.kern.marke_entfernen(id).await.map_err(text)?;
+            self.kern.marke_entfernen(id.clone()).await.map_err(text)?;
+            // Bliebe er liegen, schadete er nicht: Gelesen wird nur der Stand
+            // zu einer Marke.
+            if let Err(rest) = self.kern.stand_loeschen(&id, &marke.kennung).await {
+                tracing::warn!(%rest, "der Übergabestand blieb beim Server");
+            }
         }
         Ok(())
     }
@@ -595,6 +690,22 @@ fn status_text(ablage: &Ablage, laeuft: bool, nanohive: Option<&str>) -> rusqlit
         }
         if let Some(grund) = &konto.stand_grund {
             zeilen.push(format!("  {}", druckbar(grund)));
+        }
+        if let (true, Some(ab)) = (konto.an, konto.ab.filter(|ab| *ab > jetzt_ms())) {
+            zeilen.push(format!(
+                "  holt ab {} ab, übernommen von „{}“",
+                zeit(ab),
+                konto.vorgeraet.as_deref().unwrap_or("unbekannt")
+            ));
+        }
+        if let (true, Some(hinweis)) = (konto.an, &konto.hinweis) {
+            zeilen.push(format!("  {hinweis}"));
+        }
+        if konto.an && konto.marke.is_none() {
+            zeilen.push(
+                "  ACHTUNG, ohne Marke: Niemand merkt, wenn ein zweites Gerät dieses Konto abholt."
+                    .into(),
+            );
         }
         if konto.an {
             let schreiber = konto.schreiber.as_deref().unwrap_or("ohne Schreiber");
@@ -710,7 +821,7 @@ mod tests {
             aufruf.zeuge,
             Some(("mx.b.example".into(), "stalwart".into()))
         );
-        assert!(aufruf.uebernehmen && !aufruf.vorhandene);
+        assert!(aufruf.uebernehmen && !aufruf.vorhandene && !aufruf.ohne_marke);
         for falsch in [
             "dienst --takt",
             "dienst --takt 0",
@@ -795,5 +906,70 @@ mod tests {
             assert!(text.contains(teil), "„{teil}“ fehlt in:\n{text}");
         }
         assert!(!text.contains('\u{1b}'));
+    }
+
+    /// Ein JMAP-Konto hat keine Marke, und das steht fest, ohne den Server zu
+    /// fragen.
+    #[tokio::test]
+    async fn ohne_marke_geht_nichts_an_bis_es_jemand_bestaetigt() {
+        let ort = tempfile::tempdir().unwrap();
+        let daten = ort.path().join("daten");
+        let aufruf = |mehr: &str| {
+            let daten = daten.display();
+            zerlegen(
+                worte(&format!(
+                    "--daten {daten} --geraet hier konto an a@b.example{mehr}"
+                )),
+                None,
+            )
+            .unwrap()
+        };
+        let umgebung = Umgebung::oeffnen(&aufruf("")).unwrap();
+        let entwurf = kontodatei::konto(
+            "adresse=a@b.example\nprotokoll=jmap\nhost=127.0.0.1\nport=1\npasswort=x\n",
+        )
+        .unwrap();
+        umgebung.kern.konto_anlegen(entwurf).await.unwrap();
+
+        for optionen in ["", " --uebernehmen", " --vorhandene"] {
+            let grund = verteilen(&aufruf(optionen)).await.unwrap_err();
+            assert!(grund.contains("--ohne-marke"), "{optionen}: {grund}");
+            assert!(grund.contains("zwei Agenten"), "{optionen}: {grund}");
+            let konto = umgebung.konto("a@b.example").await.unwrap();
+            assert!(!konto.an && konto.einschaltung == 0, "{optionen}");
+        }
+        // `--vorhandene`, weil hier kein Server ist, den es zu fragen gäbe.
+        let meldung = verteilen(&aufruf(" --ohne-marke --vorhandene"))
+            .await
+            .unwrap();
+        assert!(meldung.contains("ACHTUNG, ohne Marke"), "{meldung}");
+        assert!(umgebung.konto("a@b.example").await.unwrap().an);
+        let status = umgebung.status().await.unwrap();
+        assert!(status.contains("ACHTUNG, ohne Marke"), "{status}");
+    }
+
+    #[test]
+    fn status_sagt_wann_es_nach_dem_uebernehmen_losgeht_und_wie_es_ausging() {
+        let ort = tempfile::tempdir().unwrap();
+        let ablage = ablage_oeffnen(ort.path()).unwrap();
+        ablage.konto_aufnehmen("k", "a@b.example").unwrap();
+        let leer = Eingangsstelle::default();
+        let uebernahme = Uebernahme {
+            ab: jetzt_ms() + 60_000,
+            geraet: "laptop".into(),
+            erbt: Some(vec!["alt".into()]),
+        };
+        ablage
+            .uebernehmen("k", Some("m"), None, &leer, Some(&uebernahme))
+            .unwrap();
+        let status = || status_text(&ablage, false, None).unwrap();
+        assert!(status().contains("übernommen von „laptop“"), "{}", status());
+        assert!(!status().contains("ohne Marke"));
+        ablage
+            .erbe_antreten("k", 1, &leer, &[], "", "Offene Mails: 3.")
+            .unwrap();
+        assert!(status().contains("Offene Mails: 3."), "{}", status());
+        ablage.einschalten("k", Some("m"), None, &leer).unwrap();
+        assert!(!status().contains("laptop") && !status().contains("Offene Mails"));
     }
 }

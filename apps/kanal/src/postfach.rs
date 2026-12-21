@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use mail_core::eingang::{Eingangslesung, Eingangsmail, Eingangsrunde, Eingangsstelle};
+use mail_core::uebergabestand::{Erbe, Uebergabestand};
 use mail_core::{
     Antwortablage, Antwortauftrag, Einrichtung, Ereignis, EreignisHoerer, Fehler, Kern, Tresor,
 };
@@ -40,6 +41,28 @@ pub trait Postfach: Send + Sync {
     /// Meldet sich an und liest nichts.
     async fn pruefen(&self, konto_id: &str) -> Ergebnis<()>;
     async fn marke_gilt(&self, konto_id: &str, marke: Option<&str>) -> Ergebnis<bool>;
+    /// Hinterlegt beim Server, was unter der eigenen Marke weitergereicht ist.
+    async fn stand_hinterlegen(
+        &self,
+        konto_id: &str,
+        marke: &str,
+        stand: &Uebergabestand,
+    ) -> Ergebnis<()>;
+    /// Dasselbe zum letzten Mal: Die eigene Marke gilt nicht mehr.
+    async fn stand_abgeben(
+        &self,
+        konto_id: &str,
+        marke: &str,
+        stand: Option<&Uebergabestand>,
+    ) -> Ergebnis<()>;
+    async fn stand_loeschen(&self, konto_id: &str, marke: &str) -> Ergebnis<()>;
+    /// Macht in `stelle` wieder offen, was die vorigen Marken offen ließen.
+    async fn erben(
+        &self,
+        konto_id: &str,
+        vorgaenger: &[String],
+        stelle: &mut Eingangsstelle,
+    ) -> Ergebnis<Erbe>;
     async fn neue(&self, konto_id: &str, stelle: &mut Eingangsstelle) -> Ergebnis<Eingangsrunde>;
     async fn groesse(
         &self,
@@ -60,7 +83,7 @@ pub trait Postfach: Send + Sync {
 
 /// Eine kurze Frage. Der Kern selbst hat für IMAP keine Frist: Verstummt der
 /// Server, wartete er für immer.
-const FRIST: Duration = Duration::from_secs(90);
+pub const FRIST: Duration = Duration::from_secs(90);
 /// Viel zu lesen: ein großer Anhang, oder der ganze Eingang nach einer neuen
 /// Nummerierung.
 const LANGE_FRIST: Duration = Duration::from_secs(15 * 60);
@@ -166,6 +189,49 @@ impl Postfach for Kernpostfach {
         let (konto, marke) = (konto_id.to_owned(), marke.map(str::to_owned));
         self.mit_kern(konto_id, FRIST, |kern| async move {
             kern.marke_gilt(konto, marke).await
+        })
+        .await
+    }
+
+    async fn stand_hinterlegen(
+        &self,
+        konto_id: &str,
+        marke: &str,
+        stand: &Uebergabestand,
+    ) -> Ergebnis<()> {
+        self.mit_kern(konto_id, FRIST, |kern| async move {
+            kern.stand_hinterlegen(konto_id, marke, stand).await
+        })
+        .await
+    }
+
+    async fn stand_abgeben(
+        &self,
+        konto_id: &str,
+        marke: &str,
+        stand: Option<&Uebergabestand>,
+    ) -> Ergebnis<()> {
+        self.mit_kern(konto_id, FRIST, |kern| async move {
+            kern.stand_abgeben(konto_id, marke, stand).await
+        })
+        .await
+    }
+
+    async fn stand_loeschen(&self, konto_id: &str, marke: &str) -> Ergebnis<()> {
+        self.mit_kern(konto_id, FRIST, |kern| async move {
+            kern.stand_loeschen(konto_id, marke).await
+        })
+        .await
+    }
+
+    async fn erben(
+        &self,
+        konto_id: &str,
+        vorgaenger: &[String],
+        stelle: &mut Eingangsstelle,
+    ) -> Ergebnis<Erbe> {
+        self.mit_kern(konto_id, FRIST, |kern| async move {
+            kern.eingang_erben(konto_id, vorgaenger, stelle).await
         })
         .await
     }

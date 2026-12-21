@@ -6,13 +6,20 @@
 //! Konto (IMAP METADATA, `Kontobackend::kontonotiz`).
 //!
 //! **Server, die das nicht können, haben keine Marke.** Dann ist der Stand
-//! `Unbekannt`, und `marke_gilt` sagt immer ja: Dass nur ein Gerät abholt,
-//! muss dort der Mensch sicherstellen. Das gilt auch für JMAP-Konten.
+//! `Unbekannt`: Dass nur ein Gerät abholt, muss dort der Mensch sicherstellen,
+//! und wer einschaltet, lässt es sich ausdrücklich bestätigen. Das gilt auch
+//! für JMAP-Konten.
 //!
 //! **Schalten zwei Geräte gleichzeitig ein**, gilt, wer zuletzt schrieb: Es
 //! gibt nur einen Platz, also steht am Ende genau eine Marke da. Das andere
 //! erfährt es beim Nachlesen oder spätestens, wenn es vor seiner nächsten
-//! Runde `marke_gilt` fragt. Fragen muss es deshalb vor **jeder** Runde.
+//! Übergabe `marke_gilt` fragt. Fragen muss es deshalb vor **jeder** Übergabe.
+//!
+//! **Wer übernimmt, wartet** [`UEBERNAHME_WARTET`], bis das vorige Gerät sicher
+//! aufgehört hat, und holt dann nach, was es offen ließ (`uebergabestand.rs`).
+//!
+//! Eine Marke wird nach dem Setzen nie noch einmal geschrieben: Es könnte
+//! inzwischen die eines anderen Geräts dastehen.
 
 use mail_proto::{Kontobackend, Kontonotiz};
 
@@ -22,6 +29,15 @@ use crate::kern::{Kern, jetzt_ms};
 const SCHLUESSEL: &str = "abholer";
 
 const NAME_HOECHSTENS: usize = 64;
+
+/// So lange holt ein Gerät nach dem Übernehmen nicht ab. Das vorige fragt vor
+/// jeder Übergabe nach der Marke, aber die Antwort und die Übergabe selbst
+/// brauchen Zeit. Der Dienst prüft beim Bauen, dass beides zusammen kürzer ist.
+pub const UEBERNAHME_WARTET: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// So viele Vorgänger nennt eine Marke. Mehr als einer zählt nur, wenn mehrmals
+/// übernommen wird, bevor jemand abholt.
+const VORGAENGER_HOECHSTENS: usize = 4;
 
 /// Eine Marke, wie sie beim Server liegt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +49,9 @@ pub struct Marke {
     pub kanal: String,
     /// Unix-Millisekunden nach der Uhr des Geräts.
     pub seit: i64,
+    /// Die Kennungen der Marken, die diese ersetzt hat, die letzte zuerst.
+    /// Leer in Marken aus der Zeit davor.
+    pub vorgaenger: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,16 +98,18 @@ impl Kern {
             geraet: name_pruefen("Gerät", &geraet)?,
             kanal: name_pruefen("Kanal", &kanal)?,
             seit: jetzt_ms(),
+            vorgaenger: Vec::new(),
         };
         setzen(self.backend(&konto_id)?.as_ref(), neue, uebernehmen).await
     }
 
-    /// Darf dieses Gerät weiter abholen? Vor jeder Runde zu fragen. Bei
+    /// Darf dieses Gerät weiter abholen? Vor jeder Übergabe zu fragen. Bei
     /// `false` und bei jedem Fehler wird nichts weitergereicht, und die Marke
     /// wird nicht neu geschrieben: So schaltet jedes Gerät ab.
     ///
     /// `kennung` ist die der eigenen Marke, `None` nach `OhneMarke`. Kann der
-    /// Server keine Marke, ist die Antwort immer ja.
+    /// Server keine Marke, ist die Antwort ohne Kennung ja. Mit Kennung ist es
+    /// ein Fehler: Er konnte es beim Einschalten noch.
     pub async fn marke_gilt(&self, konto_id: String, kennung: Option<String>) -> Ergebnis<bool> {
         gilt(self.backend(&konto_id)?.as_ref(), kennung.as_deref()).await
     }
@@ -103,7 +124,7 @@ impl Kern {
     }
 }
 
-async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
+pub(crate) async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
     Ok(match backend.kontonotiz(SCHLUESSEL).await? {
         Kontonotiz::KannNicht => Markenstand::Unbekannt,
         Kontonotiz::Leer => Markenstand::Aus,
@@ -113,13 +134,20 @@ async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
 
 async fn setzen(
     backend: &dyn Kontobackend,
-    neue: Marke,
+    mut neue: Marke,
     uebernehmen: bool,
 ) -> Ergebnis<Einschaltung> {
     match stand(backend).await? {
         Markenstand::Unbekannt => return Ok(Einschaltung::OhneMarke),
         Markenstand::An(fremde) if !uebernehmen => return Ok(Einschaltung::Belegt(fremde)),
-        Markenstand::An(_) | Markenstand::Aus => {}
+        Markenstand::An(vorige) => {
+            neue.vorgaenger = std::iter::once(vorige.kennung)
+                .chain(vorige.vorgaenger)
+                .filter(|kennung| kennung_taugt(kennung))
+                .take(VORGAENGER_HOECHSTENS)
+                .collect();
+        }
+        Markenstand::Aus => {}
     }
     let nachgelesen = match backend
         .kontonotiz_setzen(SCHLUESSEL, Some(&als_wert(&neue)))
@@ -139,8 +167,11 @@ async fn setzen(
         Err(fehler) => {
             // Vielleicht steht sie trotzdem da und behauptet dann, dieses
             // Gerät hole ab. Gelingt das Aufräumen nicht, schaltet jedes
-            // Gerät sie ab wie jede andere.
-            if let Err(rest) = zuruecknehmen(backend, &neue.kennung).await {
+            // Gerät sie ab wie jede andere. Ersetzt sie eine andere, bleibt
+            // sie: Nur sie weiß noch, wessen Mails nachzuholen sind.
+            if neue.vorgaenger.is_empty()
+                && let Err(rest) = zuruecknehmen(backend, &neue.kennung).await
+            {
                 tracing::warn!(%rest, "angefangene Marke nicht zurückgenommen");
             }
             Err(fehler)
@@ -159,23 +190,44 @@ async fn zuruecknehmen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()
 
 async fn gilt(backend: &dyn Kontobackend, kennung: Option<&str>) -> Ergebnis<bool> {
     Ok(match stand(backend).await? {
-        Markenstand::Unbekannt => true,
+        Markenstand::Unbekannt if kennung.is_none() => true,
+        Markenstand::Unbekannt => {
+            return Err(Fehler::Unerwartet {
+                grund: "Der Mailserver kennt keine Marke mehr, beim Einschalten kannte er sie. \
+                        Ob ein anderes Gerät abholt, ist nicht zu sehen."
+                    .into(),
+            });
+        }
         // Wer beim Einschalten keine bekam, dem fehlt auch keine.
         Markenstand::Aus => kennung.is_none(),
         Markenstand::An(marke) => kennung == Some(marke.kennung.as_str()),
     })
 }
 
+/// Eine Kennung aus einer fremden Marke, die in Befehle darf.
+pub(crate) fn kennung_taugt(kennung: &str) -> bool {
+    (1..=64).contains(&kennung.len())
+        && kennung
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
 /// `kennung=… geraet=… kanal=… seit=…`, Sonderzeichen als `%XX`. So braucht
-/// der Wert auf keinem Weg eine Maskierung.
+/// der Wert auf keinem Weg eine Maskierung. `vorgaenger=…,…` steht nur da, wenn
+/// es welche gibt.
 fn als_wert(marke: &Marke) -> String {
-    format!(
+    let mut wert = format!(
         "kennung={} geraet={} kanal={} seit={}",
         verpacken(&marke.kennung),
         verpacken(&marke.geraet),
         verpacken(&marke.kanal),
         marke.seit
-    )
+    );
+    if !marke.vorgaenger.is_empty() {
+        wert.push_str(" vorgaenger=");
+        wert.push_str(&marke.vorgaenger.join(","));
+    }
+    wert
 }
 
 /// Was fehlt oder nicht lesbar ist, bleibt leer. Eine Marke ist es trotzdem:
@@ -193,6 +245,11 @@ fn aus_wert(wert: &str) -> Marke {
         geraet: feld("geraet"),
         kanal: feld("kanal"),
         seit: feld("seit").parse().unwrap_or(0),
+        vorgaenger: feld("vorgaenger")
+            .split(',')
+            .filter(|kennung| kennung_taugt(kennung))
+            .map(str::to_owned)
+            .collect(),
     }
 }
 

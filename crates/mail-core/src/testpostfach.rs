@@ -2,6 +2,7 @@
 //! die ein echter Server nur durch Zufall trifft: mitten im Ablegen, oder
 //! zwischen Schreiben und Nachlesen.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mail_proto::{
@@ -24,7 +25,7 @@ pub(crate) enum Stoerung {
 struct Zustand {
     /// Message-Ids der abgelegten Nachrichten.
     mails: Vec<String>,
-    notiz: Option<String>,
+    notizen: HashMap<String, String>,
     notiz_danach: Option<String>,
     stoerung: Option<Stoerung>,
     weg: bool,
@@ -146,25 +147,29 @@ impl Kontobackend for Testpostfach {
             .collect())
     }
 
-    async fn kontonotiz(&self, _: &str) -> Ergebnis<Kontonotiz> {
+    async fn kontonotiz(&self, schluessel: &str) -> Ergebnis<Kontonotiz> {
         let zustand = self.zustand.lock().unwrap();
         zustand.erreichbar()?;
-        Ok(match (self.kann_notizen, &zustand.notiz) {
+        Ok(match (self.kann_notizen, zustand.notizen.get(schluessel)) {
             (false, _) => Kontonotiz::KannNicht,
             (true, None) => Kontonotiz::Leer,
             (true, Some(wert)) => Kontonotiz::Wert(wert.clone()),
         })
     }
 
-    async fn kontonotiz_setzen(&self, _: &str, wert: Option<&str>) -> Ergebnis<bool> {
+    async fn kontonotiz_setzen(&self, schluessel: &str, wert: Option<&str>) -> Ergebnis<bool> {
         if !self.kann_notizen {
             return Ok(false);
         }
         self.zustand.lock().unwrap().schreiben(|zustand| {
-            zustand.notiz = wert.map(str::to_owned);
-            if let Some(fremde) = zustand.notiz_danach.take() {
-                zustand.notiz = Some(fremde);
-            }
+            let wert = zustand
+                .notiz_danach
+                .take()
+                .or_else(|| wert.map(str::to_owned));
+            match wert {
+                Some(wert) => zustand.notizen.insert(schluessel.to_owned(), wert),
+                None => zustand.notizen.remove(schluessel),
+            };
         })?;
         Ok(true)
     }
