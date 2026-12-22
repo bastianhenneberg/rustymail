@@ -13,10 +13,13 @@ Projekt-Slug: `rustymail`
 Sie ist **nicht** `peppermint/mailbox` als App. Das Paket bedient die Online-Produkte und bleibt
 dort. Hier gibt es keine Mitte, keine Zuweisung und keine gemeinsame Werkzeugleiste.
 
-**In RustyMail steckt keine KI.** Die App zeigt Vorschläge und Gespräche aus nanohive und nimmt
-Entscheidungen eines Menschen entgegen. Modelle, Anweisungen, Gespräche und Vorschläge bleiben in
-nanohive. Ohne nanohive ist RustyMail ein vollständiger Mail-Client. Freigeben kann nur ein Mensch
-am Gerät, nie die App von selbst.
+**Auf Arbeitsplätzen läuft RustyMail allein** (Bastian, 22.12.2026): ein Programm, ein Benutzer,
+kein lokales nanohive, kein Systembenutzer, kein Container, kein polkit. Die KI-Funktionen
+(zusammenfassen, Entwurf vorschlagen, einsortieren) ruft die App selbst beim Modell auf. Ein
+Entwurf landet in „Entwürfe“; gesendet wird nur, wenn ein Mensch auf Senden drückt — nie von
+selbst. Ohne KI-Zugang ist RustyMail ein vollständiger Mail-Client. nanohive läuft nur als Server
+(z. B. codingmachine, mit nanohive-mail); ob sich die App optional daran hängt, ist eine eigene,
+spätere Entscheidung. (Bis 22.12.2026 galt: „In RustyMail steckt keine KI“, alles in nanohive.)
 
 Wer mehr aus dem Paket hierher holen will, braucht dafür eine Entscheidung, keine Analogie.
 
