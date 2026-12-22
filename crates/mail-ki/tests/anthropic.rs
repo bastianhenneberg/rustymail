@@ -496,14 +496,30 @@ async fn alle_wege() -> Vec<String> {
     texte
 }
 
+/// Stücke des Schlüssels, die sonst nirgends vorkommen. Nicht die Ziffern
+/// allein: „4711“ steht auch in Zeitstempeln (`…05.444711Z`), und der Test
+/// wurde davon zufällig rot (Bug #1971).
+const SCHLUESSELSTUECKE: [&str; 3] = ["GEHEIM", "-4711-", "nicht-zeigen"];
+
 fn ohne_schluessel(texte: &[String], protokoll: &str) {
     for text in texte.iter().map(String::as_str).chain([protokoll]) {
-        assert!(!text.contains("GEHEIM"), "Schlüssel steht in: {text}");
-        assert!(
-            !text.contains("4711"),
-            "Teil des Schlüssels steht in: {text}"
-        );
+        for stueck in SCHLUESSELSTUECKE {
+            assert!(
+                !text.contains(stueck),
+                "Teil des Schlüssels ({stueck}) steht in: {text}"
+            );
+        }
     }
+}
+
+/// Die Stücke gehören zum Schlüssel, und ein Zeitstempel trifft keins.
+#[test]
+fn schluesselstuecke_treffen_den_schluessel_und_keinen_zeitstempel() {
+    for stueck in SCHLUESSELSTUECKE {
+        assert!(SCHLUESSEL.contains(stueck), "{stueck}");
+    }
+    let protokoll = "2026-12-22T17:21:05.444711Z DEBUG mail_ki::anthropic: Anfrage port=47110";
+    ohne_schluessel(&[], protokoll);
 }
 
 /// Mit dem Filter jeder Hülle (`protokoll_erlaubt`) und allem bis `trace`:
