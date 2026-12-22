@@ -52,6 +52,13 @@ pub struct OrdnerAnsicht {
     pub rolle: Ordnerrolle,
     pub gesamt: u32,
     pub ungelesen: u32,
+    /// Was der Server selbst über die Rolle sagt (SPECIAL-USE ohne
+    /// Rückstrich, JMAP `role`), roh — auch Rollen, die `rolle` nicht
+    /// kennt. Gmail hat kein Archiv, nur „Alle Nachrichten" (`all`): Dorthin
+    /// archiviert der Kern, und eine Oberfläche muss das sehen können
+    /// (`ordner_fuer_rolle`). `None`: Der Server nennt keine.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub serverrolle: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

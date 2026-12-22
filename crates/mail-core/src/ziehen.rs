@@ -13,7 +13,7 @@
 //! verschiebt und sofort zurücknimmt, schickt dem Server später beides — und
 //! der Rückweg findet die Nachricht, weil der Hinweg vorher lief.
 
-use crate::ansicht::Ordnerrolle;
+use crate::ansicht::{OrdnerAnsicht, Ordnerrolle};
 use crate::fehler::{Ergebnis, Fehler};
 use crate::kern::{Kern, ordner_mit_rolle, zerlege};
 
@@ -49,6 +49,53 @@ pub(crate) fn auftrag_text(operation: &mail_sync::AusstehendeOperation) -> Ergeb
     serde_json::to_string(operation).map_err(|fehler| Fehler::Speicher {
         grund: format!("Auftrag nicht schreibbar: {fehler}"),
     })
+}
+
+/// Der Ordner eines Kontos, in den Archivieren, Löschen oder „Spam" ein
+/// Gespräch legen — nach derselben Regel, nach der `gespraeche_wegraeumen`
+/// ihn sucht: erst die Rolle, die der Server nennt, dann der Name.
+///
+/// Für eine Oberfläche, die eine Aktion nur anbieten will, wenn das Konto
+/// sie kann. `OrdnerAnsicht::rolle` allein reicht dafür nicht: Sie kommt nur
+/// aus SPECIAL-USE, und ohne das (GreenMail, viele Dovecot) wäre jedes Konto
+/// ohne Archiv, obwohl der Kern seins über den Namen findet.
+///
+/// `ordner` sind die Ordner EINES Kontos, wie `ordner` sie liefert. Nur
+/// Archiv, Papierkorb, Spam, Gesendet und Entwürfe; sonst `None`. Gmails
+/// „Alle Nachrichten" (`all`) gilt als Archiv — wie beim Wegräumen.
+pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option<&OrdnerAnsicht> {
+    let gesucht = server_rolle(&rolle)?;
+    let roh: Vec<mail_proto::Ordner> = ordner
+        .iter()
+        .map(|ansicht| mail_proto::Ordner {
+            pfad: ansicht.pfad.clone(),
+            name: ansicht.beschriftung.clone(),
+            trenner: '/',
+            gesamt: 0,
+            ungelesen: 0,
+            // Die rohe Rolle des Servers zuerst: Nur sie kennt `all`.
+            rolle: ansicht
+                .serverrolle
+                .clone()
+                .or_else(|| server_rolle(&ansicht.rolle).map(str::to_owned)),
+            uidvalidity: None,
+            highestmodseq: None,
+        })
+        .collect();
+    let pfad = ordner_mit_rolle(&roh, gesucht)?;
+    ordner.iter().find(|ansicht| ansicht.pfad == pfad)
+}
+
+/// Die Rolle, wie der Server sie nennt (SPECIAL-USE ohne Rückstrich).
+fn server_rolle(rolle: &Ordnerrolle) -> Option<&'static str> {
+    match rolle {
+        Ordnerrolle::Archiv => Some("archive"),
+        Ordnerrolle::Papierkorb => Some("trash"),
+        Ordnerrolle::Spam => Some("junk"),
+        Ordnerrolle::Gesendet => Some("sent"),
+        Ordnerrolle::Entwuerfe => Some("drafts"),
+        Ordnerrolle::Eingang | Ordnerrolle::Schlummern | Ordnerrolle::Sonstiger => None,
+    }
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -468,5 +515,83 @@ mod tests {
                 .await,
             Err(Fehler::Eingabe { .. })
         ));
+    }
+
+    fn ansicht(pfad: &str, rolle: Ordnerrolle) -> OrdnerAnsicht {
+        OrdnerAnsicht {
+            id: format!("k/{pfad}"),
+            pfad: pfad.into(),
+            beschriftung: pfad.rsplit('/').next().unwrap_or(pfad).into(),
+            rolle,
+            gesamt: 0,
+            ungelesen: 0,
+            serverrolle: None,
+        }
+    }
+
+    /// Gmail: kein Archiv-Ordner, nur `[Gmail]/All Mail` mit `\All`. Dorthin
+    /// archiviert der Kern (`ordner_mit_rolle`), also findet die Oberfläche
+    /// das Archiv dort auch — Menü und Werkzeugleiste laufen nicht
+    /// auseinander. Papierkorb und Spam kommen über ihre Rollen.
+    #[test]
+    fn ordner_fuer_rolle_nimmt_bei_gmail_alle_nachrichten_als_archiv() {
+        let gmail = |pfad: &str, rolle: Ordnerrolle, server: Option<&str>| OrdnerAnsicht {
+            serverrolle: server.map(str::to_owned),
+            ..ansicht(pfad, rolle)
+        };
+        let ordner = [
+            gmail("INBOX", Ordnerrolle::Eingang, None),
+            gmail("[Gmail]/All Mail", Ordnerrolle::Sonstiger, Some("all")),
+            gmail("[Gmail]/Trash", Ordnerrolle::Papierkorb, Some("trash")),
+            gmail("[Gmail]/Spam", Ordnerrolle::Spam, Some("junk")),
+            gmail("[Gmail]/Sent Mail", Ordnerrolle::Gesendet, Some("sent")),
+        ];
+        let pfad = |rolle| ordner_fuer_rolle(&ordner, rolle).map(|o| o.pfad.as_str());
+        assert_eq!(pfad(Ordnerrolle::Archiv), Some("[Gmail]/All Mail"));
+        assert_eq!(pfad(Ordnerrolle::Papierkorb), Some("[Gmail]/Trash"));
+        assert_eq!(pfad(Ordnerrolle::Spam), Some("[Gmail]/Spam"));
+
+        // Ohne die rohe Rolle wäre „All Mail" ein Ordner wie jeder andere
+        // — genau die Lücke, die das Menü grau zeigte.
+        let ohne: Vec<_> = ordner
+            .iter()
+            .cloned()
+            .map(|o| OrdnerAnsicht {
+                serverrolle: None,
+                ..o
+            })
+            .collect();
+        assert!(ordner_fuer_rolle(&ohne, Ordnerrolle::Archiv).is_none());
+    }
+
+    /// Ohne SPECIAL-USE (GreenMail) heisst alles „Sonstiger" — Archiv und
+    /// Spam findet die Oberfläche trotzdem, wie der Kern beim Wegräumen.
+    #[test]
+    fn ordner_fuer_rolle_findet_ueber_den_namen() {
+        let ordner = [
+            ansicht("INBOX", Ordnerrolle::Eingang),
+            ansicht("Archive", Ordnerrolle::Sonstiger),
+            ansicht("INBOX/Junk", Ordnerrolle::Sonstiger),
+            ansicht("Rechnungen gesendet 2024", Ordnerrolle::Sonstiger),
+        ];
+        let pfad = |rolle| ordner_fuer_rolle(&ordner, rolle).map(|o| o.pfad.as_str());
+        assert_eq!(pfad(Ordnerrolle::Archiv), Some("Archive"));
+        assert_eq!(pfad(Ordnerrolle::Spam), Some("INBOX/Junk"));
+        assert_eq!(pfad(Ordnerrolle::Papierkorb), None);
+        assert_eq!(pfad(Ordnerrolle::Gesendet), None);
+        assert_eq!(pfad(Ordnerrolle::Eingang), None);
+    }
+
+    /// Nennt der Server die Rolle, gilt sie vor dem Namen.
+    #[test]
+    fn ordner_fuer_rolle_zieht_die_serverrolle_vor() {
+        let ordner = [
+            ansicht("Archiv", Ordnerrolle::Sonstiger),
+            ansicht("Ablage", Ordnerrolle::Archiv),
+        ];
+        assert_eq!(
+            ordner_fuer_rolle(&ordner, Ordnerrolle::Archiv).map(|o| o.pfad.as_str()),
+            Some("Ablage")
+        );
     }
 }

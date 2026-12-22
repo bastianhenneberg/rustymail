@@ -17,19 +17,20 @@ use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveTime, TimeZone, Timelike, Weekday};
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{OrdnerAnsicht, Ordnerrolle, ThreadZeile, Verschiebung};
 
+use crate::rechtsklick::Ziel;
 use crate::{Postfach, Symbol};
 
 /// So lange steht „Rückgängig" unter der Liste.
 const RUECKGAENGIG_SICHTBAR: Duration = Duration::from_secs(15);
 
 /// Ein anderer Ordner desselben Kontos (`<Konto>/<Pfad>`).
-fn darf_ablegen(von: &str, nach: &str) -> bool {
+pub(crate) fn darf_ablegen(von: &str, nach: &str) -> bool {
     let konto = |id: &str| id.split_once('/').map(|(konto, _)| konto.to_owned());
     von != nach && konto(von) == konto(nach)
 }
@@ -40,6 +41,15 @@ pub(crate) struct Gezogen {
     pub ordner_id: String,
     pub thread_ids: Vec<String>,
     pub beschriftung: SharedString,
+}
+
+impl Gezogen {
+    fn ziel(&self) -> Ziel {
+        Ziel {
+            ordner_id: self.ordner_id.clone(),
+            thread_ids: self.thread_ids.clone(),
+        }
+    }
 }
 
 /// Das Bild am Mauszeiger während des Ziehens.
@@ -106,6 +116,8 @@ pub(crate) struct Ziehen {
     /// solange er offen ist.
     kalender: Option<NaiveDate>,
     kalender_tag: Option<NaiveDate>,
+    /// Wofür der Kalender schlummert; `None`: Auswahl oder offenes Gespräch.
+    kalender_ziel: Option<Ziel>,
 }
 
 impl Postfach {
@@ -174,7 +186,7 @@ impl Postfach {
     }
 
     /// Die Auswahl, soweit sie im gezeigten Ordner steht, in Listenreihenfolge.
-    fn auswahl_in_liste(&self) -> Vec<String> {
+    pub(crate) fn auswahl_in_liste(&self) -> Vec<String> {
         self.threads
             .iter()
             .filter(|zeile| self.ist_ausgewaehlt(&zeile.thread_id))
@@ -183,15 +195,13 @@ impl Postfach {
     }
 
     /// Was eine Zeile beim Ziehen mitnimmt: die Auswahl, wenn sie dazu
-    /// gehört, sonst nur sich selbst.
+    /// gehört, sonst nur sich selbst — dieselbe Wahl wie beim Rechtsklick.
     pub(crate) fn gezogen_fuer(&self, stelle: usize) -> Option<Gezogen> {
-        let ordner_id = self.gewaehlter_ordner.clone()?;
+        let Ziel {
+            ordner_id,
+            thread_ids,
+        } = self.ziel_zeile(stelle)?;
         let zeile = self.threads.get(stelle)?;
-        let thread_ids = if self.ist_ausgewaehlt(&zeile.thread_id) {
-            self.auswahl_in_liste()
-        } else {
-            vec![zeile.thread_id.clone()]
-        };
         let beschriftung = match thread_ids.len() {
             1 => zeile.betreff.clone(),
             n => format!("{n} Gespräche"),
@@ -230,7 +240,7 @@ impl Postfach {
                 stil.bg(leuchten).border_1().border_color(rand)
             })
             .on_drop(cx.listener(move |dies, gezogen: &Gezogen, window, cx| {
-                dies.ablegen(gezogen.clone(), ziel.clone(), name.clone(), window, cx)
+                dies.ablegen(gezogen.ziel(), ziel.clone(), name.clone(), window, cx)
             }))
     }
 
@@ -259,10 +269,11 @@ impl Postfach {
         heraus
     }
 
-    /// Gezogenes auf einem Ordner abgelegt.
-    fn ablegen(
+    /// Gespräche in einen Ordner verschieben — abgelegt nach dem Ziehen oder
+    /// über das Kontextmenü.
+    pub(crate) fn ablegen(
         &mut self,
-        gezogen: Gezogen,
+        gezogen: Ziel,
         nach: String,
         name: String,
         window: &mut Window,
@@ -281,10 +292,9 @@ impl Postfach {
         let stand = self.zuletzt_beginnen(zeilen, text);
         cx.notify();
 
-        let Gezogen {
+        let Ziel {
             ordner_id,
             thread_ids,
-            ..
         } = gezogen;
         self.im_kern(
             window,
@@ -298,19 +308,25 @@ impl Postfach {
         );
     }
 
-    /// Das offene Gespräch ins Archiv oder in den Papierkorb — mit
-    /// Rückgängig. Das Ziel sucht der Kern (`gespraeche_wegraeumen`): erst
-    /// über die Rolle, die der Server nennt, dann über den Namen.
+    /// Gespräche ins Archiv oder in den Papierkorb — mit Rückgängig. Den
+    /// Ordner sucht der Kern (`gespraeche_wegraeumen`): erst über die Rolle,
+    /// die der Server nennt, dann über den Namen.
+    ///
+    /// Ist das offene Gespräch nicht dabei, bleibt es offen.
     pub(crate) fn wegraeumen(
         &mut self,
         ziel: Ordnerrolle,
+        gespraeche: Ziel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+        let Some(kern) = self.kern.clone() else {
             return;
         };
-        let thread_ids = vec![thread_id];
+        let Ziel {
+            ordner_id,
+            thread_ids,
+        } = gespraeche;
 
         // Sofort aus Liste und Suchtreffern und zurück zur Übersicht: Ein
         // Gespräch, das nach dem Archivieren noch offen steht, wirkt wie ein
@@ -321,12 +337,14 @@ impl Postfach {
             });
         }
         let zeilen = self.zeilen_herausnehmen(&ordner_id, &thread_ids);
-        let text = match ziel {
-            Ordnerrolle::Archiv => "Archiviert",
-            _ => "In den Papierkorb gelegt",
+        let text = match (ziel.clone(), thread_ids.len()) {
+            (Ordnerrolle::Archiv, 1) => "Archiviert".to_owned(),
+            (Ordnerrolle::Archiv, n) => format!("{n} archiviert"),
+            (_, 1) => "In den Papierkorb gelegt".to_owned(),
+            (_, n) => format!("{n} in den Papierkorb gelegt"),
         };
         self.hinweis = None;
-        let stand = self.zuletzt_beginnen(zeilen, text.to_owned());
+        let stand = self.zuletzt_beginnen(zeilen, text);
         cx.notify();
 
         self.im_kern(
@@ -341,11 +359,13 @@ impl Postfach {
         );
     }
 
-    /// Schlummert die Auswahl — oder, ohne Auswahl, das offene Gespräch.
+    /// Schlummert `ziel` — ohne Ziel die Auswahl oder, ohne Auswahl, das
+    /// offene Gespräch.
     pub(crate) fn schlummern_bis(
         &mut self,
         bis: i64,
         wann: String,
+        ziel: Option<Ziel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -353,7 +373,9 @@ impl Postfach {
             return;
         };
         let auswahl = self.auswahl_in_liste();
-        let (ordner_id, thread_ids) = if !auswahl.is_empty() {
+        let (ordner_id, thread_ids) = if let Some(ziel) = ziel {
+            (ziel.ordner_id, ziel.thread_ids)
+        } else if !auswahl.is_empty() {
             match self.gewaehlter_ordner.clone() {
                 Some(ordner) => (ordner, auswahl),
                 None => return,
@@ -369,6 +391,7 @@ impl Postfach {
             }
         };
         self.ablage.kalender = None;
+        self.ablage.kalender_ziel = None;
 
         let zeilen = self.zeilen_herausnehmen(&ordner_id, &thread_ids);
         let text = match thread_ids.len() {
@@ -611,60 +634,16 @@ impl Postfach {
         } else {
             knopf
         };
-        knopf.dropdown_menu(move |mut menue, _window, _cx| {
-            for vorschlag in vorschlaege(Local::now()) {
-                let postfach = postfach.clone();
-                let (bis, wann) = (vorschlag.bis, vorschlag.wann.clone());
-                menue = menue.item(
-                    PopupMenuItem::new(format!("{}  ·  {}", vorschlag.name, vorschlag.wann))
-                        .on_click(move |_, window, cx| {
-                            postfach
-                                .update(cx, |dies, cx| {
-                                    dies.schlummern_bis(bis, wann.clone(), window, cx)
-                                })
-                                .ok();
-                        }),
-                );
-            }
-            let kalender = postfach.clone();
-            menue = menue.separator().item(
-                PopupMenuItem::new("Datum wählen…")
-                    .icon(Symbol::CalendarDays)
-                    .on_click(move |_, window, cx| {
-                        kalender
-                            .update(cx, |dies, cx| dies.kalender_oeffnen(window, cx))
-                            .ok();
-                    }),
-            );
-            if cfg!(feature = "test-support") {
-                let postfach = postfach.clone();
-                menue =
-                    menue
-                        .separator()
-                        .item(PopupMenuItem::new("In einer Minute (Test)").on_click(
-                            move |_, window, cx| {
-                                let bis = Local::now() + chrono::Duration::minutes(1);
-                                postfach
-                                    .update(cx, |dies, cx| {
-                                        dies.schlummern_bis(
-                                            bis.timestamp_millis(),
-                                            bis.format("%H:%M").to_string(),
-                                            window,
-                                            cx,
-                                        )
-                                    })
-                                    .ok();
-                            },
-                        ));
-            }
-            menue
+        knopf.dropdown_menu(move |menue, _window, _cx| {
+            schlummer_eintraege(menue, postfach.clone(), None)
         })
     }
 
-    fn kalender_oeffnen(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn kalender_oeffnen(&mut self, ziel: Option<Ziel>, cx: &mut Context<Self>) {
         let heute = Local::now().date_naive();
         self.ablage.kalender = heute.with_day(1);
         self.ablage.kalender_tag = None;
+        self.ablage.kalender_ziel = ziel;
         cx.notify();
     }
 
@@ -783,6 +762,7 @@ impl Postfach {
                                 .label("Abbrechen")
                                 .on_click(cx.listener(|dies, _, _window, cx| {
                                     dies.ablage.kalender = None;
+                                    dies.ablage.kalender_ziel = None;
                                     cx.notify();
                                 })),
                         )
@@ -794,9 +774,11 @@ impl Postfach {
                                 .disabled(!gueltig)
                                 .on_click(cx.listener(move |dies, _, window, cx| {
                                     if let Some(bis) = bis {
+                                        let ziel = dies.ablage.kalender_ziel.clone();
                                         dies.schlummern_bis(
                                             bis.timestamp_millis(),
                                             wann_lesbar(bis, Local::now()),
+                                            ziel,
                                             window,
                                             cx,
                                         );
@@ -807,6 +789,65 @@ impl Postfach {
                 .into_any_element(),
         )
     }
+}
+
+/// Die Einträge des Schlummern-Menüs — am Knopf (`ziel: None`: Auswahl
+/// oder offenes Gespräch) und im Kontextmenü einer Zeile. Die Zeiten werden
+/// beim Öffnen gerechnet, nicht beim Zeichnen — ein Fenster steht auch über
+/// Nacht.
+pub(crate) fn schlummer_eintraege(
+    mut menue: PopupMenu,
+    postfach: WeakEntity<Postfach>,
+    ziel: Option<Ziel>,
+) -> PopupMenu {
+    for vorschlag in vorschlaege(Local::now()) {
+        let (postfach, ziel) = (postfach.clone(), ziel.clone());
+        let (bis, wann) = (vorschlag.bis, vorschlag.wann.clone());
+        menue = menue.item(
+            PopupMenuItem::new(format!("{}  ·  {}", vorschlag.name, vorschlag.wann)).on_click(
+                move |_, window, cx| {
+                    postfach
+                        .update(cx, |dies, cx| {
+                            dies.schlummern_bis(bis, wann.clone(), ziel.clone(), window, cx)
+                        })
+                        .ok();
+                },
+            ),
+        );
+    }
+    let (kalender, kalender_ziel) = (postfach.clone(), ziel.clone());
+    menue = menue.separator().item(
+        PopupMenuItem::new("Datum wählen…")
+            .icon(Symbol::CalendarDays)
+            .on_click(move |_, _window, cx| {
+                kalender
+                    .update(cx, |dies, cx| {
+                        dies.kalender_oeffnen(kalender_ziel.clone(), cx)
+                    })
+                    .ok();
+            }),
+    );
+    if cfg!(feature = "test-support") {
+        menue = menue
+            .separator()
+            .item(
+                PopupMenuItem::new("In einer Minute (Test)").on_click(move |_, window, cx| {
+                    let bis = Local::now() + chrono::Duration::minutes(1);
+                    postfach
+                        .update(cx, |dies, cx| {
+                            dies.schlummern_bis(
+                                bis.timestamp_millis(),
+                                bis.format("%H:%M").to_string(),
+                                ziel.clone(),
+                                window,
+                                cx,
+                            )
+                        })
+                        .ok();
+                }),
+            );
+    }
+    menue
 }
 
 fn monatsname(monat: u32) -> &'static str {

@@ -66,6 +66,7 @@ mod mailschrift;
 mod markieren;
 mod nanohive_einrichten;
 mod nanohive_trennen;
+mod rechtsklick;
 mod signatur;
 mod tresor;
 mod verweis;
@@ -2995,47 +2996,88 @@ impl Postfach {
         self.gespraech_nachladen(window, cx);
     }
 
-    fn gelesen_setzen(&mut self, gelesen: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+    /// Gelesen oder ungelesen — für das offene Gespräch (Werkzeugleiste)
+    /// oder das, auf das ein Rechtsklick zeigt.
+    fn gelesen_setzen(
+        &mut self,
+        gelesen: bool,
+        ziel: rechtsklick::Ziel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
             return;
         };
-        for nachricht in &mut self.nachrichten {
-            nachricht.ungelesen = !gelesen;
+        let offen_dabei = self.offen_im_ziel(&ziel);
+        if offen_dabei {
+            for nachricht in &mut self.nachrichten {
+                nachricht.ungelesen = !gelesen;
+            }
+            self.gespraech_stand += 1;
         }
-        self.gespraech_stand += 1;
         // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
         // Kern hat lokal schon geschrieben.
-        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
-            zeile.ungelesen = !gelesen;
+        let rechtsklick::Ziel {
+            ordner_id,
+            thread_ids,
+        } = ziel;
+        for thread_id in &thread_ids {
+            for zeile in self.zeilen_von(&ordner_id, thread_id) {
+                zeile.ungelesen = !gelesen;
+            }
         }
         cx.notify();
         self.im_kern(
             window,
             cx,
             async move {
-                kern.gelesen_setzen(ordner_id, thread_id, gelesen)
-                    .await
-                    .map_err(|fehler| fehler.to_string())
+                for thread_id in thread_ids {
+                    kern.gelesen_setzen(ordner_id.clone(), thread_id, gelesen)
+                        .await
+                        .map_err(|fehler| fehler.to_string())?;
+                }
+                Ok(())
             },
-            Self::gelesen_gesetzt,
+            move |dies, ergebnis, window, cx| {
+                if offen_dabei {
+                    dies.gelesen_gesetzt(ergebnis, window, cx)
+                } else {
+                    dies.flagge_gesetzt(ergebnis, window, cx)
+                }
+            },
         );
     }
 
-    fn markieren(&mut self, markiert: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+    fn markieren(
+        &mut self,
+        markiert: bool,
+        ziel: rechtsklick::Ziel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(kern) = self.kern.clone() else {
             return;
         };
-        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
-            zeile.markiert = markiert;
+        let rechtsklick::Ziel {
+            ordner_id,
+            thread_ids,
+        } = ziel;
+        for thread_id in &thread_ids {
+            for zeile in self.zeilen_von(&ordner_id, thread_id) {
+                zeile.markiert = markiert;
+            }
         }
         cx.notify();
         self.im_kern(
             window,
             cx,
             async move {
-                kern.markieren(ordner_id, thread_id, markiert)
-                    .await
-                    .map_err(|fehler| fehler.to_string())
+                for thread_id in thread_ids {
+                    kern.markieren(ordner_id.clone(), thread_id, markiert)
+                        .await
+                        .map_err(|fehler| fehler.to_string())?;
+                }
+                Ok(())
             },
             Self::flagge_gesetzt,
         );
@@ -4255,7 +4297,7 @@ impl Postfach {
                     bereich
                         .map(|stelle| match dies.threads.get(stelle) {
                             Some(_) => dies.gespraechszeile(stelle, cx),
-                            None => dies.endzeile(px(ZEILENHOEHE), cx),
+                            None => dies.endzeile(px(ZEILENHOEHE), cx).into_any_element(),
                         })
                         .collect::<Vec<_>>()
                 }),
@@ -4353,13 +4395,13 @@ impl Postfach {
     /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
     /// Ordner, in dem das Gespräch liegt, und ein Ausschnitt um den ersten
     /// Treffer im Text.
-    fn trefferzeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn trefferzeile(&self, stelle: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(treffer) = self
             .suchergebnis
             .as_ref()
             .and_then(|ergebnis| ergebnis.treffer.get(stelle))
         else {
-            return div().id(("suchtreffer", stelle));
+            return div().id(("suchtreffer", stelle)).into_any_element();
         };
         let thread = &treffer.zeile;
         let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
@@ -4485,12 +4527,22 @@ impl Postfach {
                             .child(ausschnitt),
                     ),
             )
-            .on_click(cx.listener(move |dies, _, window, cx| {
-                dies.gespraech_oeffnen(ordner_id.clone(), thread_id.clone(), window, cx)
-            }))
+            .on_click({
+                let (ordner_id, thread_id) = (ordner_id.clone(), thread_id.clone());
+                cx.listener(move |dies, _, window, cx| {
+                    dies.gespraech_oeffnen(ordner_id.clone(), thread_id.clone(), window, cx)
+                })
+            })
+            // Ein Treffer ist immer genau ein Gespräch: Die Auswahl gilt nur
+            // in der Liste.
+            .context_menu(Self::kontextmenue(
+                cx.entity().downgrade(),
+                rechtsklick::Ziel::einzeln(ordner_id, thread_id),
+            ))
+            .into_any_element()
     }
 
-    fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> AnyElement {
         let thread = &self.threads[stelle];
         let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
             || self.zeile_ist_maske(&thread.thread_id);
@@ -4509,7 +4561,7 @@ impl Postfach {
                 punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
             });
 
-        h_flex()
+        let zeile = h_flex()
             .id(("gespraech", stelle))
             .w_full()
             .h(px(ZEILENHOEHE))
@@ -4611,7 +4663,15 @@ impl Postfach {
             })
             .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
                 dies.zeile_geklickt(stelle, ereignis, window, cx)
-            }))
+            }));
+        // Rechtsklick: Aktionen für diese Zeile (oder die Auswahl, zu der
+        // sie gehört), nicht für das offene Gespräch.
+        match self.ziel_zeile(stelle) {
+            Some(ziel) => zeile
+                .context_menu(Self::kontextmenue(cx.entity().downgrade(), ziel))
+                .into_any_element(),
+            None => zeile.into_any_element(),
+        }
     }
 
     /// Die geöffnete Post: oben die Werkzeugleiste, darunter der Betreff
@@ -4682,12 +4742,20 @@ impl Postfach {
             .child(trennstrich(cx))
             .child(
                 werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
-                    |dies, _, window, cx| dies.wegraeumen(Ordnerrolle::Archiv, window, cx),
+                    |dies, _, window, cx| {
+                        if let Some(ziel) = dies.ziel_offen() {
+                            dies.wegraeumen(Ordnerrolle::Archiv, ziel, window, cx)
+                        }
+                    },
                 )),
             )
             .child(
                 werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
-                    |dies, _, window, cx| dies.wegraeumen(Ordnerrolle::Papierkorb, window, cx),
+                    |dies, _, window, cx| {
+                        if let Some(ziel) = dies.ziel_offen() {
+                            dies.wegraeumen(Ordnerrolle::Papierkorb, ziel, window, cx)
+                        }
+                    },
                 )),
             )
             .child(self.schlummer_knopf("schlummern", false, cx))
@@ -4707,7 +4775,9 @@ impl Postfach {
                     },
                 )
                 .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.gelesen_setzen(ist_ungelesen, window, cx)
+                    if let Some(ziel) = dies.ziel_offen() {
+                        dies.gelesen_setzen(ist_ungelesen, ziel, window, cx)
+                    }
                 })),
             )
             .child(
@@ -4724,7 +4794,9 @@ impl Postfach {
                         "Markieren"
                     })
                     .on_click(cx.listener(move |dies, _, window, cx| {
-                        dies.markieren(!ist_markiert, window, cx)
+                        if let Some(ziel) = dies.ziel_offen() {
+                            dies.markieren(!ist_markiert, ziel, window, cx)
+                        }
                     })),
             )
             .child(div().flex_1())

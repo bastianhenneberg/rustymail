@@ -346,6 +346,7 @@ mod tests {
             rolle,
             gesamt: 9,
             ungelesen,
+            serverrolle: None,
         }
     }
 
