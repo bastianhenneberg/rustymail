@@ -1,34 +1,79 @@
-//! Unsichtbares steht hier genauso ausgeschrieben wie bei den Vorschlägen
-//! aus nanohive (`nanohive_zugang::anzeige`). Die Liste ist dort und hier
-//! abgeschrieben, weil diese Kiste ohne nanohive-zugang bauen soll; dieser
-//! Test merkt, wenn sie auseinanderlaufen.
+//! Unsichtbares wird ausgeschrieben wie bei den Vorschlägen aus nanohive
+//! (Stand 22.12.2026, damals `nanohive_zugang::anzeige`). Die Tabelle hier
+//! ist eine feste Abschrift, unabhängig von der in `src/pruefung.rs`: Ändert
+//! sich dort ein Bereich, wird dieser Test rot, und die Änderung ist eine
+//! Entscheidung, kein Versehen.
 
 use mail_assistent::bereinigen;
-use nanohive_zugang::anzeige::ausgeschrieben;
 
-/// Richtungszeichen und Steuerzeichen nimmt `bereinigen` heraus, statt sie
-/// auszuschreiben. Für alle anderen Zeichen muss dasselbe herauskommen.
-/// Zeilenumbruch und Tabulator bleiben bei beiden.
-fn dreht_oder_steuert(zeichen: char) -> bool {
-    (zeichen.is_control() && !matches!(zeichen, '\n' | '\t'))
-        || matches!(zeichen,
-            '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{206F}')
+/// Ausgeschrieben als `<U+XXXX>`.
+const AUSGESCHRIEBEN: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x0600, 0x0605),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200D),
+    (0x2028, 0x2029),
+    (0x2060, 0x2065),
+    (0x2800, 0x2800),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+];
+
+/// Entfernt: Richtungszeichen und Steuerzeichen außer Zeilenumbruch und
+/// Tabulator.
+const ENTFERNT: &[(u32, u32)] = &[
+    (0x0000, 0x0008),
+    (0x000B, 0x001F),
+    (0x007F, 0x009F),
+    (0x061C, 0x061C),
+    (0x200E, 0x200F),
+    (0x202A, 0x202E),
+    (0x2066, 0x206F),
+];
+
+fn in_tabelle(tabelle: &[(u32, u32)], code: u32) -> bool {
+    tabelle.iter().any(|(von, bis)| (*von..=*bis).contains(&code))
 }
 
 #[test]
-fn unsichtbares_wie_bei_nanohive() {
-    let mut verglichen = 0;
+fn unsichtbares_nach_fester_tabelle() {
+    let (mut aus, mut weg, mut bleibt) = (0, 0, 0);
     for code in 0..=0x10FFFF_u32 {
         let Some(zeichen) = char::from_u32(code) else {
             continue;
         };
-        if dreht_oder_steuert(zeichen) {
-            assert_eq!(bereinigen(&zeichen.to_string()), "", "U+{code:04X}");
+        // \r fasst `bereinigen` mit \n zusammen; das prüft ein eigener Test.
+        if zeichen == '\r' {
             continue;
         }
-        let text = format!("a{zeichen}b");
-        assert_eq!(bereinigen(&text), ausgeschrieben(&text), "U+{code:04X}");
-        verglichen += 1;
+        let erwartet = if in_tabelle(ENTFERNT, code) {
+            weg += 1;
+            "ab".to_owned()
+        } else if in_tabelle(AUSGESCHRIEBEN, code) {
+            aus += 1;
+            format!("a<U+{code:04X}>b")
+        } else {
+            bleibt += 1;
+            format!("a{zeichen}b")
+        };
+        assert_eq!(bereinigen(&format!("a{zeichen}b")), erwartet, "U+{code:04X}");
     }
-    assert!(verglichen > 1_000_000);
+    assert_eq!((aus, weg), (4191, 80));
+    assert!(bleibt > 1_000_000);
 }

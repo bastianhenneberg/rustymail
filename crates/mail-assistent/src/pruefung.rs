@@ -119,8 +119,8 @@ const DREHT_RICHTUNG: [(char, char); 5] = [
 ];
 
 /// Zeichen, die nirgends erscheinen oder nur auf ihre Nachbarn wirken, außer
-/// den Steuerzeichen. Dieselbe Liste wie `nanohive_zugang::anzeige` (und
-/// damit wie in nanohive); ein Test in `tests/` vergleicht beide.
+/// den Steuerzeichen. Dieselbe Liste wie in nanohive (Stand 22.12.2026);
+/// `tests/anzeige.rs` hält sie mit einer festen Tabelle fest.
 const UNSICHTBAR: [(char, char); 27] = [
     ('\u{00AD}', '\u{00AD}'),
     ('\u{034F}', '\u{034F}'),
