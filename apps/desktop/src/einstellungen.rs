@@ -31,12 +31,14 @@ pub(crate) enum Bereich {
     Darstellung,
     Lesen,
     Benachrichtigungen,
+    /// Der Postfachassistent (`assistent_seite.rs`).
+    Assistent,
 }
 
 impl Bereich {
     /// Die Bereiche, die für das ganze Programm gelten, in der Reihenfolge
     /// der Navigation.
-    const ALLGEMEIN: [(Bereich, Symbol, &'static str); 3] = [
+    const ALLGEMEIN: [(Bereich, Symbol, &'static str); 4] = [
         (Bereich::Darstellung, Symbol::Palette, "Darstellung"),
         (Bereich::Lesen, Symbol::BookOpen, "Lesen"),
         (
@@ -44,6 +46,7 @@ impl Bereich {
             Symbol::Bell,
             "Benachrichtigungen",
         ),
+        (Bereich::Assistent, Symbol::Sparkles, "Assistent"),
     ];
 }
 
@@ -67,7 +70,11 @@ fn kontozustand(gesundheit: &Gesundheit) -> (&'static str, Ton) {
 }
 
 /// Kopf einer Seite: Titel, darunter ein Satz, worum es geht.
-fn seitenkopf(titel: impl Into<SharedString>, unterzeile: impl IntoElement, cx: &App) -> Div {
+pub(crate) fn seitenkopf(
+    titel: impl Into<SharedString>,
+    unterzeile: impl IntoElement,
+    cx: &App,
+) -> Div {
     v_flex()
         .gap_1()
         .pb_5()
@@ -81,7 +88,7 @@ fn seitenkopf(titel: impl Into<SharedString>, unterzeile: impl IntoElement, cx: 
         .child(unterzeile)
 }
 
-fn unterzeile(text: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn unterzeile(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_sm()
         .whitespace_normal()
@@ -91,7 +98,7 @@ fn unterzeile(text: impl Into<SharedString>, cx: &App) -> Div {
 
 /// Eine Gruppe auf einer Seite: Überschrift, auf Wunsch eine Erklärung,
 /// darunter die Bedienelemente. Gruppen trennt eine Linie.
-fn gruppe(titel: &'static str, erklaerung: Option<&'static str>, cx: &App) -> Div {
+pub(crate) fn gruppe(titel: &'static str, erklaerung: Option<&'static str>, cx: &App) -> Div {
     v_flex()
         .gap_3()
         .py_5()
@@ -129,7 +136,7 @@ fn feld(beschriftung: impl Into<SharedString>, zustand: &Entity<InputState>, cx:
 }
 
 /// Beschriftung über einer Auswahl, wie bei einem Feld.
-fn beschriftet(beschriftung: &'static str, inhalt: impl IntoElement, cx: &App) -> Div {
+pub(crate) fn beschriftet(beschriftung: &'static str, inhalt: impl IntoElement, cx: &App) -> Div {
     v_flex()
         .gap_1()
         .items_start()
@@ -186,7 +193,7 @@ impl Postfach {
 
     /// Eine Auswahl aus wenigen festen Möglichkeiten als Knopfreihe —
     /// gewählt ist primär, der Rest umrandet, wie bei der Signatur.
-    fn wahl<T: Copy + PartialEq + 'static>(
+    pub(crate) fn wahl<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
         moeglichkeiten: &[(T, &'static str)],
@@ -228,6 +235,7 @@ impl Postfach {
             Bereich::Darstellung => (self.seite_darstellung(cx), None),
             Bereich::Lesen => (self.seite_lesen(cx), None),
             Bereich::Benachrichtigungen => (self.seite_benachrichtigungen(cx), None),
+            Bereich::Assistent => (self.seite_assistent(cx), None),
         };
         h_flex()
             .flex_1()
@@ -328,9 +336,12 @@ impl Postfach {
                     einstellungen.bereich == bereich,
                     cx,
                 )
-                .on_click(
-                    cx.listener(move |dies, _, _window, cx| dies.bereich_zeigen(bereich, cx)),
-                ),
+                .on_click(cx.listener(move |dies, _, window, cx| {
+                    dies.bereich_zeigen(bereich, cx);
+                    if bereich == Bereich::Assistent {
+                        dies.assistent_seite_oeffnen(window, cx);
+                    }
+                })),
             );
         }
 

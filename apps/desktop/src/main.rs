@@ -50,6 +50,7 @@ macro_rules! taste {
 
 mod absenderbild;
 mod altlast;
+mod assistent_seite;
 mod benachrichtigung;
 mod bereiche;
 mod bilderfreigabe;
@@ -170,7 +171,8 @@ gpui_kit::assets::icon_assets!(
         ListFilter,
         ChevronLeft,
         ChevronRight,
-        Lightbulb
+        Lightbulb,
+        Sparkles
     ]
 );
 
@@ -1295,6 +1297,9 @@ struct Postfach {
     schriftauswahl: Option<(Entity<mailschrift::Schriftauswahl>, Subscription)>,
     /// Systembenachrichtigung bei neuer Post, an oder aus.
     benachrichtigungen: benachrichtigung::Benachrichtigungen,
+    /// Der Postfachassistent: Einstellungsseite und was der Kern über
+    /// Quelle und Einwilligungen gesagt hat (`assistent_seite.rs`).
+    assistent: assistent_seite::Assistentseite,
     /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
     /// Klick (`benachrichtigung.rs`).
     postmeldungen: benachrichtigung::Postmeldungen,
@@ -1434,6 +1439,7 @@ impl Postfach {
             benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
                 &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
             ),
+            assistent: assistent_seite::Assistentseite::neu(window, cx),
             postmeldungen: Default::default(),
             _meldeuhr: None,
             _erscheinungsbild: cx.observe_window_appearance(window, |dies, window, cx| {
