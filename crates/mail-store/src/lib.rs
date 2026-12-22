@@ -11,6 +11,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 mod anhang;
+mod assistent;
 mod bilderfreigaben;
 mod entwuerfe;
 mod gegenueber;
@@ -23,6 +24,7 @@ mod signaturen;
 mod suche;
 mod warteschlange;
 pub use anhang::OhneBefund;
+pub use assistent::Assistentzeile;
 pub use entwuerfe::{
     Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
@@ -61,6 +63,7 @@ const WANDERUNGEN: &[(&str, &str)] = &[
     ("013_sortierung", include_str!("schema/013_sortierung.sql")),
     ("014_nachholen", include_str!("schema/014_nachholen.sql")),
     ("015_anhang", include_str!("schema/015_anhang.sql")),
+    ("016_assistent", include_str!("schema/016_assistent.sql")),
 ];
 
 #[derive(Debug, thiserror::Error)]
