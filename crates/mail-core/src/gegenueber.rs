@@ -148,7 +148,7 @@ impl Kern {
         Ok(fertig.len() as u32)
     }
 
-    /// Setzt Bilder und Namen an Suchtreffer.
+    /// Setzt Bilder, Namen und die Anzahl samt „Gesendet“ an Suchtreffer.
     pub(crate) fn mit_gegenueber(
         &self,
         mut treffer: Vec<Suchtreffer>,
@@ -157,6 +157,11 @@ impl Kern {
             let gegenueber = self.gegenueber(&fund.ordner_id, &fund.zeile.thread_id)?;
             fund.zeile.absenderbild = gegenueber.bild;
             fund.zeile.beteiligte = gegenueber.namen;
+            fund.zeile.anzahl = self.anzahl_mit_gesendet(
+                &fund.ordner_id,
+                &fund.zeile.thread_id,
+                fund.zeile.anzahl,
+            )?;
         }
         Ok(treffer)
     }

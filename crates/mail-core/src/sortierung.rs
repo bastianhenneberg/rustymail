@@ -238,6 +238,7 @@ impl Kern {
 
     fn listenzeile(&self, ordner_id: &str, zeile: Threadzeile) -> Ergebnis<ThreadZeile> {
         let gegenueber = self.gegenueber(ordner_id, &zeile.thread_schluessel)?;
+        let anzahl = self.anzahl_mit_gesendet(ordner_id, &zeile.thread_schluessel, zeile.anzahl)?;
         Ok(ThreadZeile {
             absenderbild: gegenueber.bild,
             beteiligte: gegenueber.namen,
@@ -250,12 +251,34 @@ impl Kern {
             // Kommt mit dem Textkörper nach.
             vorschau: String::new(),
             letzte_nachricht_am: zeile.letzte_nachricht_am,
-            anzahl: zeile.anzahl,
+            anzahl,
             ungelesen: zeile.ungelesen,
             markiert: zeile.markiert,
             hat_anhang: zeile.hat_anhang,
             schlummert_bis: zeile.schlummert_bis,
         })
+    }
+
+    /// Die Anzahl, die die Leseansicht zeigen wird: samt den eigenen
+    /// Antworten aus „Gesendet“, die `gespraech` dazuholt. Ist „Gesendet“
+    /// unbekannt oder selbst offen, bleibt es bei der des Ordners.
+    pub(crate) fn anzahl_mit_gesendet(
+        &self,
+        ordner_id: &str,
+        thread_id: &str,
+        im_ordner: u32,
+    ) -> Ergebnis<u32> {
+        let (konto_id, _) = zerlege(ordner_id)?;
+        let Some(gesendet) = self
+            .postbuch
+            .gesendet(&konto_id)
+            .filter(|gesendet| gesendet != ordner_id)
+        else {
+            return Ok(im_ordner);
+        };
+        self.speicher()?
+            .gespraech_anzahl(ordner_id, Some(&gesendet), thread_id)
+            .map_err(speicherfehler)
     }
 
     /// Nach dem gezeigten Namen lässt sich nicht in SQL ordnen: Er entsteht

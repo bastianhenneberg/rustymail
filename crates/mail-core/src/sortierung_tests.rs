@@ -525,3 +525,149 @@ async fn ladezeit_bei_zwanzigtausend_mails() {
         }
     }
 }
+
+/// #11760: Die Liste zählt, was die Leseansicht zeigt — samt den eigenen
+/// Antworten aus „Gesendet“. Eine Kopie an sich selbst zählt einmal. Und
+/// die Ansicht liefert dieselben Nachrichten, älteste zuerst.
+#[tokio::test]
+async fn anzahl_zaehlt_eigene_antworten_aus_gesendet_mit() {
+    let (kern, _ordner) = postfach();
+    let mut kopie_an_mich = mail(EINGANG, 5, "t1", 40, ICH);
+    kopie_an_mich.message_id = Some(format!("4@{GESENDET}"));
+    let mails = [
+        mail(EINGANG, 1, "t1", 10, "Eva"),
+        mail(GESENDET, 2, "t1", 20, ICH),
+        mail(EINGANG, 3, "t1", 30, "Eva"),
+        mail(GESENDET, 4, "t1", 40, ICH),
+        kopie_an_mich,
+        mail(EINGANG, 6, "t2", 50, "Max"),
+        // Ein anderes Gespräch in „Gesendet“ zählt nirgends mit.
+        mail(GESENDET, 7, "t3", 60, ICH),
+    ];
+    ablegen(&kern, &mails);
+    {
+        let mut speicher = kern.speicher().expect("Speicher");
+        for zeile in &mails {
+            speicher
+                .koerper_schreiben(&zeile.id, Some("Text"), None, b"")
+                .expect("Körper");
+        }
+    }
+
+    let seite = kern
+        .gespraechsliste(EINGANG.into(), Listenfilter::Alle, None, 10, None)
+        .await
+        .expect("Liste");
+    let anzahl: Vec<(&str, u32)> = seite
+        .zeilen
+        .iter()
+        .map(|zeile| (zeile.thread_id.as_str(), zeile.anzahl))
+        .collect();
+    assert_eq!(anzahl, [("t2", 1), ("t1", 4)]);
+
+    let gespraech = kern
+        .gespraech(EINGANG.into(), "t1".into())
+        .await
+        .expect("Gespräch");
+    let folge: Vec<(i64, bool)> = gespraech
+        .iter()
+        .map(|nachricht| (nachricht.gesendet_am, nachricht.von_mir))
+        .collect();
+    assert_eq!(
+        folge,
+        [(10, false), (20, true), (30, false), (40, true)],
+        "älteste zuerst, die Kopie an mich nur einmal"
+    );
+    assert_eq!(gespraech.len() as u32, anzahl[1].1);
+
+    // In „Gesendet“ selbst zählt nur, was dort liegt.
+    let gesendet = kern
+        .gespraechsliste(GESENDET.into(), Listenfilter::Alle, None, 10, None)
+        .await
+        .expect("Liste");
+    let t1 = gesendet
+        .zeilen
+        .iter()
+        .find(|zeile| zeile.thread_id == "t1")
+        .expect("t1");
+    assert_eq!(t1.anzahl, 2);
+}
+
+/// #11760: Was kostet es, dass die Anzahl „Gesendet“ mitzählt? 2 000
+/// Gespräche, je 3 Mails im Eingang und 2 eigene Antworten in „Gesendet“.
+/// Gemessen: die erste Seite (100) und die ganze Liste in Seiten zu 100.
+/// `cargo test --release -p mail-core --lib sortierung::tests::ladezeit_mit_gesendet
+/// -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "Messung, kein Urteil"]
+async fn ladezeit_mit_gesendet_bei_zweitausend_gespraechen() {
+    let (kern, _ordner) = postfach();
+    let mut mails = Vec::new();
+    for gespraech in 0..2_000_u32 {
+        for folge in 0..5_u32 {
+            let nummer = gespraech * 5 + folge;
+            let am = i64::from(nummer) * 1_000;
+            let thread = format!("t{gespraech}");
+            mails.push(if folge % 2 == 1 {
+                mail(GESENDET, nummer, &thread, am, ICH)
+            } else {
+                mail(
+                    EINGANG,
+                    nummer,
+                    &thread,
+                    am,
+                    &format!("Kunde{}", gespraech % 300),
+                )
+            });
+        }
+    }
+    ablegen(&kern, &mails);
+    let mitte = |mut zeiten: Vec<std::time::Duration>| {
+        zeiten.sort();
+        zeiten[zeiten.len() / 2]
+    };
+
+    let mut erste = Vec::new();
+    for _ in 0..21 {
+        let beginn = std::time::Instant::now();
+        let seite = kern
+            .gespraechsliste(EINGANG.into(), Listenfilter::Alle, None, 100, None)
+            .await
+            .expect("Liste");
+        erste.push(beginn.elapsed());
+        assert_eq!(seite.zeilen.len(), 100);
+    }
+    let mut ganz = Vec::new();
+    for _ in 0..5 {
+        let beginn = std::time::Instant::now();
+        assert_eq!(
+            alle(&kern, EINGANG, Listenfilter::Alle, 100).await.len(),
+            2_000
+        );
+        ganz.push(beginn.elapsed());
+    }
+    // Die neue Abfrage allein, einmal je Gespräch.
+    let beginn = std::time::Instant::now();
+    {
+        let speicher = kern.speicher().expect("Speicher");
+        for gespraech in 0..2_000_u32 {
+            let gezaehlt = speicher
+                .gespraech_anzahl(EINGANG, Some(GESENDET), &format!("t{gespraech}"))
+                .expect("zählen");
+            assert_eq!(gezaehlt, 5);
+        }
+    }
+    let je_abfrage = beginn.elapsed() / 2_000;
+    let anzahl = kern
+        .gespraechsliste(EINGANG.into(), Listenfilter::Alle, None, 1, None)
+        .await
+        .expect("Liste")
+        .zeilen[0]
+        .anzahl;
+    println!(
+        "erste Seite: {:?}, alle 20 Seiten: {:?}, Anzahl je Gespräch: {anzahl}, \
+         gespraech_anzahl allein: {je_abfrage:?} je Gespräch",
+        mitte(erste),
+        mitte(ganz)
+    );
+}

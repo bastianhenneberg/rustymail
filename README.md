@@ -657,6 +657,18 @@ wenn jemand sie aufklappt — Nachladen setzt nie eine Flagge
 Treffer reihen sich nach Datum ein, die schon gezeigten behalten ihre
 Reihenfolge.
 
+**Das Gespräch als Verlauf** (#11760). Oben steht die älteste Nachricht, unten die
+neueste, so wie der Kern sie liefert (`Kern::gespraech`, samt den eigenen Antworten aus
+„Gesendet“). Offen sind beim Öffnen die neueste und die ungelesenen; die Ansicht rollt
+zur ersten ungelesenen, sonst zur neuesten. Am Desktop (`apps/desktop/src/verlauf.rs`)
+läuft eine Linie durch die Absenderkreise, bei jedem neuen Tag steht eine Zeile („Heute“,
+„Gestern“, „Montag, 21. Dezember“), die Nachrichten tragen nur die Uhrzeit. Eigene sind
+leicht getönt und haben einen Ring um den Kreis. Ältere gelesene in der Mitte fasst
+„N ältere Nachrichten“ zusammen. Die Zahl an der Zeile der Mailliste
+(`ThreadZeile::anzahl`) zählt dieselben Nachrichten wie die Ansicht, also mit den eigenen
+Antworten aus „Gesendet“ und jede Kopie an sich selbst einmal
+(`Speicher::gespraech_anzahl`). Bei einer einzelnen Nachricht steht keine Zahl.
+
 **Filtern und sortieren** (#11664): `Kern::gespraechsliste` liefert die
 Mailliste seitenweise, gefiltert (Alle, Ungelesen, Markiert, Mit
 Anhang) und in der Sortierung, die sich der Kern **je Ordner** merkt (`013_sortierung.sql`:
