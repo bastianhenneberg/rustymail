@@ -479,6 +479,7 @@ impl Kern {
                 // eine INBOX, und die Oberfläche hält nur diese Zeichenkette
                 // in der Hand.
                 id,
+                serverrolle: ordner.rolle.clone(),
                 beschriftung: ordner.name.clone(),
                 rolle: if entwuerfe.as_ref() == Some(&ordner.pfad) {
                     Ordnerrolle::Entwuerfe

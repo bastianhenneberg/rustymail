@@ -439,7 +439,30 @@ mod tests {
             rolle,
             gesamt: 0,
             ungelesen: 0,
+            serverrolle: None,
         }
+    }
+
+    /// Gmail hat kein Archiv, nur „Alle Nachrichten" (`\All`). Die Leiste
+    /// archiviert dorthin, also ist „Archivieren" im Menü auch an — nur
+    /// nicht in „Alle Nachrichten" selbst.
+    #[test]
+    fn archiv_bei_gmail_ueber_alle_nachrichten() {
+        let gmail = [
+            ordner("g/INBOX", Ordnerrolle::Eingang),
+            OrdnerAnsicht {
+                serverrolle: Some("all".into()),
+                ..ordner("g/[Gmail]/All Mail", Ordnerrolle::Sonstiger)
+            },
+        ];
+        assert_eq!(
+            anderswo(&gmail, Ordnerrolle::Archiv, "g/INBOX").as_deref(),
+            Some("g/[Gmail]/All Mail")
+        );
+        assert_eq!(
+            anderswo(&gmail, Ordnerrolle::Archiv, "g/[Gmail]/All Mail"),
+            None
+        );
     }
 
     /// Kein Archiv-Ordner → Archivieren aus; im Archiv selbst auch.

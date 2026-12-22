@@ -61,7 +61,8 @@ pub(crate) fn auftrag_text(operation: &mail_sync::AusstehendeOperation) -> Ergeb
 /// ohne Archiv, obwohl der Kern seins über den Namen findet.
 ///
 /// `ordner` sind die Ordner EINES Kontos, wie `ordner` sie liefert. Nur
-/// Archiv, Papierkorb, Spam, Gesendet und Entwürfe; sonst `None`.
+/// Archiv, Papierkorb, Spam, Gesendet und Entwürfe; sonst `None`. Gmails
+/// „Alle Nachrichten" (`all`) gilt als Archiv — wie beim Wegräumen.
 pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option<&OrdnerAnsicht> {
     let gesucht = server_rolle(&rolle)?;
     let roh: Vec<mail_proto::Ordner> = ordner
@@ -72,7 +73,11 @@ pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option
             trenner: '/',
             gesamt: 0,
             ungelesen: 0,
-            rolle: server_rolle(&ansicht.rolle).map(str::to_owned),
+            // Die rohe Rolle des Servers zuerst: Nur sie kennt `all`.
+            rolle: ansicht
+                .serverrolle
+                .clone()
+                .or_else(|| server_rolle(&ansicht.rolle).map(str::to_owned)),
             uidvalidity: None,
             highestmodseq: None,
         })
@@ -520,7 +525,43 @@ mod tests {
             rolle,
             gesamt: 0,
             ungelesen: 0,
+            serverrolle: None,
         }
+    }
+
+    /// Gmail: kein Archiv-Ordner, nur `[Gmail]/All Mail` mit `\All`. Dorthin
+    /// archiviert der Kern (`ordner_mit_rolle`), also findet die Oberfläche
+    /// das Archiv dort auch — Menü und Werkzeugleiste laufen nicht
+    /// auseinander. Papierkorb und Spam kommen über ihre Rollen.
+    #[test]
+    fn ordner_fuer_rolle_nimmt_bei_gmail_alle_nachrichten_als_archiv() {
+        let gmail = |pfad: &str, rolle: Ordnerrolle, server: Option<&str>| OrdnerAnsicht {
+            serverrolle: server.map(str::to_owned),
+            ..ansicht(pfad, rolle)
+        };
+        let ordner = [
+            gmail("INBOX", Ordnerrolle::Eingang, None),
+            gmail("[Gmail]/All Mail", Ordnerrolle::Sonstiger, Some("all")),
+            gmail("[Gmail]/Trash", Ordnerrolle::Papierkorb, Some("trash")),
+            gmail("[Gmail]/Spam", Ordnerrolle::Spam, Some("junk")),
+            gmail("[Gmail]/Sent Mail", Ordnerrolle::Gesendet, Some("sent")),
+        ];
+        let pfad = |rolle| ordner_fuer_rolle(&ordner, rolle).map(|o| o.pfad.as_str());
+        assert_eq!(pfad(Ordnerrolle::Archiv), Some("[Gmail]/All Mail"));
+        assert_eq!(pfad(Ordnerrolle::Papierkorb), Some("[Gmail]/Trash"));
+        assert_eq!(pfad(Ordnerrolle::Spam), Some("[Gmail]/Spam"));
+
+        // Ohne die rohe Rolle wäre „All Mail" ein Ordner wie jeder andere
+        // — genau die Lücke, die das Menü grau zeigte.
+        let ohne: Vec<_> = ordner
+            .iter()
+            .cloned()
+            .map(|o| OrdnerAnsicht {
+                serverrolle: None,
+                ..o
+            })
+            .collect();
+        assert!(ordner_fuer_rolle(&ohne, Ordnerrolle::Archiv).is_none());
     }
 
     /// Ohne SPECIAL-USE (GreenMail) heisst alles „Sonstiger" — Archiv und
