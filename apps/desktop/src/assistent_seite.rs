@@ -94,6 +94,16 @@ pub(crate) fn zielsatz(quelle: &Assistentquelle) -> Option<String> {
     }
 }
 
+/// Wer den Vorschlag geschrieben hat, für die Marke über einer
+/// Zusammenfassung (`assistent.rs`).
+pub(crate) fn herkunft(quelle: &Assistentquelle) -> Option<String> {
+    match quelle {
+        Assistentquelle::Aus => None,
+        Assistentquelle::Anthropic { .. } => Some("von Claude".into()),
+        Assistentquelle::Ollama { modell, .. } => Some(format!("von Ollama {modell}")),
+    }
+}
+
 /// Was nach dem Speichern einer Quelle unten steht.
 pub(crate) fn gespeichert_satz(quelle: &Assistentquelle, zurueckgesetzt: bool) -> String {
     let mut satz = match zielsatz(quelle) {
@@ -197,6 +207,11 @@ impl Assistentseite {
         }
     }
 
+    /// Ist der Assistent für dieses Konto freigegeben?
+    pub(crate) fn eingewilligt(&self, konto_id: &str) -> bool {
+        matches!(self.einwilligungen.get(konto_id), Some(Some(_)))
+    }
+
     /// Für wie viele Konten der Assistent eingeschaltet ist.
     pub(crate) fn freigegeben(&self) -> usize {
         self.einwilligungen
@@ -217,8 +232,12 @@ impl Postfach {
     }
 
     /// Liest Quelle, ob ein Schlüssel da ist, und die Einwilligungen aller
-    /// Konten. Beim Start, nach dem Laden der Konten und beim Öffnen der
-    /// Seite.
+    /// Konten. Nach dem Laden der Konten (für den Knopf „Zusammenfassen“)
+    /// und beim Öffnen der Seite.
+    pub(crate) fn assistent_laden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.assistent_laden_und(false, window, cx);
+    }
+
     fn assistent_laden_und(
         &mut self,
         modelle_holen: bool,
@@ -922,7 +941,9 @@ impl Postfach {
 mod tests {
     // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
     // überdeckt `#[test]` (#7313).
-    use super::{Quellwahl, auf_diesem_rechner, claude_modelle, gespeichert_satz, zielsatz};
+    use super::{
+        Quellwahl, auf_diesem_rechner, claude_modelle, gespeichert_satz, herkunft, zielsatz,
+    };
     use mail_core::Assistentquelle;
 
     fn ollama(adresse: &str) -> Assistentquelle {
@@ -1029,6 +1050,22 @@ mod tests {
             "Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."
         );
         assert!(gespeichert_satz(&claude, true).ends_with("schalte sie unten neu ein."));
+    }
+
+    #[test]
+    fn herkunft_nennt_quelle_und_bei_ollama_das_modell() {
+        assert_eq!(herkunft(&Assistentquelle::Aus), None);
+        assert_eq!(
+            herkunft(&Assistentquelle::Anthropic {
+                modell: "claude-opus-5-5".into()
+            })
+            .as_deref(),
+            Some("von Claude")
+        );
+        assert_eq!(
+            herkunft(&ollama("http://127.0.0.1:11434")).as_deref(),
+            Some("von Ollama llama3.1:8b")
+        );
     }
 
     #[test]

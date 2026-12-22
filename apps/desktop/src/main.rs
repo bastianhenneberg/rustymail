@@ -50,6 +50,7 @@ macro_rules! taste {
 
 mod absenderbild;
 mod altlast;
+mod assistent;
 mod assistent_seite;
 mod benachrichtigung;
 mod bereiche;
@@ -1300,6 +1301,8 @@ struct Postfach {
     /// Der Postfachassistent: Einstellungsseite und was der Kern über
     /// Quelle und Einwilligungen gesagt hat (`assistent_seite.rs`).
     assistent: assistent_seite::Assistentseite,
+    /// „Zusammenfassen“ je Gespräch, nur im Arbeitsspeicher (`assistent.rs`).
+    zusammenfassungen: assistent::Zusammenfassungen,
     /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
     /// Klick (`benachrichtigung.rs`).
     postmeldungen: benachrichtigung::Postmeldungen,
@@ -1440,6 +1443,7 @@ impl Postfach {
                 &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
             ),
             assistent: assistent_seite::Assistentseite::neu(window, cx),
+            zusammenfassungen: Default::default(),
             postmeldungen: Default::default(),
             _meldeuhr: None,
             _erscheinungsbild: cx.observe_window_appearance(window, |dies, window, cx| {
@@ -2291,6 +2295,7 @@ impl Postfach {
                         dies.einstellungen_oeffnen(None, window, cx);
                     }
                     dies.nebenkonten_abgleichen(window, cx);
+                    dies.assistent_laden(window, cx);
                 }
                 // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
                 // die bei einem Fehlschlag leer bleibt, sieht aus wie ein
@@ -4775,6 +4780,7 @@ impl Postfach {
                         }
                     })),
             )
+            .children(self.zusammenfassen_knopf(cx))
             .child(div().flex_1())
             .child(
                 werkzeug("schliessen", Symbol::X, "Schließen")
@@ -4791,7 +4797,8 @@ impl Postfach {
             });
         // Die Glieder sind unmittelbare Kinder der rollenden Spalte, damit
         // `verlauf_rolle` zu einem von ihnen rollen kann. Kind 0 ist der
-        // Betreff.
+        // Betreff, darunter eine Zusammenfassung (`assistent.rs`) — über der
+        // Linie, nicht als Glied auf ihr.
         let mut inhalt: Vec<AnyElement> = vec![
             div()
                 .px_8()
@@ -4800,6 +4807,7 @@ impl Postfach {
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_normal()
                 .child(betreff)
+                .children(self.zusammenfassung_karte(cx))
                 .into_any_element(),
         ];
 
