@@ -371,6 +371,28 @@ fn zur_wahl(ordner: Vec<OrdnerAnsicht>, jetzt_in: &str) -> Vec<OrdnerAnsicht> {
         .collect()
 }
 
+/// Die Umgebungsvariable, über die ein Test-Bau Anthropic findet: die Adresse
+/// einer Attrappe auf diesem Rechner.
+#[cfg(feature = "test-support")]
+pub const TESTBAU_ANTHROPIC: &str = "RUSTYMAIL_TEST_ANTHROPIC";
+
+/// Wohin ein Test-Bau mit Anthropic spricht: nur zur Attrappe. Fehlt die
+/// Variable, ist das ein Fehler, und es geht keine Anfrage hinaus — ein
+/// Test-Bau soll nie aus Versehen beim echten Dienst landen (#11762).
+#[cfg(feature = "test-support")]
+pub(crate) fn testbau_anthropic_adresse(
+    umgebung: Option<String>,
+) -> Result<String, Assistentfehler> {
+    match umgebung.map(|adresse| adresse.trim().to_owned()) {
+        Some(adresse) if !adresse.is_empty() => Ok(adresse),
+        _ => Err(Assistentfehler::Einrichtung {
+            grund: format!(
+                "Test-Bau: Anthropic nur über eine Attrappe; {TESTBAU_ANTHROPIC} ist nicht gesetzt"
+            ),
+        }),
+    }
+}
+
 impl Kern {
     // --- Einstellung -------------------------------------------------------
 
@@ -658,18 +680,20 @@ impl Kern {
                         &adresse,
                     )?));
                 }
-                // Nur im Test-Bau: Anthropic gegen eine Attrappe auf diesem
-                // Rechner, für den Oberflächentest der Desktop-App (wie
-                // `RUSTYMAIL_TESTANBIETER`). Im ausgelieferten Programm liest
-                // niemand diese Variable.
+                // Ein Test-Bau fragt Anthropic nie selbst, sondern nur die
+                // Attrappe aus `RUSTYMAIL_TEST_ANTHROPIC`; ohne sie gibt es
+                // einen Fehler und keine Anfrage (#11762). Im ausgelieferten
+                // Programm liest niemand diese Variable.
                 #[cfg(feature = "test-support")]
-                if let Ok(adresse) = std::env::var("RUSTYMAIL_TEST_ANTHROPIC") {
+                {
+                    let adresse = testbau_anthropic_adresse(std::env::var(TESTBAU_ANTHROPIC).ok())?;
                     return Ok(Arc::new(Anthropic::mit_adresse(
                         &schluessel,
                         modell,
                         &adresse,
                     )?));
                 }
+                #[cfg(not(feature = "test-support"))]
                 Arc::new(Anthropic::neu(&schluessel, modell)?)
             }
             Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),

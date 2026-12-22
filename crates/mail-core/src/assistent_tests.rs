@@ -911,3 +911,44 @@ async fn einwilligung_verfaellt_wenn_das_ziel_wechselt() {
     assert!(!eingewilligt(), "wieder eingeschaltet");
     assert_eq!(claude.anzahl(), 0);
 }
+
+/// Ein Test-Bau spricht Anthropic nur über die Attrappe aus
+/// `RUSTYMAIL_TEST_ANTHROPIC`. Fehlt sie, gibt es einen klaren Fehler,
+/// und es geht keine Anfrage hinaus (#11762).
+#[test]
+fn testbau_ohne_attrappe_fragt_anthropic_nicht() {
+    assert_eq!(
+        testbau_anthropic_adresse(Some(" http://127.0.0.1:18471 ".into())).as_deref(),
+        Ok("http://127.0.0.1:18471")
+    );
+    for umgebung in [None, Some(String::new()), Some("   ".into())] {
+        match testbau_anthropic_adresse(umgebung.clone()) {
+            Err(Assistentfehler::Einrichtung { grund }) => {
+                assert!(grund.contains(TESTBAU_ANTHROPIC), "{grund}")
+            }
+            anderes => panic!("{umgebung:?}: {anderes:?}"),
+        }
+    }
+}
+
+/// Derselbe Schutz durch den Kern: Quelle Anthropic, Schlüssel und
+/// Einwilligung da, aber weder Attrappe noch Variable — der Auftrag endet
+/// mit dem Einrichtungsfehler, bevor irgendetwas hinausgeht.
+#[tokio::test]
+async fn testbau_zusammenfassen_ohne_attrappe_endet_vor_der_anfrage() {
+    // Vorbedingung: Der Testlauf selbst setzt die Variable nicht.
+    assert!(std::env::var(TESTBAU_ANTHROPIC).is_err());
+    let aufbau = aufbau(MAIL).await;
+    aufbau.kern.assistent_einschalten().expect("einschalten");
+    aufbau
+        .kern
+        .assistent_schluessel_setzen(SCHLUESSEL.into())
+        .expect("Schlüssel");
+    aufbau.einwilligen();
+    match aufbau.zusammenfassen().await {
+        Err(Assistentfehler::Einrichtung { grund }) => {
+            assert!(grund.contains(TESTBAU_ANTHROPIC), "{grund}")
+        }
+        anderes => panic!("{anderes:?}"),
+    }
+}
