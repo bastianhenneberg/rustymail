@@ -29,7 +29,7 @@ use crate::{Kanalhoerer, Schluesselbund, datenverzeichnis};
 pub(crate) const BEFEHL: &str = "nanohive-einrichten";
 
 /// Unter diesem Namen liegt der Schlüssel im Tresor.
-const KENNUNG: &str = "nanohive:zugang";
+pub(crate) const KENNUNG: &str = "nanohive:zugang";
 
 /// Der ganze Unterbefehl. `argumente` ist, was nach seinem Namen kommt.
 pub(crate) fn ausfuehren(
@@ -178,7 +178,7 @@ async fn verbinden(kern: &Kern, socket: &str, schluessel: &str) -> Result<(), Vo
     .await
 }
 
-fn ortsdatei(verzeichnis: &Path) -> PathBuf {
+pub(crate) fn ortsdatei(verzeichnis: &Path) -> PathBuf {
     verzeichnis.join("nanohive")
 }
 
