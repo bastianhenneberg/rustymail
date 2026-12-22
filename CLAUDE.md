@@ -25,9 +25,15 @@ Wer mehr aus dem Paket hierher holen will, braucht dafür eine Entscheidung, kei
 
 ## Sprache im Code
 
-Fachbegriffe deutsch, wie in den übrigen Peppermint-Paketen: `Ordner`,
-`Kopfzeilen`, `Flagge`, `Schlummer`, `Ergebnis`, `Fehler`. Technische
-Allgemeinbegriffe bleiben, wo sie herkommen (`Task`, `Element`, `uid`).
+**Englisch** (Bastian, 23.12.2026, weil RustyMail Open Source wird): Kisten, Bezeichner,
+Kommentare, Testnamen, Logmeldungen und Commit-Nachrichten. Die Wörter stehen in
+`docs/glossary.md`; ein neues Fachwort kommt dort hinein, bevor es im Code steht.
+Die Umstellung läuft in Schritten (#11774). Bis sie fertig ist, gibt es noch deutsche Namen;
+die werden nicht vermischt, sondern im jeweiligen Schritt ganz umbenannt.
+
+Was der Nutzer sieht, bleibt deutsch und kommt in Übersetzungen (Deutsch Vorgabe, dazu
+Englisch). Was gespeichert ist (Tabellen, Spalten, Schlüsselbund-Schlüssel, Dateinamen,
+serde-Namen), ändert sich nur mit einem Migrationsweg.
 
 ## Beim Arbeiten
 
