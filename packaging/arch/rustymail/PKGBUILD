@@ -6,7 +6,8 @@
 # daneben (rustymail-src.tar) und baut in einem frischen archlinux-Container.
 #
 # Dieses Paket bringt kein Podman, kein runsc, keine polkit-Regel und keine
-# Gruppe nanohive-app mit. Das kommt erst mit rustymail-ki.
+# Gruppe nanohive-app mit, und dabei bleibt es: Auf Arbeitsplätzen läuft
+# RustyMail allein, ohne lokales nanohive (Bastian, 22.12.2026).
 
 pkgname=rustymail
 # Wird von pkgver() aus der Cargo.toml des gebauten Commits überschrieben.

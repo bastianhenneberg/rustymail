@@ -6,8 +6,8 @@ Oberflächen.
 Diese App steht **für sich**. Sie hat nichts mit `peppermint/mailbox` zu tun:
 Das Paket bleibt, wo es ist, und bedient die Online-Produkte weiter. Hier gibt
 es keine Mitte, keine Zuweisung und keine Werkzeugleiste aus einem fremden
-System. Vorschläge und Gespräche aus nanohive zeigt die App nur an; KI steckt
-keine darin.
+System. Auf Arbeitsplätzen läuft RustyMail allein, ohne lokales nanohive
+(Bastian, 22.12.2026; Näheres in `CLAUDE.md`).
 
 ## Aufbau
 
@@ -18,17 +18,14 @@ crates/mail-proto    IMAP/SMTP und JMAP hinter EINEM Vertrag
 crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
-crates/mail-beweis   Absenderprüfung für Dienste: Beweist eine Mail ihre Herkunft?
+crates/mail-beweis   Absenderprüfung für nanohive-mail: Beweist eine Mail ihre Herkunft?
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
 crates/mail-abholer  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
-                     als Entwurf ablegen (für Dienste; ohne Kern und ohne Datenbank)
-crates/nanohive-zugang  Vorschläge aus nanohive lesen und ablehnen (Schnittstelle für Apps)
+                     als Entwurf ablegen (für nanohive-mail; ohne Kern und ohne Datenbank)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
 apps/desktop         GPUI-Oberfläche mit gpui-kit (Binary: `rustymail`): Linux, macOS, Windows aus einem Binary
-apps/kanal           Dienst ohne Fenster (Binary: `rustymail-kanal`, Linux): neue Mails an nanohive,
-                     freigegebene Antworten als Entwurf
 ```
 
 Der Desktop linkt `mail-core` direkt — eine FFI-Grenze gibt es nur zu Swift
@@ -185,24 +182,6 @@ hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
 das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
 Browser-Anmeldung haben kein Passwort und werden abgelehnt.
 
-```sh
-rustymail nanohive-einrichten <socket> <schluesseldatei>
-```
-
-Verbindet die App mit einem nanohive auf demselben Rechner (siehe „Vorschläge
-aus nanohive“). Den Schlüssel legt nanohive an:
-
-```sh
-nanohive key add rustymail-<rechner> --person <p> --may read,refuse --to <datei>
-rustymail nanohive-einrichten /run/nanohive-app/nanohive.sock <datei>
-```
-
-Der Befehl liest damit einmal die Vorschläge, legt den Schlüssel in den
-Schlüsselbund und überschreibt und löscht die Datei (Rechte 600, kein Verweis).
-Klappt die Verbindung nicht, ändert sich nichts, und die Datei bleibt. Wer
-RustyMail benutzt, muss in der Gruppe `nanohive-app` sein. Eine laufende App
-merkt die Einrichtung nach höchstens 30 Sekunden.
-
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die
@@ -280,7 +259,8 @@ cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads
 `mail_abholer::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
 Eingangs, auch nach langer Pause. Neben `neue_post` gibt es das, weil jenes
 beim ersten Abgleich schweigt und der Abgleich nur das neueste Fenster liest.
-Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert.
+Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert; benutzt
+wird es von nanohive-mail auf dem Server.
 
 Der Dienst hält eine `Eingangsstelle` und speichert sie selbst; die Datenbank
 der App bleibt unberührt. Sie trennt, bis wohin der Server befragt ist
@@ -321,8 +301,12 @@ beim Server; auf dem Gerät stehen sie.
 
 ## Abholen für Dienste: `mail-abholer` (#11681, #11720)
 
-Die Mail-Technik des Dienstes `rustymail-kanal` (nächster Abschnitt) als eigene
-Kiste, damit ein anderer Dienst sie nehmen kann, ohne den Kern mitzubauen. Sie
+Mail-Technik für einen Dienst ohne Fenster, als eigene Kiste, damit er sie
+nehmen kann, ohne den Kern mitzubauen. Heute ist das nanohive-mail auf dem
+Server: Es bindet `mail-abholer`, `mail-beweis` und `mail-proto` per git-rev
+ein, deren öffentliche Schnittstelle deshalb stabil bleibt. Gebaut wurde sie
+für den Dienst `rustymail-kanal`, der mit der lokalen nanohive-Anbindung am
+22.12.2026 entfernt wurde (#11755). Sie
 hängt an `mail-proto`, nicht an `mail-core` oder SQLite, und kennt nanohive
 nicht. `mail-core` benutzt sie, nicht umgekehrt. Über die FFI-Grenze geht nichts
 davon.
@@ -347,8 +331,7 @@ einmal in „Entwürfe“ beim Server, mit Signatur und Bezug. Die Message-ID is
 `nanohive-<Aktions-Id>@rustymail`; daran findet `liegt` sie nach einem Absturz
 wieder. Reißt die Verbindung beim Ablegen und der Entwurf ist nicht zu finden,
 ist das Ergebnis `Unklar`. Ein zweites Mal abgelegt wird nie. Gesendet wird hier
-nichts. Die Kiste baut nur Text; eine HTML-Signatur setzt `Kern::antwort_bauen`
-ein.
+nichts. Die Kiste baut nur Text.
 
 **Marke** (`marke.rs`). Sie sagt, welches Gerät ein Konto abholt, und liegt als
 private Notiz am Konto (IMAP METADATA, RFC 5464, Eintrag
@@ -373,185 +356,7 @@ und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
 - Ein Fehler heißt nie „aus“ und nie „kann nicht“. Dann wird nichts
   weitergereicht.
 
-Tests: in der Kiste selbst, dazu `crates/mail-core/tests/kanal_gegen_server.rs`
-mit eigenem GreenMail und einem Dovecot. Die Startbefehle stehen im Kopf der
-Datei.
-
-## Kanal zu nanohive: `rustymail-kanal` (#11682)
-
-Ein Dienst für den Rechner, auf dem nanohive läuft. Er reicht neue Mails des
-Eingangs an nanohive weiter und legt Antworten, die dort freigegeben wurden,
-als Entwurf ab. Er sendet nie, sortiert nie und fasst nur Eingang und
-„Entwürfe“ an. Jede Mail trägt die Kategorie `unsure`.
-
-```sh
-rustymail-kanal konto einrichten <datei>   # wie bei der Desktop-App, Rechte 600
-rustymail-kanal konto an <adresse> --empfangsserver <name> --schreiber stalwart
-rustymail-kanal status
-rustymail-kanal --help                     # alle Befehle
-```
-
-Jedes Konto ist zuerst **aus**. Aus heißt: nanohive kennt Adresse und Zustand,
-sonst nichts. Ab dem Einschalten gehen von jeder neuen Mail Absender, Betreff,
-Text (bis zur Grenze, die nanohive nennt) und Angaben zu den Anhängen hinaus,
-die Anhänge selbst nie. Was nanohive damit einem Agenten gibt, geht an das
-Claude-Modell bei Anthropic; `konto an` sagt das.
-
-- **`--empfangsserver`** ist der Name, mit dem sich der eigene Mailserver in
-  `Received` und `Authentication-Results` nennt. Nur was er bestätigt, beweist
-  einen Absender. Ohne ihn gilt keiner als bewiesen.
-- **`--schreiber`** sagt, welches Programm dieser Server ist, und gehört immer
-  dazu. Es gibt nur `stalwart`. Fehlt er oder ist er unbekannt, lehnt `konto an`
-  ab und ändert nichts. Der Dienst prüft allein mit `Headers::prove_by` aus
-  `mail-beweis`, nie mit `prove`: Das ließe sich auf einem Stalwart von jedem
-  täuschen, der dort ein Konto hat. Ein Bestand aus der Zeit vor `--schreiber`
-  läuft ohne Zutun weiter und beweist keinen Absender, auch wenn er einen
-  Empfangsserver nennt; `status` sagt es. Nachholen: `konto an` noch einmal mit
-  beiden Angaben. Nach dem Update öffnet eine ältere Fassung des Dienstes
-  `kanal.sqlite3` nicht mehr.
-
-  Der Beweis gilt nur, solange der Server so eingestellt ist. Keine Mail zeigt
-  es, wenn eine der Voraussetzungen fehlt:
-  - **`Authentication-Results` und `Received-SPF` auf jedem Listener, der
-    Fremde annimmt.** Die Vorgabe schreibt sie nur auf Port 25
-    (`local_port == 25`). Nimmt ein anderer Port fremde Mail ohne diese Zeilen
-    an, kann jeder Fremde sie fälschen, und DKIM hilft dagegen nicht.
-  - **`mustMatchSender` bleibt `true`** (Vorgabe). Signiert wird nach der Domain
-    im `MAIL FROM`. Dürfte ein Konto dort eine fremde oder leere Adresse nennen,
-    fehlte die Signatur trotz Schlüssel.
-  - **`dkimSignDomain` bleibt in der Vorgabe**: signieren für jeden angemeldeten
-    Absender einer lokalen Domain.
-  - **`addReceivedHeader` bleibt in der Vorgabe**, also aus für angemeldete
-    Absender. Das ist der Stand, für den diese Liste gilt: Der Schutz vor den
-    eigenen Konten hängt damit allein an DKIM. (Für alle Ports eingeschaltet,
-    verriete schon das `Received` des Servers jedes eigene Konto.)
-  - **Jede Domain mit Konten auf dem Server hat einen aktiven DKIM-Schlüssel.**
-    Sonst kann jedes ihrer Konten sich als beliebiger Absender ausgeben. Beim
-    Anlegen einer Domain und beim Wechsel eines Schlüssels also prüfen, und zwar
-    an einer zugestellten Mail: Kann Stalwart einen Schlüssel nicht laden,
-    stellt es ohne Signatur zu und schreibt den Fehler nur ins Log.
-
-  Die letzten vier soll der Wächter des Dienstes prüfen (#11694, noch nicht
-  gebaut); bis dahin nach jedem Stalwart-Update und jeder neuen Domain von Hand.
-  Die ersten drei stammen aus dem Quelltext von Stalwart 1.2.4 und sind nicht
-  am Server gemessen.
-- **Abschalten geht von jedem Gerät**, das die Marke löschen kann. Der Dienst
-  fragt sie vor jeder Runde und vor jeder Übergabe, auch vor jedem neuen
-  Versuch. Fehlt sie, schaltet er das Konto aus und schreibt sie nie von selbst
-  neu.
-- **Übernehmen** (`konto an --uebernehmen`, #11714). Das neue Gerät beginnt erst
-  nach **drei Minuten**: Eine Antwort auf die Frage nach der Marke gilt
-  höchstens 95 Sekunden, eine Übergabe dauert höchstens 60. Danach gibt das alte
-  sicher nichts mehr weiter; der Übersetzer prüft die Rechnung (`regeln.rs`, `abholer.rs`).
-  Gezählt wird die Wanduhr, denn `Instant` steht unter Linux im Ruhezustand
-  still. Dann holt der Dienst nach, was das alte Gerät offen ließ. Bei welcher
-  Mail niemand weiß, ob nanohive sie schon hat, gibt er sie nicht noch einmal
-  weiter; `status` nennt sie. Hinterließ das alte Gerät nichts, etwa in einer
-  Fassung vor #11714, gilt Vorhandenes als erledigt, und `status` sagt auch das.
-  Deshalb erst das alte Gerät aktualisieren, dann übernehmen.
-- **Ohne Marke** (Server ohne METADATA, jedes JMAP-Konto) schaltet `konto an`
-  nur mit `--ohne-marke` ein. Ein zweites Gerät merkt dort niemand. Was schon
-  läuft, läuft nach dem Update weiter; `status` warnt.
-- **Preis.** Eine Runde ohne Post kostet so viel wie vorher. Je Mail sind es
-  acht IMAP-Befehle statt vier: Marke fragen und Stand hinterlegen, jeweils mit
-  `CAPABILITY`. Ist nanohive nicht da, fragt der Dienst jede Sekunde.
-- **Genau einmal.** Eine Mail ist erst nach der Zusage von nanohive abgehakt;
-  bis dahin kommt sie mit derselben Id (SHA-256 der rohen Mail) wieder. Eine
-  Antwort wird höchstens einmal abgelegt. Stirbt der Dienst dabei, sieht er
-  beim Start nach; liegt kein Entwurf da, meldet er `unknown`.
-- **Im Journal** steht je übergebener Mail eine Zeile mit ihrer Prüfsumme, nie
-  etwas aus der Mail. Kommt eine Runde 20 Minuten lang nicht voran, etwa weil
-  nanohive nicht antwortet, steht dort eine Warnung mit dem Schritt, und die
-  Runde beginnt neu. Abgehakt ist dadurch nichts.
-- **Beiseite** kommt, was nanohive ablehnt, was der Server nach fünf Versuchen
-  nicht herausgibt und was größer als 64 MiB ist. Es bleibt im Postfach,
-  `status` nennt es.
-- **Nur Konten mit Passwort.** Die Browser-Anmeldung braucht einen Menschen.
-
-Im Datenverzeichnis (`/var/lib/rustymail-kanal`, 0700) liegen die Datenbank des
-Kerns, `kanal.sqlite3` mit allem, was der Dienst sich merkt, und `tresor/` mit
-den Passwörtern. Mails liegen dort nicht, nur Prüfsummen und was eine Antwort
-braucht (Empfänger, Betreff, Bezug; 90 Tage).
-
-**Einrichten** (als root; `paket/rustymail-kanal.service` liegt bei):
-
-```sh
-useradd --system --home-dir /var/lib/rustymail-kanal --shell /usr/bin/nologin rustymail-kanal
-install -m 755 rustymail-kanal /usr/local/bin/
-install -m 644 apps/kanal/paket/rustymail-kanal.service /etc/systemd/system/
-systemctl enable --now rustymail-kanal     # legt das Datenverzeichnis an
-sudo -u rustymail-kanal rustymail-kanal konto einrichten <datei>
-```
-
-Die Kontodatei muss dem Benutzer `rustymail-kanal` gehören, sonst kann er sie
-nicht lesen. Alle Befehle laufen unter ihm; als jemand anderes brechen sie ab.
-
-nanohive braucht dazu `apps/kanal/channel.toml` und `serve --channels`. Solange
-es fehlt, wartet der Dienst.
-
-**Prüfen.** `cargo test -p rustymail-kanal` lässt den ganzen Dienst gegen ein
-gespieltes nanohive laufen, das jede Anfrage gegen
-`tests/daten/openapi.json` prüft, eine Kopie aus nanohive 0.10.0.
-`apps/kanal/scripts/gegen-greenmail.sh` lässt ihn gegen nanohives eigenen
-Prüfstand laufen (`nanohive channel test`); dafür braucht es das Programm
-`nanohive`, docker oder podman und openssl. `apps/kanal/scripts/gegen-dovecot.sh`
-lässt zwei Geräte am selben Postfach eines echten Dovecot übernehmen, mitten in
-einer Runde und nach einem Ruhezustand; das dauert gut drei Minuten.
-
-## Vorschläge aus nanohive in der App (#11715, #11716)
-
-Ein Agent in nanohive schlägt vor, ein Mensch entscheidet. Die App zeigt die
-Vorschläge vollständig und kann sie **ablehnen**. Freigeben geht zurzeit nur mit
-`hive`. Eine Oberfläche gibt es bisher nur auf dem Desktop.
-
-- **Nur auf demselben Rechner, der Desktop nur über den Unix-Socket.** Läuft
-  nanohive nicht, kann jedes Programm auf seinem Port lauschen und bekäme den
-  Schlüssel mit der ersten Anfrage. Antwortet der Socket nicht, heißt es
-  deshalb „nanohive ist nicht erreichbar“; auf `127.0.0.1` weicht die App nie
-  aus. `crates/nanohive-zugang` könnte auch einen Port, für Systeme, auf denen
-  nanohive in einer VM läuft; benutzt wird das nirgends.
-- **Entschieden wird nur über das Gezeigte.** Der Kern rechnet die Prüfsumme
-  (`digest`, SHA-256 über RFC 8785) aus den gezeigten Angaben nach. Passt sie
-  nicht oder hat sich der Vorschlag seit dem Anzeigen geändert, geht keine
-  Entscheidung durch. Auf dem Desktop bleibt der gelesene Text dann stehen, bis
-  jemand „Neue Fassung ansehen“ drückt.
-- **Immer reiner Text.** Unsichtbare Zeichen stehen ausgeschrieben da
-  (`<U+200B>`). Eine Oberfläche macht aus keinem dieser Texte HTML oder einen
-  Verweis und setzt den Wert jedes Feldes in einen eigenen Rahmen.
-- **Bekannte Aktionen auf Deutsch, nur in der Anzeige** (#11727). Was eine
-  Aktion tut und wie ihre Felder heißen, schreibt der Kanal in sein Manifest,
-  und unser Kanal `mail` schreibt Englisch. `nanohive_zugang::deutsch`
-  übersetzt nur, was **wörtlich** dem Manifest entspricht. Weicht ein Wort ab,
-  steht nanohives Text da: Ein Kanal, der sich `mail` nennt und unter `draft`
-  etwas anderes beschreibt, bekommt keine beruhigende deutsche Beschreibung.
-  Die Prüfsumme rechnet über die englischen Daten. Ein Test hält fest, dass
-  die englischen Texte so in `apps/kanal/channel.toml` stehen.
-- **Nur im Arbeitsspeicher.** Ist nanohive weg, steht der letzte Stand da und
-  `Vorschlagsliste::stoerung` sagt es als deutscher Satz. Was die Technik dazu
-  sagt (oft englisch), steht getrennt in `stoerung_technik` bzw.
-  `Vorschlagsfehler::technik()`. Der Desktop zeigt es nur unter „Details“.
-  Vorgemerkt wird nichts.
-
-Ablauf in `crates/mail-core/src/vorschlaege.rs`: `nanohive_verbinden`, dann
-`vorschlaege_abgleichen` im Takt (nanohive meldet sich noch nicht von selbst);
-bei `Ereignis::VorschlaegeGeaendert` liest die Oberfläche `vorschlaege` und
-`vorschlag(id)`. Den Schlüssel bringt die Plattform mit; der Kern legt ihn
-nirgends ab.
-
-**Desktop** (`apps/desktop/src/vorschlaege.rs`): Der Eintrag „Vorschläge“ steht
-mit der Zahl der wartenden über den Konten, sobald nanohive eingerichtet ist,
-vorher nicht. Gelesen wird alle 30 Sekunden und beim Öffnen. Ist nanohive weg,
-steht das nur in diesem Bereich. Der Schlüssel liegt im Schlüsselbund, der Pfad
-des Sockets in `<Datenverzeichnis>/nanohive`; beides legt
-`rustymail nanohive-einrichten` an (`nanohive_einrichten.rs`).
-
-`spec/` in der Kiste enthält Kopien aus nanohive; ihr Stand steht dort im
-README. Das gespielte nanohive (Feature `attrappe`, nur für Tests) prüft jede
-Anfrage dagegen. Zum Ansehen der Oberfläche läuft es auch für sich:
-
-```sh
-cargo run -p nanohive-zugang --features attrappe --example gespielt -- <socket> <schluesseldatei>
-```
+Tests: in der Kiste selbst.
 
 ## Formatiert schreiben (#11452)
 
@@ -676,9 +481,6 @@ und bei 200 Zeilen sind das 200 Grenzübertritte für einen Bildschirm.
 **Zugangsdaten nie im Kern.** Passwörter und Token liegen im Tresor der
 Plattform — iOS Keychain, Android Keystore, auf Linux der Secret Service. Der
 Kern bekommt sie für die Dauer einer Verbindung über das `Tresor`-Merkmal.
-Ausnahme ist der Dienst `rustymail-kanal`: Er hat keine Sitzung und damit keinen
-Secret Service; seine Passwörter sind Dateien mit 0600, die nur sein eigener
-Benutzer lesen kann.
 
 **TLS über rustls + rustls-platform-verifier.** Nicht `native-tls`: das zieht
 OpenSSL in jedes Kreuzkompilat für iOS und Android.

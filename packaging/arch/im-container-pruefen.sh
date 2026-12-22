@@ -25,7 +25,7 @@ erwarte() {
 }
 echo "== Unterbefehle ohne Display"
 erwarte 2 rustymail konto-einrichten
-erwarte 2 rustymail nanohive-trennen zu-viel
+erwarte 2 rustymail konto-passwort
 erwarte 1 rustymail konto-einrichten /gibt/es/nicht.toml
 echo "== ldd /usr/bin/rustymail"
 ldd /usr/bin/rustymail
