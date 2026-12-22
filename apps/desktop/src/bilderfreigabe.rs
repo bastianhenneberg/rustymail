@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{Bilderfreigabe, Bilderstand, NachrichtAnsicht};
 
-use crate::{Postfach, Symbol, aus_dem_netz, leise, ueberschrift, werkzeug};
+use crate::{Postfach, Symbol, aus_dem_netz, leise, werkzeug};
 
 #[derive(Default)]
 pub(crate) struct Bilderfreigaben {
@@ -230,16 +230,10 @@ impl Postfach {
         Some(leiste.child(knoepfe))
     }
 
-    /// Der Abschnitt in den Einstellungen. Gilt für alle Konten auf diesem
-    /// Gerät, deshalb bei der Darstellung und nicht im Formular eines Kontos.
+    /// Die Liste in den Einstellungen unter „Lesen“. Gilt für alle Konten
+    /// auf diesem Gerät, deshalb nicht im Formular eines Kontos.
     pub(crate) fn bilderfreigaben_zeigen(&self, cx: &mut Context<Self>) -> Div {
-        let mut abschnitt = v_flex()
-            .gap_1()
-            .mt_4()
-            .pt_4()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(ueberschrift("Bilder automatisch laden", cx));
+        let mut abschnitt = v_flex().gap_1();
         for (nummer, absender) in self.bilderfreigaben.absender.iter().enumerate() {
             let entfernen = absender.clone();
             abschnitt = abschnitt.child(
