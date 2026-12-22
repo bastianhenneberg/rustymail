@@ -1,0 +1,51 @@
+//! Der Postfachassistent auf diesem Gerät.
+//!
+//! [`Quelle`] ist die Schnittstelle: Ein Auftrag und ein Gespräch gehen
+//! hinein, ein geprüfter [`Vorschlag`] kommt heraus. Dahinter stehen hier
+//! zwei Umsetzungen, die beide das Modell selbst fragen:
+//!
+//! - [`Anthropic`]: die Messages-API mit dem eigenen API-Schlüssel, direkt
+//!   über reqwest. Vorgabemodell [`Anthropic::VORGABEMODELL`].
+//! - [`Ollama`]: ein **schon laufendes** Ollama unter einer Adresse, die der
+//!   Mensch eingibt. Die App startet nichts, installiert nichts und lädt
+//!   kein Modell herunter.
+//!
+//! Eine Server-Quelle (nanohive über Hive Mind) kommt später und muss nur
+//! dasselbe Merkmal erfüllen. Form, Anweisungen und Prüfung kommen für alle
+//! aus `mail-assistent`; keine Quelle darf an der Prüfung vorbei.
+//!
+//! Wiederholt wird nicht: Ein Fehler geht mit seinem Grund (bei 429 mit der
+//! Wartezeit) zur Oberfläche, und der Mensch drückt erneut.
+
+mod anthropic;
+mod fehler;
+mod klient;
+mod ollama;
+
+use async_trait::async_trait;
+use mail_assistent::{Anfrage, Auftrag, Mailinhalt, Vorschlag};
+
+pub use anthropic::Anthropic;
+pub use fehler::Assistentfehler;
+pub use ollama::{Adresshinweis, Ollama, Ollamaadresse, ollama_adresse_pruefen};
+
+/// Wo der Assistent denkt. Jede Umsetzung bekommt dieselbe Eingabe und
+/// muss einen nach `mail_assistent::pruefen` geprüften Vorschlag liefern.
+#[async_trait]
+pub trait Quelle: Send + Sync {
+    async fn bearbeiten(
+        &self,
+        auftrag: &Auftrag,
+        mail: &Mailinhalt,
+    ) -> Result<Vorschlag, Assistentfehler>;
+}
+
+/// Die Anfrage mit einer frischen, zufälligen Kennung für die Marken.
+/// Prüft auch, ob das Gespräch zu lang ist — vor jedem Netzzugriff.
+pub(crate) fn vorbereiten(
+    auftrag: &Auftrag,
+    mail: &Mailinhalt,
+) -> Result<Anfrage, Assistentfehler> {
+    let kennung = uuid::Uuid::new_v4().simple().to_string();
+    Ok(mail_assistent::anfrage(auftrag, mail, &kennung)?)
+}

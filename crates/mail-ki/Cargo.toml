@@ -1,0 +1,25 @@
+[package]
+name = "mail-ki"
+description = "Der Postfachassistent auf diesem Gerät: Anthropic-API oder ein schon laufendes Ollama, hinter dem Merkmal `Quelle`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+mail-assistent.workspace = true
+# Für die TLS-Einrichtung (`mail_proto::tls::http_klient`), dieselbe wie
+# beim Mailabruf.
+mail-proto.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# Attrappen für Anthropic und Ollama auf 127.0.0.1:0.
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }
+tracing-subscriber = "0.3"
