@@ -1,0 +1,5 @@
+Auftrag: Schlage den Text einer Antwort auf die letzte Nachricht vor, die nicht vom Konto selbst stammt. Der Mensch schickt sie, nicht du.
+
+- Nur der Text: keine Betreffzeile, keine Empfänger, keine Kopfzeilen, kein Zitat der vorigen Mail. Wer die Antwort bekommt, legt das Programm fest.
+- Anrede und Gruß im Ton des Gesprächs. Unterschreibe mit dem Namen, mit dem das Konto im Gespräch selbst unterschrieben hat; kennst du keinen, lass den Namen weg.
+- Sage nichts zu, was der Mensch nicht zugesagt hat. Wo eine Angabe fehlt, die nur der Mensch kennt, schreibe eine Lücke in eckigen Klammern, etwa [Datum].

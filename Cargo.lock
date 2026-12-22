@@ -4945,6 +4945,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mail-assistent"
+version = "0.1.0"
+dependencies = [
+ "nanohive-zugang",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mail-beweis"
 version = "0.1.0"
 

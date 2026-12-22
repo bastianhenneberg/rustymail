@@ -1,0 +1,18 @@
+[package]
+name = "mail-assistent"
+description = "Was der Postfachassistent bekommt und zurückgibt: Form, Prüfung, Anweisungen. Ohne Netz, ohne Kern, ohne Datenbank."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Nur serde, serde_json und thiserror: nanohive soll diese Kiste beziehen
+# können wie heute `mail-abholer`, ohne Netz, Kern oder SQLite mitzubauen.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# Nur für den Vergleich der Liste unsichtbarer Zeichen (tests/anzeige.rs).
+nanohive-zugang.workspace = true
