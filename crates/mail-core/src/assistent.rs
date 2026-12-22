@@ -1,0 +1,728 @@
+//! Der Postfachassistent im Kern: Einstellung, Schlüssel, Einwilligung je
+//! Konto und die drei Aufträge (zusammenfassen, Antwort vorschlagen, Ordner
+//! vorschlagen).
+//!
+//! Die App fragt das Modell selbst (Bastian, 22.12.2026). Was hinausgeht,
+//! baut und prüft `mail-assistent`; wer gefragt wird, steht hinter dem
+//! Merkmal [`mail_ki::Quelle`]. Ein Vorschlag ist nur Text: Er sendet nichts,
+//! verschiebt nichts und nennt keine Empfänger. Eine Antwort landet erst
+//! über die Oberfläche in „Entwürfe“, gesendet wird nur auf Knopfdruck.
+//!
+//! Ohne Einwilligung für das Konto geht **keine** Anfrage hinaus, und das
+//! ist ein Fehler, keine leere Antwort. Der Zustand je Gespräch (läuft,
+//! liegt vor, Fehler) lebt nur im Arbeitsspeicher, nie in der Datenbank
+//! oder im Protokoll.
+//!
+//! Dieser Block ist (noch) nicht über FFI exportiert. Die Typen tragen ihre
+//! UniFFI-Ableitungen schon, damit B2 nur das Exportieren bleibt.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use mail_assistent::{Auftrag, Mailinhalt, Nachricht};
+use mail_ki::{Anthropic, Ollama, Quelle};
+use thiserror::Error;
+
+use crate::ansicht::{NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle};
+use crate::kern::{Kern, jetzt_ms, zerlege};
+
+/// Unter dieser Kennung liegt der API-Schlüssel für Anthropic im Tresor.
+pub const TRESOR_ANTHROPIC: &str = "assistent:anthropic";
+
+/// Woher der Assistent seine Vorschläge holt. Gilt für alle Konten.
+///
+/// Eine Variante je Anbieter, jede mit ihren eigenen Angaben und, falls sie
+/// einen braucht, ihrem eigenen Tresor-Eintrag ([`Self::tresorkennung`]).
+/// Ein weiterer Anbieter (ein lokal angemeldetes Programm ohne
+/// Tresor-Eintrag, Codex …) wird eine weitere Variante, ohne Umbau und ohne
+/// neue Wanderung (`quelle` ist in der Datenbank ein freier Name).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Assistentquelle {
+    Aus,
+    /// Die Messages-API mit dem eigenen API-Schlüssel.
+    Anthropic {
+        modell: String,
+    },
+    /// Ein schon laufendes Ollama unter einer frei gewählten Adresse.
+    Ollama {
+        adresse: String,
+        modell: String,
+    },
+}
+
+impl Assistentquelle {
+    /// Was beim ersten Einschalten gilt.
+    pub fn vorgabe() -> Self {
+        Self::Anthropic {
+            modell: Anthropic::VORGABEMODELL.into(),
+        }
+    }
+
+    /// Der Tresor-Eintrag dieser Quelle, falls sie einen braucht.
+    pub fn tresorkennung(&self) -> Option<&'static str> {
+        match self {
+            Self::Anthropic { .. } => Some(TRESOR_ANTHROPIC),
+            Self::Aus | Self::Ollama { .. } => None,
+        }
+    }
+}
+
+/// Was die Einstellung zu einer Ollama-Adresse anzeigt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Ollamaangabe {
+    /// So, wie sie gespeichert wird.
+    pub adresse: String,
+    /// Ein sachlicher Hinweis bei `http://` außerhalb dieses Rechners. Keine
+    /// Sperre.
+    pub hinweis: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Assistentauftrag {
+    Zusammenfassen,
+    Antworten,
+    Ordner,
+}
+
+/// Ein Ordner, in den das Gespräch nach Ansicht des Modells gehört. Es
+/// gibt ihn: Gewählt wird nur aus der Liste, die das Konto hat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Ordnervorschlag {
+    pub ordner_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Assistentstand {
+    Laeuft,
+    Zusammenfassung { text: String },
+    Antwort { text: String },
+    Ordner { vorschlag: Ordnervorschlag },
+    Fehler { meldung: String },
+}
+
+/// Der Stand eines Gesprächs, je Auftrag. `None`: nie verlangt (oder
+/// vergessen).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Assistentlage {
+    pub zusammenfassung: Option<Assistentstand>,
+    pub antwort: Option<Assistentstand>,
+    pub ordner: Option<Assistentstand>,
+}
+
+/// Was schiefgehen kann, mit deutschem Text für die Oberfläche. Kein Text
+/// enthält je den Schlüssel, die Mail oder die Antwort des Modells.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Error))]
+pub enum Assistentfehler {
+    #[error("Der Assistent ist ausgeschaltet.")]
+    Aus,
+    #[error("Für dieses Konto ist der Assistent nicht freigegeben.")]
+    KeineEinwilligung { konto_id: String },
+    #[error("Für dieses Gespräch läuft der Auftrag schon.")]
+    Laeuft,
+    #[error("Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte.")]
+    KeinOrdner,
+    #[error("Das Gespräch ist nicht lesbar: {grund}")]
+    Mail { grund: String },
+    #[error("Der lokale Speicher dieser App ist nicht lesbar: {grund}")]
+    Speicher { grund: String },
+    #[error("Der Tresor ist nicht erreichbar: {grund}")]
+    Tresor { grund: String },
+    #[error("Für Anthropic ist kein API-Schlüssel hinterlegt.")]
+    KeinSchluessel,
+    #[error("Anthropic hat den API-Schlüssel abgelehnt.")]
+    SchluesselAbgelehnt,
+    #[error("Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht.")]
+    KeinGuthaben,
+    #[error("Zu viele Anfragen an das Modell. Bitte etwas später noch einmal.")]
+    ZuVieleAnfragen { erneut_in_s: Option<u64> },
+    #[error("Das Modell „{modell}“ gibt es bei Anthropic nicht (oder nicht für dieses Konto).")]
+    ModellNichtGefunden { modell: String },
+    #[error("Das Modell hat abgelehnt.")]
+    Abgelehnt,
+    #[error("Das Modell hat seine Antwort nicht zu Ende geschrieben.")]
+    Abgebrochen,
+    #[error("Die Antwort des Modells ist unbrauchbar: {grund}")]
+    Unbrauchbar { grund: String },
+    #[error(
+        "Das Gespräch ist zu lang für den Assistenten ({zeichen} Zeichen, höchstens {grenze})."
+    )]
+    ZuLang { zeichen: u64, grenze: u64 },
+    #[error("Ollama läuft nicht unter {adresse}.")]
+    OllamaNichtErreichbar { adresse: String },
+    #[error("Modell {modell} ist nicht geladen.")]
+    ModellNichtGeladen { modell: String },
+    #[error("„{adresse}“ ist keine Adresse für Ollama (etwa http://127.0.0.1:11434).")]
+    AdresseUngueltig { adresse: String },
+    #[error("Keine Verbindung zum Modell: {grund}")]
+    Netz { grund: String },
+    #[error("Das Modell hat nicht innerhalb von {sekunden} Sekunden geantwortet.")]
+    Zeitueberschreitung { sekunden: u64 },
+    #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
+    Dienst { status: u16 },
+    #[error("Der Assistent ist nicht einrichtbar: {grund}")]
+    Einrichtung { grund: String },
+}
+
+impl From<mail_ki::Assistentfehler> for Assistentfehler {
+    fn from(fehler: mail_ki::Assistentfehler) -> Self {
+        use mail_ki::Assistentfehler as Ki;
+        match fehler {
+            Ki::KeinSchluessel => Self::KeinSchluessel,
+            Ki::SchluesselAbgelehnt => Self::SchluesselAbgelehnt,
+            Ki::KeinGuthaben => Self::KeinGuthaben,
+            Ki::ZuVieleAnfragen { erneut_in_s } => Self::ZuVieleAnfragen { erneut_in_s },
+            Ki::ModellNichtGefunden { modell } => Self::ModellNichtGefunden { modell },
+            Ki::Abgelehnt => Self::Abgelehnt,
+            Ki::Abgebrochen => Self::Abgebrochen,
+            Ki::Unbrauchbar { grund } => Self::Unbrauchbar { grund },
+            Ki::ZuLang { zeichen, grenze } => Self::ZuLang {
+                zeichen: zeichen as u64,
+                grenze: grenze as u64,
+            },
+            Ki::OllamaNichtErreichbar { adresse } => Self::OllamaNichtErreichbar { adresse },
+            Ki::ModellNichtGeladen { modell } => Self::ModellNichtGeladen { modell },
+            Ki::AdresseUngueltig { adresse } => Self::AdresseUngueltig { adresse },
+            Ki::Netz { grund } => Self::Netz { grund },
+            Ki::Zeitueberschreitung { sekunden } => Self::Zeitueberschreitung { sekunden },
+            Ki::Dienst { status } => Self::Dienst { status },
+            Ki::Einrichtung { grund } => Self::Einrichtung { grund },
+        }
+    }
+}
+
+fn speicherfehler(fehler: impl std::fmt::Display) -> Assistentfehler {
+    Assistentfehler::Speicher {
+        grund: fehler.to_string(),
+    }
+}
+
+fn mailfehler(fehler: crate::Fehler) -> Assistentfehler {
+    Assistentfehler::Mail {
+        grund: fehler.to_string(),
+    }
+}
+
+/// Der Zustand je Gespräch und Auftrag, nur im Arbeitsspeicher.
+#[derive(Default)]
+pub(crate) struct Assistentbuch {
+    lage: Mutex<HashMap<Schluessel, Assistentstand>>,
+    /// Tests: Anthropic gegen eine Attrappe statt gegen die echte API.
+    #[cfg(test)]
+    pub(crate) anthropic_adresse: Mutex<Option<String>>,
+}
+
+/// Konto, Gespräch, Auftrag. Die Kennung eines Gesprächs gilt über Ordner
+/// hinweg (`threading::gruppieren`), also nicht je Ordner.
+type Schluessel = (String, String, Assistentauftrag);
+
+impl Assistentbuch {
+    fn lage(&self) -> MutexGuard<'_, HashMap<Schluessel, Assistentstand>> {
+        // Ein Eintrag wird immer als Ganzes gesetzt; halb ist er nie.
+        self.lage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Hält „läuft“ für einen Auftrag. Bricht der Aufruf ab (die Oberfläche
+/// verwirft ihn), räumt der Wächter den Eintrag weg; sonst bliebe das
+/// Gespräch für immer „läuft“.
+struct Lauf<'a> {
+    buch: &'a Assistentbuch,
+    schluessel: Schluessel,
+    fertig: bool,
+}
+
+impl<'a> Lauf<'a> {
+    fn beginnen(buch: &'a Assistentbuch, schluessel: Schluessel) -> Result<Self, Assistentfehler> {
+        let mut lage = buch.lage();
+        if lage.get(&schluessel) == Some(&Assistentstand::Laeuft) {
+            return Err(Assistentfehler::Laeuft);
+        }
+        lage.insert(schluessel.clone(), Assistentstand::Laeuft);
+        Ok(Self {
+            buch,
+            schluessel,
+            fertig: false,
+        })
+    }
+
+    fn ende(mut self, stand: Assistentstand) {
+        self.buch.lage().insert(self.schluessel.clone(), stand);
+        self.fertig = true;
+    }
+}
+
+impl Drop for Lauf<'_> {
+    fn drop(&mut self) {
+        if !self.fertig {
+            self.buch.lage().remove(&self.schluessel);
+        }
+    }
+}
+
+/// Was ein Auftrag zurückgibt.
+enum Ausbeute {
+    Text(String),
+    Ordner(Ordnervorschlag),
+}
+
+/// Die Nachrichten des Gesprächs, wie der Assistent sie sieht: Absender,
+/// Datum, Betreff, Text, ob vom Konto selbst, und von den Anhängen nur die
+/// Namen (eingebettete Bilder nicht).
+fn mailinhalt(nachrichten: &[NachrichtAnsicht]) -> Mailinhalt {
+    Mailinhalt {
+        nachrichten: nachrichten
+            .iter()
+            .map(|nachricht| Nachricht {
+                absender_name: nachricht.von.name.clone(),
+                absender_adresse: nachricht.von.adresse.clone(),
+                datum_ms: nachricht.gesendet_am,
+                betreff: nachricht.betreff.clone(),
+                text: nachricht.koerper_text(),
+                von_mir: nachricht.von_mir,
+                anhaenge: nachricht
+                    .anhaenge
+                    .iter()
+                    .filter(|anhang| !anhang.inline)
+                    .map(|anhang| anhang.dateiname.clone())
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// Die Ordner, die zur Wahl stehen: alle außer Entwürfe, Gesendet,
+/// Papierkorb und dem Ordner, in dem das Gespräch gerade liegt.
+fn zur_wahl(ordner: Vec<OrdnerAnsicht>, jetzt_in: &str) -> Vec<OrdnerAnsicht> {
+    ordner
+        .into_iter()
+        .filter(|ordner| {
+            !matches!(
+                ordner.rolle,
+                Ordnerrolle::Entwuerfe | Ordnerrolle::Gesendet | Ordnerrolle::Papierkorb
+            ) && ordner.id != jetzt_in
+        })
+        .collect()
+}
+
+impl Kern {
+    // --- Einstellung -------------------------------------------------------
+
+    /// Die gewählte Quelle. Nie eingestellt (oder ein Name, den diese
+    /// Fassung nicht kennt): aus.
+    pub fn assistent_einstellung(&self) -> Result<Assistentquelle, Assistentfehler> {
+        let zeile = self
+            .speicher()
+            .map_err(mailfehler)?
+            .assistent()
+            .map_err(speicherfehler)?;
+        let Some(zeile) = zeile else {
+            return Ok(Assistentquelle::Aus);
+        };
+        let modell = zeile.modell.unwrap_or_default();
+        Ok(match zeile.quelle.as_str() {
+            "anthropic" => Assistentquelle::Anthropic { modell },
+            "ollama" => Assistentquelle::Ollama {
+                adresse: zeile.ollama_adresse.unwrap_or_default(),
+                modell,
+            },
+            _ => Assistentquelle::Aus,
+        })
+    }
+
+    /// Setzt die Quelle und gibt zurück, was gespeichert wurde. Die
+    /// Ollama-Adresse wird geprüft und vereinheitlicht; jede ist erlaubt.
+    /// Ein leeres Anthropic-Modell wird das Vorgabemodell.
+    pub fn assistent_einstellen(
+        &self,
+        quelle: Assistentquelle,
+    ) -> Result<Assistentquelle, Assistentfehler> {
+        let quelle = match quelle {
+            Assistentquelle::Aus => Assistentquelle::Aus,
+            Assistentquelle::Anthropic { modell } => {
+                let modell = modell.trim();
+                Assistentquelle::Anthropic {
+                    modell: if modell.is_empty() {
+                        Anthropic::VORGABEMODELL.into()
+                    } else {
+                        modell.into()
+                    },
+                }
+            }
+            Assistentquelle::Ollama { adresse, modell } => {
+                let adresse = mail_ki::ollama_adresse_pruefen(&adresse)?.adresse;
+                let modell = modell.trim();
+                if modell.is_empty() {
+                    return Err(Assistentfehler::Einrichtung {
+                        grund: "für Ollama ist kein Modell gewählt".into(),
+                    });
+                }
+                Assistentquelle::Ollama {
+                    adresse,
+                    modell: modell.into(),
+                }
+            }
+        };
+        let speicher = self.speicher().map_err(mailfehler)?;
+        // Die Ollama-Adresse bleibt beim Wechsel stehen, damit man
+        // zurückwechseln kann.
+        let alte_adresse = speicher
+            .assistent()
+            .map_err(speicherfehler)?
+            .and_then(|zeile| zeile.ollama_adresse);
+        let zeile = match &quelle {
+            Assistentquelle::Aus => mail_store::Assistentzeile {
+                quelle: "aus".into(),
+                modell: None,
+                ollama_adresse: alte_adresse,
+            },
+            Assistentquelle::Anthropic { modell } => mail_store::Assistentzeile {
+                quelle: "anthropic".into(),
+                modell: Some(modell.clone()),
+                ollama_adresse: alte_adresse,
+            },
+            Assistentquelle::Ollama { adresse, modell } => mail_store::Assistentzeile {
+                quelle: "ollama".into(),
+                modell: Some(modell.clone()),
+                ollama_adresse: Some(adresse.clone()),
+            },
+        };
+        speicher.assistent_sichern(&zeile).map_err(speicherfehler)?;
+        Ok(quelle)
+    }
+
+    /// Schaltet ein: Ist der Assistent aus, gilt danach
+    /// [`Assistentquelle::vorgabe`]. Sonst bleibt die Wahl.
+    pub fn assistent_einschalten(&self) -> Result<Assistentquelle, Assistentfehler> {
+        match self.assistent_einstellung()? {
+            Assistentquelle::Aus => self.assistent_einstellen(Assistentquelle::vorgabe()),
+            gewaehlt => Ok(gewaehlt),
+        }
+    }
+
+    /// Für die Einstellung: die Adresse, wie sie gespeichert würde, und der
+    /// Hinweis dazu.
+    pub fn assistent_ollama_pruefen(
+        &self,
+        adresse: String,
+    ) -> Result<Ollamaangabe, Assistentfehler> {
+        let geprueft = mail_ki::ollama_adresse_pruefen(&adresse)?;
+        Ok(Ollamaangabe {
+            adresse: geprueft.adresse,
+            hinweis: geprueft.hinweis.map(|hinweis| hinweis.to_string()),
+        })
+    }
+
+    /// Die Modelle, die das Ollama unter `adresse` kennt (`/api/tags`). Lädt
+    /// nichts.
+    pub async fn assistent_ollama_modelle(
+        &self,
+        adresse: String,
+    ) -> Result<Vec<String>, Assistentfehler> {
+        Ok(Ollama::neu(&adresse, "")?.modelle().await?)
+    }
+
+    // --- Schlüssel ---------------------------------------------------------
+
+    /// Legt den API-Schlüssel für Anthropic in den Tresor, nie in die
+    /// Datenbank.
+    pub fn assistent_schluessel_setzen(&self, schluessel: String) -> Result<(), Assistentfehler> {
+        let schluessel = schluessel.trim();
+        if schluessel.is_empty() {
+            return Err(Assistentfehler::KeinSchluessel);
+        }
+        self.tresor
+            .schreib(TRESOR_ANTHROPIC.into(), schluessel.into())
+            .map_err(|fehler| Assistentfehler::Tresor {
+                grund: fehler.to_string(),
+            })
+    }
+
+    pub fn assistent_schluessel_loeschen(&self) -> Result<(), Assistentfehler> {
+        self.tresor
+            .loesche(TRESOR_ANTHROPIC.into())
+            .map_err(|fehler| Assistentfehler::Tresor {
+                grund: fehler.to_string(),
+            })
+    }
+
+    /// Ob ein Schlüssel hinterlegt ist. Den Schlüssel selbst gibt der Kern
+    /// nicht heraus.
+    pub fn assistent_schluessel_vorhanden(&self) -> Result<bool, Assistentfehler> {
+        Ok(self.anthropic_schluessel()?.is_some())
+    }
+
+    fn anthropic_schluessel(&self) -> Result<Option<String>, Assistentfehler> {
+        Ok(self
+            .tresor
+            .lies(TRESOR_ANTHROPIC.into())
+            .map_err(|fehler| Assistentfehler::Tresor {
+                grund: fehler.to_string(),
+            })?
+            .filter(|schluessel| !schluessel.trim().is_empty()))
+    }
+
+    // --- Einwilligung ------------------------------------------------------
+
+    /// Seit wann (ms seit 1970) die Mails dieses Kontos an die gewählte
+    /// Quelle gehen dürfen; `None`: nicht.
+    pub fn assistent_einwilligung(&self, konto_id: String) -> Result<Option<i64>, Assistentfehler> {
+        self.speicher()
+            .map_err(mailfehler)?
+            .assistent_einwilligung(&konto_id)
+            .map_err(speicherfehler)
+    }
+
+    /// Ein- oder ausschalten für ein Konto. Gibt den neuen Stand zurück.
+    pub fn assistent_einwilligen(
+        &self,
+        konto_id: String,
+        ja: bool,
+    ) -> Result<Option<i64>, Assistentfehler> {
+        {
+            let speicher = self.speicher().map_err(mailfehler)?;
+            if ja {
+                speicher.assistent_einwilligen(&konto_id, jetzt_ms())
+            } else {
+                speicher.assistent_einwilligung_entziehen(&konto_id)
+            }
+            .map_err(speicherfehler)?;
+        }
+        self.assistent_einwilligung(konto_id)
+    }
+
+    // --- Aufträge ----------------------------------------------------------
+
+    /// Fasst das Gespräch zusammen.
+    pub async fn assistent_zusammenfassen(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+    ) -> Result<String, Assistentfehler> {
+        match self
+            .assistent_auftrag(
+                &ordner_id,
+                &thread_id,
+                Assistentauftrag::Zusammenfassen,
+                None,
+            )
+            .await?
+        {
+            Ausbeute::Text(text) => Ok(text),
+            Ausbeute::Ordner(_) => unreachable!("Zusammenfassen gibt Text"),
+        }
+    }
+
+    /// Schlägt den Text einer Antwort vor — nur den Text, ohne Empfänger
+    /// und Betreff. Was daraus wird, entscheidet die Oberfläche (Entwurf).
+    pub async fn assistent_antwort_vorschlagen(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+        hinweis: Option<String>,
+    ) -> Result<String, Assistentfehler> {
+        match self
+            .assistent_auftrag(&ordner_id, &thread_id, Assistentauftrag::Antworten, hinweis)
+            .await?
+        {
+            Ausbeute::Text(text) => Ok(text),
+            Ausbeute::Ordner(_) => unreachable!("Antworten gibt Text"),
+        }
+    }
+
+    /// Schlägt einen vorhandenen Ordner des Kontos vor. Verschiebt nichts.
+    pub async fn assistent_ordner_vorschlagen(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+    ) -> Result<Ordnervorschlag, Assistentfehler> {
+        match self
+            .assistent_auftrag(&ordner_id, &thread_id, Assistentauftrag::Ordner, None)
+            .await?
+        {
+            Ausbeute::Ordner(vorschlag) => Ok(vorschlag),
+            Ausbeute::Text(_) => unreachable!("Ordner gibt einen Ordner"),
+        }
+    }
+
+    /// Der Stand der Aufträge für ein Gespräch, ohne etwas anzustoßen.
+    pub fn assistent_lage(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+    ) -> Result<Assistentlage, Assistentfehler> {
+        let (konto_id, _) = zerlege(&ordner_id).map_err(mailfehler)?;
+        let lage = self.assistentbuch.lage();
+        let stand = |auftrag| {
+            lage.get(&(konto_id.clone(), thread_id.clone(), auftrag))
+                .cloned()
+        };
+        Ok(Assistentlage {
+            zusammenfassung: stand(Assistentauftrag::Zusammenfassen),
+            antwort: stand(Assistentauftrag::Antworten),
+            ordner: stand(Assistentauftrag::Ordner),
+        })
+    }
+
+    /// Vergisst, was für das Gespräch vorliegt (nicht, was gerade läuft).
+    pub fn assistent_lage_vergessen(
+        &self,
+        ordner_id: String,
+        thread_id: String,
+    ) -> Result<(), Assistentfehler> {
+        let (konto_id, _) = zerlege(&ordner_id).map_err(mailfehler)?;
+        self.assistentbuch
+            .lage()
+            .retain(|(konto, thread, _), stand| {
+                *konto != konto_id || *thread != thread_id || *stand == Assistentstand::Laeuft
+            });
+        Ok(())
+    }
+
+    /// Baut die gewählte Quelle. Für Anthropic aus dem Schlüssel im Tresor.
+    fn assistent_quelle(
+        &self,
+        einstellung: &Assistentquelle,
+    ) -> Result<Arc<dyn Quelle>, Assistentfehler> {
+        Ok(match einstellung {
+            Assistentquelle::Aus => return Err(Assistentfehler::Aus),
+            Assistentquelle::Anthropic { modell } => {
+                let schluessel = self
+                    .anthropic_schluessel()?
+                    .ok_or(Assistentfehler::KeinSchluessel)?;
+                #[cfg(test)]
+                if let Some(adresse) = self
+                    .assistentbuch
+                    .anthropic_adresse
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                {
+                    return Ok(Arc::new(Anthropic::mit_adresse(
+                        &schluessel,
+                        modell,
+                        &adresse,
+                    )?));
+                }
+                Arc::new(Anthropic::neu(&schluessel, modell)?)
+            }
+            Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),
+        })
+    }
+
+    async fn assistent_auftrag(
+        &self,
+        ordner_id: &str,
+        thread_id: &str,
+        art: Assistentauftrag,
+        hinweis: Option<String>,
+    ) -> Result<Ausbeute, Assistentfehler> {
+        let (konto_id, _) = zerlege(ordner_id).map_err(mailfehler)?;
+
+        // Erst die Freigaben, dann alles andere: Ohne Quelle oder ohne
+        // Einwilligung wird nicht einmal das Gespräch zusammengestellt.
+        let einstellung = self.assistent_einstellung()?;
+        if einstellung == Assistentquelle::Aus {
+            return Err(Assistentfehler::Aus);
+        }
+        if self.assistent_einwilligung(konto_id.clone())?.is_none() {
+            return Err(Assistentfehler::KeineEinwilligung { konto_id });
+        }
+        let quelle = self.assistent_quelle(&einstellung)?;
+
+        let lauf = Lauf::beginnen(
+            &self.assistentbuch,
+            (konto_id.clone(), thread_id.to_owned(), art),
+        )?;
+        tracing::debug!(?art, "Assistent beginnt");
+        let ergebnis = self
+            .assistent_ausfuehren(&*quelle, &konto_id, ordner_id, thread_id, art, hinweis)
+            .await;
+        lauf.ende(match &ergebnis {
+            Ok(Ausbeute::Text(text)) => match art {
+                Assistentauftrag::Antworten => Assistentstand::Antwort { text: text.clone() },
+                _ => Assistentstand::Zusammenfassung { text: text.clone() },
+            },
+            Ok(Ausbeute::Ordner(vorschlag)) => Assistentstand::Ordner {
+                vorschlag: vorschlag.clone(),
+            },
+            Err(fehler) => Assistentstand::Fehler {
+                meldung: fehler.to_string(),
+            },
+        });
+        // Nur, ob es ging — nie, was herauskam.
+        tracing::debug!(?art, gelungen = ergebnis.is_ok(), "Assistent fertig");
+        ergebnis
+    }
+
+    async fn assistent_ausfuehren(
+        &self,
+        quelle: &dyn Quelle,
+        konto_id: &str,
+        ordner_id: &str,
+        thread_id: &str,
+        art: Assistentauftrag,
+        hinweis: Option<String>,
+    ) -> Result<Ausbeute, Assistentfehler> {
+        let nachrichten = self
+            .gespraech(ordner_id.to_owned(), thread_id.to_owned())
+            .await
+            .map_err(mailfehler)?;
+        let mail = mailinhalt(&nachrichten);
+        match art {
+            Assistentauftrag::Zusammenfassen => {
+                let vorschlag = quelle.bearbeiten(&Auftrag::Zusammenfassen, &mail).await?;
+                Ok(Ausbeute::Text(
+                    vorschlag.zusammenfassung.unwrap_or_default(),
+                ))
+            }
+            Assistentauftrag::Antworten => {
+                let auftrag = Auftrag::Antworten {
+                    hinweis: hinweis.filter(|hinweis| !hinweis.trim().is_empty()),
+                };
+                let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
+                Ok(Ausbeute::Text(vorschlag.antwort.unwrap_or_default()))
+            }
+            Assistentauftrag::Ordner => {
+                let ordner = zur_wahl(
+                    self.ordner(konto_id.to_owned()).await.map_err(mailfehler)?,
+                    ordner_id,
+                );
+                if ordner.is_empty() {
+                    return Err(Assistentfehler::KeinOrdner);
+                }
+                // Das Modell sieht die Pfade: Die sind im Konto eindeutig,
+                // die Beschriftungen nicht unbedingt.
+                let auftrag = Auftrag::Ordner {
+                    ordner: ordner.iter().map(|ordner| ordner.pfad.clone()).collect(),
+                };
+                let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
+                let gewaehlt = vorschlag.ordner.unwrap_or_default();
+                // `mail_assistent::pruefen` lässt nur Einträge der Liste
+                // durch; hier noch einmal, damit nie eine Kennung entsteht,
+                // die es nicht gibt.
+                let treffer = ordner
+                    .into_iter()
+                    .find(|ordner| ordner.pfad == gewaehlt)
+                    .ok_or_else(|| Assistentfehler::Unbrauchbar {
+                        grund: "der Ordner steht nicht in der Liste".into(),
+                    })?;
+                Ok(Ausbeute::Ordner(Ordnervorschlag {
+                    ordner_id: treffer.id,
+                    name: treffer.beschriftung,
+                }))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "assistent_tests.rs"]
+mod tests;
