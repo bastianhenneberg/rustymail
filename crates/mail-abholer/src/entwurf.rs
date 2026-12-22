@@ -23,13 +23,18 @@ use crate::fehler::{Ergebnis, Fehler};
 /// Servers kein sicheres Nein gibt.
 const NACHSEHEN_IN: u32 = 200;
 
-/// Was über einen Entwurf im Ordner feststeht.
+/// Was über einen Entwurf in „Entwürfe" feststeht.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lage {
+pub enum Lage {
+    /// Er liegt dort: Der Server fand ihn, oder er steht in den neuesten
+    /// Kopfzeilen.
     Da,
-    /// Der ganze Ordner ist befragt.
+    /// Er liegt sicher nicht dort: Der ganze Ordner ist befragt, oder es gibt
+    /// keinen Ordner „Entwürfe".
     NichtDa,
-    /// Nicht gefunden, aber nicht alles befragt.
+    /// Nicht gefunden, aber nicht alles befragt: Die Suche des Servers sagt
+    /// nichts Sicheres, und der Ordner ist größer als das, was nachgesehen
+    /// wurde.
     Unklar,
 }
 
@@ -165,12 +170,13 @@ pub async fn ablegen(backend: &dyn Kontobackend, entwurf: &Entwurf) -> Ergebnis<
 }
 
 /// Liegt der Entwurf `message_id` in „Entwürfe"? Für das Aufräumen nach einem
-/// Absturz: ja heißt erledigt, nein heißt unklar — er kann auch schon geändert,
-/// gesendet oder gelöscht sein.
-pub async fn liegt(backend: &dyn Kontobackend, message_id: &str) -> Ergebnis<bool> {
+/// Absturz: [`Lage::Da`] heißt erledigt. [`Lage::NichtDa`] heißt nur, dass er
+/// jetzt nicht dort liegt — er kann auch schon geändert, gesendet oder gelöscht
+/// sein. [`Lage::Unklar`] heißt, es ließ sich nicht sicher nachsehen.
+pub async fn liegt(backend: &dyn Kontobackend, message_id: &str) -> Ergebnis<Lage> {
     match ordner_mit_rolle(&backend.ordner().await?, "drafts") {
-        Some(pfad) => Ok(liegt_in(backend, &pfad, message_id).await? == Lage::Da),
-        None => Ok(false),
+        Some(pfad) => Ok(liegt_in(backend, &pfad, message_id).await?),
+        None => Ok(Lage::NichtDa),
     }
 }
 
@@ -322,4 +328,4 @@ pub fn signaturblock(signatur: &str) -> Option<String> {
 
 #[cfg(test)]
 #[path = "entwurf_tests.rs"]
-mod tests;
+pub(crate) mod tests;

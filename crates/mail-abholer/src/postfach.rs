@@ -14,7 +14,7 @@ use mail_proto::Kontobackend;
 use thiserror::Error;
 
 use crate::eingang::{self, Eingangslesung, Eingangsmail, Eingangsrunde, Eingangsstelle};
-use crate::entwurf::{self, Antwortablage, Entwurf};
+use crate::entwurf::{self, Antwortablage, Entwurf, Lage};
 use crate::fehler::{self, Fehler};
 use crate::marke;
 use crate::uebergabestand::{self, Erbe, Uebergabestand};
@@ -182,8 +182,8 @@ impl<V: Verbinder> Serverpostfach<V> {
             Ok(ergebnis) => ergebnis.map_err(|fehler| self.sauber(konto_id, fehler)),
             // Mitten im Ablegen verstummt: Nur Nachsehen sagt, ob es ankam.
             Err(_) => Ok(match self.liegt(konto_id, &entwurf.message_id).await {
-                Ok(true) => Antwortablage::Abgelegt,
-                Ok(false) | Err(_) => Antwortablage::Unklar {
+                Ok(Lage::Da) => Antwortablage::Abgelegt,
+                Ok(Lage::NichtDa | Lage::Unklar) | Err(_) => Antwortablage::Unklar {
                     grund: "Der Mailserver antwortete beim Ablegen nicht.".into(),
                 },
             }),
@@ -191,13 +191,13 @@ impl<V: Verbinder> Serverpostfach<V> {
     }
 
     /// Liegt die Antwort dieser Aktion in „Entwürfe“? Siehe [`entwurf::liegt`].
-    pub async fn entwurf_liegt(&self, konto_id: &str, aktion_id: &str) -> Ergebnis<bool> {
+    pub async fn entwurf_liegt(&self, konto_id: &str, aktion_id: &str) -> Ergebnis<Lage> {
         let message_id =
             entwurf::message_id(aktion_id).map_err(|fehler| self.sauber(konto_id, fehler))?;
         self.liegt(konto_id, &message_id).await
     }
 
-    async fn liegt(&self, konto_id: &str, message_id: &str) -> Ergebnis<bool> {
+    async fn liegt(&self, konto_id: &str, message_id: &str) -> Ergebnis<Lage> {
         let anschluss = self.verbinder.verbinden(konto_id)?;
         befristet(
             FRIST,
@@ -395,6 +395,32 @@ mod tests {
             Err(Postfachfehler::Anmeldung(
                 "Anmeldung abgelehnt: LOGIN a •••".into()
             ))
+        );
+    }
+
+    /// Immer dasselbe Postfach.
+    struct Dasselbe(Arc<Testpostfach>);
+
+    impl Verbinder for Dasselbe {
+        fn verbinden(&self, _: &str) -> Ergebnis<Anschluss> {
+            Ok(Anschluss {
+                backend: self.0.clone(),
+                eingang: Eingangsort::Inbox,
+            })
+        }
+        fn geheimnis(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn ein_nicht_sicher_gefundener_entwurf_ist_unklar() {
+        let post = Arc::new(entwurf::tests::entwuerfe_ohne_sichere_suche());
+        entwurf::tests::mehr_als_eine_seite(&post).await;
+        let postfach = Serverpostfach::neu(Dasselbe(post));
+        assert_eq!(
+            postfach.entwurf_liegt("a", "a1").await.unwrap(),
+            Lage::Unklar
         );
     }
 }
