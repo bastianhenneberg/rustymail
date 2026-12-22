@@ -951,6 +951,12 @@ das Version, `versionCode` und das Zertifikat der installierten App trägt. Es
 braucht den Upload-Schlüssel ([docs/MOBIL.md](docs/MOBIL.md)), einen Commit, der
 schon bei GitHub liegt, und eine höhere Version als beim letzten Release.
 
+## Lizenz
+
+RustyMail steht unter der MIT-Lizenz oder der Apache-Lizenz 2.0, nach Wahl
+(SPDX: `MIT OR Apache-2.0`). Die Texte stehen in [LICENSE-MIT](LICENSE-MIT) und
+[LICENSE-APACHE](LICENSE-APACHE).
+
 ## AI Brain
 
 Projekt-Slug: `rustymail`
