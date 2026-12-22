@@ -1156,3 +1156,35 @@ async fn testbau_findet_claude_nur_ausdruecklich() {
         }
     );
 }
+
+/// Liegt `claude` nur hinter einem Kontenwechsler im `PATH` (gemessen auf
+/// laptop und desktop, 22.12.2026) und an keinem festen Ort, ist es nicht
+/// gefunden — die Seite sagt dann „claude nicht gefunden“ und bittet um
+/// einen eigenen Pfad. Kein stiller Treffer beim Wechsler. Liegt dahinter
+/// ein echtes, gilt das.
+#[cfg(unix)]
+#[test]
+fn testbau_suche_nimmt_nie_den_wechsler() {
+    use std::os::unix::fs::PermissionsExt;
+    let wechsler = tempfile::tempdir().unwrap();
+    let skript = wechsler.path().join("claude");
+    std::fs::write(
+        &skript,
+        "#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&skript, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let nur_wechsler = std::ffi::OsString::from(wechsler.path());
+    assert_eq!(testbau_suchen(None, None, Some(nur_wechsler)), None);
+
+    let echt = tempfile::tempdir().unwrap();
+    let claude = claude_attrappe(echt.path(), "egal");
+    let beide = std::env::join_paths([wechsler.path(), echt.path()]).unwrap();
+    assert_eq!(
+        testbau_suchen(None, None, Some(beide)),
+        Some(std::path::PathBuf::from(claude))
+    );
+    // Ohne Suchpfad und ohne ausdrücklichen Pfad: nichts, wie bisher.
+    assert_eq!(testbau_suchen(None, None, None), None);
+}

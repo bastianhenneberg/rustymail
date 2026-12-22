@@ -452,20 +452,51 @@ pub enum Abomeldung {
 #[cfg(feature = "test-support")]
 pub const TESTBAU_CLAUDE: &str = "RUSTYMAIL_TEST_CLAUDE";
 
-/// Sucht `claude`: der eigene Pfad, sonst `PATH` und die üblichen Orte. Im
-/// Test-Bau statt der Suche nur [`TESTBAU_CLAUDE`].
+/// Ein `PATH`, den ein Test-Bau statt seines eigenen durchsucht — ohne die
+/// festen Orte, damit nie das `claude` des Rechners greift. So lässt sich
+/// die Suche (etwa ein Wechsler-Skript im `PATH`) bis zur Seite prüfen.
+#[cfg(feature = "test-support")]
+pub const TESTBAU_SUCHPFAD: &str = "RUSTYMAIL_TEST_CLAUDE_SUCHPFAD";
+
+/// Sucht `claude`: der eigene Pfad, sonst die festen Orte, dann `PATH`. Im
+/// Test-Bau statt der Suche nur [`TESTBAU_CLAUDE`] oder
+/// [`TESTBAU_SUCHPFAD`].
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn abo_programm_finden(eigener_pfad: Option<&str>) -> Option<std::path::PathBuf> {
     #[cfg(feature = "test-support")]
     {
-        let eigen = eigener_pfad
-            .map(str::to_owned)
-            .or_else(|| std::env::var(TESTBAU_CLAUDE).ok())
-            .filter(|pfad| !pfad.trim().is_empty())?;
-        mail_ki::programm_suchen(mail_ki::Aboprogramm::Claude, Some(&eigen), None, None)
+        testbau_suchen(
+            eigener_pfad,
+            std::env::var(TESTBAU_CLAUDE).ok(),
+            std::env::var_os(TESTBAU_SUCHPFAD),
+        )
     }
     #[cfg(not(feature = "test-support"))]
     mail_ki::programm_finden(mail_ki::Aboprogramm::Claude, eigener_pfad)
+}
+
+/// Die Suche des Test-Baus, mit den Werten der beiden Variablen als
+/// Argument (Tests setzen keine Umgebung). Eigener Pfad oder
+/// [`TESTBAU_CLAUDE`] gelten allein; sonst nur [`TESTBAU_SUCHPFAD`], ohne
+/// feste Orte; sonst nichts.
+#[cfg(all(
+    feature = "test-support",
+    not(any(target_os = "android", target_os = "ios"))
+))]
+fn testbau_suchen(
+    eigener_pfad: Option<&str>,
+    testbau_claude: Option<String>,
+    suchpfad: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let claude = mail_ki::Aboprogramm::Claude;
+    match eigener_pfad
+        .map(str::to_owned)
+        .or(testbau_claude)
+        .filter(|pfad| !pfad.trim().is_empty())
+    {
+        Some(eigen) => mail_ki::programm_suchen_in(claude, Some(&eigen), &[], None),
+        None => mail_ki::programm_suchen_in(claude, None, &[], Some(suchpfad?)),
+    }
 }
 
 /// Die Umgebungsvariable, über die ein Test-Bau Anthropic findet: die Adresse

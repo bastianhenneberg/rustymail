@@ -56,7 +56,7 @@ pub use assistent::{
     Assistentstand, Ollamaangabe, Ordnervorschlag,
 };
 #[cfg(feature = "test-support")]
-pub use assistent::TESTBAU_CLAUDE;
+pub use assistent::{TESTBAU_CLAUDE, TESTBAU_SUCHPFAD};
 pub use beobachter::Beobachtung;
 pub use bilderfreigabe::{Bilderfreigabe, Bilderstand};
 pub use entwurf::{Entwurf, Entwurfsinhalt};
