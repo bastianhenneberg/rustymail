@@ -12,11 +12,13 @@ authors = ["Peppermint Digital"]
 [workspace.dependencies]
 # Eigene Kisten
 mail-abholer = { path = "crates/mail-abholer" }
+mail-assistent = { path = "crates/mail-assistent" }
 mail-core = { path = "crates/mail-core" }
 mail-proto = { path = "crates/mail-proto" }
 mail-store = { path = "crates/mail-store" }
 mail-sync = { path = "crates/mail-sync" }
 mail-crypto = { path = "crates/mail-crypto" }
+mail-ki = { path = "crates/mail-ki" }
 
 # Grundwerkzeug
 async-trait = "0.1.92"

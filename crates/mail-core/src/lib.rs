@@ -21,6 +21,7 @@ pub mod anhang;
 mod anhangbefund;
 pub mod anmeldung;
 pub mod ansicht;
+pub mod assistent;
 mod beobachter;
 pub mod dokument;
 pub mod bilderfreigabe;
@@ -50,6 +51,10 @@ pub use absenderbild::Absenderbild;
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
+pub use assistent::{
+    Assistentauftrag, Assistentfehler, Assistentlage, Assistentquelle, Assistentstand,
+    Ollamaangabe, Ordnervorschlag,
+};
 pub use beobachter::Beobachtung;
 pub use bilderfreigabe::{Bilderfreigabe, Bilderstand};
 pub use entwurf::{Entwurf, Entwurfsinhalt};
