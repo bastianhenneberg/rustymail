@@ -10,6 +10,9 @@
 //!   Mensch eingibt. Die App startet nichts, installiert nichts und lädt
 //!   kein Modell herunter.
 //!
+//! - [`ClaudeAbo`] (nur am Rechner): das installierte `claude` mit dem Abo
+//!   des Menschen, ohne jedes Werkzeug (`abo.rs`).
+//!
 //! Eine Server-Quelle (nanohive über Hive Mind) kommt später und muss nur
 //! dasselbe Merkmal erfüllen. Form, Anweisungen und Prüfung kommen für alle
 //! aus `mail-assistent`; keine Quelle darf an der Prüfung vorbei.
@@ -17,6 +20,8 @@
 //! Wiederholt wird nicht: Ein Fehler geht mit seinem Grund (bei 429 mit der
 //! Wartezeit) zur Oberfläche, und der Mensch drückt erneut.
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod abo;
 mod anthropic;
 mod fehler;
 mod klient;
@@ -25,6 +30,11 @@ mod ollama;
 use async_trait::async_trait;
 use mail_assistent::{Anfrage, Auftrag, Mailinhalt, Vorschlag};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use abo::{
+    Aboprogramm, Anmeldestand, ClaudeAbo, DURCHGELASSEN, FESTE_UMGEBUNG, anmeldung_pruefen,
+    programm_finden, programm_suchen,
+};
 pub use anthropic::Anthropic;
 pub use fehler::Assistentfehler;
 pub use ollama::{Adresshinweis, Ollama, Ollamaadresse, ollama_adresse_pruefen};
