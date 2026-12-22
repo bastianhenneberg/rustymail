@@ -5,6 +5,10 @@
 set -euo pipefail
 
 pacman -Syu --noconfirm >/dev/null
+# Was polkit und Gruppen angeht, VOR der Installation festhalten: Das
+# Basis-Image bringt über systemd schon /usr/share/polkit-1 mit.
+stand() { find /etc/polkit-1 /usr/share/polkit-1 2>/dev/null | sort; cut -d: -f1 /etc/group | sort; }
+stand >/stand-vorher.txt
 echo "== pacman -U"
 pacman -U --noconfirm /pakete/rustymail-[0-9]*.pkg.tar.zst 2>&1 | tail -n 3
 set +e
@@ -35,12 +39,21 @@ for p in podman runsc gvisor polkit nanohive nanohive-mail rustymail-ki crun net
   if pacman -Qq "$p" >/dev/null 2>&1; then echo "DA: Paket $p"; fehler=1
   else echo "fehlt: Paket $p"; fi
 done
-for d in /usr/bin/podman /usr/bin/runsc /usr/bin/nanohive /usr/bin/pkexec \
-         /etc/polkit-1 /usr/share/polkit-1; do
+for d in /usr/bin/podman /usr/bin/runsc /usr/bin/nanohive /usr/bin/pkexec; do
   if [ -e "$d" ]; then echo "DA: $d"; fehler=1; else echo "fehlt: $d"; fi
 done
 if getent group nanohive-app >/dev/null; then echo "DA: Gruppe nanohive-app"; fehler=1
 else echo "fehlt: Gruppe nanohive-app"; fi
+echo "== polkit-Dateien und Gruppen: vorher/nachher pacman -U"
+stand >/stand-nachher.txt
+if diff /stand-vorher.txt /stand-nachher.txt; then
+  echo "unverändert ($(wc -l </stand-nachher.txt) Einträge): keine polkit-Regel, keine neue Gruppe"
+else
+  echo "DA: pacman -U hat polkit-Dateien oder Gruppen angelegt"; fehler=1
+fi
+echo "== Dateien des Pakets außerhalb von bin/applications/icons"
+pacman -Qlq rustymail | grep -Ev '^/usr/(bin|share/applications|share/icons)(/|$)|^/usr/(share/)?$' \
+  && { echo "DA: unerwartete Dateien"; fehler=1; } || echo "keine"
 
 # pactree kommt aus pacman-contrib. Erst nach den Prüfungen oben
 # installiert, damit es sie nicht verfälscht.

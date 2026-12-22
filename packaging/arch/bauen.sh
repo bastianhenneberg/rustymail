@@ -50,7 +50,7 @@ podman image inspect --format '{{.RepoDigests}}' "$bild_bau" "$bild_pruef" \
 # löschen. root im Container installiert nur die Pakete; makepkg läuft als
 # du (makepkg verweigert root).
 podman run --rm --userns=keep-id --user root \
-  -e BAU_UID="$(id -u)" \
+  -e BAU_UID="$(id -u)" -e BAU_GID="$(id -g)" \
   -v "$skripte:/skripte:ro" -v "$ablage:/ablage" -v "$cargo_home:/cargo-home" \
   "$bild_bau" bash /skripte/im-container-bauen.sh
 

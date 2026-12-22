@@ -6,7 +6,7 @@ set -euo pipefail
 
 # Was root hier schreibt (Protokolle), soll danach dir gehören, nicht einer
 # Unter-UID, die sich nur mit `podman unshare` löschen lässt.
-trap 'chown -R "$BAU_UID" /ablage/protokoll' EXIT
+trap 'chown -R "$BAU_UID:$BAU_GID" /ablage/protokoll' EXIT
 
 pacman -Syu --noconfirm --needed namcap >/dev/null
 # Die Abhängigkeiten liest das PKGBUILD selbst, nichts doppelt pflegen.

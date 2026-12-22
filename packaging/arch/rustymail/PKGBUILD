@@ -16,13 +16,14 @@ pkgdesc='E-Mail-Programm mit Rust-Kern (ohne KI)'
 arch=('x86_64')
 url='https://github.com/bastianhenneberg/rustymail'
 license=('MIT')
-# Gemessen am fertigen Binary (ldd, namcap) und an den Bibliotheken, die
-# GPUI zur Laufzeit per dlopen lädt (Wayland, EGL, Vulkan).
+# Gemessen am fertigen Binary (readelf NEEDED, namcap). namcap hält wayland,
+# libglvnd, vulkan-icd-loader und mesa für unnötig: Die lädt GPUI erst zur
+# Laufzeit per dlopen (libwayland-client, libEGL, libvulkan), und mesa ist
+# der Treiber dahinter, bis hinunter zu llvmpipe ohne GPU.
 depends=(
-  'gcc-libs'
+  'libgcc'
   'glibc'
   'fontconfig'
-  'freetype2'
   'libxcb'
   'libxkbcommon'
   'libxkbcommon-x11'
