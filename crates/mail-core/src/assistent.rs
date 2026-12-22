@@ -103,6 +103,16 @@ impl Assistentquelle {
         })
     }
 
+    /// Wohin der Text der Mails geht: die Art und, bei Ollama, die
+    /// Adresse. Das Modell gehört nicht dazu. `None`: nirgendwohin (aus).
+    fn ziel(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::Aus => None,
+            Self::Anthropic { .. } => Some((ART_ANTHROPIC, None)),
+            Self::Ollama { adresse, .. } => Some((ART_OLLAMA, Some(adresse))),
+        }
+    }
+
     /// Eine Art, die diese Fassung nicht kennt, ist „aus“.
     fn aus_zeile(zeile: mail_store::Quellzeile) -> Self {
         let modell = zeile.modell.unwrap_or_default();
@@ -379,6 +389,12 @@ impl Kern {
     /// Ollama-Adresse wird geprüft und vereinheitlicht; jede ist erlaubt.
     /// Ein leeres Anthropic-Modell wird das Vorgabemodell. Die Angaben der
     /// anderen Quellen bleiben gespeichert, damit man zurückwechseln kann.
+    ///
+    /// Wechselt dabei das Ziel der Mails (andere Art, andere
+    /// Ollama-Adresse, oder aus), verfallen die Einwilligungen aller Konten:
+    /// Wer für sein Ollama eingewilligt hat, hat nicht für Anthropic
+    /// eingewilligt (Keeper, 22.12.2026). Ein anderes Modell am selben Ziel
+    /// lässt sie stehen.
     pub fn assistent_einstellen(
         &self,
         quelle: Assistentquelle,
@@ -409,7 +425,15 @@ impl Kern {
                 }
             }
         };
+        let vorher = self.assistent_einstellung()?;
         let speicher = self.speicher().map_err(mailfehler)?;
+        // Zuerst die Einwilligungen: Scheitert danach etwas, sind sie weg,
+        // aber nie gelten sie für ein Ziel, für das niemand eingewilligt hat.
+        if vorher.ziel() != quelle.ziel() {
+            speicher
+                .assistent_einwilligungen_entziehen()
+                .map_err(speicherfehler)?;
+        }
         if let Some(zeile) = quelle.als_zeile() {
             speicher
                 .assistent_quelle_sichern(&zeile)

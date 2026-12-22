@@ -98,6 +98,13 @@ impl Speicher {
         )?;
         Ok(())
     }
+
+    /// Entzieht allen Konten die Einwilligung (das Ziel der Mails wechselt).
+    pub fn assistent_einwilligungen_entziehen(&self) -> Ergebnis<()> {
+        self.verbindung()
+            .execute("DELETE FROM assistent_konten", [])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

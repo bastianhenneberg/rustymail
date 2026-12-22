@@ -515,6 +515,8 @@ async fn zweite_quelle_ollama_hinter_demselben_merkmal() {
             modell: " llama3.1:8b ".into(),
         })
         .expect("Ollama");
+    // Ein anderes Ziel: Die Einwilligung für Anthropic gilt hier nicht.
+    aufbau.einwilligen();
     assert_eq!(
         gespeichert,
         Assistentquelle::Ollama {
@@ -838,4 +840,74 @@ async fn unbekannte_art_ist_aus() {
         Ok(Assistentquelle::Aus)
     );
     assert_eq!(aufbau.zusammenfassen().await, Err(Assistentfehler::Aus));
+}
+
+/// Wechselt das Ziel der Mails, verfallen alle Einwilligungen: andere Art,
+/// andere Ollama-Adresse, aus. Ein anderes Modell am selben Ziel lässt sie
+/// stehen, und danach geht nichts ohne neue Einwilligung hinaus.
+#[tokio::test]
+async fn einwilligung_verfaellt_wenn_das_ziel_wechselt() {
+    let aufbau = aufbau(MAIL).await;
+    let claude = Attrappe::starten(|_| ok(anthropic(r#"{"zusammenfassung":"x"}"#))).await;
+    let lokal = Attrappe::starten(|_| ok(ollama(r#"{"zusammenfassung":"y"}"#))).await;
+    aufbau.anthropic_einrichten(&claude);
+    let eingewilligt = || {
+        aufbau
+            .kern
+            .assistent_einwilligung(aufbau.konto.clone())
+            .expect("lesen")
+            .is_some()
+    };
+    let einstellen = |quelle| {
+        aufbau
+            .kern
+            .assistent_einstellen(quelle)
+            .expect("einstellen")
+    };
+    let ollama_unter = |adresse: &str, modell: &str| Assistentquelle::Ollama {
+        adresse: adresse.into(),
+        modell: modell.into(),
+    };
+
+    // Anderes Modell, selbes Ziel: bleibt.
+    aufbau.einwilligen();
+    einstellen(Assistentquelle::Anthropic {
+        modell: "claude-opus-5-5".into(),
+    });
+    assert!(eingewilligt(), "Modellwechsel bei Anthropic");
+
+    // Andere Art: verfällt, und es geht nichts hinaus.
+    einstellen(ollama_unter(&lokal.adresse, "llama3.1:8b"));
+    assert!(!eingewilligt(), "Anthropic → Ollama");
+    assert_eq!(
+        aufbau.zusammenfassen().await,
+        Err(Assistentfehler::KeineEinwilligung {
+            konto_id: aufbau.konto.clone()
+        })
+    );
+    assert_eq!(lokal.anzahl(), 0);
+
+    // Anderes Modell am selben Ollama, auch mit anders geschriebener
+    // Adresse: bleibt.
+    aufbau.einwilligen();
+    einstellen(ollama_unter(&format!("{}/", lokal.adresse), "qwen2.5:14b"));
+    assert!(eingewilligt(), "Modellwechsel bei Ollama");
+
+    // Ein anderes Ollama: verfällt.
+    einstellen(ollama_unter("http://192.168.1.20:11434", "qwen2.5:14b"));
+    assert!(!eingewilligt(), "andere Ollama-Adresse");
+
+    // Aus: verfällt.
+    aufbau.einwilligen();
+    einstellen(Assistentquelle::Aus);
+    assert!(!eingewilligt(), "aus");
+
+    // Aus → aus ändert nichts, und wieder einschalten verlangt neue
+    // Einwilligung.
+    einstellen(Assistentquelle::Aus);
+    einstellen(Assistentquelle::Anthropic {
+        modell: String::new(),
+    });
+    assert!(!eingewilligt(), "wieder eingeschaltet");
+    assert_eq!(claude.anzahl(), 0);
 }
