@@ -7,7 +7,7 @@ set -euo pipefail
 pacman -Syu --noconfirm >/dev/null
 # Was polkit und Gruppen angeht, VOR der Installation festhalten: Das
 # Basis-Image bringt über systemd schon /usr/share/polkit-1 mit.
-stand() { find /etc/polkit-1 /usr/share/polkit-1 2>/dev/null | sort; cut -d: -f1 /etc/group | sort; }
+stand() { { find /etc/polkit-1 /usr/share/polkit-1 2>/dev/null || true; } | sort; cut -d: -f1 /etc/group | sort; }
 stand >/stand-vorher.txt
 echo "== pacman -U"
 pacman -U --noconfirm /pakete/rustymail-[0-9]*.pkg.tar.zst 2>&1 | tail -n 3
@@ -46,7 +46,12 @@ if getent group nanohive-app >/dev/null; then echo "DA: Gruppe nanohive-app"; fe
 else echo "fehlt: Gruppe nanohive-app"; fi
 echo "== polkit-Dateien und Gruppen: vorher/nachher pacman -U"
 stand >/stand-nachher.txt
-if diff /stand-vorher.txt /stand-nachher.txt; then
+# Nur coreutils: archlinux:base hat kein diff.
+neu=$(comm -13 /stand-vorher.txt /stand-nachher.txt)
+weg=$(comm -23 /stand-vorher.txt /stand-nachher.txt)
+[ -n "$neu" ] && printf 'neu: %s\n' $neu
+[ -n "$weg" ] && printf 'weg: %s\n' $weg
+if [ -z "$neu$weg" ]; then
   echo "unverändert ($(wc -l </stand-nachher.txt) Einträge): keine polkit-Regel, keine neue Gruppe"
 else
   echo "DA: pacman -U hat polkit-Dateien oder Gruppen angelegt"; fehler=1
