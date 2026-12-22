@@ -86,7 +86,7 @@ pub use vorschlaege::{
     Nanohiveort, Nanohivezugang, Unbeantwortet, Vorschlagsansicht, Vorschlagsfehler, Vorschlagsfeld,
     Vorschlagsliste, Vorschlagswirkung, Vorschlagszeile,
 };
-pub use ziehen::Verschiebung;
+pub use ziehen::{Verschiebung, ordner_fuer_rolle};
 #[cfg(feature = "test-support")]
 pub use versand::{Sendestelle, absturz_vormerken};
 
