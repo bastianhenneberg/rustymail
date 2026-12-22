@@ -48,6 +48,21 @@ pub enum Assistentfehler {
     /// Ein anderer Fehlerstatus des Dienstes (500, 529 …).
     #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
     Dienst { status: u16 },
+    /// Das installierte Programm (Abo-Quelle) liegt nicht dort, wo es
+    /// gesucht wurde.
+    #[error("{programm} nicht gefunden.")]
+    ProgrammNichtGefunden { programm: String },
+    #[error(
+        "{programm} ist nicht angemeldet – bitte im Terminal `{programm}` starten und anmelden."
+    )]
+    NichtAngemeldet { programm: String },
+    #[error("Abo-Grenze erreicht. Bitte später noch einmal.")]
+    AboGrenze,
+    /// Das Programm ist mit einem Fehler beendet, den es nicht näher nennt.
+    /// Was es dazu schreibt, kann Mailtext zitieren und steht deshalb nicht
+    /// hier.
+    #[error("{programm} ist mit einem Fehler beendet.")]
+    ProgrammFehler { programm: String },
     #[error("Der Assistent ist nicht einrichtbar: {grund}")]
     Einrichtung { grund: String },
 }

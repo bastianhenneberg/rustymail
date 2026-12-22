@@ -952,3 +952,207 @@ async fn testbau_zusammenfassen_ohne_attrappe_endet_vor_der_anfrage() {
         anderes => panic!("{anderes:?}"),
     }
 }
+
+// --- Claude per Abo (#11753) ----------------------------------------------
+
+/// Eine Attrappe für `claude`: schreibt Schalter, Arbeitsordner und stdin
+/// neben sich und gibt eine feste Zusammenfassung.
+#[cfg(unix)]
+fn claude_attrappe(ordner: &std::path::Path, zusammenfassung: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let o = ordner.display();
+    let skript = format!(
+        "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > {o}/argv\npwd > {o}/pwd\ncat > {o}/stdin\n\
+         printf '%s' '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"structured_output\":{{\"zusammenfassung\":\"{zusammenfassung}\"}}}}'\n"
+    );
+    let pfad = ordner.join("claude");
+    std::fs::write(&pfad, skript).unwrap();
+    std::fs::set_permissions(&pfad, std::fs::Permissions::from_mode(0o755)).unwrap();
+    pfad.to_string_lossy().into_owned()
+}
+
+/// Leere Angaben werden „keine“: kein eigener Pfad, Standardmodell. Und so
+/// liest der Kern sie wieder.
+#[tokio::test]
+async fn claude_abo_einstellen_und_wieder_lesen() {
+    let aufbau = aufbau(MAIL).await;
+    let gespeichert = aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: Some("  ".into()),
+            modell: Some(String::new()),
+        })
+        .expect("einstellen");
+    assert_eq!(
+        gespeichert,
+        Assistentquelle::ClaudeAbo {
+            pfad: None,
+            modell: None
+        }
+    );
+    assert_eq!(aufbau.kern.assistent_einstellung(), Ok(gespeichert));
+
+    let mit = Assistentquelle::ClaudeAbo {
+        pfad: Some(" /opt/claude/bin/claude ".into()),
+        modell: Some(" opus ".into()),
+    };
+    assert_eq!(
+        aufbau.kern.assistent_einstellen(mit),
+        Ok(Assistentquelle::ClaudeAbo {
+            pfad: Some("/opt/claude/bin/claude".into()),
+            modell: Some("opus".into()),
+        })
+    );
+    let zeile = aufbau
+        .kern
+        .speicher()
+        .unwrap()
+        .assistent_gewaehlt()
+        .unwrap()
+        .unwrap();
+    assert_eq!(zeile.art, "claude_abo");
+    assert_eq!(zeile.adresse.as_deref(), Some("/opt/claude/bin/claude"));
+    // Kein Schlüssel: Für diese Quelle gibt es keinen Tresor-Eintrag.
+    assert_eq!(
+        Assistentquelle::ClaudeAbo {
+            pfad: None,
+            modell: None
+        }
+        .tresorkennung(),
+        None
+    );
+}
+
+/// Claude per Abo ist ein eigenes Ziel: Wer für den API-Schlüssel
+/// eingewilligt hat, hat nicht für das Abo eingewilligt, und umgekehrt.
+/// Ein anderer Pfad oder ein anderes Modell ist dasselbe Ziel.
+#[tokio::test]
+async fn claude_abo_ist_ein_eigenes_ziel() {
+    let aufbau = aufbau(MAIL).await;
+    let claude = Attrappe::starten(|_| ok(anthropic(r#"{"zusammenfassung":"x"}"#))).await;
+    aufbau.anthropic_einrichten(&claude);
+    let eingewilligt = || {
+        aufbau
+            .kern
+            .assistent_einwilligung(aufbau.konto.clone())
+            .unwrap()
+            .is_some()
+    };
+    aufbau.einwilligen();
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: None,
+            modell: None,
+        })
+        .unwrap();
+    assert!(!eingewilligt(), "API → Abo");
+
+    aufbau.einwilligen();
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: Some("/anders/claude".into()),
+            modell: Some("opus".into()),
+        })
+        .unwrap();
+    assert!(eingewilligt(), "anderer Pfad, anderes Modell");
+
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::Anthropic {
+            modell: String::new(),
+        })
+        .unwrap();
+    assert!(!eingewilligt(), "Abo → API");
+}
+
+/// Zusammenfassen über `claude`: dieselbe Antwort, der Mailtext nur über
+/// stdin, Arbeitsordner der leere Ordner unter dem Datenverzeichnis.
+#[cfg(unix)]
+#[tokio::test]
+async fn zusammenfassen_ueber_claude_abo() {
+    let aufbau = aufbau(MAIL).await;
+    let attrappe = tempfile::tempdir().unwrap();
+    let pfad = claude_attrappe(attrappe.path(), "Eva Klein schickt das Angebot.");
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: Some(pfad),
+            modell: None,
+        })
+        .unwrap();
+    aufbau.einwilligen();
+    assert_eq!(
+        aufbau.zusammenfassen().await.as_deref(),
+        Ok("Eva Klein schickt das Angebot.")
+    );
+    let lies = |name: &str| std::fs::read_to_string(attrappe.path().join(name)).unwrap();
+    assert!(lies("stdin").contains("anbei unser Angebot für die Fenster"));
+    assert!(!lies("argv").contains("anbei unser Angebot"));
+    assert_eq!(
+        std::path::Path::new(lies("pwd").trim()),
+        aufbau._verzeichnis.path().join(ARBEITSORDNER)
+    );
+    assert_eq!(
+        aufbau
+            .kern
+            .assistent_lage(aufbau.eingang.clone(), GESPRAECH.into())
+            .unwrap()
+            .zusammenfassung,
+        Some(Assistentstand::Zusammenfassung {
+            text: "Eva Klein schickt das Angebot.".into()
+        })
+    );
+}
+
+/// Ohne Einwilligung läuft das Programm gar nicht erst.
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_abo_ohne_einwilligung_laeuft_nicht() {
+    let aufbau = aufbau(MAIL).await;
+    let attrappe = tempfile::tempdir().unwrap();
+    let pfad = claude_attrappe(attrappe.path(), "x");
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: Some(pfad),
+            modell: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        aufbau.zusammenfassen().await,
+        Err(Assistentfehler::KeineEinwilligung { .. })
+    ));
+    assert!(!attrappe.path().join("argv").exists());
+}
+
+/// Ein Test-Bau findet `claude` nur über einen eigenen Pfad oder
+/// `RUSTYMAIL_TEST_CLAUDE`, nie über `PATH` — er soll nicht aus Versehen
+/// das Abo des Rechners benutzen.
+#[tokio::test]
+async fn testbau_findet_claude_nur_ausdruecklich() {
+    assert!(std::env::var(TESTBAU_CLAUDE).is_err());
+    let aufbau = aufbau(MAIL).await;
+    aufbau
+        .kern
+        .assistent_einstellen(Assistentquelle::ClaudeAbo {
+            pfad: None,
+            modell: None,
+        })
+        .unwrap();
+    aufbau.einwilligen();
+    assert_eq!(
+        aufbau.zusammenfassen().await,
+        Err(Assistentfehler::ProgrammNichtGefunden {
+            programm: "claude".into()
+        })
+    );
+    assert_eq!(
+        aufbau.kern.assistent_abo_erkennen(None).await,
+        Aboerkennung {
+            pfad: None,
+            anmeldung: Abomeldung::Unbekannt
+        }
+    );
+}

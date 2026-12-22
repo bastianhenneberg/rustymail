@@ -121,7 +121,7 @@ impl Kern {
             abgleich_sperren: Mutex::new(HashMap::new()),
             schlummer_blick: Mutex::new(HashMap::new()),
             postbuch: Default::default(),
-            assistentbuch: Default::default(),
+            assistentbuch: crate::assistent::Assistentbuch::neu(&verzeichnis),
         });
         #[cfg(feature = "test-support")]
         kern.testanbieter_laden(&verzeichnis);
