@@ -1,0 +1,92 @@
+# RustyMail ohne KI: die Desktop-App, sonst nichts (#11733).
+#
+# Nicht von Hand mit makepkg im Arbeitsbaum bauen, sondern mit
+# packaging/arch/bauen.sh: Das legt die Quelle als Archiv eines Commits
+# daneben (rustymail-src.tar) und baut in einem frischen archlinux-Container.
+#
+# Dieses Paket bringt kein Podman, kein runsc, keine polkit-Regel und keine
+# Gruppe nanohive-app mit. Das kommt erst mit rustymail-ki.
+
+pkgname=rustymail
+# Wird von pkgver() aus der Cargo.toml des gebauten Commits überschrieben.
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='E-Mail-Programm mit Rust-Kern (ohne KI)'
+arch=('x86_64')
+url='https://github.com/bastianhenneberg/rustymail'
+license=('MIT')
+# Gemessen am fertigen Binary (ldd, namcap) und an den Bibliotheken, die
+# GPUI zur Laufzeit per dlopen lädt (Wayland, EGL, Vulkan).
+depends=(
+  'gcc-libs'
+  'glibc'
+  'fontconfig'
+  'freetype2'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'wayland'
+  'libglvnd'
+  'vulkan-icd-loader'
+  'mesa'
+  'hicolor-icon-theme'
+)
+optdepends=(
+  'gnome-keyring: Secret Service für die Kontogeheimnisse (oder ein anderer Anbieter von org.freedesktop.secrets)'
+  'xdg-desktop-portal: Dateiauswahl für Anhänge'
+)
+makedepends=('rust' 'pkgconf' 'cmake' 'clang')
+# Die Kontogeheimnisse liegen im Schlüsselbund; LTO kostet beim Bauen viel
+# und bringt hier wenig. Strippen bleibt an (Vorgabe von makepkg).
+options=('!lto')
+source=('rustymail-src.tar')
+sha256sums=('SKIP')
+
+# Der Typname des Zertifikatsprüfers, der jedem Zertifikat glaubt. Es gibt
+# ihn nur mit dem Feature `test-support` (crates/mail-proto/src/tls.rs). Als
+# `#[derive(Debug)]` steht der Name als Zeichenkette im Binary und übersteht
+# das Strippen. Steht er im Paket, ist es ein Testbau und darf nicht raus.
+_testbau_merkmal='AlleszulasserPruefer'
+
+pkgver() {
+  cd "$srcdir/rustymail"
+  # Die Fassung steht in [workspace.package] der obersten Cargo.toml.
+  sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml
+}
+
+prepare() {
+  cd "$srcdir/rustymail"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$srcdir/rustymail"
+  export RUSTUP_TOOLCHAIN=stable
+  # Eigenes Zielverzeichnis im srcdir: nichts aus einem lokalen target/.
+  export CARGO_TARGET_DIR="$srcdir/target"
+  # Bewusst ohne --features und ohne --all-features: `test-support` glaubt
+  # jedem Zertifikat und gehört nie in ein Paket.
+  cargo build --frozen --release -p rustymail-desktop --bin rustymail
+}
+
+check() {
+  local binary="$srcdir/target/release/rustymail"
+  if grep -aq "$_testbau_merkmal" "$binary"; then
+    echo "FEHLER: $binary enthält '$_testbau_merkmal' — mit test-support gebaut." >&2
+    return 1
+  fi
+  echo "Ohne test-support: '$_testbau_merkmal' kommt im Binary nicht vor."
+}
+
+package() {
+  cd "$srcdir/rustymail"
+  install -Dm755 "$srcdir/target/release/rustymail" "$pkgdir/usr/bin/rustymail"
+  install -Dm644 apps/desktop/linux/rustymail.desktop \
+    "$pkgdir/usr/share/applications/rustymail.desktop"
+  local symbol
+  for symbol in apps/desktop/linux/icons/hicolor/*/apps/rustymail.*; do
+    install -Dm644 "$symbol" \
+      "$pkgdir/usr/share/icons/${symbol#apps/desktop/linux/icons/}"
+  done
+}
