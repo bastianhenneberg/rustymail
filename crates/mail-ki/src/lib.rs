@@ -33,7 +33,7 @@ use mail_assistent::{Anfrage, Auftrag, Mailinhalt, Vorschlag};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use abo::{
     Aboprogramm, Anmeldestand, ClaudeAbo, DURCHGELASSEN, FESTE_UMGEBUNG, anmeldung_pruefen,
-    programm_finden, programm_suchen,
+    fremdes_startskript, programm_finden, programm_suchen, programm_suchen_in,
 };
 pub use anthropic::Anthropic;
 pub use fehler::Assistentfehler;
