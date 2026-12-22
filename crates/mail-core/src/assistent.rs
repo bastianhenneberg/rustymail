@@ -658,6 +658,18 @@ impl Kern {
                         &adresse,
                     )?));
                 }
+                // Nur im Test-Bau: Anthropic gegen eine Attrappe auf diesem
+                // Rechner, für den Oberflächentest der Desktop-App (wie
+                // `RUSTYMAIL_TESTANBIETER`). Im ausgelieferten Programm liest
+                // niemand diese Variable.
+                #[cfg(feature = "test-support")]
+                if let Ok(adresse) = std::env::var("RUSTYMAIL_TEST_ANTHROPIC") {
+                    return Ok(Arc::new(Anthropic::mit_adresse(
+                        &schluessel,
+                        modell,
+                        &adresse,
+                    )?));
+                }
                 Arc::new(Anthropic::neu(&schluessel, modell)?)
             }
             Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),
