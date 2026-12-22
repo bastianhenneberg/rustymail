@@ -52,9 +52,11 @@ pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
 pub use assistent::{
-    Assistentauftrag, Assistentfehler, Assistentlage, Assistentquelle, Assistentstand,
-    Ollamaangabe, Ordnervorschlag,
+    Aboerkennung, Abomeldung, Assistentauftrag, Assistentfehler, Assistentlage, Assistentquelle,
+    Assistentstand, Ollamaangabe, Ordnervorschlag,
 };
+#[cfg(feature = "test-support")]
+pub use assistent::TESTBAU_CLAUDE;
 pub use beobachter::Beobachtung;
 pub use bilderfreigabe::{Bilderfreigabe, Bilderstand};
 pub use entwurf::{Entwurf, Entwurfsinhalt};

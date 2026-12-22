@@ -42,8 +42,6 @@ pub const TRESOR_ANTHROPIC: &str = "assistent:anthropic";
 /// - `OpenAiKompatibel { kennung, adresse, modell }` für OpenRouter, Gemini,
 ///   Grok/Groq …: mehrere Einträge, je mit eigener Kennung und eigenem
 ///   Tresor-Schlüssel (#11754).
-/// - Ein lokal angemeldetes Programm (Claude per Abo, #11753): ohne
-///   Tresor-Eintrag, `tresorkennung()` ist `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Assistentquelle {
@@ -57,12 +55,21 @@ pub enum Assistentquelle {
         adresse: String,
         modell: String,
     },
+    /// Das auf diesem Rechner installierte `claude` mit dem Abo des
+    /// Menschen (#11753). Nur am Rechner; ohne Tresor-Eintrag. `pfad`: ein
+    /// eigener Pfad zum Programm, sonst wird gesucht. `modell`: `None` ist
+    /// das Standardmodell des Programms.
+    ClaudeAbo {
+        pfad: Option<String>,
+        modell: Option<String>,
+    },
 }
 
 /// Die Namen der Arten in der Datenbank. Heute ist die Art zugleich die
 /// Kennung, weil es je Art nur einen Eintrag gibt.
 const ART_ANTHROPIC: &str = "anthropic";
 const ART_OLLAMA: &str = "ollama";
+const ART_CLAUDE_ABO: &str = "claude_abo";
 
 impl Assistentquelle {
     /// Was beim ersten Einschalten gilt.
@@ -78,6 +85,7 @@ impl Assistentquelle {
             Self::Aus => None,
             Self::Anthropic { .. } => Some(ART_ANTHROPIC),
             Self::Ollama { .. } => Some(ART_OLLAMA),
+            Self::ClaudeAbo { .. } => Some(ART_CLAUDE_ABO),
         }
     }
 
@@ -85,36 +93,54 @@ impl Assistentquelle {
     pub fn tresorkennung(&self) -> Option<String> {
         match self {
             Self::Anthropic { .. } => self.kennung().map(|kennung| format!("assistent:{kennung}")),
-            Self::Aus | Self::Ollama { .. } => None,
+            Self::Aus | Self::Ollama { .. } | Self::ClaudeAbo { .. } => None,
         }
     }
 
     fn als_zeile(&self) -> Option<mail_store::Quellzeile> {
         let (art, adresse, modell) = match self {
             Self::Aus => return None,
-            Self::Anthropic { modell } => (ART_ANTHROPIC, None, modell),
-            Self::Ollama { adresse, modell } => (ART_OLLAMA, Some(adresse.clone()), modell),
+            Self::Anthropic { modell } => (ART_ANTHROPIC, None, Some(modell.clone())),
+            Self::Ollama { adresse, modell } => {
+                (ART_OLLAMA, Some(adresse.clone()), Some(modell.clone()))
+            }
+            // Der eigene Pfad liegt in `adresse`: Es ist die Stelle, an der
+            // die Quelle zu finden ist.
+            Self::ClaudeAbo { pfad, modell } => (ART_CLAUDE_ABO, pfad.clone(), modell.clone()),
         };
         Some(mail_store::Quellzeile {
             kennung: self.kennung()?.to_owned(),
             art: art.into(),
             adresse,
-            modell: Some(modell.clone()),
+            modell,
         })
     }
 
     /// Wohin der Text der Mails geht: die Art und, bei Ollama, die
     /// Adresse. Das Modell gehört nicht dazu. `None`: nirgendwohin (aus).
+    ///
+    /// Claude per Abo ist ein anderes Ziel als Claude per API-Schlüssel,
+    /// obwohl beides bei Anthropic landet: Der Weg (ein Programm auf dem
+    /// Rechner) und die Abrechnung (das Abo) sind andere, und dafür hat
+    /// niemand eingewilligt (Auftrag rm-abo-quellen). Ein anderer Pfad zum
+    /// Programm bleibt dasselbe Ziel.
     fn ziel(&self) -> Option<(&str, Option<&str>)> {
         match self {
             Self::Aus => None,
             Self::Anthropic { .. } => Some((ART_ANTHROPIC, None)),
+            Self::ClaudeAbo { .. } => Some((ART_CLAUDE_ABO, None)),
             Self::Ollama { adresse, .. } => Some((ART_OLLAMA, Some(adresse))),
         }
     }
 
     /// Eine Art, die diese Fassung nicht kennt, ist „aus“.
     fn aus_zeile(zeile: mail_store::Quellzeile) -> Self {
+        if zeile.art == ART_CLAUDE_ABO {
+            return Self::ClaudeAbo {
+                pfad: zeile.adresse,
+                modell: zeile.modell,
+            };
+        }
         let modell = zeile.modell.unwrap_or_default();
         match zeile.art.as_str() {
             ART_ANTHROPIC => Self::Anthropic { modell },
@@ -226,6 +252,16 @@ pub enum Assistentfehler {
     Zeitueberschreitung { sekunden: u64 },
     #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
     Dienst { status: u16 },
+    #[error("{programm} nicht gefunden.")]
+    ProgrammNichtGefunden { programm: String },
+    #[error(
+        "{programm} ist nicht angemeldet – bitte im Terminal `{programm}` starten und anmelden."
+    )]
+    NichtAngemeldet { programm: String },
+    #[error("Abo-Grenze erreicht. Bitte später noch einmal.")]
+    AboGrenze,
+    #[error("{programm} ist mit einem Fehler beendet.")]
+    ProgrammFehler { programm: String },
     #[error("Der Assistent ist nicht einrichtbar: {grund}")]
     Einrichtung { grund: String },
 }
@@ -252,6 +288,10 @@ impl From<mail_ki::Assistentfehler> for Assistentfehler {
             Ki::Netz { grund } => Self::Netz { grund },
             Ki::Zeitueberschreitung { sekunden } => Self::Zeitueberschreitung { sekunden },
             Ki::Dienst { status } => Self::Dienst { status },
+            Ki::ProgrammNichtGefunden { programm } => Self::ProgrammNichtGefunden { programm },
+            Ki::NichtAngemeldet { programm } => Self::NichtAngemeldet { programm },
+            Ki::AboGrenze => Self::AboGrenze,
+            Ki::ProgrammFehler { programm } => Self::ProgrammFehler { programm },
             Ki::Einrichtung { grund } => Self::Einrichtung { grund },
         }
     }
@@ -270,9 +310,13 @@ fn mailfehler(fehler: crate::Fehler) -> Assistentfehler {
 }
 
 /// Der Zustand je Gespräch und Auftrag, nur im Arbeitsspeicher.
-#[derive(Default)]
 pub(crate) struct Assistentbuch {
     lage: Mutex<HashMap<Schluessel, Assistentstand>>,
+    /// Der leere Arbeitsordner für ein Programm wie `claude`: ein eigener
+    /// Ordner unter dem Datenverzeichnis, nicht `/tmp` und nicht das Home,
+    /// damit es keine CLAUDE.md oder AGENTS.md mitliest.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    arbeitsordner: std::path::PathBuf,
     /// Tests: Anthropic gegen eine Attrappe statt gegen die echte API.
     #[cfg(test)]
     pub(crate) anthropic_adresse: Mutex<Option<String>>,
@@ -282,7 +326,19 @@ pub(crate) struct Assistentbuch {
 /// hinweg (`threading::gruppieren`), also nicht je Ordner.
 type Schluessel = (String, String, Assistentauftrag);
 
+/// Der Name des leeren Arbeitsordners unter dem Datenverzeichnis.
+pub(crate) const ARBEITSORDNER: &str = "assistent-leer";
+
 impl Assistentbuch {
+    pub(crate) fn neu(datenverzeichnis: &std::path::Path) -> Self {
+        Self {
+            lage: Mutex::default(),
+            arbeitsordner: datenverzeichnis.join(ARBEITSORDNER),
+            #[cfg(test)]
+            anthropic_adresse: Mutex::default(),
+        }
+    }
+
     fn lage(&self) -> MutexGuard<'_, HashMap<Schluessel, Assistentstand>> {
         // Ein Eintrag wird immer als Ganzes gesetzt; halb ist er nie.
         self.lage.lock().unwrap_or_else(PoisonError::into_inner)
@@ -371,6 +427,47 @@ fn zur_wahl(ordner: Vec<OrdnerAnsicht>, jetzt_in: &str) -> Vec<OrdnerAnsicht> {
         .collect()
 }
 
+/// Was die Einstellung über das installierte Programm weiß.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aboerkennung {
+    /// Wo es liegt; `None`: nicht gefunden.
+    pub pfad: Option<String>,
+    pub anmeldung: Abomeldung,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Abomeldung {
+    /// `abo`: die Art des Abos, falls das Programm sie nennt.
+    Angemeldet {
+        abo: Option<String>,
+    },
+    NichtAngemeldet,
+    /// Nicht gefunden, oder das Programm sagt es nicht verständlich.
+    Unbekannt,
+}
+
+/// Die Umgebungsvariable, über die ein Test-Bau `claude` findet. Ohne sie
+/// (und ohne eigenen Pfad in der Einstellung) findet ein Test-Bau keins:
+/// Er soll nie aus Versehen das Abo auf dem Rechner benutzen.
+#[cfg(feature = "test-support")]
+pub const TESTBAU_CLAUDE: &str = "RUSTYMAIL_TEST_CLAUDE";
+
+/// Sucht `claude`: der eigene Pfad, sonst `PATH` und die üblichen Orte. Im
+/// Test-Bau statt der Suche nur [`TESTBAU_CLAUDE`].
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn abo_programm_finden(eigener_pfad: Option<&str>) -> Option<std::path::PathBuf> {
+    #[cfg(feature = "test-support")]
+    {
+        let eigen = eigener_pfad
+            .map(str::to_owned)
+            .or_else(|| std::env::var(TESTBAU_CLAUDE).ok())
+            .filter(|pfad| !pfad.trim().is_empty())?;
+        mail_ki::programm_suchen(mail_ki::Aboprogramm::Claude, Some(&eigen), None, None)
+    }
+    #[cfg(not(feature = "test-support"))]
+    mail_ki::programm_finden(mail_ki::Aboprogramm::Claude, eigener_pfad)
+}
+
 /// Die Umgebungsvariable, über die ein Test-Bau Anthropic findet: die Adresse
 /// einer Attrappe auf diesem Rechner.
 #[cfg(feature = "test-support")]
@@ -444,6 +541,16 @@ impl Kern {
                 Assistentquelle::Ollama {
                     adresse,
                     modell: modell.into(),
+                }
+            }
+            Assistentquelle::ClaudeAbo { pfad, modell } => {
+                let leer_ist_none = |wert: Option<String>| {
+                    wert.map(|wert| wert.trim().to_owned())
+                        .filter(|wert| !wert.is_empty())
+                };
+                Assistentquelle::ClaudeAbo {
+                    pfad: leer_ist_none(pfad),
+                    modell: leer_ist_none(modell),
                 }
             }
         };
@@ -697,7 +804,48 @@ impl Kern {
                 Arc::new(Anthropic::neu(&schluessel, modell)?)
             }
             Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Assistentquelle::ClaudeAbo { pfad, modell } => {
+                let pfad = abo_programm_finden(pfad.as_deref()).ok_or_else(|| {
+                    Assistentfehler::ProgrammNichtGefunden {
+                        programm: mail_ki::Aboprogramm::Claude.befehl().into(),
+                    }
+                })?;
+                Arc::new(mail_ki::ClaudeAbo::neu(
+                    pfad,
+                    modell.clone(),
+                    self.assistentbuch.arbeitsordner.clone(),
+                ))
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            Assistentquelle::ClaudeAbo { .. } => {
+                return Err(Assistentfehler::Einrichtung {
+                    grund: "Claude per Abo gibt es nur am Rechner".into(),
+                });
+            }
         })
+    }
+
+    /// Für die Einstellung: Wo liegt `claude`, und ist es angemeldet?
+    /// `pfad`: ein eigener Pfad, sonst wird gesucht. Liest keine Mail.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub async fn assistent_abo_erkennen(&self, pfad: Option<String>) -> Aboerkennung {
+        let Some(gefunden) = abo_programm_finden(pfad.as_deref()) else {
+            return Aboerkennung {
+                pfad: None,
+                anmeldung: Abomeldung::Unbekannt,
+            };
+        };
+        let anmeldung =
+            match mail_ki::anmeldung_pruefen(mail_ki::Aboprogramm::Claude, &gefunden).await {
+                mail_ki::Anmeldestand::Angemeldet { abo } => Abomeldung::Angemeldet { abo },
+                mail_ki::Anmeldestand::NichtAngemeldet => Abomeldung::NichtAngemeldet,
+                mail_ki::Anmeldestand::Unbekannt => Abomeldung::Unbekannt,
+            };
+        Aboerkennung {
+            pfad: Some(gefunden.to_string_lossy().into_owned()),
+            anmeldung,
+        }
     }
 
     async fn assistent_auftrag(
