@@ -378,7 +378,7 @@ async fn nicht_erreichbar_ist_ein_netzfehler() {
     assert!(matches!(fehler, Assistentfehler::Netz { .. }), "{fehler:?}");
 }
 
-/// Eine Attrappe, die zu langsam antwortet. Die echte Frist (240 s) wartet
+/// Eine Attrappe, die zu langsam antwortet. Die echte Frist (180 s) wartet
 /// kein Test ab; hier zählt, dass der Abbruch von außen keinen Rest
 /// hinterlässt und die Anfrage einmal hinausging.
 #[tokio::test]
@@ -389,12 +389,18 @@ async fn langsame_antwort_laesst_sich_abbrechen() {
     })
     .await;
     let quelle = quelle(&attrappe).await;
-    let ergebnis = tokio::time::timeout(
-        Duration::from_millis(500),
-        quelle.bearbeiten(&Auftrag::Zusammenfassen, &testmail(MAIL)),
-    )
-    .await;
-    assert!(ergebnis.is_err(), "läuft noch");
+    let mail = testmail(MAIL);
+    let mut lauf = Box::pin(quelle.bearbeiten(&Auftrag::Zusammenfassen, &mail));
+    // Laufen lassen, bis die Anfrage draußen ist; eine feste Wartezeit
+    // wackelt unter Last.
+    for _ in 0..200 {
+        if attrappe.anzahl() == 1 {
+            break;
+        }
+        let fertig = tokio::time::timeout(Duration::from_millis(50), &mut lauf).await;
+        assert!(fertig.is_err(), "läuft noch");
+    }
+    drop(lauf);
     assert_eq!(attrappe.anzahl(), 1);
 }
 

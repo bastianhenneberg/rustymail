@@ -742,8 +742,15 @@ async fn ein_auftrag_laeuft_einmal_und_ein_abbruch_raeumt_auf() {
     aufbau.einwilligen();
 
     let mut erster = Box::pin(aufbau.zusammenfassen());
-    // Den ersten anlaufen lassen, bis die Anfrage draußen ist.
-    let _ = tokio::time::timeout(Duration::from_millis(300), &mut erster).await;
+    // Den ersten anlaufen lassen, bis die Anfrage draußen ist (unter Last
+    // dauert das; eine feste Wartezeit wackelt).
+    for _ in 0..200 {
+        if attrappe.anzahl() == 1 {
+            break;
+        }
+        let fertig = tokio::time::timeout(Duration::from_millis(50), &mut erster).await;
+        assert!(fertig.is_err(), "Die Attrappe antwortet erst nach 30 s");
+    }
     assert_eq!(attrappe.anzahl(), 1);
     assert_eq!(
         aufbau
