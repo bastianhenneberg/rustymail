@@ -4973,7 +4973,6 @@ dependencies = [
  "mail-store",
  "mail-sync",
  "markup5ever_rcdom 0.40.1+unofficial",
- "nanohive-zugang",
  "rustls",
  "serde",
  "serde_json",
@@ -5369,20 +5368,6 @@ dependencies = [
  "indexmap",
  "rustc-hash 1.1.0",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "nanohive-zugang"
-version = "0.1.0"
-dependencies = [
- "mail-proto",
- "nanohive-zugang",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -7329,32 +7314,10 @@ dependencies = [
  "keyring",
  "mail-core",
  "mail-html",
- "nanohive-zugang",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "url",
-]
-
-[[package]]
-name = "rustymail-kanal"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "mail-abholer",
- "mail-beweis",
- "mail-core",
- "mail-parser",
- "mail-proto",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

@@ -1876,20 +1876,6 @@ impl Kern {
 /// Sichtbarkeit, und scheitert dann an Rückgabetypen, die es in Swift und
 /// Kotlin nicht gibt.
 impl Kern {
-    /// Wie [`Kern::entwurf_pruefen`], aber nur der Empfang. Für Dienste, die
-    /// nie senden: Bei ihnen darf der Postausgang fehlen.
-    pub async fn empfang_pruefen(&self, entwurf: &Kontoentwurf) -> Ergebnis<()> {
-        backend_bauen(
-            entwurf.protokoll,
-            &entwurf.verbindung,
-            entwurf.geheimnis.clone(),
-            None,
-        )
-        .ordner()
-        .await?;
-        Ok(())
-    }
-
     /// Die Verbindungsdaten eines Kontos, Geheimnis inklusive. Nur für den
     /// Kern selbst — über die FFI-Grenze geht das nicht hinaus.
     ///
