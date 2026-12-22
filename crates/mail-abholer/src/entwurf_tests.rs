@@ -143,3 +143,63 @@ fn ein_entwurf_nur_mit_brauchbarem_empfaenger_und_text() {
         assert!(matches!(schlecht.bauen(), Err(Fehler::Eingabe { .. })));
     }
 }
+
+fn ordner(pfad: &str, rolle: &str) -> mail_proto::Ordner {
+    mail_proto::Ordner {
+        pfad: pfad.into(),
+        name: pfad.into(),
+        trenner: '/',
+        gesamt: 0,
+        ungelesen: 0,
+        rolle: Some(rolle.into()),
+        uidvalidity: Some(1),
+        highestmodseq: None,
+    }
+}
+
+/// Ein Konto mit Entwürfe-Ordner, dessen Suche nur „unklar" sagt — wie
+/// Stalwart bei einem vollen Ordner.
+pub(crate) fn entwuerfe_ohne_sichere_suche() -> Testpostfach {
+    let mut post = Testpostfach::neu();
+    post.suche_blind = true;
+    post.ordner = Some(vec![ordner("INBOX", "inbox"), ordner("Drafts", "drafts")]);
+    post
+}
+
+/// Füllt so viele fremde Entwürfe ein, dass die neuesten Kopfzeilen nicht
+/// den ganzen Ordner zeigen.
+pub(crate) async fn mehr_als_eine_seite(post: &Testpostfach) {
+    for nummer in 0..=NACHSEHEN_IN {
+        let roh = format!("Message-ID: <anderer-{nummer}@rustymail>\r\n\r\nx\r\n");
+        post.anhaengen("Drafts", roh.as_bytes(), 0, &[])
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nicht_gefunden_und_nicht_alles_befragt_ist_unklar() {
+    let post = entwuerfe_ohne_sichere_suche();
+    mehr_als_eine_seite(&post).await;
+    assert_eq!(liegt(&post, ID).await.unwrap(), Lage::Unklar);
+}
+
+#[tokio::test]
+async fn nicht_gefunden_und_der_ganze_ordner_befragt_ist_nicht_da() {
+    let post = entwuerfe_ohne_sichere_suche();
+    assert_eq!(liegt(&post, ID).await.unwrap(), Lage::NichtDa);
+}
+
+#[tokio::test]
+async fn in_den_neuesten_kopfzeilen_gefunden_ist_da() {
+    let post = entwuerfe_ohne_sichere_suche();
+    post.anhaengen("Drafts", ROH, 0, &[]).await.unwrap();
+    assert_eq!(liegt(&post, ID).await.unwrap(), Lage::Da);
+}
+
+#[tokio::test]
+async fn ohne_entwuerfe_ordner_ist_nicht_da() {
+    let mut post = entwuerfe_ohne_sichere_suche();
+    post.ordner = Some(vec![ordner("INBOX", "inbox")]);
+    assert_eq!(liegt(&post, ID).await.unwrap(), Lage::NichtDa);
+}

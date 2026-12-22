@@ -37,6 +37,8 @@ pub(crate) struct Testpostfach {
     /// Die Suche nach der Message-Id findet nichts (Verzeichnis hinkt nach).
     pub suche_blind: bool,
     pub kann_notizen: bool,
+    /// Was [`Kontobackend::ordner`] meldet. Ohne Angabe ein Fehler.
+    pub ordner: Option<Vec<Ordner>>,
 }
 
 impl Testpostfach {
@@ -45,6 +47,7 @@ impl Testpostfach {
             zustand: Mutex::default(),
             suche_blind: false,
             kann_notizen: true,
+            ordner: None,
         }
     }
 
@@ -192,7 +195,9 @@ impl Kontobackend for Testpostfach {
     }
 
     async fn ordner(&self) -> Ergebnis<Vec<Ordner>> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+        self.ordner
+            .clone()
+            .ok_or(Protokollfehler::NochNichtGebaut("Test"))
     }
     async fn rohfassung(&self, _: &str, _: &str) -> Ergebnis<Vec<u8>> {
         Err(Protokollfehler::NochNichtGebaut("Test"))
