@@ -126,6 +126,16 @@ impl Bereich {
     /// Der Kern hat neu gelesen. `neu` ist der offene Vorschlag in seiner
     /// jetzigen Fassung, wenn es ihn noch gibt.
     fn nachgelesen(&mut self, liste: Vorschlagsliste, neu: Option<Vorschlagsansicht>) {
+        if !liste.eingerichtet {
+            // Getrennt (#1965) oder nie eingerichtet: Es gibt den Bereich
+            // nicht, also auch nichts Offenes und keine Meldung.
+            *self = Self {
+                liste: Some(liste),
+                versucht: self.versucht,
+                ..Self::default()
+            };
+            return;
+        }
         let gestoert = liste.stoerung.is_some();
         let wartet_noch = |id: &str| liste.wartende.iter().any(|zeile| zeile.id == id);
         if let Some(gezeigt) = &mut self.gezeigt {
@@ -235,6 +245,11 @@ async fn lesen(
     Result<Vorschlagsliste, Vorschlagsfehler>,
 ) {
     let eingerichtet = nanohive_einrichten::eingerichtet_am(verzeichnis);
+    // `rustymail nanohive-trennen` lief, während die App offen war (#1965):
+    // Der Kern vergisst Zugang und Vorschläge, der Bereich verschwindet.
+    if eingerichtet.is_none() && versucht.is_some() {
+        kern.nanohive_trennen().await;
+    }
     if eingerichtet.is_some()
         && eingerichtet != versucht
         && let Err(grund) = nanohive_einrichten::aus_dem_tresor(kern, tresor, verzeichnis).await
@@ -1084,6 +1099,73 @@ mod tests {
         if let Some(fremd) = fremd {
             assert_eq!(fremd.anfragen(), Vec::<String>::new());
         }
+    }
+
+    /// `rustymail nanohive-trennen`, während die App läuft (#1965): Bei der
+    /// nächsten Runde ist der Bereich weg, ohne Neustart, und die App fragt
+    /// nanohive nicht mehr. Ein neues Einrichten bringt ihn wieder.
+    #[tokio::test]
+    async fn nach_dem_trennen_verschwindet_der_bereich_ohne_neustart() {
+        let verzeichnis = Wegwerf::neu("vorschlaege-trennen");
+        let kern = kern(&verzeichnis, Arc::new(Taschentresor::default()));
+        let socket = verzeichnis.0.join("n.sock");
+        let nanohive = Attrappe::auf_socket(&socket).await;
+        nanohive.vorschlagen(vorschlag("abteilung", "Ja"));
+        let tresor = Taschentresor::default();
+        let einrichten = || {
+            tresor
+                .schreib(
+                    nanohive_einrichten::KENNUNG.to_owned(),
+                    SCHLUESSEL.to_owned(),
+                )
+                .expect("Tresor");
+            std::fs::write(
+                nanohive_einrichten::ortsdatei(&verzeichnis.0),
+                socket.display().to_string(),
+            )
+            .expect("Ort");
+        };
+        let mut bereich = Bereich::default();
+        let runde = async |bereich: &mut Bereich| {
+            let (versucht, liste) = lesen(&kern, &tresor, &verzeichnis.0, bereich.versucht).await;
+            bereich.versucht = versucht;
+            bereich.nachgelesen(liste.expect("Liste"), None);
+        };
+
+        einrichten();
+        runde(&mut bereich).await;
+        assert!(bereich.eingerichtet());
+        assert_eq!(bereich.wartende().len(), 1);
+        // Der Bereich ist offen, ein Vorschlag darin auch.
+        bereich.offen = true;
+        let id = bereich.wartende()[0].id.clone();
+        bereich.oeffnen(kern.vorschlag(id).await.expect("Ansicht"));
+
+        crate::nanohive_trennen::trennen(&tresor, &verzeichnis.0).expect("getrennt");
+        let vorher = nanohive.anfragen().len();
+        runde(&mut bereich).await;
+        assert!(!bereich.eingerichtet(), "dann gäbe es den Eintrag noch");
+        assert!(bereich.wartende().is_empty());
+        assert_eq!(bereich.stoerung(), None);
+        assert_eq!(bereich.versucht, None);
+        assert!(
+            !bereich.offen,
+            "statt der Mailliste stünde ein leerer Bereich"
+        );
+        assert!(bereich.gezeigt.is_none());
+        assert_eq!(bereich.meldung, None, "nichts von „wartet nicht mehr“");
+        runde(&mut bereich).await;
+        assert_eq!(
+            nanohive.anfragen().len(),
+            vorher,
+            "nanohive wird nicht mehr gefragt"
+        );
+
+        // Wieder einrichten, wieder ohne Neustart.
+        einrichten();
+        runde(&mut bereich).await;
+        assert!(bereich.eingerichtet());
+        assert_eq!(bereich.wartende().len(), 1);
     }
 
     #[test]

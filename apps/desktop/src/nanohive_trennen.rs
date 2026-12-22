@@ -46,7 +46,7 @@ pub(crate) fn ausfuehren(mut argumente: impl Iterator<Item = std::ffi::OsString>
 /// löschen, ist nichts geändert. Bleibt nur die Datei stehen, findet die App
 /// keinen Schlüssel mehr und verbindet nicht; ein zweiter Aufruf räumt sie
 /// weg.
-fn trennen(tresor: &dyn Tresor, verzeichnis: &Path) -> Result<String, String> {
+pub(crate) fn trennen(tresor: &dyn Tresor, verzeichnis: &Path) -> Result<String, String> {
     let ort = ortsdatei(verzeichnis);
     let schluessel_da = tresor
         .lies(KENNUNG.to_owned())
