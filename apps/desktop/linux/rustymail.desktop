@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RustyMail
+GenericName=E-Mail-Programm
+Comment=E-Mails lesen, schreiben und ordnen
+Exec=rustymail
+Icon=rustymail
+Terminal=false
+Categories=Network;Email;
+Keywords=Mail;E-Mail;IMAP;JMAP;Postfach;
+StartupWMClass=rustymail
+StartupNotify=true

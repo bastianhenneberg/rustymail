@@ -64,6 +64,7 @@ mod listenwahl;
 mod mailschrift;
 mod markieren;
 mod nanohive_einrichten;
+mod nanohive_trennen;
 mod signatur;
 mod tresor;
 mod verweis;
@@ -234,6 +235,9 @@ fn main() -> std::process::ExitCode {
     }
     if befehl.as_deref() == Some(nanohive_einrichten::BEFEHL.as_ref()) {
         return nanohive_einrichten::ausfuehren(argumente, &laufzeit);
+    }
+    if befehl.as_deref() == Some(nanohive_trennen::BEFEHL.as_ref()) {
+        return nanohive_trennen::ausfuehren(argumente);
     }
 
     let griff = laufzeit.handle().clone();
