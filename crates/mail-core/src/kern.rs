@@ -80,8 +80,6 @@ pub struct Kern {
     pub(crate) schlummer_blick: Mutex<HashMap<String, i64>>,
     /// Wann aus einem Abgleich `NeuePost` wird (siehe `neue_post`).
     pub(crate) postbuch: crate::neue_post::Postbuch,
-    /// Die Vorschläge aus nanohive, nur im Arbeitsspeicher.
-    pub(crate) vorschlagsbuch: crate::vorschlaege::Vorschlagsbuch,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -120,7 +118,6 @@ impl Kern {
             abgleich_sperren: Mutex::new(HashMap::new()),
             schlummer_blick: Mutex::new(HashMap::new()),
             postbuch: Default::default(),
-            vorschlagsbuch: Default::default(),
         });
         #[cfg(feature = "test-support")]
         kern.testanbieter_laden(&verzeichnis);
@@ -1879,20 +1876,6 @@ impl Kern {
 /// Sichtbarkeit, und scheitert dann an Rückgabetypen, die es in Swift und
 /// Kotlin nicht gibt.
 impl Kern {
-    /// Wie [`Kern::entwurf_pruefen`], aber nur der Empfang. Für Dienste, die
-    /// nie senden: Bei ihnen darf der Postausgang fehlen.
-    pub async fn empfang_pruefen(&self, entwurf: &Kontoentwurf) -> Ergebnis<()> {
-        backend_bauen(
-            entwurf.protokoll,
-            &entwurf.verbindung,
-            entwurf.geheimnis.clone(),
-            None,
-        )
-        .ordner()
-        .await?;
-        Ok(())
-    }
-
     /// Die Verbindungsdaten eines Kontos, Geheimnis inklusive. Nur für den
     /// Kern selbst — über die FFI-Grenze geht das nicht hinaus.
     ///

@@ -45,7 +45,7 @@ const LISTE_VORGABE_MAX: f32 = 540.0;
 pub(crate) enum Rand {
     /// Rechts der Ordnerleiste.
     Leiste,
-    /// Rechts der Mail-Liste (auch der Suchtreffer und der Vorschläge).
+    /// Rechts der Mail-Liste (auch der Suchtreffer).
     Liste,
 }
 
