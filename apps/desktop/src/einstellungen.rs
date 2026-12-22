@@ -336,7 +336,7 @@ impl Postfach {
 
         let theme = cx.theme();
         v_flex()
-            .w(px(232.0))
+            .w(px(self.breiten().leiste))
             .h_full()
             .flex_shrink_0()
             .border_r_1()

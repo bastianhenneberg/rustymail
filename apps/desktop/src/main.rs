@@ -50,6 +50,7 @@ macro_rules! taste {
 
 mod absenderbild;
 mod benachrichtigung;
+mod bereiche;
 mod bilderfreigabe;
 mod blaettern;
 mod browseranmeldung;
@@ -1276,6 +1277,12 @@ struct Postfach {
     farbschema: Farbschema,
     /// Die Schrift für Mails ohne Schriftangabe (`mailschrift.rs`).
     mailschrift: mail_html::Vorgabeschrift,
+    /// Die Breiten von Ordnerleiste und Liste (`bereiche.rs`), dazu die
+    /// Fensterbreite, die `render` zuletzt gemessen hat, und ob gerade
+    /// eine Trennlinie gezogen wird.
+    bereiche: bereiche::Bereiche,
+    fensterbreite: f32,
+    zieht: bool,
     /// Die Schriftauswahl der Einstellungen, angelegt beim ersten Öffnen
     /// (die Liste der Schriften braucht einen Suchlauf), samt Abo.
     schriftauswahl: Option<(Entity<mailschrift::Schriftauswahl>, Subscription)>,
@@ -1413,6 +1420,9 @@ impl Postfach {
             farbmodus: Farbmodus::gespeichert(),
             farbschema: Farbschema::lesen_aus(&Farbschema::datei(&datenverzeichnis())),
             mailschrift: mailschrift::lesen_aus(&mailschrift::datei(&datenverzeichnis())),
+            bereiche: bereiche::lesen_aus(&bereiche::datei(&datenverzeichnis())),
+            fensterbreite: f32::from(window.viewport_size().width),
+            zieht: false,
             schriftauswahl: None,
             benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
                 &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
@@ -3842,7 +3852,9 @@ impl Postfach {
 
 impl Render for Postfach {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
+        self.fensterbreite = f32::from(window.viewport_size().width);
+        let wurzel = self.ziehen_folgen(h_flex(), cx);
+        wurzel
             .size_full()
             .track_focus(&self.fokus)
             .key_context("Postfach")
@@ -4085,11 +4097,9 @@ impl Postfach {
             }));
 
         v_flex()
-            .w(px(232.0))
+            .w(px(self.breiten().leiste))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().sidebar_border)
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(div().p_3().child(neu))
@@ -4107,6 +4117,7 @@ impl Postfach {
                     .border_color(cx.theme().sidebar_border)
                     .child(einstellungen),
             )
+            .child(self.trennlinie(bereiche::Rand::Leiste, cx))
     }
 
     /// Eine Zeile der Seitenleiste: Symbol, Name, rechts die Zahl.
@@ -4260,18 +4271,15 @@ impl Postfach {
                     cx,
                 ));
             return v_flex()
-                .w(relative(0.26))
-                .min_w(px(340.0))
-                .max_w(px(540.0))
+                .w(px(self.breiten().liste))
                 .h_full()
                 .flex_shrink_0()
-                .border_r_1()
-                .border_color(cx.theme().border)
                 .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
                 .child(kopf)
                 .child(suchzeile)
                 .child(liste)
-                .child(self.serversuche_leiste(cx));
+                .child(self.serversuche_leiste(cx))
+                .child(self.trennlinie(bereiche::Rand::Liste, cx));
         }
 
         let leer = if self.gewaehlter_ordner.is_none() {
@@ -4307,17 +4315,12 @@ impl Postfach {
             .into_any_element(),
         };
 
-        // Die Liste wächst mit dem Fenster, in Grenzen: Auf einem breiten
-        // Schirm passen längere Betreffs, auf einem schmalen bleibt dem
-        // Lesen genug Platz.
+        // Ungezogen wächst die Liste mit dem Fenster, in Grenzen
+        // (`bereiche.rs`); gezogen hat sie die Breite, die man ihr gab.
         v_flex()
-            .w(relative(0.26))
-            .min_w(px(340.0))
-            .max_w(px(540.0))
+            .w(px(self.breiten().liste))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
             // Bei einer Auswahl tritt ihre Leiste an die Stelle des Kopfs —
             // gleich hoch, damit keine Zeile unter dem Zeiger wegrutscht.
@@ -4330,6 +4333,7 @@ impl Postfach {
             .children(self.kalender_zeile(cx))
             .child(liste)
             .children(self.rueckgaengig_leiste(cx))
+            .child(self.trennlinie(bereiche::Rand::Liste, cx))
     }
 
     /// Unter den Treffern: der Knopf für die Suche beim Server, solange nur

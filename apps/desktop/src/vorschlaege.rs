@@ -521,13 +521,9 @@ impl Postfach {
         }
 
         v_flex()
-            .w(relative(0.26))
-            .min_w(px(340.0))
-            .max_w(px(540.0))
+            .w(px(self.breiten().liste))
             .h_full()
             .flex_shrink_0()
-            .border_r_1()
-            .border_color(cx.theme().border)
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
             .child(kopf)
             .children(stoerung)
@@ -539,6 +535,7 @@ impl Postfach {
                     .overflow_y_scroll()
                     .child(inhalt),
             )
+            .child(self.trennlinie(crate::bereiche::Rand::Liste, cx))
     }
 
     /// Eine Zeile je Vorschlag. Der Empfänger steht zuerst und bricht um, statt
