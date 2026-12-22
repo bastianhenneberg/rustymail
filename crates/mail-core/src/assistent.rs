@@ -103,6 +103,16 @@ impl Assistentquelle {
         })
     }
 
+    /// Wohin der Text der Mails geht: die Art und, bei Ollama, die
+    /// Adresse. Das Modell gehört nicht dazu. `None`: nirgendwohin (aus).
+    fn ziel(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::Aus => None,
+            Self::Anthropic { .. } => Some((ART_ANTHROPIC, None)),
+            Self::Ollama { adresse, .. } => Some((ART_OLLAMA, Some(adresse))),
+        }
+    }
+
     /// Eine Art, die diese Fassung nicht kennt, ist „aus“.
     fn aus_zeile(zeile: mail_store::Quellzeile) -> Self {
         let modell = zeile.modell.unwrap_or_default();
@@ -361,6 +371,28 @@ fn zur_wahl(ordner: Vec<OrdnerAnsicht>, jetzt_in: &str) -> Vec<OrdnerAnsicht> {
         .collect()
 }
 
+/// Die Umgebungsvariable, über die ein Test-Bau Anthropic findet: die Adresse
+/// einer Attrappe auf diesem Rechner.
+#[cfg(feature = "test-support")]
+pub const TESTBAU_ANTHROPIC: &str = "RUSTYMAIL_TEST_ANTHROPIC";
+
+/// Wohin ein Test-Bau mit Anthropic spricht: nur zur Attrappe. Fehlt die
+/// Variable, ist das ein Fehler, und es geht keine Anfrage hinaus — ein
+/// Test-Bau soll nie aus Versehen beim echten Dienst landen (#11762).
+#[cfg(feature = "test-support")]
+pub(crate) fn testbau_anthropic_adresse(
+    umgebung: Option<String>,
+) -> Result<String, Assistentfehler> {
+    match umgebung.map(|adresse| adresse.trim().to_owned()) {
+        Some(adresse) if !adresse.is_empty() => Ok(adresse),
+        _ => Err(Assistentfehler::Einrichtung {
+            grund: format!(
+                "Test-Bau: Anthropic nur über eine Attrappe; {TESTBAU_ANTHROPIC} ist nicht gesetzt"
+            ),
+        }),
+    }
+}
+
 impl Kern {
     // --- Einstellung -------------------------------------------------------
 
@@ -379,6 +411,12 @@ impl Kern {
     /// Ollama-Adresse wird geprüft und vereinheitlicht; jede ist erlaubt.
     /// Ein leeres Anthropic-Modell wird das Vorgabemodell. Die Angaben der
     /// anderen Quellen bleiben gespeichert, damit man zurückwechseln kann.
+    ///
+    /// Wechselt dabei das Ziel der Mails (andere Art, andere
+    /// Ollama-Adresse, oder aus), verfallen die Einwilligungen aller Konten:
+    /// Wer für sein Ollama eingewilligt hat, hat nicht für Anthropic
+    /// eingewilligt (Keeper, 22.12.2026). Ein anderes Modell am selben Ziel
+    /// lässt sie stehen.
     pub fn assistent_einstellen(
         &self,
         quelle: Assistentquelle,
@@ -409,7 +447,15 @@ impl Kern {
                 }
             }
         };
+        let vorher = self.assistent_einstellung()?;
         let speicher = self.speicher().map_err(mailfehler)?;
+        // Zuerst die Einwilligungen: Scheitert danach etwas, sind sie weg,
+        // aber nie gelten sie für ein Ziel, für das niemand eingewilligt hat.
+        if vorher.ziel() != quelle.ziel() {
+            speicher
+                .assistent_einwilligungen_entziehen()
+                .map_err(speicherfehler)?;
+        }
         if let Some(zeile) = quelle.als_zeile() {
             speicher
                 .assistent_quelle_sichern(&zeile)
@@ -634,6 +680,20 @@ impl Kern {
                         &adresse,
                     )?));
                 }
+                // Ein Test-Bau fragt Anthropic nie selbst, sondern nur die
+                // Attrappe aus `RUSTYMAIL_TEST_ANTHROPIC`; ohne sie gibt es
+                // einen Fehler und keine Anfrage (#11762). Im ausgelieferten
+                // Programm liest niemand diese Variable.
+                #[cfg(feature = "test-support")]
+                {
+                    let adresse = testbau_anthropic_adresse(std::env::var(TESTBAU_ANTHROPIC).ok())?;
+                    return Ok(Arc::new(Anthropic::mit_adresse(
+                        &schluessel,
+                        modell,
+                        &adresse,
+                    )?));
+                }
+                #[cfg(not(feature = "test-support"))]
                 Arc::new(Anthropic::neu(&schluessel, modell)?)
             }
             Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),

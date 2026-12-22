@@ -515,6 +515,8 @@ async fn zweite_quelle_ollama_hinter_demselben_merkmal() {
             modell: " llama3.1:8b ".into(),
         })
         .expect("Ollama");
+    // Ein anderes Ziel: Die Einwilligung für Anthropic gilt hier nicht.
+    aufbau.einwilligen();
     assert_eq!(
         gespeichert,
         Assistentquelle::Ollama {
@@ -838,4 +840,115 @@ async fn unbekannte_art_ist_aus() {
         Ok(Assistentquelle::Aus)
     );
     assert_eq!(aufbau.zusammenfassen().await, Err(Assistentfehler::Aus));
+}
+
+/// Wechselt das Ziel der Mails, verfallen alle Einwilligungen: andere Art,
+/// andere Ollama-Adresse, aus. Ein anderes Modell am selben Ziel lässt sie
+/// stehen, und danach geht nichts ohne neue Einwilligung hinaus.
+#[tokio::test]
+async fn einwilligung_verfaellt_wenn_das_ziel_wechselt() {
+    let aufbau = aufbau(MAIL).await;
+    let claude = Attrappe::starten(|_| ok(anthropic(r#"{"zusammenfassung":"x"}"#))).await;
+    let lokal = Attrappe::starten(|_| ok(ollama(r#"{"zusammenfassung":"y"}"#))).await;
+    aufbau.anthropic_einrichten(&claude);
+    let eingewilligt = || {
+        aufbau
+            .kern
+            .assistent_einwilligung(aufbau.konto.clone())
+            .expect("lesen")
+            .is_some()
+    };
+    let einstellen = |quelle| {
+        aufbau
+            .kern
+            .assistent_einstellen(quelle)
+            .expect("einstellen")
+    };
+    let ollama_unter = |adresse: &str, modell: &str| Assistentquelle::Ollama {
+        adresse: adresse.into(),
+        modell: modell.into(),
+    };
+
+    // Anderes Modell, selbes Ziel: bleibt.
+    aufbau.einwilligen();
+    einstellen(Assistentquelle::Anthropic {
+        modell: "claude-opus-5-5".into(),
+    });
+    assert!(eingewilligt(), "Modellwechsel bei Anthropic");
+
+    // Andere Art: verfällt, und es geht nichts hinaus.
+    einstellen(ollama_unter(&lokal.adresse, "llama3.1:8b"));
+    assert!(!eingewilligt(), "Anthropic → Ollama");
+    assert_eq!(
+        aufbau.zusammenfassen().await,
+        Err(Assistentfehler::KeineEinwilligung {
+            konto_id: aufbau.konto.clone()
+        })
+    );
+    assert_eq!(lokal.anzahl(), 0);
+
+    // Anderes Modell am selben Ollama, auch mit anders geschriebener
+    // Adresse: bleibt.
+    aufbau.einwilligen();
+    einstellen(ollama_unter(&format!("{}/", lokal.adresse), "qwen2.5:14b"));
+    assert!(eingewilligt(), "Modellwechsel bei Ollama");
+
+    // Ein anderes Ollama: verfällt.
+    einstellen(ollama_unter("http://192.168.1.20:11434", "qwen2.5:14b"));
+    assert!(!eingewilligt(), "andere Ollama-Adresse");
+
+    // Aus: verfällt.
+    aufbau.einwilligen();
+    einstellen(Assistentquelle::Aus);
+    assert!(!eingewilligt(), "aus");
+
+    // Aus → aus ändert nichts, und wieder einschalten verlangt neue
+    // Einwilligung.
+    einstellen(Assistentquelle::Aus);
+    einstellen(Assistentquelle::Anthropic {
+        modell: String::new(),
+    });
+    assert!(!eingewilligt(), "wieder eingeschaltet");
+    assert_eq!(claude.anzahl(), 0);
+}
+
+/// Ein Test-Bau spricht Anthropic nur über die Attrappe aus
+/// `RUSTYMAIL_TEST_ANTHROPIC`. Fehlt sie, gibt es einen klaren Fehler,
+/// und es geht keine Anfrage hinaus (#11762).
+#[test]
+fn testbau_ohne_attrappe_fragt_anthropic_nicht() {
+    assert_eq!(
+        testbau_anthropic_adresse(Some(" http://127.0.0.1:18471 ".into())).as_deref(),
+        Ok("http://127.0.0.1:18471")
+    );
+    for umgebung in [None, Some(String::new()), Some("   ".into())] {
+        match testbau_anthropic_adresse(umgebung.clone()) {
+            Err(Assistentfehler::Einrichtung { grund }) => {
+                assert!(grund.contains(TESTBAU_ANTHROPIC), "{grund}")
+            }
+            anderes => panic!("{umgebung:?}: {anderes:?}"),
+        }
+    }
+}
+
+/// Derselbe Schutz durch den Kern: Quelle Anthropic, Schlüssel und
+/// Einwilligung da, aber weder Attrappe noch Variable — der Auftrag endet
+/// mit dem Einrichtungsfehler, bevor irgendetwas hinausgeht.
+#[tokio::test]
+async fn testbau_zusammenfassen_ohne_attrappe_endet_vor_der_anfrage() {
+    // Vorbedingung: Der Testlauf selbst setzt die Variable nicht.
+    assert!(std::env::var(TESTBAU_ANTHROPIC).is_err());
+    let aufbau = aufbau(MAIL).await;
+    aufbau.kern.assistent_einschalten().expect("einschalten");
+    aufbau
+        .kern
+        .assistent_schluessel_setzen(SCHLUESSEL.into())
+        .expect("Schlüssel");
+    aufbau.einwilligen();
+    match aufbau.zusammenfassen().await {
+        Err(Assistentfehler::Einrichtung { grund }) => {
+            assert!(grund.contains(TESTBAU_ANTHROPIC), "{grund}")
+        }
+        anderes => panic!("{anderes:?}"),
+    }
 }
