@@ -69,6 +69,29 @@ impl Speicher {
         Ok(zeilen)
     }
 
+    /// Wie viele Nachrichten das Gespräch in der Leseansicht hat: die des
+    /// Ordners und die eigenen Antworten aus `gesendet` (#11760). Dieselbe
+    /// Nachricht in beiden (Kopie an sich selbst) zählt einmal, wie in
+    /// `Kern::gespraech`. Ohne das stünde in der Liste „3“, und geöffnet
+    /// wären es sechs.
+    pub fn gespraech_anzahl(
+        &self,
+        ordner_id: &str,
+        gesendet: Option<&str>,
+        thread_schluessel: &str,
+    ) -> Ergebnis<u32> {
+        let mut abfrage = self.verbindung().prepare_cached(
+            "SELECT count(DISTINCT coalesce(message_id, id))
+             FROM nachrichten
+             WHERE thread_schluessel = ?1 AND (ordner_id = ?2 OR ordner_id = ?3)",
+        )?;
+        let anzahl = abfrage
+            .query_row(params![thread_schluessel, ordner_id, gesendet], |zeile| {
+                zeile.get(0)
+            })?;
+        Ok(anzahl)
+    }
+
     /// Alle Gespräche eines Ordners, neueste zuerst, noch ohne Betreff. Für
     /// eine Reihenfolge, die SQL nicht kennt: Den Betreff braucht nur die
     /// Seite, die am Ende gezeigt wird (`betreffe_eintragen`).

@@ -525,3 +525,70 @@ async fn ladezeit_bei_zwanzigtausend_mails() {
         }
     }
 }
+
+/// #11760: Die Liste zählt, was die Leseansicht zeigt — samt den eigenen
+/// Antworten aus „Gesendet“. Eine Kopie an sich selbst zählt einmal. Und
+/// die Ansicht liefert dieselben Nachrichten, älteste zuerst.
+#[tokio::test]
+async fn anzahl_zaehlt_eigene_antworten_aus_gesendet_mit() {
+    let (kern, _ordner) = postfach();
+    let mut kopie_an_mich = mail(EINGANG, 5, "t1", 40, ICH);
+    kopie_an_mich.message_id = Some(format!("4@{GESENDET}"));
+    let mails = [
+        mail(EINGANG, 1, "t1", 10, "Eva"),
+        mail(GESENDET, 2, "t1", 20, ICH),
+        mail(EINGANG, 3, "t1", 30, "Eva"),
+        mail(GESENDET, 4, "t1", 40, ICH),
+        kopie_an_mich,
+        mail(EINGANG, 6, "t2", 50, "Max"),
+        // Ein anderes Gespräch in „Gesendet“ zählt nirgends mit.
+        mail(GESENDET, 7, "t3", 60, ICH),
+    ];
+    ablegen(&kern, &mails);
+    {
+        let mut speicher = kern.speicher().expect("Speicher");
+        for zeile in &mails {
+            speicher
+                .koerper_schreiben(&zeile.id, Some("Text"), None, b"")
+                .expect("Körper");
+        }
+    }
+
+    let seite = kern
+        .gespraechsliste(EINGANG.into(), Listenfilter::Alle, None, 10, None)
+        .await
+        .expect("Liste");
+    let anzahl: Vec<(&str, u32)> = seite
+        .zeilen
+        .iter()
+        .map(|zeile| (zeile.thread_id.as_str(), zeile.anzahl))
+        .collect();
+    assert_eq!(anzahl, [("t2", 1), ("t1", 4)]);
+
+    let gespraech = kern
+        .gespraech(EINGANG.into(), "t1".into())
+        .await
+        .expect("Gespräch");
+    let folge: Vec<(i64, bool)> = gespraech
+        .iter()
+        .map(|nachricht| (nachricht.gesendet_am, nachricht.von_mir))
+        .collect();
+    assert_eq!(
+        folge,
+        [(10, false), (20, true), (30, false), (40, true)],
+        "älteste zuerst, die Kopie an mich nur einmal"
+    );
+    assert_eq!(gespraech.len() as u32, anzahl[1].1);
+
+    // In „Gesendet“ selbst zählt nur, was dort liegt.
+    let gesendet = kern
+        .gespraechsliste(GESENDET.into(), Listenfilter::Alle, None, 10, None)
+        .await
+        .expect("Liste");
+    let t1 = gesendet
+        .zeilen
+        .iter()
+        .find(|zeile| zeile.thread_id == "t1")
+        .expect("t1");
+    assert_eq!(t1.anzahl, 2);
+}
