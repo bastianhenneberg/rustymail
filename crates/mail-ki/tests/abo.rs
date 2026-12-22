@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use mail_assistent::Auftrag;
 use mail_ki::{
     Aboprogramm, Anmeldestand, Assistentfehler, ClaudeAbo, DURCHGELASSEN, FESTE_UMGEBUNG, Quelle,
-    anmeldung_pruefen, programm_suchen,
+    anmeldung_pruefen, programm_suchen, programm_suchen_in,
 };
 
 /// Erkennbarer Text in der Mail: Er darf nur über stdin ankommen.
@@ -409,27 +409,25 @@ fn suchen_eigener_pfad_path_und_uebliche_orte() {
         ),
         None
     );
-    // Über PATH.
+    // Über PATH. Ohne feste Orte: `/usr/bin/claude` des Rechners soll den
+    // Test nicht entscheiden.
     assert_eq!(
-        programm_suchen(
+        programm_suchen_in(
             Aboprogramm::Claude,
             None,
+            &[],
             Some(ordner.0.clone().into()),
-            None
         ),
         Some(claude.clone())
     );
-    // Über ~/.local/bin, ohne PATH.
+    // Über ~/.local/bin, ohne PATH. Die festen Orte im Heimordner, ohne die
+    // des Systems (aus demselben Grund).
     let home = Ordner::neu();
     std::fs::create_dir_all(home.pfad(".local/bin")).unwrap();
     std::fs::copy(&claude, home.pfad(".local/bin/claude")).unwrap();
+    let im_heim = heimorte(&home);
     assert_eq!(
-        programm_suchen(
-            Aboprogramm::Claude,
-            None,
-            Some("".into()),
-            Some(home.0.clone())
-        ),
+        programm_suchen_in(Aboprogramm::Claude, None, &im_heim, Some("".into())),
         Some(home.pfad(".local/bin/claude"))
     );
     // Eine Datei ohne Ausführrecht zählt nicht.
@@ -438,13 +436,121 @@ fn suchen_eigener_pfad_path_und_uebliche_orte() {
         std::fs::Permissions::from_mode(0o644),
     )
     .unwrap();
-    let gefunden = programm_suchen(
-        Aboprogramm::Claude,
-        None,
-        Some("".into()),
-        Some(home.0.clone()),
-    );
+    let gefunden = programm_suchen_in(Aboprogramm::Claude, None, &im_heim, Some("".into()));
     assert_ne!(gefunden, Some(home.pfad(".local/bin/claude")));
+}
+
+/// Die festen Orte für `home`, ohne die des Systems (`/usr/bin`,
+/// `/usr/local/bin`): Was dort auf dem Testrechner liegt, soll keinen Test
+/// entscheiden.
+fn heimorte(home: &Ordner) -> Vec<PathBuf> {
+    Aboprogramm::Claude
+        .feste_orte(Some(&home.0))
+        .into_iter()
+        .filter(|ort| ort.starts_with(&home.0))
+        .collect()
+}
+
+/// Legt ein ausführbares Skript an.
+fn skript(datei: &Path, inhalt: &str) {
+    std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+    std::fs::write(datei, inhalt).unwrap();
+    std::fs::set_permissions(datei, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Das Startskript des Kontenwechslers, wie es auf laptop und desktop im
+/// PATH der laufenden App vorn liegt (gemessen 22.12.2026).
+const WECHSLER: &str = "#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n";
+
+#[test]
+fn feste_orte_in_auftragsreihenfolge() {
+    let home = PathBuf::from("/home/jemand");
+    assert_eq!(
+        Aboprogramm::Claude.feste_orte(Some(&home)),
+        [
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/usr/local/bin"),
+            home.join(".local/bin"),
+            home.join(".claude/local"),
+            home.join(".npm-global/bin"),
+        ]
+    );
+}
+
+/// Der gemessene Fall: Der Wechsler steht im PATH vorn, ein echtes
+/// `claude` liegt an einem festen Ort. Gefunden wird das echte.
+#[test]
+fn suchen_echtes_claude_vor_dem_wechsler_im_path() {
+    let wechsler = Ordner::neu();
+    skript(&wechsler.pfad("claude"), WECHSLER);
+    let home = Ordner::neu();
+    let echt = home.pfad(".local/bin/claude");
+    skript(&echt, "#!/bin/sh\nexec /opt/claude-code/claude \"$@\"\n");
+
+    let path = std::env::join_paths([wechsler.0.clone(), PathBuf::from("/usr/bin")]).unwrap();
+    assert_eq!(
+        programm_suchen_in(Aboprogramm::Claude, None, &heimorte(&home), Some(path)),
+        Some(echt)
+    );
+}
+
+/// Ohne `claude` an einem festen Ort: Der Wechsler im PATH wird
+/// übersprungen, ein späterer Treffer im PATH gilt. Ist der Wechsler der
+/// einzige, ist `claude` nicht gefunden.
+#[test]
+fn suchen_ueberspringt_wechsler_im_path() {
+    let wechsler = Ordner::neu();
+    skript(&wechsler.pfad("claude"), WECHSLER);
+    let danach = Ordner::neu();
+    skript(
+        &danach.pfad("claude"),
+        "#!/bin/sh\nexec node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js \"$@\"\n",
+    );
+    let path = std::env::join_paths([wechsler.0.clone(), danach.0.clone()]).unwrap();
+    assert_eq!(
+        programm_suchen_in(Aboprogramm::Claude, None, &[], Some(path)),
+        Some(danach.pfad("claude"))
+    );
+    assert_eq!(
+        programm_suchen_in(
+            Aboprogramm::Claude,
+            None,
+            &[],
+            Some(wechsler.0.clone().into())
+        ),
+        None
+    );
+    // Der eigene Pfad gilt allein, auch wenn er auf den Wechsler zeigt: Das
+    // hat ein Mensch so eingetragen.
+    let eigen = wechsler.pfad("claude");
+    assert_eq!(
+        programm_suchen_in(Aboprogramm::Claude, eigen.to_str(), &[], None),
+        Some(eigen)
+    );
+}
+
+/// Das Startskript eines Pakets (wie `/usr/bin/claude` von claude-code)
+/// geht weiter, am festen Ort wie im PATH.
+#[test]
+fn suchen_paket_startskript_geht() {
+    let paket = Ordner::neu();
+    skript(
+        &paket.pfad("claude"),
+        "#!/bin/sh\nexport DISABLE_AUTOUPDATER=1\nexec /usr/lib/claude-code/claude \"$@\"\n",
+    );
+    assert_eq!(
+        programm_suchen_in(
+            Aboprogramm::Claude,
+            None,
+            std::slice::from_ref(&paket.0),
+            None
+        ),
+        Some(paket.pfad("claude"))
+    );
+    assert_eq!(
+        programm_suchen_in(Aboprogramm::Claude, None, &[], Some(paket.0.clone().into())),
+        Some(paket.pfad("claude"))
+    );
 }
 
 #[tokio::test]

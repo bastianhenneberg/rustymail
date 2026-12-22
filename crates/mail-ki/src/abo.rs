@@ -107,20 +107,20 @@ impl Aboprogramm {
         }
     }
 
-    /// Orte, an denen es üblicherweise liegt, relativ zu `HOME` oder
-    /// absolut. Die Desktop-App startet oft mit knappem `PATH` (Hyprland).
-    fn uebliche_orte(self, home: Option<&Path>) -> Vec<PathBuf> {
-        let mut orte = Vec::new();
+    /// Feste Installationsorte, in dieser Reihenfolge: erst die des
+    /// Systems (Paket, `make install`), dann die im Heimordner. Sie gehen
+    /// `PATH` vor: Die Desktop-App erbt ihren `PATH` von der Sitzung
+    /// (Hyprland), und dort stehen vorn auch Ordner anderer Programme.
+    pub fn feste_orte(self, home: Option<&Path>) -> Vec<PathBuf> {
+        let mut orte = vec![PathBuf::from("/usr/bin"), PathBuf::from("/usr/local/bin")];
         if let Some(home) = home {
             orte.push(home.join(".local/bin"));
-            orte.push(home.join(".npm-global/bin"));
             if self == Self::Claude {
                 // Dorthin legt `claude migrate-installer` ältere Fassungen.
                 orte.push(home.join(".claude/local"));
             }
+            orte.push(home.join(".npm-global/bin"));
         }
-        orte.push(PathBuf::from("/usr/local/bin"));
-        orte.push(PathBuf::from("/usr/bin"));
         orte
     }
 }
@@ -144,10 +144,66 @@ fn ausfuehrbar(pfad: &Path) -> bool {
     }
 }
 
+/// Größer ist kein Startskript, sondern das Programm selbst.
+const STARTSKRIPT_HOECHSTENS: u64 = 64 * 1024;
+
+/// Ist `pfad` ein Startskript, das `programm` nicht selbst startet, sondern
+/// ein **anderes** Programm aufruft und ihm den bloßen Namen übergibt —
+/// `exec omarchy-agent-account-exec claude "$@"`? Dann entscheidet jenes
+/// Programm (ein Kontenwechsler, ein Versionsverwalter), welches `claude`
+/// läuft, mit welcher Anmeldung und mit welcher Umgebung. Das ist das
+/// Werkzeug eines anderen Programms, nicht `claude`.
+///
+/// Das Startskript eines Pakets startet das Programm über einen **Pfad**
+/// (`exec /usr/lib/claude-code/claude "$@"`) oder einen Interpreter mit
+/// Datei (`exec node …/cli.js "$@"`); der bloße Name kommt darin nicht als
+/// Argument vor. Ein ausführbares Programm (ohne `#!`) ist nie gemeint.
+pub fn fremdes_startskript(programm: Aboprogramm, pfad: &Path) -> bool {
+    let Ok(daten) = std::fs::metadata(pfad) else {
+        return false;
+    };
+    if daten.len() > STARTSKRIPT_HOECHSTENS {
+        return false;
+    }
+    let Ok(inhalt) = std::fs::read(pfad) else {
+        return false;
+    };
+    if !inhalt.starts_with(b"#!") {
+        return false;
+    }
+    let inhalt = String::from_utf8_lossy(&inhalt);
+    let name = programm.befehl();
+    inhalt
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|zeile| !zeile.starts_with('#'))
+        .flat_map(|zeile| zeile.split([';', '|', '&']))
+        .any(|befehl| {
+            let woerter: Vec<&str> = befehl
+                .split_whitespace()
+                .map(|wort| wort.trim_matches(['"', '\'']))
+                .skip_while(|wort| {
+                    matches!(*wort, "exec" | "command" | "env")
+                        || (wort.contains('=') && !wort.starts_with('-'))
+                })
+                .collect();
+            let Some((aufgerufen, argumente)) = woerter.split_first() else {
+                return false;
+            };
+            let aufgerufen = Path::new(aufgerufen)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            aufgerufen != name && argumente.contains(&name)
+        })
+}
+
 /// Sucht das Programm. Ein eigener Pfad gilt allein: Liegt dort nichts
 /// Ausführbares, ist es „nicht gefunden“, ohne Ausweichen auf einen anderen
 /// Ort — sonst liefe still ein anderes Programm als das eingetragene.
-/// Sonst: erst `PATH`, dann die [üblichen Orte](Aboprogramm::uebliche_orte).
+/// Sonst: erst die [festen Orte](Aboprogramm::feste_orte), dann `PATH`,
+/// dort ohne [fremde Startskripte](fremdes_startskript).
 ///
 /// `path` und `home` kommen herein, damit Tests nicht an der Umgebung des
 /// Rechners hängen.
@@ -157,17 +213,37 @@ pub fn programm_suchen(
     path: Option<OsString>,
     home: Option<PathBuf>,
 ) -> Option<PathBuf> {
+    programm_suchen_in(
+        programm,
+        eigener_pfad,
+        &programm.feste_orte(home.as_deref()),
+        path,
+    )
+}
+
+/// Wie [`programm_suchen`], mit ausdrücklichen festen Orten — für Tests,
+/// die nicht an `/usr/bin` des Rechners hängen dürfen.
+pub fn programm_suchen_in(
+    programm: Aboprogramm,
+    eigener_pfad: Option<&str>,
+    feste_orte: &[PathBuf],
+    path: Option<OsString>,
+) -> Option<PathBuf> {
     if let Some(eigen) = eigener_pfad.map(str::trim).filter(|p| !p.is_empty()) {
         let eigen = PathBuf::from(eigen);
         return ausfuehrbar(&eigen).then_some(eigen);
     }
-    let mut orte: Vec<PathBuf> = path
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
-    orte.extend(programm.uebliche_orte(home.as_deref()));
-    orte.into_iter()
-        .map(|ort| ort.join(programm.befehl()))
-        .find(|kandidat| kandidat.is_absolute() && ausfuehrbar(kandidat))
+    let kandidat = |ort: &PathBuf| {
+        Some(ort.join(programm.befehl()))
+            .filter(|kandidat| kandidat.is_absolute() && ausfuehrbar(kandidat))
+    };
+    feste_orte.iter().find_map(kandidat).or_else(|| {
+        path.map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(kandidat)
+            .find(|kandidat| !fremdes_startskript(programm, kandidat))
+    })
 }
 
 /// Wie [`programm_suchen`], mit `PATH` und `HOME` dieses Prozesses.
@@ -202,7 +278,14 @@ fn befehl(pfad: &Path, arbeitsordner: &Path) -> Command {
             befehl.env(name, wert);
         }
     }
-    befehl.env("PATH", suchpfad(pfad));
+    befehl.env(
+        "PATH",
+        suchpfad(
+            pfad,
+            std::env::var_os("PATH"),
+            std::env::var_os("HOME").map(PathBuf::from),
+        ),
+    );
     befehl.envs(FESTE_UMGEBUNG.iter().copied());
     befehl
         .current_dir(arbeitsordner)
@@ -216,20 +299,24 @@ fn befehl(pfad: &Path, arbeitsordner: &Path) -> Command {
 }
 
 /// `PATH` für das Programm: der Ordner des Programms, dann der `PATH` der
-/// App, dann die üblichen Orte. Ein Startskript wie `~/.local/bin/claude`
+/// App, dann die festen Orte. Ein Startskript wie `~/.local/bin/claude`
 /// (mise) findet so, was es braucht, auch wenn die App mit knappem `PATH`
-/// gestartet wurde.
-fn suchpfad(pfad: &Path) -> OsString {
+/// gestartet wurde. Ordner, in denen `claude` ein [fremdes
+/// Startskript](fremdes_startskript) ist, fallen heraus: Ruft das Programm
+/// sich selbst noch einmal auf, soll es nicht beim Wechsler landen.
+fn suchpfad(pfad: &Path, path: Option<OsString>, home: Option<PathBuf>) -> OsString {
+    let programm = Aboprogramm::Claude;
     let mut orte: Vec<PathBuf> = Vec::new();
     if let Some(ordner) = pfad.parent() {
         orte.push(ordner.to_path_buf());
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        orte.extend(std::env::split_paths(&path));
+    if let Some(path) = path {
+        orte.extend(
+            std::env::split_paths(&path)
+                .filter(|ort| !fremdes_startskript(programm, &ort.join(programm.befehl()))),
+        );
     }
-    orte.extend(
-        Aboprogramm::Claude.uebliche_orte(std::env::var_os("HOME").map(PathBuf::from).as_deref()),
-    );
+    orte.extend(programm.feste_orte(home.as_deref()));
     orte.push(PathBuf::from("/bin"));
     let mut gesehen = std::collections::HashSet::new();
     orte.retain(|ort| gesehen.insert(ort.clone()));
@@ -639,5 +726,88 @@ mod tests {
         let quelle = ClaudeAbo::neu("/x/claude".into(), Some("opus".into()), "/x".into());
         let schalter = quelle.schalter("s", "{}");
         assert_eq!(&schalter[schalter.len() - 2..], ["--model", "opus"]);
+    }
+
+    /// Ein Ordner unter dem temporären Ordner, mit Skripten darin.
+    #[cfg(unix)]
+    fn skriptordner(skripte: &[(&str, &str)]) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let ordner = std::env::temp_dir().join(format!(
+            "rustymail-abo-sp-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        for (name, inhalt) in skripte {
+            let datei = ordner.join(name);
+            std::fs::create_dir_all(datei.parent().unwrap()).unwrap();
+            std::fs::write(&datei, inhalt).unwrap();
+            std::fs::set_permissions(&datei, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        ordner
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startskript_erkennen() {
+        let ordner = skriptordner(&[
+            // Gemessen auf laptop und desktop (22.12.2026).
+            (
+                "wechsler",
+                "#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n",
+            ),
+            (
+                "mise",
+                "#!/bin/bash\nmise use -g \"claude\" --quiet >&2 || exit 1\nexec mise x \"claude\" -- \"claude\" \"$@\"\n",
+            ),
+            (
+                "paket",
+                "#!/bin/sh\nexport DISABLE_AUTOUPDATER=1\nexec /usr/lib/claude-code/claude \"$@\"\n",
+            ),
+            (
+                "node",
+                "#!/bin/sh\nexec node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js \"$@\"\n",
+            ),
+            (
+                "kommentar",
+                "#!/bin/sh\n# früher: exec wechsler claude\nexec /opt/claude/claude \"$@\"\n",
+            ),
+            ("programm", "\x7fELF claude claude"),
+        ]);
+        let fremd = |name: &str| fremdes_startskript(Aboprogramm::Claude, &ordner.join(name));
+        assert!(fremd("wechsler"));
+        assert!(fremd("mise"));
+        assert!(!fremd("paket"));
+        assert!(!fremd("node"));
+        assert!(!fremd("kommentar"));
+        assert!(!fremd("programm"));
+        assert!(!fremd("gibtsnicht"));
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn suchpfad_ohne_wechsler() {
+        let ordner = skriptordner(&[
+            (
+                "wechsler/claude",
+                "#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n",
+            ),
+            (
+                "echt/claude",
+                "#!/bin/sh\nexec /usr/lib/claude-code/claude \"$@\"\n",
+            ),
+            ("anders/werkzeug", "#!/bin/sh\n"),
+        ]);
+        let path = std::env::join_paths([
+            ordner.join("wechsler"),
+            ordner.join("anders"),
+            ordner.join("echt"),
+        ])
+        .unwrap();
+        let ergebnis = suchpfad(&ordner.join("echt/claude"), Some(path), None);
+        let orte: Vec<PathBuf> = std::env::split_paths(&ergebnis).collect();
+        assert_eq!(orte[0], ordner.join("echt"));
+        assert!(orte.contains(&ordner.join("anders")));
+        assert!(!orte.contains(&ordner.join("wechsler")), "{orte:?}");
+        let _ = std::fs::remove_dir_all(&ordner);
     }
 }
