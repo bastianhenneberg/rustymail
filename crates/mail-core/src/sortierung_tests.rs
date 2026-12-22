@@ -658,6 +658,79 @@ async fn ladezeit_mit_gesendet_bei_zweitausend_gespraechen() {
         }
     }
     let je_abfrage = beginn.elapsed() / 2_000;
+    // Vor und nach `gespraech_anzahl`, im selben Lauf und abwechselnd, damit
+    // die Last der Maschine beide gleich trifft: die Listenabfrage des
+    // Speichers allein, und dieselbe plus die Anzahl je Zeile.
+    let (ohne_seite, mit_seite, ohne_ganz, mit_ganz) = {
+        let speicher = kern.speicher().expect("Speicher");
+        let liste = |nach: Option<&Listenmarke>| {
+            speicher
+                .gespraeche(
+                    EINGANG,
+                    mail_store::Listenfilter::Alle,
+                    Zeitfolge::NeuesteZuerst,
+                    nach,
+                    None,
+                    100,
+                )
+                .expect("Liste")
+        };
+        let zaehlen = |zeilen: &[Threadzeile]| {
+            for zeile in zeilen {
+                let gezaehlt = speicher
+                    .gespraech_anzahl(EINGANG, Some(GESENDET), &zeile.thread_schluessel)
+                    .expect("zählen");
+                assert_eq!(gezaehlt, 5);
+            }
+        };
+        let ganz = |mit: bool| {
+            let mut nach: Option<Listenmarke> = None;
+            let mut gesehen = 0;
+            loop {
+                let zeilen = liste(nach.as_ref());
+                if mit {
+                    zaehlen(&zeilen);
+                }
+                gesehen += zeilen.len();
+                match zeilen.last() {
+                    Some(letzte) if zeilen.len() == 100 => {
+                        nach = Some(Listenmarke {
+                            letzte_nachricht_am: letzte.letzte_nachricht_am,
+                            thread_schluessel: letzte.thread_schluessel.clone(),
+                        })
+                    }
+                    _ => break,
+                }
+            }
+            assert_eq!(gesehen, 2_000);
+        };
+        let (mut ohne_seite, mut mit_seite, mut ohne_ganz, mut mit_ganz) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..41 {
+            let beginn = std::time::Instant::now();
+            liste(None);
+            ohne_seite.push(beginn.elapsed());
+            let beginn = std::time::Instant::now();
+            zaehlen(&liste(None));
+            mit_seite.push(beginn.elapsed());
+            let beginn = std::time::Instant::now();
+            ganz(false);
+            ohne_ganz.push(beginn.elapsed());
+            let beginn = std::time::Instant::now();
+            ganz(true);
+            mit_ganz.push(beginn.elapsed());
+        }
+        (
+            mitte(ohne_seite),
+            mitte(mit_seite),
+            mitte(ohne_ganz),
+            mitte(mit_ganz),
+        )
+    };
+    println!(
+        "Speicher, erste Seite: ohne Anzahl {ohne_seite:?}, mit {mit_seite:?}; \
+         alle 20 Seiten: ohne {ohne_ganz:?}, mit {mit_ganz:?}"
+    );
     let anzahl = kern
         .gespraechsliste(EINGANG.into(), Listenfilter::Alle, None, 1, None)
         .await
