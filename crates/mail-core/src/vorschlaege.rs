@@ -12,6 +12,9 @@
 //!   sie nicht, oder hat sich der Vorschlag seit dem Anzeigen geändert, geht
 //!   keine Entscheidung hinaus.
 //! - **Nichts wird vorgemerkt.** Ohne Verbindung keine Entscheidung.
+//! - **Bekannte Aktionen stehen deutsch da** ([`nanohive_zugang::deutsch`]),
+//!   aber nur in der Anzeige. Die Prüfsumme rechnet über das, was nanohive
+//!   schickte.
 //! - **Alle Texte sind reiner Text**, unsichtbare Zeichen ausgeschrieben
 //!   (`<U+200B>`). Eine Oberfläche zeigt sie nie als HTML und macht keine
 //!   Verweise daraus. Der Wert eines Feldes gehört in einen eigenen Rahmen,
@@ -26,6 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mail_proto::zeitpunkt::aus_rfc3339;
 use nanohive_zugang::anzeige::{auf_einer_zeile, ausgeschrieben};
+use nanohive_zugang::deutsch;
 use nanohive_zugang::{OhneAntwort, Ort, Schluessel, Vorschlag, Zugang, Zugangsfehler};
 use thiserror::Error;
 
@@ -71,9 +75,13 @@ impl fmt::Debug for Nanohivezugang {
 pub struct Vorschlagsliste {
     /// Ob ein nanohive eingerichtet ist. Sonst gibt es den Bereich nicht.
     pub eingerichtet: bool,
-    /// Was beim letzten Lesen schiefging. Die Liste zeigt dann den letzten
-    /// Stand, und entschieden wird erst, wenn nanohive wieder da ist.
+    /// Was beim letzten Lesen schiefging, als deutscher Satz. Die Liste zeigt
+    /// dann den letzten Stand, und entschieden wird erst, wenn nanohive wieder
+    /// da ist.
     pub stoerung: Option<String>,
+    /// Was die Technik dazu sagt, oft englisch. Gehört unter „Details“, nicht
+    /// in den Satz.
+    pub stoerung_technik: Option<String>,
     /// Wann zuletzt gelesen wurde, in Millisekunden.
     pub gelesen_am: Option<i64>,
     /// Was auf eine Entscheidung wartet, das älteste zuerst.
@@ -98,6 +106,7 @@ pub struct Vorschlagszeile {
     /// Der Absender in den Worten der Mail. Bewiesen ist er nicht.
     pub von: String,
     pub betreff: String,
+    /// Deutsch, wenn wir die Aktion kennen, sonst ihr Name bei nanohive.
     pub aktion: String,
     pub wirkung: Vorschlagswirkung,
     /// In Millisekunden, `None`, wenn nanohive keinen lesbaren Zeitpunkt nennt.
@@ -126,7 +135,8 @@ pub struct Vorschlagsansicht {
     /// Der Stand, den diese Ansicht zeigt. Gehört unverändert zu
     /// [`Kern::vorschlag_ablehnen`].
     pub digest: String,
-    /// Was die Aktion tut, in den Worten dessen, der den Kanal gebaut hat.
+    /// Was die Aktion tut, in den Worten dessen, der den Kanal gebaut hat;
+    /// deutsch, wenn sie wörtlich die bekannte ist.
     pub beschreibung: String,
     pub felder: Vec<Vorschlagsfeld>,
     /// `None`: Ablehnen geht. Sonst, warum nicht.
@@ -160,22 +170,26 @@ pub struct Unbeantwortet {
 
 /// Was beim Lesen und Entscheiden schiefgehen kann. Ein eigener Typ neben
 /// `Fehler`: Der spricht vom Postfach.
+///
+/// Der Text (`Display`) ist ein deutscher Satz für den Menschen. Was die
+/// Technik dazu sagt, oft englisch, steht in `grund` und kommt über
+/// [`Vorschlagsfehler::technik`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 pub enum Vorschlagsfehler {
     #[error("Es ist kein nanohive eingerichtet.")]
     NichtEingerichtet,
-    #[error("Der Zugang zu nanohive ist nicht brauchbar: {grund}")]
+    #[error("Der Zugang zu nanohive ist nicht brauchbar.")]
     Zugang { grund: String },
     /// Es ist sicher nichts geschehen. Wiederholbar.
-    #[error("nanohive ist nicht erreichbar. Läuft es auf diesem Rechner? ({grund})")]
+    #[error("nanohive ist nicht erreichbar. Läuft es auf diesem Rechner?")]
     NichtErreichbar { grund: String },
     /// Die Antwort blieb aus. Neu lesen zeigt, ob die Ablehnung ankam.
-    #[error("nanohive hat nicht geantwortet. Ob die Ablehnung ankam, ist offen. ({grund})")]
+    #[error("nanohive hat nicht geantwortet. Ob die Ablehnung ankam, ist offen.")]
     Unklar { grund: String },
     #[error("nanohive kennt den Schlüssel dieser App nicht (mehr).")]
     SchluesselAbgelehnt,
-    #[error("Der Schlüssel dieser App darf das nicht: {grund}")]
+    #[error("Der Schlüssel dieser App darf das nicht.")]
     KeinRecht { grund: String },
     /// Der Text ist nicht mehr der gezeigte. Entschieden ist nichts.
     #[error("Der Vorschlag hat sich geändert, seit er angezeigt wurde. Bitte neu ansehen.")]
@@ -189,10 +203,32 @@ pub enum Vorschlagsfehler {
          hier nicht entscheiden."
     )]
     PruefsummeFalsch,
-    #[error("Unerwartete Antwort von nanohive: {grund}")]
+    #[error("nanohive hat unerwartet geantwortet.")]
     Unerwartet { grund: String },
-    #[error("Lokaler Speicher: {grund}")]
+    #[error("Der lokale Speicher dieser App ist nicht lesbar.")]
     Speicher { grund: String },
+}
+
+impl Vorschlagsfehler {
+    /// Was die Technik dazu sagt, für „Details“. `None`, wenn der Satz alles
+    /// sagt.
+    pub fn technik(&self) -> Option<&str> {
+        match self {
+            Self::Zugang { grund }
+            | Self::NichtErreichbar { grund }
+            | Self::Unklar { grund }
+            | Self::KeinRecht { grund }
+            | Self::Unerwartet { grund }
+            | Self::Speicher { grund } => Some(grund).filter(|grund| !grund.is_empty()),
+            Self::NichtEingerichtet
+            | Self::SchluesselAbgelehnt
+            | Self::Geaendert
+            | Self::SchonEntschieden { .. }
+            | Self::NichtGefunden
+            | Self::PruefsummeFalsch => None,
+        }
+        .map(String::as_str)
+    }
 }
 
 impl From<Zugangsfehler> for Vorschlagsfehler {
@@ -286,6 +322,11 @@ impl Kern {
         Ok(Vorschlagsliste {
             eingerichtet: stand.zugang.is_some(),
             stoerung: stand.stoerung.as_ref().map(ToString::to_string),
+            stoerung_technik: stand
+                .stoerung
+                .as_ref()
+                .and_then(Vorschlagsfehler::technik)
+                .map(str::to_owned),
             gelesen_am: stand.gelesen_am,
             wartende: stand
                 .bestand
@@ -314,12 +355,23 @@ impl Kern {
         Ok(Vorschlagsansicht {
             zeile: als_zeile(vorschlag, &konten),
             digest: vorschlag.digest.clone(),
-            beschreibung: auf_einer_zeile(&vorschlag.description),
+            // Nur hier, in der Anzeige, wird übersetzt. `vorschlag` selbst,
+            // woraus die Prüfsumme entsteht, bleibt, wie nanohive ihn schickte.
+            beschreibung: auf_einer_zeile(deutsch::beschreibung(
+                &vorschlag.channel,
+                &vorschlag.action,
+                &vorschlag.description,
+            )),
             felder: vorschlag
                 .fields
                 .iter()
                 .map(|feld| Vorschlagsfeld {
-                    beschriftung: auf_einer_zeile(&feld.label),
+                    beschriftung: auf_einer_zeile(deutsch::beschriftung(
+                        &vorschlag.channel,
+                        &vorschlag.action,
+                        &feld.name,
+                        &feld.label,
+                    )),
                     wert: ausgeschrieben(&feld.als_text()),
                 })
                 .collect(),
@@ -524,7 +576,11 @@ fn als_zeile(vorschlag: &Vorschlag, konten: &[Eigenes]) -> Vorschlagszeile {
         konto_id,
         von: auf_einer_zeile(&vorschlag.about.from),
         betreff: auf_einer_zeile(&vorschlag.about.subject),
-        aktion: auf_einer_zeile(&vorschlag.action),
+        aktion: auf_einer_zeile(deutsch::aktion(
+            &vorschlag.channel,
+            &vorschlag.action,
+            &vorschlag.description,
+        )),
         wirkung: match vorschlag.effect.as_str() {
             "inward" => Vorschlagswirkung::BleibtImHaus,
             "outward" => Vorschlagswirkung::GehtNachAussen,

@@ -127,15 +127,16 @@ async fn uebernehmen(
 ) -> Result<(), String> {
     verbinden(kern, socket, schluessel)
         .await
-        .map_err(|fehler| fehler.to_string())?;
+        .map_err(|fehler| mit_technik(&fehler))?;
     kern.vorschlaege_abgleichen()
         .await
         .map_err(|fehler| match fehler {
             Vorschlagsfehler::NichtErreichbar { .. } => format!(
-                "{fehler}\nDarf dieser Benutzer an den Socket? Dafür muss er in der Gruppe \
-                 nanohive-app sein; eine neue Gruppe gilt erst nach dem nächsten Anmelden."
+                "{}\nDarf dieser Benutzer an den Socket? Dafür muss er in der Gruppe \
+                 nanohive-app sein; eine neue Gruppe gilt erst nach dem nächsten Anmelden.",
+                mit_technik(&fehler)
             ),
-            andere => andere.to_string(),
+            andere => mit_technik(&andere),
         })?;
 
     let vorher = tresor
@@ -225,7 +226,16 @@ pub(crate) async fn aus_dem_tresor(
         .ok_or("Im Schlüsselbund liegt kein Schlüssel für nanohive.")?;
     verbinden(kern, ort.trim(), &schluessel)
         .await
-        .map_err(|fehler| ohne_geheimnis(&fehler.to_string(), &schluessel))
+        .map_err(|fehler| ohne_geheimnis(&mit_technik(&fehler), &schluessel))
+}
+
+/// Für das Terminal und das Protokoll: der Satz und dahinter, was die Technik
+/// sagt. Die Oberfläche zeigt die Technik nur unter „Details“.
+fn mit_technik(fehler: &Vorschlagsfehler) -> String {
+    match fehler.technik() {
+        Some(technik) => format!("{fehler} ({technik})"),
+        None => fehler.to_string(),
+    }
 }
 
 #[cfg(all(test, unix))]
