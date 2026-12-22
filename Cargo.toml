@@ -17,7 +17,6 @@ mail-proto = { path = "crates/mail-proto" }
 mail-store = { path = "crates/mail-store" }
 mail-sync = { path = "crates/mail-sync" }
 mail-crypto = { path = "crates/mail-crypto" }
-nanohive-zugang = { path = "crates/nanohive-zugang" }
 
 # Grundwerkzeug
 async-trait = "0.1.92"

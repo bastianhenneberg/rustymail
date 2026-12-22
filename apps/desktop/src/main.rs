@@ -49,6 +49,7 @@ macro_rules! taste {
 }
 
 mod absenderbild;
+mod altlast;
 mod benachrichtigung;
 mod bereiche;
 mod bilderfreigabe;
@@ -65,13 +66,10 @@ mod lesetext;
 mod listenwahl;
 mod mailschrift;
 mod markieren;
-mod nanohive_einrichten;
-mod nanohive_trennen;
 mod rechtsklick;
 mod signatur;
 mod tresor;
 mod verweis;
-mod vorschlaege;
 mod ziehen;
 
 use std::collections::{HashMap, HashSet};
@@ -236,12 +234,7 @@ fn main() -> std::process::ExitCode {
     if befehl.as_deref() == Some(konto_passwort::BEFEHL.as_ref()) {
         return konto_passwort::ausfuehren(argumente, &laufzeit);
     }
-    if befehl.as_deref() == Some(nanohive_einrichten::BEFEHL.as_ref()) {
-        return nanohive_einrichten::ausfuehren(argumente, &laufzeit);
-    }
-    if befehl.as_deref() == Some(nanohive_trennen::BEFEHL.as_ref()) {
-        return nanohive_trennen::ausfuehren(argumente);
-    }
+    altlast::aufraeumen(&Schluesselbund, Path::new(&datenverzeichnis()));
 
     let griff = laufzeit.handle().clone();
     // `Kern::neu` läuft im Hauptfaden; was es an tokio-Teilen anlegt, soll
@@ -1335,8 +1328,6 @@ struct Postfach {
     _suche: Subscription,
     /// Auswahl, Ziehen, Rückgängig, Schlummern (`ziehen.rs`).
     ablage: ziehen::Ziehen,
-    /// Vorschläge aus nanohive (`vorschlaege.rs`).
-    vorschlaege: vorschlaege::Bereich,
 }
 
 impl Postfach {
@@ -1464,7 +1455,6 @@ impl Postfach {
             fokus,
             _suche: suche,
             ablage: Default::default(),
-            vorschlaege: Default::default(),
         };
         let selbst = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
@@ -1482,7 +1472,6 @@ impl Postfach {
         }
         postfach.konten_laden(window, cx);
         postfach.suche_nachbauen();
-        postfach.vorschlaege_beobachten(window, cx);
         postfach
     }
 
@@ -1704,10 +1693,9 @@ impl Postfach {
 
     /// Strg+F oder „/“: ins Suchfeld, vorhandenen Text markiert.
     fn suche_oeffnen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.einstellungen.is_some() || (self.schreiben.is_some() && !self.vorschlaege.offen) {
+        if self.einstellungen.is_some() || self.schreiben.is_some() {
             return;
         }
-        self.vorschlaege.offen = false;
         self.suchfeld.update(cx, |feld, cx| {
             feld.focus(window, cx);
             feld.select_all(window, cx);
@@ -1844,7 +1832,6 @@ impl Postfach {
             anzahl = gemeldet.nachrichten.len(),
             "Benachrichtigung angeklickt"
         );
-        self.vorschlaege.offen = false;
         if self.einstellungen.is_some() {
             self.einstellungen_schliessen(cx);
         }
@@ -1977,12 +1964,6 @@ impl Postfach {
         let mut liste = false;
         let mut gespraech = false;
         let mut geaenderte_ordner: Vec<String> = Vec::new();
-        if ereignisse
-            .iter()
-            .any(|ereignis| matches!(ereignis, Ereignis::VorschlaegeGeaendert))
-        {
-            self.vorschlaege_nachlesen(window, cx);
-        }
         for ereignis in ereignisse {
             if let Ereignis::KontoZustand {
                 konto_id,
@@ -3865,7 +3846,6 @@ impl Render for Postfach {
                 // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
                 if dies.verweis_frage.take().is_some() {
                     cx.notify();
-                } else if dies.einstellungen.is_none() && dies.vorschlag_schliessen(cx) {
                 } else if dies.suchergebnis.is_none() && dies.listenwahl.gefiltert() {
                     dies.filtern(Default::default(), window, cx);
                 } else {
@@ -3890,11 +3870,6 @@ impl Render for Postfach {
                 zeile.child(self.spalte_einstellungen(cx))
             })
             .when(self.einstellungen.is_none(), |zeile| {
-                if self.vorschlaege.offen {
-                    return zeile
-                        .child(self.spalte_vorschlaege(cx))
-                        .child(self.spalte_vorschlag(cx));
-                }
                 zeile
                     .child(self.spalte_gespraeche(cx))
                     .child(if self.schreiben.is_some() {
@@ -3916,12 +3891,8 @@ impl Postfach {
     fn spalte_konten(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let offen = self.einstellungen.is_some();
         // Dann steht rechts kein Ordner, und keiner ist hervorgehoben.
-        let ohne_ordner = offen || self.vorschlaege.offen;
-        let mut liste = v_flex()
-            .gap_4()
-            .px_2()
-            .pb_3()
-            .children(self.vorschlaege_eintrag(cx));
+        let ohne_ordner = offen;
+        let mut liste = v_flex().gap_4().px_2().pb_3();
 
         if self.konten.is_empty() {
             liste = liste.child(
@@ -3998,7 +3969,6 @@ impl Postfach {
                     if dies.einstellungen.is_some() {
                         dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
                     }
-                    dies.vorschlaege.offen = false;
                     dies.konto_klappen(&id, true, window, cx);
                     dies.konto_waehlen(id.clone(), window, cx)
                 }));
@@ -4092,7 +4062,6 @@ impl Postfach {
                 if dies.einstellungen.is_some() {
                     dies.einstellungen_schliessen(cx);
                 }
-                dies.vorschlaege.offen = false;
                 dies.schreiben_oeffnen(Schreibart::Neu, None, None, window, cx)
             }));
 
@@ -6604,14 +6573,6 @@ fn absenderbild(name: &str, groesse: f32, dunkel: bool) -> Div {
 /// Ein senkrechter Strich zwischen Gruppen einer Werkzeugleiste.
 fn trennstrich(cx: &App) -> Div {
     div().mx_1().w(px(1.0)).h(px(18.0)).bg(cx.theme().border)
-}
-
-fn ueberschrift(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(cx.theme().muted_foreground)
-        .child(text.into())
 }
 
 /// Textstücke aus der Suche als ein Text mit Hervorhebungen. Die Bereiche

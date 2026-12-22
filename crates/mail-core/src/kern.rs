@@ -80,8 +80,6 @@ pub struct Kern {
     pub(crate) schlummer_blick: Mutex<HashMap<String, i64>>,
     /// Wann aus einem Abgleich `NeuePost` wird (siehe `neue_post`).
     pub(crate) postbuch: crate::neue_post::Postbuch,
-    /// Die Vorschläge aus nanohive, nur im Arbeitsspeicher.
-    pub(crate) vorschlagsbuch: crate::vorschlaege::Vorschlagsbuch,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -120,7 +118,6 @@ impl Kern {
             abgleich_sperren: Mutex::new(HashMap::new()),
             schlummer_blick: Mutex::new(HashMap::new()),
             postbuch: Default::default(),
-            vorschlagsbuch: Default::default(),
         });
         #[cfg(feature = "test-support")]
         kern.testanbieter_laden(&verzeichnis);
