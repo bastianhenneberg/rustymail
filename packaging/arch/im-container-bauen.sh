@@ -4,6 +4,10 @@
 # /ablage/pakete und Protokolle nach /ablage/protokoll.
 set -euo pipefail
 
+# Was root hier schreibt (Protokolle), soll danach dir gehören, nicht einer
+# Unter-UID, die sich nur mit `podman unshare` löschen lässt.
+trap 'chown -R "$BAU_UID" /ablage/protokoll' EXIT
+
 pacman -Syu --noconfirm --needed namcap >/dev/null
 # Die Abhängigkeiten liest das PKGBUILD selbst, nichts doppelt pflegen.
 mapfile -t pakete < <(
@@ -27,7 +31,7 @@ set -e
 echo "makepkg-exit=$rc" | tee -a /ablage/protokoll/makepkg.log
 [ "$rc" -eq 0 ] || exit "$rc"
 
-paket=$(ls /ablage/pakete/rustymail-*.pkg.tar.zst)
+paket=$(ls /ablage/pakete/rustymail-[0-9]*.pkg.tar.zst)
 {
   echo "== namcap PKGBUILD"
   namcap PKGBUILD

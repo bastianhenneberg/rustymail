@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Läuft in einem frischen archlinux:base, aufgerufen von bauen.sh.
-# Installiert /pakete/rustymail-*.pkg.tar.zst und prüft, dass die App läuft
+# Installiert /pakete/rustymail-[0-9]*.pkg.tar.zst und prüft, dass die App läuft
 # und nichts von der KI mitkommt. Exit 0 nur, wenn alles stimmt.
 set -euo pipefail
 
 pacman -Syu --noconfirm >/dev/null
 echo "== pacman -U"
-pacman -U --noconfirm /pakete/rustymail-*.pkg.tar.zst 2>&1 | tail -n 3
+pacman -U --noconfirm /pakete/rustymail-[0-9]*.pkg.tar.zst 2>&1 | tail -n 3
 set +e
 
 fehler=0

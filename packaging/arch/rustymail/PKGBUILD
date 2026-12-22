@@ -1,3 +1,4 @@
+# Maintainer: Peppermint Digital
 # RustyMail ohne KI: die Desktop-App, sonst nichts (#11733).
 #
 # Nicht von Hand mit makepkg im Arbeitsbaum bauen, sondern mit
@@ -37,8 +38,9 @@ optdepends=(
 )
 makedepends=('rust' 'pkgconf' 'cmake' 'clang')
 # Die Kontogeheimnisse liegen im Schlüsselbund; LTO kostet beim Bauen viel
-# und bringt hier wenig. Strippen bleibt an (Vorgabe von makepkg).
-options=('!lto')
+# und bringt hier wenig. Strippen bleibt an (Vorgabe von makepkg); ein
+# eigenes Paket rustymail-debug mit den Debug-Symbolen bauen wir nicht.
+options=('!lto' '!debug')
 source=('rustymail-src.tar')
 sha256sums=('SKIP')
 

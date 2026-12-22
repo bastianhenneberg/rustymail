@@ -54,7 +54,7 @@ podman run --rm --userns=keep-id --user root \
   -v "$skripte:/skripte:ro" -v "$ablage:/ablage" -v "$cargo_home:/cargo-home" \
   "$bild_bau" bash /skripte/im-container-bauen.sh
 
-paket=$(ls "$ablage"/pakete/rustymail-*.pkg.tar.zst)
+paket=$(ls "$ablage"/pakete/rustymail-[0-9]*.pkg.tar.zst)
 
 # Das fertige (gestrippte) Binary im Paket noch einmal: kein test-support.
 mkdir -p "$ablage/tmp/inhalt"
