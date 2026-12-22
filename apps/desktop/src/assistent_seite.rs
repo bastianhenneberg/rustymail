@@ -10,9 +10,10 @@
 //! „für manche ist es ja auch ein datenschutzrelevantes Thema“). Nur das —
 //! keine Aussagen über Löschfristen oder Training, die hier niemand belegt.
 //!
-//! Weitere Quellen (Claude per Abo #11753, Codex #11751, OpenAI-kompatibel
-//! #11754) kommen als weitere Variante von [`Quellwahl`] dazu; gebaut ist
-//! davon nichts.
+//! „Claude (Abo)“ (#11753) ruft das installierte `claude` auf; die Seite
+//! zeigt, ob es gefunden wird und angemeldet ist. Weitere Quellen (Codex
+//! #11751, OpenAI-kompatibel #11754) kommen als weitere Variante von
+//! [`Quellwahl`] dazu.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::Assistentquelle;
+use mail_core::{Aboerkennung, Abomeldung, Assistentquelle};
 
 use crate::einstellungen::{beschriftet, gruppe, seitenkopf, unterzeile};
 use crate::{Postfach, Symbol, leise, zeitpunkt_lang};
@@ -44,13 +45,15 @@ pub(crate) const CLAUDE_MODELLE: [(&str, &str); 3] = [
 pub(crate) enum Quellwahl {
     Aus,
     Claude,
+    ClaudeAbo,
     Ollama,
 }
 
 impl Quellwahl {
-    pub(crate) const ALLE: [(Quellwahl, &'static str); 3] = [
+    pub(crate) const ALLE: [(Quellwahl, &'static str); 4] = [
         (Quellwahl::Aus, "Aus"),
         (Quellwahl::Claude, "Claude (API-Schlüssel)"),
+        (Quellwahl::ClaudeAbo, "Claude (Abo)"),
         (Quellwahl::Ollama, "Ollama"),
     ];
 
@@ -58,6 +61,7 @@ impl Quellwahl {
         match quelle {
             Assistentquelle::Aus => Self::Aus,
             Assistentquelle::Anthropic { .. } => Self::Claude,
+            Assistentquelle::ClaudeAbo { .. } => Self::ClaudeAbo,
             Assistentquelle::Ollama { .. } => Self::Ollama,
         }
     }
@@ -85,6 +89,10 @@ pub(crate) fn zielsatz(quelle: &Assistentquelle) -> Option<String> {
     match quelle {
         Assistentquelle::Aus => None,
         Assistentquelle::Anthropic { .. } => Some(format!("{ANFANG} geht an Anthropic (USA).")),
+        Assistentquelle::ClaudeAbo { .. } => Some(format!(
+            "{ANFANG} geht über dein installiertes claude an Anthropic (USA), abgerechnet über \
+             dein Abo."
+        )),
         Assistentquelle::Ollama { adresse, .. } if auf_diesem_rechner(adresse) => Some(format!(
             "{ANFANG} bleibt auf diesem Rechner (Ollama unter {adresse})."
         )),
@@ -100,6 +108,7 @@ pub(crate) fn herkunft(quelle: &Assistentquelle) -> Option<String> {
     match quelle {
         Assistentquelle::Aus => None,
         Assistentquelle::Anthropic { .. } => Some("von Claude".into()),
+        Assistentquelle::ClaudeAbo { .. } => Some("von Claude (Abo)".into()),
         Assistentquelle::Ollama { modell, .. } => Some(format!("von Ollama {modell}")),
     }
 }
@@ -164,6 +173,13 @@ pub(crate) struct Assistentseite {
     /// Die Adresse, für die `modelle` gilt.
     modelle_fuer: String,
     modelle_laden: bool,
+    /// Claude (Abo): eigener Pfad zum Programm, leer = suchen.
+    abo_pfadfeld: Entity<InputState>,
+    /// Claude (Abo): eigenes Modell, leer = Standardmodell des Programms.
+    abo_modellfeld: Entity<InputState>,
+    /// Wo `claude` liegt und ob es angemeldet ist; `None`: noch nicht gefragt.
+    abo_erkennung: Option<Aboerkennung>,
+    abo_pruefen: bool,
     /// Je Konto: seit wann eingewilligt (`None`: nicht).
     pub(crate) einwilligungen: HashMap<String, Option<i64>>,
     laeuft: bool,
@@ -179,6 +195,10 @@ impl Assistentseite {
                 .placeholder("sk-ant-…")
         });
         let adressfeld = cx.new(|cx| InputState::new(window, cx).default_value(OLLAMA_VORGABE));
+        let abo_pfadfeld =
+            cx.new(|cx| InputState::new(window, cx).placeholder("leer: automatisch suchen"));
+        let abo_modellfeld =
+            cx.new(|cx| InputState::new(window, cx).placeholder("leer: Standardmodell von claude"));
         let abo =
             cx.subscribe_in(
                 &adressfeld,
@@ -200,6 +220,10 @@ impl Assistentseite {
             modelle: None,
             modelle_fuer: String::new(),
             modelle_laden: false,
+            abo_pfadfeld,
+            abo_modellfeld,
+            abo_erkennung: None,
+            abo_pruefen: false,
             einwilligungen: HashMap::new(),
             laeuft: false,
             rueckmeldung: None,
@@ -268,9 +292,13 @@ impl Postfach {
                 match quelle {
                     Ok(quelle) => {
                         let ollama = matches!(quelle, Assistentquelle::Ollama { .. });
+                        let abo = matches!(quelle, Assistentquelle::ClaudeAbo { .. });
                         dies.assistent_quelle_uebernehmen(quelle, window, cx);
                         if modelle_holen && ollama {
                             dies.assistent_modelle_holen(window, cx);
+                        }
+                        if modelle_holen && abo {
+                            dies.assistent_abo_erkennen(window, cx);
                         }
                     }
                     Err(fehler) => {
@@ -316,8 +344,67 @@ impl Postfach {
                 .adressfeld
                 .update(cx, |feld, cx| feld.set_value(adresse, window, cx));
         }
+        if let Assistentquelle::ClaudeAbo { pfad, modell } = &quelle {
+            for (feld, wert) in [
+                (seite.abo_pfadfeld.clone(), pfad.clone().unwrap_or_default()),
+                (
+                    seite.abo_modellfeld.clone(),
+                    modell.clone().unwrap_or_default(),
+                ),
+            ] {
+                if feld.read(cx).value().trim() != wert {
+                    feld.update(cx, |feld, cx| feld.set_value(wert, window, cx));
+                }
+            }
+        }
         self.assistent.quelle = quelle;
         self.assistent_adresse_geaendert(cx);
+    }
+
+    /// Claude (Abo), wie es in den Feldern steht.
+    fn assistent_abo_aus_feldern(&self, cx: &App) -> Assistentquelle {
+        let wert = |feld: &Entity<InputState>| {
+            Some(feld.read(cx).value().trim().to_owned()).filter(|wert| !wert.is_empty())
+        };
+        Assistentquelle::ClaudeAbo {
+            pfad: wert(&self.assistent.abo_pfadfeld),
+            modell: wert(&self.assistent.abo_modellfeld),
+        }
+    }
+
+    /// Sucht `claude` (eigener Pfad aus dem Feld, sonst `PATH` und die
+    /// üblichen Orte) und fragt, ob es angemeldet ist. Liest keine Mail.
+    fn assistent_abo_erkennen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kern) = self.kern.clone() else {
+            return;
+        };
+        let pfad = Some(
+            self.assistent
+                .abo_pfadfeld
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned(),
+        )
+        .filter(|pfad| !pfad.is_empty());
+        self.assistent.abo_pruefen = true;
+        self.im_kern(
+            window,
+            cx,
+            async move { kern.assistent_abo_erkennen(pfad).await },
+            |dies, erkennung, _window, _cx| {
+                dies.assistent.abo_pruefen = false;
+                dies.assistent.abo_erkennung = Some(erkennung);
+            },
+        );
+        cx.notify();
+    }
+
+    /// Speichert Pfad und Modell aus den Feldern und prüft neu.
+    fn assistent_abo_speichern(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let quelle = self.assistent_abo_aus_feldern(cx);
+        self.assistent_einstellen(quelle, window, cx);
+        self.assistent_abo_erkennen(window, cx);
     }
 
     /// Prüft die Adresse im Feld beim Tippen: Hinweis bei `http://` ins
@@ -355,6 +442,11 @@ impl Postfach {
                     _ => CLAUDE_MODELLE[0].0.to_owned(),
                 };
                 self.assistent_einstellen(Assistentquelle::Anthropic { modell }, window, cx)
+            }
+            Quellwahl::ClaudeAbo => {
+                let quelle = self.assistent_abo_aus_feldern(cx);
+                self.assistent_einstellen(quelle, window, cx);
+                self.assistent_abo_erkennen(window, cx);
             }
             // Gespeichert wird erst mit dem Modell; vorher die Liste holen.
             Quellwahl::Ollama => {
@@ -603,6 +695,7 @@ impl Postfach {
         inhalt = match seite.wahl {
             Quellwahl::Aus => inhalt,
             Quellwahl::Claude => inhalt.child(self.assistent_claude(cx)),
+            Quellwahl::ClaudeAbo => inhalt.child(self.assistent_claude_abo(cx)),
             Quellwahl::Ollama => inhalt.child(self.assistent_ollama(cx)),
         };
 
@@ -741,6 +834,127 @@ impl Postfach {
         )
         .child(schluessel)
         .child(beschriftet("Modell", modellwahl, cx))
+    }
+
+    /// Claude (Abo): ob `claude` gefunden wird (mit Pfad), ob es angemeldet
+    /// ist, eigener Pfad und eigenes Modell.
+    fn assistent_claude_abo(&self, cx: &mut Context<Self>) -> Div {
+        let seite = &self.assistent;
+        let theme = cx.theme();
+        let zeile = |symbol: Symbol, farbe: Hsla, text: String| {
+            h_flex()
+                .gap_1p5()
+                .items_start()
+                .text_sm()
+                .text_color(farbe)
+                .child(Icon::new(symbol).small())
+                .child(div().flex_1().min_w_0().whitespace_normal().child(text))
+        };
+        let stand: AnyElement = match &seite.abo_erkennung {
+            _ if seite.abo_pruefen => leise("Suche claude …", cx).into_any_element(),
+            None => leise("Noch nicht geprüft.", cx).into_any_element(),
+            Some(Aboerkennung { pfad: None, .. }) => v_flex()
+                .gap_1()
+                .child(zeile(
+                    Symbol::CircleX,
+                    theme.danger,
+                    "claude nicht gefunden.".into(),
+                ))
+                .child(leise(
+                    "Gesucht im PATH, in ~/.local/bin, ~/.npm-global/bin, /usr/local/bin und \
+                     /usr/bin. Liegt es woanders, trag den Pfad unten ein.",
+                    cx,
+                ))
+                .into_any_element(),
+            Some(Aboerkennung {
+                pfad: Some(pfad),
+                anmeldung,
+            }) => {
+                let anmeldung = match anmeldung {
+                    Abomeldung::Angemeldet { abo } => zeile(
+                        Symbol::CircleCheck,
+                        theme.success,
+                        match abo {
+                            Some(abo) => format!("Angemeldet (Abo: {abo})."),
+                            None => "Angemeldet.".into(),
+                        },
+                    ),
+                    Abomeldung::NichtAngemeldet => zeile(
+                        Symbol::CircleX,
+                        theme.danger,
+                        "Nicht angemeldet – bitte im Terminal `claude` starten und anmelden."
+                            .into(),
+                    ),
+                    Abomeldung::Unbekannt => zeile(
+                        Symbol::Info,
+                        theme.warning,
+                        "Ob claude angemeldet ist, ließ sich nicht feststellen.".into(),
+                    ),
+                };
+                v_flex()
+                    .gap_1()
+                    .child(zeile(
+                        Symbol::CircleCheck,
+                        theme.success,
+                        format!("Gefunden: {pfad}"),
+                    ))
+                    .child(anmeldung)
+                    .into_any_element()
+            }
+        };
+        let feld = |titel: &'static str, eingabe: &Entity<InputState>| {
+            v_flex()
+                .gap_1()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(titel),
+                )
+                .child(Input::new(eingabe).small())
+        };
+
+        gruppe(
+            "Claude (Abo)",
+            Some(
+                "Über das auf diesem Rechner installierte claude (Claude Code) und das Abo, mit \
+                 dem es angemeldet ist. RustyMail ruft es ohne jedes Werkzeug auf: Es liest \
+                 keine Dateien, startet nichts und geht nicht ins Netz außer zu Anthropic.",
+            ),
+            cx,
+        )
+        .child(stand)
+        .child(
+            h_flex()
+                .gap_2()
+                .items_end()
+                .child(feld("Eigener Pfad zu claude", &seite.abo_pfadfeld))
+                .child(feld("Modell", &seite.abo_modellfeld))
+                .child(
+                    Button::new("assistent-abo-speichern")
+                        .primary()
+                        .small()
+                        .loading(seite.laeuft)
+                        .disabled(seite.laeuft)
+                        .label("Speichern")
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.assistent_abo_speichern(window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("assistent-abo-pruefen")
+                        .outline()
+                        .small()
+                        .loading(seite.abo_pruefen)
+                        .disabled(seite.abo_pruefen)
+                        .label("Erneut prüfen")
+                        .on_click(cx.listener(|dies, _, window, cx| {
+                            dies.assistent_abo_erkennen(window, cx)
+                        })),
+                ),
+        )
     }
 
     fn assistent_ollama(&self, cx: &mut Context<Self>) -> Div {
@@ -953,6 +1167,32 @@ mod tests {
         }
     }
 
+    fn abo() -> Assistentquelle {
+        Assistentquelle::ClaudeAbo {
+            pfad: None,
+            modell: None,
+        }
+    }
+
+    /// Claude per Abo: der Satz aus dem Auftrag, Herkunft und Knopf.
+    #[test]
+    fn claude_abo_ziel_herkunft_und_wahl() {
+        assert_eq!(
+            zielsatz(&abo()).as_deref(),
+            Some(
+                "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes \
+                 claude an Anthropic (USA), abgerechnet über dein Abo."
+            )
+        );
+        assert_eq!(herkunft(&abo()).as_deref(), Some("von Claude (Abo)"));
+        assert_eq!(Quellwahl::von(&abo()), Quellwahl::ClaudeAbo);
+        assert!(
+            Quellwahl::ALLE
+                .iter()
+                .any(|(wahl, name)| *wahl == Quellwahl::ClaudeAbo && *name == "Claude (Abo)")
+        );
+    }
+
     #[test]
     fn diese_adressen_sind_dieser_rechner() {
         for adresse in [
@@ -1019,6 +1259,7 @@ mod tests {
             },
             ollama("http://127.0.0.1:11434"),
             ollama("http://192.168.1.20:11434"),
+            abo(),
         ] {
             let satz = zielsatz(&quelle).unwrap().to_lowercase();
             for wort in [
