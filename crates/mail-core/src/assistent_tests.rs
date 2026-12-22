@@ -399,8 +399,8 @@ async fn aus_ist_die_vorgabe_und_einschalten_waehlt_sonnet() {
         })
     );
     assert_eq!(
-        Assistentquelle::vorgabe().tresorkennung(),
-        Some("assistent:anthropic")
+        Assistentquelle::vorgabe().tresorkennung().as_deref(),
+        Some(TRESOR_ANTHROPIC)
     );
 }
 
@@ -535,18 +535,13 @@ async fn zweite_quelle_ollama_hinter_demselben_merkmal() {
             modell: String::new(),
         })
         .expect("zurück");
-    let zeile = aufbau
-        .kern
-        .speicher()
-        .unwrap()
-        .assistent()
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        zeile.ollama_adresse.as_deref(),
-        Some(lokal.adresse.as_str())
-    );
-    assert_eq!(zeile.modell.as_deref(), Some("claude-sonnet-5-5"));
+    let speicher = aufbau.kern.speicher().unwrap();
+    let ollama = speicher.assistent_quelle("ollama").unwrap().unwrap();
+    assert_eq!(ollama.adresse.as_deref(), Some(lokal.adresse.as_str()));
+    assert_eq!(ollama.modell.as_deref(), Some("llama3.1:8b"));
+    let gewaehlt = speicher.assistent_gewaehlt().unwrap().unwrap();
+    assert_eq!(gewaehlt.kennung, "anthropic");
+    assert_eq!(gewaehlt.modell.as_deref(), Some("claude-sonnet-5-5"));
 }
 
 /// Zur Wahl stehen nur vorhandene Ordner, ohne Entwürfe, Gesendet,
@@ -817,4 +812,30 @@ async fn ollama_adressen_mit_hinweis_statt_sperre() {
         })
         .expect("VPN-Adresse ist erlaubt");
     assert_eq!(aufbau.kern.assistent_einstellung(), Ok(gespeichert));
+}
+
+/// Eine Datenbank aus einer späteren Fassung hat eine Quelle, die diese
+/// nicht kennt (etwa „OpenAI-kompatibel“). Sie gilt als aus, und es geht
+/// nichts hinaus.
+#[tokio::test]
+async fn unbekannte_art_ist_aus() {
+    let aufbau = aufbau(MAIL).await;
+    aufbau.einwilligen();
+    {
+        let speicher = aufbau.kern.speicher().unwrap();
+        speicher
+            .assistent_quelle_sichern(&mail_store::Quellzeile {
+                kennung: "openrouter".into(),
+                art: "openai_kompatibel".into(),
+                adresse: Some("https://openrouter.ai/api/v1".into()),
+                modell: Some("x".into()),
+            })
+            .unwrap();
+        speicher.assistent_waehlen(Some("openrouter")).unwrap();
+    }
+    assert_eq!(
+        aufbau.kern.assistent_einstellung(),
+        Ok(Assistentquelle::Aus)
+    );
+    assert_eq!(aufbau.zusammenfassen().await, Err(Assistentfehler::Aus));
 }

@@ -5,41 +5,66 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Ergebnis, Speicher};
 
-/// Die gespeicherte Einstellung, roh.
+/// Eine eingerichtete Quelle, roh.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Assistentzeile {
-    pub quelle: String,
+pub struct Quellzeile {
+    pub kennung: String,
+    pub art: String,
+    pub adresse: Option<String>,
     pub modell: Option<String>,
-    pub ollama_adresse: Option<String>,
+}
+
+fn quellzeile(zeile: &rusqlite::Row<'_>) -> rusqlite::Result<Quellzeile> {
+    Ok(Quellzeile {
+        kennung: zeile.get(0)?,
+        art: zeile.get(1)?,
+        adresse: zeile.get(2)?,
+        modell: zeile.get(3)?,
+    })
 }
 
 impl Speicher {
-    /// `None`: nie eingestellt.
-    pub fn assistent(&self) -> Ergebnis<Option<Assistentzeile>> {
+    /// Die gewählte Quelle; `None`: aus (oder nie eingestellt).
+    pub fn assistent_gewaehlt(&self) -> Ergebnis<Option<Quellzeile>> {
         Ok(self
             .verbindung()
             .query_row(
-                "SELECT quelle, modell, ollama_adresse FROM assistent WHERE id = 1",
+                "SELECT q.kennung, q.art, q.adresse, q.modell
+                 FROM assistent a JOIN assistent_quellen q ON q.kennung = a.gewaehlt
+                 WHERE a.id = 1",
                 [],
-                |zeile| {
-                    Ok(Assistentzeile {
-                        quelle: zeile.get(0)?,
-                        modell: zeile.get(1)?,
-                        ollama_adresse: zeile.get(2)?,
-                    })
-                },
+                quellzeile,
             )
             .optional()?)
     }
 
-    pub fn assistent_sichern(&self, zeile: &Assistentzeile) -> Ergebnis<()> {
+    pub fn assistent_quelle(&self, kennung: &str) -> Ergebnis<Option<Quellzeile>> {
+        Ok(self
+            .verbindung()
+            .query_row(
+                "SELECT kennung, art, adresse, modell FROM assistent_quellen WHERE kennung = ?1",
+                params![kennung],
+                quellzeile,
+            )
+            .optional()?)
+    }
+
+    pub fn assistent_quelle_sichern(&self, zeile: &Quellzeile) -> Ergebnis<()> {
         self.verbindung().execute(
-            "INSERT INTO assistent (id, quelle, modell, ollama_adresse) VALUES (1, ?1, ?2, ?3)
-             ON CONFLICT (id) DO UPDATE SET
-                 quelle = excluded.quelle,
-                 modell = excluded.modell,
-                 ollama_adresse = excluded.ollama_adresse",
-            params![zeile.quelle, zeile.modell, zeile.ollama_adresse],
+            "INSERT INTO assistent_quellen (kennung, art, adresse, modell) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (kennung) DO UPDATE SET
+                 art = excluded.art, adresse = excluded.adresse, modell = excluded.modell",
+            params![zeile.kennung, zeile.art, zeile.adresse, zeile.modell],
+        )?;
+        Ok(())
+    }
+
+    /// Wählt eine eingerichtete Quelle; `None` schaltet aus.
+    pub fn assistent_waehlen(&self, kennung: Option<&str>) -> Ergebnis<()> {
+        self.verbindung().execute(
+            "INSERT INTO assistent (id, gewaehlt) VALUES (1, ?1)
+             ON CONFLICT (id) DO UPDATE SET gewaehlt = excluded.gewaehlt",
+            params![kennung],
         )?;
         Ok(())
     }
@@ -93,29 +118,63 @@ mod tests {
     }
 
     #[test]
-    fn einstellung_fehlt_bis_sie_gesichert_ist() {
+    fn quellen_bleiben_und_eine_ist_gewaehlt() {
         let speicher = mit_konto();
-        assert_eq!(speicher.assistent().expect("lesen"), None);
-        let zeile = Assistentzeile {
-            quelle: "ollama".into(),
+        assert_eq!(speicher.assistent_gewaehlt().expect("lesen"), None);
+        let ollama = Quellzeile {
+            kennung: "ollama".into(),
+            art: "ollama".into(),
+            adresse: Some("http://127.0.0.1:11434".into()),
             modell: Some("llama3.1:8b".into()),
-            ollama_adresse: Some("http://127.0.0.1:11434".into()),
         };
-        speicher.assistent_sichern(&zeile).expect("sichern");
-        assert_eq!(speicher.assistent().expect("lesen"), Some(zeile));
-        // Ein Name, den diese Fassung nicht kennt, geht trotzdem hinein.
-        let neu = Assistentzeile {
-            quelle: "programm".into(),
-            modell: None,
-            ollama_adresse: Some("http://127.0.0.1:11434".into()),
-        };
-        speicher.assistent_sichern(&neu).expect("sichern");
-        assert_eq!(speicher.assistent().expect("lesen"), Some(neu));
-        let zeilen: i64 = speicher
+        speicher.assistent_quelle_sichern(&ollama).expect("sichern");
+        assert_eq!(speicher.assistent_gewaehlt().expect("lesen"), None);
+        speicher.assistent_waehlen(Some("ollama")).expect("wählen");
+        assert_eq!(
+            speicher.assistent_gewaehlt().expect("lesen"),
+            Some(ollama.clone())
+        );
+
+        // Mehrere Einträge einer späteren Art, je mit eigener Kennung, ohne
+        // neue Wanderung.
+        for (kennung, adresse) in [
+            ("or", "https://openrouter.ai/api/v1"),
+            (
+                "gem",
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+            ),
+        ] {
+            speicher
+                .assistent_quelle_sichern(&Quellzeile {
+                    kennung: kennung.into(),
+                    art: "openai_kompatibel".into(),
+                    adresse: Some(adresse.into()),
+                    modell: Some("m".into()),
+                })
+                .expect("sichern");
+        }
+        speicher.assistent_waehlen(Some("gem")).expect("wählen");
+        assert_eq!(
+            speicher.assistent_gewaehlt().expect("lesen").map(|z| z.art),
+            Some("openai_kompatibel".into())
+        );
+        // Die Ollama-Angaben bleiben, auch wenn anderes gewählt ist.
+        assert_eq!(
+            speicher.assistent_quelle("ollama").expect("lesen"),
+            Some(ollama)
+        );
+
+        speicher.assistent_waehlen(None).expect("aus");
+        assert_eq!(speicher.assistent_gewaehlt().expect("lesen"), None);
+        // Nur eingerichtete Quellen sind wählbar.
+        assert!(speicher.assistent_waehlen(Some("gibt-es-nicht")).is_err());
+        // Wird die gewählte Quelle entfernt, ist der Assistent aus.
+        speicher.assistent_waehlen(Some("or")).expect("wählen");
+        speicher
             .verbindung()
-            .query_row("SELECT count(*) FROM assistent", [], |z| z.get(0))
-            .expect("zählen");
-        assert_eq!(zeilen, 1);
+            .execute("DELETE FROM assistent_quellen WHERE kennung = 'or'", [])
+            .expect("weg");
+        assert_eq!(speicher.assistent_gewaehlt().expect("lesen"), None);
     }
 
     #[test]

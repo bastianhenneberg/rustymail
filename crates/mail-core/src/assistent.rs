@@ -26,16 +26,24 @@ use thiserror::Error;
 use crate::ansicht::{NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle};
 use crate::kern::{Kern, jetzt_ms, zerlege};
 
-/// Unter dieser Kennung liegt der API-Schlüssel für Anthropic im Tresor.
+/// Unter dieser Kennung liegt der API-Schlüssel für Anthropic im Tresor:
+/// `assistent:` und die Kennung der Quelle.
 pub const TRESOR_ANTHROPIC: &str = "assistent:anthropic";
 
 /// Woher der Assistent seine Vorschläge holt. Gilt für alle Konten.
 ///
-/// Eine Variante je Anbieter, jede mit ihren eigenen Angaben und, falls sie
-/// einen braucht, ihrem eigenen Tresor-Eintrag ([`Self::tresorkennung`]).
-/// Ein weiterer Anbieter (ein lokal angemeldetes Programm ohne
-/// Tresor-Eintrag, Codex …) wird eine weitere Variante, ohne Umbau und ohne
-/// neue Wanderung (`quelle` ist in der Datenbank ein freier Name).
+/// Eine Variante je Art, jede mit ihren eigenen Angaben. In der Datenbank
+/// ist jede eingerichtete Quelle eine Zeile mit eigener [`Self::kennung`],
+/// Art, Adresse und Modell; ihr Schlüssel liegt, falls sie einen braucht,
+/// im Tresor unter `assistent:<kennung>` ([`Self::tresorkennung`]).
+///
+/// Was später dazukommt, passt ohne Umbau und ohne neue Wanderung hinein
+/// (gebaut ist davon nichts):
+/// - `OpenAiKompatibel { kennung, adresse, modell }` für OpenRouter, Gemini,
+///   Grok/Groq …: mehrere Einträge, je mit eigener Kennung und eigenem
+///   Tresor-Schlüssel (#11754).
+/// - Ein lokal angemeldetes Programm (Claude per Abo, #11753): ohne
+///   Tresor-Eintrag, `tresorkennung()` ist `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Assistentquelle {
@@ -51,6 +59,11 @@ pub enum Assistentquelle {
     },
 }
 
+/// Die Namen der Arten in der Datenbank. Heute ist die Art zugleich die
+/// Kennung, weil es je Art nur einen Eintrag gibt.
+const ART_ANTHROPIC: &str = "anthropic";
+const ART_OLLAMA: &str = "ollama";
+
 impl Assistentquelle {
     /// Was beim ersten Einschalten gilt.
     pub fn vorgabe() -> Self {
@@ -59,11 +72,47 @@ impl Assistentquelle {
         }
     }
 
-    /// Der Tresor-Eintrag dieser Quelle, falls sie einen braucht.
-    pub fn tresorkennung(&self) -> Option<&'static str> {
+    /// Die Kennung der Quelle in der Datenbank; `None` für „aus“.
+    pub fn kennung(&self) -> Option<&str> {
         match self {
-            Self::Anthropic { .. } => Some(TRESOR_ANTHROPIC),
+            Self::Aus => None,
+            Self::Anthropic { .. } => Some(ART_ANTHROPIC),
+            Self::Ollama { .. } => Some(ART_OLLAMA),
+        }
+    }
+
+    /// Der Tresor-Eintrag dieser Quelle, falls sie einen braucht.
+    pub fn tresorkennung(&self) -> Option<String> {
+        match self {
+            Self::Anthropic { .. } => self.kennung().map(|kennung| format!("assistent:{kennung}")),
             Self::Aus | Self::Ollama { .. } => None,
+        }
+    }
+
+    fn als_zeile(&self) -> Option<mail_store::Quellzeile> {
+        let (art, adresse, modell) = match self {
+            Self::Aus => return None,
+            Self::Anthropic { modell } => (ART_ANTHROPIC, None, modell),
+            Self::Ollama { adresse, modell } => (ART_OLLAMA, Some(adresse.clone()), modell),
+        };
+        Some(mail_store::Quellzeile {
+            kennung: self.kennung()?.to_owned(),
+            art: art.into(),
+            adresse,
+            modell: Some(modell.clone()),
+        })
+    }
+
+    /// Eine Art, die diese Fassung nicht kennt, ist „aus“.
+    fn aus_zeile(zeile: mail_store::Quellzeile) -> Self {
+        let modell = zeile.modell.unwrap_or_default();
+        match zeile.art.as_str() {
+            ART_ANTHROPIC => Self::Anthropic { modell },
+            ART_OLLAMA => Self::Ollama {
+                adresse: zeile.adresse.unwrap_or_default(),
+                modell,
+            },
+            _ => Self::Aus,
         }
     }
 }
@@ -315,31 +364,21 @@ fn zur_wahl(ordner: Vec<OrdnerAnsicht>, jetzt_in: &str) -> Vec<OrdnerAnsicht> {
 impl Kern {
     // --- Einstellung -------------------------------------------------------
 
-    /// Die gewählte Quelle. Nie eingestellt (oder ein Name, den diese
+    /// Die gewählte Quelle. Nie eingestellt (oder eine Art, die diese
     /// Fassung nicht kennt): aus.
     pub fn assistent_einstellung(&self) -> Result<Assistentquelle, Assistentfehler> {
-        let zeile = self
+        Ok(self
             .speicher()
             .map_err(mailfehler)?
-            .assistent()
-            .map_err(speicherfehler)?;
-        let Some(zeile) = zeile else {
-            return Ok(Assistentquelle::Aus);
-        };
-        let modell = zeile.modell.unwrap_or_default();
-        Ok(match zeile.quelle.as_str() {
-            "anthropic" => Assistentquelle::Anthropic { modell },
-            "ollama" => Assistentquelle::Ollama {
-                adresse: zeile.ollama_adresse.unwrap_or_default(),
-                modell,
-            },
-            _ => Assistentquelle::Aus,
-        })
+            .assistent_gewaehlt()
+            .map_err(speicherfehler)?
+            .map_or(Assistentquelle::Aus, Assistentquelle::aus_zeile))
     }
 
     /// Setzt die Quelle und gibt zurück, was gespeichert wurde. Die
     /// Ollama-Adresse wird geprüft und vereinheitlicht; jede ist erlaubt.
-    /// Ein leeres Anthropic-Modell wird das Vorgabemodell.
+    /// Ein leeres Anthropic-Modell wird das Vorgabemodell. Die Angaben der
+    /// anderen Quellen bleiben gespeichert, damit man zurückwechseln kann.
     pub fn assistent_einstellen(
         &self,
         quelle: Assistentquelle,
@@ -371,30 +410,14 @@ impl Kern {
             }
         };
         let speicher = self.speicher().map_err(mailfehler)?;
-        // Die Ollama-Adresse bleibt beim Wechsel stehen, damit man
-        // zurückwechseln kann.
-        let alte_adresse = speicher
-            .assistent()
-            .map_err(speicherfehler)?
-            .and_then(|zeile| zeile.ollama_adresse);
-        let zeile = match &quelle {
-            Assistentquelle::Aus => mail_store::Assistentzeile {
-                quelle: "aus".into(),
-                modell: None,
-                ollama_adresse: alte_adresse,
-            },
-            Assistentquelle::Anthropic { modell } => mail_store::Assistentzeile {
-                quelle: "anthropic".into(),
-                modell: Some(modell.clone()),
-                ollama_adresse: alte_adresse,
-            },
-            Assistentquelle::Ollama { adresse, modell } => mail_store::Assistentzeile {
-                quelle: "ollama".into(),
-                modell: Some(modell.clone()),
-                ollama_adresse: Some(adresse.clone()),
-            },
-        };
-        speicher.assistent_sichern(&zeile).map_err(speicherfehler)?;
+        if let Some(zeile) = quelle.als_zeile() {
+            speicher
+                .assistent_quelle_sichern(&zeile)
+                .map_err(speicherfehler)?;
+        }
+        speicher
+            .assistent_waehlen(quelle.kennung())
+            .map_err(speicherfehler)?;
         Ok(quelle)
     }
 

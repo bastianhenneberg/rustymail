@@ -1,18 +1,21 @@
 -- Fassung 16: Der Postfachassistent (#11750).
 --
--- `assistent` hat höchstens eine Zeile: die Einstellung für alle Konten auf
--- diesem Gerät. Fehlt sie, ist der Assistent aus.
+-- `assistent_quellen`: je eingerichteter Quelle eine Zeile. `kennung` ist
+-- eindeutig, `art` sagt, wie sie zu fragen ist ('anthropic', 'ollama').
+-- Heute gibt es je Art höchstens eine Zeile, mit der Art als Kennung. Spätere
+-- Arten passen ohne Umbau hinein: 'openai_kompatibel' (OpenRouter, Gemini,
+-- Grok/Groq …) mit mehreren Einträgen, je eigener Kennung, Adresse und
+-- Modell; ein lokal angemeldetes Programm ohne Schlüssel. Deshalb ist `art`
+-- ein freier Name ohne CHECK — eine CHECK-Liste lässt sich in SQLite nicht
+-- ändern, nur die Tabelle neu bauen. Eine Art, die der Kern nicht kennt
+-- (Datenbank einer neueren Fassung), liest er als „aus“.
+-- Jede Quelle behält ihre Angaben, auch wenn eine andere gewählt ist.
 --
--- `quelle` ist ein Name ('aus', 'anthropic', 'ollama'), ohne CHECK: Ein
--- weiterer Anbieter (ein lokales Programm, Codex) kommt ohne neue Wanderung
--- dazu — eine CHECK-Liste lässt sich in SQLite nicht ändern, nur die Tabelle
--- neu bauen. Was ein Name bedeutet, legt der Kern fest; einen, den er nicht
--- kennt (Datenbank einer neueren Fassung), liest er als „aus“.
--- `modell` gilt für die gewählte Quelle, `ollama_adresse` nur für Ollama
--- und bleibt beim Wechsel stehen, damit man zurückwechseln kann.
+-- `assistent`: höchstens eine Zeile, welche Quelle gewählt ist. Fehlt sie
+-- oder ist `gewaehlt` leer, ist der Assistent aus. Gilt für alle Konten.
 --
--- KEIN Schlüssel. Der API-Schlüssel liegt im Tresor der Plattform
--- (Kennung `assistent:anthropic`), nie hier.
+-- KEIN Schlüssel. Ein API-Schlüssel liegt im Tresor der Plattform unter
+-- `assistent:<kennung>`, nie hier.
 --
 -- `assistent_konten`: die Konten, für die der Mensch eingewilligt hat, dass
 -- ihre Mails an die gewählte Quelle gehen, mit dem Zeitpunkt (ms seit 1970).
@@ -20,11 +23,16 @@
 --
 -- Eigene Datei statt Änderung an 001 — siehe dort.
 
+CREATE TABLE assistent_quellen (
+    kennung  TEXT PRIMARY KEY,
+    art      TEXT NOT NULL,
+    adresse  TEXT,
+    modell   TEXT
+) STRICT;
+
 CREATE TABLE assistent (
-    id              INTEGER PRIMARY KEY CHECK (id = 1),
-    quelle          TEXT NOT NULL,
-    modell          TEXT,
-    ollama_adresse  TEXT
+    id        INTEGER PRIMARY KEY CHECK (id = 1),
+    gewaehlt  TEXT REFERENCES assistent_quellen(kennung) ON DELETE SET NULL
 ) STRICT;
 
 CREATE TABLE assistent_konten (

@@ -24,7 +24,7 @@ mod signaturen;
 mod suche;
 mod warteschlange;
 pub use anhang::OhneBefund;
-pub use assistent::Assistentzeile;
+pub use assistent::Quellzeile;
 pub use entwuerfe::{
     Entwurfsbild, Entwurfsdatei, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
     Gespeichert, Serverentwurf, Versand,
