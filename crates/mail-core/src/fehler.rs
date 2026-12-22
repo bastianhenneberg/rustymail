@@ -77,20 +77,6 @@ impl From<mail_proto::Protokollfehler> for Fehler {
     }
 }
 
-impl From<mail_abholer::Fehler> for Fehler {
-    fn from(fehler: mail_abholer::Fehler) -> Self {
-        use mail_abholer::Fehler as A;
-        match fehler {
-            A::NichtErreichbar { grund } => Self::NichtErreichbar { grund },
-            A::AnmeldungAbgelehnt { grund } => Self::AnmeldungAbgelehnt { grund },
-            A::Unerwartet { grund } => Self::Unerwartet { grund },
-            A::NichtGefunden { was } => Self::NichtGefunden { was },
-            A::NochNichtGebaut { was } => Self::NochNichtGebaut { was },
-            A::Eingabe { grund } => Self::Eingabe { grund },
-        }
-    }
-}
-
 impl Fehler {
     pub(crate) fn offen(was: &str) -> Self {
         Self::NochNichtGebaut {
