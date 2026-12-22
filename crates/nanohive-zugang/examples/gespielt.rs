@@ -79,6 +79,25 @@ async fn main() {
     nanohive.vorschlagen(html);
     nanohive.vorschlagen(vorschlag("lager", "Passt, danke!"));
 
+    // Wie ihn der Kanal „mail“ wirklich schickt: Beschreibung und Beschriftung
+    // stehen wörtlich so in seinem Manifest (`apps/kanal/channel.toml`).
+    let mut echt = vorschlag(
+        &konto,
+        "Hallo,\n\nvielen Dank für Ihre Nachricht. Donnerstag um 10 Uhr passt bei mir.\n\n\
+         Viele Grüße",
+    );
+    echt["about"] = json!({
+        "reply_to": "postmaster@example.org",
+        "from": "postmaster@example.org (postmaster@example.org)",
+        "subject": "Termin für den Rasenmäher",
+    });
+    echt["description"] = json!(
+        "Leaves an answer to the sender in the drafts of the mailbox; a person reads, changes \
+         and sends it there"
+    );
+    echt["fields"][0]["label"] = json!("Answer");
+    nanohive.vorschlagen(echt);
+
     nanohive.blieb_liegen(json!({
         "channel": "mail", "account": konto, "message": "77aa",
         "about": { "reply_to": "eva@example.org", "from": "Eva Klein <eva@example.org>", "subject": "Terminfrage" },
