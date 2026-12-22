@@ -372,8 +372,8 @@ impl Postfach {
         }
     }
 
-    /// Sucht `claude` (eigener Pfad aus dem Feld, sonst `PATH` und die
-    /// üblichen Orte) und fragt, ob es angemeldet ist. Liest keine Mail.
+    /// Sucht `claude` (eigener Pfad aus dem Feld, sonst die festen Orte und
+    /// dann `PATH`) und fragt, ob es angemeldet ist. Liest keine Mail.
     fn assistent_abo_erkennen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kern) = self.kern.clone() else {
             return;
@@ -861,8 +861,9 @@ impl Postfach {
                     "claude nicht gefunden.".into(),
                 ))
                 .child(leise(
-                    "Gesucht im PATH, in ~/.local/bin, ~/.npm-global/bin, /usr/local/bin und \
-                     /usr/bin. Liegt es woanders, trag den Pfad unten ein.",
+                    "Gesucht in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, \
+                     ~/.npm-global/bin, dann im PATH. Liegt es woanders, trag den Pfad unten \
+                     ein.",
                     cx,
                 ))
                 .into_any_element(),
