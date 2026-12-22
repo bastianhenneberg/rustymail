@@ -920,18 +920,20 @@ impl Postfach {
             "Claude (Abo)",
             Some(
                 "Über das auf diesem Rechner installierte claude (Claude Code) und das Abo, mit \
-                 dem es angemeldet ist. RustyMail ruft es ohne jedes Werkzeug auf: Es liest \
-                 keine Dateien, startet nichts und geht nicht ins Netz außer zu Anthropic.",
+                 dem es angemeldet ist. RustyMail ruft es ohne Werkzeuge auf: Es bekommt nur \
+                 den Text der Mails und kann keine Dateien lesen und keine Befehle ausführen.",
             ),
             cx,
         )
         .child(stand)
+        .child(feld("Eigener Pfad zu claude", &seite.abo_pfadfeld))
+        .child(feld(
+            "Modell (z. B. sonnet oder opus)",
+            &seite.abo_modellfeld,
+        ))
         .child(
             h_flex()
                 .gap_2()
-                .items_end()
-                .child(feld("Eigener Pfad zu claude", &seite.abo_pfadfeld))
-                .child(feld("Modell", &seite.abo_modellfeld))
                 .child(
                     Button::new("assistent-abo-speichern")
                         .primary()
