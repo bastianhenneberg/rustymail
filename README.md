@@ -518,8 +518,19 @@ Vorschläge vollständig und kann sie **ablehnen**. Freigeben geht zurzeit nur m
 - **Immer reiner Text.** Unsichtbare Zeichen stehen ausgeschrieben da
   (`<U+200B>`). Eine Oberfläche macht aus keinem dieser Texte HTML oder einen
   Verweis und setzt den Wert jedes Feldes in einen eigenen Rahmen.
+- **Bekannte Aktionen auf Deutsch, nur in der Anzeige** (#11727). Was eine
+  Aktion tut und wie ihre Felder heißen, schreibt der Kanal in sein Manifest,
+  und unser Kanal `mail` schreibt Englisch. `nanohive_zugang::deutsch`
+  übersetzt nur, was **wörtlich** dem Manifest entspricht. Weicht ein Wort ab,
+  steht nanohives Text da: Ein Kanal, der sich `mail` nennt und unter `draft`
+  etwas anderes beschreibt, bekommt keine beruhigende deutsche Beschreibung.
+  Die Prüfsumme rechnet über die englischen Daten. Ein Test hält fest, dass
+  die englischen Texte so in `apps/kanal/channel.toml` stehen.
 - **Nur im Arbeitsspeicher.** Ist nanohive weg, steht der letzte Stand da und
-  `Vorschlagsliste::stoerung` sagt es. Vorgemerkt wird nichts.
+  `Vorschlagsliste::stoerung` sagt es als deutscher Satz. Was die Technik dazu
+  sagt (oft englisch), steht getrennt in `stoerung_technik` bzw.
+  `Vorschlagsfehler::technik()`. Der Desktop zeigt es nur unter „Details“.
+  Vorgemerkt wird nichts.
 
 Ablauf in `crates/mail-core/src/vorschlaege.rs`: `nanohive_verbinden`, dann
 `vorschlaege_abgleichen` im Takt (nanohive meldet sich noch nicht von selbst);

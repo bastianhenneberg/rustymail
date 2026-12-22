@@ -52,10 +52,27 @@ pub(crate) struct Bereich {
     laeuft: Option<String>,
     /// Was zuletzt geschah: abgelehnt, oder warum nicht.
     meldung: Option<String>,
+    /// Was die Technik zur `meldung` sagt. Steht nur unter „Details“.
+    meldung_technik: Option<String>,
+    /// Welche „Details“ aufgeklappt sind.
+    details: Details,
     /// Die Einrichtung, die zuletzt übernommen wurde. Klappte das nicht, etwa
     /// weil der Schlüsselbund zu blieb, fragt die App nicht alle 30 Sekunden
     /// neu, sondern erst nach dem nächsten Einrichten oder Start.
     versucht: Option<SystemTime>,
+}
+
+/// Die Technik hinter einem Satz ist eingeklappt, bis jemand sie sehen will.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Details {
+    stoerung: bool,
+    meldung: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Wofuer {
+    Stoerung,
+    Meldung,
 }
 
 impl Bereich {
@@ -71,12 +88,30 @@ impl Bereich {
         self.liste.as_ref()?.stoerung.as_deref()
     }
 
+    fn stoerung_technik(&self) -> Option<&str> {
+        self.liste.as_ref()?.stoerung_technik.as_deref()
+    }
+
+    /// Setzt die Meldung samt Technik; deren Details sind wieder zu.
+    fn melden(&mut self, satz: Option<String>, technik: Option<String>) {
+        self.meldung = satz;
+        self.meldung_technik = technik;
+        self.details.meldung = false;
+    }
+
+    fn fehler_melden(&mut self, fehler: &Vorschlagsfehler) {
+        self.melden(
+            Some(fehler.to_string()),
+            fehler.technik().map(str::to_owned),
+        );
+    }
+
     fn offene_id(&self) -> Option<&str> {
         Some(&self.gezeigt.as_ref()?.ansicht.zeile.id)
     }
 
     fn oeffnen(&mut self, ansicht: Vorschlagsansicht) {
-        self.meldung = None;
+        self.melden(None, None);
         self.gezeigt = Some(Gezeigt {
             ansicht,
             ueberholt: false,
@@ -85,7 +120,7 @@ impl Bereich {
 
     fn schliessen(&mut self) {
         self.gezeigt = None;
-        self.meldung = None;
+        self.melden(None, None);
     }
 
     /// Der Kern hat neu gelesen. `neu` ist der offene Vorschlag in seiner
@@ -110,15 +145,19 @@ impl Bereich {
                 None if self.laeuft.as_ref() == Some(&zeile.id) => {}
                 None => {
                     if !gestoert && self.meldung.is_none() {
-                        self.meldung = Some(format!(
+                        let satz = format!(
                             "Der Vorschlag zu „{}“ wartet nicht mehr: Er wurde anderswo \
                              entschieden, zurückgezogen oder ist abgelaufen.",
                             zeile.betreff
-                        ));
+                        );
+                        self.melden(Some(satz), None);
                     }
                     self.gezeigt = None;
                 }
             }
+        }
+        if liste.stoerung_technik.is_none() {
+            self.details.stoerung = false;
         }
         self.liste = Some(liste);
     }
@@ -141,19 +180,22 @@ impl Bereich {
         let ansicht = &self.gezeigt.as_ref()?.ansicht;
         let auftrag = (ansicht.zeile.id.clone(), ansicht.digest.clone());
         self.laeuft = Some(auftrag.0.clone());
-        self.meldung = None;
+        self.melden(None, None);
         Some(auftrag)
     }
 
     fn abgelehnt(&mut self, id: &str, ergebnis: Result<(), Vorschlagsfehler>) {
         self.laeuft = None;
-        self.meldung = Some(match ergebnis {
-            Err(fehler) => fehler.to_string(),
-            Ok(()) => match self.gezeigt.take_if(|eines| eines.ansicht.zeile.id == id) {
-                Some(eines) => format!("Abgelehnt: „{}“", eines.ansicht.zeile.betreff),
-                None => "Abgelehnt.".to_owned(),
-            },
-        });
+        match ergebnis {
+            Err(fehler) => self.fehler_melden(&fehler),
+            Ok(()) => {
+                let satz = match self.gezeigt.take_if(|eines| eines.ansicht.zeile.id == id) {
+                    Some(eines) => format!("Abgelehnt: „{}“", eines.ansicht.zeile.betreff),
+                    None => "Abgelehnt.".to_owned(),
+                };
+                self.melden(Some(satz), None);
+            }
+        }
     }
 }
 
@@ -294,7 +336,7 @@ impl Postfach {
                 Ok(ansicht) => dies.vorschlaege.oeffnen(ansicht),
                 Err(fehler) => {
                     dies.vorschlaege.schliessen();
-                    dies.vorschlaege.meldung = Some(fehler.to_string());
+                    dies.vorschlaege.fehler_melden(&fehler);
                 }
             },
         );
@@ -416,6 +458,7 @@ impl Postfach {
                                 .child(text.to_owned()),
                         ),
                 )
+                .children(self.details(Wofuer::Stoerung, bereich.stoerung_technik(), cx))
                 .when_some(gelesen_am, |kasten, am| {
                     kasten.child(leise(
                         format!("Die Liste ist der Stand von {}.", zeitpunkt(am)),
@@ -532,12 +575,60 @@ impl Postfach {
             }))
     }
 
+    /// „Details“ zum Aufklappen: die Technik hinter einem Satz, oft englisch.
+    /// `None`, wenn es keine gibt.
+    fn details(
+        &self,
+        wofuer: Wofuer,
+        technik: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let technik = technik?.to_owned();
+        let (id, offen) = match wofuer {
+            Wofuer::Stoerung => (
+                "vorschlaege-details-stoerung",
+                self.vorschlaege.details.stoerung,
+            ),
+            Wofuer::Meldung => (
+                "vorschlaege-details-meldung",
+                self.vorschlaege.details.meldung,
+            ),
+        };
+        Some(
+            v_flex()
+                .gap_1()
+                .items_start()
+                .child(
+                    Button::new(id)
+                        .ghost()
+                        .xsmall()
+                        .label(if offen {
+                            "Details ausblenden"
+                        } else {
+                            "Details"
+                        })
+                        .on_click(cx.listener(move |dies, _, _window, cx| {
+                            let details = &mut dies.vorschlaege.details;
+                            match wofuer {
+                                Wofuer::Stoerung => details.stoerung = !details.stoerung,
+                                Wofuer::Meldung => details.meldung = !details.meldung,
+                            }
+                            cx.notify();
+                        })),
+                )
+                .when(offen, |kasten| {
+                    kasten.child(leise(technik, cx).whitespace_normal().px_2())
+                }),
+        )
+    }
+
     /// Statt der Lesespalte: der offene Vorschlag, ganz.
     pub(crate) fn spalte_vorschlag(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let bereich = &self.vorschlaege;
         let spalte = v_flex().flex_1().min_w_0().h_full();
         let meldung = bereich.meldung.clone().map(|text| {
-            div()
+            v_flex()
+                .gap_1()
                 .flex_shrink_0()
                 .min_h(px(KOPFHOEHE))
                 .px_8()
@@ -548,6 +639,7 @@ impl Postfach {
                 .text_sm()
                 .whitespace_normal()
                 .child(text)
+                .children(self.details(Wofuer::Meldung, bereich.meldung_technik.as_deref(), cx))
         });
         let Some(Gezeigt { ansicht, ueberholt }) = &bereich.gezeigt else {
             return spalte.children(meldung).child(
@@ -921,7 +1013,13 @@ mod tests {
         aufbau.nanohive.beenden().await;
         aufbau.runde().await;
         let stoerung = aufbau.bereich.stoerung().unwrap();
-        assert!(stoerung.starts_with("nanohive ist nicht erreichbar"));
+        // Der Satz ist deutsch, die Technik steht nur unter „Details“.
+        assert_eq!(
+            stoerung,
+            "nanohive ist nicht erreichbar. Läuft es auf diesem Rechner?"
+        );
+        assert!(aufbau.bereich.stoerung_technik().is_some());
+        assert!(!aufbau.bereich.details.stoerung, "zugeklappt");
         assert_eq!(aufbau.bereich.wartende().len(), 1);
         assert!(aufbau.bereich.gezeigt.is_some());
 
@@ -934,6 +1032,7 @@ mod tests {
                 .as_deref()
                 .is_some_and(|text| text.starts_with("nanohive ist nicht erreichbar"))
         );
+        assert!(aufbau.bereich.meldung_technik.is_some());
         assert!(aufbau.bereich.laeuft.is_none());
     }
 

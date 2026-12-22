@@ -12,6 +12,7 @@
 //! wo er liegt, ist Sache der Plattform (Desktop: der Schlüsselbund).
 
 pub mod anzeige;
+pub mod deutsch;
 #[cfg(feature = "attrappe")]
 pub mod attrappe;
 #[cfg(feature = "attrappe")]

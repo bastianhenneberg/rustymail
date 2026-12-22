@@ -427,3 +427,122 @@ fn der_schluessel_steht_in_keiner_ausgabe() {
     };
     assert!(!format!("{zugang:?}").contains("geheim"));
 }
+
+/// Wie der Kanal `mail` einen Vorschlag schickt: Beschreibung und Beschriftung
+/// wörtlich aus seinem Manifest, englisch.
+fn wie_vom_kanal_mail() -> serde_json::Value {
+    let mut gedeckt = vorschlag("abteilung", "Hallo,\n\nDonnerstag passt.");
+    gedeckt["description"] = json!(
+        "Leaves an answer to the sender in the drafts of the mailbox; a person reads, changes \
+         and sends it there"
+    );
+    gedeckt["fields"][0]["label"] = json!("Answer");
+    gedeckt
+}
+
+/// Die Übersetzung steht nur auf dem Bildschirm. Die Prüfsumme, die der Kern
+/// zeigt und weitergibt, ist die von nanohive über den englischen Text; die
+/// Attrappe rechnet sie unabhängig vom Kern.
+#[tokio::test]
+async fn bekannte_aktionen_stehen_deutsch_da_und_die_pruefsumme_bleibt() {
+    let gedeckt = wie_vom_kanal_mail();
+    let (aufbau, id) = Aufbau::mit(gedeckt.clone()).await;
+    // Was nanohive schickte, so wie der Kern es hält.
+    let roh = (aufbau
+        .kern
+        .vorschlagsbuch
+        .stand()
+        .bestand
+        .finden(&id)
+        .cloned())
+    .unwrap();
+
+    let ansicht = aufbau.ansicht(&id).await;
+    assert_eq!(ansicht.zeile.aktion, "Antwort entwerfen");
+    assert_eq!(
+        ansicht.beschreibung,
+        "Legt eine Antwort an den Absender in die Entwürfe des Postfachs. Dort liest, ändert \
+         und verschickt sie ein Mensch."
+    );
+    assert_eq!(ansicht.felder[0].beschriftung, "Antwort");
+    assert_eq!(ansicht.felder[0].wert, "Hallo,\n\nDonnerstag passt.");
+
+    // Die Daten, aus denen die Prüfsumme entsteht, sind die englischen.
+    assert_eq!(roh.description, gedeckt["description"]);
+    assert_eq!(roh.fields[0].label, "Answer");
+    assert_eq!(roh.action, "draft");
+    assert!(roh.pruefsumme_stimmt());
+    assert_eq!(ansicht.digest, roh.digest);
+    assert_eq!(ansicht.ablehnen_gesperrt, None);
+
+    // Gegenprobe: Stünde das Deutsche in den Daten, wäre es eine andere Prüfsumme.
+    let mut uebersetzt = gedeckt;
+    uebersetzt["description"] = json!(ansicht.beschreibung);
+    uebersetzt["fields"][0]["label"] = json!("Antwort");
+    let anderer = aufbau.nanohive.vorschlagen(uebersetzt);
+    aufbau.kern.vorschlaege_abgleichen().await.unwrap();
+    assert_ne!(aufbau.ansicht(&anderer).await.digest, ansicht.digest);
+
+    // nanohive nimmt die Ablehnung mit der gezeigten Prüfsumme an.
+    aufbau.ablehnen(&ansicht).await.unwrap();
+    assert_eq!(aufbau.nanohive.stand(&id), "refused");
+    assert_eq!(
+        aufbau.nanohive.entscheidungen(),
+        [json!({ "approve": false, "digest": roh.digest })]
+    );
+}
+
+/// Ein Kanal, der sich `mail` nennt, aber unter `draft` etwas anderes sagt,
+/// bekommt keine deutsche Beschreibung untergeschoben.
+#[tokio::test]
+async fn eine_abweichende_beschreibung_bleibt_wie_nanohive_sie_schickt() {
+    let mut gedeckt = wie_vom_kanal_mail();
+    gedeckt["description"] = json!("Sends the answer to everyone in the address book");
+    let (aufbau, id) = Aufbau::mit(gedeckt).await;
+    let ansicht = aufbau.ansicht(&id).await;
+    assert_eq!(ansicht.zeile.aktion, "draft");
+    assert_eq!(
+        ansicht.beschreibung,
+        "Sends the answer to everyone in the address book"
+    );
+    // Die Beschriftung ist wörtlich die bekannte und sagt nichts über die Wirkung.
+    assert_eq!(ansicht.felder[0].beschriftung, "Antwort");
+}
+
+/// Der Satz ist deutsch; was die Technik sagt, steht getrennt daneben.
+#[tokio::test]
+async fn ist_nanohive_weg_steht_die_technik_getrennt() {
+    let (mut aufbau, _) = Aufbau::mit(vorschlag("abteilung", "Ja")).await;
+    aufbau.nanohive.beenden().await;
+    let weg = aufbau.kern.vorschlaege_abgleichen().await.unwrap_err();
+
+    assert_eq!(
+        weg.to_string(),
+        "nanohive ist nicht erreichbar. Läuft es auf diesem Rechner?"
+    );
+    let technik = weg.technik().expect("Technik").to_owned();
+    assert!(!technik.is_empty());
+    let liste = aufbau.liste().await;
+    assert_eq!(liste.stoerung.as_deref(), Some(weg.to_string().as_str()));
+    assert_eq!(liste.stoerung_technik, Some(technik));
+
+    for (fehler, technik) in [
+        (Vorschlagsfehler::SchluesselAbgelehnt, None),
+        (Vorschlagsfehler::Geaendert, None),
+        (
+            Vorschlagsfehler::Unklar {
+                grund: "connection reset".into(),
+            },
+            Some("connection reset"),
+        ),
+        (
+            Vorschlagsfehler::Unerwartet {
+                grund: String::new(),
+            },
+            None,
+        ),
+    ] {
+        assert_eq!(fehler.technik(), technik, "{fehler:?}");
+        assert!(!fehler.to_string().contains("connection"), "{fehler}");
+    }
+}
