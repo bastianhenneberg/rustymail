@@ -69,6 +69,7 @@ mod markieren;
 mod rechtsklick;
 mod signatur;
 mod tresor;
+mod verlauf;
 mod verweis;
 mod ziehen;
 
@@ -129,6 +130,11 @@ actions!(rustymail, [SucheOeffnen, Rueckgaengig]);
 
 /// Größe des Absenderbilds im Lesebereich.
 const AVATAR: f32 = 36.0;
+/// Mitte des Kreises einer zugeklappten Nachricht (Abstand oben + halber
+/// Kreis): Dort trifft die Linie des Verlaufs auf den Kreis.
+const KARTE_ZU_MITTE: f32 = 12.0 + AVATAR / 2.0;
+/// Dasselbe für eine offene Nachricht.
+const KARTE_OFFEN_MITTE: f32 = 16.0 + AVATAR / 2.0;
 
 // Symbole, die gpui-kit nicht von sich aus mitbringt. Ausgewählt, nicht
 // der ganze Katalog: Jedes Symbol landet im Binary.
@@ -1222,9 +1228,17 @@ struct Postfach {
     verlauf_offen: HashSet<String>,
     /// Nachrichten, deren wiederholte Signatur ganz gezeigt wird.
     signatur_offen: HashSet<String>,
-    /// Ältere gelesene Nachrichten stehen gebündelt als „N weitere“, bis
+    /// Ältere gelesene Nachrichten stehen gebündelt als „N ältere“, bis
     /// jemand das Bündel öffnet.
     buendel_offen: bool,
+    /// Bildlauf der Leseansicht: beim Öffnen dorthin, wo man weiterliest
+    /// (`verlauf::bildlaufziel`).
+    verlauf_rolle: ScrollHandle,
+    /// Wohin die Leseansicht rollt (Kind der Spalte), bis jemand selbst
+    /// rollt oder klickt. Es wird bei jedem Zeichnen neu angefordert: Die
+    /// Originale wachsen erst, wenn Blitz sie gezeichnet hat, und vorher
+    /// liesse sich nicht weit genug rollen.
+    bildlauf_ziel: Option<usize>,
     /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
     /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
     /// der Eingang doppelt so spät da (gemessen in
@@ -1390,6 +1404,8 @@ impl Postfach {
             verlauf_offen: HashSet::new(),
             signatur_offen: HashSet::new(),
             buendel_offen: false,
+            verlauf_rolle: ScrollHandle::new(),
+            bildlauf_ziel: None,
             gesendet_faellig: false,
             gefaltet: HashMap::new(),
             bilder: HashMap::new(),
@@ -2592,6 +2608,7 @@ impl Postfach {
         self.verlauf_offen.clear();
         self.signatur_offen.clear();
         self.buendel_offen = false;
+        self.bildlauf_ziel = None;
         self.gefaltet.clear();
         self.bilder.clear();
         self.fremdbilder.clear();
@@ -2630,21 +2647,15 @@ impl Postfach {
         match ergebnis {
             Ok(nachrichten) => {
                 tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
-                // Die neueste und die ungelesenen Nachrichten offen, die
-                // übrigen zu — es sei denn, jemand hat sie schon aufgeklappt.
-                // Was man schon kennt, ist eine Zeile; was neu ist, liest
-                // man (Bastian, 19.12.2026).
-                self.aufgeklappt
-                    .retain(|id| nachrichten.iter().any(|nachricht| &nachricht.id == id));
-                if let Some(neueste) = nachrichten.last() {
-                    self.aufgeklappt.insert(neueste.id.clone());
-                }
-                self.aufgeklappt.extend(
-                    nachrichten
-                        .iter()
-                        .filter(|nachricht| nachricht.ungelesen)
-                        .map(|nachricht| nachricht.id.clone()),
-                );
+                self.aufgeklappt = verlauf::offen_beim_oeffnen(&nachrichten, &self.aufgeklappt);
+                // Dorthin rollen, wo man weiterliest. Kind 0 der Spalte ist
+                // der Betreff, danach kommen die Glieder.
+                let gebuendelt = (!self.buendel_offen)
+                    .then(|| buendel(&nachrichten, &self.aufgeklappt))
+                    .flatten();
+                let glieder = verlauf::glieder(&nachrichten, gebuendelt);
+                self.bildlauf_ziel =
+                    verlauf::bildlaufziel(&nachrichten, &glieder).map(|ziel| ziel + 1);
                 self.gefaltet = gefaltete_dokumente(&nachrichten);
                 let alle: Vec<String> = nachrichten.iter().map(|n| n.id.clone()).collect();
                 let ungelesene: Vec<String> = nachrichten
@@ -4476,21 +4487,14 @@ impl Postfach {
                             )
                             .child(
                                 div()
-                                    .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .child(thread.beteiligte.join(", ")),
                             )
                             .when(thread.anzahl > 1, |zeile| {
-                                zeile.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px_1p5()
-                                        .rounded_md()
-                                        .bg(theme.secondary)
-                                        .child(thread.anzahl.to_string()),
-                                )
-                            }),
+                                zeile.child(anzahlkaestchen(thread.anzahl, theme))
+                            })
+                            .child(div().flex_1()),
                     )
                     .child(
                         div()
@@ -4602,21 +4606,14 @@ impl Postfach {
                             .text_color(theme.muted_foreground)
                             .child(
                                 div()
-                                    .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .child(thread.beteiligte.join(", ")),
                             )
                             .when(thread.anzahl > 1, |zeile| {
-                                zeile.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px_1p5()
-                                        .rounded_md()
-                                        .bg(theme.secondary)
-                                        .child(thread.anzahl.to_string()),
-                                )
+                                zeile.child(anzahlkaestchen(thread.anzahl, theme))
                             })
+                            .child(div().flex_1())
                             .when(thread.hat_anhang, |zeile| {
                                 zeile.child(Icon::new(Symbol::Paperclip).xsmall())
                             })
@@ -4786,66 +4783,104 @@ impl Postfach {
                 self.aufgeklappt.contains(&letzte.id)
                     && matches!(letzte.koerper, mail_core::Koerper::Html { .. })
             });
-        let mut inhalt = v_flex()
-            .w_full()
-            .min_h_full()
-            .pt_6()
-            .when(!endet_im_original, |inhalt| inhalt.pb_10())
-            .child(
-                div()
-                    .px_8()
-                    .pb_4()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .whitespace_normal()
-                    .child(betreff),
-            );
+        // Die Glieder sind unmittelbare Kinder der rollenden Spalte, damit
+        // `verlauf_rolle` zu einem von ihnen rollen kann. Kind 0 ist der
+        // Betreff.
+        let mut inhalt: Vec<AnyElement> = vec![
+            div()
+                .px_8()
+                .pb_4()
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_normal()
+                .child(betreff)
+                .into_any_element(),
+        ];
 
         if self.nachrichten.is_empty() {
-            inhalt = inhalt.child(div().px_8().child(leise(
-                if self.gespraech_laedt {
-                    "lädt…"
-                } else {
-                    // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
-                    // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
-                    // Benutzer auf etwas warten, das nie kommt.
-                    "Keine Nachrichten in diesem Gespräch."
-                },
-                cx,
-            )));
+            inhalt.push(
+                div()
+                    .px_8()
+                    .child(leise(
+                        if self.gespraech_laedt {
+                            "lädt…"
+                        } else {
+                            // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
+                            // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
+                            // Benutzer auf etwas warten, das nie kommt.
+                            "Keine Nachrichten in diesem Gespräch."
+                        },
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
         }
 
-        let gebuendelt = if self.buendel_offen {
-            None
-        } else {
-            buendel(&self.nachrichten, &self.aufgeklappt)
-        };
-        for (stelle, nachricht) in self.nachrichten.iter().enumerate() {
-            if let Some(bereich) = &gebuendelt
-                && bereich.contains(&stelle)
-            {
-                // Das Bündel steht an der Stelle seiner ersten Nachricht.
-                if stelle == bereich.start {
-                    inhalt = inhalt.child(self.buendelzeile(bereich.len(), cx));
-                }
-                continue;
-            }
-            let karte = if self.aufgeklappt.contains(&nachricht.id) {
-                self.karte_offen(
-                    stelle,
-                    nachricht,
-                    letzte_id.as_ref() == Some(&nachricht.id),
-                    cx,
+        // Ein Verlauf von oben nach unten (#11760, `verlauf.rs`): eine Linie
+        // durch die Absenderkreise, eine Zeile je neuem Tag.
+        let gebuendelt = (!self.buendel_offen)
+            .then(|| buendel(&self.nachrichten, &self.aufgeklappt))
+            .flatten();
+        let glieder = verlauf::glieder(&self.nachrichten, gebuendelt);
+        if let Some(ziel) = self.bildlauf_ziel {
+            self.verlauf_rolle.scroll_to_top_of_item(ziel);
+        }
+        let linie = cx.theme().border;
+        let zuletzt = glieder.len().saturating_sub(1);
+        for (nummer, glied) in glieder.iter().enumerate() {
+            let oben = nummer > 0;
+            let unten = nummer < zuletzt;
+            let element = match glied {
+                verlauf::Glied::Tag(am) => verlauf::schiene(
+                    verlauf::tageszeile(*am, cx).mt_2(),
+                    verlauf::TAGESZEILE_MITTE + 8.0,
+                    oben,
+                    unten,
+                    linie,
                 )
-                .into_any_element()
-            } else {
-                self.karte_zu(stelle, nachricht, cx).into_any_element()
+                .into_any_element(),
+                verlauf::Glied::Buendel(bereich) => verlauf::schiene(
+                    self.buendelzeile(bereich.len(), cx),
+                    0.0,
+                    false,
+                    false,
+                    linie,
+                )
+                .into_any_element(),
+                verlauf::Glied::Karte(stelle) => {
+                    let nachricht = &self.nachrichten[*stelle];
+                    if self.aufgeklappt.contains(&nachricht.id) {
+                        self.karte_offen(
+                            *stelle,
+                            nachricht,
+                            letzte_id.as_ref() == Some(&nachricht.id),
+                            (oben, unten),
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        verlauf::schiene(
+                            self.karte_zu(*stelle, nachricht, cx),
+                            KARTE_ZU_MITTE,
+                            oben,
+                            unten,
+                            linie,
+                        )
+                        .into_any_element()
+                    }
+                }
             };
-            inhalt = inhalt.child(karte);
+            inhalt.push(element);
         }
 
         if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(div().px_8().pt_3().child(leise(hinweis.clone(), cx)));
+            inhalt.push(
+                div()
+                    .px_8()
+                    .pt_3()
+                    .child(leise(hinweis.clone(), cx))
+                    .into_any_element(),
+            );
         }
 
         let dies = cx.entity().downgrade();
@@ -4856,22 +4891,30 @@ impl Postfach {
             .h_full()
             .child(leiste)
             .child(
-                div()
+                v_flex()
                     .id("spalte-gespraech")
                     .flex_1()
                     .overflow_y_scroll()
+                    .track_scroll(&self.verlauf_rolle)
+                    .pt_6()
+                    .when(!endet_im_original, |spalte| spalte.pb_10())
                     // Ein Druck ausserhalb jeder Originalansicht beginnt
                     // vielleicht eine Auswahl in der schlichten: Die
                     // Markierung im Original geht dann.
+                    // Wer selbst rollt oder klickt, bestimmt, wo es steht.
+                    .on_scroll(cx.listener(|dies, _: &ScrollEvent, _window, _cx| {
+                        dies.bildlauf_ziel = None;
+                    }))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|dies, ereignis: &MouseDownEvent, window, cx| {
+                            dies.bildlauf_ziel = None;
                             if !dies.in_einem_original(ereignis.position) {
                                 dies.originalauswahl_aufheben(None, window, cx);
                             }
                         }),
                     )
-                    .child(inhalt)
+                    .children(inhalt)
                     .context_menu(move |menue, window, cx| {
                         let im_original = dies
                             .upgrade()
@@ -4898,38 +4941,57 @@ impl Postfach {
             })
     }
 
-    /// „3 weitere Nachrichten“: ältere gelesene, zwischen der ersten und den
-    /// letzten beiden. Ein Klick löst das Bündel für dieses Gespräch auf.
-    fn buendelzeile(&self, anzahl: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// „3 ältere Nachrichten“: gelesene zwischen der ersten und den letzten
+    /// beiden. Die Linie des Verlaufs setzt hier aus, drei Punkte stehen
+    /// für das, was dazwischen liegt. Ein Klick löst das Bündel für dieses
+    /// Gespräch auf.
+    fn buendelzeile(&self, anzahl: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        h_flex()
+        let punkt = || {
+            div()
+                .size(px(4.0))
+                .rounded_full()
+                .bg(theme.muted_foreground.opacity(0.7))
+        };
+        let zeile = h_flex()
             .id("buendel")
-            .gap_2()
-            .py_1p5()
-            .px_8()
-            .justify_center()
+            .h(px(40.0))
             .items_center()
-            .border_t_1()
-            .border_color(theme.border)
             .text_xs()
             .text_color(theme.muted_foreground)
             .hover(|stil| stil.bg(theme.list_hover))
             .cursor_pointer()
-            .child(Icon::new(Symbol::ChevronDown).xsmall())
-            .child(format!("{anzahl} weitere Nachrichten"))
+            .child(
+                v_flex()
+                    .w(px(32.0 + AVATAR + 12.0))
+                    .flex_shrink_0()
+                    .pl(px(verlauf::LINIE_X - 2.0))
+                    .gap(px(4.0))
+                    .child(punkt())
+                    .child(punkt())
+                    .child(punkt()),
+            )
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(if anzahl == 1 {
+                        "1 ältere Nachricht".to_owned()
+                    } else {
+                        format!("{anzahl} ältere Nachrichten")
+                    })
+                    .child(Icon::new(Symbol::ChevronDown).xsmall()),
+            )
             .on_click(cx.listener(|dies, _, _window, cx| {
                 dies.buendel_offen = true;
                 cx.notify();
-            }))
+            }));
+        div().child(zeile)
     }
 
     /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
-    fn karte_zu(
-        &self,
-        stelle: usize,
-        nachricht: &NachrichtAnsicht,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn karte_zu(&self, stelle: usize, nachricht: &NachrichtAnsicht, cx: &mut Context<Self>) -> Div {
         let id = nachricht.id.clone();
         let vorschau: String = nachricht
             .koerper_text()
@@ -4956,7 +5018,7 @@ impl Postfach {
                     .rounded_full()
                     .bg(theme.list_active_border),
             );
-        h_flex()
+        let zeile = h_flex()
             .id(("zu", stelle))
             .relative()
             .when(nachricht.ungelesen, |karte| karte.child(punkt))
@@ -4964,15 +5026,10 @@ impl Postfach {
             .py_3()
             .px_8()
             .items_center()
-            .border_t_1()
-            .border_color(theme.border)
+            .when(nachricht.von_mir, |karte| karte.bg(eigener_grund(cx)))
             .hover(|stil| stil.bg(theme.list_hover))
             .cursor_pointer()
-            .child(absenderbild(
-                &name_oder_adresse(&nachricht.von),
-                AVATAR,
-                cx.theme().is_dark(),
-            ))
+            .child(verlaufskreis(nachricht, cx))
             .child(
                 div()
                     .flex_shrink_0()
@@ -5008,11 +5065,12 @@ impl Postfach {
                     .flex_shrink_0()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(zeitpunkt(nachricht.gesendet_am)),
+                    .child(verlauf::uhrzeit(nachricht.gesendet_am)),
             )
             .on_click(
                 cx.listener(move |dies, _, window, cx| dies.aufklappen(id.clone(), window, cx)),
-            )
+            );
+        div().child(zeile)
     }
 
     /// Eine ausgeklappte Nachricht. Ein Klick auf den Kopf klappt sie zu.
@@ -5021,6 +5079,7 @@ impl Postfach {
         stelle: usize,
         nachricht: &NachrichtAnsicht,
         ist_letzte: bool,
+        (oben, unten): (bool, bool),
         cx: &mut Context<Self>,
     ) -> Div {
         let id = nachricht.id.clone();
@@ -5060,11 +5119,7 @@ impl Postfach {
             .flex_wrap()
             .gap_3()
             .items_start()
-            .child(absenderbild(
-                &name_oder_adresse(&nachricht.von),
-                AVATAR,
-                cx.theme().is_dark(),
-            ))
+            .child(verlaufskreis(nachricht, cx))
             .child(
                 v_flex()
                     .id(("kopf", stelle))
@@ -5128,7 +5183,7 @@ impl Postfach {
                             .pr_1()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(zeitpunkt_lang(nachricht.gesendet_am)),
+                            .child(verlauf::uhrzeit(nachricht.gesendet_am)),
                     )
                     .child(self.nachrichtenknoepfe(stelle, nachricht, cx)),
             );
@@ -5254,9 +5309,7 @@ impl Postfach {
             }
         };
 
-        v_flex()
-            .border_t_1()
-            .border_color(theme.border)
+        let kopfteil = v_flex()
             .child(div().px_8().pt_4().pb_3().child(kopf))
             .when(!vorspann_leer, |karte| {
                 karte.child(eingerueckt().pb_3().child(vorspann))
@@ -5265,15 +5318,43 @@ impl Postfach {
             // Über der Mail, wie die Bilderleiste: Dort steht sie auf dem
             // Grund der App und nicht auf dem fremden der Mail, und bei
             // aufgeklapptem Verlauf bleibt „ausblenden“ in Reichweite.
-            .children(falte)
+            .children(falte);
+        let eigen = nachricht.von_mir.then(|| eigener_grund(cx));
+        let linie = theme.border;
+
+        // Im Original reicht die Mail bis an die Kanten und deckt die Spalte
+        // der Linie: Die Linie läuft durch den Kopf bis an die Mail und setzt
+        // unter ihr wieder an. Text und schlichte Ansicht lassen die Spalte
+        // frei, dort läuft sie durch.
+        if !im_original {
+            return verlauf::schiene(
+                v_flex()
+                    .when_some(eigen, |karte, grund| karte.bg(grund))
+                    .child(kopfteil)
+                    .child(mail)
+                    .pb_4(),
+                KARTE_OFFEN_MITTE,
+                oben,
+                unten,
+                linie,
+            );
+        }
+        v_flex()
+            .child(verlauf::schiene(
+                kopfteil.when_some(eigen, |kopf, grund| kopf.bg(grund)),
+                KARTE_OFFEN_MITTE,
+                oben,
+                true,
+                linie,
+            ))
             // Endet das Gespräch mit dieser Mail im Original, reicht ihr
             // Grund bis an den unteren Rand der Spalte (Outlook, Thunderbird)
             // — sonst endete eine kurze Mail als Fläche mitten in der Spalte,
             // und die Ansicht läse wieder wie eine Karte. Antworten steht im
             // Kopf und in der Werkzeugleiste, nicht noch einmal darunter.
-            .when(im_original && ist_letzte, |karte| karte.flex_1())
+            .when(ist_letzte, |karte| karte.flex_1())
             .child(mail)
-            .when(!im_original || !ist_letzte, |karte| karte.pb_4())
+            .when(!ist_letzte, |karte| karte.pb_4())
     }
 
     /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt
@@ -6259,7 +6340,7 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
 /// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert
 /// oder gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen,
 /// den er gerade liest.
-/// Welche zugeklappten Nachrichten als „N weitere“ zusammengefasst stehen:
+/// Welche zugeklappten Nachrichten als „N ältere“ zusammengefasst stehen:
 /// in einer Strecke zugeklappter Nachrichten nach der ersten alle bis auf
 /// die letzten beiden — und nur, wenn es mindestens zwei sind. Die erste
 /// bleibt sichtbar (wie fing es an?), die letzten beiden vor dem Offenen
@@ -6589,6 +6670,50 @@ fn hervorgehoben(stuecke: &[Textstueck], stil: HighlightStyle) -> StyledText {
         }
     }
     StyledText::new(text).with_highlights(bereiche)
+}
+
+/// Wie viele Nachrichten ein Gespräch hat, gleich hinter den Namen
+/// (#11760) — samt den eigenen Antworten, so viele, wie die Leseansicht
+/// zeigt. Bei einer einzelnen steht nichts.
+fn anzahlkaestchen(anzahl: u32, theme: &Theme) -> Div {
+    div()
+        .flex_shrink_0()
+        .min_w(px(18.0))
+        .px_1()
+        .flex()
+        .justify_center()
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.secondary)
+        .text_color(theme.secondary_foreground)
+        .font_weight(FontWeight::MEDIUM)
+        .child(anzahl.to_string())
+}
+
+/// Der Kreis einer Nachricht im Verlauf. Eigene tragen einen Ring in der
+/// Farbe, die in dieser App „eigen oder gewählt“ heisst.
+fn verlaufskreis(nachricht: &NachrichtAnsicht, cx: &App) -> Div {
+    let kreis = absenderbild(
+        &name_oder_adresse(&nachricht.von),
+        AVATAR,
+        cx.theme().is_dark(),
+    );
+    if nachricht.von_mir {
+        kreis
+            .border_2()
+            .border_color(cx.theme().primary.opacity(0.55))
+    } else {
+        kreis
+    }
+}
+
+/// Der Grund eigener Nachrichten im Verlauf: ein Hauch der Farbe von „Du“.
+fn eigener_grund(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme
+        .primary
+        .opacity(if theme.is_dark() { 0.07 } else { 0.045 })
 }
 
 /// „Du“ an eigenen Nachrichten — in der Farbe, die in dieser App „eigen
