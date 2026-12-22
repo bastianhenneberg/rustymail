@@ -15,7 +15,7 @@ pkgrel=1
 pkgdesc='E-Mail-Programm mit Rust-Kern (ohne KI)'
 arch=('x86_64')
 url='https://github.com/bastianhenneberg/rustymail'
-license=('MIT')
+license=('MIT OR Apache-2.0')
 # Gemessen am fertigen Binary (readelf NEEDED, namcap). namcap hält wayland,
 # libglvnd, vulkan-icd-loader und mesa für unnötig: Die lädt GPUI erst zur
 # Laufzeit per dlopen (libwayland-client, libEGL, libvulkan), und mesa ist
@@ -85,6 +85,7 @@ check() {
 package() {
   cd "$srcdir/rustymail"
   install -Dm755 "$srcdir/target/release/rustymail" "$pkgdir/usr/bin/rustymail"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/" LICENSE-MIT LICENSE-APACHE
   install -Dm644 apps/desktop/linux/rustymail.desktop \
     "$pkgdir/usr/share/applications/rustymail.desktop"
   local symbol
