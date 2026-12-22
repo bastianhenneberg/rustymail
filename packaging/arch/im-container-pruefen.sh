@@ -56,8 +56,8 @@ if [ -z "$neu$weg" ]; then
 else
   echo "DA: pacman -U hat polkit-Dateien oder Gruppen angelegt"; fehler=1
 fi
-echo "== Dateien des Pakets außerhalb von bin/applications/icons"
-pacman -Qlq rustymail | grep -Ev '^/usr/(bin|share/applications|share/icons)(/|$)|^/usr/(share/)?$' \
+echo "== Dateien des Pakets außerhalb von bin/applications/icons/licenses"
+pacman -Qlq rustymail | grep -Ev '^/usr/(bin|share/applications|share/icons|share/licenses/rustymail)(/|$)|^/usr/(share/|share/licenses/)?$' \
   && { echo "DA: unerwartete Dateien"; fehler=1; } || echo "keine"
 
 # pactree kommt aus pacman-contrib. Erst nach den Prüfungen oben
