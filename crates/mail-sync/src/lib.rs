@@ -87,14 +87,14 @@ pub enum PendingOperation {
         #[serde(rename = "gesetzt")]
         set: bool,
     },
-    #[serde(rename = "Verschieben")]
+    #[serde(rename = "Verschieben")] // i18n: keep — a stored name
     Move {
         #[serde(rename = "nachricht_id")]
         local_id: String,
         #[serde(rename = "nach_ordner_id")]
         to_folder_id: String,
     },
-    #[serde(rename = "Senden")]
+    #[serde(rename = "Senden")] // i18n: keep — a stored name
     Send {
         #[serde(rename = "entwurf_id")]
         draft_id: String,

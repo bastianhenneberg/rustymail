@@ -4,6 +4,11 @@
 //! A literal counts as user text if
 //! - it has a German mark: an umlaut, ß, „“, or a German function word
 //!   ("nicht", "kein", "für" …), or
+//! - it reads like text (several words, or one that starts with a capital)
+//!   and has a word the German texts of `texts/*.toml` use and the English
+//!   ones never do. "Verbindung abgebrochen" has no mark; its words are in
+//!   the source. A single lowercase word is not enough: element ids and
+//!   stored names look like that ("antworten", "bild"), or
 //! - it stands where a UI shows text (`.label("…")`, `Text("…")`,
 //!   `contentDescription = "…"` …) and has a letter in it — this catches
 //!   English, too.
@@ -13,12 +18,15 @@
 //! `i18n: keep — <reason>` on its line. A list of such patterns stands
 //! between `// i18n: keep-start — <reason>` and `// i18n: keep-end`.
 //!
-//! The directories are converted step by step (#11774, I1–I5). One that is
-//! not converted yet stands in `PENDING` with the step that converts it; it
-//! is not checked. `every_directory_is_converted` fails as long as the list
-//! is not empty and runs with `--ignored` until I6 removes the `#[ignore]`.
+//! Every directory with source code is checked, or it stands in
+//! `WITHOUT_USER_TEXT` with the reason why nobody reads its literals. A new
+//! crate in neither list fails `every_directory_is_converted`.
 
+mod generator;
+
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Checked: no user text may be a literal here.
 const CONVERTED: &[&str] = &[
@@ -34,8 +42,23 @@ const CONVERTED: &[&str] = &[
     "apps/desktop/src",
 ];
 
-/// Not converted yet, with the step that converts it.
-const PENDING: &[(&str, &str)] = &[];
+/// Not checked, with the reason.
+const WITHOUT_USER_TEXT: &[(&str, &str)] = &[
+    (
+        "crates/mail-crypto/src",
+        "no text for a person; nothing calls it yet",
+    ),
+    (
+        "crates/mail-fetcher/src",
+        "for nanohive-mail; RustyMail shows none of its errors",
+    ),
+    (
+        "crates/mail-provenance/src",
+        "for nanohive-mail; RustyMail does not use it",
+    ),
+    ("crates/mail-texts/src", "the texts themselves"),
+    ("bindings/mail-ffi/src", "only re-exports mail-core"),
+];
 
 /// Fewer files than this means the walk has broken (an empty walk finds
 /// nothing and passes). mail-core alone has 35 outside its tests.
@@ -113,6 +136,53 @@ fn german(text: &str) -> bool {
     }
     text.split(|c: char| !c.is_alphabetic())
         .any(|word| GERMAN_WORDS.contains(&word.to_lowercase().as_str()))
+        || german_phrase(text)
+}
+
+/// Reads like text and has a word only the German texts use. Words are what
+/// stands between spaces, so `class="rustymail-signatur"` and SQL's
+/// `state = 'beendet'` are none.
+fn german_phrase(text: &str) -> bool {
+    let text = strip_placeholders(&text.replace("\\n", " "));
+    let text = text.trim();
+    let several = text.contains(' ');
+    let capitalized = text.starts_with(char::is_uppercase) && text.contains(char::is_lowercase);
+    (several || capitalized)
+        && text.split_whitespace().any(|word| {
+            let word = word.trim_matches(|c: char| ".,:;!?()…—".contains(c));
+            only_german().contains(&word.to_lowercase())
+        })
+}
+
+/// The words of the German texts in `texts/*.toml` that no English one uses.
+/// They grow with the source, so nobody has to keep a list.
+fn only_german() -> &'static BTreeSet<String> {
+    static WORDS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    WORDS.get_or_init(|| {
+        let texts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("texts");
+        let entries = generator::read_all(&texts).unwrap_or_else(|e| panic!("{e}"));
+        let english = words(entries.iter().map(|e| &e.en));
+        words(entries.iter().map(|e| &e.de))
+            .difference(&english)
+            .cloned()
+            .collect()
+    })
+}
+
+fn words<'a>(all: impl Iterator<Item = &'a generator::Forms>) -> BTreeSet<String> {
+    all.flat_map(|forms| match forms {
+        generator::Forms::One(text) => vec![text],
+        generator::Forms::Plural { one, other } => vec![one, other],
+    })
+    .flatten()
+    .filter_map(|piece| match piece {
+        generator::Piece::Text(text) => Some(text),
+        generator::Piece::Value { .. } => None,
+    })
+    .flat_map(|text| text.split(|c: char| !c.is_alphabetic()))
+    .filter(|word| word.chars().count() > 1)
+    .map(str::to_lowercase)
+    .collect()
 }
 
 /// Text in a UI call: a letter that is not only part of a placeholder.
@@ -349,21 +419,27 @@ fn converted_directories_have_no_fixed_user_text() {
     );
 }
 
-/// Fails until I6: every directory with user text is converted.
+/// Every directory with source code is checked or says why not.
 #[test]
-#[ignore = "I2–I5 convert the remaining directories; I6 removes this ignore"]
 fn every_directory_is_converted() {
-    let pending: Vec<String> = PENDING
-        .iter()
-        .map(|(dir, step)| {
-            let (_, findings) = scan_dirs(&[dir]);
-            format!("{dir} ({step}): {} fixed texts", findings.len())
-        })
-        .collect();
+    let mut unlisted = Vec::new();
+    for parent in ["crates", "bindings", "apps"] {
+        let found = std::fs::read_dir(repo().join(parent)).expect("read the repository");
+        for dir in found.flatten().filter(|dir| dir.path().is_dir()) {
+            let dir = format!("{parent}/{}", dir.file_name().to_string_lossy());
+            let listed = CONVERTED
+                .iter()
+                .chain(WITHOUT_USER_TEXT.iter().map(|(dir, _)| dir))
+                .any(|path| path.starts_with(&format!("{dir}/")));
+            if !listed {
+                unlisted.push(dir);
+            }
+        }
+    }
     assert!(
-        pending.is_empty(),
-        "not converted yet:\n{}",
-        pending.join("\n")
+        unlisted.is_empty(),
+        "in neither CONVERTED nor WITHOUT_USER_TEXT: {}",
+        unlisted.join(", ")
     );
 }
 
@@ -391,6 +467,45 @@ fn a_planted_text_is_found_in_every_language() {
         found.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(),
         ["Löschen"]
     );
+}
+
+#[test]
+fn german_without_a_mark_is_found_by_the_words_of_the_source() {
+    for word in [
+        "abgelehnt",
+        "anlegen",
+        "auf",
+        "bild",
+        "nach",
+        "unbekannt",
+        "unter",
+        "verbindung",
+        "zu",
+    ] {
+        assert!(only_german().contains(word), "{word} is not in the source");
+    }
+    for text in [
+        "Verbindung abgebrochen",
+        "Bild zu gross",
+        "Ordner anlegen",
+        "Suche abgelehnt: {reason}",
+        "Unbekannt",
+    ] {
+        let source = format!("fn f() {{\n    fail(\"{text}\");\n}}\n");
+        assert_eq!(scan("planted.rs", &source).len(), 1, "{text} not found");
+    }
+    // Ids, stored names, SQL, markup and English are no German text.
+    for text in [
+        "antworten",
+        "konto-einrichten",
+        "leiste {width}\\n",
+        "UPDATE drafts SET state = 'beendet', changed_at = ?2",
+        "<div class=\\\"rustymail-signatur\\\" id=\\\"x\\\">",
+        "Connection closed by the server",
+    ] {
+        let source = format!("fn f() {{\n    call(\"{text}\");\n}}\n");
+        assert_eq!(scan("ok.rs", &source), Vec::new(), "{text}");
+    }
 }
 
 #[test]
@@ -470,8 +585,8 @@ mod real {
 }
 
 #[test]
-fn every_pending_directory_exists() {
-    let dirs = PENDING
+fn every_listed_directory_exists() {
+    let dirs = WITHOUT_USER_TEXT
         .iter()
         .map(|(dir, _)| *dir)
         .chain(CONVERTED.iter().copied());
