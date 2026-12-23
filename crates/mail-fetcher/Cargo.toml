@@ -1,13 +1,13 @@
 [package]
 name = "mail-fetcher"
-description = "Neue Mails eines Postfachs genau einmal weiterreichen und Antworten als Entwurf ablegen. Ohne Kern und ohne Datenbank."
+description = "Pass new mail of a mailbox on exactly once and save replies as drafts. Without the core and without a database."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# Nichts vom Kern, kein SQLite: Ein Dienst mit eigener Datenbank soll diese
-# Kiste nehmen können, ohne die App mitzubauen.
+# Nothing from the core, no SQLite: a service with its own database should be
+# able to use this crate without building the app.
 [dependencies]
 async-trait.workspace = true
 mail-builder.workspace = true
@@ -19,5 +19,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 mail-parser.workspace = true
-# Die Fristen vergehen im Test ohne zu warten.
+# Timeouts pass in tests without waiting.
 tokio = { workspace = true, features = ["test-util"] }
