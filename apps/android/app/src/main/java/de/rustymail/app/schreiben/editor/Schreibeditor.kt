@@ -13,6 +13,8 @@ import androidx.compose.ui.text.TextRange
 import de.rustymail.core.ComposeBlock
 import de.rustymail.core.ComposeDocument
 import de.rustymail.core.ComposeImage
+import de.rustymail.core.DocumentGap
+import de.rustymail.core.DocumentRange
 import de.rustymail.core.EmbeddedImage
 
 /** Ein Teil des Editors zur Laufzeit: ein Textfeld oder ein bewahrter Block. */
@@ -48,6 +50,8 @@ class Schreibeditor(
     private val beiAenderung: () -> Unit = {},
     /** Was als Link-Ziel getippt wurde, als Ziel — oder `null` (im Kern `verweis_vervollstaendigen`). */
     val verweisPruefen: (String) -> String? = { null },
+    /** Where the assistant left gaps (the core's `document_gaps`); a signature has none. */
+    private val gapsOf: (ComposeDocument) -> List<DocumentGap> = { emptyList() },
 ) {
     val teile = mutableStateListOf<Editorteil>()
 
@@ -66,6 +70,10 @@ class Schreibeditor(
     var fassung by mutableIntStateOf(0)
         private set
 
+    /** The gaps as they read, for the label above a suggestion. */
+    var gapNames: List<String> by mutableStateOf(emptyList())
+        private set
+
     private val zurueck = ArrayDeque<Schnappschuss>()
     private val vor = ArrayDeque<Schnappschuss>()
     private var tippenSeit = 0L
@@ -74,6 +82,7 @@ class Schreibeditor(
     init {
         bilder.forEach { bilderNachId[it.contentId] = it }
         aufbauen(teile(dokument))
+        markGaps()
     }
 
     // --- Dokument -----------------------------------------------------------
@@ -89,6 +98,42 @@ class Schreibeditor(
         bilderDazu(bilder, alsNeu = true)
         aufbauen(teile(dokument))
         geaendert()
+    }
+
+    /** The selection in the field with the focus, as the core counts; `null` without one. */
+    fun selection(): DocumentRange? {
+        val feld = aktiv
+        val index = teile.indexOfFirst { it is Editorteil.Feld && it.feld === feld }
+        if (feld == null || index < 0 || feld.auswahl.collapsed) return null
+        val first = teile.take(index).sumOf(::blockCount)
+        val starts = feld.formtext.zeilenanfaenge()
+        val from = feld.formtext.zeileBei(feld.auswahl.min)
+        val until = feld.formtext.zeileBei(feld.auswahl.max)
+        return DocumentRange(
+            (first + from).toUInt(),
+            (feld.auswahl.min - starts[from]).toUInt(),
+            (first + until).toUInt(),
+            (feld.auswahl.max - starts[until]).toUInt(),
+        )
+    }
+
+    /** Puts the revised document in, as one step: fields that stay the same keep focus and cursor. */
+    fun revise(document: ComposeDocument) {
+        merken()
+        val here = schnappschuss()
+        wiederherstellen(here.copy(teile = teile(document), auswahl = TextRange(here.auswahl.max)))
+        geaendert()
+    }
+
+    /** A suggested reply at the very top, above signature and quote, as one step. */
+    fun insertAtTop(document: ComposeDocument) {
+        val feld = (teile.firstOrNull() as? Editorteil.Feld)?.feld ?: return
+        feld.zustand.edit { selection = TextRange.Zero }
+        aktiv = feld
+        feld.aendern { _, _ ->
+            einsetzen(0, 0, formtext(document.blocks))
+            0
+        }
     }
 
     /** Ohne eigenen Inhalt: nur leere Absätze. */
@@ -372,7 +417,30 @@ class Schreibeditor(
             is Editorteil.Bewahrt -> Teil.Bewahrt(teil.block)
         }
 
+    private fun blockCount(teil: Editorteil) = if (teil is Editorteil.Feld) teil.feld.formtext.bloecke.size else 1
+
+    /** Asks the core only if there is a bracket at all: this runs with every key. */
+    private fun markGaps() {
+        val felder = teile.filterIsInstance<Editorteil.Feld>()
+        val gaps = if (felder.any { '[' in it.feld.formtext.text }) gapsOf(dokument()) else emptyList()
+        gapNames = gaps.map { it.text }
+        var first = 0
+        for (teil in teile) {
+            val count = blockCount(teil)
+            if (teil is Editorteil.Feld) {
+                val starts = teil.feld.formtext.zeilenanfaenge()
+                teil.feld.gaps =
+                    gaps.filter { it.block.toInt() in first until first + count }.map {
+                        val start = starts[it.block.toInt() - first]
+                        start + it.from.toInt() until start + it.until.toInt()
+                    }
+            }
+            first += count
+        }
+    }
+
     private fun geaendert() {
+        markGaps()
         fassung++
         beiAenderung()
     }

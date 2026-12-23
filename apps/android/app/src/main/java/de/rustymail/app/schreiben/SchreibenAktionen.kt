@@ -2,9 +2,12 @@ package de.rustymail.app.schreiben
 
 import de.rustymail.core.DraftContent
 import de.rustymail.core.DraftFile
+import de.rustymail.core.Tone
 
 /** Was die Schreibmaske tun kann. */
-interface SchreibenAktionen : DraftAttachmentActions {
+interface SchreibenAktionen :
+    DraftAttachmentActions,
+    WritingActions {
     fun aendern(aenderung: (DraftContent) -> DraftContent)
 
     fun senden()
@@ -36,4 +39,25 @@ interface DraftAttachmentActions {
     fun attach(dateien: List<DraftFile>)
 
     fun removeAttachment(anhangId: String)
+}
+
+/** What the assistant can do in the compose form. None of it sends. */
+interface WritingActions {
+    fun proofread()
+
+    fun rephrase(tone: Tone)
+
+    fun adoptRevision()
+
+    /** „Verwerfen“, „Schließen“ and swiping the sheet away. */
+    fun closeWriting()
+
+    /** „Rückgängig“ right after „Übernehmen“. */
+    fun undoRevision()
+
+    fun revisionShown()
+
+    fun closeSuggestionLabel()
+
+    fun assistantSettings()
 }

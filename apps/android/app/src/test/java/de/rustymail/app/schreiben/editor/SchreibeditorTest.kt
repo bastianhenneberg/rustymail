@@ -20,11 +20,13 @@ import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.SchreibhilfeAttrappe
 import de.rustymail.app.absatz
 import de.rustymail.app.lauf
 import de.rustymail.core.BlockKind
 import de.rustymail.core.ComposeBlock
 import de.rustymail.core.ComposeDocument
+import de.rustymail.core.DocumentRange
 import de.rustymail.core.FontSize
 import de.rustymail.core.TextAlign
 import org.junit.Assert.assertEquals
@@ -61,6 +63,52 @@ class SchreibeditorTest {
                 Editorflaeche(editor, beiHtml = {})
             }
         }
+    }
+
+    /** The core counts blocks and UTF-16 units; a kept table is a block of its own. */
+    @Test
+    fun the_selection_as_the_core_counts_it() {
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz("Oben"), tabelle, absatz("Eins"), absatz("Zwei"))))
+        assertEquals(null, editor.selection())
+        val feld = (editor.teile[2] as Editorteil.Feld).feld
+        editor.aktiv = feld
+        feld.zustand.edit { selection = TextRange(7, 2) }
+        assertEquals(DocumentRange(2u, 2u, 3u, 2u), editor.selection())
+    }
+
+    @Test
+    fun a_revision_is_one_step_and_keeps_the_fields() {
+        val before = ComposeDocument(listOf(absatz("Eins"), tabelle, absatz("Zwei")))
+        val editor = Schreibeditor(before)
+        val feld = editor.aktiv
+        editor.revise(ComposeDocument(listOf(absatz("1"), tabelle, absatz("2"))))
+        assertEquals(
+            "1",
+            editor
+                .dokument()
+                .blocks[0]
+                .runs
+                .single()
+                .text,
+        )
+        assertSame("focus stays", feld, editor.aktiv)
+        editor.rueckgaengig()
+        assertEquals(before, editor.dokument())
+        assertEquals(false, editor.kannZurueck)
+    }
+
+    /** Gaps move with the text and go when they are filled in. */
+    @Test
+    fun gaps_follow_the_text() {
+        val hilfe = SchreibhilfeAttrappe()
+        val editor =
+            Schreibeditor(ComposeDocument(listOf(absatz("Hallo"), absatz("am [Datum]"))), gapsOf = hilfe::documentGaps)
+        val feld = editor.aktiv!!
+        assertEquals(listOf(9..15), feld.gaps)
+        feld.aendern { _, _ -> einsetzen(0, 0, Formtext("X", listOf(Zeichenform.SCHLICHT))) }
+        assertEquals(listOf(10..16), feld.gaps)
+        feld.aendern { _, _ -> einsetzen(10, 17, Formtext("Montag", List(6) { Zeichenform.SCHLICHT })) }
+        assertEquals(emptyList<String>(), editor.gapNames)
     }
 
     @Test

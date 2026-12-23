@@ -129,9 +129,13 @@ class GespraechViewModel(
         }
     }
 
-    fun verschieben(nachOrdnerId: String) {
+    /** [known]: the folder's name where the folders were not fetched (a suggested folder). */
+    fun verschieben(
+        nachOrdnerId: String,
+        known: String? = null,
+    ) {
         val name =
-            zustandFluss.value.ordner
+            known ?: zustandFluss.value.ordner
                 .firstOrNull { it.id == nachOrdnerId }
                 ?.label ?: texts.get(R.string.folder_elsewhere)
         umziehen {

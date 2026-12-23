@@ -50,6 +50,9 @@ class Formatfeld(
     /** Setzt die Oberfläche: Schriftgröße, Farben, Breite. Ändert er sich, wird neu dargestellt. */
     internal var stil: Feldstil? by mutableStateOf(null)
 
+    /** Where a suggestion left gaps (`[Datum]`), in [formtext]; drawn, never stored. */
+    internal var gaps: List<IntRange> by mutableStateOf(emptyList())
+
     val eingabe =
         InputTransformation {
             val neu = asCharSequence()
@@ -81,7 +84,7 @@ class Formatfeld(
             gezeichnet = fassung
             val stil = stil ?: return@OutputTransformation
             if (!formtext.text.contentEquals(asCharSequence())) return@OutputTransformation
-            ausgabe = darstellen(this, formtext, stil).copy(sichtbar = asCharSequence().toString())
+            ausgabe = darstellen(this, formtext, stil, gaps).copy(sichtbar = asCharSequence().toString())
         }
 
     /**

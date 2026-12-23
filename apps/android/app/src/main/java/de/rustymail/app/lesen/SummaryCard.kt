@@ -13,7 +13,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +35,17 @@ internal fun SummaryCard(
     summary: Summary,
     close: () -> Unit,
     toSettings: () -> Unit,
+) = AssistantCard(label(summary), failed = summary is Summary.Failed, close) { SummaryBody(summary, toSettings) }
+
+/** The frame of everything the assistant puts above the timeline. */
+@Composable
+internal fun AssistantCard(
+    label: String,
+    failed: Boolean,
+    close: () -> Unit,
+    body: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val failed = summary is Summary.Failed
     Surface(
         color = if (failed) colors.errorContainer else colors.secondaryContainer,
         contentColor = if (failed) colors.onErrorContainer else colors.onSecondaryContainer,
@@ -51,13 +58,13 @@ internal fun SummaryCard(
     ) {
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label(summary), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                 IconButton(onClick = close) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
                 }
             }
             Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SummaryBody(summary, toSettings)
+                body()
             }
         }
     }
@@ -78,14 +85,8 @@ private fun SummaryBody(
             Text(summary.text, style = MaterialTheme.typography.bodyLarge)
         }
 
-        is Summary.Failed -> {
-            Text(summary.text, style = MaterialTheme.typography.bodyMedium)
-            if (summary.toSettings) TextButton(onClick = toSettings) { Text(stringResource(R.string.to_settings)) }
-        }
-
-        is Summary.Hint -> {
-            Text(summary.text, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = toSettings) { Text(stringResource(R.string.to_settings)) }
+        is Summary.Failed, is Summary.Hint -> {
+            NoticeBody(summary, toSettings)
         }
     }
 }

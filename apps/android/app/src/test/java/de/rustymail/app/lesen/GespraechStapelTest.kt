@@ -65,6 +65,18 @@ class GespraechStapelTest {
 
             override fun closeSummary() = Unit
 
+            override fun suggestReply() = Unit
+
+            override fun openReply() = Unit
+
+            override fun closeReply() = Unit
+
+            override fun suggestFolder() = Unit
+
+            override fun moveToSuggested(folder: Suggestion.Folder) = Unit
+
+            override fun closeFolder() = Unit
+
             override fun assistantSettings() = Unit
 
             override fun openAttachment(anhang: AttachmentInfo) = Unit

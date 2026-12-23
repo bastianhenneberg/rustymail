@@ -146,6 +146,7 @@ data class ReadingLook(
     /** The core's `senderAvatar`; nothing in tests without the core. */
     val avatar: (Address) -> SenderAvatar? = { null },
     val summary: SummaryState = SummaryState(),
+    val suggestions: ConversationSuggestions = ConversationSuggestions(),
     val attachmentBusy: String? = null,
 )
 

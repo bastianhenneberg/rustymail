@@ -7,6 +7,7 @@ import de.rustymail.app.SchreibhilfeAttrappe
 import de.rustymail.app.XmlTexts
 import de.rustymail.app.absatz
 import de.rustymail.app.lauf
+import de.rustymail.app.lesen.SuggestedReply
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.quelle
 import de.rustymail.app.schreiben.editor.Formtext
@@ -248,6 +249,52 @@ class SchreibenTest {
             neu().attach(emptyList())
             testScheduler.advanceUntilIdle()
             assertEquals(emptyList<String>(), ablauf)
+        }
+
+    /** A suggestion stands above signature and quote, is saved as a draft and can be undone. Nothing is sent. */
+    @Test
+    fun a_suggested_reply_becomes_a_draft_and_nothing_is_sent() =
+        runTest(haupt.dispatcher) {
+            for (rich in listOf(true, false)) {
+                formatiert = rich
+                ablauf.clear()
+                val auftrag = Schreibauftrag.Vorlage("k1", ComposeKind.REPLY, "n1")
+                val reply = SuggestedReply(zeilen("Hallo Lena,", "gern am [Datum]."), "von Claude")
+                val schreiben =
+                    SchreibenViewModel(quelle(kern), auftrag, backgroundScope, XmlTexts.GERMAN, hilfe, reply)
+                testScheduler.advanceUntilIdle()
+                assertEquals("von Claude", schreiben.zustand.value.suggestedBy)
+                val text = gespeichert!!.text
+                assertTrue(text, text.startsWith(zeilen("Hallo Lena,", "gern am [Datum].", "", "-- ", "Abgleich")))
+                assertEquals(listOf("speichern e1 1"), ablauf)
+                val editor = schreiben.zustand.value.editor
+                if (editor != null) {
+                    assertEquals(listOf("[Datum]"), editor.gapNames)
+                    editor.rueckgaengig()
+                    assertFalse(hilfe.alsText(editor.dokument()).contains("Hallo"))
+                    testScheduler.advanceUntilIdle()
+                } else {
+                    assertEquals(1, schreiben.zustand.value.plainGaps.size)
+                }
+            }
+        }
+
+    /** An adopted revision goes back in one step, in the editor and in „Nur Text“. */
+    @Test
+    fun an_adopted_revision_can_be_undone() =
+        runTest(haupt.dispatcher) {
+            for (rich in listOf(true, false)) {
+                formatiert = rich
+                val schreiben = antwort()
+                val before = schreiben.draft.document()
+                val blocks = listOf(absatz("Neu")) + before.blocks.drop(1)
+                schreiben.draft.replace(ComposeDocument(blocks))
+                assertEquals(blocks, schreiben.draft.document().blocks)
+                assertTrue(schreiben.zustand.value.revision != null)
+                schreiben.undoRevision()
+                assertEquals(before, schreiben.draft.document())
+                assertEquals(null, schreiben.zustand.value.revision)
+            }
         }
 
     private fun TestScope.antwort(): SchreibenViewModel {

@@ -77,6 +77,8 @@ fun Werkzeugleiste(
     editor: Schreibeditor,
     bildEinfuegen: (DraftFile) -> Unit,
     modifier: Modifier = Modifier,
+    /** The assistant's button, in front so that it shows without scrolling. */
+    assistant: (@Composable () -> Unit)? = null,
 ) {
     val feld = editor.aktiv
     // Gelesen, damit die Leiste nach jeder Änderung und Bewegung der Marke stimmt.
@@ -98,6 +100,10 @@ fun Werkzeugleiste(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                assistant?.let {
+                    it()
+                    Trenner()
+                }
                 Knopf(Symbole.rueckgaengig, stringResource(R.string.undo), an = false, frei = editor.kannZurueck) {
                     editor.rueckgaengig()
                 }

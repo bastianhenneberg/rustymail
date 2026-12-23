@@ -15,6 +15,8 @@ data class Feldstil(
     val markenfarbe: Color,
     val textfarbe: Color,
     val dunkel: Boolean,
+    /** Behind a gap the assistant left. */
+    val gapColor: Color = Color.Transparent,
     /** So breit ist das Feld, in dp — breitere Bilder werden kleiner gezeigt. */
     val breiteDp: Float,
     /** Breite und Höhe einer Bilddatei, für Bilder ohne Größenangabe. */
