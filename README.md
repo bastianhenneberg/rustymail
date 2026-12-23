@@ -22,6 +22,8 @@ crates/mail-provenance Absenderprüfung für nanohive-mail: Beweist eine Mail ih
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
 crates/mail-fetcher  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
                      als Entwurf ablegen (für nanohive-mail; ohne Kern und ohne Datenbank)
+crates/mail-texts    Alle Texte, die ein Mensch liest, deutsch und englisch, für alle drei Apps
+                     (Abschnitt „Übersetzungen“)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
@@ -182,7 +184,61 @@ hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
 das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
 Browser-Anmeldung haben kein Passwort und werden abgelehnt.
 
-## Sprache (Desktop)
+## Übersetzungen
+
+RustyMail spricht Deutsch und Englisch. Jeder Text, den ein Mensch liest, steht
+in `crates/mail-texts/texts/*.toml`, beide Sprachen nebeneinander. Daraus
+entstehen die Rust-Funktionen, Androids `strings.xml` und für iOS
+`Localizable.xcstrings` samt `T.swift`. Im Code steht kein fester Text.
+
+**Einen Text anlegen.** Der Eintrag kommt in die Datei des Teils, der ihn zeigt:
+
+| Datei | Für |
+|---|---|
+| `shared.toml` | mehr als eine App; `on` nennt sie: `["desktop", "android", "ios"]` |
+| `desktop.toml`, `android.toml`, `ios.toml` | genau diese App |
+| `core.toml` | den Kern (`mail-core`) |
+| `details.toml` | die Gründe aus den tieferen Kisten (`mail-proto`, `mail-ai` …) |
+
+```toml
+[attach_file_unreadable]            # snake_case, englisch, über alle Dateien eindeutig
+de = "„{name}“ ließ sich nicht lesen: {reason}"
+en = "“{name}” could not be read: {reason}"
+note = "Where it stands, for whoever translates."   # freiwillig
+
+[thread_count]                      # Mehrzahl: `one` und `other` in beiden Sprachen
+de.one = "{count:n} Gespräch"
+de.other = "{count:n} Gespräche"
+en.one = "{count:n} conversation"
+en.other = "{count:n} conversations"
+```
+
+`{name}` ist Text, `{count:n}` eine Zahl. Ganze Sätze anlegen, keine Stücke zum
+Zusammensetzen: Im Englischen steht das Verb woanders.
+
+**Neu erzeugen** und die erzeugten Dateien mit einchecken, nie von Hand ändern:
+
+```sh
+TEXTS_WRITE=1 cargo test -p mail-texts   # schreibt
+cargo test -p mail-texts                 # prüft
+```
+
+**Im Code:** Rust `mail_texts::attach_file_unreadable(name, reason)`, Android
+`stringResource(R.string.…)` oder `pluralStringResource(R.plurals.…)`, iOS
+`T.attachFileUnreadable(name, reason)`. Den Satz zu einem Fehler des Kerns liefert
+`core_error_text`, auf allen Plattformen derselbe.
+
+**Was darüber wacht:** `cargo test -p mail-texts` wird rot, wenn eine Sprache oder
+ein Platzhalter fehlt, wenn Erzeugtes veraltet ist oder wenn irgendwo im Code ein
+fester Nutzertext steht (`no_fixed_user_text`). Deutsch erkennt der Sucher auch
+an den Wörtern der toml-Dateien; ein einzelnes kleingeschriebenes Wort hält er
+für eine Kennung. Was bleiben muss, etwa ein gespeicherter Name, bekommt
+`// i18n: keep — <Grund>` auf die Zeile.
+
+### Welche Sprache gilt
+
+Auf Android und iOS entscheidet die Systemsprache: die erste deutsche oder
+englische in der Liste des Geräts, sonst Deutsch.
 
 Die Desktop-App spricht Deutsch, solange niemand eine Sprache wählt (Bastian,
 23.12.2026: „Deutsch (Empfohlen)“) — auch auf Rechnern mit `LANG=en_US`. In

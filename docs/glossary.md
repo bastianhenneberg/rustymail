@@ -22,8 +22,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 - Values stored in columns (e.g. the source kind `claude_abo`).
 - Text the user sees (UI strings, user-facing error messages): German is the default
   language, English the second one. Since I1 (#11774) it comes from `crates/mail-texts`
-  (section "Texts and languages (I1)"); what has not moved yet is still a German literal.
-  A German text in `texts/*.toml` stays byte for byte what the literal was.
+  (section "Texts and languages (I1)"), and a test fails on a literal a person would read.
 - Prompt texts sent to the model, including the JSON field names the model is told
   to produce.
 
