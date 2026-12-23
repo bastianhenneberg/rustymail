@@ -1,0 +1,48 @@
+import Foundation
+import Testing
+@preconcurrency import RustyMailKern
+@testable import RustyMail
+
+/// Several conversations at once, and the flags from the list (#11776).
+@MainActor
+@Suite("Selection")
+struct SelectionTests {
+    let attrappe = Attrappe()
+
+    private func inbox() async -> PostfachModell {
+        await attrappe.aendern {
+            $0.kontenListe = [konto("k")]
+            $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .eingang, "INBOX")]
+            $0.zeilenJeOrdner["k/INBOX"] = [zeile("1", ungelesen: true), zeile("2", ungelesen: true), zeile("3")]
+            $0.nachrichtenJeGespraech["2"] = [nachricht("alt"), nachricht("neu")]
+        }
+        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        await modell.laden()
+        return modell
+    }
+
+    @Test func readForSeveralAtOnce() async {
+        let modell = await inbox()
+        await modell.markRead(["1", "2"], read: true)
+        #expect(modell.zeilen.map(\.ungelesen) == [false, false, false])
+        #expect(await attrappe.aufrufe.filter { $0.hasPrefix("gelesenSetzen") } == ["gelesenSetzen:true", "gelesenSetzen:true"])
+    }
+
+    @Test func flagForSeveralAtOnce() async {
+        let modell = await inbox()
+        await modell.flag(["2", "3"], flagged: true)
+        #expect(modell.zeilen.map(\.markiert) == [false, true, true])
+        #expect(await attrappe.aufrufe.filter { $0.hasPrefix("markieren") }.count == 2)
+    }
+
+    /// From the list, a reply refers to the newest message, as on the desktop.
+    @Test func aReplyFromTheListTakesTheNewest() async {
+        let modell = await inbox()
+        #expect(await modell.replyTarget("2") == "neu")
+    }
+
+    @Test func titleSaysHowManyAreChosen() {
+        #expect(selectionTitle(0) == "Auswählen")
+        #expect(selectionTitle(3) == "3 ausgewählt")
+    }
+}

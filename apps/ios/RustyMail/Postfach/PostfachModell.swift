@@ -314,6 +314,52 @@ final class PostfachModell {
         }
     }
 
+    // MARK: Flags and replies from the list (#11776)
+
+    /// Read or unread, for one conversation or a selection. The rows change
+    /// at once; the core and the server follow.
+    func markRead(_ threadIds: [String], read: Bool) async {
+        guard let ordnerId, !threadIds.isEmpty else { return }
+        change(threadIds) { $0.ungelesen = !read }
+        await versuchen {
+            let kern = try await quelle.kern()
+            for threadId in threadIds {
+                try await kern.gelesenSetzen(ordnerId: ordnerId, threadId: threadId, gelesen: read)
+            }
+            try await zaehlen()
+        }
+    }
+
+    func flag(_ threadIds: [String], flagged: Bool) async {
+        guard let ordnerId, !threadIds.isEmpty else { return }
+        change(threadIds) { $0.markiert = flagged }
+        await versuchen {
+            let kern = try await quelle.kern()
+            for threadId in threadIds {
+                try await kern.markieren(ordnerId: ordnerId, threadId: threadId, markiert: flagged)
+            }
+        }
+    }
+
+    /// What a reply from the list refers to: the newest message of the
+    /// conversation, as on the desktop. `nil` if it cannot be read.
+    func replyTarget(_ threadId: String) async -> String? {
+        guard let ordnerId else { return nil }
+        do {
+            return try await quelle.kern().gespraech(ordnerId: ordnerId, threadId: threadId).last?.id
+        } catch {
+            meldung = alsMeldung(error)
+            return nil
+        }
+    }
+
+    private func change(_ threadIds: [String], _ edit: (inout ThreadZeile) -> Void) {
+        let chosen = Set(threadIds)
+        for position in zeilen.indices where chosen.contains(zeilen[position].threadId) {
+            edit(&zeilen[position])
+        }
+    }
+
     /// Entwürfe aus der Liste verwerfen. Der Schlüssel der Zeile öffnet erst den Entwurf.
     func entwuerfeVerwerfen(_ schluessel: [String]) async {
         guard let ordnerId, !schluessel.isEmpty else { return }

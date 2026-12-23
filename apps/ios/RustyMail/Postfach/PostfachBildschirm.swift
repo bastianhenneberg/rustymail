@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Die Gesprächsliste eines Ordners. Wischen nach rechts archiviert, nach
 /// links löscht (in „Entwürfe“: verwirft); beides mit Rückgängig in der
-/// Leiste. Langer Druck: Schlummern und Verschieben.
+/// Leiste. Langer Druck: Antworten, Weiterleiten, gelesen/ungelesen,
+/// Markieren, Schlummern und Verschieben. „Auswählen“ nimmt mehrere auf einmal.
 struct PostfachBildschirm: View {
     @Environment(AppModell.self) private var app
     let umgebung: Umgebung
@@ -11,6 +12,8 @@ struct PostfachBildschirm: View {
     @State private var ordnerOffen = false
     @State private var schlummerTagFuer: [String]?
     @State private var erschienen = false
+    @State private var editMode: EditMode = .inactive
+    @State private var selection: Set<String> = []
 
     @Environment(\.farben) private var farben
 
@@ -24,7 +27,7 @@ struct PostfachBildschirm: View {
     }
 
     var body: some View {
-        List {
+        List(selection: $selection) {
             if let hinweis = kontoHinweis {
                 Section {
                     Label(hinweis, systemImage: "exclamationmark.triangle")
@@ -49,6 +52,7 @@ struct PostfachBildschirm: View {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
                         .tint(farben.archivieren)
+                        readButton(zeile)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -60,10 +64,20 @@ struct PostfachBildschirm: View {
                         Button("Löschen", systemImage: "trash", role: .destructive) {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .papierkorb) }
                         }
+                        flagButton(zeile)
                     }
                 }
                 .contextMenu {
                     if !modell.istEntwuerfe {
+                        Section {
+                            replyButton("Antworten", "arrowshape.turn.up.left", .antworten, zeile)
+                            replyButton("Allen antworten", "arrowshape.turn.up.left.2", .allenAntworten, zeile)
+                            replyButton("Weiterleiten", "arrowshape.turn.up.right", .weiterleiten, zeile)
+                        }
+                        Section {
+                            readButton(zeile)
+                            flagButton(zeile)
+                        }
                         Menu("Schlummern", systemImage: "alarm") {
                             SchlummerKnoepfe { bis in
                                 Task { await modell.schlummern([zeile.threadId], bis: bis) }
@@ -87,6 +101,7 @@ struct PostfachBildschirm: View {
             Listenabschluss(modell: modell)
         }
         .listStyle(.plain)
+        .environment(\.editMode, $editMode)
         // Eine andere Wahl beginnt oben, wie weit auch gerollt war.
         .id(modell.gezeigterStand)
         .schemagrund(farben.grund)
@@ -103,37 +118,66 @@ struct PostfachBildschirm: View {
             }
         }
         .refreshable { await modell.aktualisieren() }
-        .navigationTitle(modell.gewaehlterOrdner?.beschriftung ?? "Postfach")
+        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.beschriftung ?? "Postfach"))
         // Der grosse Titel läge unter der Filterleiste.
-        .navigationBarTitleDisplayMode(leisteOffen ? .inline : .automatic)
+        .navigationBarTitleDisplayMode(leisteOffen || editing ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button("Ordner", systemImage: "sidebar.left") { ordnerOffen = true }
                     .accessibilityIdentifier("ordnerWahl")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if modell.listeWaehlbar {
-                    Listenmenue(modell: modell)
+                if editing {
+                    Button(allSelected ? "Keine auswählen" : "Alle auswählen") {
+                        selection = allSelected ? [] : Set(modell.zeilen.map(\.threadId))
+                    }
+                    .accessibilityIdentifier("alleWaehlen")
+                    Button("Fertig") { endSelecting() }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("auswahlFertig")
+                } else {
+                    if modell.listeWaehlbar {
+                        Listenmenue(modell: modell)
+                    }
+                    Button("Suchen", systemImage: "magnifyingglass") {
+                        if let kontoId = modell.kontoId { app.oeffnen(.suche(kontoId: kontoId)) }
+                    }
+                    .accessibilityIdentifier("suchen")
+                    if !modell.istEntwuerfe, !modell.zeilen.isEmpty {
+                        Button("Auswählen", systemImage: "checkmark.circle") {
+                            withAnimation { editMode = .active }
+                        }
+                        .accessibilityIdentifier("auswaehlen")
+                    }
+                    Button("Einstellungen", systemImage: "gearshape") { app.oeffnen(.einstellungen) }
+                        .accessibilityIdentifier("einstellungen")
                 }
-                Button("Suchen", systemImage: "magnifyingglass") {
-                    if let kontoId = modell.kontoId { app.oeffnen(.suche(kontoId: kontoId)) }
-                }
-                .accessibilityIdentifier("suchen")
-                Button("Einstellungen", systemImage: "gearshape") { app.oeffnen(.einstellungen) }
-                    .accessibilityIdentifier("einstellungen")
             }
             ToolbarItem(placement: .status) {
-                Text(modell.gleichtAb ? "Wird abgeglichen …" : (modell.gewaehltesKonto?.adresse ?? ""))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ToolbarItem(placement: .bottomBar) {
-                Button("Schreiben", systemImage: "square.and.pencil") {
-                    if let kontoId = modell.kontoId {
-                        app.schreiben = .vorlage(kontoId: kontoId, art: .neu, bezugNachrichtId: nil)
-                    }
+                if !editing {
+                    Text(modell.gleichtAb ? "Wird abgeglichen …" : (modell.gewaehltesKonto?.adresse ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .accessibilityIdentifier("schreiben")
+            }
+            ToolbarItemGroup(placement: .bottomBar) {
+                if editing {
+                    SelectionBar(
+                        count: selection.count,
+                        targets: verschiebeziele,
+                        anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.ungelesen },
+                        anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.markiert },
+                        act: actOnSelection,
+                        pickDay: { schlummerTagFuer = Array(selection) }
+                    )
+                } else {
+                    Button("Schreiben", systemImage: "square.and.pencil") {
+                        if let kontoId = modell.kontoId {
+                            app.schreiben = .vorlage(kontoId: kontoId, art: .neu, bezugNachrichtId: nil)
+                        }
+                    }
+                    .accessibilityIdentifier("schreiben")
+                }
             }
         }
         .sheet(isPresented: $ordnerOffen) {
@@ -142,6 +186,7 @@ struct PostfachBildschirm: View {
         .sheet(isPresented: Binding(get: { schlummerTagFuer != nil }, set: { if !$0 { schlummerTagFuer = nil } })) {
             SchlummerBlatt { bis in
                 let ids = schlummerTagFuer ?? []
+                endSelecting()
                 Task { await modell.schlummern(ids, bis: bis) }
             }
         }
@@ -170,6 +215,57 @@ struct PostfachBildschirm: View {
         }
     }
 
+    private var editing: Bool { editMode.isEditing }
+
+    private var allSelected: Bool { !modell.zeilen.isEmpty && selection.count == modell.zeilen.count }
+
+    private func endSelecting() {
+        withAnimation { editMode = .inactive }
+        selection = []
+    }
+
+    /// One action on all chosen conversations; afterwards the list is out of selecting.
+    private func actOnSelection(_ action: SelectionAction) {
+        let ids = modell.zeilen.map(\.threadId).filter(selection.contains)
+        endSelecting()
+        Task {
+            switch action {
+            case .archive: await modell.wegraeumen(ids, nach: .archiv)
+            case .delete: await modell.wegraeumen(ids, nach: .papierkorb)
+            case let .move(target): await modell.verschieben(ids, nachOrdnerId: target)
+            case let .snooze(until): await modell.schlummern(ids, bis: until)
+            case let .read(read): await modell.markRead(ids, read: read)
+            case let .flag(flagged): await modell.flag(ids, flagged: flagged)
+            }
+        }
+    }
+
+    private func readButton(_ zeile: ThreadZeile) -> some View {
+        Button(
+            zeile.ungelesen ? "Als gelesen markieren" : "Als ungelesen markieren",
+            systemImage: zeile.ungelesen ? "envelope.open" : "envelope.badge"
+        ) {
+            Task { await modell.markRead([zeile.threadId], read: zeile.ungelesen) }
+        }
+        .tint(farben.verweis ?? Color(uiColor: .systemBlue))
+    }
+
+    private func flagButton(_ zeile: ThreadZeile) -> some View {
+        Button(zeile.markiert ? "Markierung entfernen" : "Markieren", systemImage: zeile.markiert ? "star.slash" : "star") {
+            Task { await modell.flag([zeile.threadId], flagged: !zeile.markiert) }
+        }
+        .tint(farben.stern)
+    }
+
+    private func replyButton(_ title: String, _ symbol: String, _ art: Schreibart, _ zeile: ThreadZeile) -> some View {
+        Button(title, systemImage: symbol) {
+            Task {
+                guard let kontoId = modell.kontoId, let target = await modell.replyTarget(zeile.threadId) else { return }
+                app.schreiben = .vorlage(kontoId: kontoId, art: art, bezugNachrichtId: target)
+            }
+        }
+    }
+
     private var leisteOffen: Bool { modell.listeWaehlbar && !modell.listeInVorgabe }
 
     private var verschiebeziele: [OrdnerAnsicht] {
@@ -187,6 +283,8 @@ struct PostfachBildschirm: View {
 
     private func oeffnen(_ zeile: ThreadZeile) {
         guard let ordnerId = modell.ordnerId else { return }
+        // While selecting, a tap chooses; the list does that itself.
+        if editing { return }
         if modell.istEntwuerfe {
             app.schreiben = .entwurf(ordnerId: ordnerId, schluessel: zeile.threadId)
         } else {
