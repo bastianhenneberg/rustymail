@@ -28,7 +28,7 @@ const LOGO: &[u8] = include_bytes!("data/signature-logo.png");
 /// link — and here in addition what sanitizing has to remove.
 const SIGNATURE: &str = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;font-size:13px;color:#333">
 <tr><td style="padding-bottom:6px"><b style="font-size:15px;color:#16a085">Bastian Henneberg</b><br>Peppermint Digital</td></tr>
-<tr><td>Tel. 0421 123 456 · <a href="https://peppermint-digital.de" style="color:#16a085">peppermint-digital.de</a></td></tr>
+<tr><td>Tel. 0421 123 456 · <a href="https://peppermint-digital.example" style="color:#16a085">peppermint-digital.example</a></td></tr>
 </table><script>alert('x')</script><img src="https://fremd.invalid/zaehler.gif" onerror="stehlen()" width="1" height="1">"#;
 
 #[derive(Default)]

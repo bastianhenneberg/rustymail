@@ -345,13 +345,13 @@ mod tests {
     #[test]
     fn a_first_message_starts_a_thread() {
         let assignment = assign(
-            Some("<erste@beispiel.de>"),
+            Some("<erste@beispiel.example>"),
             None,
             &[],
             "Angebot",
             &Memory::default(),
         );
-        assert_eq!(assignment.key, "erste@beispiel.de");
+        assert_eq!(assignment.key, "erste@beispiel.example");
         assert!(assignment.merges.is_empty());
     }
 
@@ -360,16 +360,16 @@ mod tests {
         let mut memory = Memory::default();
         memory
             .by_id
-            .insert("erste@beispiel.de".into(), "erste@beispiel.de".into());
+            .insert("erste@beispiel.example".into(), "erste@beispiel.example".into());
 
         let assignment = assign(
-            Some("<zweite@beispiel.de>"),
-            Some("<erste@beispiel.de>"),
-            &["<erste@beispiel.de>".into()],
+            Some("<zweite@beispiel.example>"),
+            Some("<erste@beispiel.example>"),
+            &["<erste@beispiel.example>".into()],
             "Re: Angebot",
             &memory,
         );
-        assert_eq!(assignment.key, "erste@beispiel.de");
+        assert_eq!(assignment.key, "erste@beispiel.example");
     }
 
     #[test]
@@ -378,9 +378,9 @@ mod tests {
         // brackets and the other without. Without cleaning, two threads
         // arise, and the cause is invisible.
         let mut memory = Memory::default();
-        memory.by_id.insert("erste@beispiel.de".into(), "G1".into());
+        memory.by_id.insert("erste@beispiel.example".into(), "G1".into());
 
-        let assignment = assign(None, Some("erste@beispiel.de"), &[], "Re: X", &memory);
+        let assignment = assign(None, Some("erste@beispiel.example"), &[], "Re: X", &memory);
         assert_eq!(assignment.key, "G1");
     }
 

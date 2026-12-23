@@ -26,7 +26,7 @@ fn connect_backend() -> ImapBackend {
 
 fn raw_message_text(subject: &str) -> String {
     format!(
-        "From: absender@beispiel.de\r\nTo: abgleich@localhost\r\nSubject: {subject}\r\n\
+        "From: absender@beispiel.example\r\nTo: abgleich@localhost\r\nSubject: {subject}\r\n\
          Date: Mon, 14 Dec 2026 10:00:00 +0000\r\n\r\nKlingeltest.\r\n"
     )
 }

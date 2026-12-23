@@ -46,10 +46,10 @@ if __name__ == "__main__":
 
     # Der Betreff kommt bewusst RFC-2047-kodiert — so wie über die Leitung.
     nachricht = (
-        "From: kunde@beispiel.de\r\n"
+        "From: kunde@beispiel.example\r\n"
         "To: admin@localhost\r\n"
         "Subject: =?utf-8?q?Angebot_f=C3=BCr_Gr=C3=BCnfl=C3=A4chenpflege?=\r\n"
-        "Message-ID: <jmap-erste@beispiel.de>\r\n"
+        "Message-ID: <jmap-erste@beispiel.example>\r\n"
         "Date: Wed, 12 Nov 2026 10:00:00 +0000\r\n"
         "\r\nKoennen Sie das Angebot anpassen?\r\n"
     ).encode()

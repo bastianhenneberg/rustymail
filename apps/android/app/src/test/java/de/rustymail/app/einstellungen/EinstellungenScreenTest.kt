@@ -30,7 +30,7 @@ class EinstellungenScreenTest {
 
     private var stand by mutableStateOf(Meldestand(an = true, erlaubt = true))
     private var aussehen by mutableStateOf(Aussehen(Modus.SYSTEM, Farbschema.STANDARD))
-    private var freigaben by mutableStateOf(listOf("news@laden.de", "shop@beispiel.de"))
+    private var freigaben by mutableStateOf(listOf("news@laden.example", "shop@beispiel.example"))
     private val gewaehlt = mutableListOf<Boolean>()
     private var erlauben = 0
 
@@ -129,11 +129,11 @@ class EinstellungenScreenTest {
     @Test
     fun ein_freigegebener_absender_laesst_sich_entfernen() {
         zeigen()
-        compose.onNodeWithText("shop@beispiel.de").performScrollTo().assertExists()
-        compose.onNodeWithContentDescription("shop@beispiel.de entfernen").performScrollTo().performClick()
-        assertEquals(listOf("news@laden.de"), freigaben)
-        compose.onNodeWithText("shop@beispiel.de").assertDoesNotExist()
-        compose.onNodeWithContentDescription("news@laden.de entfernen").performScrollTo().performClick()
+        compose.onNodeWithText("shop@beispiel.example").performScrollTo().assertExists()
+        compose.onNodeWithContentDescription("shop@beispiel.example entfernen").performScrollTo().performClick()
+        assertEquals(listOf("news@laden.example"), freigaben)
+        compose.onNodeWithText("shop@beispiel.example").assertDoesNotExist()
+        compose.onNodeWithContentDescription("news@laden.example entfernen").performScrollTo().performClick()
         compose.onNodeWithText("Noch kein Absender", substring = true).assertExists()
     }
 

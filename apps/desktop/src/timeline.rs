@@ -353,7 +353,7 @@ mod tests {
             subject: "Angebot".into(),
             from: Address {
                 name: None,
-                address: "a@beispiel.de".into(),
+                address: "a@beispiel.example".into(),
             },
             to: Vec::new(),
             cc: Vec::new(),

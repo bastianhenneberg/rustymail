@@ -693,7 +693,7 @@ pub(crate) fn build_with_id(outgoing: &Outcome<'_>, with_bcc: bool, own_id: &str
         }
     }
 
-    // Without a name only the address — not `"post@x.de" <post@x.de>`.
+    // Without a name only the address — not `"post@x.example" <post@x.example>`.
     let from = match outgoing
         .from_name
         .map(str::trim)
@@ -996,9 +996,9 @@ mod tests {
             cc: cc.iter().map(|a| addr(a)).collect(),
             subject: subject.to_owned(),
             sent_at: 1_700_000_000_000,
-            message_id: Some("<zweite@beispiel.de>".into()),
+            message_id: Some("<zweite@beispiel.example>".into()),
             html: None,
-            references: vec!["<erste@beispiel.de>".into()],
+            references: vec!["<erste@beispiel.example>".into()],
             text: "Hallo\n\nGruss".into(),
             attachments: Vec::new(),
         }
@@ -1008,18 +1008,18 @@ mod tests {
         list.iter().map(|a| a.address.as_str()).collect()
     }
 
-    const ME: &str = "ich@beispiel.de";
+    const ME: &str = "ich@beispiel.example";
 
     #[test]
     fn without_a_sender_name_only_the_address_is_in_from() {
         let empty: Vec<Address> = Vec::new();
         let to = vec![Address {
             name: None,
-            address: "kunde@beispiel.de".into(),
+            address: "kunde@beispiel.example".into(),
         }];
         let outgoing = Outcome {
             from_name: None,
-            from_address: "post@beispiel.de",
+            from_address: "post@beispiel.example",
             to: &to,
             cc: &empty,
             bcc: &empty,
@@ -1039,48 +1039,48 @@ mod tests {
             .lines()
             .find(|row| row.starts_with("From:"))
             .expect("From");
-        assert_eq!(from.trim(), "From: <post@beispiel.de>");
+        assert_eq!(from.trim(), "From: <post@beispiel.example>");
     }
 
     #[test]
     fn reply_goes_to_the_sender() {
         let k = header(
-            "kunde@beispiel.de",
-            &[ME, "kollege@beispiel.de"],
+            "kunde@beispiel.example",
+            &[ME, "kollege@beispiel.example"],
             &[],
             "Angebot",
         );
         let v = template(ComposeKind::Reply, "k", ME, Some(("n", &k)));
-        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.de"]);
+        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.example"]);
         assert!(v.cc.is_empty());
         assert_eq!(v.subject, "Re: Angebot");
     }
 
     #[test]
     fn reply_to_takes_precedence_over_the_sender() {
-        let mut k = header("newsletter@beispiel.de", &[ME], &[], "Neu");
-        k.reply_to = vec![addr("antworten@beispiel.de")];
+        let mut k = header("newsletter@beispiel.example", &[ME], &[], "Neu");
+        k.reply_to = vec![addr("antworten@beispiel.example")];
         let v = template(ComposeKind::Reply, "k", ME, Some(("n", &k)));
-        assert_eq!(addresses_of(&v.to), ["antworten@beispiel.de"]);
+        assert_eq!(addresses_of(&v.to), ["antworten@beispiel.example"]);
     }
 
     #[test]
     fn reply_all_without_me_and_without_duplicates() {
         let k = header(
-            "kunde@beispiel.de",
-            &["ICH@Beispiel.de", "kollege@beispiel.de"],
+            "kunde@beispiel.example",
+            &["ICH@Beispiel.example", "kollege@beispiel.example"],
             &[
-                "kunde@beispiel.de",
-                "chefin@beispiel.de",
-                "kollege@beispiel.de",
+                "kunde@beispiel.example",
+                "chefin@beispiel.example",
+                "kollege@beispiel.example",
             ],
             "Angebot",
         );
         let v = template(ComposeKind::ReplyAll, "k", ME, Some(("n", &k)));
-        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.de"]);
+        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.example"]);
         assert_eq!(
             addresses_of(&v.cc),
-            ["kollege@beispiel.de", "chefin@beispiel.de"]
+            ["kollege@beispiel.example", "chefin@beispiel.example"]
         );
     }
 
@@ -1088,13 +1088,13 @@ mod tests {
     fn replying_to_own_mail_goes_to_its_recipients() {
         let k = header(
             ME,
-            &["kunde@beispiel.de"],
-            &["chefin@beispiel.de"],
+            &["kunde@beispiel.example"],
+            &["chefin@beispiel.example"],
             "Angebot",
         );
         let v = template(ComposeKind::ReplyAll, "k", ME, Some(("n", &k)));
-        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.de"]);
-        assert_eq!(addresses_of(&v.cc), ["chefin@beispiel.de"]);
+        assert_eq!(addresses_of(&v.to), ["kunde@beispiel.example"]);
+        assert_eq!(addresses_of(&v.cc), ["chefin@beispiel.example"]);
     }
 
     #[test]
@@ -1103,14 +1103,14 @@ mod tests {
             ComposeKind::Reply,
             "k",
             ME,
-            Some(("n", &header("a@b.de", &[], &[], "AW: Angebot"))),
+            Some(("n", &header("a@b.example", &[], &[], "AW: Angebot"))),
         );
         assert_eq!(v.subject, "AW: Angebot");
         let v = template(
             ComposeKind::Reply,
             "k",
             ME,
-            Some(("n", &header("a@b.de", &[], &[], "Re: Angebot"))),
+            Some(("n", &header("a@b.example", &[], &[], "Re: Angebot"))),
         );
         assert_eq!(v.subject, "Re: Angebot");
     }
@@ -1121,7 +1121,7 @@ mod tests {
             ComposeKind::Forward,
             "k",
             ME,
-            Some(("n", &header("a@b.de", &[ME], &[], "Angebot"))),
+            Some(("n", &header("a@b.example", &[ME], &[], "Angebot"))),
         );
         assert!(v.to.is_empty() && v.cc.is_empty());
         assert_eq!(v.subject, "Fwd: Angebot");
@@ -1129,7 +1129,7 @@ mod tests {
             ComposeKind::Forward,
             "k",
             ME,
-            Some(("n", &header("a@b.de", &[ME], &[], "WG: Angebot"))),
+            Some(("n", &header("a@b.example", &[ME], &[], "WG: Angebot"))),
         );
         assert_eq!(v.subject, "WG: Angebot");
     }
@@ -1140,7 +1140,7 @@ mod tests {
             ComposeKind::Reply,
             "k",
             ME,
-            Some(("n", &header("a@b.de", &[], &[], "x"))),
+            Some(("n", &header("a@b.example", &[], &[], "x"))),
         );
         assert_eq!(v.quote.expect("quote").text, "> Hallo\n>\n> Gruss");
     }
@@ -1148,23 +1148,27 @@ mod tests {
     #[test]
     fn addresses_with_names_commas_and_semicolons() {
         let list = read_addresses(
-            "Kunde <kunde@beispiel.de>, \"Henneberg, Bastian\" <b@beispiel.de>; c@beispiel.de,",
+            "Kunde <kunde@beispiel.example>, \"Henneberg, Bastian\" <b@beispiel.example>; c@beispiel.example,",
         )
         .expect("readable");
         assert_eq!(
             addresses_of(&list),
-            ["kunde@beispiel.de", "b@beispiel.de", "c@beispiel.de"]
+            [
+                "kunde@beispiel.example",
+                "b@beispiel.example",
+                "c@beispiel.example"
+            ]
         );
         assert_eq!(list[1].name.as_deref(), Some("Henneberg, Bastian"));
     }
 
     #[test]
     fn a_broken_address_is_reported_not_swallowed() {
-        let error = read_addresses("a@beispiel.de, kollege").expect_err("must fail");
+        let error = read_addresses("a@beispiel.example, kollege").expect_err("must fail");
         assert!(error.to_string().contains("kollege"), "{error}");
-        assert!(read_addresses("@beispiel.de").is_err());
+        assert!(read_addresses("@beispiel.example").is_err());
         assert!(read_addresses("a@").is_err());
-        assert!(read_addresses("a b@beispiel.de").is_err());
+        assert!(read_addresses("a b@beispiel.example").is_err());
         assert!(read_addresses("postmaster@localhost").is_ok());
         assert!(read_addresses("").expect("empty is allowed").is_empty());
     }
@@ -1199,30 +1203,33 @@ mod tests {
 
     #[test]
     fn a_reply_carries_reference_and_chain() {
-        let to = [addr("kunde@beispiel.de")];
-        let chain = vec!["<erste@beispiel.de>".to_owned()];
+        let to = [addr("kunde@beispiel.example")];
+        let chain = vec!["<erste@beispiel.example>".to_owned()];
         let (raw, _) = build(
-            &outgoing(&to, &[], Some("<zweite@beispiel.de>"), &chain),
+            &outgoing(&to, &[], Some("<zweite@beispiel.example>"), &chain),
             false,
         );
         let text = as_text(&raw);
-        assert!(text.contains("In-Reply-To: <zweite@beispiel.de>"), "{text}");
+        assert!(
+            text.contains("In-Reply-To: <zweite@beispiel.example>"),
+            "{text}"
+        );
         let row = text
             .lines()
             .find(|z| z.starts_with("References:"))
             .unwrap_or_default();
         assert!(
-            row.contains("erste@beispiel.de") && row.contains("zweite@beispiel.de"),
+            row.contains("erste@beispiel.example") && row.contains("zweite@beispiel.example"),
             "{text}"
         );
     }
 
     #[test]
     fn the_reference_is_not_twice_in_the_chain() {
-        let to = [addr("kunde@beispiel.de")];
-        let chain = vec!["<zweite@beispiel.de>".to_owned()];
+        let to = [addr("kunde@beispiel.example")];
+        let chain = vec!["<zweite@beispiel.example>".to_owned()];
         let (raw, _) = build(
-            &outgoing(&to, &[], Some("zweite@beispiel.de"), &chain),
+            &outgoing(&to, &[], Some("zweite@beispiel.example"), &chain),
             false,
         );
         let text = as_text(&raw);
@@ -1230,17 +1237,17 @@ mod tests {
             .lines()
             .find(|z| z.starts_with("References:"))
             .unwrap_or_default();
-        assert_eq!(row.matches("zweite@beispiel.de").count(), 1, "{row}");
+        assert_eq!(row.matches("zweite@beispiel.example").count(), 1, "{row}");
     }
 
     #[test]
     fn the_bcc_is_only_in_the_saved_copy() {
-        let to = [addr("kunde@beispiel.de")];
-        let bcc = [addr("geheim@beispiel.de")];
+        let to = [addr("kunde@beispiel.example")];
+        let bcc = [addr("geheim@beispiel.example")];
         let (sending, id_sent) = build(&outgoing(&to, &bcc, None, &[]), false);
         let (sent_copy, id_filed) = build(&outgoing(&to, &bcc, None, &[]), true);
-        assert!(!as_text(&sending).contains("geheim@beispiel.de"));
-        assert!(as_text(&sent_copy).contains("geheim@beispiel.de"));
+        assert!(!as_text(&sending).contains("geheim@beispiel.example"));
+        assert!(as_text(&sent_copy).contains("geheim@beispiel.example"));
         // The same mail — otherwise the copy in "Gesendet" does not match the
         // sent one, and the thread shows it twice.
         assert_eq!(id_sent, id_filed);
@@ -1248,7 +1255,7 @@ mod tests {
 
     #[test]
     fn forwarded_attachments_come_out_again() {
-        let to = [addr("kunde@beispiel.de")];
+        let to = [addr("kunde@beispiel.example")];
         let attachments = [Attachment {
             file_name: "zahlen.csv".into(),
             media_type: "text/csv".into(),
@@ -1278,7 +1285,7 @@ mod tests {
 
     #[test]
     fn an_own_file_comes_out_byte_for_byte() {
-        let to = [addr("kunde@beispiel.de")];
+        let to = [addr("kunde@beispiel.example")];
         // Every byte value once, plus CR and LF in the middle: whatever the
         // encoding bends shows up here.
         let content: Vec<u8> = (0..=255u8).chain(*b"\r\n\r\n.\r\n").collect();
@@ -1301,7 +1308,7 @@ mod tests {
             file("notiz", Some("text/plain"), vec![2]),
             file("unbekannt.xyz", None, vec![3]),
             // A line break in the type would be a smuggled-in header line.
-            file("a.csv", Some("text/plain\r\nBcc: x@y.de"), vec![4]),
+            file("a.csv", Some("text/plain\r\nBcc: x@y.example"), vec![4]),
             file("../../.bashrc", None, vec![5]),
         ]);
         let types: Vec<&str> = attachments.iter().map(|b| b.media_type.as_str()).collect();
@@ -1341,7 +1348,7 @@ mod tests {
     #[test]
     fn forwarded_and_own_attachments_go_along_together() {
         // The forwarded mail as it lies in the mailbox.
-        let to = [addr("kunde@beispiel.de")];
+        let to = [addr("kunde@beispiel.example")];
         let original = [Attachment {
             file_name: "zahlen.csv".into(),
             media_type: "text/csv".into(),
@@ -1386,17 +1393,20 @@ mod tests {
 
     #[test]
     fn the_header_reads_what_the_template_needs() {
-        let to = [addr("kunde@beispiel.de")];
-        let chain = vec!["<erste@beispiel.de>".to_owned()];
+        let to = [addr("kunde@beispiel.example")];
+        let chain = vec!["<erste@beispiel.example>".to_owned()];
         let (raw, id) = build(
-            &outgoing(&to, &[], Some("<zweite@beispiel.de>"), &chain),
+            &outgoing(&to, &[], Some("<zweite@beispiel.example>"), &chain),
             false,
         );
         let k = read_header(&raw, "n").expect("readable");
         assert_eq!(k.from.expect("from").address, ME);
-        assert_eq!(addresses_of(&k.to), ["kunde@beispiel.de"]);
+        assert_eq!(addresses_of(&k.to), ["kunde@beispiel.example"]);
         assert_eq!(k.message_id.as_deref(), Some(id.as_str()));
-        assert_eq!(k.references, ["erste@beispiel.de", "zweite@beispiel.de"]);
+        assert_eq!(
+            k.references,
+            ["erste@beispiel.example", "zweite@beispiel.example"]
+        );
         assert_eq!(k.text.trim(), "Mache ich.");
         assert_eq!(k.sent_at, 1_700_000_000_000);
     }

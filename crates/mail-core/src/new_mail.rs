@@ -228,12 +228,12 @@ mod tests {
                 .or_default()
                 .push(Headers {
                     id: id.into(),
-                    message_id: Some(format!("<{subject}@beispiel.de>")),
+                    message_id: Some(format!("<{subject}@beispiel.example>")),
                     in_reply_to: None,
                     references: Vec::new(),
                     subject: subject.into(),
                     from_name: None,
-                    from: "kunde@beispiel.de".into(),
+                    from: "kunde@beispiel.example".into(),
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 1_765_706_400_000,
@@ -410,12 +410,12 @@ mod tests {
                 .create_account(NewAccount {
                     sender_name: None,
                     label: "Arbeit".into(),
-                    address: "post@beispiel.de".into(),
+                    address: "post@beispiel.example".into(),
                     protocol: MailProtocol::Imap,
                     connection: ConnectionSettings {
-                        host: "mail.beispiel.de".into(),
+                        host: "mail.beispiel.example".into(),
                         port: 993,
-                        username: "post@beispiel.de".into(),
+                        username: "post@beispiel.example".into(),
                         tls_mode: TlsMode::Tls,
                         auth_method: AuthMethod::Password,
                         provider: None,
@@ -575,7 +575,7 @@ mod tests {
         probe
             .core
             .new_mail_ledger
-            .self_filed(&["<Rueckgaengig@beispiel.de>".to_owned()]);
+            .self_filed(&["<Rueckgaengig@beispiel.example>".to_owned()]);
         probe.mailbox.deliver("INBOX", "5", "Abgelegt", vec![]);
         probe.mailbox.deliver("INBOX", "6", "Rueckgaengig", vec![]);
         probe.mailbox.deliver("INBOX", "7", "Wirklich neu", vec![]);

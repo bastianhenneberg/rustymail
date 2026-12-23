@@ -10,7 +10,7 @@ fn bold(text: &str) -> Run {
 
 fn link(text: &str) -> Run {
     Run {
-        link: Some("https://beispiel.de/".into()),
+        link: Some("https://beispiel.example/".into()),
         ..Run::text(text)
     }
 }

@@ -277,9 +277,9 @@ mod tests {
         let mut archived = row("9", "t9", "Alt", 1_000);
         archived.id = "k1/Archiv/9".into();
         archived.folder_id = "k1/Archiv".into();
-        archived.message_id = Some("zurueck@beispiel.de".into());
+        archived.message_id = Some("zurueck@beispiel.example".into());
         let mut moved_back = row("4", "t9", "Alt", 1_000);
-        moved_back.message_id = Some("zurueck@beispiel.de".into());
+        moved_back.message_id = Some("zurueck@beispiel.example".into());
         let mut without = row("5", "t5", "Ohne", 1_000);
         without.message_id = None;
         store
@@ -292,7 +292,7 @@ mod tests {
         assert!(!store.message_id_elsewhere("k1/INBOX/fehlt").expect("read"));
         assert_eq!(
             store.message_id_of("k1/INBOX/4").expect("read").as_deref(),
-            Some("zurueck@beispiel.de")
+            Some("zurueck@beispiel.example")
         );
         assert_eq!(store.message_id_of("k1/INBOX/5").expect("read"), None);
     }
@@ -303,7 +303,7 @@ mod tests {
             .write_account(&AccountRow {
                 id: "k1".into(),
                 label: "Test".into(),
-                address: "test@beispiel.de".into(),
+                address: "test@beispiel.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,
@@ -324,12 +324,12 @@ mod tests {
             account_id: "k1".into(),
             folder_id: "k1/INBOX".into(),
             server_id: remote_id.into(),
-            message_id: Some(format!("{remote_id}@beispiel.de")),
+            message_id: Some(format!("{remote_id}@beispiel.example")),
             thread_key: thread.into(),
             subject: subject.into(),
             subject_normalized: subject.to_lowercase(),
             from_name: None,
-            from_address: format!("{remote_id}@absender.de"),
+            from_address: format!("{remote_id}@absender.example"),
             sent_at: timestamp,
             size: 100,
             flags: String::new(),
@@ -476,7 +476,7 @@ mod tests {
             .expect("first");
 
         let mut fresh = row("3", "t-neu", "Notiz an mich", 2_000);
-        fresh.message_id = Some("vierte@beispiel.de".into());
+        fresh.message_id = Some("vierte@beispiel.example".into());
         store.write_messages(&[fresh]).expect("again");
 
         let threads = store.threads("k1/INBOX", None, 10).expect("read");
@@ -487,7 +487,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .thread_by_message_id("vierte@beispiel.de")
+                .thread_by_message_id("vierte@beispiel.example")
                 .expect("search"),
             Some("t-neu".to_owned()),
             "the id was not updated"
@@ -603,7 +603,7 @@ mod tests {
             .expect("write");
 
         assert_eq!(
-            store.thread_by_message_id("1@beispiel.de").expect("search"),
+            store.thread_by_message_id("1@beispiel.example").expect("search"),
             Some("t1".to_owned())
         );
         assert_eq!(

@@ -117,7 +117,7 @@ mod tests {
             .write_account(&AccountRow {
                 id: "k1".into(),
                 label: "Test".into(),
-                address: "test@beispiel.de".into(),
+                address: "test@beispiel.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,
@@ -181,7 +181,7 @@ mod tests {
             .write_account(&AccountRow {
                 id: "k2".into(),
                 label: "Zweit".into(),
-                address: "zwei@beispiel.de".into(),
+                address: "zwei@beispiel.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,

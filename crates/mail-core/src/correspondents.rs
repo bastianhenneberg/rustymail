@@ -348,7 +348,7 @@ mod tests {
                 address: if name.contains('@') {
                     (*name).to_owned()
                 } else {
-                    format!("p{position}@beispiel.de")
+                    format!("p{position}@beispiel.example")
                 },
             })
             .collect();
@@ -363,12 +363,12 @@ mod tests {
             ("\"Eva Klein\"", "Eva Klein"),
             ("Karl-Heinz Lang (Vertrieb)", "Karl-Heinz Lang (Vertrieb)"),
             ("🎉 Party Laden", "🎉 Party Laden"),
-            ("info@beispiel.de", "info@beispiel.de"),
+            ("info@beispiel.example", "info@beispiel.example"),
         ] {
             assert_eq!(row(&[name]), expected);
         }
         for empty in ["", "  ", "🎉", "\"\""] {
-            assert_eq!(row(&[empty]), "p0@beispiel.de", "{empty:?}");
+            assert_eq!(row(&[empty]), "p0@beispiel.example", "{empty:?}");
         }
     }
 
@@ -384,7 +384,7 @@ mod tests {
             ("GitHub", "GitHub"),
             ("Agentur 24", "Agentur 24"),
             ("Stadtwerke Musterstadt GmbH", "Stadtwerke Musterstadt GmbH"),
-            ("info@beispiel.de", "info@beispiel.de"),
+            ("info@beispiel.example", "info@beispiel.example"),
         ] {
             assert_eq!(
                 row(&["Eva Klein", second]),
@@ -402,8 +402,8 @@ mod tests {
     #[test]
     fn from_three_only_first_names() {
         assert_eq!(
-            row(&["Eva Klein", "Muster, Max", "GitHub", "info@x.de"]),
-            "Eva, Max, GitHub, info@x.de"
+            row(&["Eva Klein", "Muster, Max", "GitHub", "info@x.example"]),
+            "Eva, Max, GitHub, info@x.example"
         );
         assert_eq!(
             row(&["Lena Sommer", "Max Muster", "Lena Berg"]),
@@ -418,10 +418,10 @@ mod tests {
             address: address.to_owned(),
         };
         let to = vec![
-            person(Some("\"Ünal\", Özlem"), "o@b.de"),
-            person(None, "a@b.de"),
+            person(Some("\"Ünal\", Özlem"), "o@b.example"),
+            person(None, "a@b.example"),
         ];
-        let cc = vec![person(Some("Max"), "m@b.de")];
+        let cc = vec![person(Some("Max"), "m@b.example")];
         let json = as_json(&to, &cc);
         let back = from_json(&json).expect("readable");
         let pairs = |list: &[Address]| -> Vec<_> {
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(pairs(&back.1), pairs(&cc));
         assert_eq!(as_json(&[], &[]), "[[],[]]");
         assert!(from_json("kaputt").is_none());
-        let many = vec![person(None, "a@b.de"); 1_000];
+        let many = vec![person(None, "a@b.example"); 1_000];
         assert_eq!(
             from_json(&as_json(&many, &[])).expect("readable").0.len(),
             20
@@ -444,12 +444,12 @@ mod tests {
     fn cc_counts_only_without_other_recipients() {
         let person = |name: &str| Address {
             name: Some(name.to_owned()),
-            address: format!("{}@beispiel.de", name.to_lowercase()),
+            address: format!("{}@beispiel.example", name.to_lowercase()),
         };
         let (me, eva, max) = (person("Ich"), person("Eva"), person("Max"));
         let to = |to: &[&Address], cc: &[&Address]| {
             let list = |from: &[&Address]| from.iter().map(|p| (*p).clone()).collect::<Vec<_>>();
-            to_whom(&list(to), &list(cc), "ICH@beispiel.de")
+            to_whom(&list(to), &list(cc), "ICH@beispiel.example")
         };
         assert_eq!(to(&[&me, &eva], &[&max]), "An: Eva");
         assert_eq!(to(&[&me], &[&max]), "An: Max");

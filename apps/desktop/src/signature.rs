@@ -811,7 +811,7 @@ mod tests {
         let logo = include_bytes!("../../../crates/mail-core/tests/data/signature-logo.png");
         runtime.block_on(async {
             for account in core.accounts().await.expect("read") {
-                let html = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;border-collapse:collapse"><tr><td style="padding:0 12px 0 0;border-right:2px solid #2E9C7A"><b style="font-size:14px;color:#1F2937">Test Benutzer</b><br><span style="font-size:12px;color:#6B7280">Postfach · RustyMail-Probe</span><br><a href="https://beispiel.de" style="font-size:12px;color:#2E9C7A">beispiel.de</a></td><td style="padding:0 0 0 12px;font-size:12px;color:#6B7280">Tel. 0421 123 456<br>Am Wall 1 · 28195 Bremen</td></tr></table><script>alert(1)</script>"#;
+                let html = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;border-collapse:collapse"><tr><td style="padding:0 12px 0 0;border-right:2px solid #2E9C7A"><b style="font-size:14px;color:#1F2937">Test Benutzer</b><br><span style="font-size:12px;color:#6B7280">Postfach · RustyMail-Probe</span><br><a href="https://beispiel.example" style="font-size:12px;color:#2E9C7A">beispiel.example</a></td><td style="padding:0 0 0 12px;font-size:12px;color:#6B7280">Tel. 0421 123 456<br>Am Wall 1 · 28195 Bremen</td></tr></table><script>alert(1)</script>"#;
                 let signature = core
                     .set_html_signature(account.id.clone(), html.into())
                     .await

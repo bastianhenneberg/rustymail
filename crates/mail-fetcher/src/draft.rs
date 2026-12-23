@@ -122,7 +122,7 @@ impl Reply<'_> {
             references.push(in_reply_to.clone());
         }
 
-        // Without a name only the address — not `"post@x.de" <post@x.de>`.
+        // Without a name only the address — not `"post@x.example" <post@x.example>`.
         let from_name = self
             .from_name
             .map(single_line)

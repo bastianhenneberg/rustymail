@@ -1441,7 +1441,7 @@ mod tests {
     fn script_and_onerror_are_removed() {
         let mut hints = Vec::new();
         let clean_name = sanitize_signature(
-            r#"<p onclick="x()">Bastian</p><script>alert(1)</script><img src="cid:a" onerror="stehlen()"><a href="javascript:boese()">x</a><iframe src="https://fremd.de"></iframe><form action="https://fremd.de"><input name="a"></form>"#,
+            r#"<p onclick="x()">Bastian</p><script>alert(1)</script><img src="cid:a" onerror="stehlen()"><a href="javascript:boese()">x</a><iframe src="https://fremd.example"></iframe><form action="https://fremd.example"><input name="a"></form>"#,
             &mut hints,
         );
         let lower = clean_name.to_lowercase();
@@ -1469,13 +1469,21 @@ mod tests {
     fn no_external_css_and_no_document_frame() {
         let mut hints = Vec::new();
         let clean_name = sanitize_signature(
-            r#"<!DOCTYPE html><html><head><title>Sig</title><link rel="stylesheet" href="https://fremd.de/a.css"><style>@import url(https://fremd.de/b.css); p{color:red}</style></head><body><!--[if mso]><v:image src="https://fremd.de/c.png"/><![endif]--><table style="background:url('https://fremd.de/d.png')"><tr><td style="color:#333">Bastian Henneberg</td></tr></table></body></html>"#,
+            r#"<!DOCTYPE html><html><head><title>Sig</title><link rel="stylesheet" href="https://fremd.example/a.css"><style>@import url(https://fremd.example/b.css); p{color:red}</style></head><body><!--[if mso]><v:image src="https://fremd.example/c.png"/><![endif]--><table style="background:url('https://fremd.example/d.png')"><tr><td style="color:#333">Bastian Henneberg</td></tr></table></body></html>"#,
             &mut hints,
         );
         let lower = clean_name.to_lowercase();
         for gone in [
-            "fremd.de", "<style", "@import", "<title", "<head", "<html", "<body", "<!--",
-            "doctype", "<link",
+            "fremd.example",
+            "<style",
+            "@import",
+            "<title",
+            "<head",
+            "<html",
+            "<body",
+            "<!--",
+            "doctype",
+            "<link",
         ] {
             assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
@@ -1491,7 +1499,7 @@ mod tests {
     fn dangerous_styles_are_removed_the_design_stays() {
         let mut hints = Vec::new();
         let clean_name = sanitize_signature(
-            r#"<div style="position:fixed;top:0;left:0;width:100%;color:#c00">Über allem</div><p style="width: expression(alert(1)); font-size:12px">A</p><span style="behavior:url(x.htc);font-weight:bold">B</span><td style="-moz-binding: url('https://fremd.de/x.xml#y'); padding:4px">C</td>"#,
+            r#"<div style="position:fixed;top:0;left:0;width:100%;color:#c00">Über allem</div><p style="width: expression(alert(1)); font-size:12px">A</p><span style="behavior:url(x.htc);font-weight:bold">B</span><td style="-moz-binding: url('https://fremd.example/x.xml#y'); padding:4px">C</td>"#,
             &mut hints,
         );
         let lower = clean_name.to_lowercase();
@@ -1501,7 +1509,7 @@ mod tests {
             "alert",
             "behavior",
             "-moz-binding",
-            "fremd.de",
+            "fremd.example",
         ] {
             assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
@@ -1532,7 +1540,7 @@ mod tests {
     /// on every cell and a logo as a relative path or `cid:image001`.
     #[test]
     fn a_signature_from_outlook_keeps_its_styling() {
-        let raw = r##"<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><style><!-- p.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;} --></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit" spidmax="1026" /></xml><![endif]--></head><body lang=DE link="#0563C1" vlink="#954F72"><div class=WordSection1><table class=MsoNormalTable border=0 cellspacing=0 cellpadding=0 width=520 style='width:390.0pt;border-collapse:collapse'><tr><td width=140 valign=top style='width:105.0pt;padding:0cm 7.5pt 0cm 0cm'><p class=MsoNormal><img width=120 height=40 id="Bild_x0020_1" src="Signatur-Dateien/image001.png" alt="Peppermint Digital"></p></td><td valign=top style='border:none;border-left:solid #2E9C7A 1.5pt;padding:0cm 0cm 0cm 7.5pt'><p class=MsoNormal><b><span style='font-size:10.0pt;font-family:"Arial",sans-serif;color:#1F2937'>Bastian Henneberg<o:p></o:p></span></b></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif;color:#6B7280'>Geschäftsführer · Peppermint Digital<o:p></o:p></span></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif'><a href="https://peppermint-digital.de"><span style='color:#2E9C7A'>peppermint-digital.de</span></a><o:p></o:p></span></p><p class=MsoNormal><img width=16 height=16 src="cid:image002.png@01DB4F1A.2C3D4E50" alt="LinkedIn"></p></td></tr></table></div></body></html>"##;
+        let raw = r##"<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><style><!-- p.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;} --></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit" spidmax="1026" /></xml><![endif]--></head><body lang=DE link="#0563C1" vlink="#954F72"><div class=WordSection1><table class=MsoNormalTable border=0 cellspacing=0 cellpadding=0 width=520 style='width:390.0pt;border-collapse:collapse'><tr><td width=140 valign=top style='width:105.0pt;padding:0cm 7.5pt 0cm 0cm'><p class=MsoNormal><img width=120 height=40 id="Bild_x0020_1" src="Signatur-Dateien/image001.png" alt="Peppermint Digital"></p></td><td valign=top style='border:none;border-left:solid #2E9C7A 1.5pt;padding:0cm 0cm 0cm 7.5pt'><p class=MsoNormal><b><span style='font-size:10.0pt;font-family:"Arial",sans-serif;color:#1F2937'>Bastian Henneberg<o:p></o:p></span></b></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif;color:#6B7280'>Geschäftsführer · Peppermint Digital<o:p></o:p></span></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif'><a href="https://peppermint-digital.example"><span style='color:#2E9C7A'>peppermint-digital.example</span></a><o:p></o:p></span></p><p class=MsoNormal><img width=16 height=16 src="cid:image002.png@01DB4F1A.2C3D4E50" alt="LinkedIn"></p></td></tr></table></div></body></html>"##;
         let mut hints = Vec::new();
         let clean_name = sanitize_signature(raw, &mut hints);
         let known = HashSet::new();
@@ -1548,7 +1556,7 @@ mod tests {
             "width=520",
             "Bastian Henneberg",
             "Geschäftsführer · Peppermint Digital",
-            r#"href="https://peppermint-digital.de""#,
+            r#"href="https://peppermint-digital.example""#,
         ] {
             assert!(clean_name.contains(stays), "{stays} missing: {clean_name}");
         }
@@ -1575,7 +1583,7 @@ mod tests {
         // The text version carries name and address.
         let text = text_version(&clean_name);
         assert!(text.contains("Bastian Henneberg"), "{text}");
-        assert!(text.contains("peppermint-digital.de"), "{text}");
+        assert!(text.contains("peppermint-digital.example"), "{text}");
     }
 
     /// On a narrow screen the logo must not run off to the right.
@@ -1614,7 +1622,7 @@ mod tests {
 
     #[test]
     fn ordinary_signature_html_stays() {
-        let raw = r#"<table cellpadding="0"><tr><td><img src="cid:logo" width="120" height="40" alt="Logo"></td><td style="font-family:Arial;color:#444"><b>Bastian</b><br><a href="https://peppermint.de">peppermint.de</a></td></tr></table>"#;
+        let raw = r#"<table cellpadding="0"><tr><td><img src="cid:logo" width="120" height="40" alt="Logo"></td><td style="font-family:Arial;color:#444"><b>Bastian</b><br><a href="https://peppermint.example">peppermint.example</a></td></tr></table>"#;
         let mut hints = Vec::new();
         assert_eq!(sanitize_signature(raw, &mut hints), raw);
         assert!(hints.is_empty(), "{hints:?}");
@@ -1706,10 +1714,14 @@ mod tests {
     #[test]
     fn the_text_version_has_no_images_and_no_tags() {
         let text = text_version(
-            r#"<table><tr><td><img src="cid:a" alt="Logo"></td><td><b>Bastian Henneberg</b><br>Peppermint Digital<br><a href="https://peppermint.de">peppermint.de</a></td></tr></table>"#,
+            r#"<table><tr><td><img src="cid:a" alt="Logo"></td><td><b>Bastian Henneberg</b><br>Peppermint Digital<br><a href="https://peppermint.example">peppermint.example</a></td></tr></table>"#,
         );
         assert!(!text.contains("Logo") && !text.contains('<'), "{text}");
-        for part in ["Bastian Henneberg", "Peppermint Digital", "peppermint.de"] {
+        for part in [
+            "Bastian Henneberg",
+            "Peppermint Digital",
+            "peppermint.example",
+        ] {
             assert!(text.contains(part), "{part} missing: {text}");
         }
     }

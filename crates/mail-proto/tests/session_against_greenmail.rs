@@ -87,7 +87,7 @@ async fn append_is_not_retried_but_the_next_request_works() {
     // before the connection broke. So: an error, and no second attempt that
     // could store the mail twice.
     backend.drop_session().await;
-    let raw = b"From: a@beispiel.de\r\nSubject: nie abgelegt\r\n\r\nText\r\n";
+    let raw = b"From: a@beispiel.example\r\nSubject: nie abgelegt\r\n\r\nText\r\n";
     let error = backend
         .append("INBOX", raw, 1_765_706_400_000, &[])
         .await

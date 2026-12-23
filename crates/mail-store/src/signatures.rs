@@ -146,7 +146,7 @@ mod tests {
         s.write_account(&AccountRow {
             id: "k1".into(),
             label: "Arbeit".into(),
-            address: "ich@beispiel.de".into(),
+            address: "ich@beispiel.example".into(),
             protocol: "imap".into(),
             server_access_json: None,
             keyring_id: None,
@@ -254,7 +254,7 @@ mod tests {
             }
             tx.execute(
                 "INSERT INTO konten (id, beschriftung, adresse, protokoll, signatur)
-                     VALUES ('alt', 'Alt', 'alt@beispiel.de', 'imap', 'Viele Grüße\nBastian')",
+                     VALUES ('alt', 'Alt', 'alt@beispiel.example', 'imap', 'Viele Grüße\nBastian')",
                 [],
             )
             .expect("account");
@@ -318,7 +318,7 @@ mod tests {
             tx
                 .execute_batch(
                     "INSERT INTO konten (id, beschriftung, adresse, protokoll)
-                       VALUES ('alt', 'Alt', 'alt@beispiel.de', 'imap');
+                       VALUES ('alt', 'Alt', 'alt@beispiel.example', 'imap');
                      INSERT INTO entwuerfe (id, konto_id, art, text, geaendert_am, mit_signatur)
                        VALUES ('e', 'alt', 'neu', 'Hallo', 1, 1);
                      INSERT INTO entwurf_dateien (id, entwurf_id, stelle, dateiname, medientyp, inhalt)

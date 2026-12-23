@@ -638,10 +638,10 @@ async fn store_own_message(tag: &str) -> String {
 
     let subject = format!("Wegwerfnachricht {tag}");
     let raw_data = format!(
-        "From: wegwerf@beispiel.de\r\n\
+        "From: wegwerf@beispiel.example\r\n\
          To: test@localhost\r\n\
          Subject: {subject}\r\n\
-         Message-ID: <wegwerf-{tag}@beispiel.de>\r\n\
+         Message-ID: <wegwerf-{tag}@beispiel.example>\r\n\
          Date: Thu, 12 Nov 2026 10:00:00 +0000\r\n\
          \r\n\
          Diese Nachricht gehört einem Test.\r\n"

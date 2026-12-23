@@ -27,7 +27,7 @@ impl EventListener for Fake {
 
 const INBOX: &str = "k1/INBOX";
 const SENT: &str = "k1/Sent";
-const ME: &str = "ich@beispiel.de";
+const ME: &str = "ich@beispiel.example";
 
 fn open(dir: &tempfile::TempDir) -> Arc<Core> {
     let core = Core::new(
@@ -82,7 +82,7 @@ fn mail(folder: &str, number: u32, thread_key: &str, at: i64, from: &str) -> Mes
         from_address: if from.contains('@') {
             from.to_owned()
         } else {
-            format!("{}@x.de", from.to_lowercase().replace([' ', ','], ""))
+            format!("{}@x.example", from.to_lowercase().replace([' ', ','], ""))
         },
         sent_at: at,
         size: 1,
@@ -338,7 +338,7 @@ async fn sender_sorts_by_the_shown_name() {
             mail(INBOX, 2, "otto", 2, "otto Alt"),
             mail(INBOX, 3, "pia", 3, "Pia Neu"),
             mail(INBOX, 4, "muster", 4, "Muster, Max"),
-            mail(INBOX, 5, "adresse", 5, "info@laden.de"),
+            mail(INBOX, 5, "adresse", 5, "info@laden.example"),
             mail(INBOX, 6, "bild", 6, "🎉 Agentur"),
             mail(INBOX, 7, "pia-neu", 7, "Pia Neu"),
             // The last other sender counts, not oneself.
@@ -360,7 +360,7 @@ async fn in_sent_the_recipient_counts() {
     let (core, _folder) = mailbox();
     let to = |number, thread_key: &str, recipients: Option<&str>| {
         let mut mail = mail(SENT, number, thread_key, i64::from(number), ME);
-        mail.recipients = recipients.map(|name| format!(r#"[[["{name}","x@y.de"]],[]]"#));
+        mail.recipients = recipients.map(|name| format!(r#"[[["{name}","x@y.example"]],[]]"#));
         mail
     };
     save(

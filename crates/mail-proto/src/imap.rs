@@ -1873,23 +1873,23 @@ mod tests {
                     .expect("header"),
             )
         };
-        let want = |name: Option<&str>| (name.map(str::to_owned), "a@b.de".to_owned());
+        let want = |name: Option<&str>| (name.map(str::to_owned), "a@b.example".to_owned());
         assert_eq!(
-            read_from("\"Sommer, Lena\" <a@b.de>"),
+            read_from("\"Sommer, Lena\" <a@b.example>"),
             want(Some("Sommer, Lena"))
         );
         assert_eq!(
-            read_from("=?utf-8?q?=C3=96zlem_=C3=9Cnal?= <a@b.de>"),
+            read_from("=?utf-8?q?=C3=96zlem_=C3=9Cnal?= <a@b.example>"),
             want(Some("Özlem Ünal"))
         );
-        assert_eq!(read_from("a@b.de"), want(None));
-        assert_eq!(read_from("\" \" <a@b.de>"), want(None));
+        assert_eq!(read_from("a@b.example"), want(None));
+        assert_eq!(read_from("\" \" <a@b.example>"), want(None));
     }
 
     #[test]
     fn recipients_come_with_names_even_from_groups() {
-        let raw = "To: =?utf-8?q?=C3=96zlem_=C3=9Cnal?= <o@b.de>, a@b.de\r\n\
-                   Cc: Team: \"Muster, Max\" <m@b.de>, e@b.de;\r\n\r\n";
+        let raw = "To: =?utf-8?q?=C3=96zlem_=C3=9Cnal?= <o@b.example>, a@b.example\r\n\
+                   Cc: Team: \"Muster, Max\" <m@b.example>, e@b.example;\r\n\r\n";
         let header = MessageParser::default()
             .parse_headers(raw.as_bytes())
             .expect("header");
@@ -1899,11 +1899,17 @@ mod tests {
         };
         assert_eq!(
             addresses(header.to()),
-            [want(Some("Özlem Ünal"), "o@b.de"), want(None, "a@b.de")]
+            [
+                want(Some("Özlem Ünal"), "o@b.example"),
+                want(None, "a@b.example")
+            ]
         );
         assert_eq!(
             addresses(header.cc()),
-            [want(Some("Muster, Max"), "m@b.de"), want(None, "e@b.de")]
+            [
+                want(Some("Muster, Max"), "m@b.example"),
+                want(None, "e@b.example")
+            ]
         );
         assert_eq!(addresses(None), []);
     }

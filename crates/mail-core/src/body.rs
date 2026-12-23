@@ -787,16 +787,16 @@ mod tests {
     #[test]
     fn frames_and_foreign_embeds_are_removed() {
         for evil in [
-            "<iframe src='https://fremd.de/zaehler'></iframe>",
+            "<iframe src='https://fremd.example/zaehler'></iframe>",
             "<object data='x.swf'></object>",
             "<embed src='x'>",
-            "<link rel='stylesheet' href='https://fremd.de/a.css'>",
-            "<base href='https://fremd.de/'>",
-            "<meta http-equiv='refresh' content='0;url=https://fremd.de'>",
+            "<link rel='stylesheet' href='https://fremd.example/a.css'>",
+            "<base href='https://fremd.example/'>",
+            "<meta http-equiv='refresh' content='0;url=https://fremd.example'>",
         ] {
             let clean_name = sanitize(&format!("<p>Text</p>{evil}"));
             assert!(
-                !clean_name.to_lowercase().contains("fremd.de") && !clean_name.contains("swf"),
+                !clean_name.to_lowercase().contains("fremd.example") && !clean_name.contains("swf"),
                 "stayed: {evil} → {clean_name}"
             );
             assert!(clean_name.contains("Text"));
@@ -806,7 +806,7 @@ mod tests {
     #[test]
     fn forms_lose_their_tags_but_not_the_text() {
         let clean_name = sanitize(
-            r#"<form action="https://fremd.de/abschicken" method="post"><p>Ihre Meinung</p><input type="text" name="x"><textarea>vorbelegt</textarea><select><option>a</option></select><button type="submit">Senden</button></form>"#,
+            r#"<form action="https://fremd.example/abschicken" method="post"><p>Ihre Meinung</p><input type="text" name="x"><textarea>vorbelegt</textarea><select><option>a</option></select><button type="submit">Senden</button></form>"#,
         );
         let lower = clean_name.to_lowercase();
         for gone in [
@@ -816,7 +816,7 @@ mod tests {
             "<textarea",
             "<select",
             "<button",
-            "fremd.de",
+            "fremd.example",
             "vorbelegt",
         ] {
             assert!(!lower.contains(gone), "{gone} stayed: {clean_name}");
@@ -835,12 +835,12 @@ mod tests {
         // Also HTML that got into the database before a tightening.
         let body = as_body(
             None,
-            Some(r#"<p>Hallo</p><form action="https://fremd.de"><input name="a"></form><script>x()</script>"#.to_owned()),
+            Some(r#"<p>Hallo</p><form action="https://fremd.example"><input name="a"></form><script>x()</script>"#.to_owned()),
         );
         match body {
             Body::Html { html, .. } => {
                 assert!(html.contains("Hallo"));
-                for gone in ["<form", "<input", "<script", "fremd.de"] {
+                for gone in ["<form", "<input", "<script", "fremd.example"] {
                     assert!(!html.contains(gone), "{gone}: {html}");
                 }
             }
@@ -1047,7 +1047,7 @@ mod tests {
             r#"<a title="x<y" onclick="boese()">k</a>"#,
             r#"<a title='x<y' onclick='boese()'>k</a>"#,
             r#"<a title=x<y onclick=boese()>k</a>"#,
-            r#"<a title="a>b" href="https://ok.de" onmouseover='c' onfocus=d>k</a>"#,
+            r#"<a title="a>b" href="https://ok.example" onmouseover='c' onfocus=d>k</a>"#,
             r#"<img alt="1 > 0" src="x" onerror="boese()">"#,
             // without value, upper case, `/` as separator
             r#"<img src=x onerror>"#,
@@ -1056,7 +1056,7 @@ mod tests {
             r#"<img/onerror=boese() src=x>"#,
             r#"<img src="x"/onerror=boese()>"#,
             r#"<img src="x"onerror="boese()">"#,
-            r#"<a onclick="boese()"href="https://ok.de">k</a>"#,
+            r#"<a onclick="boese()"href="https://ok.example">k</a>"#,
             r#"<a on/click=x onclick=boese()>k</a>"#,
             "<img\tsrc=x\tonerror=boese()>",
             "<img\nsrc=x\nonerror=boese()>",
@@ -1169,8 +1169,8 @@ mod tests {
     #[test]
     fn harmless_tags_stay_byte_identical() {
         for raw in [
-            r#"<a title="x>y" href="https://beispiel.de/?a=1&amp;b=2">k</a>"#,
-            r#"<a title='x<y' href='mailto:a@beispiel.de'>k</a>"#,
+            r#"<a title="x>y" href="https://beispiel.example/?a=1&amp;b=2">k</a>"#,
+            r#"<a title='x<y' href='mailto:a@beispiel.example'>k</a>"#,
             r#"<p class=MsoNormal style='margin:0cm;font-family:"Calibri",sans-serif'>Text<o:p></o:p></p>"#,
             r#"<img src="cid:image001.png@01D" alt="Logo > Text" width=100 height="40" border=0>"#,
             r##"<a href="#oben">hoch</a> <a href="/relativ">r</a> <a href="tel:+49301234">t</a>"##,
@@ -1179,7 +1179,7 @@ mod tests {
     class="spalte">a</td>"#,
             "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\"><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Rechnung &amp; Lieferung</title><style type=\"text/css\">a[title=\"<b>\"] > b { color: red }</style></head><body><p>a < b, 3>2</p><br/><hr /></body></html>",
             "<p>Preis: 5 < 7 &lt; 9</p><p>x<3</p>",
-            r#"<a title="Anmeldung onclick" href="https://online.de">on</a>"#,
+            r#"<a title="Anmeldung onclick" href="https://online.example">on</a>"#,
             r#"<div data-only="1" class="online">online</div>"#,
         ] {
             assert_eq!(sanitize(raw), raw);

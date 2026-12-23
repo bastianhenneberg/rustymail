@@ -107,12 +107,15 @@ async fn headers_arrive_decoded() {
         .iter()
         .find(|k| k.subject.starts_with("Re: ") && k.subject.contains("Grünflächenpflege"))
         .expect("the reply to the offer is missing");
-    assert_eq!(response.in_reply_to.as_deref(), Some("erste@beispiel.de"));
+    assert_eq!(
+        response.in_reply_to.as_deref(),
+        Some("erste@beispiel.example")
+    );
     assert!(
         response
             .references
             .iter()
-            .any(|r| r.contains("erste@beispiel.de")),
+            .any(|r| r.contains("erste@beispiel.example")),
         "References empty: {:?}",
         response.references
     );
@@ -240,10 +243,10 @@ async fn append_keeps_the_given_date() {
     // Deliberately WITHOUT a Date header: then the date the list shows is
     // solely the server's internaldate — and that is exactly what APPEND is
     // supposed to set. With a Date header the test would miss the point.
-    let raw_data = b"From: alt@beispiel.de\r\n\
+    let raw_data = b"From: alt@beispiel.example\r\n\
 To: test@localhost\r\n\
 Subject: Aus dem Archiv\r\n\
-Message-ID: <archiv-pruefung@beispiel.de>\r\n\
+Message-ID: <archiv-pruefung@beispiel.example>\r\n\
 \r\n\
 Eine alte Nachricht.\r\n";
 

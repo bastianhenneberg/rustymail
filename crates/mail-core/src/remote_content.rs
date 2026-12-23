@@ -5,7 +5,7 @@
 //! not for every mail.
 //!
 //! **A sender address is easily forged.** Without a check, the permission
-//! for `shop@beispiel.de` would also load the tracking pixels of anyone who
+//! for `shop@beispiel.example` would also load the tracking pixels of anyone who
 //! writes this address into the "Von". That is why the core decides per
 //! message what applies — the UI only asks:
 //!
@@ -115,8 +115,8 @@ impl Core {
     }
 }
 
-/// This is how an address is kept in the permission: "Shop@Beispiel.DE" and
-/// "shop@beispiel.de" are the same sender.
+/// This is how an address is kept in the permission: "Shop@Beispiel.EXAMPLE" and
+/// "shop@beispiel.example" are the same sender.
 fn normalized_address(address: &str) -> String {
     address.trim().to_lowercase()
 }

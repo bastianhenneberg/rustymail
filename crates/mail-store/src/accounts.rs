@@ -154,9 +154,9 @@ mod tests {
         AccountRow {
             id: id.to_owned(),
             label: format!("Postfach {id}"),
-            address: format!("{id}@beispiel.de"),
+            address: format!("{id}@beispiel.example"),
             protocol: "imap".to_owned(),
-            server_access_json: Some(r#"{"host":"mail.beispiel.de","port":993}"#.to_owned()),
+            server_access_json: Some(r#"{"host":"mail.beispiel.example","port":993}"#.to_owned()),
             keyring_id: Some(format!("konto:{id}:zugang")),
             last_checked_at: None,
             health: None,
@@ -173,7 +173,7 @@ mod tests {
         assert_eq!(store.accounts().expect("read").len(), 2);
         assert_eq!(
             store.account("a").expect("read").map(|k| k.address),
-            Some("a@beispiel.de".to_owned())
+            Some("a@beispiel.example".to_owned())
         );
 
         assert!(store.delete_account("a").expect("delete"));

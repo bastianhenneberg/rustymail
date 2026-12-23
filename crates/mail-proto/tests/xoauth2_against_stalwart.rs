@@ -17,7 +17,7 @@
 //! token, which requires a registered application at Google or Microsoft.
 //!
 //! ```sh
-//! RUSTYMAIL_IMAP_HOST=mail.example.de RUSTYMAIL_IMAP_USER=post@example.de \
+//! RUSTYMAIL_IMAP_HOST=mail.example.com RUSTYMAIL_IMAP_USER=post@example.com \
 //!   cargo test -p mail-proto --test xoauth2_against_stalwart -- --ignored
 //! ```
 

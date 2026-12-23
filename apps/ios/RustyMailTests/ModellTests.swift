@@ -151,8 +151,8 @@ struct SchreibenModellTests {
         await attrappe.aendern {
             $0.vorlage = ComposeTemplate(
                 accountId: "k", kind: .reply, draftId: "e1", signature: "-- \nAnna", htmlSignature: false, formatted: false, referenceLocalId: "n1",
-                to: [Address(name: "Bob", address: "b@x.de")], cc: [], subject: "Re: Hallo",
-                quote: Quote(from: Address(name: "Bob", address: "b@x.de"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> alt", document: ComposeDocument(blocks: [])),
+                to: [Address(name: "Bob", address: "b@x.example")], cc: [], subject: "Re: Hallo",
+                quote: Quote(from: Address(name: "Bob", address: "b@x.example"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> alt", document: ComposeDocument(blocks: [])),
                 attachments: []
             )
         }
@@ -163,7 +163,7 @@ struct SchreibenModellTests {
 
     @Test func vorlageFuelltDieMaske() async {
         let modell = await antwort()
-        #expect(modell.inhalt?.to == "Bob <b@x.de>")
+        #expect(modell.inhalt?.to == "Bob <b@x.example>")
         #expect(modell.inhalt?.subject == "Re: Hallo")
         #expect(modell.inhalt?.text.hasPrefix("\n\n-- \nAnna\n\nAm ") == true)
         #expect(modell.inhalt?.text.hasSuffix("> alt") == true)
@@ -264,7 +264,7 @@ struct SchreibenModellTests {
 
     @Test func entwurfFortsetzen() async {
         await attrappe.aendern {
-            $0.entwurf = Draft(id: "e9", state: 7, content: inhalt(an: "b@x.de", text: "Halb"), attachments: [], images: [],
+            $0.entwurf = Draft(id: "e9", state: 7, content: inhalt(an: "b@x.example", text: "Halb"), attachments: [], images: [],
                                  losesFormatting: false, sendingUnclearSince: nil)
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .entwurf(ordnerId: "k/Entwürfe", schluessel: "s"), pause: .milliseconds(10))

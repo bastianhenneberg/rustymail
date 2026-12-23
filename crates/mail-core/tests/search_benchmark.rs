@@ -116,7 +116,7 @@ fn search_per_keystroke_with_5000_mails() {
         .write_account(&AccountRow {
             id: "k1".into(),
             label: "Messung".into(),
-            address: "messung@beispiel.de".into(),
+            address: "messung@beispiel.example".into(),
             protocol: "imap".into(),
             server_access_json: None,
             keyring_id: None,
@@ -148,7 +148,7 @@ fn search_per_keystroke_with_5000_mails() {
             subject_normalized: subject.to_lowercase(),
             subject,
             from_name: Some(format!("{} {}", random.word(), random.word())),
-            from_address: format!("person{}@beispiel.de", position % 200),
+            from_address: format!("person{}@beispiel.example", position % 200),
             sent_at: position as i64 * 60_000,
             size: 2000,
             flags: String::new(),
@@ -164,7 +164,7 @@ fn search_per_keystroke_with_5000_mails() {
     for (id, text) in &texts {
         store.write_body(id, Some(text), None, b"").expect("body");
         store
-            .set_search_body(id, "Bauleitung bau@firma.de", text)
+            .set_search_body(id, "Bauleitung bau@firma.example", text)
             .expect("index");
     }
     println!(

@@ -178,8 +178,8 @@ async fn folder_with(purpose: &str, mails: &[(String, String)]) -> String {
     for (n, (subject, content)) in mails.iter().enumerate() {
         let at = 1_700_000_000 + n as i64 * 3_600;
         let raw = format!(
-            "From: Eva <eva@beispiel.de>\r\nTo: {USERNAME}@localhost\r\nSubject: {subject}\r\n\
-             Message-ID: <{path}-{n}@beispiel.de>\r\nDate: {}\r\nMIME-Version: 1.0\r\n{content}",
+            "From: Eva <eva@beispiel.example>\r\nTo: {USERNAME}@localhost\r\nSubject: {subject}\r\n\
+             Message-ID: <{path}-{n}@beispiel.example>\r\nDate: {}\r\nMIME-Version: 1.0\r\n{content}",
             mail_parser::DateTime::from_timestamp(at).to_rfc822()
         );
         device

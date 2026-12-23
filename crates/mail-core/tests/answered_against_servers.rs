@@ -107,7 +107,7 @@ impl Server {
         let date = chrono_date(at);
         let raw = format!(
             "From: Kunde <{}>\r\nTo: {}\r\nSubject: {subject}\r\nDate: {date}\r\n\
-             Message-ID: <{}@beispiel.de>\r\n\r\nWann kommen die Ziegel?\r\n",
+             Message-ID: <{}@beispiel.example>\r\n\r\nWann kommen die Ziegel?\r\n",
             self.customer,
             self.address,
             now.as_nanos(),

@@ -371,7 +371,7 @@ mod tests {
     fn foreign_fields_are_dropped() {
         let suggestion = validate(
             &Action::Reply { hint: None },
-            r#"{"antwort":"Gern.","ordner":"Bank","an":"x@böse.de","termin":{"titel":"t","beginn":"b"}}"#,
+            r#"{"antwort":"Gern.","ordner":"Bank","an":"x@böse.example","termin":{"titel":"t","beginn":"b"}}"#,
         )
         .expect("valid");
         assert_eq!(suggestion.reply.as_deref(), Some("Gern."));

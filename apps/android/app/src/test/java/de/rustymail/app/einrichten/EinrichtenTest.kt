@@ -37,20 +37,20 @@ class EinrichtenTest {
     @Test
     fun die_adresse_belegt_die_server_vor_bis_jemand_sie_selbst_eintraegt() {
         val leer = Kontoformular()
-        val eins = vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de"))
-        assertEquals("imap.beispiel.de", eins.imapHost)
-        assertEquals("smtp.beispiel.de", eins.smtpHost)
+        val eins = vorbelegen(leer, leer.copy(adresse = "lena@beispiel.example"))
+        assertEquals("imap.beispiel.example", eins.imapHost)
+        assertEquals("smtp.beispiel.example", eins.smtpHost)
         // Weitergetippt: zieht mit.
-        val zwei = vorbelegen(eins, eins.copy(adresse = "lena@beispiel.org"))
-        assertEquals("imap.beispiel.org", zwei.imapHost)
+        val zwei = vorbelegen(eins, eins.copy(adresse = "lena@example.org"))
+        assertEquals("imap.example.org", zwei.imapHost)
         // Selbst eingetragen: bleibt.
         val eigen = zwei.copy(imapHost = "mail.example.net")
-        assertEquals("mail.example.net", vorbelegen(eigen, eigen.copy(adresse = "lena@x.de")).imapHost)
+        assertEquals("mail.example.net", vorbelegen(eigen, eigen.copy(adresse = "lena@x.example")).imapHost)
         // Auch nicht, wenn die Adresse beim Korrigieren kurz kein @ hat
         // (so auf dem Emulator gefunden: der eigene Server war danach leer).
         val ohneAt = vorbelegen(eigen, eigen.copy(adresse = "lena"))
         assertEquals("mail.example.net", ohneAt.imapHost)
-        assertEquals("mail.example.net", vorbelegen(ohneAt, ohneAt.copy(adresse = "lena@y.de")).imapHost)
+        assertEquals("mail.example.net", vorbelegen(ohneAt, ohneAt.copy(adresse = "lena@y.example")).imapHost)
     }
 
     @Test

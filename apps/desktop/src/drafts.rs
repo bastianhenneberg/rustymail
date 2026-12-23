@@ -972,7 +972,7 @@ mod tests {
             account_id: "k".into(),
             kind: ComposeKind::New,
             reference_local_id: None,
-            to: "a@b.de".into(),
+            to: "a@b.example".into(),
             cc: String::new(),
             bcc: String::new(),
             subject: "B".into(),

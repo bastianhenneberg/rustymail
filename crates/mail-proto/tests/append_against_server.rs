@@ -56,7 +56,7 @@ fn unique_tag() -> u128 {
 /// A mail with `lines` lines of text of 75 bytes each.
 fn mail(message_id: &str, lines: usize) -> Vec<u8> {
     let mut raw = format!(
-        "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: {message_id}\r\n\
+        "From: a@beispiel.example\r\nTo: b@beispiel.example\r\nSubject: {message_id}\r\n\
          Message-ID: <{message_id}>\r\nDate: Mon, 21 Dec 2026 10:00:00 +0000\r\n\r\nHallo\r\n"
     )
     .into_bytes();
@@ -96,7 +96,7 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
         other_device
             .append(
                 "INBOX",
-                &mail(&format!("aussen-{ch}-{number}@beispiel.de"), 0),
+                &mail(&format!("aussen-{ch}-{number}@beispiel.example"), 0),
                 0,
                 &[],
             )
@@ -106,7 +106,7 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         let before = count(&other_device, path).await;
-        let own = mail(&format!("eigen-{ch}-{number}@beispiel.de"), 0);
+        let own = mail(&format!("eigen-{ch}-{number}@beispiel.example"), 0);
         device
             .append(path, &own, 0, &[])
             .await
@@ -132,7 +132,7 @@ async fn an_aborted_command_does_not_spoil_the_next_append() {
     other_device
         .append(
             "INBOX",
-            &mail(&format!("gross-{ch}@beispiel.de"), 55_000),
+            &mail(&format!("gross-{ch}@beispiel.example"), 55_000),
             0,
             &[],
         )
@@ -162,7 +162,7 @@ async fn an_aborted_command_does_not_spoil_the_next_append() {
         aborted += 1;
 
         let before = count(&other_device, &target).await;
-        let own = mail(&format!("nach-abbruch-{ch}-{timeout}@beispiel.de"), 0);
+        let own = mail(&format!("nach-abbruch-{ch}-{timeout}@beispiel.example"), 0);
         let result = device.append(&target, &own, 0, &[]).await;
         let after = count(&other_device, &target).await;
         assert!(

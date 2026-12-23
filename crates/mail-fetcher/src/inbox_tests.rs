@@ -126,7 +126,7 @@ fn header(id: &str, number: u32) -> Headers {
         references: Vec::new(),
         subject: format!("Mail {number}"),
         from_name: None,
-        from: "eva@x.de".into(),
+        from: "eva@x.example".into(),
         to: Vec::new(),
         cc: Vec::new(),
         sent_at: i64::from(number),

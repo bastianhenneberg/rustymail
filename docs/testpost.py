@@ -35,17 +35,17 @@ def sende(betreff, von, text, message_id, in_reply_to=None, referenzen=None, anh
 if __name__ == "__main__":
     sende(
         "Angebot für Grünflächenpflege — Rückfrage",
-        "kunde@beispiel.de",
+        "kunde@beispiel.example",
         "Guten Tag,\n\nkönnen Sie das Angebot anpassen?\n\nViele Grüße",
-        "<erste@beispiel.de>",
+        "<erste@beispiel.example>",
     )
     sende(
         "Re: Angebot für Grünflächenpflege — Rückfrage",
-        "kollege@beispiel.de",
+        "kollege@beispiel.example",
         "Mache ich bis morgen.",
-        "<zweite@beispiel.de>",
-        in_reply_to="<erste@beispiel.de>",
-        referenzen=["<erste@beispiel.de>"],
+        "<zweite@beispiel.example>",
+        in_reply_to="<erste@beispiel.example>",
+        referenzen=["<erste@beispiel.example>"],
     )
     # Eine Mail VON der Testadresse an sich selbst: Nur so landet eine
     # Antwort darauf wieder im eigenen Posteingang und lässt sich prüfen.
@@ -53,13 +53,13 @@ if __name__ == "__main__":
         "Notiz an mich",
         "test@localhost",
         "Nicht vergessen.",
-        "<vierte@beispiel.de>",
+        "<vierte@beispiel.example>",
     )
     sende(
         "Rechnung 2026-1147",
-        "buchhaltung@beispiel.de",
+        "buchhaltung@beispiel.example",
         "Anbei die Rechnung.",
-        "<dritte@beispiel.de>",
+        "<dritte@beispiel.example>",
         anhang=True,
     )
     print("Testpost eingeliefert")

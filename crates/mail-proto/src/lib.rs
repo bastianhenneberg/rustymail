@@ -49,7 +49,7 @@ pub struct ServerAccess {
     pub auth_method: AuthMethod,
     /// Where mail is sent. A separate setting, because outgoing and incoming
     /// servers live on different hosts at almost every provider
-    /// (`imap.example.de` vs. `smtp.example.de`) — and at some on
+    /// (`imap.example.com` vs. `smtp.example.com`) — and at some on
     /// different ports of the same host.
     pub send: Option<OutgoingServer>,
 }

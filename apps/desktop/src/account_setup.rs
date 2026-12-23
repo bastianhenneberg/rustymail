@@ -371,7 +371,7 @@ pub(crate) mod tests {
     fn without_port_the_usual_one_for_the_encryption_applies() {
         for (tls_mode, port) in [("", 993), ("tls", 993), ("starttls", 143)] {
             let text = format!(
-                "adresse=a@b.de\nprotokoll=imap\nhost=b.de\nverschluesselung={tls_mode}\npasswort=x\n"
+                "adresse=a@b.example\nprotokoll=imap\nhost=b.example\nverschluesselung={tls_mode}\npasswort=x\n"
             );
             let draft = form_from(&text)
                 .expect("readable")

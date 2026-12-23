@@ -270,7 +270,7 @@ mod tests {
             messages: vec![
                 Message {
                     sender_name: Some("Eva Klein".into()),
-                    sender_address: "eva@beispiel.de".into(),
+                    sender_address: "eva@beispiel.example".into(),
                     date_ms: 1_798_207_380_000,
                     subject: "Angebot".into(),
                     text: text.into(),
@@ -279,7 +279,7 @@ mod tests {
                 },
                 Message {
                     sender_name: None,
-                    sender_address: "ich@beispiel.de".into(),
+                    sender_address: "ich@beispiel.example".into(),
                     date_ms: 1_798_210_000_000,
                     subject: "Re: Angebot".into(),
                     text: "Danke, ich sehe es mir an.".into(),
@@ -296,11 +296,15 @@ mod tests {
             request(&Action::Summarize, &mail("Hallo, anbei das Angebot."), ID).expect("request");
         assert!(request.user.starts_with(&format!("<<<MAIL-{ID}>>>\n")));
         assert!(request.user.ends_with(&format!("\n<<<ENDE-MAIL-{ID}>>>")));
-        assert!(request.user.contains("Von: Eva Klein <eva@beispiel.de>\n"));
         assert!(
             request
                 .user
-                .contains("Von: <ich@beispiel.de> (vom Konto selbst)\n")
+                .contains("Von: Eva Klein <eva@beispiel.example>\n")
+        );
+        assert!(
+            request
+                .user
+                .contains("Von: <ich@beispiel.example> (vom Konto selbst)\n")
         );
         assert!(
             request

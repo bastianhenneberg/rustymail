@@ -16,7 +16,7 @@
 //! submission path on 587.
 //!
 //! ```sh
-//! RUSTYMAIL_SMTP_HOST=mail.example.de \
+//! RUSTYMAIL_SMTP_HOST=mail.example.com \
 //!   cargo test -p mail-proto --test starttls_against_stalwart -- --ignored
 //! ```
 
@@ -33,7 +33,7 @@ fn backend(port: u16, tls_mode: TlsMode) -> ImapBackend {
         // The inbox is not touched here; only the sending path is checked.
         host: host.clone(),
         port: 993,
-        username: "probe@beispiel.de".to_owned(),
+        username: "probe@beispiel.example".to_owned(),
         secret: "egal".to_owned(),
         tls_mode: TlsMode::Tls,
         auth_method: AuthMethod::Password,
@@ -54,7 +54,11 @@ async fn starttls_upgrades_and_fails_only_at_login() {
     let backend = backend(25, TlsMode::Starttls);
 
     let error = backend
-        .send(b"", "probe@beispiel.de", &["ziel@beispiel.de".to_owned()])
+        .send(
+            b"",
+            "probe@beispiel.example",
+            &["ziel@beispiel.example".to_owned()],
+        )
         .await
         .expect_err("without a login it has to fail");
 
@@ -76,7 +80,11 @@ async fn implicit_tls_on_a_plaintext_port_fails_visibly() {
     let backend = backend(25, TlsMode::Tls);
 
     let error = backend
-        .send(b"", "probe@beispiel.de", &["ziel@beispiel.de".to_owned()])
+        .send(
+            b"",
+            "probe@beispiel.example",
+            &["ziel@beispiel.example".to_owned()],
+        )
         .await
         .expect_err("implicit TLS on a plaintext port cannot work");
 

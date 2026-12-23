@@ -20,7 +20,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-const USERNAME: &str = "ich@example.de";
+const USERNAME: &str = "ich@example.com";
 const SECRET: &str = "Streng-geheim-4711";
 
 type Transcript = Arc<Mutex<Vec<u8>>>;

@@ -59,12 +59,12 @@ class AbschottungTest {
 
     @Test
     fun inline_bilder_kommen_aus_der_nachricht_auch_ohne_zustimmung() {
-        val html = Abschottung.vorbereiten("""<img src="cid:logo@firma.de">""", fremdeErlaubt = false)
-        assertTrue(html, html.contains("https://cid.rustymail.invalid/logo%40firma.de"))
-        val antwort = antwort("https://cid.rustymail.invalid/logo%40firma.de")
+        val html = Abschottung.vorbereiten("""<img src="cid:logo@firma.example">""", fremdeErlaubt = false)
+        assertTrue(html, html.contains("https://cid.rustymail.invalid/logo%40firma.example"))
+        val antwort = antwort("https://cid.rustymail.invalid/logo%40firma.example")
         assertEquals(200, antwort.status)
         assertEquals("image/png", antwort.medientyp)
-        assertEquals(listOf("cid:logo@firma.de"), gefragt)
+        assertEquals(listOf("cid:logo@firma.example"), gefragt)
     }
 
     @Test

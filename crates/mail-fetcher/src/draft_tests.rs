@@ -85,28 +85,37 @@ fn the_action_is_in_the_message_id() {
 
 #[test]
 fn foreign_header_lines_smuggle_in_none_of_their_own() {
-    assert_eq!(single_line("Offer\r\nBcc: x@y.de"), "Offer  Bcc: x@y.de");
-    assert_eq!(clean_reference("<m1@b.de>").as_deref(), Some("m1@b.de"));
-    assert_eq!(clean_reference("m1@b.de>\r\nBcc: x@y.de"), None);
+    assert_eq!(
+        single_line("Offer\r\nBcc: x@y.example"),
+        "Offer  Bcc: x@y.example"
+    );
+    assert_eq!(
+        clean_reference("<m1@b.example>").as_deref(),
+        Some("m1@b.example")
+    );
+    assert_eq!(clean_reference("m1@b.example>\r\nBcc: x@y.example"), None);
     assert_eq!(clean_reference(" "), None);
 }
 
 #[test]
 fn a_draft_only_with_a_usable_recipient_and_text() {
     let to = |address: &str| Address {
-        name: Some("Eva\r\nBcc: x@y.de".into()),
+        name: Some("Eva\r\nBcc: x@y.example".into()),
         address: address.into(),
     };
-    let (good, malicious) = ([to("eva@x.de")], [to("eva@x.de>\r\nBcc: x@y.de")]);
+    let (good, malicious) = (
+        [to("eva@x.example")],
+        [to("eva@x.example>\r\nBcc: x@y.example")],
+    );
     let reply = Reply {
         action_id: "a1",
         from_name: None,
-        from_address: "me@x.de",
+        from_address: "me@x.example",
         to: &good,
         subject: "Appointment",
         text: "Fine.",
         signature: Some("Bastian"),
-        in_reply_to: Some("<m1@b.de>"),
+        in_reply_to: Some("<m1@b.example>"),
         references: &[],
         date: 1_797_000_000_000,
     };

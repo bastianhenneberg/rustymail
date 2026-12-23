@@ -427,7 +427,7 @@ class GespraechScreenTest {
         freigabe: RemoteContentPermission,
         erlaubt: Boolean,
     ) {
-        bilder.stand.value = mapOf("n1" to RemoteContentState("n1", "shop@beispiel.de", freigabe))
+        bilder.stand.value = mapOf("n1" to RemoteContentState("n1", "shop@beispiel.example", freigabe))
         if (erlaubt) bilder.erlauben("n1")
         zeigen(nachricht("n1", mitHtml("""<img src="https://tracker.example/p.gif">""")))
     }
@@ -436,8 +436,8 @@ class GespraechScreenTest {
     fun neben_bilder_laden_steht_immer_von_diesem_absender() {
         fremdeMail(RemoteContentPermission.NOT_ALLOWED, erlaubt = false)
         compose.onNodeWithText("Bilder laden").assertExists()
-        compose.onNodeWithText("Immer von shop@beispiel.de laden").performScrollTo().performClick()
-        assertEquals(listOf("shop@beispiel.de" to true), freigegeben)
+        compose.onNodeWithText("Immer von shop@beispiel.example laden").performScrollTo().performClick()
+        assertEquals(listOf("shop@beispiel.example" to true), freigegeben)
     }
 
     @Test
@@ -445,7 +445,7 @@ class GespraechScreenTest {
         fremdeMail(RemoteContentPermission.ALLOWED, erlaubt = true)
         compose.onNodeWithText("Bilder laden").assertDoesNotExist()
         compose.onNodeWithText("Nicht mehr automatisch laden").performScrollTo().performClick()
-        assertEquals(listOf("shop@beispiel.de" to false), freigegeben)
+        assertEquals(listOf("shop@beispiel.example" to false), freigegeben)
     }
 
     @Test

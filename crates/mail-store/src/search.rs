@@ -465,7 +465,7 @@ mod tests {
                 .write_account(&AccountRow {
                     id: account.into(),
                     label: "Test".into(),
-                    address: format!("{account}@beispiel.de"),
+                    address: format!("{account}@beispiel.example"),
                     protocol: "imap".into(),
                     server_access_json: None,
                     keyring_id: None,
@@ -495,7 +495,7 @@ mod tests {
             subject: subject.into(),
             subject_normalized: subject.to_lowercase(),
             from_name: Some("Jürgen Weiß".into()),
-            from_address: format!("absender{remote_id}@beispiel.de"),
+            from_address: format!("absender{remote_id}@beispiel.example"),
             sent_at: at,
             size: 1,
             flags: String::new(),
@@ -592,7 +592,7 @@ mod tests {
         store
             .set_search_body(
                 "k1/INBOX/1",
-                "Bauleitung <bau@firma.de>",
+                "Bauleitung <bau@firma.example>",
                 "Die Ziegel kommen Montag.\nViele Grüße",
             )
             .expect("index");

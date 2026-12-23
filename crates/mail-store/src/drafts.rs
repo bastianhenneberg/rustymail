@@ -832,7 +832,7 @@ mod tests {
             .write_account(&AccountRow {
                 id: "k1".into(),
                 label: "Test".into(),
-                address: "test@beispiel.de".into(),
+                address: "test@beispiel.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,
@@ -878,7 +878,7 @@ mod tests {
                 subject: "Angebot".into(),
                 subject_normalized: "angebot".into(),
                 from_name: None,
-                from_address: "test@beispiel.de".into(),
+                from_address: "test@beispiel.example".into(),
                 sent_at: 5,
                 size: 1,
                 flags: "entwurf,gelesen".into(),

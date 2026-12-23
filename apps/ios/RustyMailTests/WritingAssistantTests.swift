@@ -16,9 +16,9 @@ struct WritingAssistantTests {
             $0.assistantSource = .anthropic(model: "claude-sonnet-5-5")
             $0.vorlage = ComposeTemplate(
                 accountId: "k", kind: .reply, draftId: "e1", signature: "-- \nAnna", htmlSignature: false, formatted: formatted,
-                referenceLocalId: "n1", to: [Address(name: "Bob", address: "b@x.de")], cc: [], subject: "Re: Hallo",
+                referenceLocalId: "n1", to: [Address(name: "Bob", address: "b@x.example")], cc: [], subject: "Re: Hallo",
                 quote: Quote(
-                    from: Address(name: "Bob", address: "b@x.de"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> Wircklich?",
+                    from: Address(name: "Bob", address: "b@x.example"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> Wircklich?",
                     document: composeDocumentFromHtml(html: "<p>Wircklich?</p>")
                 ),
                 attachments: []

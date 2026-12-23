@@ -145,8 +145,8 @@ async fn append_mails(device: &ImapBackend, path: &str, numbers: impl Iterator<I
     for n in numbers {
         let at = 1_700_000_000 + i64::from(n) * 3_600;
         let raw = format!(
-            "From: Eva <eva@beispiel.de>\r\nTo: {USERNAME}@localhost\r\nSubject: Mail {n}\r\n\
-             Message-ID: <{path}-{n}@beispiel.de>\r\nDate: {}\r\n\r\nText {n}\r\n",
+            "From: Eva <eva@beispiel.example>\r\nTo: {USERNAME}@localhost\r\nSubject: Mail {n}\r\n\
+             Message-ID: <{path}-{n}@beispiel.example>\r\nDate: {}\r\n\r\nText {n}\r\n",
             mail_parser::DateTime::from_timestamp(at).to_rfc822()
         );
         device

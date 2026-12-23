@@ -946,7 +946,7 @@ mod tests {
     async fn account(core: &Core) -> String {
         core.create_account(NewAccount {
             label: "Test".into(),
-            address: "ich@beispiel.de".into(),
+            address: "ich@beispiel.example".into(),
             sender_name: None,
             protocol: MailProtocol::Imap,
             connection: ConnectionSettings {
@@ -972,9 +972,9 @@ mod tests {
             account_id: account_id.into(),
             kind: ComposeKind::New,
             reference_local_id: None,
-            to: "Max Muster <max@beispiel.de>, Ev".into(),
+            to: "Max Muster <max@beispiel.example>, Ev".into(),
             cc: String::new(),
-            bcc: "geheim@beispiel.de".into(),
+            bcc: "geheim@beispiel.example".into(),
             subject: "Angebot".into(),
             text: text.into(),
             with_signature: false,
@@ -997,12 +997,12 @@ mod tests {
                 account_id: account_id.into(),
                 folder_id,
                 server_id: uid.into(),
-                message_id: Some(format!("m{uid}@beispiel.de")),
+                message_id: Some(format!("m{uid}@beispiel.example")),
                 thread_key: format!("t{uid}"),
                 subject: "Frage".into(),
                 subject_normalized: "frage".into(),
                 from_name: None,
-                from_address: "kunde@beispiel.de".into(),
+                from_address: "kunde@beispiel.example".into(),
                 sent_at: 1_797_000_000_000,
                 size: 1,
                 flags: String::new(),
@@ -1018,8 +1018,8 @@ mod tests {
         id
     }
 
-    const WITH_ATTACHMENT: &str = "From: kunde@beispiel.de\nTo: ich@beispiel.de\nSubject: Frage\n\
-        Message-ID: <m1@beispiel.de>\nReferences: <m0@beispiel.de>\nMIME-Version: 1.0\n\
+    const WITH_ATTACHMENT: &str = "From: kunde@beispiel.example\nTo: ich@beispiel.example\nSubject: Frage\n\
+        Message-ID: <m1@beispiel.example>\nReferences: <m0@beispiel.example>\nMIME-Version: 1.0\n\
         Content-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nHallo\n\
         --x\nContent-Type: application/pdf; name=a.pdf\n\
         Content-Disposition: attachment; filename=a.pdf\n\nPDF\n--x--\n";
@@ -1110,8 +1110,8 @@ mod tests {
             .expect("archived");
 
         let response = core.draft_row("a").expect("reply");
-        assert_eq!(response.in_reply_to.as_deref(), Some("m1@beispiel.de"));
-        assert_eq!(read_chain(&response.chain_json), ["m0@beispiel.de"]);
+        assert_eq!(response.in_reply_to.as_deref(), Some("m1@beispiel.example"));
+        assert_eq!(read_chain(&response.chain_json), ["m0@beispiel.example"]);
         assert!(
             !response.has_attachment,
             "whoever replies sends nothing back"
@@ -1157,9 +1157,9 @@ mod tests {
             &account_id,
             "Drafts",
             "5",
-            "From: ich@beispiel.de\nTo: \"Muster, Max\" <max@beispiel.de>\n\
-             Bcc: chef@beispiel.de\nSubject: Re: Frage\nIn-Reply-To: <m1@beispiel.de>\n\
-             References: <m0@beispiel.de> <m1@beispiel.de>\nMIME-Version: 1.0\n\
+            "From: ich@beispiel.example\nTo: \"Muster, Max\" <max@beispiel.example>\n\
+             Bcc: chef@beispiel.example\nSubject: Re: Frage\nIn-Reply-To: <m1@beispiel.example>\n\
+             References: <m0@beispiel.example> <m1@beispiel.example>\nMIME-Version: 1.0\n\
              Content-Type: text/html; charset=utf-8\n\n<p>Guten <b>Tag</b></p>\n",
         );
         let folder_id = format!("{account_id}/Drafts");
@@ -1172,8 +1172,8 @@ mod tests {
             .open_draft(folder_id.clone(), "t5".into())
             .await
             .expect("open");
-        assert_eq!(pending.content.to, "\"Muster, Max\" <max@beispiel.de>");
-        assert_eq!(pending.content.bcc, "chef@beispiel.de");
+        assert_eq!(pending.content.to, "\"Muster, Max\" <max@beispiel.example>");
+        assert_eq!(pending.content.bcc, "chef@beispiel.example");
         assert_eq!(pending.content.kind, ComposeKind::Reply);
         assert!(pending.content.text.contains("Guten Tag"));
         // Since #11452 the formatting is kept (before: lost).
@@ -1186,7 +1186,7 @@ mod tests {
                 .any(|run| run.bold && run.text == "Tag")
         );
         let row = core.draft_row(&pending.id).expect("row");
-        assert_eq!(row.in_reply_to.as_deref(), Some("m1@beispiel.de"));
+        assert_eq!(row.in_reply_to.as_deref(), Some("m1@beispiel.example"));
 
         // Opening alone changes nothing, and a second time it is the same one.
         assert!(
@@ -1205,18 +1205,18 @@ mod tests {
     #[tokio::test]
     async fn the_server_copy_comes_back_unchanged() {
         let text = "Grüße,\n  eingerückt  \n\n.\nFrom hier\n-- \nBastian\n\n> Zitat";
-        let to = compose::valid_addresses("Max <max@beispiel.de>, halb");
-        let blind = compose::valid_addresses("chef@beispiel.de");
+        let to = compose::valid_addresses("Max <max@beispiel.example>, halb");
+        let blind = compose::valid_addresses("chef@beispiel.example");
         let raw = compose::build_with_id(
             &compose::Outcome {
                 from_name: None,
-                from_address: "ich@beispiel.de",
+                from_address: "ich@beispiel.example",
                 to: &to,
                 cc: &[],
                 bcc: &blind,
                 subject: "Übersicht",
                 text,
-                reference: Some("m1@beispiel.de"),
+                reference: Some("m1@beispiel.example"),
                 references: &[],
                 attachments: &[],
                 sent_at: 1_797_000_000_000,
@@ -1231,9 +1231,9 @@ mod tests {
         let read = read_draft(&raw).expect("read");
         assert_eq!(read.fields.text, text);
         assert_eq!(read.fields.subject, "Übersicht");
-        assert_eq!(read.fields.to, "Max <max@beispiel.de>");
-        assert_eq!(read.fields.bcc, "chef@beispiel.de");
-        assert_eq!(read.reply_to_id.as_deref(), Some("m1@beispiel.de"));
+        assert_eq!(read.fields.to, "Max <max@beispiel.example>");
+        assert_eq!(read.fields.bcc, "chef@beispiel.example");
+        assert_eq!(read.reply_to_id.as_deref(), Some("m1@beispiel.example"));
         assert!(read.fields.html.is_none());
     }
 
@@ -1399,8 +1399,8 @@ mod tests {
                 .expect("read")
                 .is_none()
         );
-        let text = "Danke!\n\nAm 13.12.2026 um 10:00 schrieb k@beispiel.de:\n> Hallo";
-        let to = compose::valid_addresses("max@beispiel.de");
+        let text = "Danke!\n\nAm 13.12.2026 um 10:00 schrieb k@beispiel.example:\n> Hallo";
+        let to = compose::valid_addresses("max@beispiel.example");
         let attachments = vec![Attachment {
             file_name: "angebot.pdf".into(),
             media_type: "application/pdf".into(),
@@ -1409,7 +1409,7 @@ mod tests {
         let raw = compose::build_with_id(
             &compose::Outcome {
                 from_name: None,
-                from_address: "ich@beispiel.de",
+                from_address: "ich@beispiel.example",
                 to: &to,
                 cc: &[],
                 bcc: &[],
@@ -1527,7 +1527,7 @@ mod tests {
                 item("zweitens"),
                 ComposeBlock::paragraph(vec![
                     Run {
-                        link: Some("https://peppermint.de".into()),
+                        link: Some("https://peppermint.example".into()),
                         ..Run::text("unsere Seite")
                     },
                     Run::text(" "),
@@ -1546,7 +1546,7 @@ mod tests {
             account_id: account_id.into(),
             kind: ComposeKind::New,
             reference_local_id: None,
-            to: "max@beispiel.de".into(),
+            to: "max@beispiel.example".into(),
             cc: String::new(),
             bcc: String::new(),
             subject: "Formatiert".into(),
@@ -1573,7 +1573,7 @@ mod tests {
         compose::build_with_id(
             &compose::Outcome {
                 from_name: None,
-                from_address: "ich@beispiel.de",
+                from_address: "ich@beispiel.example",
                 to: &to,
                 cc: &[],
                 bcc: &[],
@@ -1703,7 +1703,7 @@ mod tests {
         for part in [
             "<b>Welt</b>",
             "<li>erstens",
-            "<a href=\"https://peppermint.de\">unsere Seite</a>",
+            "<a href=\"https://peppermint.example\">unsere Seite</a>",
             &format!("src=\"cid:{image_cid}\""),
             &format!("cid:{logo_cid}"),
         ] {
@@ -1715,7 +1715,7 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(
             text.contains(
-                "Hallo Welt\n- erstens\n- zweitens\nunsere Seite <https://peppermint.de> [diagramm]\n\n-- \nBastian · Peppermint"
+                "Hallo Welt\n- erstens\n- zweitens\nunsere Seite <https://peppermint.example> [diagramm]\n\n-- \nBastian · Peppermint"
             ),
             "{text:?}"
         );
@@ -1759,7 +1759,7 @@ mod tests {
             "9",
             &source
                 .replace("\r\n", "\n")
-                .replace("entwurf.f.1@rustymail", "fremd.1@beispiel.de"),
+                .replace("entwurf.f.1@rustymail", "fremd.1@beispiel.example"),
         );
         let again = core
             .open_draft(format!("{account_id}/Drafts"), local_id)
@@ -1794,8 +1794,8 @@ mod tests {
             &account_id,
             "INBOX",
             "3",
-            "From: kunde@beispiel.de\nTo: ich@beispiel.de\nSubject: Angebot\n\
-             Message-ID: <h1@beispiel.de>\nMIME-Version: 1.0\n\
+            "From: kunde@beispiel.example\nTo: ich@beispiel.example\nSubject: Angebot\n\
+             Message-ID: <h1@beispiel.example>\nMIME-Version: 1.0\n\
              Content-Type: text/html; charset=utf-8\n\n\
              <p>Bitte <b>bis Freitag</b>:</p><ul><li>Preis</li><li>Termin</li></ul>\
              <table><tr><td>Zeile</td></tr></table><script>alert(1)</script>\
@@ -1809,7 +1809,7 @@ mod tests {
         let document = compose_document::quote_document(
             true,
             template.signature.clone(),
-            "Am 15.12.2026 um 10:00 schrieb kunde@beispiel.de:".into(),
+            "Am 15.12.2026 um 10:00 schrieb kunde@beispiel.example:".into(),
             quote.document.clone(),
         );
         let start = document.quote_start();
