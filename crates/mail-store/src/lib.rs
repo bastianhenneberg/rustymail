@@ -34,7 +34,8 @@ pub use drafts::{
 };
 pub use list::{ListCursor, ListFilter, SenderInfo, TimeOrder};
 pub use messages::{
-    AttachmentRow, FlagState, FolderSyncState, MessageDetail, MessageRow, ThreadRow,
+    AttachmentRow, FlagState, FolderSyncState, MessageDetail, MessagePlace, MessageRow,
+    ThreadMessage, ThreadRow,
 };
 pub use queue::{Job, MAX_ATTEMPTS};
 pub use search::{SearchRow, expression, search_form, search_terms};

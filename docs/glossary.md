@@ -97,6 +97,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Flagge::Gelesen / Markiert / Beantwortet / Weitergeleitet / Entwurf / Gelöscht / Eigen | Seen / Flagged / Answered / Forwarded / Draft / Deleted / Keyword | IMAP system flags (`\Seen`, `\Flagged`, …). |
 | gelesen / ungelesen | seen / unread | `seen` for the flag, `unread` for counts (Thunderbird). |
 | markiert | flagged | |
+| beantwortet | answered | the flag, and `ThreadSummary.answered`: the last message from somebody else has a reply (`answered.rs`). English UI text: “Replied”. |
 | Schlüsselwort | keyword | IMAP keyword |
 | Flaggenstand | FlagState | |
 | Anhang, Anhänge | Attachment, attachments | |

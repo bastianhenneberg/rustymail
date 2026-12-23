@@ -118,6 +118,10 @@ pub struct ThreadSummary {
     pub count: u32,
     pub unread: bool,
     pub flagged: bool,
+    /// The last message from somebody else already has a reply, from here or
+    /// from any other mail program (`answered.rs`).
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
+    pub answered: bool,
     pub has_attachment: bool,
     /// Snoozed until when, if snoozed.
     pub snoozed_until: Option<i64>,

@@ -7266,6 +7266,7 @@ mod tests {
                 count: 1,
                 unread: false,
                 flagged: false,
+                answered: false,
                 has_attachment: false,
                 snoozed_until: None,
                 sender_avatar: None,

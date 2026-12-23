@@ -150,12 +150,14 @@ impl Core {
         Ok(done.len() as u32)
     }
 
-    /// Sets images, names and the count including "Gesendet" on search hits.
+    /// Sets images, names, "answered" and the count including "Gesendet" on
+    /// search hits.
     pub(crate) fn with_correspondents(&self, mut hits: Vec<SearchHit>) -> Result<Vec<SearchHit>> {
         for hit in &mut hits {
             let correspondents = self.correspondents(&hit.folder_id, &hit.row.thread_id)?;
             hit.row.sender_avatar = correspondents.image;
             hit.row.participants = correspondents.names;
+            hit.row.answered = self.is_answered(&hit.folder_id, &hit.row.thread_id)?;
             hit.row.count =
                 self.count_with_sent(&hit.folder_id, &hit.row.thread_id, hit.row.count)?;
         }
