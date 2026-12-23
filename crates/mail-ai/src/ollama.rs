@@ -48,6 +48,13 @@ const MIN_CONTEXT: u32 = 8_192;
 /// [`mail_assistant::MAX_MAIL_TEXT_CHARS`] German characters (42,000 tokens
 /// with qwen3:8b) and the answer. Costs memory, therefore not simply the
 /// maximum of the model. If the model itself holds less, Ollama lowers it.
+///
+/// Do not lower it without a reason: slow but complete beats silently cut.
+/// Measured on a shared GPU with about 7 GB free (23.12.2026), 8,192 against
+/// this size: qwen3:8b loads in 3.1 s against 4.0 s and writes 100 against 22
+/// tokens per second (Ollama lowers it to the model's 40,960); gemma3:12b
+/// loads in 4.4 s against 4.6 s and writes 19 against 13. Only threads above
+/// roughly 85,000 characters pay that; ordinary mails stay at 8,192.
 const MAX_CONTEXT: u32 = 49_152;
 
 /// Room for the answer, including what the model thinks before it.
