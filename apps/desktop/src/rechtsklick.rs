@@ -55,18 +55,19 @@ pub(crate) fn ziel_waehlen(geklickt: &str, auswahl: Vec<String>) -> Vec<String> 
 }
 
 /// Was das Menü über sein Ziel wissen muss, gelesen beim Öffnen.
+/// Also read by the selection bar (`multi_select.rs`).
 #[derive(Debug, Default)]
-struct Stand {
+pub(crate) struct Stand {
     /// Eines der Gespräche ist ungelesen → „Als gelesen markieren".
-    ungelesen: bool,
+    pub(crate) ungelesen: bool,
     /// Alle sind markiert → „Markierung entfernen".
-    markiert: bool,
-    archiv: Option<String>,
+    pub(crate) markiert: bool,
+    pub(crate) archiv: Option<String>,
     /// Kennung und Anzeigename — der Name steht in der Quittung.
-    spam: Option<(String, String)>,
-    papierkorb: Option<String>,
+    pub(crate) spam: Option<(String, String)>,
+    pub(crate) papierkorb: Option<String>,
     /// Wohin „Verschieben nach" führen kann: (Kennung, Anzeigename).
-    ablageorte: Vec<(String, String)>,
+    pub(crate) ablageorte: Vec<(String, String)>,
 }
 
 /// Der Ordner zur Rolle — außer es ist der, aus dem das Ziel kommt.
@@ -111,7 +112,7 @@ impl Postfach {
             .is_some_and(|(_, ordner, thread)| ziel.enthaelt(&ordner, &thread))
     }
 
-    fn menuestand(&self, ziel: &Ziel) -> Stand {
+    pub(crate) fn menuestand(&self, ziel: &Ziel) -> Stand {
         let in_liste = self.gewaehlter_ordner.as_deref() == Some(ziel.ordner_id.as_str());
         let zeilen: Vec<_> = self
             .threads
@@ -229,6 +230,28 @@ fn eintrag(
         })
 }
 
+/// One entry per folder `ziel` can be moved to — for the context menu and
+/// the selection bar.
+pub(crate) fn move_entries(
+    mut menue: PopupMenu,
+    postfach: &WeakEntity<Postfach>,
+    ziel: &Ziel,
+    orte: &[(String, String)],
+) -> PopupMenu {
+    for (id, name) in orte {
+        let (ziel, id, name) = (ziel.clone(), id.clone(), name.clone());
+        menue = menue.item(eintrag(
+            name.clone(),
+            Symbol::Folder,
+            postfach,
+            move |dies, window, cx| {
+                dies.ablegen(ziel.clone(), id.clone(), name.clone(), window, cx)
+            },
+        ));
+    }
+    menue.scrollable(true).max_h(px(420.0))
+}
+
 fn menue_bauen(
     menue: PopupMenu,
     postfach: WeakEntity<Postfach>,
@@ -340,20 +363,7 @@ fn menue_bauen(
             "Verschieben nach",
             window,
             cx,
-            move |mut menue, _window, _cx| {
-                for (id, name) in &orte {
-                    let (ziel, id, name) = (ziel.clone(), id.clone(), name.clone());
-                    menue = menue.item(eintrag(
-                        name.clone(),
-                        Symbol::Folder,
-                        &postfach,
-                        move |dies, window, cx| {
-                            dies.ablegen(ziel.clone(), id.clone(), name.clone(), window, cx)
-                        },
-                    ));
-                }
-                menue.scrollable(true).max_h(px(420.0))
-            },
+            move |menue, _window, _cx| move_entries(menue, &postfach, &ziel, &orte),
         )
     };
 

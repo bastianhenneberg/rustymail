@@ -101,6 +101,8 @@ pub(crate) struct Zuletzt {
     /// sofort wieder, nicht erst nach dem Abgleich.
     zeilen: Vec<ThreadZeile>,
     text: String,
+    /// How many conversations were asked for; the receipt may count fewer.
+    requested: usize,
 }
 
 #[derive(Default)]
@@ -108,7 +110,7 @@ pub(crate) struct Ziehen {
     /// Ausgewählte Gespräche (Thread-Kennungen) des gezeigten Ordners.
     pub(crate) auswahl: Vec<String>,
     /// Wo ein Umschalt-Klick den Bereich beginnt.
-    anker: Option<String>,
+    pub(crate) anker: Option<String>,
     zuletzt: Option<Zuletzt>,
     zuletzt_stand: u64,
     _ausblenden: Option<Task<()>>,
@@ -139,23 +141,7 @@ impl Postfach {
         let tasten = ereignis.modifiers();
 
         if tasten.control || tasten.platform {
-            let auswahl = &mut self.ablage.auswahl;
-            // Die erste Strg-Wahl nimmt das offene Gespräch mit: Wer eines
-            // liest und ein zweites dazunimmt, meint beide.
-            if auswahl.is_empty()
-                && let Some(offen) = &self.gewaehltes_gespraech
-                && *offen != id
-                && self.threads.iter().any(|zeile| zeile.thread_id == *offen)
-            {
-                auswahl.push(offen.clone());
-            }
-            if let Some(stelle) = auswahl.iter().position(|wahl| *wahl == id) {
-                auswahl.remove(stelle);
-            } else {
-                auswahl.push(id.clone());
-            }
-            self.ablage.anker = Some(id);
-            cx.notify();
+            self.toggle_row(stelle, cx);
             return;
         }
 
@@ -289,7 +275,7 @@ impl Postfach {
             n => format!("{n} verschoben nach „{name}“"),
         };
         self.hinweis = None;
-        let stand = self.zuletzt_beginnen(zeilen, text);
+        let stand = self.zuletzt_beginnen(zeilen, text, anzahl);
         cx.notify();
 
         let Ziel {
@@ -344,7 +330,7 @@ impl Postfach {
             (_, n) => format!("{n} in den Papierkorb gelegt"),
         };
         self.hinweis = None;
-        let stand = self.zuletzt_beginnen(zeilen, text);
+        let stand = self.zuletzt_beginnen(zeilen, text, thread_ids.len());
         cx.notify();
 
         self.im_kern(
@@ -399,7 +385,7 @@ impl Postfach {
             n => format!("{n} schlummern bis {wann}"),
         };
         self.hinweis = None;
-        let stand = self.zuletzt_beginnen(zeilen, text);
+        let stand = self.zuletzt_beginnen(zeilen, text, thread_ids.len());
         cx.notify();
 
         self.im_kern(
@@ -414,12 +400,18 @@ impl Postfach {
         );
     }
 
-    fn zuletzt_beginnen(&mut self, zeilen: Vec<ThreadZeile>, text: String) -> u64 {
+    fn zuletzt_beginnen(
+        &mut self,
+        zeilen: Vec<ThreadZeile>,
+        text: String,
+        requested: usize,
+    ) -> u64 {
         self.ablage.zuletzt_stand += 1;
         self.ablage.zuletzt = Some(Zuletzt {
             quittung: None,
             zeilen,
             text,
+            requested,
         });
         self.ablage._ausblenden = None;
         self.ablage.zuletzt_stand
@@ -440,6 +432,12 @@ impl Postfach {
                     return;
                 }
                 if let Some(zuletzt) = self.ablage.zuletzt.as_mut() {
+                    // The core skips what is gone already: „2 von 3 …“.
+                    zuletzt.text = crate::multi_select::partial_text(
+                        &zuletzt.text,
+                        quittung.gespraeche as usize,
+                        zuletzt.requested,
+                    );
                     if quittung.ohne_kennung > 0 {
                         zuletzt.text.push_str(&format!(
                             " ({} ohne Message-ID lassen sich nicht zurückholen)",
@@ -565,49 +563,6 @@ impl Postfach {
                         .text_color(theme.background)
                         .on_click(cx.listener(|dies, _, _window, cx| {
                             dies.ablage.zuletzt = None;
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// Über der Liste, solange mehrere gewählt sind.
-    pub(crate) fn auswahl_kopf(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let anzahl = self.auswahl_in_liste().len();
-        if anzahl == 0 {
-            return None;
-        }
-        let theme = cx.theme();
-        Some(
-            h_flex()
-                .h(px(crate::KOPFHOEHE))
-                .flex_shrink_0()
-                .px_4()
-                .gap_2()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .bg(theme.list_active)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(match anzahl {
-                            1 => "1 Gespräch gewählt".to_owned(),
-                            n => format!("{n} Gespräche gewählt"),
-                        }),
-                )
-                .child(self.schlummer_knopf("schlummern-auswahl", true, cx))
-                .child(
-                    Button::new("auswahl-aufheben")
-                        .ghost()
-                        .xsmall()
-                        .icon(Symbol::X)
-                        .tooltip("Auswahl aufheben")
-                        .on_click(cx.listener(|dies, _, _window, cx| {
-                            dies.ablage.auswahl.clear();
                             cx.notify();
                         })),
                 )

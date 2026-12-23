@@ -69,6 +69,7 @@ mod lesetext;
 mod listenwahl;
 mod mailschrift;
 mod markieren;
+mod multi_select;
 mod rechtsklick;
 mod signatur;
 mod tresor;
@@ -507,6 +508,18 @@ fn postfach_tasten() -> Vec<KeyBinding> {
         KeyBinding::new(
             strg!("z"),
             Rueckgaengig,
+            Some("Postfach && !Input && !Schreibfeld"),
+        ),
+        // Multi-select (#11780): Delete for the selection or the open one,
+        // Ctrl+A for the whole list.
+        KeyBinding::new(
+            "delete",
+            multi_select::DeleteThreads,
+            Some("Postfach && !Input && !Schreibfeld"),
+        ),
+        KeyBinding::new(
+            strg!("a"),
+            multi_select::SelectAllThreads,
             Some("Postfach && !Input && !Schreibfeld"),
         ),
     ]
@@ -3065,13 +3078,25 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
+            // One failure does not stop the others (#11780).
             async move {
+                let mut results = Vec::new();
                 for thread_id in thread_ids {
-                    kern.gelesen_setzen(ordner_id.clone(), thread_id, gelesen)
-                        .await
-                        .map_err(|fehler| fehler.to_string())?;
+                    results.push(
+                        kern.gelesen_setzen(ordner_id.clone(), thread_id, gelesen)
+                            .await
+                            .map_err(|fehler| fehler.to_string()),
+                    );
                 }
-                Ok(())
+                let outcome = multi_select::BatchOutcome::from_results(results);
+                match outcome.notice(if gelesen {
+                    "als gelesen markiert"
+                } else {
+                    "als ungelesen markiert"
+                }) {
+                    Some(notice) => Err(notice),
+                    None => Ok(()),
+                }
             },
             move |dies, ergebnis, window, cx| {
                 if offen_dabei {
@@ -3106,13 +3131,25 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
+            // One failure does not stop the others (#11780).
             async move {
+                let mut results = Vec::new();
                 for thread_id in thread_ids {
-                    kern.markieren(ordner_id.clone(), thread_id, markiert)
-                        .await
-                        .map_err(|fehler| fehler.to_string())?;
+                    results.push(
+                        kern.markieren(ordner_id.clone(), thread_id, markiert)
+                            .await
+                            .map_err(|fehler| fehler.to_string()),
+                    );
                 }
-                Ok(())
+                let outcome = multi_select::BatchOutcome::from_results(results);
+                match outcome.notice(if markiert {
+                    "markiert"
+                } else {
+                    "nicht mehr markiert"
+                }) {
+                    Some(notice) => Err(notice),
+                    None => Ok(()),
+                }
             },
             Self::flagge_gesetzt,
         );
@@ -3130,6 +3167,10 @@ impl Postfach {
             Err(grund) => {
                 tracing::warn!(%grund, "Flagge nicht gesetzt");
                 self.hinweis = Some(grund);
+                // Some may have gone through (#11780): show the real state,
+                // not the one the list assumed.
+                self.ordner_auffrischen(window, cx);
+                self.liste_nachladen(window, cx);
             }
         }
     }
@@ -3890,6 +3931,9 @@ impl Render for Postfach {
                 // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
                 if dies.verweis_frage.take().is_some() {
                     cx.notify();
+                } else if !dies.ablage.auswahl.is_empty() {
+                    dies.ablage.auswahl.clear();
+                    cx.notify();
                 } else if dies.suchergebnis.is_none() && dies.listenwahl.gefiltert() {
                     dies.filtern(Default::default(), window, cx);
                 } else {
@@ -3904,6 +3948,12 @@ impl Render for Postfach {
             .on_action(
                 cx.listener(|dies, _: &Rueckgaengig, window, cx| dies.rueckgaengig(window, cx)),
             )
+            .on_action(cx.listener(|dies, _: &multi_select::DeleteThreads, window, cx| {
+                dies.delete_threads(window, cx)
+            }))
+            .on_action(cx.listener(|dies, _: &multi_select::SelectAllThreads, _window, cx| {
+                dies.select_all_threads(cx)
+            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             // Die Einstellungen haben ihre eigene Navigation (#11742).
@@ -4343,7 +4393,7 @@ impl Postfach {
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
             // Bei einer Auswahl tritt ihre Leiste an die Stelle des Kopfs —
             // gleich hoch, damit keine Zeile unter dem Zeiger wegrutscht.
-            .child(match self.auswahl_kopf(cx) {
+            .child(match self.selection_bar(cx) {
                 Some(auswahl) => auswahl,
                 None => kopf.into_any_element(),
             })
@@ -4564,6 +4614,8 @@ impl Postfach {
             || self.zeile_ist_maske(&thread.thread_id);
         let ausgewaehlt = self.ist_ausgewaehlt(&thread.thread_id);
         let gezogen = self.gezogen_fuer(stelle);
+        // Selected: a checkmark in place of the sender circle (#11780).
+        let kreis = self.sender_or_check(stelle, thread.absenderbild.as_ref(), ausgewaehlt, cx);
         let theme = cx.theme();
 
         // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
@@ -4588,16 +4640,15 @@ impl Postfach {
             .overflow_hidden()
             .border_b_1()
             .border_color(theme.border.opacity(0.5))
+            // Selected rows show a checkmark (#11780); the old left border
+            // shifted the text and coloured the row lines.
             .when(offen || ausgewaehlt, |zeile| zeile.bg(theme.list_active))
-            .when(ausgewaehlt, |zeile| {
-                zeile.border_l_2().border_color(theme.list_active_border)
-            })
             .when(!offen && !ausgewaehlt, |zeile| {
                 zeile.hover(|stil| stil.bg(theme.list_hover))
             })
             .cursor_pointer()
             .child(punkt)
-            .child(absenderbild::absenderkreis(thread.absenderbild.as_ref(), theme))
+            .child(kreis)
             .child(
                 v_flex()
                     .flex_1()
@@ -4692,8 +4743,18 @@ impl Postfach {
     /// liess sie auf einem breiten Schirm schmal stehen, während daneben
     /// Platz lag (Bastian, 14.12.2026).
     fn spalte_gespraech(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ist_markiert = self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert);
-        let ist_ungelesen = self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen);
+        // With the open one in a selection, the toolbar acts on all of them
+        // (#11780) and shows their state.
+        let (ist_markiert, ist_ungelesen) = match self.toolbar_target() {
+            Some(ziel) if ziel.thread_ids.len() > 1 => {
+                let stand = self.menuestand(&ziel);
+                (stand.markiert, stand.ungelesen)
+            }
+            _ => (
+                self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert),
+                self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen),
+            ),
+        };
         let betreff = self.gespraechsbetreff().unwrap_or_default().to_owned();
 
         // Antworten in der Leiste meint die letzte aufgeklappte Nachricht —
@@ -4752,7 +4813,7 @@ impl Postfach {
             .child(
                 werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
                     |dies, _, window, cx| {
-                        if let Some(ziel) = dies.ziel_offen() {
+                        if let Some(ziel) = dies.toolbar_target() {
                             dies.wegraeumen(Ordnerrolle::Archiv, ziel, window, cx)
                         }
                     },
@@ -4761,7 +4822,7 @@ impl Postfach {
             .child(
                 werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
                     |dies, _, window, cx| {
-                        if let Some(ziel) = dies.ziel_offen() {
+                        if let Some(ziel) = dies.toolbar_target() {
                             dies.wegraeumen(Ordnerrolle::Papierkorb, ziel, window, cx)
                         }
                     },
@@ -4784,7 +4845,7 @@ impl Postfach {
                     },
                 )
                 .on_click(cx.listener(move |dies, _, window, cx| {
-                    if let Some(ziel) = dies.ziel_offen() {
+                    if let Some(ziel) = dies.toolbar_target() {
                         dies.gelesen_setzen(ist_ungelesen, ziel, window, cx)
                     }
                 })),
@@ -4803,7 +4864,7 @@ impl Postfach {
                         "Markieren"
                     })
                     .on_click(cx.listener(move |dies, _, window, cx| {
-                        if let Some(ziel) = dies.ziel_offen() {
+                        if let Some(ziel) = dies.toolbar_target() {
                             dies.markieren(!ist_markiert, ziel, window, cx)
                         }
                     })),
@@ -6943,7 +7004,7 @@ mod tests {
     /// dem Mac erst dort (`secondary-f`, 18.12.2026).
     #[test]
     fn jede_taste_laesst_sich_binden() {
-        assert_eq!(postfach_tasten().len(), 4);
+        assert_eq!(postfach_tasten().len(), 6);
         assert!(editor::tasten().len() >= 45);
         assert_eq!(
             strg!("f"),
