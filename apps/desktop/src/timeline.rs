@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use chrono::{Datelike, Local, NaiveDate, TimeZone, Weekday};
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -39,10 +39,12 @@ pub(crate) enum TimeOrder {
 
 impl TimeOrder {
     /// The choices as the settings show them.
-    pub(crate) const ALL: [(TimeOrder, &'static str); 2] = [
-        (TimeOrder::OldestFirst, "Älteste zuerst"),
-        (TimeOrder::NewestFirst, "Neueste zuerst"),
-    ];
+    pub(crate) fn all() -> [(TimeOrder, &'static str); 2] {
+        [
+            (TimeOrder::OldestFirst, mail_texts::sort_oldest_first()),
+            (TimeOrder::NewestFirst, mail_texts::sort_newest_first()),
+        ]
+    }
 
     pub(crate) fn file(data_dir: &str) -> PathBuf {
         Path::new(data_dir).join("time_order")
@@ -197,40 +199,67 @@ pub(crate) fn day_name(milliseconds: i64) -> String {
 
 fn day_name_at(date: NaiveDate, today: NaiveDate) -> String {
     if date == today {
-        return "Heute".into();
+        return mail_texts::today().into();
     }
     if today.pred_opt() == Some(date) {
-        return "Gestern".into();
+        return mail_texts::yesterday().into();
     }
-    const WEEKDAYS: [&str; 7] = [
-        "Montag",
-        "Dienstag",
-        "Mittwoch",
-        "Donnerstag",
-        "Freitag",
-        "Samstag",
-        "Sonntag",
-    ];
-    const MONTHS: [&str; 12] = [
-        "Januar",
-        "Februar",
-        "März",
-        "April",
-        "Mai",
-        "Juni",
-        "Juli",
-        "August",
-        "September",
-        "Oktober",
-        "November",
-        "Dezember",
-    ];
-    let weekday = WEEKDAYS[date.weekday().num_days_from_monday() as usize];
-    let month = MONTHS[date.month0() as usize];
+    let weekday = weekday_name(date.weekday());
+    let month = month_name(date.month());
     if date.year() == today.year() {
-        format!("{weekday}, {}. {month}", date.day())
+        mail_texts::day_heading(weekday, date.day().into(), month)
     } else {
-        format!("{weekday}, {}. {month} {}", date.day(), date.year())
+        mail_texts::day_heading_with_year(
+            weekday,
+            date.day().into(),
+            month,
+            u64::try_from(date.year()).unwrap_or_default(),
+        )
+    }
+}
+
+/// "Montag" in the language of the app.
+pub(crate) fn weekday_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => mail_texts::weekday_monday(),
+        Weekday::Tue => mail_texts::weekday_tuesday(),
+        Weekday::Wed => mail_texts::weekday_wednesday(),
+        Weekday::Thu => mail_texts::weekday_thursday(),
+        Weekday::Fri => mail_texts::weekday_friday(),
+        Weekday::Sat => mail_texts::weekday_saturday(),
+        Weekday::Sun => mail_texts::weekday_sunday(),
+    }
+}
+
+/// "Mo" in the language of the app — chrono only knows English.
+pub(crate) fn weekday_short(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Mon => mail_texts::weekday_short_monday(),
+        Weekday::Tue => mail_texts::weekday_short_tuesday(),
+        Weekday::Wed => mail_texts::weekday_short_wednesday(),
+        Weekday::Thu => mail_texts::weekday_short_thursday(),
+        Weekday::Fri => mail_texts::weekday_short_friday(),
+        Weekday::Sat => mail_texts::weekday_short_saturday(),
+        Weekday::Sun => mail_texts::weekday_short_sunday(),
+    }
+}
+
+/// "Januar" for 1, in the language of the app; empty outside 1–12.
+pub(crate) fn month_name(month: u32) -> &'static str {
+    match month {
+        1 => mail_texts::month_january(),
+        2 => mail_texts::month_february(),
+        3 => mail_texts::month_march(),
+        4 => mail_texts::month_april(),
+        5 => mail_texts::month_may(),
+        6 => mail_texts::month_june(),
+        7 => mail_texts::month_july(),
+        8 => mail_texts::month_august(),
+        9 => mail_texts::month_september(),
+        10 => mail_texts::month_october(),
+        11 => mail_texts::month_november(),
+        12 => mail_texts::month_december(),
+        _ => "",
     }
 }
 

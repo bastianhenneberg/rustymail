@@ -28,23 +28,28 @@ macro_rules! ctrl {
 }
 
 /// The same shortcut as it appears in the hint: "Strg+B" on Linux and
-/// Windows, "⌘B" on the Mac.
+/// Windows ("Ctrl+B" in English), "⌘B" on the Mac.
 #[cfg(not(target_os = "macos"))]
 macro_rules! shortcut {
     (shift $t:literal) => {
-        concat!("Strg+Umschalt+", $t)
+        format!(
+            "{}+{}+{}",
+            mail_texts::key_ctrl(),
+            mail_texts::key_shift(),
+            $t
+        )
     };
     ($t:literal) => {
-        concat!("Strg+", $t)
+        format!("{}+{}", mail_texts::key_ctrl(), $t)
     };
 }
 #[cfg(target_os = "macos")]
 macro_rules! shortcut {
     (shift $t:literal) => {
-        concat!("⇧⌘", $t)
+        String::from(concat!("⇧⌘", $t))
     };
     ($t:literal) => {
-        concat!("⌘", $t)
+        String::from(concat!("⌘", $t))
     };
 }
 
@@ -323,11 +328,13 @@ enum ColorMode {
 }
 
 impl ColorMode {
-    const ALL: [(ColorMode, &'static str); 3] = [
-        (ColorMode::Light, "Hell"),
-        (ColorMode::Dark, "Dunkel"),
-        (ColorMode::System, "Wie das System"),
-    ];
+    fn all() -> [(ColorMode, &'static str); 3] {
+        [
+            (ColorMode::Light, mail_texts::appearance_light()),
+            (ColorMode::Dark, mail_texts::appearance_dark()),
+            (ColorMode::System, mail_texts::appearance_system()),
+        ]
+    }
 
     fn word(self) -> &'static str {
         match self {
@@ -534,7 +541,7 @@ fn mac_menu(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus([Menu {
         name: "RustyMail".into(),
-        items: vec![MenuItem::action("RustyMail beenden", Quit)],
+        items: vec![MenuItem::action(mail_texts::quit_rustymail(), Quit)],
         disabled: false,
     }]);
     cx.on_window_closed(|cx, _| {
@@ -647,7 +654,7 @@ impl Fields {
             smtp_port: field("", false),
             jmap_session: field("", false),
             signature: cx.new(|cx| {
-                TextareaState::new(window, cx).placeholder("Viele Grüße\nVorname Nachname")
+                TextareaState::new(window, cx).placeholder(mail_texts::signature_placeholder())
             }),
         }
     }
@@ -775,21 +782,21 @@ impl Form {
             self.port
                 .trim()
                 .parse()
-                .map_err(|_| format!("„{}“ ist kein Port", self.port.trim()))?
+                .map_err(|_| mail_texts::not_a_port(self.port.trim()))?
         };
         let smtp_port: Option<u16> = match self.smtp_port.trim() {
             "" => None,
             text => Some(
                 text.parse()
-                    .map_err(|_| format!("„{text}“ ist kein SMTP-Port"))?,
+                    .map_err(|_| mail_texts::not_an_smtp_port(text))?,
             ),
         };
 
         if self.address.trim().is_empty() {
-            return Err("Ohne Adresse geht es nicht.".to_owned());
+            return Err(mail_texts::needs_address().to_owned());
         }
         if self.host.trim().is_empty() {
-            return Err("Ohne Server geht es nicht.".to_owned());
+            return Err(mail_texts::needs_server().to_owned());
         }
         let without_empty = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
         let jmap = self.protocol == MailProtocol::Jmap;
@@ -1001,9 +1008,9 @@ impl ComposeForm {
         let show_cc = !content.cc.is_empty();
         let show_bcc = !content.bcc.is_empty();
         let with_signature = content.with_signature;
-        let to = field(content.to, "Empfänger, durch Komma getrennt", window, cx);
+        let to = field(content.to, mail_texts::recipients_placeholder(), window, cx);
         let cc = field(content.cc, "", window, cx);
-        let bcc = field(content.bcc, "sieht sonst niemand", window, cx);
+        let bcc = field(content.bcc, mail_texts::bcc_placeholder(), window, cx);
         let subject = field(content.subject, "", window, cx);
         // The cursor is at the start — above signature and quote, where one
         // starts writing. Without a document it is a draft in "Nur Text" (or
@@ -1063,13 +1070,13 @@ fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Anhang".to_owned());
+            .unwrap_or_else(|| mail_texts::attachment().to_owned());
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         if size > mail_core::MAX_ATTACHMENTS {
-            error.push(format!(
-                "„{name}“ ist {} groß — mehr als {} MB nimmt der Versand nicht an.",
+            error.push(mail_texts::attachment_too_big_to_send(
+                &name,
                 size_readable(size),
-                mail_core::MAX_ATTACHMENTS / (1024 * 1024)
+                mail_core::MAX_ATTACHMENTS / (1024 * 1024),
             ));
             continue;
         }
@@ -1081,7 +1088,7 @@ fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
                 media_type: None,
                 content,
             }),
-            Err(reason) => error.push(format!("„{name}“ ließ sich nicht lesen: {reason}")),
+            Err(reason) => error.push(mail_texts::file_unreadable(&name, reason)),
         }
     }
     (files, error)
@@ -1122,22 +1129,26 @@ fn quote_header(kind: ComposeKind, quote: &mail_core::Quote) -> String {
     let date = Local
         .timestamp_millis_opt(quote.sent_at)
         .single()
-        .map(|time| time.format("%d.%m.%Y um %H:%M").to_string())
+        .map(|time| time.format(mail_texts::date_pattern_quote()).to_string())
         .unwrap_or_default();
     match kind {
         ComposeKind::Forward => {
-            let mut header = format!(
-                "---------- Weitergeleitete Nachricht ----------\nVon: {}\nDatum: {date}\nBetreff: {}\nAn: {}\n",
-                address_readable(&quote.from),
-                quote.subject,
-                address_field(&quote.to),
-            );
+            let mut header = [
+                mail_texts::forward_header().to_owned(),
+                mail_texts::forward_from(address_readable(&quote.from)),
+                mail_texts::forward_date(&date),
+                mail_texts::forward_subject(&quote.subject),
+                mail_texts::forward_to(address_field(&quote.to)),
+            ]
+            .join("\n");
+            header.push('\n');
             if !quote.cc.is_empty() {
-                header.push_str(&format!("Kopie: {}\n", address_field(&quote.cc)));
+                header.push_str(&mail_texts::forward_cc(address_field(&quote.cc)));
+                header.push('\n');
             }
             header
         }
-        _ => format!("Am {date} schrieb {}:", address_readable(&quote.from)),
+        _ => mail_texts::quote_attribution(&date, address_readable(&quote.from)),
     }
 }
 
@@ -1375,11 +1386,7 @@ impl Mailbox {
         };
 
         let search_field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(concat!(
-                "Suchen  (",
-                shortcut!("F"),
-                " oder /)"
-            ))
+            InputState::new(window, cx).placeholder(mail_texts::search_placeholder(shortcut!("F")))
         });
         let search = cx.subscribe_in(&search_field, window, |this, _field, event, window, cx| {
             match event {
@@ -1635,7 +1642,7 @@ impl Mailbox {
                     Err(error) => {
                         tracing::warn!(%error, "search on the server failed");
                         this.server_search = None;
-                        this.hint = Some(format!("Suche auf dem Server: {error}"));
+                        this.hint = Some(mail_texts::server_search_failed(error));
                     }
                 }
                 cx.notify();
@@ -1761,9 +1768,7 @@ impl Mailbox {
             .save_to(&notification::Notifications::file(&data_dir()))
         {
             tracing::warn!(%error, "notifications not saved");
-            self.hint = Some(format!(
-                "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::notifications_not_saved(error));
         }
         cx.notify();
     }
@@ -1878,9 +1883,7 @@ impl Mailbox {
             .apply(mode.resolved(window.appearance()), cx);
         if let Err(error) = mode.save() {
             tracing::warn!(%error, "appearance not saved");
-            self.hint = Some(format!(
-                "Darstellung gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::appearance_not_saved(error));
         }
         cx.notify();
     }
@@ -1894,9 +1897,7 @@ impl Mailbox {
         self.time_order = order;
         if let Err(error) = order.save_to(&timeline::TimeOrder::file(&data_dir())) {
             tracing::warn!(%error, "time order not saved");
-            self.hint = Some(format!(
-                "Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::time_order_not_saved(error));
         }
         cx.notify();
     }
@@ -1913,9 +1914,7 @@ impl Mailbox {
         schema.apply(self.color_mode.resolved(window.appearance()), cx);
         if let Err(error) = schema.save_to(&ColorScheme::file(&data_dir())) {
             tracing::warn!(%error, "color scheme not saved");
-            self.hint = Some(format!(
-                "Farbschema gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::color_scheme_not_saved(error));
         }
         cx.notify();
     }
@@ -1932,9 +1931,7 @@ impl Mailbox {
         }
         if let Err(error) = mail_font::save_to(&self.mail_font, &mail_font::file(&data_dir())) {
             tracing::warn!(%error, "mail font not saved");
-            self.hint = Some(format!(
-                "Schrift gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::mail_font_not_saved(error));
         }
         cx.notify();
     }
@@ -2257,7 +2254,7 @@ impl Mailbox {
                     // shown like any other error.
                     Err(error) => {
                         tracing::error!(%error, "core task aborted");
-                        this.hint = Some(format!("Interner Fehler: {error}"));
+                        this.hint = Some(mail_texts::internal_error(error));
                         this.loading = false;
                         this.thread_loading = false;
                         if let Some(compose_form) = this.compose.as_mut() {
@@ -2783,7 +2780,7 @@ impl Mailbox {
     ) {
         let (Some(core), Some(account_id)) = (self.core.clone(), self.selected_account.clone())
         else {
-            self.hint = Some("Erst ein Postfach wählen.".to_owned());
+            self.hint = Some(mail_texts::pick_mailbox_first().to_owned());
             cx.notify();
             return;
         };
@@ -2821,7 +2818,7 @@ impl Mailbox {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Anhängen".into()),
+            prompt: Some(mail_texts::attach().into()),
         });
         // The picker window belongs to this form, not to the next one.
         let meant = self
@@ -2836,7 +2833,7 @@ impl Mailbox {
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "file picker");
                     this.update(cx, |this, cx| {
-                        this.hint = Some(format!("Die Dateiauswahl ging nicht auf: {error}"));
+                        this.hint = Some(mail_texts::file_picker_failed(error));
                         cx.notify();
                     })
                     .ok();
@@ -2868,7 +2865,7 @@ impl Mailbox {
             return;
         }
         if compose_form.draft.hangs_on {
-            self.hint = Some("Die Anhänge werden noch gelesen.".to_owned());
+            self.hint = Some(mail_texts::attachments_still_reading().to_owned());
             cx.notify();
             return;
         }
@@ -2877,7 +2874,7 @@ impl Mailbox {
             &compose_form.text.read(cx).document().as_text(),
         ) && compose_form.kind != ComposeKind::Forward
         {
-            self.hint = Some("Die Nachricht ist leer.".to_owned());
+            self.hint = Some(mail_texts::message_empty().to_owned());
             cx.notify();
             return;
         }
@@ -2924,7 +2921,7 @@ impl Mailbox {
                     // Close the form only AFTER success. Whoever closes it
                     // before loses the text if the server rejects it.
                     this.compose = None;
-                    this.hint = Some("Gesendet.".to_owned());
+                    this.hint = Some(mail_texts::sent_done().to_owned());
                     if let (Some(list), Some(request)) = (list, asked)
                         && this.request_is_current(&request)
                         && !this.request_too_short(&request)
@@ -3045,9 +3042,9 @@ impl Mailbox {
                 }
                 let outcome = multi_select::BatchOutcome::from_results(results);
                 match outcome.notice(if seen {
-                    "als gelesen markiert"
+                    mail_texts::batch_marked_read()
                 } else {
-                    "als ungelesen markiert"
+                    mail_texts::batch_marked_unread()
                 }) {
                     Some(notice) => Err(notice),
                     None => Ok(()),
@@ -3098,9 +3095,9 @@ impl Mailbox {
                 }
                 let outcome = multi_select::BatchOutcome::from_results(results);
                 match outcome.notice(if flagged {
-                    "markiert"
+                    mail_texts::batch_flagged()
                 } else {
-                    "nicht mehr markiert"
+                    mail_texts::batch_unflagged()
                 }) {
                     Some(notice) => Err(notice),
                     None => Ok(()),
@@ -3181,7 +3178,7 @@ impl Mailbox {
             // So that Esc closes the prompt.
             window.focus(&self.focus_handle, cx);
         } else {
-            self.hint = Some(format!("„{target}“ wird nicht geöffnet."));
+            self.hint = Some(mail_texts::link_not_opened(&target));
         }
         cx.notify();
     }
@@ -3545,7 +3542,7 @@ impl Mailbox {
             move |this, result, _window, cx| match result {
                 Ok(target) => {
                     if save {
-                        this.hint = Some(format!("Gespeichert: {}", target.display()));
+                        this.hint = Some(mail_texts::saved_at_path(target.display()));
                     } else {
                         cx.open_with_system(&target);
                     }
@@ -3729,7 +3726,7 @@ impl Mailbox {
         };
         if account_id.is_none() && draft.secret.is_empty() {
             if let Some(settings) = self.settings.as_mut() {
-                settings.hint = Some("Ohne Passwort geht es nicht.".to_owned());
+                settings.hint = Some(mail_texts::needs_password().to_owned());
             }
             cx.notify();
             return;
@@ -3802,8 +3799,14 @@ impl Mailbox {
                         settings.check = Some(health);
                         let was_new = settings.account_id.is_none();
                         settings.account_id = Some(id.clone());
-                        settings.hint =
-                            Some(if was_new { "Angelegt." } else { "Gespeichert." }.to_owned());
+                        settings.hint = Some(
+                            if was_new {
+                                mail_texts::created()
+                            } else {
+                                mail_texts::saved_sentence_short()
+                            }
+                            .to_owned(),
+                        );
                         // The password is now in the keyring and has no
                         // business in the field any more.
                         this.fields
@@ -3848,7 +3851,7 @@ impl Mailbox {
                     this.threads.clear();
                     this.messages.clear();
                     this.settings = None;
-                    this.hint = Some("Konto entfernt.".to_owned());
+                    this.hint = Some(mail_texts::account_removed().to_owned());
                     this.load_accounts(window, cx);
                 }
                 Err(reason) => {
@@ -3933,11 +3936,7 @@ impl Mailbox {
         let mut list = v_flex().gap_4().px_2().pb_3();
 
         if self.accounts.is_empty() {
-            list = list.child(
-                div()
-                    .px_2()
-                    .child(quiet("Noch kein Konto eingerichtet.", cx)),
-            );
+            list = list.child(div().px_2().child(quiet(mail_texts::no_account_yet(), cx)));
         }
 
         for (index, account) in self.accounts.iter().enumerate() {
@@ -4023,7 +4022,7 @@ impl Mailbox {
                         Button::new(("neu-anmelden", index))
                             .outline()
                             .xsmall()
-                            .label("Neu anmelden")
+                            .label(mail_texts::log_in_again())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_settings(Some(id.clone()), window, cx)
                             })),
@@ -4081,7 +4080,7 @@ impl Mailbox {
             .page_row(
                 ElementId::from("einstellungen"),
                 Symbol::Settings,
-                "Einstellungen".to_owned(),
+                mail_texts::settings().to_owned(),
                 0,
                 is_open,
                 cx,
@@ -4099,7 +4098,7 @@ impl Mailbox {
             .primary()
             .w_full()
             .icon(Symbol::SquarePen)
-            .label("Neue E-Mail")
+            .label(mail_texts::new_email())
             .disabled(self.selected_account.is_none())
             .on_click(cx.listener(|this, _, window, cx| {
                 if this.settings.is_some() {
@@ -4208,7 +4207,7 @@ impl Mailbox {
             )
             .when(unread > 0, |header| {
                 header.child(
-                    quiet(format!("{unread} ungelesen"), cx)
+                    quiet(mail_texts::unread_count(unread as u64), cx)
                         .text_color(color_scheme::unread_count(cx.theme())),
                 )
             })
@@ -4234,9 +4233,9 @@ impl Mailbox {
                     .p_4()
                     .child(quiet(
                         if result.local_only {
-                            "Keine Treffer in den Mails, die hier liegen."
+                            mail_texts::no_hits_here()
                         } else {
-                            "Keine Treffer, auch nicht auf dem Server."
+                            mail_texts::no_hits_on_server_either()
                         },
                         cx,
                     ))
@@ -4269,14 +4268,13 @@ impl Mailbox {
                         .truncate()
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Suche"),
+                        .child(mail_texts::search()),
                 )
                 .child(quiet(
                     match count as u32 {
-                        0 => "keine Treffer".to_owned(),
-                        1 => "1 Treffer".to_owned(),
-                        SEARCH_HITS => format!("die neuesten {SEARCH_HITS}"),
-                        n => format!("{n} Treffer"),
+                        0 => mail_texts::no_hits().to_owned(),
+                        SEARCH_HITS => mail_texts::newest_hits(SEARCH_HITS.into()),
+                        n => mail_texts::hits(n.into()),
                     },
                     cx,
                 ));
@@ -4293,9 +4291,9 @@ impl Mailbox {
         }
 
         let empty = if self.selected_folder.is_none() {
-            Some("Kein Ordner gewählt.".to_owned())
+            Some(mail_texts::no_folder_chosen().to_owned())
         } else if self.loading {
-            Some("lädt…".to_owned())
+            Some(mail_texts::loading_short().to_owned())
         } else if self.list_length() == 0 {
             Some(list_options::empty_hint(
                 self.list_options.filter,
@@ -4362,7 +4360,7 @@ impl Mailbox {
         };
         if self.server_search.as_deref() == Some(result.query.as_str()) {
             return sidebar
-                .child(quiet("Suche auf dem Server …", cx))
+                .child(quiet(mail_texts::searching_on_server(), cx))
                 .into_any_element();
         }
         if result.local_only {
@@ -4372,16 +4370,16 @@ impl Mailbox {
                         .outline()
                         .xsmall()
                         .icon(Icon::new(Symbol::Search))
-                        .label("Auch auf dem Server suchen")
+                        .label(mail_texts::search_on_server())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.search_on_server(window, cx)),
                         ),
                 )
-                .child(quiet("oder Enter", cx))
+                .child(quiet(mail_texts::or_enter(), cx))
                 .into_any_element();
         }
         let text = if result.not_searched_folders.is_empty() {
-            "Auch auf dem Server gesucht.".to_owned()
+            mail_texts::searched_on_server().to_owned()
         } else {
             let names: Vec<String> = result
                 .not_searched_folders
@@ -4398,10 +4396,7 @@ impl Mailbox {
                         })
                 })
                 .collect();
-            format!(
-                "Auch auf dem Server gesucht — nicht in {}.",
-                names.join(", ")
-            )
+            mail_texts::searched_on_server_except(names.join(", "))
         };
         sidebar.child(quiet(text, cx)).into_any_element()
     }
@@ -4609,7 +4604,7 @@ impl Mailbox {
                                     .text_xs()
                                     .text_color(theme.warning)
                                     .child(Icon::new(Symbol::AlarmClock).xsmall())
-                                    .child(format!("bis {}", timestamp(until))),
+                                    .child(mail_texts::until(timestamp(until))),
                                 None => h_flex()
                                     .flex_shrink_0()
                                     .text_xs()
@@ -4720,7 +4715,7 @@ impl Mailbox {
             .child(reply(
                 "antworten",
                 Symbol::Reply,
-                "Antworten",
+                mail_texts::reply(),
                 ComposeKind::Reply,
                 cx,
             ))
@@ -4728,7 +4723,7 @@ impl Mailbox {
                 sidebar.child(reply(
                     "allen",
                     Symbol::ReplyAll,
-                    "Allen antworten",
+                    mail_texts::reply_all(),
                     ComposeKind::ReplyAll,
                     cx,
                 ))
@@ -4736,13 +4731,13 @@ impl Mailbox {
             .child(reply(
                 "weiterleiten",
                 Symbol::Forward,
-                "Weiterleiten",
+                mail_texts::forward(),
                 ComposeKind::Forward,
                 cx,
             ))
             .child(separator_line(cx))
             .child(
-                tool("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
+                tool("archivieren", Symbol::Archive, mail_texts::archive()).on_click(cx.listener(
                     |this, _, window, cx| {
                         if let Some(target) = this.toolbar_target() {
                             this.clear_away(FolderRole::Archive, target, window, cx)
@@ -4751,13 +4746,13 @@ impl Mailbox {
                 )),
             )
             .child(
-                tool("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
-                    |this, _, window, cx| {
+                tool("papierkorb", Symbol::Trash, mail_texts::move_to_trash()).on_click(
+                    cx.listener(|this, _, window, cx| {
                         if let Some(target) = this.toolbar_target() {
                             this.clear_away(FolderRole::Trash, target, window, cx)
                         }
-                    },
-                )),
+                    }),
+                ),
             )
             .child(self.snooze_button("schlummern", false, cx))
             .child(separator_line(cx))
@@ -4770,9 +4765,9 @@ impl Mailbox {
                         Symbol::Mail
                     },
                     if is_unread {
-                        "Als gelesen markieren"
+                        mail_texts::mark_read()
                     } else {
-                        "Als ungelesen markieren"
+                        mail_texts::mark_unread()
                     },
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -4790,9 +4785,9 @@ impl Mailbox {
                     })
                     .when(!is_flagged, |button| button.icon(Symbol::Star))
                     .tooltip(if is_flagged {
-                        "Markierung entfernen"
+                        mail_texts::unflag()
                     } else {
-                        "Markieren"
+                        mail_texts::flag()
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(target) = this.toolbar_target() {
@@ -4803,7 +4798,7 @@ impl Mailbox {
             .children(self.summarize_button(cx))
             .child(div().flex_1())
             .child(
-                tool("schliessen", Symbol::X, "Schließen")
+                tool("schliessen", Symbol::X, mail_texts::close())
                     .on_click(cx.listener(|this, _, _window, cx| this.back(cx))),
             );
 
@@ -4843,12 +4838,12 @@ impl Mailbox {
                     .px_8()
                     .child(quiet(
                         if self.thread_loading {
-                            "lädt…"
+                            mail_texts::loading_short()
                         } else {
                             // Not "lädt…": an empty result is a finding, not an
                             // intermediate state. Showing "lädt…" here forever makes
                             // the user wait for something that never comes.
-                            "Keine Nachrichten in diesem Gespräch."
+                            mail_texts::no_messages_in_thread()
                         },
                         cx,
                     ))
@@ -4961,11 +4956,13 @@ impl Mailbox {
                         let flagged =
                             in_original || gpui_kit::base::TextSelection::has_selection(window, cx);
                         let this = this.clone();
-                        menu.item(PopupMenuItem::new("Kopieren").disabled(!flagged).on_click(
-                            move |_, window, cx| {
-                                this.update(cx, |this, cx| this.copy(window, cx)).ok();
-                            },
-                        ))
+                        menu.item(
+                            PopupMenuItem::new(mail_texts::copy())
+                                .disabled(!flagged)
+                                .on_click(move |_, window, cx| {
+                                    this.update(cx, |this, cx| this.copy(window, cx)).ok();
+                                }),
+                        )
                     }),
             )
             // Below the prompt the status row would only be in the way.
@@ -5014,11 +5011,7 @@ impl Mailbox {
                     .gap_1p5()
                     .items_center()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if count == 1 {
-                        "1 ältere Nachricht".to_owned()
-                    } else {
-                        format!("{count} ältere Nachrichten")
-                    })
+                    .child(mail_texts::older_messages(count as u64))
                     .child(Icon::new(Symbol::ChevronDown).xsmall()),
             )
             .on_click(cx.listener(|this, _, _window, cx| {
@@ -5122,10 +5115,10 @@ impl Mailbox {
 
         let mut recipients = Vec::new();
         if !message.to.is_empty() {
-            recipients.push(format!("an {}", address_field(&message.to)));
+            recipients.push(mail_texts::to_recipients(address_field(&message.to)));
         }
         if !message.cc.is_empty() {
-            recipients.push(format!("Kopie {}", address_field(&message.cc)));
+            recipients.push(mail_texts::cc_line(address_field(&message.cc)));
         }
 
         // Text mails stay text, HTML mails are drawn. Which form it is, the
@@ -5137,9 +5130,9 @@ impl Mailbox {
             .ghost()
             .xsmall()
             .label(if self.original_view {
-                "Schlichte Ansicht"
+                mail_texts::plain_view()
             } else {
-                "Originalansicht"
+                mail_texts::original_view()
             })
             .on_click(cx.listener(|this, _, _window, cx| {
                 this.original_view = !this.original_view;
@@ -5283,7 +5276,7 @@ impl Mailbox {
                             tool(
                                 SharedString::from(format!("oeffnen-{position}-{index}")),
                                 Symbol::ExternalLink,
-                                "Öffnen",
+                                mail_texts::open(),
                             )
                             .xsmall()
                             .on_click(cx.listener(
@@ -5296,7 +5289,7 @@ impl Mailbox {
                             tool(
                                 SharedString::from(format!("speichern-{position}-{index}")),
                                 Symbol::Download,
-                                "In Downloads speichern",
+                                mail_texts::save_to_downloads(),
                             )
                             .xsmall()
                             .on_click(cx.listener(
@@ -5406,9 +5399,9 @@ impl Mailbox {
         }
         let target = self.messages.iter().find(|other| other.id == reference)?;
         Some(if target.from_me {
-            "auf deine Nachricht".to_owned()
+            mail_texts::in_reply_to_you().to_owned()
         } else {
-            format!("auf {}", name_or_address(&target.from))
+            mail_texts::in_reply_to(name_or_address(&target.from))
         })
     }
 
@@ -5428,13 +5421,8 @@ impl Mailbox {
             quote_fold.without_quote.is_some().then(|| {
                 let id = message.id.clone();
                 let text = match (history_open, quote_fold.quoted_count) {
-                    (true, _) => "Verlauf eingeblendet".to_owned(),
-                    (false, 1) => {
-                        "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch".to_owned()
-                    }
-                    (false, count) => format!(
-                        "{count} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
-                    ),
+                    (true, _) => mail_texts::history_shown().to_owned(),
+                    (false, count) => mail_texts::quoted_hidden_above(count as u64),
                 };
                 (
                     text,
@@ -5442,9 +5430,9 @@ impl Mailbox {
                         .outline()
                         .xsmall()
                         .label(if history_open {
-                            "Verlauf ausblenden"
+                            mail_texts::hide_history()
                         } else {
-                            "Verlauf zeigen"
+                            mail_texts::show_history()
                         })
                         .on_click(cx.listener(move |this, _, _window, cx| {
                             this.toggle_history(id.clone(), cx)
@@ -5459,14 +5447,14 @@ impl Mailbox {
             .map(|row| {
                 let id = message.id.clone();
                 (
-                    format!("Signatur wie zuvor: {row}"),
+                    mail_texts::signature_as_before(row),
                     Button::new(("signatur", position))
                         .outline()
                         .xsmall()
                         .label(if signature_open {
-                            "Signatur kürzen"
+                            mail_texts::shorten_signature()
                         } else {
-                            "Ganze Signatur"
+                            mail_texts::whole_signature()
                         })
                         .on_click(cx.listener(move |this, _, _window, cx| {
                             this.toggle_signature(id.clone(), cx)
@@ -5517,11 +5505,9 @@ impl Mailbox {
                 Symbol::ChevronDown
             })
             .label(if is_open {
-                "Zitat ausblenden".to_owned()
-            } else if rows == 1 {
-                "Zitat einblenden (1 Zeile)".to_owned()
+                mail_texts::hide_quote().to_owned()
             } else {
-                format!("Zitat einblenden ({rows} Zeilen)")
+                mail_texts::show_quote_rows(rows as u64)
             })
             .on_click(cx.listener(move |this, _, _window, cx| this.toggle_quotes(id.clone(), cx)))
             .into_any_element();
@@ -5603,7 +5589,7 @@ impl Mailbox {
             .child(button(
                 "antworten-an",
                 Symbol::Reply,
-                "Antworten",
+                mail_texts::reply(),
                 ComposeKind::Reply,
                 cx,
             ))
@@ -5611,7 +5597,7 @@ impl Mailbox {
                 sidebar.child(button(
                     "allen-an",
                     Symbol::ReplyAll,
-                    "Allen antworten",
+                    mail_texts::reply_all(),
                     ComposeKind::ReplyAll,
                     cx,
                 ))
@@ -5619,7 +5605,7 @@ impl Mailbox {
             .child(button(
                 "weiterleiten-an",
                 Symbol::Forward,
-                "Weiterleiten",
+                mail_texts::forward(),
                 ComposeKind::Forward,
                 cx,
             ))
@@ -5632,10 +5618,10 @@ impl Mailbox {
             return div().into_any_element();
         };
         let title = match compose_form.kind {
-            ComposeKind::New => "Neue E-Mail",
-            ComposeKind::Reply => "Antworten",
-            ComposeKind::ReplyAll => "Allen antworten",
-            ComposeKind::Forward => "Weiterleiten",
+            ComposeKind::New => mail_texts::new_email(),
+            ComposeKind::Reply => mail_texts::reply(),
+            ComposeKind::ReplyAll => mail_texts::reply_all(),
+            ComposeKind::Forward => mail_texts::forward(),
         };
         let sender = self
             .accounts
@@ -5667,7 +5653,7 @@ impl Mailbox {
                 match display {
                     drafts::Display::Stored => quiet(
                         match compose_form.draft.saved_at() {
-                            Some(at_time) => format!("Gespeichert · {at_time}"),
+                            Some(at_time) => mail_texts::saved_at_time(at_time),
                             None => display.text().to_owned(),
                         },
                         cx,
@@ -5679,14 +5665,14 @@ impl Mailbox {
                 }
             }))
             .child(
-                tool("anhaengen", Symbol::Paperclip, "Dateien anhängen")
+                tool("anhaengen", Symbol::Paperclip, mail_texts::attach_files())
                     .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
             )
             .child(
                 tool(
                     "maske-schliessen",
                     Symbol::X,
-                    "Schließen — bleibt in „Entwürfe“",
+                    mail_texts::close_stays_in_drafts(),
                 )
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close_compose(window, cx);
@@ -5699,11 +5685,11 @@ impl Mailbox {
                     .icon(Symbol::Send)
                     .loading(compose_form.running)
                     .label(if compose_form.running {
-                        "sendet…"
+                        mail_texts::sending_ellipsis()
                     } else {
-                        "Senden"
+                        mail_texts::send()
                     })
-                    .tooltip(concat!("Senden (", shortcut!("Enter"), ")"))
+                    .tooltip(mail_texts::send_with_shortcut(shortcut!("Enter")))
                     .on_click(cx.listener(|this, _, window, cx| this.send_compose(window, cx))),
             );
 
@@ -5713,17 +5699,20 @@ impl Mailbox {
                 self.sending_hint(cx)
                     .map(|hint| div().px_6().pt_4().child(hint)),
             )
-            .child(drafts::header_row("Von", cx).child(div().text_sm().child(sender)))
             .child(
-                drafts::header_row("An", cx)
+                drafts::header_row(mail_texts::from_label(), cx)
+                    .child(div().text_sm().child(sender)),
+            )
+            .child(
+                drafts::header_row(mail_texts::to_label(), cx)
                     .child(div().flex_1().child(drafts::header_field(&compose_form.to)))
                     .when(!compose_form.show_cc, |row| {
                         row.child(
                             Button::new("kopie-zeigen")
                                 .ghost()
                                 .xsmall()
-                                .label("Cc")
-                                .tooltip("Kopie an weitere Empfänger")
+                                .label(mail_texts::cc_label())
+                                .tooltip(mail_texts::cc_tooltip())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.show_header_row(true, window, cx)
                                 })),
@@ -5734,8 +5723,8 @@ impl Mailbox {
                             Button::new("blindkopie-zeigen")
                                 .ghost()
                                 .xsmall()
-                                .label("Bcc")
-                                .tooltip("Blindkopie — sieht sonst niemand")
+                                .label(mail_texts::bcc_label())
+                                .tooltip(mail_texts::bcc_tooltip())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.show_header_row(false, window, cx)
                                 })),
@@ -5744,13 +5733,13 @@ impl Mailbox {
             )
             .when(compose_form.show_cc, |content| {
                 content.child(
-                    drafts::header_row("Cc", cx)
+                    drafts::header_row(mail_texts::cc_label(), cx)
                         .child(div().flex_1().child(drafts::header_field(&compose_form.cc))),
                 )
             })
             .when(compose_form.show_bcc, |content| {
                 content.child(
-                    drafts::header_row("Bcc", cx).child(
+                    drafts::header_row(mail_texts::bcc_label(), cx).child(
                         div()
                             .flex_1()
                             .child(drafts::header_field(&compose_form.bcc)),
@@ -5758,7 +5747,7 @@ impl Mailbox {
                 )
             })
             .child(
-                drafts::header_row("Betreff", cx).child(
+                drafts::header_row(mail_texts::subject(), cx).child(
                     div()
                         .flex_1()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -5802,7 +5791,7 @@ impl Mailbox {
                             .ghost()
                             .xsmall()
                             .icon(Symbol::X)
-                            .tooltip("Entfernen")
+                            .tooltip(mail_texts::remove())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.remove_attachment(position, window, cx)
                             })),
@@ -5820,7 +5809,7 @@ impl Mailbox {
             .items_center()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(quiet(concat!(shortcut!("Enter"), " sendet"), cx).text_xs())
+            .child(quiet(mail_texts::shortcut_sends(shortcut!("Enter")), cx).text_xs())
             .child(div().flex_1())
             .child(self.compose_format_button(compose_form, cx))
             .child(
@@ -5828,7 +5817,7 @@ impl Mailbox {
                     .ghost()
                     .xsmall()
                     .icon(Symbol::Trash)
-                    .label("Verwerfen")
+                    .label(mail_texts::discard())
                     .on_click(cx.listener(|this, _, window, cx| this.discard_compose(window, cx))),
             );
 
@@ -6017,7 +6006,7 @@ impl Mailbox {
                 .h(px(120.0))
                 .px_8()
                 .py_3()
-                .child(quiet("Wird gezeichnet …".to_owned(), cx)),
+                .child(quiet(mail_texts::drawing_ellipsis(), cx)),
         };
         surface.into_any_element()
     }
@@ -6129,9 +6118,9 @@ impl Mailbox {
                             .into_any_element(),
                         None => {
                             let label = if old_result.trim().is_empty() {
-                                format!("[Bild: {}]", short(source))
+                                mail_texts::image_alt_marker(short(source))
                             } else {
-                                format!("[Bild: {old_result}]")
+                                mail_texts::image_alt_marker(old_result)
                             };
                             quiet(label, cx).into_any_element()
                         }
@@ -6215,7 +6204,7 @@ impl Mailbox {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Kein Gespräch ausgewählt"),
+                    .child(mail_texts::no_conversation_selected()),
             )
             .when_some(self.hint.clone(), |column, hint| {
                 column.child(div().max_w(px(480.0)).text_sm().child(hint))
@@ -6575,7 +6564,7 @@ fn timestamp_long(milliseconds: i64) -> String {
     Local
         .timestamp_millis_opt(milliseconds)
         .single()
-        .map(|time| time.format("%d.%m.%Y, %H:%M").to_string())
+        .map(|time| time.format(mail_texts::date_pattern_header()).to_string())
         .unwrap_or_default()
 }
 
@@ -6806,7 +6795,7 @@ fn you_mark(cx: &App) -> Div {
         .bg(theme.primary.opacity(0.12))
         .text_xs()
         .text_color(theme.link)
-        .child("Du")
+        .child(mail_texts::you_short())
 }
 
 /// "↩ auf Jana Albrecht": where a side branch starts.
@@ -6837,12 +6826,24 @@ fn short(text: &str) -> String {
     format!("{begin}…")
 }
 
-/// Write bytes the way a human reads them.
+/// Write bytes the way a human reads them, with the decimal sign of the
+/// app's language ("1,5 kB" / "1.5 kB"). The units are the same in both.
 fn size_readable(bytes: u64) -> String {
+    size_readable_in(mail_texts::language(), bytes)
+}
+
+fn size_readable_in(language: mail_texts::Language, bytes: u64) -> String {
+    let one_decimal = |value: f64| {
+        let text = format!("{value:.1}");
+        match language {
+            mail_texts::Language::German => text.replace('.', ","),
+            mail_texts::Language::English => text,
+        }
+    };
     match bytes {
-        0..=999 => format!("{bytes} B"),
-        1_000..=999_999 => format!("{:.1} kB", bytes as f64 / 1_000.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1_000_000.0),
+        0..=999 => format!("{bytes} B"), // i18n: keep — a unit, the same in both languages
+        1_000..=999_999 => format!("{} kB", one_decimal(bytes as f64 / 1_000.0)), // i18n: keep — unit
+        _ => format!("{} MB", one_decimal(bytes as f64 / 1_000_000.0)), // i18n: keep — unit
     }
 }
 
@@ -6860,9 +6861,11 @@ fn timestamp(milliseconds: i64) -> String {
     if time.date_naive() == today.date_naive() {
         time.format("%H:%M").to_string()
     } else if time.year() == today.year() {
-        time.format("%d.%m. %H:%M").to_string()
+        time.format(mail_texts::date_pattern_list_this_year())
+            .to_string()
     } else {
-        time.format("%d.%m.%Y").to_string()
+        time.format(mail_texts::date_pattern_list_older())
+            .to_string()
     }
 }
 
@@ -7032,7 +7035,7 @@ mod tests {
         let file = folder.join("tief").join("darstellung");
         // First start: nothing saved.
         assert_eq!(ColorMode::read_from(&file), ColorMode::System);
-        for (mode, _) in ColorMode::ALL {
+        for (mode, _) in ColorMode::all() {
             mode.save_to(&file).unwrap();
             assert_eq!(ColorMode::read_from(&file), mode);
         }

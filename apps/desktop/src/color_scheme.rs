@@ -30,10 +30,12 @@ pub(crate) enum ColorScheme {
 }
 
 impl ColorScheme {
-    pub(crate) const ALL: [(ColorScheme, &'static str); 2] = [
-        (ColorScheme::Standard, "Standard"),
-        (ColorScheme::Beehive, "Bienenstock"),
-    ];
+    pub(crate) fn all() -> [(ColorScheme, &'static str); 2] {
+        [
+            (ColorScheme::Standard, mail_texts::color_scheme_standard()),
+            (ColorScheme::Beehive, mail_texts::color_scheme_beehive()),
+        ]
+    }
 
     fn word(self) -> &'static str {
         match self {
@@ -161,7 +163,7 @@ mod tests {
             std::env::temp_dir().join(format!("rustymail-farbschema-{}", std::process::id()));
         let file = ColorScheme::file(folder.to_str().unwrap());
         assert_eq!(ColorScheme::read_from(&file), ColorScheme::Standard);
-        for (schema, _) in ColorScheme::ALL {
+        for (schema, _) in ColorScheme::all() {
             schema.save_to(&file).unwrap();
             assert_eq!(ColorScheme::read_from(&file), schema);
         }
@@ -279,7 +281,7 @@ mod tests {
         let ran = done.clone();
         gpui_kit::platform::headless().run(move |cx| {
             gpui_kit::init(cx);
-            for (schema, name) in ColorScheme::ALL {
+            for (schema, name) in ColorScheme::all() {
                 for mode in MODES {
                     schema.apply(mode, cx);
                     let t = Theme::global(cx);
@@ -320,7 +322,7 @@ mod tests {
                 let theme = Theme::global(cx);
                 format!("{:?}{:?}", theme.colors, theme.tokens)
             };
-            let all: Vec<_> = ColorScheme::ALL
+            let all: Vec<_> = ColorScheme::all()
                 .into_iter()
                 .flat_map(|(schema, _)| MODES.map(|mode| (schema, mode)))
                 .collect();

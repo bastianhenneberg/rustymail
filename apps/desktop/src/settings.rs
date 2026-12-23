@@ -687,14 +687,14 @@ impl Mailbox {
     fn page_appearance(&self, cx: &mut Context<Self>) -> AnyElement {
         let light_dark = self.choice(
             "darstellung",
-            &ColorMode::ALL,
+            &ColorMode::all(),
             self.color_mode,
             cx,
             |this, mode, window, cx| this.choose_color_mode(mode, window, cx),
         );
         let color_scheme = self.choice(
             "farbschema",
-            &ColorScheme::ALL,
+            &ColorScheme::all(),
             self.color_scheme,
             cx,
             |this, schema, window, cx| this.choose_color_scheme(schema, window, cx),
@@ -702,8 +702,8 @@ impl Mailbox {
         let family = self.choice(
             "mailschrift",
             &[
-                (mail_html::GenericFamily::SansSerif, "Serifenlos"),
-                (mail_html::GenericFamily::Serif, "Mit Serifen"),
+                (mail_html::GenericFamily::SansSerif, mail_texts::font_sans()),
+                (mail_html::GenericFamily::Serif, mail_texts::font_serif()),
             ],
             self.mail_font.generic_family,
             cx,
@@ -768,7 +768,7 @@ impl Mailbox {
     fn page_reading(&self, cx: &mut Context<Self>) -> AnyElement {
         let order = self.choice(
             "time-order",
-            &crate::timeline::TimeOrder::ALL,
+            &crate::timeline::TimeOrder::all(),
             self.time_order,
             cx,
             |this, order, _window, cx| this.time_order_choose(order, cx),

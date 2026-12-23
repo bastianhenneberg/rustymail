@@ -24,6 +24,7 @@ use gpui_kit::*;
 use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
 
 use crate::context_menu::Target;
+use crate::timeline::{month_name, weekday_short};
 use crate::{Mailbox, Symbol};
 
 /// How long "Rückgängig" stays below the list.
@@ -189,7 +190,7 @@ impl Mailbox {
         let row = self.threads.get(position)?;
         let label = match thread_ids.len() {
             1 => row.subject.clone(),
-            n => format!("{n} Gespräche"),
+            n => mail_texts::thread_count(n as u64),
         };
         Some(Dragged {
             folder_id,
@@ -267,10 +268,7 @@ impl Mailbox {
         };
         let count = dragged.thread_ids.len();
         let rows = self.take_out_rows(&dragged.folder_id, &dragged.thread_ids);
-        let text = match count {
-            1 => format!("Verschoben nach „{name}“"),
-            n => format!("{n} verschoben nach „{name}“"),
-        };
+        let text = mail_texts::moved_to_folder(count as u64, &name);
         self.hint = None;
         let state = self.start_last(rows, text, count);
         cx.notify();
@@ -320,11 +318,10 @@ impl Mailbox {
             });
         }
         let rows = self.take_out_rows(&folder_id, &thread_ids);
-        let text = match (target.clone(), thread_ids.len()) {
-            (FolderRole::Archive, 1) => "Archiviert".to_owned(),
-            (FolderRole::Archive, n) => format!("{n} archiviert"),
-            (_, 1) => "In den Papierkorb gelegt".to_owned(),
-            (_, n) => format!("{n} in den Papierkorb gelegt"),
+        let count = thread_ids.len() as u64;
+        let text = match target {
+            FolderRole::Archive => mail_texts::archived(count),
+            _ => mail_texts::put_in_trash(count),
         };
         self.hint = None;
         let state = self.start_last(rows, text, thread_ids.len());
@@ -367,7 +364,7 @@ impl Mailbox {
             match self.thread_reference() {
                 Some((_, folder, thread)) => (folder, vec![thread]),
                 None => {
-                    self.hint = Some("Erst ein Gespräch wählen.".to_owned());
+                    self.hint = Some(mail_texts::pick_conversation_first().to_owned());
                     cx.notify();
                     return;
                 }
@@ -377,10 +374,7 @@ impl Mailbox {
         self.filing.calendar_target = None;
 
         let rows = self.take_out_rows(&folder_id, &thread_ids);
-        let text = match thread_ids.len() {
-            1 => format!("Schlummert bis {when}"),
-            n => format!("{n} schlummern bis {when}"),
-        };
+        let text = mail_texts::snoozed_until_notice(thread_ids.len() as u64, &when);
         self.hint = None;
         let state = self.start_last(rows, text, thread_ids.len());
         cx.notify();
@@ -431,10 +425,11 @@ impl Mailbox {
                         latest.requested,
                     );
                     if receipt.without_id > 0 {
-                        latest.text.push_str(&format!(
-                            " ({} ohne Message-ID lassen sich nicht zurückholen)",
-                            receipt.without_id
-                        ));
+                        latest
+                            .text
+                            .push_str(&mail_texts::without_message_id_not_undoable(
+                                receipt.without_id.into(),
+                            ));
                     }
                     latest.receipt = Some(receipt);
                 }
@@ -541,10 +536,10 @@ impl Mailbox {
                         .ghost()
                         .xsmall()
                         .icon(Symbol::Undo2)
-                        .label("Rückgängig")
+                        .label(mail_texts::undo())
                         .text_color(theme.background)
                         .disabled(!ready)
-                        .tooltip(concat!("Rückgängig (", shortcut!("Z"), ")"))
+                        .tooltip(mail_texts::undo_with_shortcut(shortcut!("Z")))
                         .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
                 )
                 .child(
@@ -575,9 +570,9 @@ impl Mailbox {
             .ghost()
             .small()
             .icon(Symbol::AlarmClock)
-            .tooltip("Schlummern");
+            .tooltip(mail_texts::snooze());
         let button = if with_text {
-            button.label("Schlummern")
+            button.label(mail_texts::snooze())
         } else {
             button
         };
@@ -604,16 +599,28 @@ impl Mailbox {
         let today = now.date_naive();
         let theme = cx.theme();
 
-        let mut grid = v_flex().gap_0p5().child(h_flex().children(
-            ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map(|name| {
-                div()
-                    .flex_1()
-                    .text_center()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(name)
-            }),
-        ));
+        let mut grid = v_flex().gap_0p5().child(
+            h_flex().children(
+                [
+                    Weekday::Mon,
+                    Weekday::Tue,
+                    Weekday::Wed,
+                    Weekday::Thu,
+                    Weekday::Fri,
+                    Weekday::Sat,
+                    Weekday::Sun,
+                ]
+                .map(|day| {
+                    let name = crate::timeline::weekday_short(day);
+                    div()
+                        .flex_1()
+                        .text_center()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(name)
+                }),
+            ),
+        );
         for week in calendar_weeks(month) {
             let mut strip = h_flex();
             for date in week {
@@ -680,7 +687,7 @@ impl Mailbox {
                         .gap_2()
                         .items_center()
                         .child(Icon::new(Symbol::AlarmClock).small())
-                        .child(div().flex_1().text_sm().child("Schlummern bis"))
+                        .child(div().flex_1().text_sm().child(mail_texts::snooze_until()))
                         .child(paging("monat-zurueck", Symbol::ChevronLeft, -1, cx))
                         .child(
                             div()
@@ -688,7 +695,10 @@ impl Mailbox {
                                 .text_center()
                                 .text_sm()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("{} {}", month_name(month.month()), month.year())),
+                                .child(mail_texts::month_and_year(
+                                    month_name(month.month()),
+                                    u64::try_from(month.year()).unwrap_or_default(),
+                                )),
                         )
                         .child(paging("monat-vor", Symbol::ChevronRight, 1, cx)),
                 )
@@ -699,13 +709,13 @@ impl Mailbox {
                         .items_center()
                         .child(div().flex_1().min_w_0().text_sm().child(match until {
                             Some(until) => when_readable(until, now),
-                            None => "Tag wählen".to_owned(),
+                            None => mail_texts::pick_day().to_owned(),
                         }))
                         .child(
                             Button::new("kalender-abbrechen")
                                 .ghost()
                                 .small()
-                                .label("Abbrechen")
+                                .label(mail_texts::cancel())
                                 .on_click(cx.listener(|this, _, _window, cx| {
                                     this.filing.calendar = None;
                                     this.filing.calendar_target = None;
@@ -716,7 +726,7 @@ impl Mailbox {
                             Button::new("kalender-ok")
                                 .primary()
                                 .small()
-                                .label("Schlummern")
+                                .label(mail_texts::snooze())
                                 .disabled(!valid)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(until) = until {
@@ -763,7 +773,7 @@ pub(crate) fn snooze_entries(
     }
     let (calendar, calendar_target) = (mailbox.clone(), target.clone());
     menu = menu.separator().item(
-        PopupMenuItem::new("Datum wählen…")
+        PopupMenuItem::new(mail_texts::pick_date())
             .icon(Symbol::CalendarDays)
             .on_click(move |_, _window, cx| {
                 calendar
@@ -774,46 +784,24 @@ pub(crate) fn snooze_entries(
             }),
     );
     if cfg!(feature = "test-support") {
-        menu = menu
-            .separator()
-            .item(
-                PopupMenuItem::new("In einer Minute (Test)").on_click(move |_, window, cx| {
-                    let until = Local::now() + chrono::Duration::minutes(1);
-                    mailbox
-                        .update(cx, |this, cx| {
-                            this.snooze_until(
-                                until.timestamp_millis(),
-                                until.format("%H:%M").to_string(),
-                                target.clone(),
-                                window,
-                                cx,
-                            )
-                        })
-                        .ok();
-                }),
-            );
+        menu = menu.separator().item(
+            PopupMenuItem::new(mail_texts::in_one_minute_test()).on_click(move |_, window, cx| {
+                let until = Local::now() + chrono::Duration::minutes(1);
+                mailbox
+                    .update(cx, |this, cx| {
+                        this.snooze_until(
+                            until.timestamp_millis(),
+                            until.format("%H:%M").to_string(),
+                            target.clone(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .ok();
+            }),
+        );
     }
     menu
-}
-
-fn month_name(month: u32) -> &'static str {
-    [
-        "Januar",
-        "Februar",
-        "März",
-        "April",
-        "Mai",
-        "Juni",
-        "Juli",
-        "August",
-        "September",
-        "Oktober",
-        "November",
-        "Dezember",
-    ]
-    .get(month.saturating_sub(1) as usize)
-    .copied()
-    .unwrap_or("")
 }
 
 fn shift_month(first_one: NaiveDate, by: i32) -> Option<NaiveDate> {
@@ -846,19 +834,6 @@ pub(crate) struct Suggestion {
     pub until: i64,
 }
 
-/// Short weekday, in German — chrono only knows English.
-fn weekday(day: Weekday) -> &'static str {
-    match day {
-        Weekday::Mon => "Mo",
-        Weekday::Tue => "Di",
-        Weekday::Wed => "Mi",
-        Weekday::Thu => "Do",
-        Weekday::Fri => "Fr",
-        Weekday::Sat => "Sa",
-        Weekday::Sun => "So",
-    }
-}
-
 /// "heute 18:00", "morgen 08:00", "Mo 22.12. 08:00".
 fn when_readable<Tz: TimeZone>(until: DateTime<Tz>, now: DateTime<Tz>) -> String
 where
@@ -867,12 +842,12 @@ where
     let days = (until.date_naive() - now.date_naive()).num_days();
     let time_of_day = until.format("%H:%M");
     match days {
-        0 => format!("heute {time_of_day}"),
-        1 => format!("morgen {time_of_day}"),
-        _ => format!(
-            "{} {} {time_of_day}",
-            weekday(until.weekday()),
-            until.format("%d.%m.")
+        0 => mail_texts::snooze_when_today(time_of_day),
+        1 => mail_texts::tomorrow_at(time_of_day),
+        _ => mail_texts::snooze_when_day(
+            weekday_short(until.weekday()),
+            until.format(mail_texts::date_pattern_snooze_day()),
+            time_of_day,
         ),
     }
 }
@@ -914,12 +889,15 @@ where
         }
     };
     if now.hour() < 17 {
-        also("Heute Abend", by(today, 18, &zone));
+        also(mail_texts::this_evening(), by(today, 18, &zone));
     }
-    also("Morgen früh", by(today + Days::new(1), 8, &zone));
+    also(
+        mail_texts::tomorrow_morning(),
+        by(today + Days::new(1), 8, &zone),
+    );
     let until_monday = 7 - u64::from(today.weekday().num_days_from_monday());
     also(
-        "Nächste Woche",
+        mail_texts::next_week(),
         by(today + Days::new(until_monday), 8, &zone),
     );
     list

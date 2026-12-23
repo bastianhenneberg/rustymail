@@ -169,3 +169,606 @@ en = "secret is not UTF-8"
 [cli_password_saved_login_failed]
 de = "Das neue Passwort von {address} ist gespeichert, die Verbindung damit ging danach aber nicht."
 en = "The new password of {address} is saved, but the connection with it failed afterwards."
+
+# ---------------------------------------------------------------- Keys
+
+[key_ctrl]
+de = "Strg"
+en = "Ctrl"
+note = "The Control key, as printed on the keyboard."
+
+[key_shift]
+de = "Umschalt"
+en = "Shift"
+
+# ---------------------------------------------------------------- Dates
+#
+# Patterns are chrono format strings (strftime). German uses only numbers in
+# them; names come from the entries below. English may use chrono's English
+# names (%b, %a).
+
+[weekday_monday]
+de = "Montag"
+en = "Monday"
+
+[weekday_tuesday]
+de = "Dienstag"
+en = "Tuesday"
+
+[weekday_wednesday]
+de = "Mittwoch"
+en = "Wednesday"
+
+[weekday_thursday]
+de = "Donnerstag"
+en = "Thursday"
+
+[weekday_friday]
+de = "Freitag"
+en = "Friday"
+
+[weekday_saturday]
+de = "Samstag"
+en = "Saturday"
+
+[weekday_sunday]
+de = "Sonntag"
+en = "Sunday"
+
+[weekday_short_monday]
+de = "Mo"
+en = "Mon"
+
+[weekday_short_tuesday]
+de = "Di"
+en = "Tue"
+
+[weekday_short_wednesday]
+de = "Mi"
+en = "Wed"
+
+[weekday_short_thursday]
+de = "Do"
+en = "Thu"
+
+[weekday_short_friday]
+de = "Fr"
+en = "Fri"
+
+[weekday_short_saturday]
+de = "Sa"
+en = "Sat"
+
+[weekday_short_sunday]
+de = "So"
+en = "Sun"
+
+[month_january]
+de = "Januar"
+en = "January"
+
+[month_february]
+de = "Februar"
+en = "February"
+
+[month_march]
+de = "März"
+en = "March"
+
+[month_april]
+de = "April"
+en = "April"
+
+[month_may]
+de = "Mai"
+en = "May"
+
+[month_june]
+de = "Juni"
+en = "June"
+
+[month_july]
+de = "Juli"
+en = "July"
+
+[month_august]
+de = "August"
+en = "August"
+
+[month_september]
+de = "September"
+en = "September"
+
+[month_october]
+de = "Oktober"
+en = "October"
+
+[month_november]
+de = "November"
+en = "November"
+
+[month_december]
+de = "Dezember"
+en = "December"
+
+[day_heading]
+de = "{weekday}, {day:n}. {month}"
+en = "{weekday}, {month} {day:n}"
+note = "A day in the conversation, this year: Montag, 21. Dezember."
+
+[day_heading_with_year]
+de = "{weekday}, {day:n}. {month} {year:n}"
+en = "{weekday}, {month} {day:n}, {year:n}"
+
+[month_and_year]
+de = "{month} {year:n}"
+en = "{month} {year:n}"
+note = "Heading of the snooze calendar."
+
+[date_pattern_list_this_year]
+de = "%d.%m. %H:%M"
+en = "%b %-d, %H:%M"
+note = "chrono pattern: a mail in the list from this year, not today."
+
+[date_pattern_list_older]
+de = "%d.%m.%Y"
+en = "%b %-d, %Y"
+note = "chrono pattern: a mail in the list from an earlier year."
+
+[date_pattern_header]
+de = "%d.%m.%Y, %H:%M"
+en = "%b %-d, %Y, %H:%M"
+note = "chrono pattern: the full date in the header of an opened message."
+
+[date_pattern_quote]
+de = "%d.%m.%Y um %H:%M"
+en = "%b %-d, %Y at %H:%M"
+note = "chrono pattern: the date in the reply and forward header, which goes into the mail."
+
+[date_pattern_snooze_day]
+de = "%d.%m."
+en = "%b %-d"
+note = "chrono pattern: day and month in a snooze time (Mo 22.12. 08:00)."
+
+[snooze_when_today]
+de = "heute {time}"
+en = "today {time}"
+
+[snooze_when_day]
+de = "{weekday} {date} {time}"
+en = "{weekday} {date} {time}"
+note = "{weekday} is short (Mo), {date} from date_pattern_snooze_day."
+
+# ---------------------------------------------------------------- Filing: move, archive, snooze
+
+[moved_to_folder]
+de.one = "Verschoben nach „{name}“"
+de.other = "{count:n} verschoben nach „{name}“"
+en.one = "Moved to “{name}”"
+en.other = "{count:n} moved to “{name}”"
+
+[archived]
+de.one = "Archiviert"
+de.other = "{count:n} archiviert"
+en.one = "Archived"
+en.other = "{count:n} archived"
+
+[put_in_trash]
+de.one = "In den Papierkorb gelegt"
+de.other = "{count:n} in den Papierkorb gelegt"
+en.one = "Moved to the trash"
+en.other = "{count:n} moved to the trash"
+
+[snoozed_until_notice]
+de.one = "Schlummert bis {when}"
+de.other = "{count:n} schlummern bis {when}"
+en.one = "Snoozed until {when}"
+en.other = "{count:n} snoozed until {when}"
+
+[pick_conversation_first]
+de = "Erst ein Gespräch wählen."
+en = "Pick a conversation first."
+
+[without_message_id_not_undoable]
+de = " ({count:n} ohne Message-ID lassen sich nicht zurückholen)"
+en = " ({count:n} without a Message-ID cannot be brought back)"
+note = "Appended to the notice after moving; starts with a space."
+
+[undo_with_shortcut]
+de = "Rückgängig ({shortcut})"
+en = "Undo ({shortcut})"
+
+[pick_day]
+de = "Tag wählen"
+en = "Pick a day"
+
+[in_one_minute_test]
+de = "In einer Minute (Test)"
+en = "In one minute (test)"
+note = "Only in test builds."
+
+[partial_count]
+de = "{done:n} von {total:n} {rest}"
+en = "{done:n} of {total:n} {rest}"
+note = "2 von 3 archiviert: {rest} is the notice without its leading number."
+
+[partial_count_after]
+de = "{text} ({done:n} von {total:n})"
+en = "{text} ({done:n} of {total:n})"
+
+[batch_partly_failed]
+de = "{done:n} von {total:n} {what}. {reason}"
+en = "{done:n} of {total:n} {what}. {reason}"
+note = "After read/flag over several conversations: {what} is e.g. als gelesen markiert."
+
+# ---------------------------------------------------------------- Editor toolbar
+
+[bold_with_shortcut]
+de = "Fett ({shortcut})"
+en = "Bold ({shortcut})"
+
+[italic_with_shortcut]
+de = "Kursiv ({shortcut})"
+en = "Italic ({shortcut})"
+
+[underline_with_shortcut]
+de = "Unterstrichen ({shortcut})"
+en = "Underline ({shortcut})"
+
+[link_with_shortcut]
+de = "Verweis ({shortcut})"
+en = "Link ({shortcut})"
+
+[insert_image_with_shortcut]
+de = "Bild einfügen (auch mit {shortcut})"
+en = "Insert image (also with {shortcut})"
+
+[fewer_formats]
+de = "Weniger Formate"
+en = "Fewer formats"
+
+[more_formats]
+de = "Mehr Formate: Überschrift, Größe, Farbe, Ausrichtung …"
+en = "More formats: heading, size, colour, alignment …"
+
+[heading_or_paragraph]
+de = "Überschrift oder Absatz"
+en = "Heading or paragraph"
+
+[outdent_with_key]
+de = "Ausrücken (Umschalt+Tab)"
+en = "Outdent (Shift+Tab)"
+
+[indent_with_key]
+de = "Einrücken (Tab)"
+en = "Indent (Tab)"
+
+[align_left_full]
+de = "Linksbündig"
+en = "Align left"
+
+[align_right_full]
+de = "Rechtsbündig"
+en = "Align right"
+
+[undo_edit_with_shortcut]
+de = "Zurücknehmen ({shortcut})"
+en = "Undo ({shortcut})"
+
+[redo_with_shortcut]
+de = "Wiederholen ({shortcut})"
+en = "Redo ({shortcut})"
+
+[link_to]
+de = "Verweis auf"
+en = "Link to"
+
+[paragraph_size]
+de = "Größe des Absatzes"
+en = "Paragraph size"
+
+[paragraph_kind]
+de = "Absatzart"
+en = "Paragraph style"
+
+[paragraph]
+de = "Absatz"
+en = "Paragraph"
+
+[link_target_not_allowed]
+de = "Dieses Ziel lässt sich nicht als Verweis setzen. Erlaubt sind Webadressen (https://…) und Mailadressen."
+en = "This target cannot be a link. Web addresses (https://…) and mail addresses are allowed."
+
+[insert_button]
+de = "Einfügen"
+en = "Insert"
+note = "Button of the file dialog that picks an image."
+
+[image_too_big_inline]
+de = "„{name}“ ist zu groß für ein Bild im Text — als Anhang geht es."
+en = "“{name}” is too big for an image in the text — as an attachment it works."
+
+[file_reason]
+de = "„{name}“: {reason}"
+en = "“{name}”: {reason}"
+
+# ---------------------------------------------------------------- Settings: choices
+
+[claude_subscription_choice]
+de = "Claude (Abo)"
+en = "Claude (subscription)"
+
+# ---------------------------------------------------------------- Main window
+
+[quit_rustymail]
+de = "RustyMail beenden"
+en = "Quit RustyMail"
+note = "macOS app menu."
+
+[signature_placeholder]
+de = "Viele Grüße\nVorname Nachname"
+en = "Best regards\nFirst name Last name"
+
+[not_a_port]
+de = "„{text}“ ist kein Port"
+en = "“{text}” is not a port"
+
+[not_an_smtp_port]
+de = "„{text}“ ist kein SMTP-Port"
+en = "“{text}” is not an SMTP port"
+
+[needs_address]
+de = "Ohne Adresse geht es nicht."
+en = "An address is required."
+
+[recipients_placeholder]
+de = "Empfänger, durch Komma getrennt"
+en = "Recipients, separated by commas"
+
+[bcc_placeholder]
+de = "sieht sonst niemand"
+en = "nobody else sees them"
+
+[attachment_too_big_to_send]
+de = "„{name}“ ist {size} groß — mehr als {max:n} MB nimmt der Versand nicht an."
+en = "“{name}” is {size} — sending takes no more than {max:n} MB."
+
+[file_unreadable]
+de = "„{name}“ ließ sich nicht lesen: {reason}"
+en = "“{name}” could not be read: {reason}"
+
+[search_placeholder]
+de = "Suchen  ({shortcut} oder /)"
+en = "Search  ({shortcut} or /)"
+
+[server_search_failed]
+de = "Suche auf dem Server: {error}"
+en = "Search on the server: {error}"
+
+[notifications_not_saved]
+de = "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}"
+en = "Notifications apply until you quit — saving failed: {error}"
+
+[appearance_not_saved]
+de = "Darstellung gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Appearance applies until you quit — saving failed: {error}"
+
+[time_order_not_saved]
+de = "Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Order applies until you quit — saving failed: {error}"
+
+[color_scheme_not_saved]
+de = "Farbschema gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Colour scheme applies until you quit — saving failed: {error}"
+
+[mail_font_not_saved]
+de = "Schrift gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Font applies until you quit — saving failed: {error}"
+
+[internal_error]
+de = "Interner Fehler: {error}"
+en = "Internal error: {error}"
+
+[pick_mailbox_first]
+de = "Erst ein Postfach wählen."
+en = "Pick a mailbox first."
+
+[file_picker_failed]
+de = "Die Dateiauswahl ging nicht auf: {error}"
+en = "The file picker did not open: {error}"
+
+[attachments_still_reading]
+de = "Die Anhänge werden noch gelesen."
+en = "The attachments are still being read."
+
+[batch_marked_read]
+de = "als gelesen markiert"
+en = "marked as read"
+note = "Inside batch_partly_failed: 2 von 3 als gelesen markiert."
+
+[batch_marked_unread]
+de = "als ungelesen markiert"
+en = "marked as unread"
+
+[batch_flagged]
+de = "markiert"
+en = "flagged"
+
+[batch_unflagged]
+de = "nicht mehr markiert"
+en = "unflagged"
+
+[link_not_opened]
+de = "„{target}“ wird nicht geöffnet."
+en = "“{target}” will not be opened."
+
+[saved_at_path]
+de = "Gespeichert: {path}"
+en = "Saved: {path}"
+
+[created]
+de = "Angelegt."
+en = "Created."
+
+[saved_sentence_short]
+de = "Gespeichert."
+en = "Saved."
+
+[account_removed]
+de = "Konto entfernt."
+en = "Account removed."
+
+[log_in_again]
+de = "Neu anmelden"
+en = "Log in again"
+
+[new_email]
+de = "Neue E-Mail"
+en = "New email"
+
+[unread_count]
+de = "{count:n} ungelesen"
+en = "{count:n} unread"
+
+[no_hits_here]
+de = "Keine Treffer in den Mails, die hier liegen."
+en = "No hits in the mails stored here."
+
+[no_hits_on_server_either]
+de = "Keine Treffer, auch nicht auf dem Server."
+en = "No hits, not on the server either."
+
+[hits]
+de.one = "1 Treffer"
+de.other = "{count:n} Treffer"
+en.one = "1 hit"
+en.other = "{count:n} hits"
+
+[no_hits]
+de = "keine Treffer"
+en = "no hits"
+
+[newest_hits]
+de = "die neuesten {count:n}"
+en = "the newest {count:n}"
+note = "When the search shows only its limit of hits."
+
+[no_folder_chosen]
+de = "Kein Ordner gewählt."
+en = "No folder chosen."
+
+[loading_short]
+de = "lädt…"
+en = "loading…"
+
+
+[or_enter]
+de = "oder Enter"
+en = "or Enter"
+
+[searched_on_server_except]
+de = "Auch auf dem Server gesucht — nicht in {folders}."
+en = "Searched on the server too — not in {folders}."
+
+[move_to_trash]
+de = "In den Papierkorb"
+en = "Move to trash"
+
+[no_messages_in_thread]
+de = "Keine Nachrichten in diesem Gespräch."
+en = "No messages in this conversation."
+
+[copy]
+de = "Kopieren"
+en = "Copy"
+
+
+[cc_line]
+de = "Kopie {recipients}"
+en = "cc {recipients}"
+
+[quoted_hidden_above]
+de.one = "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch"
+de.other = "{count:n} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
+en.one = "1 quoted message hidden — it is further up in the conversation"
+en.other = "{count:n} quoted messages hidden — all are further up in the conversation"
+
+[hide_quote]
+de = "Zitat ausblenden"
+en = "Hide quote"
+
+[show_quote_rows]
+de.one = "Zitat einblenden (1 Zeile)"
+de.other = "Zitat einblenden ({rows:n} Zeilen)"
+en.one = "Show quote (1 line)"
+en.other = "Show quote ({rows:n} lines)"
+
+[save_to_downloads]
+de = "In Downloads speichern"
+en = "Save to Downloads"
+
+[saved_at_time]
+de = "Gespeichert · {time}"
+en = "Saved · {time}"
+
+[attach_files]
+de = "Dateien anhängen"
+en = "Attach files"
+
+[close_stays_in_drafts]
+de = "Schließen — bleibt in „Entwürfe“"
+en = "Close — stays in “Drafts”"
+
+[sending_ellipsis]
+de = "sendet…"
+en = "sending…"
+
+[send_with_shortcut]
+de = "Senden ({shortcut})"
+en = "Send ({shortcut})"
+
+[from_label]
+de = "Von"
+en = "From"
+
+[to_label]
+de = "An"
+en = "To"
+
+[cc_label]
+de = "Cc"
+en = "Cc"
+note = "Short field label in the compose form; the same in both."
+
+[bcc_label]
+de = "Bcc"
+en = "Bcc"
+
+[cc_tooltip]
+de = "Kopie an weitere Empfänger"
+en = "Copy to more recipients"
+
+[bcc_tooltip]
+de = "Blindkopie — sieht sonst niemand"
+en = "Blind copy — nobody else sees it"
+
+[shortcut_sends]
+de = "{shortcut} sendet"
+en = "{shortcut} sends"
+
+[drawing_ellipsis]
+de = "Wird gezeichnet …"
+en = "Drawing …"
+
+[image_alt_marker]
+de = "[Bild: {what}]"
+en = "[Image: {what}]"
+
+[no_conversation_selected]
+de = "Kein Gespräch ausgewählt"
+en = "No conversation selected"
+
+[you_short]
+de = "Du"
+en = "You"
+note = "Avatar circle for one's own messages."

@@ -49,12 +49,17 @@ pub(crate) enum SourceChoice {
 }
 
 impl SourceChoice {
-    pub(crate) const ALL: [(SourceChoice, &'static str); 4] = [
-        (SourceChoice::Off, "Aus"),
-        (SourceChoice::Claude, "Claude (API-Schlüssel)"),
-        (SourceChoice::ClaudeSubscription, "Claude (Abo)"),
-        (SourceChoice::Ollama, "Ollama"),
-    ];
+    pub(crate) fn all() -> [(SourceChoice, &'static str); 4] {
+        [
+            (SourceChoice::Off, mail_texts::off()),
+            (SourceChoice::Claude, mail_texts::claude_api_key()),
+            (
+                SourceChoice::ClaudeSubscription,
+                mail_texts::claude_subscription_choice(),
+            ),
+            (SourceChoice::Ollama, "Ollama"), // i18n: keep — a product name
+        ]
+    }
 
     pub(crate) fn for_source(source: &AssistantSource) -> Self {
         match source {
@@ -673,7 +678,7 @@ impl Mailbox {
         let page = &self.assistant;
         let source_choice = self.choice(
             "assistent-quelle",
-            &SourceChoice::ALL,
+            &SourceChoice::all(),
             page.choice,
             cx,
             |this, choice, window, cx| this.assistant_choose_source(choice, window, cx),
@@ -1210,7 +1215,7 @@ mod tests {
             SourceChoice::ClaudeSubscription
         );
         assert!(
-            SourceChoice::ALL
+            SourceChoice::all()
                 .iter()
                 .any(|(choice, name)| *choice == SourceChoice::ClaudeSubscription
                     && *name == "Claude (Abo)")

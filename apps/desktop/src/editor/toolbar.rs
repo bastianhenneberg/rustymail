@@ -23,15 +23,15 @@ pub(crate) enum Dropdown {
 }
 
 /// A small palette that looks the same in every mail program.
-const COLORS: [(&str, &str); 8] = [
-    ("Schwarz", "#000000"),
-    ("Grau", "#666666"),
-    ("Rot", "#c0392b"),
-    ("Orange", "#d35400"),
-    ("Grün", "#27ae60"),
-    ("Blau", "#2563eb"),
-    ("Lila", "#8e44ad"),
-    ("Braun", "#8b5a2b"),
+const COLORS: [(fn() -> &'static str, &str); 8] = [
+    (mail_texts::color_black, "#000000"),
+    (mail_texts::color_grey, "#666666"),
+    (mail_texts::color_red, "#c0392b"),
+    (mail_texts::color_orange, "#d35400"),
+    (mail_texts::color_green, "#27ae60"),
+    (mail_texts::color_blue, "#2563eb"),
+    (mail_texts::color_purple, "#8e44ad"),
+    (mail_texts::color_brown, "#8b5a2b"),
 ];
 
 pub(super) fn link_field_event(
@@ -65,9 +65,7 @@ impl ComposeField {
         let target = (!target.is_empty()).then_some(target);
         if !self.set_link(target, cx) {
             cx.emit(ComposeEvent::Hint(
-                "Dieses Ziel lässt sich nicht als Verweis setzen. Erlaubt sind Webadressen \
-                 (https://…) und Mailadressen."
-                    .into(),
+                mail_texts::link_target_not_allowed().into(),
             ));
             return;
         }
@@ -87,7 +85,7 @@ impl ComposeField {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Einfügen".into()),
+            prompt: Some(mail_texts::insert_button().into()),
         });
         cx.spawn_in(window, async move |field, cx| {
             let Ok(Ok(Some(paths))) = selection.await else {
@@ -104,12 +102,10 @@ impl ComposeField {
                         .unwrap_or_else(|| "bild".into());
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                     if size > sd::MAX_IMAGE as u64 {
-                        return Err(format!(
-                            "„{name}“ ist zu groß für ein Bild im Text — als Anhang geht es."
-                        ));
+                        return Err(mail_texts::image_too_big_inline(&name));
                     }
-                    let content =
-                        std::fs::read(&path).map_err(|reason| format!("„{name}“: {reason}"))?;
+                    let content = std::fs::read(&path)
+                        .map_err(|reason| mail_texts::file_reason(&name, reason))?;
                     sd::prepare_image(DraftFile {
                         file_name: name,
                         media_type: None,
@@ -139,7 +135,7 @@ impl ComposeField {
     /// assistant (#754): its buttons come when they work, not before.
     pub(super) fn toolbar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.paragraph_style();
-        let button = |id: &'static str, symbol: Symbol, hint: &'static str, on: bool| {
+        let button = |id: &'static str, symbol: Symbol, hint: SharedString, on: bool| {
             Button::new(id)
                 .ghost()
                 .small()
@@ -176,7 +172,7 @@ impl ComposeField {
                         button(
                             "fett",
                             Symbol::Bold,
-                            concat!("Fett (", shortcut!("B"), ")"),
+                            mail_texts::bold_with_shortcut(shortcut!("B")).into(),
                             self.feature_on(StyleFlag::Bold),
                         )
                         .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Bold, cx))),
@@ -185,7 +181,7 @@ impl ComposeField {
                         button(
                             "kursiv",
                             Symbol::Italic,
-                            concat!("Kursiv (", shortcut!("I"), ")"),
+                            mail_texts::italic_with_shortcut(shortcut!("I")).into(),
                             self.feature_on(StyleFlag::Italic),
                         )
                         .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Italic, cx))),
@@ -194,7 +190,7 @@ impl ComposeField {
                         button(
                             "unterstrichen",
                             Symbol::Underline,
-                            concat!("Unterstrichen (", shortcut!("U"), ")"),
+                            mail_texts::underline_with_shortcut(shortcut!("U")).into(),
                             self.feature_on(StyleFlag::Underline),
                         )
                         .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Underline, cx))),
@@ -204,7 +200,7 @@ impl ComposeField {
                         button(
                             "aufzaehlung",
                             Symbol::List,
-                            "Aufzählung",
+                            mail_texts::bulleted_list().into(),
                             form == Some(ParagraphFormat::Bullet),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
@@ -215,7 +211,7 @@ impl ComposeField {
                         button(
                             "nummeriert",
                             Symbol::ListOrdered,
-                            "Nummerierte Liste",
+                            mail_texts::numbered_list().into(),
                             form == Some(ParagraphFormat::Numbered),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
@@ -223,15 +219,20 @@ impl ComposeField {
                         })),
                     )
                     .child(
-                        button("zitat", Symbol::TextQuote, "Zitat", self.in_quote())
-                            .on_click(cx.listener(|f, _, _, cx| f.toggle_quote(cx))),
+                        button(
+                            "zitat",
+                            Symbol::TextQuote,
+                            mail_texts::block_quote().into(),
+                            self.in_quote(),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| f.toggle_quote(cx))),
                     )
                     .child(separator())
                     .child(
                         button(
                             "verweis",
                             Symbol::Link,
-                            concat!("Verweis (", shortcut!("K"), ")"),
+                            mail_texts::link_with_shortcut(shortcut!("K")).into(),
                             self.link_here().is_some(),
                         )
                         .on_click(cx.listener(|f, _, window, cx| f.open_link(window, cx))),
@@ -240,7 +241,7 @@ impl ComposeField {
                         button(
                             "bild",
                             Symbol::Image,
-                            concat!("Bild einfügen (auch mit ", shortcut!("V"), ")"),
+                            mail_texts::insert_image_with_shortcut(shortcut!("V")).into(),
                             false,
                         )
                         .on_click(cx.listener(|f, _, window, cx| f.choose_image(window, cx))),
@@ -250,7 +251,7 @@ impl ComposeField {
                         Button::new("mehr-formate")
                             .ghost()
                             .small()
-                            .label("Aa")
+                            .label("Aa") // i18n: keep — a sign for "formats", the same in every language
                             .icon(Icon::new(if self.more_formats {
                                 Symbol::ChevronUp
                             } else {
@@ -258,9 +259,9 @@ impl ComposeField {
                             }))
                             .selected(more_active)
                             .tooltip(if self.more_formats {
-                                "Weniger Formate"
+                                mail_texts::fewer_formats()
                             } else {
-                                "Mehr Formate: Überschrift, Größe, Farbe, Ausrichtung …"
+                                mail_texts::more_formats()
                             })
                             .on_click(cx.listener(|f, _, _, cx| {
                                 f.more_formats = !f.more_formats;
@@ -277,7 +278,7 @@ impl ComposeField {
     fn more_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.paragraph_style();
         let alignment = self.alignment();
-        let button = |id: &'static str, symbol: Symbol, hint: &'static str, on: bool| {
+        let button = |id: &'static str, symbol: Symbol, hint: SharedString, on: bool| {
             Button::new(id)
                 .ghost()
                 .small()
@@ -299,7 +300,7 @@ impl ComposeField {
                 button(
                     "absatz",
                     Symbol::Heading,
-                    "Überschrift oder Absatz",
+                    mail_texts::heading_or_paragraph().into(),
                     matches!(form, Some(ParagraphFormat::Heading(_))),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Paragraph, cx))),
@@ -308,20 +309,25 @@ impl ComposeField {
                 button(
                     "groesse",
                     Symbol::ALargeSmall,
-                    "Schriftgröße",
+                    mail_texts::font_size().into(),
                     self.size() != FontSize::Normal,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Size, cx))),
             )
             .child(
-                button("farbe", Symbol::Palette, "Textfarbe", false)
-                    .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Color, cx))),
+                button(
+                    "farbe",
+                    Symbol::Palette,
+                    mail_texts::text_color().into(),
+                    false,
+                )
+                .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Color, cx))),
             )
             .child(
                 button(
                     "durchgestrichen",
                     Symbol::Strikethrough,
-                    "Durchgestrichen",
+                    mail_texts::strikethrough().into(),
                     self.feature_on(StyleFlag::Strikethrough),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Strikethrough, cx))),
@@ -331,7 +337,7 @@ impl ComposeField {
                 button(
                     "ausruecken",
                     Symbol::ListIndentDecrease,
-                    "Ausrücken (Umschalt+Tab)",
+                    mail_texts::outdent_with_key().into(),
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| {
@@ -342,7 +348,7 @@ impl ComposeField {
                 button(
                     "einruecken",
                     Symbol::ListIndentIncrease,
-                    "Einrücken (Tab)",
+                    mail_texts::indent_with_key().into(),
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| {
@@ -354,7 +360,7 @@ impl ComposeField {
                 button(
                     "links",
                     Symbol::TextAlignStart,
-                    "Linksbündig",
+                    mail_texts::align_left_full().into(),
                     alignment == TextAlign::Left,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Left, cx))),
@@ -363,7 +369,7 @@ impl ComposeField {
                 button(
                     "mitte",
                     Symbol::TextAlignCenter,
-                    "Zentriert",
+                    mail_texts::align_center().into(),
                     alignment == TextAlign::Center,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Center, cx))),
@@ -372,7 +378,7 @@ impl ComposeField {
                 button(
                     "rechts",
                     Symbol::TextAlignEnd,
-                    "Rechtsbündig",
+                    mail_texts::align_right_full().into(),
                     alignment == TextAlign::Right,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Right, cx))),
@@ -382,7 +388,7 @@ impl ComposeField {
                 button(
                     "ohne",
                     Symbol::RemoveFormatting,
-                    "Formatierung entfernen",
+                    mail_texts::clear_formatting().into(),
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.remove_formatting(cx))),
@@ -392,7 +398,7 @@ impl ComposeField {
                 button(
                     "zurueck",
                     Symbol::Undo,
-                    concat!("Zurücknehmen (", shortcut!("Z"), ")"),
+                    mail_texts::undo_edit_with_shortcut(shortcut!("Z")).into(),
                     false,
                 )
                 .disabled(!self.can_undo())
@@ -402,7 +408,7 @@ impl ComposeField {
                 button(
                     "vor",
                     Symbol::Redo,
-                    concat!("Wiederholen (", shortcut!(shift "Z"), ")"),
+                    mail_texts::redo_with_shortcut(shortcut!(shift "Z")).into(),
                     false,
                 )
                 .disabled(!self.can_redo())
@@ -432,121 +438,126 @@ impl ComposeField {
                 .when(on, |k| k.primary())
                 .when(!on, |k| k.ghost())
         };
-        let line =
-            match dropdown {
-                Dropdown::Link => {
-                    let present = self.link_here().is_some();
-                    line.child(div().text_sm().child("Verweis auf"))
-                        .child(div().flex_1().child(Input::new(&self.link_field).small()))
-                        .child(
-                            Button::new("verweis-ok")
-                                .primary()
-                                .xsmall()
-                                .label("Übernehmen")
-                                .on_click(cx.listener(|f, _, window, cx| f.adopt_link(window, cx))),
-                        )
-                        .when(present, |line| {
-                            line.child(
-                                Button::new("verweis-weg")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Entfernen")
-                                    .on_click(cx.listener(|f, _, window, cx| {
-                                        f.set_link(None, cx);
-                                        f.dropdown = None;
-                                        f.focus(window, cx);
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("verweis-nicht")
+        let line = match dropdown {
+            Dropdown::Link => {
+                let present = self.link_here().is_some();
+                line.child(div().text_sm().child(mail_texts::link_to()))
+                    .child(div().flex_1().child(Input::new(&self.link_field).small()))
+                    .child(
+                        Button::new("verweis-ok")
+                            .primary()
+                            .xsmall()
+                            .label(mail_texts::apply())
+                            .on_click(cx.listener(|f, _, window, cx| f.adopt_link(window, cx))),
+                    )
+                    .when(present, |line| {
+                        line.child(
+                            Button::new("verweis-weg")
                                 .ghost()
                                 .xsmall()
-                                .label("Abbrechen")
+                                .label(mail_texts::remove())
                                 .on_click(cx.listener(|f, _, window, cx| {
+                                    f.set_link(None, cx);
                                     f.dropdown = None;
                                     f.focus(window, cx);
-                                    cx.notify();
                                 })),
                         )
-                }
-                Dropdown::Color => {
-                    line.child(div().text_sm().mr_1().child("Textfarbe"))
-                        .children(COLORS.iter().map(|(name, value)| {
-                            let value = (*value).to_owned();
-                            let color = super::read_color(&value).unwrap_or_default();
-                            div()
-                                .id(SharedString::from(format!("farbe-{name}")))
-                                .size(px(18.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(color)
-                                .cursor_pointer()
-                                .tooltip(move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(*name)
-                                        .build(window, cx)
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                })
-                                .on_click(cx.listener(move |f, _, window, cx| {
-                                    f.set_color(Some(value.clone()), cx);
-                                    f.dropdown = None;
-                                    f.focus(window, cx);
-                                }))
-                        }))
-                        .child(choice("farbe-ohne".into(), "Ohne Farbe", false).on_click(
-                            cx.listener(|f, _, window, cx| {
-                                f.set_color(None, cx);
+                    })
+                    .child(
+                        Button::new("verweis-nicht")
+                            .ghost()
+                            .xsmall()
+                            .label(mail_texts::cancel())
+                            .on_click(cx.listener(|f, _, window, cx| {
                                 f.dropdown = None;
                                 f.focus(window, cx);
-                            }),
-                        ))
-                }
-                Dropdown::Size => {
-                    let now = self.size();
-                    line.child(div().text_sm().mr_1().child("Größe des Absatzes"))
-                        .children(
-                            [
-                                (FontSize::Small, "Klein"),
-                                (FontSize::Normal, "Normal"),
-                                (FontSize::Large, "Groß"),
-                            ]
-                            .into_iter()
-                            .map(|(size, text)| {
-                                choice(format!("groesse-{text}").into(), text, now == size)
-                                    .on_click(cx.listener(move |f, _, window, cx| {
-                                        f.set_size(size, cx);
-                                        f.dropdown = None;
-                                        f.focus(window, cx);
-                                    }))
-                            }),
-                        )
-                }
-                Dropdown::Paragraph => {
-                    let now = self.paragraph_style();
-                    line.child(div().text_sm().mr_1().child("Absatzart"))
-                        .children(
-                            [
-                                (ParagraphFormat::Paragraph, "Absatz"),
-                                (ParagraphFormat::Heading(1), "Überschrift 1"),
-                                (ParagraphFormat::Heading(2), "Überschrift 2"),
-                                (ParagraphFormat::Heading(3), "Überschrift 3"),
-                            ]
-                            .into_iter()
-                            .map(|(form, text)| {
-                                choice(format!("form-{text}").into(), text, now == Some(form))
-                                    .on_click(cx.listener(move |f, _, window, cx| {
-                                        f.set_paragraph_style(form, cx);
-                                        f.dropdown = None;
-                                        f.focus(window, cx);
-                                    }))
-                            }),
-                        )
-                }
-            };
+                                cx.notify();
+                            })),
+                    )
+            }
+            Dropdown::Color => line
+                .child(div().text_sm().mr_1().child(mail_texts::text_color()))
+                .children(COLORS.iter().map(|(name, value)| {
+                    let value = (*value).to_owned();
+                    let color = super::read_color(&value).unwrap_or_default();
+                    div()
+                        .id(SharedString::from(format!("farbe-{value}")))
+                        .size(px(18.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(color)
+                        .cursor_pointer()
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(name()).build(window, cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |f, _, window, cx| {
+                            f.set_color(Some(value.clone()), cx);
+                            f.dropdown = None;
+                            f.focus(window, cx);
+                        }))
+                }))
+                .child(
+                    choice("farbe-ohne".into(), mail_texts::no_color(), false).on_click(
+                        cx.listener(|f, _, window, cx| {
+                            f.set_color(None, cx);
+                            f.dropdown = None;
+                            f.focus(window, cx);
+                        }),
+                    ),
+                ),
+            Dropdown::Size => {
+                let now = self.size();
+                line.child(div().text_sm().mr_1().child(mail_texts::paragraph_size()))
+                    .children(
+                        [
+                            (FontSize::Small, "klein", mail_texts::size_small()),
+                            (FontSize::Normal, "normal", mail_texts::size_normal()),
+                            (FontSize::Large, "gross", mail_texts::size_large()),
+                        ]
+                        .into_iter()
+                        .map(|(size, id, text)| {
+                            choice(format!("groesse-{id}").into(), text, now == size).on_click(
+                                cx.listener(move |f, _, window, cx| {
+                                    f.set_size(size, cx);
+                                    f.dropdown = None;
+                                    f.focus(window, cx);
+                                }),
+                            )
+                        }),
+                    )
+            }
+            Dropdown::Paragraph => {
+                let now = self.paragraph_style();
+                line.child(div().text_sm().mr_1().child(mail_texts::paragraph_kind()))
+                    .children(
+                        [
+                            (
+                                ParagraphFormat::Paragraph,
+                                "absatz",
+                                mail_texts::paragraph(),
+                            ),
+                            (ParagraphFormat::Heading(1), "h1", mail_texts::heading_1()),
+                            (ParagraphFormat::Heading(2), "h2", mail_texts::heading_2()),
+                            (ParagraphFormat::Heading(3), "h3", mail_texts::heading_3()),
+                        ]
+                        .into_iter()
+                        .map(|(form, id, text)| {
+                            choice(format!("form-{id}").into(), text, now == Some(form)).on_click(
+                                cx.listener(move |f, _, window, cx| {
+                                    f.set_paragraph_style(form, cx);
+                                    f.dropdown = None;
+                                    f.focus(window, cx);
+                                }),
+                            )
+                        }),
+                    )
+            }
+        };
         Some(line.into_any_element())
     }
 }
