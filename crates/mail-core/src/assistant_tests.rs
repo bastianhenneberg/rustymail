@@ -737,6 +737,37 @@ async fn system_folders_are_not_up_for_choice() {
     assert_eq!(names("Rechnungen"), ["Archive"]);
 }
 
+/// What lies in Trash or Spam, at any depth, is no place to file to. Below the
+/// archive and the inbox it is: many servers put every folder below the inbox.
+#[tokio::test]
+async fn nothing_below_a_system_folder_is_up_for_choice() {
+    let setup = setup(MAIL).await;
+    let below = |path: &str, parent: &str| mail_proto::Folder {
+        parent: Some(parent.to_owned()),
+        ..folder(path, None)
+    };
+    setup.set_folders(vec![
+        folder("INBOX", None),
+        below("INBOX/Kunden", "INBOX"),
+        folder("Trash", None),
+        below("Trash/Alt", "Trash"),
+        below("Trash/Alt/Tief", "Trash/Alt"),
+        folder("Werbung", Some("junk")),
+        below("Werbung/2025", "Werbung"),
+        folder("Archive", None),
+        below("Archive/2025", "Archive"),
+    ]);
+    let folders = setup.core.folders(setup.account.clone()).await.unwrap();
+    let ids: Vec<String> = choices(&folders, &format!("{}/INBOX", setup.account))
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        ids,
+        ["INBOX/Kunden", "Archive", "Archive/2025"].map(|path| format!("{}/{path}", setup.account))
+    );
+}
+
 /// Up to the limit all folders go out, above it nothing does.
 #[tokio::test]
 async fn too_many_folders_send_no_request() {

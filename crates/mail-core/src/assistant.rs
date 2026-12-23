@@ -466,11 +466,13 @@ pub(crate) const MAX_FOLDER_CHOICES: usize = 200;
 
 /// The folders to choose from, each with its name for human and model
 /// ([`folder_names`]). Not among them: the folder the thread is in, the inbox
-/// (not a place to file to), Drafts, Sent, Trash and Spam — also where the
-/// server names no roles and only the name tells — and "Schlummern", which
-/// needs a time.
+/// (not a place to file to), and Drafts, Sent, Trash, Spam and "Schlummern"
+/// with everything below them — also where the server names no roles and only
+/// the name tells. What lies below the inbox stays: many servers put all
+/// folders there.
 fn choices(folders: &[FolderInfo], current_folder: &str) -> Vec<(String, String)> {
-    let by_name: Vec<&str> = [
+    let by_id = by_id(folders);
+    let system: std::collections::HashSet<&str> = [
         FolderRole::Drafts,
         FolderRole::Sent,
         FolderRole::Trash,
@@ -478,18 +480,43 @@ fn choices(folders: &[FolderInfo], current_folder: &str) -> Vec<(String, String)
     ]
     .into_iter()
     .filter_map(|role| crate::folder_info_for_role(folders, role))
+    .chain(folders.iter().filter(|folder| {
+        !matches!(
+            folder.role,
+            FolderRole::Inbox | FolderRole::Archive | FolderRole::Other
+        )
+    }))
     .map(|folder| folder.id.as_str())
     .collect();
     folders
         .iter()
         .zip(folder_names(folders))
         .filter(|(folder, _)| {
-            matches!(folder.role, FolderRole::Archive | FolderRole::Other)
-                && !by_name.contains(&folder.id.as_str())
+            folder.role != FolderRole::Inbox
                 && folder.id != current_folder
+                && !upwards(folder, &by_id).any(|folder| system.contains(folder.id.as_str()))
         })
         .map(|(folder, name)| (folder.id.clone(), name))
         .collect()
+}
+
+fn by_id(folders: &[FolderInfo]) -> HashMap<&str, &FolderInfo> {
+    folders
+        .iter()
+        .map(|folder| (folder.id.as_str(), folder))
+        .collect()
+}
+
+/// The folder itself, then the one above it, up to the topmost.
+fn upwards<'a>(
+    folder: &'a FolderInfo,
+    by_id: &'a HashMap<&'a str, &'a FolderInfo>,
+) -> impl Iterator<Item = &'a FolderInfo> {
+    std::iter::successors(Some(folder), |folder| {
+        by_id.get(folder.parent_id.as_deref()?).copied()
+    })
+    // No deeper than there are folders: a cycle ends here.
+    .take(by_id.len())
 }
 
 /// The whole path of every folder as the human reads it: "Kunden / Müller".
@@ -498,27 +525,14 @@ fn choices(folders: &[FolderInfo], current_folder: &str) -> Vec<(String, String)
 /// appears once; a second folder of the same name gets a number, so that a
 /// name always means one folder — and never "none fits".
 fn folder_names(folders: &[FolderInfo]) -> Vec<String> {
-    let by_id: HashMap<&str, &FolderInfo> = folders
-        .iter()
-        .map(|folder| (folder.id.as_str(), folder))
-        .collect();
+    let by_id = by_id(folders);
     let mut taken = std::collections::HashSet::from([mail_assistant::NO_FOLDER.to_owned()]);
     folders
         .iter()
         .map(|folder| {
-            let mut parts = Vec::new();
-            let mut next = Some(folder);
-            // No deeper than there are folders: a cycle ends here.
-            while let Some(folder) = next.filter(|_| parts.len() < folders.len()) {
-                parts.push(crate::folder_display_name(
-                    folder.role.clone(),
-                    folder.label.clone(),
-                ));
-                next = folder
-                    .parent_id
-                    .as_deref()
-                    .and_then(|parent| by_id.get(parent).copied());
-            }
+            let mut parts: Vec<String> = upwards(folder, &by_id)
+                .map(|folder| crate::folder_display_name(folder.role.clone(), folder.label.clone()))
+                .collect();
             parts.reverse();
             let path = parts.join(" / ");
             let mut name = path.clone();
