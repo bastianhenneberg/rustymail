@@ -280,7 +280,7 @@ ist ein eigener Knopf. Eine Antwort, in der niemand etwas geschrieben hat, wird
 kein Entwurf. Ein Klick auf eine Zeile in „Entwürfe" öffnet die Maske wieder,
 auch für Entwürfe von anderen Geräten und Programmen.
 
-**Maßgeblich ist die Fassung auf dem Gerät** (Tabelle `entwuerfe`). Sie
+**Maßgeblich ist die Fassung auf dem Gerät** (Tabelle `drafts`). Sie
 übernimmt beim ersten Sichern alles, was sie von der beantworteten Mail
 braucht (Bezug, Kette, weitergeleitete Anhänge). Wer eine Woche später
 weiterschreibt, hat das Original vielleicht längst archiviert. Gesendet wird
@@ -383,7 +383,7 @@ Signatur steht über dem Zitat. **Nur Text** je Mail (Schalter über dem Feld)
 geht als reiner `text/plain`; wie neue Mails beginnen, stellt jedes Konto ein
 („Neue Mails schreiben: Formatiert / Nur Text“, `Kern::schreibweise_setzen`).
 
-**Entwürfe** tragen das Dokument: Die HTML-Fassung liegt in `entwuerfe.html`,
+**Entwürfe** tragen das Dokument: Die HTML-Fassung liegt in `drafts.html`,
 eingefügte Bilder als Dateien mit `content_id` (`Kern::entwurf_bilder_ablegen`,
 vor dem Sichern). Wieder geöffnet — auch von IMAP oder JMAP — entsteht
 dasselbe Dokument; die Signatur kommt nicht doppelt zurück. Ein Entwurf aus
@@ -451,7 +451,7 @@ JPEG oder GIF, höchstens 1 MB und 2000 Pixel je Seite; breiter als 600 Pixel
 wird es kleiner angezeigt. Beim Versand bekommt jedes Bild zusätzlich
 `max-width:100%;height:auto`, damit es auf schmalen Bildschirmen nicht
 hinausläuft. Die Bilder liegen als Blob in der Datenbank
-(`signatur_bilder`), wie die Dateien eines Entwurfs.
+(`signature_images`), wie die Dateien eines Entwurfs.
 
 Eine Mail mit HTML-Signatur geht als `multipart/alternative`: `text/plain`
 mit der Textfassung der Signatur und `text/html` — der eigene Text als
@@ -524,7 +524,7 @@ bleibt als Umschalter.
 **Fremde Bilder immer laden (#11657).** Ein fremdes Bild ist eine
 Lesebestätigung, deshalb lädt es erst nach „Bilder laden“. „Immer von
 <Absender> laden“ merkt sich die Adresse (klein geschrieben, nicht die Domain)
-in `bilderfreigaben`, für alle Konten dieses Geräts. Zurück geht es an der Mail
+in `remote_content_permissions`, für alle Konten dieses Geräts. Zurück geht es an der Mail
 oder in den Einstellungen. Ob eine Nachricht sofort laden darf, entscheidet
 allein der Kern (`Kern::bilderstand`), denn eine Absenderadresse lässt sich
 fälschen: Er liest `Authentication-Results` aus der gespeicherten Rohfassung.
@@ -602,7 +602,7 @@ Kreis mit den Initialen des Absenders. Initialen und Farbe rechnet der Kern
 hängt allein an der Adresse und ist auf jedem Gerät dieselbe; die Palette gilt
 in allen Farbschemata, ihre Reihenfolge darf sich nicht ändern. Im Gespräch
 zählt der letzte fremde Absender, in „Gesendet“ und „Entwürfe“ der Empfänger.
-Den legt der Abgleich mit ab (`nachrichten.empfaenger`, Fassung 11); ältere Mails
+Den legt der Abgleich mit ab (`messages.recipients`, Fassung 11); ältere Mails
 trägt der Kern aus ihrer Rohfassung nach. Daneben stehen Namen, sonst Adressen,
 nie man selbst: einer ganz, zwei als „Eva Klein, Max M.“, ab drei nur Vornamen,
 in „Gesendet“ mit „An:“ davor (`mail-core/src/gegenueber.rs`). Es wird nichts
@@ -735,6 +735,33 @@ Kopfzeilen im Bestand, die ersten zehn samt Text, und das Ergebnis kommt aus
 derselben lokalen Suche — es gibt nur eine Darstellung. Ein Ordner, der die
 Suche ablehnt oder dessen UIDVALIDITY nicht zum Bestand passt, steht in
 `Suchergebnis::nicht_durchsucht` und bricht die Suche nicht ab.
+
+## Datenbank: englische Namen seit Fassung 17
+
+Seit #11774 (R5) heißen Tabellen, Spalten, Indizes und Trigger in
+`postfach.sqlite3` englisch (Liste in [docs/glossary.md](docs/glossary.md),
+„Database (R5)“). Ein Gerät mit älterem Stand wandert beim ersten Start einmal,
+in einer Transaktion: Scheitert sie, bleibt die Datei, wie sie war, und die App
+meldet „Die Datenbank ließ sich nicht auf Fassung 017_english_names bringen …“.
+Die Werte bleiben gleich, nur die Namen ändern sich. Den Suchindex baut die
+Wanderung aus dem gespeicherten Suchtext neu.
+
+Vorher schreibt die App eine Sicherung `postfach.sqlite3.vor-017` daneben
+(`VACUUM INTO`, braucht so viel freien Platz wie die Datenbank groß ist). Ein
+späterer Start legt `postfach.sqlite3.vor-017.geprueft` an. Ist diese Marke
+älter als 7 Tage, löscht die App Sicherung und Marke.
+
+**Rückweg**, solange die Sicherung da ist:
+
+1. Die App beenden (alle Fenster und Hintergrunddienste, die die Datei offen haben).
+2. Das Binary von vor R5 einsetzen.
+3. Im Datenverzeichnis `postfach.sqlite3-wal` und `postfach.sqlite3-shm` löschen.
+   Sonst spielt SQLite das WAL des neuen Codes in die zurückgelegte Datei.
+4. `postfach.sqlite3.vor-017` nach `postfach.sqlite3` kopieren.
+5. `postfach.sqlite3.vor-017.geprueft` löschen, falls vorhanden.
+
+Was nach der Wanderung neu hinzukam (Mails, Entwürfe), steht nicht in der
+Sicherung. Mails holt der Abgleich wieder, lokale Entwürfe nicht.
 
 ## Android: neue Versionen
 

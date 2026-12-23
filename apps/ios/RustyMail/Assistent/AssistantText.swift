@@ -31,7 +31,7 @@ enum SourceChoice: CaseIterable, Hashable {
 
     init(_ source: AssistantSource) {
         switch source {
-        case .off, .claudeAbo: self = .off
+        case .off, .claudeSubscription: self = .off
         case .anthropic: self = .claude
         case .ollama: self = .ollama
         }
@@ -63,7 +63,7 @@ func targetSentence(_ source: AssistantSource) -> String? {
         return nil
     case .anthropic:
         return "\(start) geht an Anthropic (USA)."
-    case .claudeAbo:
+    case .claudeSubscription:
         return "\(start) geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo."
     case let .ollama(adresse, _) where onThisDevice(adresse):
         return "\(start) bleibt auf diesem Gerät (Ollama unter \(adresse))."
@@ -77,7 +77,7 @@ func origin(_ source: AssistantSource) -> String? {
     switch source {
     case .off: nil
     case .anthropic: "von Claude"
-    case .claudeAbo: "von Claude (Abo)"
+    case .claudeSubscription: "von Claude (Abo)"
     case let .ollama(_, modell): "von Ollama \(modell)"
     }
 }

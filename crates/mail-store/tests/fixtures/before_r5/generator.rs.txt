@@ -1,0 +1,339 @@
+//! Writes the fixture `stored_before_r5` with the code of 0ee43fb (before R5).
+//! Run once in a checkout of 0ee43fb, as crates/mail-store/tests/gen_before_r5.rs:
+//! RM_FIXTURE=<dir> cargo test -p mail-store --test gen_before_r5 -- --ignored
+//! Every table gets rows, written through the store's own functions; only
+//! what has no write function of its own goes in with SQL.
+
+use std::path::PathBuf;
+
+use mail_store::{
+    AccountRow, AttachmentRow, DraftFields, DraftFileContent, DraftHeader, FolderSyncState,
+    MessageRow, References, SignatureImageRow, SnoozeRow, SourceRow, Store,
+};
+
+const IMAP: &str = "f563966b-5906-43f6-ab5c-f66716c2a269";
+const JMAP: &str = "88bdd84b-d041-427b-9415-e44430c872c7";
+
+fn message(account: &str, folder: &str, n: u32, subject: &str, from: &str, at: i64) -> MessageRow {
+    MessageRow {
+        id: format!("{folder}/{n}"),
+        account_id: account.into(),
+        folder_id: folder.into(),
+        server_id: n.to_string(),
+        message_id: Some(format!("m{n}@beispiel.de")),
+        thread_key: format!("t{n}"),
+        subject: subject.into(),
+        subject_normalized: subject.to_lowercase(),
+        from_name: Some(format!("Name {n}")),
+        from_address: from.into(),
+        sent_at: at,
+        size: 1000 + n,
+        flags: if n % 2 == 0 { "\\Seen $Forwarded".into() } else { String::new() },
+        seen: n % 2 == 0,
+        flagged: n == 3,
+        has_attachment: false,
+        recipients: None,
+    }
+}
+
+#[test]
+#[ignore = "writes the fixture"]
+fn write_fixture() {
+    let dir = PathBuf::from(std::env::var("RM_FIXTURE").expect("RM_FIXTURE"));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("postfach.sqlite3");
+    assert!(!path.exists(), "fixture exists already");
+    let mut store = Store::open(&path).expect("open");
+
+    // Accounts: IMAP and JMAP, ConnectionSettings JSON as mail-core writes it.
+    store
+        .write_account(&AccountRow {
+            id: IMAP.into(),
+            label: "Arbeit Grünfläche".into(),
+            address: "ich@example.org".into(),
+            protocol: "imap".into(),
+            server_access_json: Some(r#"{"host":"imap.example.org","port":143,"benutzer":"ich","verschluesselung":"Starttls","jmap_sitzung":null,"anmeldeart":"Passwort","anbieter":null,"smtp_host":"smtp.example.org","smtp_port":587}"#.into()),
+            keyring_id: Some(format!("konto:{IMAP}:zugang")),
+            last_checked_at: None,
+            health: None,
+            sender_name: Some("Bastian Müller".into()),
+        })
+        .expect("imap");
+    store
+        .write_account(&AccountRow {
+            id: JMAP.into(),
+            label: "Privat".into(),
+            address: "du@example.com".into(),
+            protocol: "jmap".into(),
+            server_access_json: Some(r#"{"host":"mail.example.com","port":443,"benutzer":"du@example.com","verschluesselung":"Tls","jmap_sitzung":"https://mail.example.com/.well-known/jmap","anmeldeart":"XOauth2","anbieter":"Microsoft","smtp_host":null,"smtp_port":null}"#.into()),
+            keyring_id: Some(format!("konto:{JMAP}:zugang")),
+            last_checked_at: None,
+            health: None,
+            sender_name: None,
+        })
+        .expect("jmap");
+    store.save_health(IMAP, "ok", 1_766_400_000_000).expect("health");
+    store.save_health(JMAP, "Anmeldung abgelehnt", 1_766_400_100_000).expect("health");
+    store.write_signature(IMAP, Some("Grüße\nBastian")).expect("signature");
+    store.write_formatted(JMAP, false).expect("formatted");
+    store
+        .write_signature_html(
+            IMAP,
+            Some("<p>Grüße</p><img src=\"cid:logo@rm\">"),
+            &[SignatureImageRow {
+                content_id: "logo@rm".into(),
+                filename: "logo.png".into(),
+                media_type: "image/png".into(),
+                content: vec![0x89, b'P', b'N', b'G', 0, 0xff, 0xfe, 7],
+            }],
+        )
+        .expect("signature html");
+
+    // Folders, one with a parent (path below INBOX), IMAP and JMAP state.
+    let inbox = format!("{IMAP}/INBOX");
+    let child = format!("{IMAP}/INBOX/Projekte");
+    let sent = format!("{IMAP}/Gesendet");
+    let jinbox = format!("{JMAP}/Mb-inbox");
+    store.save_folder(&inbox, IMAP, "INBOX", '/').expect("folder");
+    store.save_folder(&child, IMAP, "INBOX/Projekte", '/').expect("folder");
+    store.save_folder(&sent, IMAP, "Gesendet", '/').expect("folder");
+    store.save_folder(&jinbox, JMAP, "Inbox", '/').expect("folder");
+    store.save_uidvalidity(&inbox, 1_700_000_001).expect("uidvalidity");
+    store
+        .save_folder_sync_state(
+            &inbox,
+            &FolderSyncState {
+                uidvalidity: Some(1_700_000_001),
+                uidnext: Some(9),
+                count: Some(5),
+                highestmodseq: Some(4711),
+                state: None,
+            },
+            1_766_400_200_000,
+        )
+        .expect("state");
+    store
+        .save_folder_sync_state(
+            &jinbox,
+            &FolderSyncState {
+                uidvalidity: None,
+                uidnext: None,
+                count: None,
+                highestmodseq: None,
+                state: Some("s-42".into()),
+            },
+            1_766_400_300_000,
+        )
+        .expect("state");
+    store.save_sort_order(&inbox, "absender").expect("sort");
+    store.save_complete(&inbox, true).expect("complete");
+    store.save_complete(&child, false).expect("complete");
+    store
+        .connection()
+        .execute(
+            "UPDATE ordner SET rolle = 'sent', gesamt = 2, ungelesen = 1 WHERE id = ?1",
+            [&sent],
+        )
+        .expect("role");
+    store
+        .connection()
+        .execute("UPDATE ordner SET rolle = 'inbox', gesamt = 5, ungelesen = 2 WHERE id = ?1", [&inbox])
+        .expect("role");
+
+    // Messages.
+    let rows = vec![
+        message(IMAP, &inbox, 1, "Angebot für Grünflächenpflege — Rückfrage", "kunde@beispiel.de", 1_766_000_000_000),
+        message(IMAP, &inbox, 2, "Re: Angebot für Grünflächenpflege — Rückfrage", "kollege@beispiel.de", 1_766_000_100_000),
+        message(IMAP, &inbox, 3, "Rechnung 2026-1147", "buchhaltung@beispiel.de", 1_766_000_200_000),
+        message(IMAP, &inbox, 4, "Grüße von Müller", "mueller@beispiel.de", 1_766_000_300_000),
+        message(IMAP, &child, 5, "Projekt Straße", "eva@beispiel.de", 1_766_000_400_000),
+    ];
+    store.write_messages(&rows).expect("messages");
+    store.write_messages(&[message(IMAP, &sent, 6, "Notiz an mich", "ich@example.org", 1_766_000_500_000)]).expect("sent");
+    store.write_messages(&[message(JMAP, &jinbox, 7, "Newsletter Dezember", "news@laden.example", 1_766_000_600_000)]).expect("jmap");
+    store
+        .fill_in_recipients(
+            &format!("{inbox}/1"),
+            r#"[[["Eva Klein","eva@beispiel.de"]],[[null,"max@beispiel.de"]]]"#,
+            None,
+        )
+        .expect("recipients");
+    store
+        .write_body(
+            &format!("{inbox}/1"),
+            Some("Guten Tag,\n\nkönnen Sie das Angebot anpassen?\n\nViele Grüße"),
+            Some("<p>Guten Tag</p>"),
+            b"From: kunde@beispiel.de\r\nSubject: =?utf-8?q?Angebot?=\r\n\r\nGuten Tag\xff\xfe",
+        )
+        .expect("body");
+    store
+        .write_body(&format!("{inbox}/3"), Some("Die Rechnung im Anhang."), None, b"raw 3")
+        .expect("body");
+    store
+        .write_attachments(
+            &format!("{inbox}/3"),
+            &[
+                AttachmentRow {
+                    id: format!("{inbox}/3/2"),
+                    filename: "zahlen.csv".into(),
+                    media_type: "text/csv".into(),
+                    size: 16,
+                    content_id: None,
+                    inline: false,
+                },
+                AttachmentRow {
+                    id: format!("{inbox}/3/3"),
+                    filename: "bild.png".into(),
+                    media_type: "image/png".into(),
+                    size: 300,
+                    content_id: Some("bild@x".into()),
+                    inline: true,
+                },
+            ],
+            true,
+        )
+        .expect("attachments");
+    store
+        .write_attachment_checks(&inbox, &[("2".into(), false)])
+        .expect("checks");
+    store
+        .write_references(
+            &inbox,
+            &[References {
+                server_id: "2".into(),
+                message_ids: vec!["m1@beispiel.de".into(), "ur@beispiel.de".into()],
+            }],
+        )
+        .expect("references");
+    store.merge_threads(&["t2".into()], "t1").expect("merge");
+
+    // Search text: headers for all, body for two.
+    store.fill_in_search_headers(100).expect("search headers");
+    store
+        .set_search_body(&format!("{inbox}/1"), "Eva Klein eva@beispiel.de", "Guten Tag, können Sie das Angebot anpassen? Viele Grüße")
+        .expect("search body");
+    store
+        .set_search_body(&format!("{inbox}/3"), "", "Die Rechnung im Anhang.")
+        .expect("search body");
+    store.set_search_without_body(&format!("{inbox}/4")).expect("no body");
+
+    // Drafts: one open with a file, an image, a copy at the server and a
+    // submission; one finished.
+    let header = DraftHeader {
+        id: "d-1",
+        account_id: IMAP,
+        kind: "antwort",
+        reference_id: Some(&format!("{inbox}/1")),
+    };
+    let fields = DraftFields {
+        to: "kunde@beispiel.de, Eva <eva@beispiel.de".into(),
+        cc: "chef@beispiel.de".into(),
+        bcc: "archiv@beispiel.de".into(),
+        subject: "Re: Angebot für Grünflächenpflege".into(),
+        text: "Sehr gern.\n\nGrüße".into(),
+        with_signature: true,
+        html: Some("<p>Sehr gern.</p><img src=\"cid:skizze@d\">".into()),
+    };
+    store.write_draft(&header, &fields, 3, 1_766_100_000_000).expect("draft");
+    store
+        .write_draft_reference("d-1", Some("<m1@beispiel.de>"), r#"["m0@beispiel.de","m1@beispiel.de"]"#, &[])
+        .expect("reference");
+    store
+        .add_draft_files(
+            "d-1",
+            &[(
+                "f-1".into(),
+                DraftFileContent {
+                    filename: "Angebot Änderung.pdf".into(),
+                    media_type: "application/pdf".into(),
+                    content: b"%PDF-1.7\n\x00\xff".to_vec(),
+                },
+            )],
+            1_766_100_100_000,
+        )
+        .expect("files");
+    store
+        .add_draft_images(
+            "d-1",
+            &[mail_store::DraftImage {
+                content_id: "skizze@d".into(),
+                filename: "skizze.png".into(),
+                media_type: "image/png".into(),
+                content: vec![1, 2, 3, 0xfe],
+            }],
+        )
+        .expect("image");
+    let copy = store.schedule_draft_copy("d-1", &format!("{IMAP}/Entwuerfe"), "<d1-r2@rm>").expect("copy");
+    store.draft_copy_stored(copy, 2, Some("17"), Some(1_700_000_009)).expect("stored");
+    store.schedule_draft_copy("d-1", &format!("{IMAP}/Entwuerfe"), "<d1-r3@rm>").expect("copy 2");
+    store.schedule_draft_submission("d-1", "<d1-final@rm>", 1_766_100_200_000).expect("submission");
+    let header2 = DraftHeader { id: "d-2", account_id: JMAP, kind: "neu", reference_id: None };
+    store
+        .write_draft(&header2, &DraftFields { subject: "Verworfen".into(), ..Default::default() }, 1, 1_766_100_300_000)
+        .expect("draft 2");
+    store.finish_draft("d-2", 1_766_100_400_000).expect("finish");
+
+    // Snooze, one woken.
+    store
+        .save_snooze(&SnoozeRow {
+            account_id: IMAP.into(),
+            message_id: "m4@beispiel.de".into(),
+            thread_key: "t4".into(),
+            until: 1_766_500_000_000,
+            keyword: mail_store::keyword_for(1_766_500_000_000),
+            woken_at: None,
+        })
+        .expect("snooze");
+    store
+        .save_snooze(&SnoozeRow {
+            account_id: IMAP.into(),
+            message_id: "m5@beispiel.de".into(),
+            thread_key: "t5".into(),
+            until: 1_766_200_000_000,
+            keyword: String::new(),
+            woken_at: Some(1_766_200_001_000),
+        })
+        .expect("snooze 2");
+
+    // Remote content permissions.
+    store.set_remote_content("news@laden.example").expect("permission");
+    store.set_remote_content("kunde@beispiel.de").expect("permission");
+
+    // Assistant: three sources, one chosen, one account consented.
+    for row in [
+        SourceRow { id: "anthropic".into(), kind: "anthropic".into(), address: None, model: Some("claude-test".into()) },
+        SourceRow { id: "ollama".into(), kind: "ollama".into(), address: Some("http://localhost:11434".into()), model: Some("llama3".into()) },
+        SourceRow { id: "claude_abo".into(), kind: "claude_abo".into(), address: Some("/opt/claude/bin/claude".into()), model: None },
+    ] {
+        store.save_assistant_source(&row).expect("source");
+    }
+    store.select_assistant(Some("claude_abo")).expect("select");
+    store.grant_assistant_consent(IMAP, 1_766_300_000_000).expect("consent");
+
+    // Queue: one job, failed once.
+    let job = store
+        .create_job(IMAP, "Verschieben", r#"{"Verschieben":{"von":"INBOX","nach":"Archiv","kennung":"3"}}"#)
+        .expect("job");
+    store.job_failed(job, "Verbindung abgebrochen").expect("failed");
+    store.create_job(JMAP, "FlaggeSetzen", r#"{"FlaggeSetzen":{"kennung":"7","gelesen":true}}"#).expect("job 2");
+
+    // Every table has rows.
+    for table in [
+        "konten", "ordner", "nachrichten", "koerper", "anhaenge", "ausstehend", "entwuerfe",
+        "entwurf_dateien", "entwurf_kopien", "schlummernd", "signatur_bilder", "suchtext",
+        "bilderfreigaben", "bezuege", "assistent", "assistent_quellen", "assistent_konten",
+        "wanderungen",
+    ] {
+        let count: i64 = store
+            .connection()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))
+            .expect(table);
+        assert!(count > 0, "{table} is empty");
+        eprintln!("{table}: {count}");
+    }
+    // Write everything into the main file: the fixture is a single file.
+    store
+        .connection()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .expect("checkpoint");
+}

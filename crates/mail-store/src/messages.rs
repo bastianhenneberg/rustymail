@@ -65,9 +65,9 @@ impl Store {
         delimiter: char,
     ) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO ordner (id, konto_id, pfad, trenner)
+            "INSERT INTO folders (id, account_id, path, delimiter)
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (id) DO UPDATE SET pfad = excluded.pfad",
+             ON CONFLICT (id) DO UPDATE SET path = excluded.path",
             params![id, account_id, path, delimiter.to_string()],
         )?;
         Ok(())
@@ -81,32 +81,32 @@ impl Store {
         let tx = self.connection.transaction()?;
         {
             let mut statement = tx.prepare(
-                "INSERT INTO nachrichten
-                    (id, konto_id, ordner_id, server_kennung, message_id, thread_schluessel,
-                     betreff, betreff_normalisiert, von_name, von_adresse, gesendet_am,
-                     groesse, flaggen, gelesen, markiert, hat_anhang, empfaenger)
+                "INSERT INTO messages
+                    (id, account_id, folder_id, server_id, message_id, thread_key,
+                     subject, subject_normalized, from_name, from_address, sent_at,
+                     size, flags, seen, flagged, has_attachment, recipients)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
-                 ON CONFLICT (ordner_id, server_kennung) DO UPDATE SET
+                 ON CONFLICT (folder_id, server_id) DO UPDATE SET
                     message_id = excluded.message_id,
-                    thread_schluessel = excluded.thread_schluessel,
-                    betreff = excluded.betreff,
-                    betreff_normalisiert = excluded.betreff_normalisiert,
-                    von_name = excluded.von_name,
-                    von_adresse = excluded.von_adresse,
-                    gesendet_am = excluded.gesendet_am,
-                    groesse = excluded.groesse,
-                    flaggen = excluded.flaggen,
-                    gelesen = excluded.gelesen,
-                    markiert = excluded.markiert,
-                    empfaenger = coalesce(excluded.empfaenger, empfaenger)",
+                    thread_key = excluded.thread_key,
+                    subject = excluded.subject,
+                    subject_normalized = excluded.subject_normalized,
+                    from_name = excluded.from_name,
+                    from_address = excluded.from_address,
+                    sent_at = excluded.sent_at,
+                    size = excluded.size,
+                    flags = excluded.flags,
+                    seen = excluded.seen,
+                    flagged = excluded.flagged,
+                    recipients = coalesce(excluded.recipients, recipients)",
             )?;
             // The search row hangs on the id that is in the table; on a
             // conflict that is the old one, not the one passed in.
             let mut search = tx.prepare(
-                "INSERT INTO suchtext (nachricht_id, betreff, von)
-                 SELECT id, ?3, ?4 FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2
-                 ON CONFLICT (nachricht_id) DO UPDATE SET
-                    betreff = excluded.betreff, von = excluded.von",
+                "INSERT INTO search_text (local_id, subject, sender)
+                 SELECT id, ?3, ?4 FROM messages WHERE folder_id = ?1 AND server_id = ?2
+                 ON CONFLICT (local_id) DO UPDATE SET
+                    subject = excluded.subject, sender = excluded.sender",
             )?;
 
             for row in rows {
@@ -146,9 +146,9 @@ impl Store {
     /// should not wait for the server.
     pub fn without_body(&self, folder_id: &str, count: u32) -> Result<Vec<(String, String)>> {
         let mut query = self.connection().prepare(
-            "SELECT id, server_kennung FROM nachrichten
-             WHERE ordner_id = ?1 AND koerper_geholt = 0
-             ORDER BY gesendet_am DESC
+            "SELECT id, server_id FROM messages
+             WHERE folder_id = ?1 AND body_fetched = 0
+             ORDER BY sent_at DESC
              LIMIT ?2",
         )?;
         let rows = query.query_map(params![folder_id, count], |row| {
@@ -171,9 +171,9 @@ impl Store {
         account_id: &str,
     ) -> Result<std::collections::HashMap<String, u32>> {
         let mut query = self.connection().prepare(
-            "SELECT ordner_id, count(*) FROM nachrichten
-             WHERE konto_id = ?1 AND gelesen = 0
-             GROUP BY ordner_id",
+            "SELECT folder_id, count(*) FROM messages
+             WHERE account_id = ?1 AND seen = 0
+             GROUP BY folder_id",
         )?;
         let rows = query.query_map([account_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
@@ -191,7 +191,7 @@ impl Store {
         let hits = self
             .connection()
             .query_row(
-                "SELECT thread_schluessel FROM nachrichten WHERE message_id = ?1 LIMIT 1",
+                "SELECT thread_key FROM messages WHERE message_id = ?1 LIMIT 1",
                 [message_id],
                 |row| row.get(0),
             )
@@ -214,9 +214,9 @@ impl Store {
         let hits = self
             .connection()
             .query_row(
-                "SELECT thread_schluessel FROM nachrichten
-                 WHERE betreff_normalisiert = ?1 AND gesendet_am BETWEEN ?2 AND ?3
-                 ORDER BY gesendet_am DESC LIMIT 1",
+                "SELECT thread_key FROM messages
+                 WHERE subject_normalized = ?1 AND sent_at BETWEEN ?2 AND ?3
+                 ORDER BY sent_at DESC LIMIT 1",
                 params![normalized_subject, not_older_than, not_newer_than],
                 |row| row.get(0),
             )
@@ -229,7 +229,7 @@ impl Store {
         let mut affected = 0;
         for old in from {
             affected += self.connection().execute(
-                "UPDATE nachrichten SET thread_schluessel = ?1 WHERE thread_schluessel = ?2",
+                "UPDATE messages SET thread_key = ?1 WHERE thread_key = ?2",
                 params![into_thread, old],
             )?;
         }
@@ -637,12 +637,12 @@ impl Store {
         thread_key: &str,
     ) -> Result<Vec<MessageDetail>> {
         let mut query = self.connection().prepare(
-            "SELECT n.id, n.server_kennung, n.betreff, n.von_adresse, n.gesendet_am,
-                    n.gelesen, n.koerper_geholt, k.text, k.html, n.message_id
-             FROM nachrichten n
-             LEFT JOIN koerper k ON k.nachricht_id = n.id
-             WHERE n.ordner_id = ?1 AND n.thread_schluessel = ?2
-             ORDER BY n.gesendet_am ASC",
+            "SELECT n.id, n.server_id, n.subject, n.from_address, n.sent_at,
+                    n.seen, n.body_fetched, k.text, k.html, n.message_id
+             FROM messages n
+             LEFT JOIN bodies k ON k.local_id = n.id
+             WHERE n.folder_id = ?1 AND n.thread_key = ?2
+             ORDER BY n.sent_at ASC",
         )?;
 
         let rows = query
@@ -680,14 +680,14 @@ impl Store {
     ) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "INSERT INTO koerper (nachricht_id, text, html, roh)
+            "INSERT INTO bodies (local_id, text, html, raw)
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (nachricht_id) DO UPDATE SET
-                text = excluded.text, html = excluded.html, roh = excluded.roh",
+             ON CONFLICT (local_id) DO UPDATE SET
+                text = excluded.text, html = excluded.html, raw = excluded.raw",
             params![local_id, text, html, raw],
         )?;
         tx.execute(
-            "UPDATE nachrichten SET koerper_geholt = 1 WHERE id = ?1",
+            "UPDATE messages SET body_fetched = 1 WHERE id = ?1",
             [local_id],
         )?;
         tx.commit()?;
@@ -704,9 +704,9 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT n.konto_id, k.roh
-                 FROM nachrichten n
-                 LEFT JOIN koerper k ON k.nachricht_id = n.id
+                "SELECT n.account_id, k.raw
+                 FROM messages n
+                 LEFT JOIN bodies k ON k.local_id = n.id
                  WHERE n.id = ?1",
                 [local_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -718,7 +718,7 @@ impl Store {
     /// message does not change, but parsing it again must not leave duplicate
     /// rows.
     ///
-    /// `hat_anhang` is the finding from the whole mail and replaces what the
+    /// `has_attachment` is the finding from the whole mail and replaces what the
     /// server said about its structure (`schema/015_anhang.sql`).
     pub fn write_attachments(
         &mut self,
@@ -727,15 +727,15 @@ impl Store {
         has_attachment: bool,
     ) -> Result<()> {
         let tx = self.connection.transaction()?;
-        tx.execute("DELETE FROM anhaenge WHERE nachricht_id = ?1", [local_id])?;
+        tx.execute("DELETE FROM attachments WHERE local_id = ?1", [local_id])?;
         tx.execute(
-            "UPDATE nachrichten SET hat_anhang = ?2, anhang_bekannt = 1 WHERE id = ?1",
+            "UPDATE messages SET has_attachment = ?2, attachment_checked = 1 WHERE id = ?1",
             params![local_id, has_attachment],
         )?;
         {
             let mut statement = tx.prepare(
-                "INSERT INTO anhaenge
-                    (id, nachricht_id, dateiname, medientyp, groesse, content_id, inline)
+                "INSERT INTO attachments
+                    (id, local_id, filename, media_type, size, content_id, inline)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             )?;
             for attachment in attachments {
@@ -756,8 +756,8 @@ impl Store {
 
     pub fn attachments(&self, local_id: &str) -> Result<Vec<AttachmentRow>> {
         let mut query = self.connection().prepare(
-            "SELECT id, dateiname, medientyp, groesse, content_id, inline
-             FROM anhaenge WHERE nachricht_id = ?1 ORDER BY dateiname",
+            "SELECT id, filename, media_type, size, content_id, inline
+             FROM attachments WHERE local_id = ?1 ORDER BY filename",
         )?;
         let rows = query
             .query_map([local_id], |row| {
@@ -779,7 +779,7 @@ impl Store {
         let value = self
             .connection()
             .query_row(
-                "SELECT uidvalidity FROM ordner WHERE id = ?1",
+                "SELECT uidvalidity FROM folders WHERE id = ?1",
                 [folder_id],
                 |row| row.get::<_, Option<u32>>(0),
             )
@@ -799,13 +799,13 @@ impl Store {
     pub fn reset_folder(&self, folder_id: &str, uidvalidity: u32) -> Result<usize> {
         let deleted = self
             .connection()
-            .execute("DELETE FROM nachrichten WHERE ordner_id = ?1", [folder_id])?;
+            .execute("DELETE FROM messages WHERE folder_id = ?1", [folder_id])?;
         self.connection().execute(
             // The sync state belongs to the old UIDVALIDITY and goes too: a
             // UIDNEXT from the old folder would make the new sync skip
             // messages.
-            "UPDATE ordner SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
-                    server_anzahl = NULL, zustand = NULL, vollstaendig = NULL
+            "UPDATE folders SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
+                    server_count = NULL, state = NULL, complete = NULL
              WHERE id = ?1",
             params![folder_id, uidvalidity],
         )?;
@@ -818,8 +818,8 @@ impl Store {
         let version = self
             .connection()
             .query_row(
-                "SELECT uidvalidity, uidnext, server_anzahl, highestmodseq, zustand
-                 FROM ordner WHERE id = ?1",
+                "SELECT uidvalidity, uidnext, server_count, highestmodseq, state
+                 FROM folders WHERE id = ?1",
                 [folder_id],
                 |row| {
                     Ok(FolderSyncState {
@@ -847,8 +847,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<()> {
         self.connection().execute(
-            "UPDATE ordner SET uidnext = ?2, server_anzahl = ?3, highestmodseq = ?4,
-                    zustand = ?5, abgeglichen_am = ?6
+            "UPDATE folders SET uidnext = ?2, server_count = ?3, highestmodseq = ?4,
+                    state = ?5, synced_at = ?6
              WHERE id = ?1",
             params![
                 folder_id,
@@ -867,7 +867,7 @@ impl Store {
     /// ever opened is not filled up by the background unasked.
     pub fn synced_folders(&self, account_id: &str) -> Result<Vec<String>> {
         let mut statement = self.connection().prepare(
-            "SELECT id FROM ordner WHERE konto_id = ?1 AND abgeglichen_am IS NOT NULL ORDER BY id",
+            "SELECT id FROM folders WHERE account_id = ?1 AND synced_at IS NOT NULL ORDER BY id",
         )?;
         let folder = statement
             .query_map([account_id], |row| row.get(0))?
@@ -879,7 +879,7 @@ impl Store {
     pub fn server_ids(&self, folder_id: &str) -> Result<Vec<String>> {
         let mut statement = self
             .connection()
-            .prepare("SELECT server_kennung FROM nachrichten WHERE ordner_id = ?1")?;
+            .prepare("SELECT server_id FROM messages WHERE folder_id = ?1")?;
         let remote_ids = statement
             .query_map([folder_id], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
@@ -892,7 +892,7 @@ impl Store {
         let hits = self
             .connection()
             .query_row(
-                "SELECT message_id FROM nachrichten WHERE id = ?1",
+                "SELECT message_id FROM messages WHERE id = ?1",
                 [local_id],
                 |row| row.get::<_, Option<String>>(0),
             )
@@ -907,7 +907,7 @@ impl Store {
         let hits = self
             .connection()
             .query_row(
-                "SELECT gesendet_am FROM nachrichten WHERE id = ?1",
+                "SELECT sent_at FROM messages WHERE id = ?1",
                 [local_id],
                 |row| row.get::<_, i64>(0),
             )
@@ -921,12 +921,12 @@ impl Store {
     pub fn message_id_elsewhere(&self, local_id: &str) -> Result<bool> {
         let found = self.connection().query_row(
             "SELECT EXISTS (
-                 SELECT 1 FROM nachrichten AS neu
-                 JOIN nachrichten AS alt
-                   ON alt.konto_id = neu.konto_id
-                  AND alt.message_id = neu.message_id
-                  AND alt.ordner_id <> neu.ordner_id
-                 WHERE neu.id = ?1 AND neu.message_id IS NOT NULL AND neu.message_id <> ''
+                 SELECT 1 FROM messages AS this
+                 JOIN messages AS other
+                   ON other.account_id = this.account_id
+                  AND other.message_id = this.message_id
+                  AND other.folder_id <> this.folder_id
+                 WHERE this.id = ?1 AND this.message_id IS NOT NULL AND this.message_id <> ''
              )",
             [local_id],
             |row| row.get::<_, bool>(0),
@@ -942,7 +942,7 @@ impl Store {
         let mut removed = 0;
         {
             let mut statement =
-                tx.prepare("DELETE FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2")?;
+                tx.prepare("DELETE FROM messages WHERE folder_id = ?1 AND server_id = ?2")?;
             for remote_id in server_ids {
                 removed += statement.execute(params![folder_id, remote_id])?;
             }
@@ -960,9 +960,9 @@ impl Store {
             // Only write what differs: a row that does not change must not
             // count as changed either.
             let mut statement = tx.prepare(
-                "UPDATE nachrichten SET flaggen = ?3, gelesen = ?4, markiert = ?5
-                 WHERE ordner_id = ?1 AND server_kennung = ?2
-                   AND (flaggen IS NOT ?3 OR gelesen IS NOT ?4 OR markiert IS NOT ?5)",
+                "UPDATE messages SET flags = ?3, seen = ?4, flagged = ?5
+                 WHERE folder_id = ?1 AND server_id = ?2
+                   AND (flags IS NOT ?3 OR seen IS NOT ?4 OR flagged IS NOT ?5)",
             )?;
             for state in flag_states {
                 changed += statement.execute(params![
@@ -980,7 +980,7 @@ impl Store {
 
     pub fn save_uidvalidity(&self, folder_id: &str, uidvalidity: u32) -> Result<()> {
         self.connection().execute(
-            "UPDATE ordner SET uidvalidity = ?2 WHERE id = ?1",
+            "UPDATE folders SET uidvalidity = ?2 WHERE id = ?1",
             params![folder_id, uidvalidity],
         )?;
         Ok(())
@@ -990,7 +990,7 @@ impl Store {
     /// UI must not wait for that.
     pub fn save_seen(&self, local_id: &str, seen: bool) -> Result<()> {
         self.connection().execute(
-            "UPDATE nachrichten SET gelesen = ?2 WHERE id = ?1",
+            "UPDATE messages SET seen = ?2 WHERE id = ?1",
             params![local_id, seen as i32],
         )?;
         Ok(())
@@ -1003,20 +1003,20 @@ impl Store {
     /// attachments go along via the foreign keys.
     pub fn forget_message(&self, local_id: &str) -> Result<()> {
         self.connection()
-            .execute("DELETE FROM nachrichten WHERE id = ?1", [local_id])?;
+            .execute("DELETE FROM messages WHERE id = ?1", [local_id])?;
         Ok(())
     }
 
     pub fn save_flagged(&self, local_id: &str, flagged: bool) -> Result<()> {
         self.connection().execute(
-            "UPDATE nachrichten SET markiert = ?2 WHERE id = ?1",
+            "UPDATE messages SET flagged = ?2 WHERE id = ?1",
             params![local_id, flagged as i32],
         )?;
         Ok(())
     }
 }
 
-/// The sync state of a folder, as it is in `ordner`.
+/// The sync state of a folder, as it is in `folders`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderSyncState {
     pub uidvalidity: Option<u32>,
@@ -1030,7 +1030,7 @@ pub struct FolderSyncState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlagState {
     pub server_id: String,
-    /// All flags as a text list, as in `nachrichten.flaggen`.
+    /// All flags as a text list, as in `messages.flags`.
     pub flags: String,
     pub seen: bool,
     pub flagged: bool,

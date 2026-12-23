@@ -14,9 +14,9 @@ first and the reason follows in one line.
 
 Persisted names stay byte for byte, otherwise existing devices lose their data:
 
-- SQL table and column names, and every SQL string. The migrations in
-  `crates/mail-store/src/schema/` are never edited; English column names come in R5
-  via a **new** migration.
+- The migrations `001`–`016` in `crates/mail-store/src/schema/` are never edited. Since R5
+  the tables, columns, indexes and triggers have English names; migration `017_english_names`
+  renames them on every device (section "Database (R5)").
 - Keyring keys (e.g. `assistent:<id>`), file names in the data directory.
 - serde names of stored or exchanged JSON: keep them with `#[serde(rename = "…")]`.
 - Values stored in columns (e.g. the source kind `claude_abo`).
@@ -159,7 +159,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Warteschlange | Queue | |
 | Auftrag (Warteschlange) | Job | |
 | AusstehendeOperation | PendingOperation | |
-| FlaggeSetzen / Verschieben / Senden (PendingOperation) | SetFlag / Move / Send | serde names stay German (stored in `auftraege`) |
+| FlaggeSetzen / Verschieben / Senden (PendingOperation) | SetFlag / Move / Send | serde names stay German (stored in the table `queue`, was `ausstehend`) |
 | InGesendetAblegen | CopyToSent | serde name stays |
 | Zurueckholen | MoveBack | brings a message back from a folder where its UID is unknown; serde name stays |
 | Mengen / anlegen (union-find in threading) | DisjointSets / make_set | |
@@ -598,7 +598,7 @@ German; see "What is NOT renamed".
 | `Symbole` (`EditorSymbole`, `MailSymbole`) | `Icons` (`EditorIcons`, `MailIcons`) | |
 | `Ziehen` | `Drag` | selection, dragging, undo and snooze of the list |
 | `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
-| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` keeps its name until the core is renamed |
+| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` is `ClaudeSubscription` since R5 |
 
 ### Words used throughout the desktop code
 
@@ -623,6 +623,84 @@ German; see "What is NOT renamed".
 | Treffer | hits | |
 | offen / zu | is_open / closed | |
 | zuletzt | latest | |
+
+## Database (R5)
+
+Migration `017_english_names.sql` renames every table, column, index and trigger of
+`postfach.sqlite3` in one transaction. **Values stay byte for byte**: states (`offen`,
+`beendet`), protocols, source kinds (`claude_abo`), the German serde keys in JSON columns
+(`zugang_json` → `server_access_json` keeps `benutzer`, `anmeldeart` …), the names of
+migrations in `migrations.name` (`001_grundgeruest` …), and the German comments that
+001–016 wrote into their stored `CREATE` statements.
+
+The search index `suche` (FTS5) cannot rename its columns or its `content=` table, so 017
+drops it and builds `search` again from `search_text` (`'rebuild'`).
+
+Words that came up for the names: `an` / `kopie` / `blindkopie` of a draft →
+`to_addresses` / `cc_addresses` / `bcc_addresses` (`to` is an SQL keyword); `von` / `an` in
+the search text → `sender` / `recipients` (`from` is one too); `aktuell` → `is_current`
+(`current` is one too); `nachricht_id` (the local message id) → `local_id`, beside
+`message_id` (the Message-ID header); `bezuege` → `message_references` (`references` is
+an SQL keyword); `ausstehend` → `queue`.
+
+| Table (German) | Table (English) | Columns German → English |
+|---|---|---|
+| `konten` | `accounts` | `beschriftung` → `label`, `adresse` → `address`, `protokoll` → `protocol`, `zugang_json` → `server_access_json`, `tresor_kennung` → `keyring_id`, `zuletzt_geprueft_am` → `last_checked_at`, `gesundheit` → `health`, `absendername` → `sender_name`, `signatur` → `signature`, `signatur_art` → `signature_kind`, `signatur_html` → `signature_html`, `formatiert` → `formatted` |
+| `ordner` | `folders` | `konto_id` → `account_id`, `pfad` → `path`, `trenner` → `delimiter`, `rolle` → `role`, `gesamt` → `total`, `ungelesen` → `unread`, `abgeglichen_am` → `synced_at`, `server_anzahl` → `server_count`, `zustand` → `state`, `sortierung` → `sort_order`, `vollstaendig` → `complete` |
+| `nachrichten` | `messages` | `konto_id` → `account_id`, `ordner_id` → `folder_id`, `server_kennung` → `server_id`, `thread_schluessel` → `thread_key`, `betreff` → `subject`, `von_name` → `from_name`, `von_adresse` → `from_address`, `gesendet_am` → `sent_at`, `empfangen_am` → `received_at`, `groesse` → `size`, `flaggen` → `flags`, `hat_anhang` → `has_attachment`, `koerper_geholt` → `body_fetched`, `gelesen` → `seen`, `markiert` → `flagged`, `betreff_normalisiert` → `subject_normalized`, `empfaenger` → `recipients`, `bezuege_bekannt` → `references_known`, `anhang_bekannt` → `attachment_checked` |
+| `koerper` | `bodies` | `nachricht_id` → `local_id`, `roh` → `raw` |
+| `anhaenge` | `attachments` | `nachricht_id` → `local_id`, `dateiname` → `filename`, `medientyp` → `media_type`, `groesse` → `size`, `pfad` → `path` |
+| `ausstehend` | `queue` | `konto_id` → `account_id`, `art` → `kind`, `nutzlast_json` → `payload_json`, `angelegt_am` → `created_at`, `versuche` → `attempts`, `letzter_fehler` → `last_error` |
+| `entwuerfe` | `drafts` | `konto_id` → `account_id`, `art` → `kind`, `bezug_nachricht_id` → `reference_id`, `bezug_offen` → `reference_pending`, `antwort_auf` → `in_reply_to`, `kette_json` → `chain_json`, `an` → `to_addresses`, `kopie` → `cc_addresses`, `blindkopie` → `bcc_addresses`, `betreff` → `subject`, `stand` → `version`, `aenderung` → `revision`, `hochgeladen` → `uploaded_revision`, `versuche` → `attempts`, `zustand` → `state`, `geaendert_am` → `changed_at`, `versand_message_id` → `submission_message_id`, `versand_am` → `submitted_at`, `mit_signatur` → `with_signature` |
+| `entwurf_dateien` | `draft_files` | `entwurf_id` → `draft_id`, `stelle` → `position`, `dateiname` → `filename`, `medientyp` → `media_type`, `inhalt` → `content` |
+| `entwurf_kopien` | `draft_copies` | `entwurf_id` → `draft_id`, `ordner_id` → `folder_id`, `eigene_message_id` → `own_message_id`, `kennung` → `remote_id`, `aktuell` → `is_current`, `gesehen` → `seen`, `versuche` → `attempts` |
+| `schlummernd` | `snoozed` | `konto_id` → `account_id`, `thread_schluessel` → `thread_key`, `bis` → `until`, `schluesselwort` → `keyword`, `geweckt_am` → `woken_at` |
+| `signatur_bilder` | `signature_images` | `konto_id` → `account_id`, `stelle` → `position`, `dateiname` → `filename`, `medientyp` → `media_type`, `inhalt` → `content` |
+| `suchtext` | `search_text` | `zeile` → `id`, `nachricht_id` → `local_id`, `betreff` → `subject`, `von` → `sender`, `an` → `recipients` |
+| `suche` | `search` | `betreff` → `subject`, `von` → `sender`, `an` → `recipients` |
+| `bilderfreigaben` | `remote_content_permissions` | `absender` → `sender`, `seit` → `since` |
+| `bezuege` | `message_references` | `nachricht_id` → `local_id` |
+| `assistent` | `assistant` | `gewaehlt` → `selected` |
+| `assistent_quellen` | `assistant_sources` | `kennung` → `id`, `art` → `kind`, `adresse` → `address`, `modell` → `model` |
+| `assistent_konten` | `assistant_accounts` | `konto_id` → `account_id`, `seit` → `since` |
+| `wanderungen` | `migrations` | `gelaufen_am` → `applied_at` |
+
+| Index / trigger (German) | English |
+|---|---|
+| `nachrichten_thread` | `messages_thread` |
+| `nachrichten_ordner_zeit` | `messages_folder_time` |
+| `nachrichten_message_id` | `messages_message_id` |
+| `nachrichten_ungelesen` | `messages_unread` |
+| `nachrichten_betreff_norm` | `messages_subject_normalized` |
+| `nachrichten_anhang_offen` | `messages_attachment_unchecked` |
+| `entwuerfe_konto` | `drafts_account` |
+| `entwurf_dateien_entwurf` | `draft_files_draft` |
+| `entwurf_kopien_entwurf` | `draft_copies_draft` |
+| `entwurf_kopien_ort` | `draft_copies_location` |
+| `schlummernd_faellig` | `snoozed_due` |
+| `bezuege_message_id` | `message_references_message_id` |
+| `suchtext_zur_nachricht` | `search_text_to_message` |
+| `suchtext_eingefuegt` | `search_text_inserted` |
+| `suchtext_geloescht` | `search_text_deleted` |
+| `suchtext_geaendert` | `search_text_updated` |
+
+Files in the data directory, new in R5 (German like `postfach.sqlite3`, because they are
+stored names beside it):
+
+| Name | What |
+|---|---|
+| `postfach.sqlite3.vor-017` | copy of the database written with `VACUUM INTO` before 017 runs (backup) |
+| `postfach.sqlite3.vor-017.geprueft` | marker: a later start found 017 done and the backup there; the backup and the marker go when the marker is older than 7 days |
+
+| German | English |
+|---|---|
+| Sicherung | backup |
+| Marke (Datei) | marker |
+| Rückweg | rollback (way back) |
+
+Where German SQL names stay in code: in `001`–`016`; in `Store::migrate`, which still
+finds the list of migrations under `wanderungen` on a device before 017; and in tests
+that build a device before 017 on purpose.
 
 ## Tests
 

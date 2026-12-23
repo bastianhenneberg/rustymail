@@ -15,7 +15,7 @@
 //! - Comments, and so also Outlook's `<!--[if mso]>` switches.
 //! - `<head>`, `<title>`, the frame of a whole document.
 //!
-//! **Images live with the account** (`signatur_bilder`) and appear in the HTML only as
+//! **Images live with the account** (`signature_images`) and appear in the HTML only as
 //! `cid:`. When sending they go along as `multipart/related` — remote images
 //! are blocked by most recipients, embedded ones are not.
 

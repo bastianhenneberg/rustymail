@@ -35,7 +35,7 @@ pub const MAX_ATTEMPTS: u32 = 5;
 impl Store {
     pub fn create_job(&self, account_id: &str, kind: &str, payload_json: &str) -> Result<i64> {
         self.connection().execute(
-            "INSERT INTO ausstehend (konto_id, art, nutzlast_json, angelegt_am)
+            "INSERT INTO queue (account_id, kind, payload_json, created_at)
              VALUES (?1, ?2, ?3, unixepoch() * 1000)",
             params![account_id, kind, payload_json],
         )?;
@@ -49,9 +49,9 @@ impl Store {
     /// the second operation points at a folder the message is no longer in.
     pub fn jobs(&self, account_id: &str, count: u32) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
-            "SELECT id, konto_id, art, nutzlast_json, versuche
-             FROM ausstehend
-             WHERE konto_id = ?1 AND versuche < ?2
+            "SELECT id, account_id, kind, payload_json, attempts
+             FROM queue
+             WHERE account_id = ?1 AND attempts < ?2
              ORDER BY id ASC
              LIMIT ?3",
         )?;
@@ -71,14 +71,14 @@ impl Store {
 
     pub fn job_done(&self, id: i64) -> Result<()> {
         self.connection()
-            .execute("DELETE FROM ausstehend WHERE id = ?1", [id])?;
+            .execute("DELETE FROM queue WHERE id = ?1", [id])?;
         Ok(())
     }
 
     pub fn job_failed(&self, id: i64, error: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE ausstehend
-             SET versuche = versuche + 1, letzter_fehler = ?2
+            "UPDATE queue
+             SET attempts = attempts + 1, last_error = ?2
              WHERE id = ?1",
             params![id, error],
         )?;
@@ -88,8 +88,8 @@ impl Store {
     /// Jobs that have reached the cap and are stuck.
     pub fn stuck_jobs(&self, account_id: &str) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
-            "SELECT id, konto_id, art, nutzlast_json, versuche
-             FROM ausstehend WHERE konto_id = ?1 AND versuche >= ?2 ORDER BY id ASC",
+            "SELECT id, account_id, kind, payload_json, attempts
+             FROM queue WHERE account_id = ?1 AND attempts >= ?2 ORDER BY id ASC",
         )?;
         let rows = query
             .query_map(params![account_id, MAX_ATTEMPTS], |row| {

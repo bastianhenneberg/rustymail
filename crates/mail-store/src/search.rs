@@ -8,7 +8,7 @@
 //!    normalizes only one side just moves the problem.
 //! 2. **The input never reaches `MATCH` raw.** FTS5 has its own query
 //!    language: `"`, `-`, `*`, `NEAR`, `OR`, column filters. A quote in the
-//!    search field would otherwise be a syntax error, a `betreff:` a filter
+//!    search field would otherwise be a syntax error, a `subject:` a filter
 //!    nobody wanted. The input is split into words, and every word goes in as
 //!    a string with a prefix star.
 
@@ -141,9 +141,9 @@ impl Store {
     pub fn fill_in_search_headers(&mut self, count: u32) -> Result<usize> {
         let missing: Vec<(String, String, Option<String>, String)> = {
             let mut query = self.connection().prepare(
-                "SELECT n.id, n.betreff, n.von_name, n.von_adresse FROM nachrichten n
-                 WHERE NOT EXISTS (SELECT 1 FROM suchtext s WHERE s.nachricht_id = n.id)
-                 ORDER BY n.gesendet_am DESC
+                "SELECT n.id, n.subject, n.from_name, n.from_address FROM messages n
+                 WHERE NOT EXISTS (SELECT 1 FROM search_text s WHERE s.local_id = n.id)
+                 ORDER BY n.sent_at DESC
                  LIMIT ?1",
             )?;
             query
@@ -158,8 +158,9 @@ impl Store {
 
         let tx = self.connection.transaction()?;
         {
-            let mut statement = tx
-                .prepare("INSERT INTO suchtext (nachricht_id, betreff, von) VALUES (?1, ?2, ?3)")?;
+            let mut statement = tx.prepare(
+                "INSERT INTO search_text (local_id, subject, sender) VALUES (?1, ?2, ?3)",
+            )?;
             for (id, subject, from_name, from_address) in &missing {
                 statement.execute(params![
                     id,
@@ -180,7 +181,7 @@ impl Store {
     /// happens: a body that arrives after deletion is not an error.
     pub fn set_search_body(&self, local_id: &str, to: &str, text: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE suchtext SET an = ?2, text = ?3 WHERE nachricht_id = ?1",
+            "UPDATE search_text SET recipients = ?2, text = ?3 WHERE local_id = ?1",
             params![local_id, search_form(to), search_form(text)],
         )?;
         Ok(())
@@ -192,11 +193,11 @@ impl Store {
     /// for a crash between body and index.
     pub fn bodies_pending_search(&self, count: u32) -> Result<Vec<(String, Vec<u8>)>> {
         let mut query = self.connection().prepare(
-            "SELECT n.id, k.roh FROM nachrichten n
-             JOIN suchtext s ON s.nachricht_id = n.id
-             JOIN koerper k ON k.nachricht_id = n.id
-             WHERE n.koerper_geholt = 1 AND s.text IS NULL AND k.roh IS NOT NULL
-             ORDER BY n.gesendet_am DESC
+            "SELECT n.id, k.raw FROM messages n
+             JOIN search_text s ON s.local_id = n.id
+             JOIN bodies k ON k.local_id = n.id
+             WHERE n.body_fetched = 1 AND s.text IS NULL AND k.raw IS NOT NULL
+             ORDER BY n.sent_at DESC
              LIMIT ?1",
         )?;
         let rows = query
@@ -210,7 +211,7 @@ impl Store {
     /// every rebuild.
     pub fn set_search_without_body(&self, local_id: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE suchtext SET an = coalesce(an, ''), text = '' WHERE nachricht_id = ?1",
+            "UPDATE search_text SET recipients = coalesce(recipients, ''), text = '' WHERE local_id = ?1",
             [local_id],
         )?;
         Ok(())
@@ -250,9 +251,9 @@ impl Store {
         };
         if !extra.is_empty() {
             let mut lookup = self.connection().prepare_cached(
-                "SELECT n.ordner_id, o.pfad, n.thread_schluessel, n.id, n.gesendet_am
-                 FROM nachrichten n JOIN ordner o ON o.id = n.ordner_id
-                 WHERE n.id = ?1 AND n.konto_id = ?2",
+                "SELECT n.folder_id, o.path, n.thread_key, n.id, n.sent_at
+                 FROM messages n JOIN folders o ON o.id = n.folder_id
+                 WHERE n.id = ?1 AND n.account_id = ?2",
             )?;
             for local_id in extra {
                 let Some(group) = lookup
@@ -285,23 +286,23 @@ impl Store {
     ) -> Result<Vec<Group>> {
         // First the threads, then their figures. Grouping is per folder AND
         // thread; the newest matching message carries the subject. The join
-        // with `nachrichten` is also the bolt against ghost hits: what is
+        // with `messages` is also the bolt against ghost hits: what is
         // missing there does not appear.
         let mut query = self.connection().prepare(
-            // `id` next to `max(gesendet_am)`: SQLite takes a bare column from
+            // `id` next to `max(sent_at)`: SQLite takes a bare column from
             // the row that max() returns, i.e. the newest matching message,
             // without searching the hits of each group a second time. (A
             // subquery on the CTE at this point repeated the FTS run per
             // group: 400 ms instead of 10.)
-            "WITH passend AS MATERIALIZED (SELECT rowid AS zeile FROM suche WHERE suche MATCH ?1)
-             SELECT n.ordner_id, o.pfad, n.thread_schluessel, n.id, max(n.gesendet_am) AS juengster
-             FROM passend p
-             JOIN suchtext s INDEXED BY suchtext_zur_nachricht ON s.zeile = p.zeile
-             JOIN nachrichten n ON n.id = s.nachricht_id
-             JOIN ordner o ON o.id = n.ordner_id
-             WHERE n.konto_id = ?2
-             GROUP BY n.ordner_id, n.thread_schluessel
-             ORDER BY juengster DESC
+            "WITH matching AS MATERIALIZED (SELECT rowid AS id FROM search WHERE search MATCH ?1)
+             SELECT n.folder_id, o.path, n.thread_key, n.id, max(n.sent_at) AS newest
+             FROM matching p
+             JOIN search_text s INDEXED BY search_text_to_message ON s.id = p.id
+             JOIN messages n ON n.id = s.local_id
+             JOIN folders o ON o.id = n.folder_id
+             WHERE n.account_id = ?2
+             GROUP BY n.folder_id, n.thread_key
+             ORDER BY newest DESC
              LIMIT ?3",
         )?;
         let groups = query
@@ -315,22 +316,22 @@ impl Store {
 
     /// The figures and the matching message per thread.
     fn rows_for(&self, groups: Vec<Group>) -> Result<Vec<SearchRow>> {
-        // `+ordner_id`: without it SQLite picks the index on folder and time
+        // `+folder_id`: without it SQLite picks the index on folder and time
         // and walks the whole folder, 50 times for 50 hits. Via the thread it
         // is a handful of rows.
         let mut stats = self.connection().prepare_cached(
-            "SELECT max(gesendet_am),
+            "SELECT max(sent_at),
                     count(*),
-                    max(CASE WHEN gelesen = 0 THEN 1 ELSE 0 END),
-                    max(markiert),
-                    max(hat_anhang),
-                    group_concat(DISTINCT von_adresse)
-             FROM nachrichten
-             WHERE +ordner_id = ?1 AND thread_schluessel = ?2",
+                    max(CASE WHEN seen = 0 THEN 1 ELSE 0 END),
+                    max(flagged),
+                    max(has_attachment),
+                    group_concat(DISTINCT from_address)
+             FROM messages
+             WHERE +folder_id = ?1 AND thread_key = ?2",
         )?;
         let mut message = self.connection().prepare_cached(
-            "SELECT n.betreff, k.text, k.html FROM nachrichten n
-             LEFT JOIN koerper k ON k.nachricht_id = n.id
+            "SELECT n.subject, k.text, k.html FROM messages n
+             LEFT JOIN bodies k ON k.local_id = n.id
              WHERE n.id = ?1",
         )?;
 
@@ -639,6 +640,7 @@ mod tests {
             "AND",
             "NEAR(",
             "betreff:",
+            "subject:",
             "^",
             "(",
             ")",
@@ -693,7 +695,7 @@ mod tests {
         let in_index: i64 = store
             .connection()
             .query_row(
-                "SELECT count(*) FROM suche WHERE suche MATCH '\"kundigung\"'",
+                "SELECT count(*) FROM search WHERE search MATCH '\"kundigung\"'",
                 [],
                 |z| z.get(0),
             )
@@ -723,7 +725,7 @@ mod tests {
         store.delete_account("k2").expect("delete");
         let rows: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM suchtext", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM search_text", [], |z| z.get(0))
             .expect("count");
         assert_eq!(rows, 0);
     }
@@ -781,7 +783,7 @@ mod tests {
         // This is what a device looks like that is just getting version 5.
         store
             .connection()
-            .execute("DELETE FROM suchtext", [])
+            .execute("DELETE FROM search_text", [])
             .expect("clear");
         assert!(hits(&store, "k1", "altbestand").is_empty());
 

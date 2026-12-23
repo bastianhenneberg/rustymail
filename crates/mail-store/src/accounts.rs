@@ -1,7 +1,7 @@
 //! Reading and writing accounts.
 //!
 //! What does NOT pass through here: the secret. This table only knows the
-//! `tresor_kennung` (the keyring id): the name under which password or token sit in the
+//! `keyring_id`: the name under which password or token sit in the
 //! platform's vault. An SQLite file in the user's directory is readable by every
 //! other program of the same user; a mailbox password has no business in it.
 
@@ -30,9 +30,9 @@ pub struct AccountRow {
 impl Store {
     pub fn accounts(&self) -> Result<Vec<AccountRow>> {
         let mut query = self.connection().prepare(
-            "SELECT id, beschriftung, adresse, protokoll, zugang_json,
-                    tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername
-             FROM konten ORDER BY beschriftung",
+            "SELECT id, label, address, protocol, server_access_json,
+                    keyring_id, last_checked_at, health, sender_name
+             FROM accounts ORDER BY label",
         )?;
         let rows = query
             .query_map([], read_row)?
@@ -44,9 +44,9 @@ impl Store {
         let row = self
             .connection()
             .query_row(
-                "SELECT id, beschriftung, adresse, protokoll, zugang_json,
-                        tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername
-                 FROM konten WHERE id = ?1",
+                "SELECT id, label, address, protocol, server_access_json,
+                        keyring_id, last_checked_at, health, sender_name
+                 FROM accounts WHERE id = ?1",
                 [id],
                 read_row,
             )
@@ -64,19 +64,19 @@ impl Store {
     /// "edit account".
     pub fn write_account(&self, account: &AccountRow) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO konten
-                (id, beschriftung, adresse, protokoll, zugang_json,
-                 tresor_kennung, zuletzt_geprueft_am, gesundheit, absendername)
+            "INSERT INTO accounts
+                (id, label, address, protocol, server_access_json,
+                 keyring_id, last_checked_at, health, sender_name)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET
-                beschriftung = excluded.beschriftung,
-                adresse = excluded.adresse,
-                protokoll = excluded.protokoll,
-                zugang_json = excluded.zugang_json,
-                tresor_kennung = excluded.tresor_kennung,
-                zuletzt_geprueft_am = excluded.zuletzt_geprueft_am,
-                gesundheit = excluded.gesundheit,
-                absendername = excluded.absendername",
+                label = excluded.label,
+                address = excluded.address,
+                protocol = excluded.protocol,
+                server_access_json = excluded.server_access_json,
+                keyring_id = excluded.keyring_id,
+                last_checked_at = excluded.last_checked_at,
+                health = excluded.health,
+                sender_name = excluded.sender_name",
             params![
                 account.id,
                 account.label,
@@ -95,7 +95,7 @@ impl Store {
     /// Remembers the result of a connection check.
     pub fn save_health(&self, id: &str, health: &str, at: i64) -> Result<()> {
         self.connection().execute(
-            "UPDATE konten SET gesundheit = ?2, zuletzt_geprueft_am = ?3 WHERE id = ?1",
+            "UPDATE accounts SET health = ?2, last_checked_at = ?3 WHERE id = ?1",
             params![id, health, at],
         )?;
         Ok(())
@@ -110,10 +110,10 @@ impl Store {
     /// server.
     pub fn clear_account_contents(&self, id: &str) -> Result<()> {
         let connection = self.connection();
-        connection.execute("DELETE FROM ausstehend WHERE konto_id = ?1", [id])?;
-        // Search goes along via the cascade: ordner → nachrichten →
-        // suchtext, and its trigger takes the index along (version 5).
-        connection.execute("DELETE FROM ordner WHERE konto_id = ?1", [id])?;
+        connection.execute("DELETE FROM queue WHERE account_id = ?1", [id])?;
+        // Search goes along via the cascade: folders → messages →
+        // search_text, and its trigger takes the index along (version 5).
+        connection.execute("DELETE FROM folders WHERE account_id = ?1", [id])?;
         // Drafts are not data from the server and stay.
         self.forget_draft_copies(id)?;
         Ok(())
@@ -127,7 +127,7 @@ impl Store {
     pub fn delete_account(&self, id: &str) -> Result<bool> {
         let affected = self
             .connection()
-            .execute("DELETE FROM konten WHERE id = ?1", [id])?;
+            .execute("DELETE FROM accounts WHERE id = ?1", [id])?;
         Ok(affected > 0)
     }
 }
@@ -228,14 +228,14 @@ mod tests {
         store
             .connection()
             .execute(
-                "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'a', 'INBOX')",
+                "INSERT INTO folders (id, account_id, path) VALUES ('o1', 'a', 'INBOX')",
                 [],
             )
             .expect("folder");
         store.write_account(&row("a")).expect("second write");
         let folder: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM ordner", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM folders", [], |z| z.get(0))
             .expect("count");
         assert_eq!(
             folder, 1,
@@ -250,14 +250,14 @@ mod tests {
         store
             .connection()
             .execute(
-                "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'a', 'INBOX')",
+                "INSERT INTO folders (id, account_id, path) VALUES ('o1', 'a', 'INBOX')",
                 [],
             )
             .expect("folder");
         store.clear_account_contents("a").expect("clear");
         let folder: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM ordner", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM folders", [], |z| z.get(0))
             .expect("count");
         assert_eq!(folder, 0);
         assert!(
@@ -273,15 +273,15 @@ mod tests {
         store
             .connection()
             .execute(
-                "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'a', 'INBOX')",
+                "INSERT INTO folders (id, account_id, path) VALUES ('o1', 'a', 'INBOX')",
                 [],
             )
             .expect("folder");
         store
             .connection()
             .execute(
-                "INSERT INTO nachrichten
-                    (id, konto_id, ordner_id, server_kennung, thread_schluessel, gesendet_am)
+                "INSERT INTO messages
+                    (id, account_id, folder_id, server_id, thread_key, sent_at)
                  VALUES ('n1', 'a', 'o1', '1', 't1', 0)",
                 [],
             )
@@ -291,7 +291,7 @@ mod tests {
 
         let leftover: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM nachrichten", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM messages", [], |z| z.get(0))
             .expect("count");
         assert_eq!(
             leftover, 0,

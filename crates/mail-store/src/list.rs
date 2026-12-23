@@ -80,8 +80,8 @@ impl Store {
     ) -> Result<u32> {
         let mut query = self.connection().prepare_cached(
             "SELECT count(DISTINCT coalesce(message_id, id))
-             FROM nachrichten
-             WHERE thread_schluessel = ?1 AND (ordner_id = ?2 OR ordner_id = ?3)",
+             FROM messages
+             WHERE thread_key = ?1 AND (folder_id = ?2 OR folder_id = ?3)",
         )?;
         let count = query.query_row(params![thread_key, folder_id, sent], |row| row.get(0))?;
         Ok(count)
@@ -111,35 +111,35 @@ impl Store {
     ) -> Result<Vec<ThreadRow>> {
         let filter_sql = match filter {
             ListFilter::All => "1",
-            ListFilter::Unread => "ungelesen = 1",
-            ListFilter::Flagged => "markiert_gesamt = 1",
-            ListFilter::HasAttachment => "anhang_gesamt = 1",
+            ListFilter::Unread => "unread = 1",
+            ListFilter::Flagged => "any_flagged = 1",
+            ListFilter::HasAttachment => "any_attachment = 1",
         };
         let (comparison, direction) = match order {
             TimeOrder::NewestFirst => ("<", "DESC"),
             TimeOrder::OldestFirst => (">", "ASC"),
         };
         let mut query = self.connection().prepare_cached(&format!(
-            // `letzte` is the later of the newest mail and the return from
+            // `last_at` is the later of the newest mail and the return from
             // snooze: a move keeps the mail's date, and a woken matter should be
             // at the top, not where it was three weeks ago. The page cursor
             // uses the same value.
-            "SELECT n.thread_schluessel,
-                    max(max(n.gesendet_am), coalesce(max(s.geweckt_am), 0)) AS letzte,
-                    count(*)                                        AS anzahl,
-                    max(CASE WHEN n.gelesen = 0 THEN 1 ELSE 0 END)  AS ungelesen,
-                    max(n.markiert)                                 AS markiert_gesamt,
-                    max(n.hat_anhang)                               AS anhang_gesamt,
-                    group_concat(DISTINCT n.von_adresse)            AS beteiligte,
-                    max(CASE WHEN s.geweckt_am IS NULL THEN s.bis END) AS schlummert_bis
-             FROM nachrichten n
-             LEFT JOIN schlummernd s
-                    ON s.konto_id = n.konto_id AND s.message_id = n.message_id
-             WHERE n.ordner_id = ?1
-             GROUP BY n.thread_schluessel
-             HAVING ({filter_sql} OR n.thread_schluessel = ?2)
-                AND (?3 IS NULL OR (letzte, n.thread_schluessel) {comparison} (?3, ?4))
-             ORDER BY letzte {direction}, n.thread_schluessel {direction}
+            "SELECT n.thread_key,
+                    max(max(n.sent_at), coalesce(max(s.woken_at), 0)) AS last_at,
+                    count(*)                                           AS message_count,
+                    max(CASE WHEN n.seen = 0 THEN 1 ELSE 0 END)        AS unread,
+                    max(n.flagged)                                     AS any_flagged,
+                    max(n.has_attachment)                              AS any_attachment,
+                    group_concat(DISTINCT n.from_address)              AS participants,
+                    max(CASE WHEN s.woken_at IS NULL THEN s.until END) AS snoozed_until
+             FROM messages n
+             LEFT JOIN snoozed s
+                    ON s.account_id = n.account_id AND s.message_id = n.message_id
+             WHERE n.folder_id = ?1
+             GROUP BY n.thread_key
+             HAVING ({filter_sql} OR n.thread_key = ?2)
+                AND (?3 IS NULL OR (last_at, n.thread_key) {comparison} (?3, ?4))
+             ORDER BY last_at {direction}, n.thread_key {direction}
              LIMIT ?5",
         ))?;
         let rows = query
@@ -184,9 +184,9 @@ impl Store {
         // first" almost entirely, per row (20 000 mails: 163 ms instead of the
         // time of the list itself).
         let mut query = self.connection().prepare_cached(
-            "SELECT betreff FROM nachrichten
-             WHERE +ordner_id = ?1 AND thread_schluessel = ?2
-             ORDER BY gesendet_am DESC LIMIT 1",
+            "SELECT subject FROM messages
+             WHERE +folder_id = ?1 AND thread_key = ?2
+             ORDER BY sent_at DESC LIMIT 1",
         )?;
         for row in rows {
             row.subject = query
@@ -203,8 +203,8 @@ impl Store {
         let rows = self
             .connection()
             .prepare_cached(
-                "SELECT thread_schluessel, von_name, von_adresse, empfaenger
-                 FROM nachrichten WHERE ordner_id = ?1 ORDER BY gesendet_am DESC",
+                "SELECT thread_key, from_name, from_address, recipients
+                 FROM messages WHERE folder_id = ?1 ORDER BY sent_at DESC",
             )?
             .query_map([folder_id], |row| {
                 Ok(SenderInfo {
@@ -220,15 +220,15 @@ impl Store {
 
     /// Whether the server may hold older mail that is not stored here: the
     /// first sync only fetches the newest `window`. Once a sync or the backfill
-    /// has reached the end, it is settled (`vollstaendig`). Otherwise IMAP
+    /// has reached the end, it is settled (`complete`). Otherwise IMAP
     /// gives the count at the server; where it is missing (JMAP), a full window
     /// counts as a sign of it.
     pub fn may_have_older(&self, folder_id: &str, window: u32) -> Result<bool> {
         let (complete, server, here): (Option<bool>, Option<u32>, u32) =
             self.connection().query_row(
-                "SELECT (SELECT vollstaendig FROM ordner WHERE id = ?1),
-                        (SELECT server_anzahl FROM ordner WHERE id = ?1),
-                        (SELECT count(*) FROM nachrichten WHERE ordner_id = ?1)",
+                "SELECT (SELECT complete FROM folders WHERE id = ?1),
+                        (SELECT server_count FROM folders WHERE id = ?1),
+                        (SELECT count(*) FROM messages WHERE folder_id = ?1)",
                 [folder_id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
@@ -245,7 +245,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT sortierung FROM ordner WHERE id = ?1",
+                "SELECT sort_order FROM folders WHERE id = ?1",
                 [folder_id],
                 |row| row.get(0),
             )
@@ -256,7 +256,7 @@ impl Store {
     /// Saves it. The folder must exist (`save_folder`).
     pub fn save_sort_order(&self, folder_id: &str, sort_order: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE ordner SET sortierung = ?2 WHERE id = ?1",
+            "UPDATE folders SET sort_order = ?2 WHERE id = ?1",
             params![folder_id, sort_order],
         )?;
         Ok(())

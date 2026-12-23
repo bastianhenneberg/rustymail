@@ -13,7 +13,7 @@
 //! "Schlummern", but the time is only on this device. Another
 //! device sees it lying there and leaves it there — it does not guess a time.
 //!
-//! The device keeps a copy (`schlummernd`, migration 007): the alarm
+//! The device keeps a copy (`snoozed`, migration 007): the alarm
 //! has to know without network what is due, and the thread list puts a
 //! woken thread at the top, although a move keeps the mail's date.
 //!

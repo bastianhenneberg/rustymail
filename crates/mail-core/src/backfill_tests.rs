@@ -455,8 +455,8 @@ async fn an_existing_device_fills_in_the_references() {
     let setup = Setup::new(thread_across_the_boundary());
     setup.sync().await;
     setup.sql(
-        "DELETE FROM bezuege; UPDATE nachrichten SET bezuege_bekannt = 0;
-         UPDATE ordner SET vollstaendig = NULL;",
+        "DELETE FROM message_references; UPDATE messages SET references_known = 0;
+         UPDATE folders SET complete = NULL;",
     );
     assert_eq!(setup.to_the_end().await, [100]);
     assert_eq!(setup.list().await.rows.len(), 299);
@@ -592,7 +592,7 @@ async fn every_mail_is_asked_for_its_attachment_once() {
     let asked = || std::mem::take(&mut *setup.server.structures.lock().unwrap());
     let with_attachment = || {
         let store = setup.core.store().expect("store");
-        let number = "SELECT count(*) FROM nachrichten WHERE hat_anhang = 1";
+        let number = "SELECT count(*) FROM messages WHERE has_attachment = 1";
         let number: u32 = store
             .connection()
             .query_row(number, [], |row| row.get(0))
@@ -616,7 +616,7 @@ async fn every_mail_is_asked_for_its_attachment_once() {
         .expect("store")
         .connection()
         .execute(
-            "UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0",
+            "UPDATE messages SET has_attachment = 0, attachment_checked = 0",
             [],
         )
         .expect("pending");

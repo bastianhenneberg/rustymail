@@ -5,7 +5,7 @@
 //! — and a second send may deliver the mail twice.
 //!
 //! That is why, BEFORE submitting, the database records under which
-//! Message-Id the draft goes out (`versand_message_id`). The copy in
+//! Message-Id the draft goes out (`submission_message_id`). The copy in
 //! "Gesendet" carries the same id. Whoever comes across such a draft again
 //! — the next sync or another press of "Senden" — looks there:
 //!

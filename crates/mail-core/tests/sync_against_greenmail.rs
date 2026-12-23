@@ -200,8 +200,8 @@ fn in_the_database(
     let row = store
         .connection()
         .query_row(
-            "SELECT gelesen, markiert FROM nachrichten
-             WHERE ordner_id = ?1 AND server_kennung = ?2",
+            "SELECT seen, flagged FROM messages
+             WHERE folder_id = ?1 AND server_id = ?2",
             [folder_id, id],
             |z| Ok((z.get::<_, bool>(0)?, z.get::<_, bool>(1)?)),
         )

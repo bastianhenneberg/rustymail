@@ -461,7 +461,7 @@ mod tests {
             store(&|store| {
                 store
                     .connection()
-                    .execute("UPDATE nachrichten SET von_name = NULL", [])
+                    .execute("UPDATE messages SET from_name = NULL", [])
                     .expect("old contents");
             });
             assert_eq!(image(&core, "INBOX").await.expect("avatar").initials, "L");
@@ -564,10 +564,10 @@ mod tests {
                 store.connection().execute(sql, []).expect(sql);
             };
             command(
-                "UPDATE koerper SET roh = CAST('From: \"Sommer, Lena\" <lena@beispiel.de>' AS BLOB)
-                 WHERE nachricht_id = 'k1/INBOX/3'",
+                "UPDATE bodies SET raw = CAST('From: \"Sommer, Lena\" <lena@beispiel.de>' AS BLOB)
+                 WHERE local_id = 'k1/INBOX/3'",
             );
-            command("UPDATE nachrichten SET von_name = NULL");
+            command("UPDATE messages SET from_name = NULL");
             assert_eq!(
                 who(&core, "Sent").await,
                 "An: Muster, Max",
@@ -577,7 +577,7 @@ mod tests {
             assert_eq!(core.fill_in_recipients(2).expect("fill in"), 2);
             assert_eq!(core.fill_in_recipients(2).expect("fill in"), 1);
             assert_eq!(core.fill_in_recipients(2).expect("fill in"), 0);
-            command("UPDATE koerper SET roh = NULL");
+            command("UPDATE bodies SET raw = NULL");
             assert_eq!(who(&core, "Sent").await, "An: Muster, Max");
             assert_eq!(image(&core, "Sent").await.expect("avatar").initials, "MM");
             assert_eq!(who(&core, "INBOX").await, "Sommer, Lena");
@@ -621,7 +621,7 @@ mod tests {
             core.store()
                 .expect("store")
                 .connection()
-                .execute("UPDATE nachrichten SET von_name = NULL", [])
+                .execute("UPDATE messages SET from_name = NULL", [])
                 .expect("old contents");
             for (state, path, count) in ["vor", "nach"].into_iter().flat_map(|state| {
                 ["Sent", "INBOX"]

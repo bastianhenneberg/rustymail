@@ -18,16 +18,16 @@ impl Store {
         let tx = self.connection.transaction()?;
         {
             let mut gone = tx.prepare(
-                "DELETE FROM bezuege WHERE nachricht_id =
-                    (SELECT id FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2)",
+                "DELETE FROM message_references WHERE local_id =
+                    (SELECT id FROM messages WHERE folder_id = ?1 AND server_id = ?2)",
             )?;
             let mut extra = tx.prepare(
-                "INSERT OR IGNORE INTO bezuege (nachricht_id, message_id)
-                 SELECT id, ?3 FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2",
+                "INSERT OR IGNORE INTO message_references (local_id, message_id)
+                 SELECT id, ?3 FROM messages WHERE folder_id = ?1 AND server_id = ?2",
             )?;
             let mut known = tx.prepare(
-                "UPDATE nachrichten SET bezuege_bekannt = 1
-                 WHERE ordner_id = ?1 AND server_kennung = ?2",
+                "UPDATE messages SET references_known = 1
+                 WHERE folder_id = ?1 AND server_id = ?2",
             )?;
             for entry in references {
                 gone.execute(params![folder_id, entry.server_id])?;
@@ -46,8 +46,8 @@ impl Store {
         let threads = self
             .connection()
             .prepare_cached(
-                "SELECT DISTINCT n.thread_schluessel
-                 FROM bezuege b JOIN nachrichten n ON n.id = b.nachricht_id
+                "SELECT DISTINCT n.thread_key
+                 FROM message_references b JOIN messages n ON n.id = b.local_id
                  WHERE b.message_id = ?1 ORDER BY 1",
             )?
             .query_map([message_id], |row| row.get(0))?
@@ -60,8 +60,8 @@ impl Store {
         let remote_ids = self
             .connection()
             .prepare(
-                "SELECT server_kennung FROM nachrichten
-                 WHERE ordner_id = ?1 AND bezuege_bekannt = 0",
+                "SELECT server_id FROM messages
+                 WHERE folder_id = ?1 AND references_known = 0",
             )?
             .query_map([folder_id], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
@@ -71,7 +71,7 @@ impl Store {
     /// Records whether everything from the folder is on the device.
     pub fn save_complete(&self, folder_id: &str, complete: bool) -> Result<()> {
         self.connection().execute(
-            "UPDATE ordner SET vollstaendig = ?2 WHERE id = ?1",
+            "UPDATE folders SET complete = ?2 WHERE id = ?1",
             params![folder_id, complete],
         )?;
         Ok(())
@@ -88,11 +88,11 @@ mod tests {
         store
             .connection()
             .execute_batch(
-                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                "INSERT INTO accounts (id, label, address, protocol)
                  VALUES ('k', 'b', 'a', 'imap');
-                 INSERT INTO ordner (id, konto_id, pfad) VALUES ('o', 'k', 'INBOX');
-                 INSERT INTO nachrichten
-                    (id, konto_id, ordner_id, server_kennung, thread_schluessel, gesendet_am)
+                 INSERT INTO folders (id, account_id, path) VALUES ('o', 'k', 'INBOX');
+                 INSERT INTO messages
+                    (id, account_id, folder_id, server_id, thread_key, sent_at)
                  VALUES ('o/1', 'k', 'o', '1', 't1', 0), ('o/2', 'k', 'o', '2', 't2', 0);",
             )
             .expect("contents");

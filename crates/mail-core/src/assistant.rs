@@ -59,7 +59,7 @@ pub enum AssistantSource {
     /// subscription (#11753). Only on the computer; without a keyring entry. `path`: a
     /// custom path to the program, otherwise it is searched for. `model`: `None` is
     /// the program's default model.
-    ClaudeAbo {
+    ClaudeSubscription {
         path: Option<String>,
         model: Option<String>,
     },
@@ -85,7 +85,7 @@ impl AssistantSource {
             Self::Off => None,
             Self::Anthropic { .. } => Some(KIND_ANTHROPIC),
             Self::Ollama { .. } => Some(KIND_OLLAMA),
-            Self::ClaudeAbo { .. } => Some(KIND_CLAUDE_SUBSCRIPTION),
+            Self::ClaudeSubscription { .. } => Some(KIND_CLAUDE_SUBSCRIPTION),
         }
     }
 
@@ -93,7 +93,7 @@ impl AssistantSource {
     pub fn keyring_id(&self) -> Option<String> {
         match self {
             Self::Anthropic { .. } => self.id().map(|id| format!("assistent:{id}")),
-            Self::Off | Self::Ollama { .. } | Self::ClaudeAbo { .. } => None,
+            Self::Off | Self::Ollama { .. } | Self::ClaudeSubscription { .. } => None,
         }
     }
 
@@ -106,7 +106,7 @@ impl AssistantSource {
             }
             // The custom path goes in `address`: it is the place where
             // the source is to be found.
-            Self::ClaudeAbo { path, model } => {
+            Self::ClaudeSubscription { path, model } => {
                 (KIND_CLAUDE_SUBSCRIPTION, path.clone(), model.clone())
             }
         };
@@ -130,7 +130,7 @@ impl AssistantSource {
         match self {
             Self::Off => None,
             Self::Anthropic { .. } => Some((KIND_ANTHROPIC, None)),
-            Self::ClaudeAbo { .. } => Some((KIND_CLAUDE_SUBSCRIPTION, None)),
+            Self::ClaudeSubscription { .. } => Some((KIND_CLAUDE_SUBSCRIPTION, None)),
             Self::Ollama { address, .. } => Some((KIND_OLLAMA, Some(address))),
         }
     }
@@ -138,7 +138,7 @@ impl AssistantSource {
     /// A kind that this version does not know is "off".
     fn from_line(row: mail_store::SourceRow) -> Self {
         if row.kind == KIND_CLAUDE_SUBSCRIPTION {
-            return Self::ClaudeAbo {
+            return Self::ClaudeSubscription {
                 path: row.address,
                 model: row.model,
             };
@@ -584,13 +584,13 @@ impl Core {
                     model: model.into(),
                 }
             }
-            AssistantSource::ClaudeAbo { path, model } => {
+            AssistantSource::ClaudeSubscription { path, model } => {
                 let empty_is_none = |value: Option<String>| {
                     value
                         .map(|value| value.trim().to_owned())
                         .filter(|value| !value.is_empty())
                 };
-                AssistantSource::ClaudeAbo {
+                AssistantSource::ClaudeSubscription {
                     path: empty_is_none(path),
                     model: empty_is_none(model),
                 }
@@ -833,7 +833,7 @@ impl Core {
             }
             AssistantSource::Ollama { address, model } => Arc::new(Ollama::new(address, model)?),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            AssistantSource::ClaudeAbo { path, model } => {
+            AssistantSource::ClaudeSubscription { path, model } => {
                 let path = find_subscription_cli(path.as_deref()).ok_or_else(|| {
                     AssistantError::ProgramNotFound {
                         program: mail_ai::SubscriptionCli::Claude.command().into(),
@@ -846,7 +846,7 @@ impl Core {
                 ))
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
-            AssistantSource::ClaudeAbo { .. } => {
+            AssistantSource::ClaudeSubscription { .. } => {
                 return Err(AssistantError::CoreConfig {
                     reason: "Claude per Abo gibt es nur am Rechner".into(),
                 });

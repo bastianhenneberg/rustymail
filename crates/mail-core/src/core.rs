@@ -2580,7 +2580,7 @@ mod tests {
                 .expect("store")
                 .connection()
                 .query_row(
-                    "SELECT count(*) FROM ordner WHERE konto_id = ?1",
+                    "SELECT count(*) FROM folders WHERE account_id = ?1",
                     [&id],
                     |z| z.get(0),
                 )
@@ -3189,7 +3189,7 @@ mod tests {
             // This is the state on a device that is just getting version 5.
             store
                 .connection()
-                .execute("DELETE FROM suchtext", [])
+                .execute("DELETE FROM search_text", [])
                 .expect("clear");
         }
         let hits = |word: &str| {

@@ -33,7 +33,7 @@ pub fn keyword_for(until_ms: i64) -> String {
 }
 
 /// Reads the wake time (milliseconds) from a flag list as stored in
-/// `nachrichten.flaggen` (comma separated). Case does not matter: IMAP
+/// `messages.flags` (comma separated). Case does not matter: IMAP
 /// keywords are case-insensitive, and some servers return them differently
 /// from how they were set.
 pub fn wake_at_from_flags(flags: &str) -> Option<(i64, String)> {
@@ -50,14 +50,14 @@ impl Store {
     /// applies: whoever postpones a thread again means the new one.
     pub fn save_snooze(&self, row: &SnoozeRow) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO schlummernd
-                 (konto_id, message_id, thread_schluessel, bis, schluesselwort, geweckt_am)
+            "INSERT INTO snoozed
+                 (account_id, message_id, thread_key, until, keyword, woken_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (konto_id, message_id) DO UPDATE SET
-                 thread_schluessel = excluded.thread_schluessel,
-                 bis = excluded.bis,
-                 schluesselwort = excluded.schluesselwort,
-                 geweckt_am = excluded.geweckt_am",
+             ON CONFLICT (account_id, message_id) DO UPDATE SET
+                 thread_key = excluded.thread_key,
+                 until = excluded.until,
+                 keyword = excluded.keyword,
+                 woken_at = excluded.woken_at",
             params![
                 row.account_id,
                 row.message_id,
@@ -74,9 +74,9 @@ impl Store {
     /// whose keyword nobody here knows yet. Returns how many were added.
     pub fn adopt_snoozes_from_folder(&self, account_id: &str, folder_id: &str) -> Result<u32> {
         let mut query = self.connection().prepare(
-            "SELECT message_id, thread_schluessel, flaggen FROM nachrichten
-             WHERE ordner_id = ?1 AND message_id IS NOT NULL
-               AND lower(flaggen) LIKE '%$schlummer-%'",
+            "SELECT message_id, thread_key, flags FROM messages
+             WHERE folder_id = ?1 AND message_id IS NOT NULL
+               AND lower(flags) LIKE '%$schlummer-%'",
         )?;
         let rows = query
             .query_map([folder_id], |row| {
@@ -97,15 +97,15 @@ impl Store {
             // time means: already woken here, not yet arrived at the server.
             // Do not put it back to sleep.
             fresh += self.connection().execute(
-                "INSERT INTO schlummernd
-                     (konto_id, message_id, thread_schluessel, bis, schluesselwort)
+                "INSERT INTO snoozed
+                     (account_id, message_id, thread_key, until, keyword)
                  VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (konto_id, message_id) DO UPDATE SET
-                     thread_schluessel = excluded.thread_schluessel,
-                     bis = excluded.bis,
-                     schluesselwort = excluded.schluesselwort,
-                     geweckt_am = NULL
-                 WHERE schlummernd.bis <> excluded.bis",
+                 ON CONFLICT (account_id, message_id) DO UPDATE SET
+                     thread_key = excluded.thread_key,
+                     until = excluded.until,
+                     keyword = excluded.keyword,
+                     woken_at = NULL
+                 WHERE snoozed.until <> excluded.until",
                 params![account_id, message_id, thread_key, until, keyword],
             )? as u32;
         }
@@ -117,8 +117,8 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT konto_id, message_id, thread_schluessel, bis, schluesselwort, geweckt_am
-                 FROM schlummernd WHERE konto_id = ?1 AND message_id = ?2",
+                "SELECT account_id, message_id, thread_key, until, keyword, woken_at
+                 FROM snoozed WHERE account_id = ?1 AND message_id = ?2",
                 params![account_id, message_id],
                 snooze_row,
             )
@@ -136,7 +136,7 @@ impl Store {
         let mut newest: std::collections::HashMap<String, (i64, String)> =
             std::collections::HashMap::new();
         let mut query = self.connection().prepare(
-            "SELECT max(gesendet_am) FROM nachrichten WHERE ordner_id = ?1 AND message_id = ?2",
+            "SELECT max(sent_at) FROM messages WHERE folder_id = ?1 AND message_id = ?2",
         )?;
         for entry in entries {
             let sent: Option<i64> = query
@@ -158,10 +158,10 @@ impl Store {
     /// What is due by `now` and not woken yet.
     pub fn due_snoozes(&self, account_id: &str, now: i64) -> Result<Vec<SnoozeRow>> {
         let mut query = self.connection().prepare(
-            "SELECT konto_id, message_id, thread_schluessel, bis, schluesselwort, geweckt_am
-             FROM schlummernd
-             WHERE konto_id = ?1 AND geweckt_am IS NULL AND bis <= ?2
-             ORDER BY bis ASC",
+            "SELECT account_id, message_id, thread_key, until, keyword, woken_at
+             FROM snoozed
+             WHERE account_id = ?1 AND woken_at IS NULL AND until <= ?2
+             ORDER BY until ASC",
         )?;
         let rows = query
             .query_map(params![account_id, now], snooze_row)?
@@ -174,7 +174,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT min(bis) FROM schlummernd WHERE konto_id = ?1 AND geweckt_am IS NULL",
+                "SELECT min(until) FROM snoozed WHERE account_id = ?1 AND woken_at IS NULL",
                 [account_id],
                 |row| row.get::<_, Option<i64>>(0),
             )
@@ -185,7 +185,7 @@ impl Store {
     /// Records it as woken. The row stays so that the thread is on top.
     pub fn snooze_woken(&self, account_id: &str, message_id: &str, now: i64) -> Result<()> {
         self.connection().execute(
-            "UPDATE schlummernd SET geweckt_am = ?3 WHERE konto_id = ?1 AND message_id = ?2",
+            "UPDATE snoozed SET woken_at = ?3 WHERE account_id = ?1 AND message_id = ?2",
             params![account_id, message_id, now],
         )?;
         Ok(())
@@ -194,7 +194,7 @@ impl Store {
     /// Forgets it entirely, for "Undo" right after snoozing.
     pub fn forget_snooze(&self, account_id: &str, message_id: &str) -> Result<()> {
         self.connection().execute(
-            "DELETE FROM schlummernd WHERE konto_id = ?1 AND message_id = ?2",
+            "DELETE FROM snoozed WHERE account_id = ?1 AND message_id = ?2",
             params![account_id, message_id],
         )?;
         Ok(())
@@ -203,7 +203,7 @@ impl Store {
     /// Cleans up woken entries older than `KEEP_WOKEN_MS`.
     pub fn clean_up_snoozes(&self, now: i64) -> Result<usize> {
         Ok(self.connection().execute(
-            "DELETE FROM schlummernd WHERE geweckt_am IS NOT NULL AND geweckt_am < ?1",
+            "DELETE FROM snoozed WHERE woken_at IS NOT NULL AND woken_at < ?1",
             [now - KEEP_WOKEN_MS],
         )?)
     }
@@ -216,7 +216,7 @@ impl Store {
         message_id: &str,
     ) -> Result<usize> {
         Ok(self.connection().execute(
-            "DELETE FROM nachrichten WHERE ordner_id = ?1 AND message_id = ?2",
+            "DELETE FROM messages WHERE folder_id = ?1 AND message_id = ?2",
             params![folder_id, message_id],
         )?)
     }

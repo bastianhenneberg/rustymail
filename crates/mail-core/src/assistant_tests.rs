@@ -957,27 +957,27 @@ async fn claude_subscription_set_and_read_back() {
     let setup = setup(MAIL).await;
     let saved = setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: Some("  ".into()),
             model: Some(String::new()),
         })
         .expect("configure");
     assert_eq!(
         saved,
-        AssistantSource::ClaudeAbo {
+        AssistantSource::ClaudeSubscription {
             path: None,
             model: None
         }
     );
     assert_eq!(setup.core.assistant_setting(), Ok(saved));
 
-    let with = AssistantSource::ClaudeAbo {
+    let with = AssistantSource::ClaudeSubscription {
         path: Some(" /opt/claude/bin/claude ".into()),
         model: Some(" opus ".into()),
     };
     assert_eq!(
         setup.core.assistant_configure(with),
-        Ok(AssistantSource::ClaudeAbo {
+        Ok(AssistantSource::ClaudeSubscription {
             path: Some("/opt/claude/bin/claude".into()),
             model: Some("opus".into()),
         })
@@ -993,7 +993,7 @@ async fn claude_subscription_set_and_read_back() {
     assert_eq!(row.address.as_deref(), Some("/opt/claude/bin/claude"));
     // No key: for this source there is no keyring entry.
     assert_eq!(
-        AssistantSource::ClaudeAbo {
+        AssistantSource::ClaudeSubscription {
             path: None,
             model: None
         }
@@ -1020,7 +1020,7 @@ async fn claude_subscription_is_its_own_target() {
     setup.grant_consent();
     setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: None,
             model: None,
         })
@@ -1030,7 +1030,7 @@ async fn claude_subscription_is_its_own_target() {
     setup.grant_consent();
     setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: Some("/anders/claude".into()),
             model: Some("opus".into()),
         })
@@ -1056,7 +1056,7 @@ async fn summarize_via_claude_subscription() {
     let path = claude_fake(fake.path(), "Eva Klein schickt das Angebot.");
     setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: Some(path),
             model: None,
         })
@@ -1094,7 +1094,7 @@ async fn claude_subscription_without_consent_does_not_run() {
     let path = claude_fake(fake.path(), "x");
     setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: Some(path),
             model: None,
         })
@@ -1115,7 +1115,7 @@ async fn test_build_finds_claude_only_when_told() {
     let setup = setup(MAIL).await;
     setup
         .core
-        .assistant_configure(AssistantSource::ClaudeAbo {
+        .assistant_configure(AssistantSource::ClaudeSubscription {
             path: None,
             model: None,
         })

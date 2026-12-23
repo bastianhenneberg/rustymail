@@ -10,8 +10,8 @@ impl Store {
     /// Allowing twice is allowing once.
     pub fn set_remote_content(&self, sender: &str) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO bilderfreigaben (absender, seit) VALUES (?1, unixepoch() * 1000)
-             ON CONFLICT (absender) DO NOTHING",
+            "INSERT INTO remote_content_permissions (sender, since) VALUES (?1, unixepoch() * 1000)
+             ON CONFLICT (sender) DO NOTHING",
             params![sender],
         )?;
         Ok(())
@@ -19,7 +19,7 @@ impl Store {
 
     pub fn remove_remote_content(&self, sender: &str) -> Result<()> {
         self.connection().execute(
-            "DELETE FROM bilderfreigaben WHERE absender = ?1",
+            "DELETE FROM remote_content_permissions WHERE sender = ?1",
             params![sender],
         )?;
         Ok(())
@@ -29,7 +29,7 @@ impl Store {
     pub fn remote_content(&self) -> Result<Vec<String>> {
         let mut query = self
             .connection()
-            .prepare("SELECT absender FROM bilderfreigaben ORDER BY absender")?;
+            .prepare("SELECT sender FROM remote_content_permissions ORDER BY sender")?;
         let rows = query
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;

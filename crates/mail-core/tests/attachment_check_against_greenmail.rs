@@ -230,7 +230,7 @@ async fn the_paperclip_shows_after_sync_and_stays_on_open() {
 async fn the_loaded_body_corrects_both_ways() {
     let (setup, expected) = with_cases("Beide").await;
     setup.sync().await;
-    setup.sql("UPDATE nachrichten SET hat_anhang = 1 - hat_anhang");
+    setup.sql("UPDATE messages SET has_attachment = 1 - has_attachment");
     let reversed: Vec<_> = expected
         .iter()
         .map(|(name, has)| (name.clone(), !has))
@@ -280,7 +280,7 @@ async fn existing_mail_is_filled_in_once() {
     assert_eq!(setup.list(ListFilter::WithAttachment).await, expected(50));
 
     // This is how it looks on a device after the migration.
-    setup.sql("UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0");
+    setup.sql("UPDATE messages SET has_attachment = 0, attachment_checked = 0");
     assert!(setup.list(ListFilter::WithAttachment).await.is_empty());
     setup.sync().await;
     assert_eq!(setup.list(ListFilter::WithAttachment).await, expected(50));
@@ -288,7 +288,7 @@ async fn existing_mail_is_filled_in_once() {
     assert_eq!(backfill().await, 50);
     assert_eq!(setup.list(ListFilter::WithAttachment).await, expected(0));
     assert_eq!(
-        setup.sql("UPDATE nachrichten SET anhang_bekannt = 1 WHERE anhang_bekannt = 0"),
+        setup.sql("UPDATE messages SET attachment_checked = 1 WHERE attachment_checked = 0"),
         0
     );
 }
@@ -314,7 +314,7 @@ async fn measure_fill_in() {
     {}
     for _ in 0..5 {
         measure("ruhiger Abgleich", &bytes, setup.sync()).await;
-        let pending = setup.sql("UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0");
+        let pending = setup.sql("UPDATE messages SET has_attachment = 0, attachment_checked = 0");
         measure(&format!("{pending} nachtragen"), &bytes, setup.sync()).await;
     }
     println!(
