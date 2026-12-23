@@ -17,10 +17,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
+import de.rustymail.app.ui.texts
 
 /**
  * The assistant's suggestion above the timeline, not a link on it. Clearly
@@ -48,7 +52,9 @@ internal fun SummaryCard(
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label(summary), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = close) { Icon(Icons.Filled.Close, contentDescription = "Schließen") }
+                IconButton(onClick = close) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close))
+                }
             }
             Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryBody(summary, toSettings)
@@ -64,7 +70,7 @@ private fun SummaryBody(
 ) {
     when (summary) {
         is Summary.Running -> {
-            Text(runningSentence(summary), style = MaterialTheme.typography.bodyMedium)
+            Text(runningSentence(texts(), summary), style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
 
@@ -74,34 +80,31 @@ private fun SummaryBody(
 
         is Summary.Failed -> {
             Text(summary.text, style = MaterialTheme.typography.bodyMedium)
-            if (summary.toSettings) TextButton(onClick = toSettings) { Text("Zu den Einstellungen") }
+            if (summary.toSettings) TextButton(onClick = toSettings) { Text(stringResource(R.string.to_settings)) }
         }
 
         is Summary.Hint -> {
             Text(summary.text, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = toSettings) { Text("Zu den Einstellungen") }
+            TextButton(onClick = toSettings) { Text(stringResource(R.string.to_settings)) }
         }
     }
 }
 
 /** „Vorschlag · von Claude“: what it is, and from whom. */
+@Composable
 private fun label(summary: Summary): String =
     when (summary) {
-        is Summary.Done -> "Zusammenfassung · Vorschlag ${summary.origin}"
-        is Summary.Running -> "Zusammenfassung"
-        is Summary.Failed -> "Zusammenfassung nicht möglich"
-        is Summary.Hint -> "Assistent"
+        is Summary.Done -> stringResource(R.string.summary_suggestion_origin, summary.origin)
+        is Summary.Running -> stringResource(R.string.summary)
+        is Summary.Failed -> stringResource(R.string.summary_not_possible)
+        is Summary.Hint -> stringResource(R.string.assistant)
     }
 
 /**
  * Honest about Ollama: a model that exists but is not loaded is loaded by
  * Ollama on the first call, and RustyMail does not ask whether it is.
  */
-internal fun runningSentence(running: Summary.Running): String {
-    val who = running.origin.removePrefix("von ")
-    return if (running.ollama) {
-        "$who fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
-    } else {
-        "$who fasst zusammen …"
-    }
-}
+internal fun runningSentence(
+    texts: Texts,
+    running: Summary.Running,
+): String = texts.get(if (running.ollama) R.string.summarizing_ollama else R.string.summarizing, running.who)

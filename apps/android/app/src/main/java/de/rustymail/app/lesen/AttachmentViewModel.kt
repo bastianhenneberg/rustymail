@@ -2,8 +2,9 @@ package de.rustymail.app.lesen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -36,6 +37,7 @@ class AttachmentViewModel(
     private val quelle: KernQuelle,
     private val folder: File,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val texts: Texts,
 ) : ViewModel() {
     private val handovers = Channel<Handover>(Channel.BUFFERED)
 
@@ -60,7 +62,7 @@ class AttachmentViewModel(
 
     /** No app for this kind of file: say so, and point to sharing. */
     fun noApp(name: String) {
-        messageFlow.value = "Keine App auf dem Gerät öffnet „$name“. Über „Teilen“ geht es an eine andere."
+        messageFlow.value = texts.get(R.string.no_app_opens_file, name)
     }
 
     fun messageShown() {
@@ -81,13 +83,14 @@ class AttachmentViewModel(
                         clear()
                         // A folder per handover: two attachments of the same name never meet.
                         val own = File(folder, System.nanoTime().toString()).apply { mkdirs() }
-                        File(own, safeName(inhalt.fileName)).apply { writeBytes(inhalt.content) }
+                        File(own, safeName(inhalt.fileName, texts.get(R.string.attachment)))
+                            .apply { writeBytes(inhalt.content) }
                     }
                 handovers.send(Handover(file, mediaType(inhalt.mediaType), share))
             } catch (fehler: CoreException) {
-                messageFlow.value = fehler.alsMeldung()
+                messageFlow.value = texts.coreError(fehler)
             } catch (_: IOException) {
-                messageFlow.value = "Der Anhang ließ sich auf dem Gerät nicht ablegen."
+                messageFlow.value = texts.get(R.string.attachment_not_stored)
             } finally {
                 busyFlow.value = null
             }
@@ -102,9 +105,13 @@ class AttachmentViewModel(
 
 /**
  * The file name from the mail, as a name in one folder: the sender chooses it,
- * so no path parts, no hidden file, nothing a file system refuses.
+ * so no path parts, no hidden file, nothing a file system refuses. Nothing
+ * left: [fallback], „Anhang“ in the app's language.
  */
-internal fun safeName(name: String): String {
+internal fun safeName(
+    name: String,
+    fallback: String,
+): String {
     val last = name.substringAfterLast('/').substringAfterLast('\\')
     val clean =
         last
@@ -112,7 +119,7 @@ internal fun safeName(name: String): String {
             .trim()
             .trimStart('.')
             .take(MAX_NAME)
-    return clean.ifBlank { "Anhang" }
+    return clean.ifBlank { fallback }
 }
 
 /** `text/plain; charset=utf-8` → `text/plain`; unknown → bytes. */

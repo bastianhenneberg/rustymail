@@ -2,19 +2,19 @@ package de.rustymail.app.lesen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.umziehen
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
 import de.rustymail.core.FolderInfo
 import de.rustymail.core.MessageInfo
-import de.rustymail.core.folderDisplayName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,18 +63,19 @@ class GespraechViewModel(
     ereignisse: Flow<Event> = emptyFlow(),
     /** Das Rückgängig zeigt das Postfach: Dieser Bildschirm geht nach dem Umzug zu. */
     private val melden: (Quittung) -> Unit = {},
-    private val anzeigename: (FolderInfo) -> String = { folderDisplayName(it.role, it.label) },
     falter: Falter = KernFalter(),
+    private val texts: Texts,
 ) : ViewModel() {
     private val ordnerId = ort.ordnerId
     private val threadId = ort.threadId
     private val zustandFluss = MutableStateFlow(GespraechZustand(markiert = ort.markiert))
     val zustand: StateFlow<GespraechZustand> = zustandFluss.asStateFlow()
 
-    val bilder = Mailbilder(quelle, viewModelScope) { text -> zustandFluss.update { it.copy(meldung = text) } }
+    val bilder = Mailbilder(quelle, viewModelScope, texts) { text -> zustandFluss.update { it.copy(meldung = text) } }
 
     /** Laden, nachziehen, auf- und zuklappen. */
-    val lesestand = Lesestand(zustandFluss, quelle, ort, falter, bilder, viewModelScope)
+    val lesestand =
+        Lesestand(zustandFluss, quelle, ort, falter, bilder) { arbeit -> viewModelScope.launch { versuchen(arbeit) } }
 
     init {
         // Zuerst zuhören: Was während des Ladens kommt, zieht danach nach.
@@ -101,15 +102,15 @@ class GespraechViewModel(
         }
     }
 
-    fun archivieren() = umziehen { it.umziehen(ordnerId, listOf(threadId), Ziel.ARCHIV) }
+    fun archivieren() = umziehen { it.umziehen(texts, ordnerId, listOf(threadId), Ziel.ARCHIV) }
 
-    fun loeschen() = umziehen { it.umziehen(ordnerId, listOf(threadId), Ziel.PAPIERKORB) }
+    fun loeschen() = umziehen { it.umziehen(texts, ordnerId, listOf(threadId), Ziel.PAPIERKORB) }
 
     fun schlummern(bis: Long) =
         umziehen { kern ->
             val jetzt = ZonedDateTime.now()
-            val wann = wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
-            quittung(kern.snooze(ordnerId, listOf(threadId), bis), "schlummert bis $wann")
+            val wann = wannLesbar(texts, Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
+            quittung(texts, kern.snooze(ordnerId, listOf(threadId), bis), texts.get(R.string.snoozed_until, wann))
         }
 
     /** Die Ordner für „Verschieben nach", mit den Namen wie in der Schublade. */
@@ -121,7 +122,7 @@ class GespraechViewModel(
                         .kern()
                         .folders(ort.kontoId)
                         .filter { it.id != ordnerId }
-                        .map { it.copy(label = anzeigename(it)) }
+                        .map { it.copy(label = texts.folderName(it)) }
                 zustandFluss.update { it.copy(ordner = ordner) }
             }
         }
@@ -131,9 +132,13 @@ class GespraechViewModel(
         val name =
             zustandFluss.value.ordner
                 .firstOrNull { it.id == nachOrdnerId }
-                ?.label ?: "anderswo"
+                ?.label ?: texts.get(R.string.folder_elsewhere)
         umziehen {
-            quittung(it.moveThreads(ordnerId, listOf(threadId), nachOrdnerId), "verschoben nach $name")
+            quittung(
+                texts,
+                it.moveThreads(ordnerId, listOf(threadId), nachOrdnerId),
+                texts.get(R.string.moved_to, name),
+            )
         }
     }
 
@@ -152,7 +157,7 @@ class GespraechViewModel(
         try {
             arbeit()
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(meldung = fehler.alsMeldung(), laedt = false) }
+            zustandFluss.update { it.copy(meldung = texts.coreError(fehler), laedt = false) }
         }
     }
 }

@@ -2,9 +2,10 @@ package de.rustymail.app.lesen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.origin
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AssistantException
 import de.rustymail.core.AssistantResult
 import de.rustymail.core.AssistantSource
@@ -21,9 +22,12 @@ import kotlinx.coroutines.withContext
 
 /** What the conversation shows of the assistant. */
 sealed interface Summary {
-    /** Asked; [ollama]: the model may have to be loaded first. */
+    /**
+     * Asked; [who] is summarizing („Claude“, „Ollama qwen3:8b“), [ollama]: the
+     * model may have to be loaded first.
+     */
     data class Running(
-        val origin: String,
+        val who: String,
         val ollama: Boolean,
     ) : Summary
 
@@ -62,6 +66,7 @@ class SummaryViewModel(
     private val ort: Gespraechsort,
     /** The core's settings calls are synchronous (SQLite): not on the main thread. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val texts: Texts,
     /** The core's sentence for an error; tests run without the core. */
     private val errorText: (AssistantException) -> String = ::assistantErrorText,
 ) : ViewModel() {
@@ -85,12 +90,12 @@ class SummaryViewModel(
                 source = chosen
                 val known =
                     when (val stand = lage.summary) {
-                        is AssistantResult.Summary -> Summary.Done(stand.text, origin(chosen).orEmpty())
+                        is AssistantResult.Summary -> Summary.Done(stand.text, origin(texts, chosen).orEmpty())
                         is AssistantResult.CoreException -> Summary.Failed(stand.message, toSettings = false)
                         else -> null
                     }
                 stateFlow.update { state ->
-                    state.copy(available = origin(chosen) != null, shown = state.shown ?: known)
+                    state.copy(available = origin(texts, chosen) != null, shown = state.shown ?: known)
                 }
             } catch (_: AssistantException) {
                 // Without a readable setting there is no button; the conversation reads as before.
@@ -101,16 +106,17 @@ class SummaryViewModel(
     }
 
     fun summarize() {
-        val from = origin(source) ?: return
-        stateFlow.update { it.copy(shown = Summary.Running(from, source is AssistantSource.Ollama)) }
+        val from = origin(texts, source) ?: return
+        val who = who(source) ?: return
+        stateFlow.update { it.copy(shown = Summary.Running(who, source is AssistantSource.Ollama)) }
         viewModelScope.launch {
             val shown =
                 try {
                     Summary.Done(quelle.kern().assistantSummarize(ort.ordnerId, ort.threadId), from)
                 } catch (fehler: AssistantException) {
-                    display(fehler, errorText)
+                    display(texts, fehler, errorText)
                 } catch (fehler: CoreException) {
-                    Summary.Failed(fehler.alsMeldung(), toSettings = false)
+                    Summary.Failed(texts.coreError(fehler), toSettings = false)
                 }
             stateFlow.update { it.copy(shown = shown) }
         }
@@ -134,32 +140,33 @@ class SummaryViewModel(
 
 /**
  * An error of the core as the conversation shows it, and whether the settings
- * help. The core's sentences are German already and hold neither key nor mail;
+ * help. The core's sentences follow the app's language and hold neither key nor mail;
  * here only what a person can do is added (as the desktop's `fehler_anzeige`).
  */
 internal fun display(
+    texts: Texts,
     fehler: AssistantException,
     errorText: (AssistantException) -> String,
 ): Summary =
     when (fehler) {
         is AssistantException.NoConsent -> {
-            Summary.Hint("Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.")
+            Summary.Hint(texts.get(R.string.assistant_not_on_for_account))
         }
 
         is AssistantException.MissingKey -> {
-            Summary.Failed("Für Claude ist noch kein API-Schlüssel hinterlegt.", toSettings = true)
+            Summary.Failed(texts.get(R.string.claude_no_api_key), toSettings = true)
         }
 
         is AssistantException.KeyRejected -> {
             Summary.Failed(
-                "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen.",
+                texts.get(R.string.api_key_rejected_check_settings),
                 toSettings = true,
             )
         }
 
         is AssistantException.TooManyRequests -> {
             Summary.Failed(
-                fehler.retryInS?.let { "Zu viele Anfragen an das Modell. Bitte in etwa $it Sekunden noch einmal." }
+                fehler.retryInS?.let { texts.get(R.string.too_many_requests_retry_in, it.toLong()) }
                     ?: errorText(fehler),
                 toSettings = false,
             )
@@ -177,4 +184,12 @@ internal fun display(
         else -> {
             Summary.Failed(errorText(fehler), toSettings = false)
         }
+    }
+
+/** Who writes the summary, by product name: „Claude“, „Ollama qwen3:8b“. `null`: no source. */
+internal fun who(source: AssistantSource): String? =
+    when (source) {
+        is AssistantSource.Anthropic -> "Claude"
+        is AssistantSource.Ollama -> "Ollama ${source.model}"
+        is AssistantSource.Off, is AssistantSource.ClaudeSubscription -> null
     }

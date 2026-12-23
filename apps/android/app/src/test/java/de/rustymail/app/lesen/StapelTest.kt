@@ -1,5 +1,6 @@
 package de.rustymail.app.lesen
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
 import de.rustymail.core.Address
 import de.rustymail.core.Body
@@ -65,7 +66,7 @@ class StapelTest {
             )
         assertEquals(
             listOf(null, null, "auf deine Nachricht", "auf Jana", null),
-            nachrichten.indices.map { bezug(nachrichten, it) },
+            nachrichten.indices.map { bezug(nachrichten, it)?.let { ziel -> bezugstext(XmlTexts.GERMAN, ziel) } },
         )
     }
 

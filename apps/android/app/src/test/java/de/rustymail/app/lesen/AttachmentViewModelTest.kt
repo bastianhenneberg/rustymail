@@ -1,7 +1,9 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.core.AttachmentContent
 import de.rustymail.core.AttachmentInfo
@@ -40,7 +42,7 @@ class AttachmentViewModelTest {
     fun an_attachment_is_handed_over_as_a_file_of_its_own() =
         runTest(haupt.dispatcher) {
             val folder = temp.newFolder("attachments")
-            val attachments = AttachmentViewModel(quelle(kern), folder, haupt.dispatcher)
+            val attachments = AttachmentViewModel(quelle(kern), folder, haupt.dispatcher, XmlTexts.GERMAN)
             attachments.open(anhang())
             val handover = attachments.handover.first()
             assertEquals("Rechnung Dezember.pdf", handover.file.name)
@@ -64,7 +66,7 @@ class AttachmentViewModelTest {
         runTest(haupt.dispatcher) {
             name = "../../shared_prefs/einstellungen.xml"
             val folder = temp.newFolder("attachments")
-            val attachments = AttachmentViewModel(quelle(kern), folder, haupt.dispatcher)
+            val attachments = AttachmentViewModel(quelle(kern), folder, haupt.dispatcher, XmlTexts.GERMAN)
             attachments.open(anhang())
             val handover = attachments.handover.first()
             assertEquals("einstellungen.xml", handover.file.name)
@@ -80,7 +82,16 @@ class AttachmentViewModelTest {
     fun a_missing_attachment_is_a_sentence() =
         runTest(haupt.dispatcher) {
             missing = true
-            val attachments = AttachmentViewModel(quelle(kern), temp.newFolder("attachments"), haupt.dispatcher)
+            val attachments =
+                AttachmentViewModel(
+                    quelle(kern),
+                    temp.newFolder("attachments"),
+                    haupt.dispatcher,
+                    object : Texts by XmlTexts.GERMAN {
+                        override fun coreError(error: CoreException) =
+                            "Nicht gefunden: ${(error as CoreException.NotFound).what}"
+                    },
+                )
             attachments.open(anhang())
             testScheduler.advanceUntilIdle()
             assertEquals("Nicht gefunden: n1/anhang/0", attachments.message.value)
@@ -89,10 +100,10 @@ class AttachmentViewModelTest {
 
     @Test
     fun names_and_types_are_made_safe() {
-        assertEquals("Anhang", safeName("../.."))
-        assertEquals("bericht.pdf", safeName("""C:\Users\x\bericht.pdf"""))
-        assertEquals("profile", safeName(".profile"))
-        assertEquals("ab.txt", safeName("a\u0000b.txt"))
+        assertEquals("Anhang", safeName("../..", "Anhang"))
+        assertEquals("bericht.pdf", safeName("""C:\Users\x\bericht.pdf""", "Anhang"))
+        assertEquals("profile", safeName(".profile", "Anhang"))
+        assertEquals("ab.txt", safeName("a\u0000b.txt", "Anhang"))
         assertEquals("text/plain", mediaType("Text/Plain; charset=utf-8"))
         assertEquals("application/octet-stream", mediaType(""))
     }

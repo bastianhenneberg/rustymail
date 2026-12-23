@@ -1,5 +1,6 @@
 package de.rustymail.app.lesen
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
 import de.rustymail.core.Body
 import org.junit.Assert.assertEquals
@@ -83,10 +84,19 @@ class TimelineTest {
     @Test
     fun day_names_read_like_the_desktop() {
         val today = LocalDate.of(2026, 12, 23)
-        assertEquals("Heute", dayName(today, today))
-        assertEquals("Gestern", dayName(today.minusDays(1), today))
-        assertEquals("Montag, 21. Dezember", dayName(today.minusDays(2), today))
-        assertEquals("Mittwoch, 24. Dezember 2025", dayName(LocalDate.of(2025, 12, 24), today))
+        assertEquals("Heute", dayName(XmlTexts.GERMAN, today, today))
+        assertEquals("Gestern", dayName(XmlTexts.GERMAN, today.minusDays(1), today))
+        assertEquals("Montag, 21. Dezember", dayName(XmlTexts.GERMAN, today.minusDays(2), today))
+        assertEquals("Mittwoch, 24. Dezember 2025", dayName(XmlTexts.GERMAN, LocalDate.of(2025, 12, 24), today))
+    }
+
+    @Test
+    fun day_names_in_english() {
+        val today = LocalDate.of(2026, 12, 23)
+        assertEquals("Today", dayName(XmlTexts.ENGLISH, today, today))
+        assertEquals("Yesterday", dayName(XmlTexts.ENGLISH, today.minusDays(1), today))
+        assertEquals("Monday, 21 December", dayName(XmlTexts.ENGLISH, today.minusDays(2), today))
+        assertEquals("Wednesday, 24 December 2025", dayName(XmlTexts.ENGLISH, LocalDate.of(2025, 12, 24), today))
     }
 
     /** Newest first: the days turn around, each keeps its row on top, its messages newest first. */

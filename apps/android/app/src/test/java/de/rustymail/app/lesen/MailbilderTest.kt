@@ -2,6 +2,7 @@
 
 package de.rustymail.app.lesen
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.core.AttachmentContent
@@ -60,7 +61,11 @@ class MailbilderTest {
         }
 
     private val gemeldet = mutableListOf<String>()
-    private val bilder = Mailbilder(quelle(kern), CoroutineScope(UnconfinedTestDispatcher())) { gemeldet += it }
+    private val bilder =
+        Mailbilder(quelle(kern), CoroutineScope(UnconfinedTestDispatcher()), XmlTexts.GERMAN) {
+            gemeldet += it
+        }
+
     private val pixel = "https://tracker.example/p.gif"
 
     @Test

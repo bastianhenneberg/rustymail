@@ -27,10 +27,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.clockTime
+import de.rustymail.app.ui.texts
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.core.Address
 import de.rustymail.core.Body
@@ -60,7 +65,7 @@ internal fun Nachricht(
         Nachrichtenkopf(eintrag, zuklappen, place) {
             if (html != null) {
                 TextButton(onClick = { schlicht = !schlicht }) {
-                    Text(if (schlicht) "Originalansicht" else "Schlichte Ansicht")
+                    Text(stringResource(if (schlicht) R.string.original_view else R.string.plain_view))
                 }
             }
         }
@@ -94,7 +99,8 @@ private fun Nachrichtenkopf(
 ) {
     val nachricht = eintrag.nachricht
     val antippbar =
-        zuklappen?.let { Modifier.clickable(onClickLabel = "Zuklappen", onClick = it) } ?: Modifier
+        zuklappen?.let { Modifier.clickable(onClickLabel = stringResource(R.string.collapse), onClick = it) }
+            ?: Modifier
     // The body below covers the line: it runs through the header only.
     Row(
         antippbar
@@ -126,11 +132,11 @@ private fun Kopfzeilen(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        eintrag.bezug?.let { Bezug(it) }
+        eintrag.bezug?.let { Bezug(bezugstext(texts(), it)) }
         val an = (nachricht.to + nachricht.cc).joinToString(", ") { name(it) }
         if (an.isNotEmpty()) {
             Text(
-                "an $an",
+                stringResource(R.string.to_recipients, an),
                 style = MaterialTheme.typography.bodySmall,
                 color = gedaempft,
                 maxLines = 2,
@@ -139,7 +145,7 @@ private fun Kopfzeilen(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                clockTime(nachricht.sentAt),
+                clockTime(texts(), nachricht.sentAt),
                 style = MaterialTheme.typography.bodySmall,
                 color = gedaempft,
                 modifier = Modifier.weight(1f),
@@ -153,7 +159,7 @@ private fun Kopfzeilen(
 @Composable
 internal fun Zugeklappt(
     nachricht: MessageInfo,
-    bezug: String?,
+    bezug: MessageInfo?,
     place: RailPlace,
     aufklappen: () -> Unit,
 ) {
@@ -163,7 +169,7 @@ internal fun Zugeklappt(
         Modifier
             .fillMaxWidth()
             .background(ownBackground(nachricht))
-            .clickable(onClickLabel = "Aufklappen", onClick = aufklappen)
+            .clickable(onClickLabel = stringResource(R.string.expand), onClick = aufklappen)
             .rail(railColor(), place.first, place.last, CARD_MIDDLE)
             .padding(start = 16.dp, end = 16.dp, top = CARD_TOP, bottom = 12.dp),
     ) {
@@ -177,7 +183,7 @@ internal fun Zugeklappt(
 @Composable
 private fun ZugeklapptText(
     nachricht: MessageInfo,
-    bezug: String?,
+    bezug: MessageInfo?,
     gewicht: FontWeight,
     gedaempft: Color,
 ) {
@@ -188,12 +194,12 @@ private fun ZugeklapptText(
                 Text(name(nachricht.from), fontWeight = gewicht, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                clockTime(nachricht.sentAt),
+                clockTime(texts(), nachricht.sentAt),
                 style = MaterialTheme.typography.labelMedium,
                 color = gedaempft,
             )
         }
-        bezug?.let { Bezug(it) }
+        bezug?.let { Bezug(bezugstext(texts(), it)) }
         Text(
             vorschau(nachricht.body),
             style = MaterialTheme.typography.bodySmall,
@@ -215,7 +221,7 @@ internal fun Buendelzeile(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClickLabel = "Alle zeigen", onClick = oeffnen)
+            .clickable(onClickLabel = stringResource(R.string.show_all), onClick = oeffnen)
             .heightIn(min = BUNDLE_ROW)
             .rail(railColor(), place.first, place.last, BUNDLE_ROW / 2)
             .padding(start = CONTENT_START, end = 16.dp),
@@ -224,7 +230,11 @@ internal fun Buendelzeile(
     ) {
         val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
         Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = gedaempft)
-        Text("$anzahl weitere Nachrichten", style = MaterialTheme.typography.labelLarge, color = gedaempft)
+        Text(
+            pluralStringResource(R.plurals.more_messages, anzahl, anzahl),
+            style = MaterialTheme.typography.labelLarge,
+            color = gedaempft,
+        )
     }
 }
 
@@ -255,7 +265,11 @@ private fun DuMarke() {
         shape = MaterialTheme.shapes.extraSmall,
         border = BorderStroke(1.dp, farbe.copy(alpha = MARKENRAND)),
     ) {
-        Text("Du", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 5.dp))
+        Text(
+            stringResource(R.string.you_mark),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 5.dp),
+        )
     }
 }
 
@@ -273,13 +287,16 @@ private fun Bezug(text: String) {
 
 internal fun name(adresse: Address): String = adresse.name?.takeIf { it.isNotBlank() } ?: adresse.address
 
-/** „12 KB", „3,4 MB" — für die Anhangsliste. */
-internal fun groesse(bytes: ULong): String {
+/** „12 KB", „3,4 MB" — für die Anhangsliste; das Komma nach der Sprache der App („3.4 MB"). */
+internal fun groesse(
+    texts: Texts,
+    bytes: ULong,
+): String {
     val kb = bytes.toDouble() / KIBI
     return when {
         kb < 1 -> "$bytes B"
         kb < KIBI -> "${kb.toInt()} KB"
-        else -> "%.1f MB".format(java.util.Locale.GERMANY, kb / KIBI)
+        else -> "%.1f MB".format(texts.locale, kb / KIBI)
     }
 }
 

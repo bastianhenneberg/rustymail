@@ -10,8 +10,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.core.MessageInfo
 
 /**
@@ -29,25 +32,29 @@ internal fun Faltleiste(
     val signaturOffen = nachricht.id in stapel.signaturOffen
     // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
     faltung.signatureLine?.takeIf { faltung.withoutSignature != null && !verlaufOffen }?.let { zeile ->
-        Faltzeile("Signatur wie zuvor: $zeile", if (signaturOffen) "Signatur kürzen" else "Ganze Signatur") {
+        Faltzeile(
+            stringResource(R.string.signature_as_before, zeile),
+            stringResource(if (signaturOffen) R.string.shorten_signature else R.string.whole_signature),
+        ) {
             umklappen { it.signaturUmklappen(nachricht.id) }
         }
     }
     if (faltung.withoutQuote != null) {
         Faltzeile(
             verlaufstext(faltung.quotedCount.toInt(), verlaufOffen),
-            if (verlaufOffen) "Verlauf ausblenden" else "Verlauf zeigen",
+            stringResource(if (verlaufOffen) R.string.hide_history else R.string.show_history),
         ) { umklappen { it.verlaufUmklappen(nachricht.id) } }
     }
 }
 
+@Composable
 private fun verlaufstext(
     zitierte: Int,
     offen: Boolean,
-) = when {
-    offen -> "Verlauf eingeblendet"
-    zitierte == 1 -> "1 zitierte Nachricht ausgeblendet, sie steht im Gespräch"
-    else -> "$zitierte zitierte Nachrichten ausgeblendet, alle stehen im Gespräch"
+) = if (offen) {
+    stringResource(R.string.history_shown)
+} else {
+    pluralStringResource(R.plurals.quoted_hidden, zitierte, zitierte)
 }
 
 @Composable
