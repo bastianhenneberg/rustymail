@@ -66,7 +66,7 @@ class Fake(BaseHTTPRequestHandler):
         field, value = answer(body)
         print(f"{field}: {len(body['messages'][1]['content'])} characters in", flush=True)
         # Long enough to see that something is running.
-        time.sleep(2)
+        time.sleep(5 if field == "antwort" else 2)
         content = json.dumps({field: value}, ensure_ascii=False)
         self.reply(200, {"message": {"role": "assistant", "content": content}, "done_reason": "stop"})
 
