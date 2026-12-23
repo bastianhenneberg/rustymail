@@ -1,9 +1,9 @@
-//! Die Anweisungen an das Modell und das Gespräch als Daten.
+//! The instructions to the model, and the thread as data.
 //!
-//! Das Gespräch steht zwischen zwei Marken mit einer zufälligen Kennung je
-//! Anfrage. Die Kennung kommt von der Quelle (diese Kiste hat keinen Zufall)
-//! und wird erst nach dem Absenden gebildet — wer die Mail schreibt, kann sie
-//! also nicht kennen und kein Ende der Daten vortäuschen.
+//! The thread sits between two markers with a random id per request. The id
+//! comes from the source (this crate has no randomness) and is only created
+//! after the mail was sent — so whoever writes the mail cannot know it and
+//! cannot fake an end of the data.
 
 use serde_json::Value;
 
@@ -11,10 +11,10 @@ use crate::schema::schema;
 use crate::shape::{Action, ActionKind, MailContent, Message};
 use crate::validation::{ShapeError, sanitize};
 
-/// Höchstens so viele Zeichen Mailtext (Text und Betreff aller Nachrichten,
-/// dazu der Hinweis des Menschen) gehen in eine Anfrage. Darüber gibt es
-/// [`Formfehler::ZuLang`] — gekürzt wird nie, denn eine Zusammenfassung des
-/// halben Gesprächs sähe aus wie eine des ganzen.
+/// At most this many characters of mail text (text and subject of all
+/// messages, plus the human's hint) go into a request. Above that there is
+/// [`ShapeError::TooLong`] — nothing is ever truncated, because a summary of
+/// half the thread would look like one of the whole thread.
 pub const MAX_MAIL_TEXT_CHARS: usize = 150_000;
 
 const BASE_PROMPT: &str = include_str!("../prompts/base.txt");
@@ -23,23 +23,23 @@ const REPLY_PROMPT: &str = include_str!("../prompts/reply.txt");
 const REPLY_HINT_PROMPT: &str = include_str!("../prompts/reply_hint.txt");
 const FOLDER_PROMPT: &str = include_str!("../prompts/folder.txt");
 
-/// Was eine Quelle ihrem Modell schickt, ohne Anbieterform.
+/// What a source sends to its model, without any provider-specific shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     pub kind: ActionKind,
-    /// Die Anweisungen. Bei Anthropic `system`, bei Ollama die Nachricht mit
-    /// der Rolle `system`.
+    /// The instructions. For Anthropic `system`, for Ollama the message with
+    /// the role `system`.
     pub system: String,
-    /// Das Gespräch zwischen den Marken, als Nachricht des Nutzers.
+    /// The thread between the markers, as the user's message.
     pub user: String,
-    /// Die verlangte Form ([`schema`]).
+    /// The required shape ([`schema`]).
     pub schema: Value,
 }
 
-/// Baut die Anfrage für `auftrag` über `mail`.
+/// Builds the request for `action` on `mail`.
 ///
-/// `kennung` ist eine zufällige Zeichenkette der Quelle, mindestens 16
-/// Zeichen aus Buchstaben und Ziffern, je Anfrage neu.
+/// `id` is a random string from the source, at least 16 characters of
+/// letters and digits, new for each request.
 pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request, ShapeError> {
     if mail.messages.is_empty() {
         return Err(ShapeError::Empty);
@@ -95,8 +95,8 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
             FOLDER_PROMPT.replace("{ORDNER}", &list)
         }
     };
-    // Erst die Kennung, dann der Auftrag: Ein Hinweis oder Ordnername mit
-    // „{KENNUNG}“ bleibt so, wie er ist.
+    // First the id, then the action: a hint or folder name containing
+    // "{KENNUNG}" stays as it is.
     let system = BASE_PROMPT
         .replace("{KENNUNG}", id)
         .replace("{AUFTRAG}", action_prompt.trim_end());
@@ -146,8 +146,8 @@ fn message_as_text(message: &Message, number: usize, total: usize) -> String {
     text
 }
 
-/// `2026-12-22 14:03 UTC`. Ohne Zeitzone des Geräts: Das Modell soll nicht
-/// erfahren, wo der Mensch sitzt, und die Mail nennt ihre eigene.
+/// `2026-12-22 14:03 UTC`. Without the device's time zone: the model is not
+/// to learn where the human is, and the mail states its own.
 fn format_date(ms: i64) -> String {
     let seconds = ms.div_euclid(1000);
     let days = seconds.div_euclid(86_400);
@@ -160,8 +160,8 @@ fn format_date(ms: i64) -> String {
     )
 }
 
-/// Tage seit 1970-01-01 als gregorianisches Datum (Howard Hinnant,
-/// „days_from_civil“ rückwärts).
+/// Days since 1970-01-01 as a Gregorian date (Howard Hinnant,
+/// "days_from_civil" in reverse).
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn mail_sits_between_the_markers_not_in_the_instructions() {
         let request =
-            request(&Action::Summarize, &mail("Hallo, anbei das Angebot."), ID).expect("Anfrage");
+            request(&Action::Summarize, &mail("Hallo, anbei das Angebot."), ID).expect("request");
         assert!(request.user.starts_with(&format!("<<<MAIL-{ID}>>>\n")));
         assert!(request.user.ends_with(&format!("\n<<<ENDE-MAIL-{ID}>>>")));
         assert!(request.user.contains("Von: Eva Klein <eva@beispiel.de>\n"));
@@ -236,7 +236,7 @@ mod tests {
         );
         assert!(
             !request.system.contains('{'),
-            "Platzhalter übrig: {}",
+            "placeholder left: {}",
             request.system
         );
     }
@@ -250,7 +250,7 @@ mod tests {
             &mail("x"),
             ID,
         )
-        .expect("Anfrage");
+        .expect("request");
         assert!(reply.system.ends_with("\nfreundlich absagen {KENNUNG}"));
         assert!(!reply.system.contains('\u{202E}'));
 
@@ -261,7 +261,7 @@ mod tests {
             &mail("x"),
             ID,
         )
-        .expect("Anfrage");
+        .expect("request");
         assert!(
             folder
                 .system
@@ -274,7 +274,7 @@ mod tests {
         let text = "x".repeat(MAX_MAIL_TEXT_CHARS);
         match request(&Action::Summarize, &mail(&text), ID) {
             Err(ShapeError::TooLong { char_count, limit }) => {
-                // Dazu kommen beide Betreffzeilen und die zweite Nachricht.
+                // Plus both subject lines and the second message.
                 assert_eq!(char_count, MAX_MAIL_TEXT_CHARS + 7 + 11 + 26);
                 assert_eq!(limit, MAX_MAIL_TEXT_CHARS);
             }

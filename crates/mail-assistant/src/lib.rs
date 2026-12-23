@@ -1,20 +1,20 @@
-//! Was der Postfachassistent bekommt und was er zurückgibt.
+//! What the mailbox assistant receives and what it returns.
 //!
-//! Eine Mail (genauer: ein Gespräch) geht hinein, ein [`Vorschlag`] in einer
-//! festen Form kommt heraus. Diese Kiste kennt **kein** Modell und keinen
-//! Anbieter: Sie baut die Anweisungen ([`anfrage`]), beschreibt die verlangte
-//! Form als JSON-Schema ([`schema`]) und prüft jede Antwort ([`pruefen`]),
-//! gleich woher sie kommt — Anthropic, ein lokales Ollama oder später ein
-//! nanohive-Server. Wie eine Quelle das Schema dem Modell gibt, ist ihre
-//! Sache.
+//! A mail (more precisely: a thread) goes in, a [`Suggestion`] in a fixed
+//! shape comes out. This crate knows **no** model and no provider: it builds
+//! the instructions ([`request`]), describes the required shape as a JSON
+//! schema ([`schema`]) and validates every response ([`validate`]), no
+//! matter where it comes from — Anthropic, a local Ollama or later a
+//! nanohive server. How a source hands the schema to the model is up to
+//! that source.
 //!
-//! Ohne Netz, ohne Kern, ohne Datenbank: nanohive soll sie beziehen können
-//! wie heute `mail-abholer`.
+//! No network, no core, no database: nanohive should be able to depend on it
+//! the way it does on `mail-abholer` today.
 //!
-//! Was eine Mail dem Modell nicht befehlen kann: Es gibt keine Werkzeuge und
-//! keine Empfänger in der Form. Ein Ordner gilt nur, wenn er in der
-//! mitgegebenen Liste steht. Eine eingeschleuste Anweisung erzeugt höchstens
-//! einen schlechten Vorschlag, und den sieht ein Mensch.
+//! What a mail cannot order the model to do: there are no tools and no
+//! recipients in the shape. A folder only counts if it is in the list passed
+//! in. An injected instruction produces at most a bad suggestion, and a
+//! human sees that.
 
 mod request;
 mod schema;

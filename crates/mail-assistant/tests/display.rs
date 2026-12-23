@@ -1,12 +1,12 @@
-//! Unsichtbares wird ausgeschrieben wie bei den Vorschlägen aus nanohive
-//! (Stand 22.12.2026, damals `nanohive_zugang::anzeige`). Die Tabelle hier
-//! ist eine feste Abschrift, unabhängig von der in `src/pruefung.rs`: Ändert
-//! sich dort ein Bereich, wird dieser Test rot, und die Änderung ist eine
-//! Entscheidung, kein Versehen.
+//! Invisible characters are spelled out as with the suggestions from
+//! nanohive (as of 22.12.2026, then `nanohive_zugang::anzeige`). The table
+//! here is a fixed copy, independent of the one in `src/validation.rs`: if a
+//! range changes there, this test turns red, and the change is a decision,
+//! not an accident.
 
 use mail_assistant::sanitize;
 
-/// Ausgeschrieben als `<U+XXXX>`.
+/// Spelled out as `<U+XXXX>`.
 const ESCAPED: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
     (0x034F, 0x034F),
@@ -35,8 +35,8 @@ const ESCAPED: &[(u32, u32)] = &[
     (0xE0000, 0xE0FFF),
 ];
 
-/// Entfernt: Richtungszeichen und Steuerzeichen außer Zeilenumbruch und
-/// Tabulator.
+/// Removed: direction characters and control characters except line feed
+/// and tab.
 const REMOVED: &[(u32, u32)] = &[
     (0x0000, 0x0008),
     (0x000B, 0x001F),
@@ -58,7 +58,7 @@ fn invisible_chars_match_fixed_table() {
         let Some(char_count) = char::from_u32(code) else {
             continue;
         };
-        // \r fasst `bereinigen` mit \n zusammen; das prüft ein eigener Test.
+        // `sanitize` merges \r with \n; a separate test checks that.
         if char_count == '\r' {
             continue;
         }

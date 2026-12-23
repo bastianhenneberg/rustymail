@@ -1,22 +1,22 @@
-//! Die feste Form: Aufträge, Eingabe, Ausgabe.
+//! The fixed shape: actions, input, output.
 
 use serde::{Deserialize, Serialize};
 
-/// Was der Assistent mit einem Gespräch tun soll. Nur auf Knopfdruck.
+/// What the assistant is to do with a thread. Only at the press of a button.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "art", rename_all = "snake_case")]
 pub enum Action {
     #[serde(rename = "zusammenfassen")]
     Summarize,
-    /// Einen Antworttext vorschlagen. `hinweis` ist die Zeile des Menschen,
-    /// etwa „freundlich absagen“.
+    /// Suggest a reply text. `hint` (serde: `hinweis`) is the human's line,
+    /// e.g. "freundlich absagen" (politely decline).
     #[serde(rename = "antworten")]
     Reply {
         #[serde(rename = "hinweis")]
         hint: Option<String>,
     },
-    /// Einen der `ordner` vorschlagen: die vorhandenen Ordner des Kontos,
-    /// so wie sie heißen. Ein anderer Name gilt nicht.
+    /// Suggest one of the `folder` entries: the account's existing folders,
+    /// exactly as they are named. Any other name does not count.
     #[serde(rename = "ordner")]
     Folder {
         #[serde(rename = "ordner")]
@@ -34,8 +34,8 @@ impl Action {
     }
 }
 
-/// Der Auftrag ohne seine Angaben: wofür ein Zustand gilt, welches Feld
-/// eines [`Vorschlag`]s zählt.
+/// The action without its parameters: what a state applies to, which field
+/// of a [`Suggestion`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {
@@ -48,8 +48,8 @@ pub enum ActionKind {
 }
 
 impl ActionKind {
-    /// Das Feld im [`Vorschlag`], das zu dieser Art gehört — und das einzige
-    /// im Schema.
+    /// The field in the [`Suggestion`] that belongs to this kind — and the only
+    /// one in the schema.
     pub fn field(self) -> &'static str {
         match self {
             Self::Summarize => "zusammenfassung",
@@ -59,11 +59,11 @@ impl ActionKind {
     }
 }
 
-/// Das Gespräch, so weit es das Gerät verlässt: je Nachricht Absender,
-/// Datum, Betreff und Text. Von Anhängen nur die Namen, keine anderen Mails.
+/// The thread, as far as it leaves the device: per message sender, date,
+/// subject and text. Of attachments only the names, no other mails.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct MailContent {
-    /// Älteste zuerst.
+    /// Oldest first.
     #[serde(rename = "nachrichten")]
     pub messages: Vec<Message>,
 }
@@ -74,30 +74,30 @@ pub struct Message {
     pub sender_name: Option<String>,
     #[serde(rename = "absender_adresse")]
     pub sender_address: String,
-    /// Millisekunden seit 1970, UTC.
+    /// Milliseconds since 1970, UTC.
     #[serde(rename = "datum_ms")]
     pub date_ms: i64,
     #[serde(rename = "betreff")]
     pub subject: String,
-    /// Reiner Text, bei HTML-Mails der daraus gewonnene.
+    /// Plain text; for HTML mails the text extracted from it.
     pub text: String,
-    /// Vom Konto selbst geschickt.
+    /// Sent by the account itself.
     #[serde(rename = "von_mir")]
     pub from_me: bool,
-    /// Nur die Dateinamen. Der Inhalt geht nie hinaus.
+    /// Only the file names. The content never leaves the device.
     #[serde(rename = "anhaenge")]
     pub attachments: Vec<String>,
 }
 
-/// Was der Assistent vorschlägt. **Eine** Form für jeden Auftrag und jede
-/// Quelle; je Auftrag ist nur sein Feld gesetzt ([`Auftragsart::feld`]).
+/// What the assistant suggests. **One** shape for every action and every
+/// source; per action only its field is set ([`ActionKind::field`]).
 ///
-/// `aufgabe` und `termin` stehen schon in der Form, damit sie für die
-/// Server-Seite stabil bleibt (Plan, Abschnitt 6). Verlangt werden sie noch
-/// nicht: Es gibt in RustyMail weder Aufgaben noch Kalender.
+/// `task` and `appointment` are already in the shape so that it stays stable
+/// for the server side (plan, section 6). They are not requested yet:
+/// RustyMail has neither tasks nor a calendar.
 ///
-/// Eine Antwort trägt nur Text: **keine Empfänger, keinen Betreff.** Die
-/// setzt der Kern wie bei „Antworten“.
+/// A reply carries only text: **no recipients, no subject.** The core sets
+/// those as it does for "Reply".
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Suggestion {
     #[serde(
@@ -120,7 +120,7 @@ pub struct Suggestion {
 pub struct Task {
     #[serde(rename = "titel")]
     pub title: String,
-    /// Datum oder Zeitpunkt nach ISO 8601, wie das Modell es liest.
+    /// Date or point in time per ISO 8601, as the model reads it.
     #[serde(rename = "faellig")]
     pub due: Option<String>,
 }
@@ -129,7 +129,7 @@ pub struct Task {
 pub struct Appointment {
     #[serde(rename = "titel")]
     pub title: String,
-    /// Zeitpunkte nach ISO 8601.
+    /// Points in time per ISO 8601.
     #[serde(rename = "beginn")]
     pub start: String,
     #[serde(rename = "ende")]

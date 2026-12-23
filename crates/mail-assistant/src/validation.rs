@@ -1,10 +1,10 @@
-//! Die Prüfung jeder Antwort, gleich für alle Quellen.
+//! Validation of every response, the same for all sources.
 //!
-//! Das Schema hält ein Modell nur so weit, wie seine Quelle es durchsetzt.
-//! Eine Server-Quelle liefert später fremd erzeugte Vorschläge. Deshalb gilt
-//! hier dasselbe für alle: Was nicht passt, ist [`Formfehler::Unbrauchbar`].
-//! Gekürzt wird nie — ein zu langer Text ist kein Vorschlag, sondern ein
-//! Fehler.
+//! The schema binds a model only as far as its source enforces it. A server
+//! source will later deliver suggestions generated elsewhere. So the same
+//! rule applies to all here: whatever does not fit is
+//! [`ShapeError::Unusable`]. Nothing is ever truncated — a text that is too
+//! long is not a suggestion but an error.
 
 use std::fmt::Write as _;
 
@@ -12,28 +12,28 @@ use serde_json::Value;
 
 use crate::shape::{Action, Suggestion};
 
-/// Höchstens so viele Zeichen hat eine Zusammenfassung. Eine längere
-/// fasst nicht zusammen.
+/// A summary has at most this many characters. A longer one does not
+/// summarize.
 pub const MAX_SUMMARY_CHARS: usize = 1_200;
 
-/// Höchstens so viele Bytes hat ein Antworttext (32 KiB).
+/// A reply text has at most this many bytes (32 KiB).
 pub const MAX_REPLY_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ShapeError {
-    /// Die Antwort des Modells passt nicht zur Form. `grund` sagt, woran es
-    /// lag, ohne den Text der Antwort zu wiederholen.
+    /// The model's response does not fit the shape. `reason` says why,
+    /// without repeating the text of the response.
     #[error("Die Antwort des Modells ist unbrauchbar: {reason}")]
     Unusable { reason: String },
-    /// Das Gespräch ist zu lang, um es zu schicken. Es wird nicht gekürzt.
+    /// The thread is too long to send. It is not truncated.
     #[error(
         "Das Gespräch ist zu lang für den Assistenten ({char_count} Zeichen, höchstens {limit})."
     )]
     TooLong { char_count: usize, limit: usize },
     #[error("Das Gespräch hat keine Nachricht.")]
     Empty,
-    /// Die Kennung zwischen den Marken taugt nicht (zu kurz, oder sie steht
-    /// schon in der Mail). Ein Fehler der aufrufenden Quelle.
+    /// The id between the markers is unusable (too short, or it already
+    /// appears in the mail). An error of the calling source.
     #[error("Die Kennung der Anfrage taugt nicht.")]
     InvalidId,
 }
@@ -44,14 +44,14 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
     }
 }
 
-/// Liest `antwort` (das JSON, das das Modell geschrieben hat) für `auftrag`.
+/// Reads `reply` (the JSON the model wrote) for `action`.
 ///
-/// - Es zählt nur das Feld des Auftrags. Jedes andere wird verworfen, auch
-///   wenn es gültig aussieht.
-/// - Der Text wird [`bereinigt`](bereinigen) und darf danach nicht leer sein.
-/// - Zusammenfassung höchstens [`ZUSAMMENFASSUNG_HOECHSTENS`] Zeichen,
-///   Antwort höchstens [`ANTWORT_HOECHSTENS_BYTES`] Bytes.
-/// - Ein Ordner muss **wörtlich** einer der übergebenen sein.
+/// - Only the action's field counts. Every other one is discarded, even if
+///   it looks valid.
+/// - The text is [`sanitized`](sanitize) and must not be empty afterwards.
+/// - Summary at most [`MAX_SUMMARY_CHARS`] characters, reply at most
+///   [`MAX_REPLY_BYTES`] bytes.
+/// - A folder must be **verbatim** one of those passed in.
 pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> {
     let value: Value =
         serde_json::from_str(reply.trim()).map_err(|_| unusable("kein gültiges JSON"))?;
@@ -89,8 +89,8 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             suggestion.reply = Some(text);
         }
         Action::Folder { folder } => {
-            // Wörtlich, nicht bereinigt und nicht ohne Groß-/Kleinschreibung:
-            // Ein Ordner, der nur ähnlich heißt, ist ein anderer Ordner.
+            // Verbatim, not sanitized and not case-insensitive: a folder
+            // whose name is merely similar is a different folder.
             let Some(found) = folder.iter().find(|name| **name == raw) else {
                 return Err(unusable("der Ordner steht nicht in der Liste"));
             };
@@ -108,8 +108,8 @@ fn clean_text(raw: &str, field: &str) -> Result<String, ShapeError> {
     Ok(text)
 }
 
-/// Zeichen, die die Schreibrichtung drehen: Sie lassen einen Text anders
-/// aussehen, als er ist (U+202E vor „txt.exe“). Sie fliegen raus.
+/// Characters that flip the writing direction: they make a text look
+/// different from what it is (U+202E before "txt.exe"). They are removed.
 const BIDI_CONTROLS: [(char, char); 5] = [
     ('\u{061C}', '\u{061C}'),
     ('\u{200E}', '\u{200F}'),
@@ -118,9 +118,9 @@ const BIDI_CONTROLS: [(char, char); 5] = [
     ('\u{206A}', '\u{206F}'),
 ];
 
-/// Zeichen, die nirgends erscheinen oder nur auf ihre Nachbarn wirken, außer
-/// den Steuerzeichen. Dieselbe Liste wie in nanohive (Stand 22.12.2026);
-/// `tests/anzeige.rs` hält sie mit einer festen Tabelle fest.
+/// Characters that never appear or only affect their neighbours, apart from
+/// the control characters. The same list as in nanohive (as of 22.12.2026);
+/// `tests/display.rs` pins it down with a fixed table.
 const INVISIBLE: [(char, char); 27] = [
     ('\u{00AD}', '\u{00AD}'),
     ('\u{034F}', '\u{034F}'),
@@ -156,12 +156,12 @@ fn in_list(list: &[(char, char)], char_count: char) -> bool {
         .any(|(first, last)| (*first..=*last).contains(&char_count))
 }
 
-/// Ein Text des Modells, wie er gezeigt werden darf:
+/// A text from the model, as it may be shown:
 ///
-/// - Steuerzeichen und Zeichen, die die Schreibrichtung drehen, fallen weg.
-///   Zeilenumbruch und Tabulator bleiben, `\r\n` wird `\n`.
-/// - Jedes andere unsichtbare Zeichen steht ausgeschrieben da, etwa
-///   `<U+200B>` — wie bei den Vorschlägen aus nanohive.
+/// - Control characters and characters that flip the writing direction are
+///   dropped. Line feed and tab stay, `\r\n` becomes `\n`.
+/// - Every other invisible character is spelled out, e.g. `<U+200B>` — as
+///   with the suggestions from nanohive.
 pub fn sanitize(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for char_count in text.replace("\r\n", "\n").chars() {
@@ -170,7 +170,7 @@ pub fn sanitize(text: &str) -> String {
         } else if char_count.is_control() || in_list(&BIDI_CONTROLS, char_count) {
             continue;
         } else if in_list(&INVISIBLE, char_count) {
-            // In einen String zu schreiben scheitert nie.
+            // Writing into a String never fails.
             let _ = write!(shown, "<U+{:04X}>", u32::from(char_count));
         } else {
             shown.push(char_count);
@@ -205,7 +205,7 @@ mod tests {
             &Action::Summarize,
             r#"{"zusammenfassung":"  Herr Klein\u202e bittet um Rückruf.\u200b "}"#,
         )
-        .expect("gültig");
+        .expect("valid");
         assert_eq!(
             suggestion,
             Suggestion {
@@ -221,17 +221,17 @@ mod tests {
             &Action::Reply { hint: None },
             r#"{"antwort":"Gern.","ordner":"Bank","an":"x@böse.de","termin":{"titel":"t","beginn":"b"}}"#,
         )
-        .expect("gültig");
+        .expect("valid");
         assert_eq!(suggestion.reply.as_deref(), Some("Gern."));
         assert_eq!(suggestion.folder, None);
         assert_eq!(suggestion.appointment, None);
-        let serialized = serde_json::to_value(&suggestion).expect("schreiben");
+        let serialized = serde_json::to_value(&suggestion).expect("serialize");
         assert_eq!(serialized, serde_json::json!({"antwort": "Gern."}));
     }
 
     #[test]
     fn folder_must_match_the_list_verbatim() {
-        let suggestion = validate(&folder(), r#"{"ordner":"Privat"}"#).expect("gültig");
+        let suggestion = validate(&folder(), r#"{"ordner":"Privat"}"#).expect("valid");
         assert_eq!(suggestion.folder.as_deref(), Some("Privat"));
         for wrong in ["Bank", "privat", "Privat ", "Privat\u{200B}", ""] {
             let reply = serde_json::json!({ "ordner": wrong }).to_string();
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn error_text_does_not_repeat_the_response() {
         let err = validate(&folder(), r#"{"ordner":"GEHEIMER-ORDNERNAME"}"#)
-            .expect_err("nicht in der Liste");
+            .expect_err("not in the list");
         assert!(!err.to_string().contains("GEHEIMER"));
     }
 }

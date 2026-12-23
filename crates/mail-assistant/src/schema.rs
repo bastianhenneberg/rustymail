@@ -1,21 +1,21 @@
-//! Die verlangte Form als JSON-Schema, je Auftrag.
+//! The required shape as a JSON schema, per action.
 //!
-//! Jede Quelle gibt es ihrem Modell so mit, wie ihr Anbieter es nimmt
-//! (Anthropic: `output_config.format`, Ollama: `format`). Das Schema schränkt
-//! ein, was das Modell schreiben kann; geprüft wird trotzdem jede Antwort
-//! ([`crate::pruefen`]), weil nicht jede Quelle es durchsetzt.
+//! Each source passes it to its model the way its provider takes it
+//! (Anthropic: `output_config.format`, Ollama: `format`). The schema limits
+//! what the model can write; every response is validated anyway
+//! ([`crate::validate`]), because not every source enforces it.
 //!
-//! Nur, was beide Anbieter verstehen: `object`, `string`, `enum`,
-//! `required`, `additionalProperties: false`. Keine Längengrenzen — die kennt
-//! Anthropics Schema nicht; sie prüft [`crate::pruefen`].
+//! Only what both providers understand: `object`, `string`, `enum`,
+//! `required`, `additionalProperties: false`. No length limits — Anthropic's
+//! schema does not know them; [`crate::validate`] checks them.
 
 use serde_json::{Value, json};
 
 use crate::shape::Action;
 
-/// Ein Objekt mit genau dem einen Feld des Auftrags
-/// ([`crate::Auftragsart::feld`]). Beim Ordner ist der Wert auf die
-/// übergebenen Namen beschränkt.
+/// An object with exactly the one field of the action
+/// ([`crate::ActionKind::field`]). For a folder the value is restricted to
+/// the names passed in.
 pub fn schema(action: &Action) -> Value {
     let field = action.kind().field();
     let value = match action {
@@ -56,9 +56,9 @@ mod tests {
         ]
     }
 
-    /// Schema und Typ hängen zusammen: Ein Vorschlag mit nur dem Feld des
-    /// Auftrags hat genau die Schlüssel, die das Schema verlangt. Benennt
-    /// jemand ein Feld in `Vorschlag` um, wird dieser Test rot.
+    /// Schema and type belong together: a suggestion with only the field of
+    /// the action has exactly the keys the schema requires. If someone
+    /// renames a field in `Suggestion`, this test turns red.
     #[test]
     fn schema_requires_exactly_the_suggestion_field() {
         for action in actions() {
@@ -69,15 +69,15 @@ mod tests {
                 ActionKind::Reply => suggestion.reply = value,
                 ActionKind::Folder => suggestion.folder = value,
             }
-            let serialized = serde_json::to_value(&suggestion).expect("schreiben");
-            let key_names: Vec<&String> = serialized.as_object().expect("Objekt").keys().collect();
+            let serialized = serde_json::to_value(&suggestion).expect("serialize");
+            let key_names: Vec<&String> = serialized.as_object().expect("object").keys().collect();
 
             let schema = schema(&action);
             let required: Vec<&str> = schema["required"]
                 .as_array()
                 .expect("required")
                 .iter()
-                .map(|value| value.as_str().expect("Name"))
+                .map(|value| value.as_str().expect("name"))
                 .collect();
             let fields: Vec<&String> = schema["properties"]
                 .as_object()
