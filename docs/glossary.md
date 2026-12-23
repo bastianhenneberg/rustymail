@@ -267,6 +267,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | eigener Text | own text | what the human wrote: without quote and signature |
 | Überarbeitung (Zeilen, Plan, übernehmen) | revision (`RevisionLine`, `RevisionPlan`, `apply_revision`) | a proofread or rephrased text on its way back into the document |
 | Lücke | gap | `[Datum]`, what only the human knows |
+| Übernehmen auf dem Handy | `own_text`, `revise_document`, `document_gaps` | the same rules over the FFI; `DocumentRange` counts UTF-16 units |
 | Bildmarke | image marker | `[[1]]`, stands for an image in the text that goes out |
 | Vorrede | preamble | "Hier ist dein Text:", never part of an answer |
 | Form | Shape | the expected shape of model output; `schema.rs` already exists |
