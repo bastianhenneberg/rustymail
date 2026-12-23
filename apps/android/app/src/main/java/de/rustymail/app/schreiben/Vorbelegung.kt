@@ -1,5 +1,7 @@
 package de.rustymail.app.schreiben
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.zitatZeit
 import de.rustymail.core.Address
 import de.rustymail.core.ComposeKind
@@ -9,7 +11,9 @@ import java.time.ZoneId
 
 // Was der Desktop in apps/desktop (zitat_einleiten, vorbelegung,
 // ohne_eigenen_text) tut, für Android: Das Datum formatiert jede Oberfläche
-// selbst, der Kern liefert die Teile (`Zitat`).
+// selbst, der Kern liefert die Teile (`Zitat`). Antwortkopf und
+// Weiterleitungskopf gehen in die Mail und folgen der Sprache der App; der Kern
+// erkennt beide Sprachen.
 
 /** „Name <adresse>", ein Komma im Namen in Anführungszeichen. */
 internal fun adresseLesbar(adresse: Address): String {
@@ -25,32 +29,34 @@ internal fun adressfeld(adressen: List<Address>): String = adressen.joinToString
 
 /** Die Zeile über dem Zitat samt Zitat, für „Nur Text“. */
 internal fun zitatEinleiten(
+    texts: Texts,
     art: ComposeKind,
     zitat: Quote,
     zone: ZoneId = ZoneId.systemDefault(),
-): String = "${zitatKopf(art, zitat, zone)}\n${zitat.text}"
+): String = "${zitatKopf(texts, art, zitat, zone)}\n${zitat.text}"
 
 /**
  * Die Zeile über dem Zitat, bei Weiterleitungen der Kopf der
  * weitergeleiteten Nachricht. Formatiert geht sie an `zitat_dokument`.
  */
 internal fun zitatKopf(
+    texts: Texts,
     art: ComposeKind,
     zitat: Quote,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String {
-    val datum = zitatZeit(zitat.sentAt, zone)
+    val datum = zitatZeit(texts, zitat.sentAt, zone)
     return if (art == ComposeKind.FORWARD) {
         buildString {
-            append("---------- Weitergeleitete Nachricht ----------\n")
-            append("Von: ${adresseLesbar(zitat.from)}\n")
-            append("Datum: $datum\n")
-            append("Betreff: ${zitat.subject}\n")
-            append("An: ${adressfeld(zitat.to)}\n")
-            if (zitat.cc.isNotEmpty()) append("Kopie: ${adressfeld(zitat.cc)}\n")
+            appendLine(texts.get(R.string.forward_header))
+            appendLine(texts.get(R.string.forward_from, adresseLesbar(zitat.from)))
+            appendLine(texts.get(R.string.forward_date, datum))
+            appendLine(texts.get(R.string.forward_subject, zitat.subject))
+            appendLine(texts.get(R.string.forward_to, adressfeld(zitat.to)))
+            if (zitat.cc.isNotEmpty()) appendLine(texts.get(R.string.forward_cc, adressfeld(zitat.cc)))
         }
     } else {
-        "Am $datum schrieb ${adresseLesbar(zitat.from)}:"
+        texts.get(R.string.quote_attribution, datum, adresseLesbar(zitat.from))
     }
 }
 

@@ -40,14 +40,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.lesen.Signaturblatt
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.Meldungsleiste
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.app.ui.melden
+import de.rustymail.app.ui.texts
 import de.rustymail.core.ComposeKind
 import de.rustymail.core.DraftContent
 import de.rustymail.core.Signature
@@ -68,7 +72,7 @@ fun SchreibenScreen(
     Scaffold(
         topBar = {
             Kopfleiste(
-                titel(inhalt?.kind, zustand.fortgesetzt, inhalt?.subject),
+                titel(texts(), inhalt?.kind, zustand.fortgesetzt, inhalt?.subject),
                 bereit = inhalt != null,
                 laeuft = zustand.laeuft,
                 formatiert = zustand.editor != null,
@@ -112,21 +116,21 @@ private fun Kopfleiste(
         title = { Text(titel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
             IconButton(onClick = aktionen::schliessen) {
-                Icon(Icons.Filled.Close, contentDescription = "Schliessen")
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_compose))
             }
         },
         actions = {
             AttachButton(enabled = bereit && !laeuft, aktionen::attach)
             IconButton(onClick = aktionen::verwerfen, enabled = bereit && !laeuft) {
-                Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.discard))
             }
             Sendeknopf(frei = bereit && !laeuft, laeuft, aktionen::senden)
             IconButton(onClick = { menue = true }, enabled = bereit) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
             }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
                 DropdownMenuItem(
-                    text = { Text("Formatiert") },
+                    text = { Text(stringResource(R.string.formatted)) },
                     leadingIcon = { RadioButton(selected = formatiert, onClick = null) },
                     onClick = {
                         menue = false
@@ -134,7 +138,7 @@ private fun Kopfleiste(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Nur Text") },
+                    text = { Text(stringResource(R.string.plain_text)) },
                     leadingIcon = { RadioButton(selected = !formatiert, onClick = null) },
                     onClick = {
                         menue = false
@@ -186,7 +190,7 @@ private fun Felder(
                 OutlinedTextField(
                     value = inhalt.text,
                     onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
-                    label = { Text("Nachricht") },
+                    label = { Text(stringResource(R.string.message)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -203,17 +207,17 @@ private fun Kopffelder(
 ) {
     var kopieZeigen by remember { mutableStateOf(false) }
     Column(Modifier.padding(bottom = 8.dp)) {
-        Adressfeld("An", inhalt.to) { wert -> aktionen.aendern { it.copy(to = wert) } }
+        Adressfeld(stringResource(R.string.to_field), inhalt.to) { wert -> aktionen.aendern { it.copy(to = wert) } }
         if (kopieZeigen || inhalt.cc.isNotEmpty() || inhalt.bcc.isNotEmpty()) {
-            Adressfeld("Kopie", inhalt.cc) { wert -> aktionen.aendern { it.copy(cc = wert) } }
-            Adressfeld("Blindkopie", inhalt.bcc) { wert -> aktionen.aendern { it.copy(bcc = wert) } }
+            Adressfeld(stringResource(R.string.cc), inhalt.cc) { wert -> aktionen.aendern { it.copy(cc = wert) } }
+            Adressfeld(stringResource(R.string.bcc), inhalt.bcc) { wert -> aktionen.aendern { it.copy(bcc = wert) } }
         } else {
-            TextButton(onClick = { kopieZeigen = true }) { Text("Kopie, Blindkopie") }
+            TextButton(onClick = { kopieZeigen = true }) { Text(stringResource(R.string.cc_and_bcc)) }
         }
         OutlinedTextField(
             value = inhalt.subject,
             onValueChange = { wert -> aktionen.aendern { it.copy(subject = wert) } },
-            label = { Text("Betreff") },
+            label = { Text(stringResource(R.string.subject)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -228,7 +232,11 @@ private fun Signaturzeile(
     aktionen: SchreibenAktionen,
 ) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Signatur anhängen", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            stringResource(R.string.attach_signature),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
         Switch(checked = an, onCheckedChange = { wert -> aktionen.aendern { it.copy(withSignature = wert) } })
     }
     if (an) Signaturblatt(signatur, Modifier.padding(top = 4.dp))
@@ -239,15 +247,19 @@ private fun Signaturzeile(
 private fun NurTextFragen(aktionen: SchreibenAktionen) {
     AlertDialog(
         onDismissRequest = { aktionen.nurTextAntworten(false) },
-        title = { Text("Als reinen Text schreiben?") },
+        title = { Text(stringResource(R.string.write_plain_question)) },
         text = {
             Text(
-                "Fett, Listen, Links und Bilder dieser Mail gehen dabei verloren. Der Text bleibt.",
+                stringResource(R.string.plain_text_loses_formatting),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
-        confirmButton = { TextButton(onClick = { aktionen.nurTextAntworten(true) }) { Text("Nur Text") } },
-        dismissButton = { TextButton(onClick = { aktionen.nurTextAntworten(false) }) { Text("Abbrechen") } },
+        confirmButton = {
+            TextButton(onClick = { aktionen.nurTextAntworten(true) }) { Text(stringResource(R.string.plain_text)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { aktionen.nurTextAntworten(false) }) { Text(stringResource(R.string.cancel)) }
+        },
     )
 }
 
@@ -259,19 +271,22 @@ private fun VersandUnklar(
 ) {
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("Ging die Mail raus?") },
+        title = { Text(stringResource(R.string.did_the_mail_go_out)) },
         text = {
             Text(
-                "Beim Versuch am ${langeZeit(seit)} brach das Senden ab, und in „Gesendet“ liegt die Mail " +
-                    "nicht. Ob sie angekommen ist, weiss niemand.",
+                stringResource(R.string.sending_broke_off_at, langeZeit(texts(), seit)),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
-            TextButton(onClick = { aktionen.versandKlaeren(gesendet = false) }) { Text("Trotzdem senden") }
+            TextButton(onClick = { aktionen.versandKlaeren(gesendet = false) }) {
+                Text(stringResource(R.string.send_anyway))
+            }
         },
         dismissButton = {
-            TextButton(onClick = { aktionen.versandKlaeren(gesendet = true) }) { Text("Als gesendet behandeln") }
+            TextButton(onClick = { aktionen.versandKlaeren(gesendet = true) }) {
+                Text(stringResource(R.string.treat_as_sent))
+            }
         },
     )
 }
@@ -297,18 +312,19 @@ private fun Adressfeld(
  * wäre er nicht, und „Antworten" sagt nicht, welcher von mehreren es ist.
  */
 internal fun titel(
+    texts: Texts,
     art: ComposeKind?,
     fortgesetzt: Boolean,
     betreff: String?,
 ): String =
     when {
-        fortgesetzt -> betreff?.trim().orEmpty().ifEmpty { "Entwurf" }
-        else -> titel(art)
+        fortgesetzt -> betreff?.trim().orEmpty().ifEmpty { texts.get(R.string.draft) }
+        else -> texts.get(titel(art))
     }
 
-private fun titel(art: ComposeKind?): String =
+private fun titel(art: ComposeKind?): Int =
     when (art) {
-        ComposeKind.REPLY, ComposeKind.REPLY_ALL -> "Antworten"
-        ComposeKind.FORWARD -> "Weiterleiten"
-        else -> "Neue Nachricht"
+        ComposeKind.REPLY, ComposeKind.REPLY_ALL -> R.string.reply
+        ComposeKind.FORWARD -> R.string.forward
+        else -> R.string.new_message
     }

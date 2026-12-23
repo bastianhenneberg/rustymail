@@ -2,11 +2,12 @@ package de.rustymail.app.schreiben
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.ComposeDocument
 import de.rustymail.core.ComposeImage
@@ -74,6 +75,7 @@ class SchreibenViewModel(
     private val quelle: KernQuelle,
     auftrag: Schreibauftrag,
     private val nachher: CoroutineScope,
+    private val texts: Texts,
     private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(SchreibenZustand())
@@ -93,7 +95,7 @@ class SchreibenViewModel(
                     is Schreibauftrag.Vorlage -> {
                         val vorlage = kern.composeTemplate(auftrag.kontoId, auftrag.art, auftrag.bezugNachrichtId)
                         entwurfId = vorlage.draftId
-                        val zitat = vorlage.quote?.let { zitatEinleiten(vorlage.kind, it) }
+                        val zitat = vorlage.quote?.let { zitatEinleiten(texts, vorlage.kind, it) }
                         // Formatiert: das Original als Dokument, beim Antworten eine Zitatebene tiefer.
                         val dokument =
                             if (!vorlage.formatted) {
@@ -103,7 +105,7 @@ class SchreibenViewModel(
                                     hilfe.zitatDokument(
                                         antwort = vorlage.kind != ComposeKind.FORWARD,
                                         signatur = vorlage.signature,
-                                        einleitung = zitatKopf(vorlage.kind, it),
+                                        einleitung = zitatKopf(texts, vorlage.kind, it),
                                         original = it.document,
                                     )
                                 } ?: hilfe.neuesDokument(vorlage.signature)
@@ -147,7 +149,7 @@ class SchreibenViewModel(
                     }
                 }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -232,7 +234,7 @@ class SchreibenViewModel(
         try {
             editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+            zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
         }
     }
 
@@ -250,7 +252,7 @@ class SchreibenViewModel(
         val inhalt = jetzt.inhalt?.takeUnless { jetzt.laeuft }?.let(::vollstaendig) ?: return
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
         if (inhalt.kind != ComposeKind.FORWARD && ohneEigenenText(inhalt.kind, inhalt.text)) {
-            zustandFluss.update { it.copy(meldung = "Die Nachricht ist leer.") }
+            zustandFluss.update { it.copy(meldung = texts.get(R.string.message_empty)) }
             return
         }
         sichernPlan?.cancel()
@@ -260,13 +262,13 @@ class SchreibenViewModel(
                 // Gesendet wird, was gesichert ist — also erst sichern.
                 sichern(auchLeer = true)
                 quelle.kern().sendDraft(entwurfId ?: return@launch)
-                zustandFluss.update { it.copy(laeuft = false, fertig = true, ergebnis = "Gesendet.") }
+                zustandFluss.update { it.copy(laeuft = false, fertig = true, ergebnis = texts.get(R.string.sent_done)) }
             } catch (fehler: CoreException.SendingUnclear) {
                 zustandFluss.update { it.copy(laeuft = false, versandUnklarSeit = fehler.since) }
             } catch (fehler: CoreException) {
                 // Die Maske bleibt offen: Wer sie bei einer Ablehnung schliesst,
                 // verliert den Text.
-                zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(laeuft = false, meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -279,12 +281,12 @@ class SchreibenViewModel(
             try {
                 quelle.kern().resolveDraftSubmission(id, gesendet)
                 if (gesendet) {
-                    zustandFluss.update { it.copy(fertig = true, ergebnis = "Als gesendet behandelt.") }
+                    zustandFluss.update { it.copy(fertig = true, ergebnis = texts.get(R.string.treated_as_sent)) }
                 } else {
                     senden()
                 }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -300,9 +302,9 @@ class SchreibenViewModel(
                     val kontoId = zustandFluss.value.inhalt?.accountId
                     if (kontoId != null) zumServer(kontoId)
                 }
-                zustandFluss.update { it.copy(fertig = true, ergebnis = "Verworfen.") }
+                zustandFluss.update { it.copy(fertig = true, ergebnis = texts.get(R.string.discarded)) }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -345,7 +347,7 @@ class SchreibenViewModel(
                 val attachments = call(quelle.kern(), id)
                 zustandFluss.update { it.copy(attachments = attachments) }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -359,7 +361,7 @@ class SchreibenViewModel(
         try {
             sichern()
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(meldung = "Nicht gesichert: ${fehler.alsMeldung()}") }
+            zustandFluss.update { it.copy(meldung = texts.get(R.string.not_saved_reason, texts.coreError(fehler))) }
         }
     }
 

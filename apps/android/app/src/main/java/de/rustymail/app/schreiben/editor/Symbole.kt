@@ -21,6 +21,7 @@ internal object Symbole {
     /** Ein Punkt ist ein Strich dieser Länge — mit runden Enden sieht er rund aus. */
     private const val PUNKT = 0.1f
 
+    /** [name] is the vector's own name, never shown: what a person hears is the button's description. */
     private fun symbol(
         name: String,
         striche: PathBuilder.() -> Unit,
@@ -54,7 +55,7 @@ internal object Symbole {
     }
 
     val rueckgaengig =
-        symbol("Rückgängig") {
+        symbol("Undo") {
             moveTo(9f, 14f)
             lineTo(4f, 9f)
             lineTo(9f, 4f)
@@ -66,7 +67,7 @@ internal object Symbole {
         }
 
     val wiederholen =
-        symbol("Wiederholen") {
+        symbol("Redo") {
             moveTo(15f, 14f)
             lineTo(20f, 9f)
             lineTo(15f, 4f)
@@ -78,7 +79,7 @@ internal object Symbole {
         }
 
     val aufzaehlung =
-        symbol("Aufzählung") {
+        symbol("BulletedList") {
             for (y in listOf(6f, 12f, 18f)) {
                 punkt(4.5f, y)
                 linie(9f, y, 20f, y)
@@ -86,7 +87,7 @@ internal object Symbole {
         }
 
     val nummeriert =
-        symbol("Nummerierte Liste") {
+        symbol("NumberedList") {
             // 1
             linie(3.5f, 4.5f, 5f, 3.5f)
             linie(5f, 3.5f, 5f, 8.5f)
@@ -104,7 +105,7 @@ internal object Symbole {
         }
 
     val einruecken =
-        symbol("Einrücken") {
+        symbol("Indent") {
             linie(4f, 5f, 20f, 5f)
             linie(11f, 10f, 20f, 10f)
             linie(11f, 14f, 20f, 14f)
@@ -115,7 +116,7 @@ internal object Symbole {
         }
 
     val ausruecken =
-        symbol("Ausrücken") {
+        symbol("Outdent") {
             linie(4f, 5f, 20f, 5f)
             linie(11f, 10f, 20f, 10f)
             linie(11f, 14f, 20f, 14f)
@@ -126,7 +127,7 @@ internal object Symbole {
         }
 
     val zitat =
-        symbol("Zitat") {
+        symbol("Quote") {
             linie(5f, 4f, 5f, 20f)
             linie(9f, 7f, 20f, 7f)
             linie(9f, 12f, 20f, 12f)
@@ -148,7 +149,7 @@ internal object Symbole {
         }
 
     val bild =
-        symbol("Bild") {
+        symbol("Image") {
             moveTo(4f, 5f)
             lineTo(20f, 5f)
             lineTo(20f, 19f)
@@ -163,7 +164,7 @@ internal object Symbole {
         }
 
     val formatWeg =
-        symbol("Formatierung entfernen") {
+        symbol("ClearFormatting") {
             linie(5f, 5f, 17f, 5f)
             linie(11f, 5f, 8f, 19f)
             linie(14f, 14f, 20f, 20f)
@@ -173,7 +174,7 @@ internal object Symbole {
     private val AUSRICHTUNG_ZEILEN = floatArrayOf(5f, 10f, 15f, 20f)
 
     fun ausrichtung(wo: Int): ImageVector =
-        symbol("Ausrichtung $wo") {
+        symbol("Alignment$wo") {
             for ((i, y) in AUSRICHTUNG_ZEILEN.withIndex()) {
                 val lang = if (i % 2 == 0) 16f else 10f
                 val anfang =

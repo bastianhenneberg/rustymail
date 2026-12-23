@@ -4,6 +4,7 @@ package de.rustymail.app.schreiben
 
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.SchreibhilfeAttrappe
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.absatz
 import de.rustymail.app.lauf
 import de.rustymail.app.navigation.Schreibauftrag
@@ -54,17 +55,30 @@ class SchreibenTest {
     fun die_einleitung_einer_antwort_nennt_datum_und_absender() {
         assertEquals(
             zeilen("""Am 15.12.2026 um 10:00 schrieb "Sommer, Lena" <lena@localhost>:""", "> Passt Donnerstag?"),
-            zitatEinleiten(ComposeKind.REPLY, zitat, ZoneOffset.UTC),
+            zitatEinleiten(XmlTexts.GERMAN, ComposeKind.REPLY, zitat, ZoneOffset.UTC),
         )
     }
 
     @Test
     fun eine_weiterleitung_bekommt_den_kopf_der_nachricht() {
-        val text = zitatEinleiten(ComposeKind.FORWARD, zitat, ZoneOffset.UTC)
+        val text = zitatEinleiten(XmlTexts.GERMAN, ComposeKind.FORWARD, zitat, ZoneOffset.UTC)
         val kopf =
             zeilen("---------- Weitergeleitete Nachricht ----------", """Von: "Sommer, Lena" <lena@localhost>""", "")
         assertTrue(text.startsWith(kopf))
         assertTrue(text.contains(zeilen("", "Betreff: Treffen", "An: abgleich@localhost", "", "> Passt Donnerstag?")))
+    }
+
+    @Test
+    fun in_english_the_headers_are_english() {
+        assertEquals(
+            zeilen("""On 15 Dec 2026 at 10:00, "Sommer, Lena" <lena@localhost> wrote:""", "> Passt Donnerstag?"),
+            zitatEinleiten(XmlTexts.ENGLISH, ComposeKind.REPLY, zitat, ZoneOffset.UTC),
+        )
+        val text = zitatEinleiten(XmlTexts.ENGLISH, ComposeKind.FORWARD, zitat, ZoneOffset.UTC)
+        val kopf = zeilen("---------- Forwarded message ----------", """From: "Sommer, Lena" <lena@localhost>""", "")
+        assertTrue(text.startsWith(kopf))
+        assertTrue(text.contains(zeilen("", "Subject: Treffen", "To: abgleich@localhost", "", "> Passt Donnerstag?")))
+        assertEquals("New message", titel(XmlTexts.ENGLISH, ComposeKind.NEW, fortgesetzt = false, betreff = null))
     }
 
     @Test
@@ -238,7 +252,7 @@ class SchreibenTest {
 
     private fun TestScope.antwort(): SchreibenViewModel {
         val auftrag = Schreibauftrag.Vorlage("k1", ComposeKind.REPLY, "n1")
-        val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, hilfe)
+        val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, XmlTexts.GERMAN, hilfe)
         testScheduler.advanceUntilIdle()
         return schreiben
     }
@@ -288,7 +302,7 @@ class SchreibenTest {
     fun eine_leere_nachricht_geht_nicht_raus() =
         runTest(haupt.dispatcher) {
             val auftrag = Schreibauftrag.Vorlage("k1", ComposeKind.NEW)
-            val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, hilfe)
+            val schreiben = SchreibenViewModel(quelle(kern), auftrag, backgroundScope, XmlTexts.GERMAN, hilfe)
             testScheduler.advanceUntilIdle()
             schreiben.aendern { it.copy(text = "") }
             schreiben.senden()
@@ -299,7 +313,13 @@ class SchreibenTest {
 
     private fun TestScope.neu(): SchreibenViewModel {
         val schreiben =
-            SchreibenViewModel(quelle(kern), Schreibauftrag.Vorlage("k1", ComposeKind.NEW), backgroundScope, hilfe)
+            SchreibenViewModel(
+                quelle(kern),
+                Schreibauftrag.Vorlage("k1", ComposeKind.NEW),
+                backgroundScope,
+                XmlTexts.GERMAN,
+                hilfe,
+            )
         testScheduler.advanceUntilIdle()
         return schreiben
     }
@@ -468,7 +488,8 @@ class SchreibenTest {
             testScheduler.advanceUntilIdle()
             val vorher = gespeichert!!.document!!
             ablauf.clear()
-            val weiter = SchreibenViewModel(quelle(kern), Schreibauftrag.Entwurf("o1", "s1"), backgroundScope, hilfe)
+            val entwurf = Schreibauftrag.Entwurf("o1", "s1")
+            val weiter = SchreibenViewModel(quelle(kern), entwurf, backgroundScope, XmlTexts.GERMAN, hilfe)
             testScheduler.advanceUntilIdle()
             val stand = weiter.zustand.value
             assertTrue(stand.fortgesetzt)
@@ -482,12 +503,13 @@ class SchreibenTest {
 
     @Test
     fun ein_fortgesetzter_entwurf_heisst_nach_seinem_betreff() {
-        assertEquals("Neue Nachricht", titel(ComposeKind.NEW, fortgesetzt = false, betreff = "Treffen"))
-        assertEquals("Antworten", titel(ComposeKind.REPLY, fortgesetzt = false, betreff = "Re: Treffen"))
-        assertEquals("Treffen", titel(ComposeKind.NEW, fortgesetzt = true, betreff = " Treffen "))
-        assertEquals("Re: Treffen", titel(ComposeKind.REPLY, fortgesetzt = true, betreff = "Re: Treffen"))
-        assertEquals("Entwurf", titel(ComposeKind.NEW, fortgesetzt = true, betreff = ""))
-        assertEquals("Entwurf", titel(null, fortgesetzt = true, betreff = null))
+        val de = XmlTexts.GERMAN
+        assertEquals("Neue Nachricht", titel(de, ComposeKind.NEW, fortgesetzt = false, betreff = "Treffen"))
+        assertEquals("Antworten", titel(de, ComposeKind.REPLY, fortgesetzt = false, betreff = "Re: Treffen"))
+        assertEquals("Treffen", titel(de, ComposeKind.NEW, fortgesetzt = true, betreff = " Treffen "))
+        assertEquals("Re: Treffen", titel(de, ComposeKind.REPLY, fortgesetzt = true, betreff = "Re: Treffen"))
+        assertEquals("Entwurf", titel(de, ComposeKind.NEW, fortgesetzt = true, betreff = ""))
+        assertEquals("Entwurf", titel(de, null, fortgesetzt = true, betreff = null))
     }
 }
 

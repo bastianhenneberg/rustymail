@@ -47,10 +47,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.lesen.Abschottung
 import de.rustymail.app.lesen.Mailblatt
 import de.rustymail.app.ui.zusatzfarben
@@ -66,7 +68,7 @@ fun Editorflaeche(
     editor: Schreibeditor,
     beiHtml: (String) -> Unit,
     modifier: Modifier = Modifier,
-    beschriftung: String = "Nachricht",
+    beschriftung: String = stringResource(R.string.message),
 ) {
     val kontext = LocalContext.current
     DisposableEffect(editor, kontext) {
@@ -284,15 +286,15 @@ private fun Bewahrtteil(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
             Text(
-                "Bleibt, wie es ist",
+                stringResource(R.string.kept_as_is),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f).padding(8.dp),
             )
             if (editor.teile.getOrNull(editor.teile.indexOf(teil) + 1) !is Editorteil.Feld) {
-                TextButton(onClick = { editor.absatzDanach(teil) }) { Text("Text darunter") }
+                TextButton(onClick = { editor.absatzDanach(teil) }) { Text(stringResource(R.string.text_below)) }
             }
-            TextButton(onClick = { editor.bewahrtEntfernen(teil) }) { Text("Entfernen") }
+            TextButton(onClick = { editor.bewahrtEntfernen(teil) }) { Text(stringResource(R.string.remove)) }
         }
     }
 }

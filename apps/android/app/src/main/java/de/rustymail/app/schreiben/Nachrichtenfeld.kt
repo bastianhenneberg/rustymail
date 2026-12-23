@@ -15,9 +15,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.schreiben.editor.Editorflaeche
 import de.rustymail.app.schreiben.editor.Schreibeditor
 
@@ -49,7 +51,7 @@ internal fun Nachrichtenfeld(
     ) {
         if (unberuehrt) {
             Text(
-                "Nachricht",
+                stringResource(R.string.message),
                 style = MaterialTheme.typography.bodyLarge,
                 color = farben.onSurfaceVariant,
                 // Der Abstand des Textfelds darüber. Für Bildschirmleser heißt das Feld selbst so.

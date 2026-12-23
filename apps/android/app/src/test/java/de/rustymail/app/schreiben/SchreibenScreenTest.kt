@@ -29,7 +29,8 @@ class SchreibenScreenTest {
     fun eine_meldung_hat_ein_x() {
         compose.setContent { SchreibenScreen(SchreibenZustand(meldung = "Nicht gesichert"), aktionen) }
         compose.onNodeWithText("Nicht gesichert").assertExists()
-        compose.onNodeWithContentDescription("Dismiss").performClick()
+        // Material's own text, in German as the tests run (robolectric.properties).
+        compose.onNodeWithContentDescription("Schließen").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Nicht gesichert").assertDoesNotExist()
         assertEquals(listOf("meldungGezeigt"), gerufen)

@@ -18,11 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.lesen.groesse
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.attachmentRead
+import de.rustymail.app.ui.texts
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.DraftFile
 import kotlinx.coroutines.CoroutineDispatcher
@@ -48,7 +51,7 @@ internal fun AttachButton(
             }
         }
     IconButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = enabled) {
-        Icon(Symbole.Anhang, contentDescription = "Anhängen")
+        Icon(Symbole.Anhang, contentDescription = stringResource(R.string.attach))
     }
 }
 
@@ -58,6 +61,7 @@ internal fun AttachmentChips(
     attachments: List<AttachmentInfo>,
     remove: (String) -> Unit,
 ) {
+    val texts = texts()
     FlowRow(
         Modifier.padding(bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -68,7 +72,7 @@ internal fun AttachmentChips(
                 onClick = {},
                 label = {
                     Text(
-                        "${anhang.fileName} · ${groesse(anhang.size)}",
+                        "${anhang.fileName} · ${groesse(texts, anhang.size)}",
                         maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.widthIn(max = 240.dp),
@@ -81,7 +85,7 @@ internal fun AttachmentChips(
                     IconButton(onClick = { remove(anhang.id) }, modifier = Modifier.size(24.dp)) {
                         Icon(
                             Icons.Filled.Close,
-                            contentDescription = "${anhang.fileName} entfernen",
+                            contentDescription = stringResource(R.string.remove_item, anhang.fileName),
                             modifier = Modifier.size(InputChipDefaults.IconSize),
                         )
                     }
