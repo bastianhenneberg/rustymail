@@ -439,23 +439,6 @@ actor Attrappe: KernDienst {
         try ruf("sucheNachtragen")
         return 0
     }
-}
-
-/// Eine Frage nach der Mailliste.
-struct Listenfrage: Equatable {
-    var filter = Listenfilter.alle
-    var sortierung = Sortierung.neuesteZuerst
-    var marke: String?
-    var anzahl = PostfachModell.seite
-}
-
-/// Eine Quelle, die immer dieselbe Attrappe liefert.
-struct FesteQuelle: KernQuelle {
-    let attrappe: Attrappe
-
-    func kern() async throws -> any KernDienst {
-        attrappe
-    }
 
     // MARK: The assistant (#11776)
 
@@ -540,6 +523,23 @@ struct FesteQuelle: KernQuelle {
     func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
         try ruf("assistentLageVergessen")
         situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+    }
+}
+
+/// Eine Frage nach der Mailliste.
+struct Listenfrage: Equatable {
+    var filter = Listenfilter.alle
+    var sortierung = Sortierung.neuesteZuerst
+    var marke: String?
+    var anzahl = PostfachModell.seite
+}
+
+/// Eine Quelle, die immer dieselbe Attrappe liefert.
+struct FesteQuelle: KernQuelle {
+    let attrappe: Attrappe
+
+    func kern() async throws -> any KernDienst {
+        attrappe
     }
 }
 

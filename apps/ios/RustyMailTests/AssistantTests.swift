@@ -105,7 +105,10 @@ struct AssistantTests {
         let model = summary()
         await model.load()
         await model.summarize()
-        guard case let .failed(_, settings) = model.state else { return Issue.record("\(model.state)") }
+        guard case let .failed(_, settings) = model.state else {
+            Issue.record("\(model.state)")
+            return
+        }
         #expect(settings)
     }
 
