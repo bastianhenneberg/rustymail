@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.kern.Farbschema
+import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.ReadingOrder
@@ -50,6 +52,7 @@ import de.rustymail.app.lesen.GespraechViewModel
 import de.rustymail.app.lesen.Gespraechsort
 import de.rustymail.app.lesen.ReadingLook
 import de.rustymail.app.lesen.Stapel
+import de.rustymail.app.lesen.SummaryViewModel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -61,21 +64,34 @@ import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
 import de.rustymail.app.ui.Hauptknopf
+import de.rustymail.app.ui.LocalMailFont
 import de.rustymail.kern.Anbieter
+import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Sortierung
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.ThreadZeile
+import de.rustymail.kern.folderForRole
 import de.rustymail.kern.senderAvatar
 
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
 @Composable
 fun RustyMailNav(
+    graph: AppGraph,
+    navigation: AppViewModel,
+) {
+    val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalMailFont provides mailFont) { Seiten(graph, navigation) }
+}
+
+@Composable
+private fun Seiten(
     graph: AppGraph,
     navigation: AppViewModel,
 ) {
@@ -98,6 +114,7 @@ fun RustyMailNav(
                 entry<Route.Suche> { route -> Suche(graph, navigation, route) }
                 entry<Route.Einstellungen> { Einstellungen(graph, navigation) }
                 entry<Route.Konto> { route -> Konto(graph, navigation, route) }
+                entry<Route.Assistant> { Assistant(graph, navigation) }
             },
     )
 }
@@ -168,7 +185,13 @@ private fun Postfach(
 ) {
     val postfach =
         viewModel {
-            PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
+            PostfachViewModel(
+                graph.kern,
+                graph.ereignisse.alle,
+                graph.wache::ordnerZeigen,
+                graph.quittungen.alle,
+                spamFolder = { folderForRole(it, Ordnerrolle.SPAM) },
+            )
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
     navigation.eingangWunsch?.let { ziel ->
@@ -250,6 +273,16 @@ private fun Postfach(
                 override fun rueckgaengig(quittung: Quittung) = postfach.umzug.rueckgaengig(quittung)
 
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
+
+                override fun setSeen(
+                    threadIds: List<String>,
+                    seen: Boolean,
+                ) = postfach.flags.setSeen(threadIds, seen)
+
+                override fun setFlagged(
+                    threadIds: List<String>,
+                    flagged: Boolean,
+                ) = postfach.flags.setFlagged(threadIds, flagged)
             }
         }
     PostfachScreen(zustand, aktionen) { NeuereFassung(graph) }
@@ -285,11 +318,17 @@ private fun Gespraech(
                 graph.quittungen::melden,
             )
         }
-    // Wieder oben im Stapel, also zurück aus der Schreibmaske.
+    val summary =
+        viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId)) }
+    val attachments = attachments(graph)
+    // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
     var verdeckt by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(oben) {
-        if (oben && verdeckt) gespraech.lesestand.eigeneHolen()
+        if (oben && verdeckt) {
+            gespraech.lesestand.eigeneHolen()
+            summary.refresh()
+        }
         verdeckt = !oben
     }
     val zustand by gespraech.zustand.collectAsStateWithLifecycle()
@@ -321,16 +360,43 @@ private fun Gespraech(
 
                 override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
 
-                override fun meldungGezeigt() = gespraech.meldungGezeigt()
+                override fun meldungGezeigt() {
+                    if (gespraech.zustand.value.meldung !=
+                        null
+                    ) {
+                        gespraech.meldungGezeigt()
+                    } else {
+                        attachments.messageShown()
+                    }
+                }
+
+                override fun summarize() = summary.summarize()
+
+                override fun closeSummary() = summary.close()
+
+                override fun assistantSettings() = navigation.oeffnen(Route.Assistant)
+
+                override fun openAttachment(anhang: AnhangAnsicht) = attachments.open(anhang)
+
+                override fun shareAttachment(anhang: AnhangAnsicht) = attachments.share(anhang)
             }
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
+    val summaryState by summary.state.collectAsStateWithLifecycle()
+    val attachmentBusy by attachments.busy.collectAsStateWithLifecycle()
+    val attachmentMessage by attachments.message.collectAsStateWithLifecycle()
     GespraechScreen(
         route.betreff,
-        zustand,
+        // One bar for both: the conversation's message first.
+        zustand.copy(meldung = zustand.meldung ?: attachmentMessage),
         aktionen,
         gespraech.bilder,
-        ReadingLook(newestFirst = order == ReadingOrder.NEWEST_FIRST, avatar = ::senderAvatar),
+        ReadingLook(
+            newestFirst = order == ReadingOrder.NEWEST_FIRST,
+            avatar = ::senderAvatar,
+            summary = summaryState,
+            attachmentBusy = attachmentBusy,
+        ),
     )
 }
 
@@ -365,6 +431,10 @@ private fun Schreiben(
                 override fun htmlEinfuegen(html: String) = schreiben.htmlEinfuegen(html)
 
                 override fun bildEinfuegen(datei: Datei) = schreiben.bildEinfuegen(datei)
+
+                override fun attach(dateien: List<Datei>) = schreiben.attach(dateien)
+
+                override fun removeAttachment(anhangId: String) = schreiben.removeAttachment(anhangId)
             }
         }
     SchreibenScreen(zustand, aktionen)
@@ -406,6 +476,7 @@ private fun Einstellungen(
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
     val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val readingOrder by graph.readingOrder.order.collectAsStateWithLifecycle()
+    val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
@@ -417,11 +488,15 @@ private fun Einstellungen(
 
                 override fun kontoHinzufuegen() = navigation.oeffnen(Route.Einrichten(erstes = false))
 
+                override fun assistant() = navigation.oeffnen(Route.Assistant)
+
                 override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
 
                 override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
 
                 override fun readingOrder(order: ReadingOrder) = graph.readingOrder.set(order)
+
+                override fun mailFont(font: MailFont) = graph.mailFont.set(font)
 
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
@@ -437,7 +512,7 @@ private fun Einstellungen(
         }
     EinstellungenScreen(
         stand,
-        Aussehen(modus, farbschema, readingOrder),
+        Aussehen(modus, farbschema, readingOrder, mailFont),
         Meldestand(benachrichtigungen, erlaubnis.erteilt),
         graph.version,
         aktionen,

@@ -4,7 +4,7 @@ import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 
 /** Was die Schreibmaske tun kann. */
-interface SchreibenAktionen {
+interface SchreibenAktionen : DraftAttachmentActions {
     fun aendern(aenderung: (Entwurfsinhalt) -> Entwurfsinhalt)
 
     fun senden()
@@ -28,4 +28,12 @@ interface SchreibenAktionen {
 
     /** Ein Bild aus der Galerie oder einer Datei in den Text. */
     fun bildEinfuegen(datei: Datei)
+}
+
+/** The draft's attachments. */
+interface DraftAttachmentActions {
+    /** Files from the picker go with the mail. */
+    fun attach(dateien: List<Datei>)
+
+    fun removeAttachment(anhangId: String)
 }

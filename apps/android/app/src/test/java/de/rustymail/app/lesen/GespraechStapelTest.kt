@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.nachricht
 import de.rustymail.kern.Adresse
+import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Bilderstand
 import de.rustymail.kern.Dokument
 import de.rustymail.kern.Faltung
@@ -59,6 +60,16 @@ class GespraechStapelTest {
             override fun verschieben(nachOrdnerId: String) = Unit
 
             override fun meldungGezeigt() = Unit
+
+            override fun summarize() = Unit
+
+            override fun closeSummary() = Unit
+
+            override fun assistantSettings() = Unit
+
+            override fun openAttachment(anhang: AnhangAnsicht) = Unit
+
+            override fun shareAttachment(anhang: AnhangAnsicht) = Unit
         }
 
     private val bilder =

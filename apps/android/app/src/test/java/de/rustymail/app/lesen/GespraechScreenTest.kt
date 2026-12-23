@@ -49,6 +49,8 @@ class GespraechScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var gezeigt = 0
+    private var summarized = 0
+    private val opened = mutableListOf<String>()
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
@@ -77,6 +79,20 @@ class GespraechScreenTest {
             override fun schlummern(bis: Long) = Unit
 
             override fun ordnerHolen() = Unit
+
+            override fun summarize() {
+                summarized++
+            }
+
+            override fun closeSummary() = Unit
+
+            override fun assistantSettings() = Unit
+
+            override fun openAttachment(anhang: AnhangAnsicht) {
+                opened += anhang.id
+            }
+
+            override fun shareAttachment(anhang: AnhangAnsicht) = Unit
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
@@ -150,6 +166,29 @@ class GespraechScreenTest {
         assertTrue("mehrzeilig", zeilen.single().lineCount > 1)
     }
 
+    /** The assistant's suggestion stands above the messages, marked as one; the menu asks for it. */
+    @Test
+    fun a_summary_is_marked_as_a_suggestion_and_the_menu_asks_for_one() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        val summary =
+            SummaryState(available = true, shown = Summary.Done("Lena fragt nach einem Termin.", "von Ollama qwen3:8b"))
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder, ReadingLook(summary = summary)) }
+        compose.onNodeWithText("Zusammenfassung · Vorschlag von Ollama qwen3:8b").assertExists()
+        compose.onNodeWithText("Lena fragt nach einem Termin.").assertExists()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Zusammenfassen").performClick()
+        assertEquals(1, summarized)
+    }
+
+    /** Counter-check: with the assistant off the menu does not offer it. */
+    @Test
+    fun without_a_source_there_is_no_summarize() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Zusammenfassen").assertDoesNotExist()
+    }
+
     @Test
     fun eine_meldung_hat_ein_x() {
         val zustand = GespraechZustand(laedt = false, meldung = "Keine Verbindung")
@@ -174,8 +213,22 @@ class GespraechScreenTest {
         // Fremde Bilder werden nicht geladen, nur benannt.
         compose.onNodeWithText("Bild: Logo").assertExists()
         compose.onNodeWithText("Termin").assertExists()
-        compose.onNodeWithText("📎 plan.pdf (2 KB)").assertExists()
+        compose.onNodeWithText("plan.pdf").assertExists()
+        compose.onNodeWithText("2 KB").assertExists()
         compose.onNodeWithText("Lena Sommer").assertExists()
+    }
+
+    /** Tapping an attachment opens it; sharing has its own button with the name. */
+    @Test
+    fun an_attachment_opens_on_tap_and_can_be_shared() {
+        val anhang = AnhangAnsicht("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        val brief = nachricht("n1", Koerper.Text("Anbei")).copy(anhaenge = listOf(anhang))
+        compose.setContent {
+            GespraechScreen("Plan", GespraechZustand(nachrichten = listOf(brief), laedt = false), aktionen, bilder)
+        }
+        compose.onNodeWithText("plan.pdf").performClick()
+        assertEquals(listOf("a1"), opened)
+        compose.onNodeWithContentDescription("plan.pdf teilen").assertExists()
     }
 
     @Test

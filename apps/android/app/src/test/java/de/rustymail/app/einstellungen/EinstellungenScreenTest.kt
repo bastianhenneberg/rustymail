@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.kern.Farbschema
+import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.app.konto
@@ -39,6 +40,8 @@ class EinstellungenScreenTest {
 
             override fun kontoHinzufuegen() = Unit
 
+            override fun assistant() = Unit
+
             override fun darstellung(modus: Modus) {
                 aussehen = aussehen.copy(modus = modus)
             }
@@ -49,6 +52,10 @@ class EinstellungenScreenTest {
 
             override fun readingOrder(order: ReadingOrder) {
                 aussehen = aussehen.copy(readingOrder = order)
+            }
+
+            override fun mailFont(font: MailFont) {
+                aussehen = aussehen.copy(mailFont = font)
             }
 
             override fun benachrichtigungen(an: Boolean) {
@@ -106,6 +113,17 @@ class EinstellungenScreenTest {
         assertEquals(ReadingOrder.NEWEST_FIRST, aussehen.readingOrder)
         compose.onNodeWithText("Neueste Nachricht oben").assertIsSelected()
         compose.onNodeWithText("Älteste Nachricht oben").assertIsNotSelected()
+    }
+
+    /** As on the desktop: sans-serif unless chosen otherwise. */
+    @Test
+    fun the_font_for_mails_can_be_chosen() {
+        zeigen()
+        compose.onNodeWithText("Serifenlos").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Mit Serifen").performScrollTo().performClick()
+        assertEquals(MailFont.SERIF, aussehen.mailFont)
+        compose.onNodeWithText("Mit Serifen").assertIsSelected()
+        compose.onNodeWithText("Serifenlos").assertIsNotSelected()
     }
 
     @Test

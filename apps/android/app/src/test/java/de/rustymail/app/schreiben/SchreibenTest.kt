@@ -17,6 +17,7 @@ import de.rustymail.kern.Bild
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurf
 import de.rustymail.kern.Entwurfsinhalt
+import de.rustymail.kern.Fehler
 import de.rustymail.kern.KernInterface
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Schreibdokument
@@ -165,6 +166,70 @@ class SchreibenTest {
             override suspend fun entwuerfeAbgleichen(kontoId: String) {
                 ablauf += "abgleichen $kontoId"
             }
+
+            override suspend fun entwurfAnhaengen(
+                entwurfId: String,
+                dateien: List<Datei>,
+            ): List<AnhangAnsicht> {
+                ablauf += "anhaengen $entwurfId ${dateien.joinToString { it.dateiname }}"
+                if (dateien.sumOf { it.inhalt.size } > GRENZE) throw Fehler.Eingabe("Die Anhänge sind zu groß.")
+                anhaenge += dateien.mapIndexed { i, d -> anhangAnsicht("$entwurfId/${anhaenge.size + i}", d.dateiname) }
+                return anhaenge.toList()
+            }
+
+            override suspend fun entwurfAnhangEntfernen(
+                entwurfId: String,
+                anhangId: String,
+            ): List<AnhangAnsicht> {
+                anhaenge.removeAll { it.id == anhangId }
+                return anhaenge.toList()
+            }
+        }
+
+    private val anhaenge = mutableListOf<AnhangAnsicht>()
+
+    private fun anhangAnsicht(
+        id: String,
+        name: String,
+    ) = AnhangAnsicht(id, name, "application/pdf", 3u, inline = false, contentId = null)
+
+    /** The core attaches only to a saved draft: a new mail is saved first, even empty. */
+    @Test
+    fun attaching_saves_the_draft_first() =
+        runTest(haupt.dispatcher) {
+            val schreiben = neu()
+            schreiben.attach(listOf(Datei("plan.pdf", "application/pdf", byteArrayOf(1, 2, 3))))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("speichern e1 1", "anhaengen e1 plan.pdf"), ablauf)
+            assertEquals(
+                listOf("plan.pdf"),
+                schreiben.zustand.value.attachments
+                    .map { it.dateiname },
+            )
+
+            schreiben.removeAttachment("e1/0")
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<AnhangAnsicht>(), schreiben.zustand.value.attachments)
+        }
+
+    /** Over the limit nothing is attached, and the core's sentence says why. */
+    @Test
+    fun too_much_is_the_cores_sentence() =
+        runTest(haupt.dispatcher) {
+            val schreiben = neu()
+            schreiben.attach(listOf(Datei("film.mp4", "video/mp4", ByteArray(GRENZE + 1))))
+            testScheduler.advanceUntilIdle()
+            assertEquals("Die Anhänge sind zu groß.", schreiben.zustand.value.meldung)
+            assertEquals(emptyList<AnhangAnsicht>(), schreiben.zustand.value.attachments)
+        }
+
+    /** Counter-check: an empty pick does nothing, not even a save. */
+    @Test
+    fun nothing_picked_changes_nothing() =
+        runTest(haupt.dispatcher) {
+            neu().attach(emptyList())
+            testScheduler.advanceUntilIdle()
+            assertEquals(emptyList<String>(), ablauf)
         }
 
     private fun TestScope.antwort(): SchreibenViewModel {
@@ -424,3 +489,5 @@ class SchreibenTest {
 
 /** Mehrzeiliger Text Zeile für Zeile: lesbarer als Ketten aus \n. */
 private fun zeilen(vararg zeile: String) = zeile.joinToString("\n")
+
+private const val GRENZE = 16

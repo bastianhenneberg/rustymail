@@ -418,6 +418,13 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Werkzeugleiste | toolbar | |
 | Einstellungen | Settings | |
 | Benachrichtigung | Notification | |
+| Verlauf (Gespräch als Zeitleiste) | Timeline | |
+| Tageszeile | DayRow | the date between messages of different days |
+| Reihenfolge (älteste/neueste zuerst) | ReadingOrder (OLDEST_FIRST, NEWEST_FIRST) | |
+| Mailschrift | MailFont | the font for mails that name none |
+| Anzahl (in der Liste) | CountBadge | |
+| gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
+| Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
 
 ## Tests
 

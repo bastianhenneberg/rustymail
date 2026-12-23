@@ -21,6 +21,7 @@ import de.rustymail.app.kern.Ereignisse
 import de.rustymail.app.kern.Farbwahl
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
+import de.rustymail.app.kern.MailFontChoice
 import de.rustymail.app.kern.Postmelder
 import de.rustymail.app.kern.Quittungen
 import de.rustymail.app.kern.ReadingOrderChoice
@@ -83,6 +84,7 @@ class AppGraph(
 
     /** Oldest or newest first in a conversation, for this device. */
     val readingOrder = ReadingOrderChoice(File(kontext.filesDir, "reading_order"))
+    val mailFont = MailFontChoice(File(kontext.filesDir, "mailschrift"))
 
     /** Rückgängig für Bildschirme, die nach dem Umzug zugehen. */
     val quittungen = Quittungen()

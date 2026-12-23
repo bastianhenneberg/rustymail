@@ -71,17 +71,23 @@ fun GespraechScreen(
         }
     }
     Scaffold(
-        topBar = { Kopfleiste(zustand, aktionen) },
+        topBar = { Kopfleiste(zustand, aktionen, look.summary.available) },
         bottomBar = { antwortziel(zustand.nachrichten, zustand.stapel)?.let { Antwortleiste(it, aktionen) } },
         snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         val entries = inOrder(eintraege(zustand.nachrichten, zustand.stapel), look.newestFirst)
-        // Once, when the messages are there: to the first unread, otherwise the newest (+1: the subject).
         val target = scrollTarget(entries)
-        LaunchedEffect(target != null) { target?.let { liste.scrollToItem(it + 1) } }
+        val shown = look.summary.shown
+        // Once, when the messages are there: to the first unread, otherwise the newest (after subject and summary).
+        LaunchedEffect(target != null) { target?.let { liste.scrollToItem(it + if (shown == null) 1 else 2) } }
+        // Asked for a summary: up to where it appears.
+        LaunchedEffect(shown is Summary.Running) { if (shown is Summary.Running) liste.animateScrollToItem(0) }
         LazyColumn(Modifier.padding(innen).fillMaxSize(), state = liste) {
             item(key = "betreff") { Betreff(betreff) }
+            shown?.let {
+                item(key = "summary") { SummaryCard(it, aktionen::closeSummary, aktionen::assistantSettings) }
+            }
             itemsIndexed(entries, key = { _, es -> es.kennung }) { stelle, es ->
                 val place = { nachricht: NachrichtAnsicht? ->
                     RailPlace(
@@ -109,7 +115,7 @@ fun GespraechScreen(
                         Nachricht(
                             es,
                             zustand,
-                            MessageTools(aktionen::umklappen, bilder) { verweis = it },
+                            MessageTools(aktionen::umklappen, bilder, { verweis = it }, aktionen, look.attachmentBusy),
                             place(es.nachricht),
                         )
                     }
@@ -134,6 +140,7 @@ private fun Betreff(text: String) {
 private fun Kopfleiste(
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
+    summarize: Boolean,
 ) {
     val markiert = zustand.markiert
     var menue by remember { mutableStateOf(false) }
@@ -163,6 +170,12 @@ private fun Kopfleiste(
             }
             IconButton(onClick = { menue = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
+                if (summarize) {
+                    DropdownMenuItem(text = { Text("Zusammenfassen") }, onClick = {
+                        menue = false
+                        aktionen.summarize()
+                    })
+                }
                 DropdownMenuItem(text = { Text("Verschieben…") }, onClick = {
                     menue = false
                     aktionen.ordnerHolen()

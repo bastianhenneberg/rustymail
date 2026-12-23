@@ -31,6 +31,9 @@ sealed interface Route {
 
     data object Einstellungen : Route
 
+    /** The assistant: source, key or address, consent per account. */
+    data object Assistant : Route
+
     /** Ein Konto bearbeiten oder entfernen, samt Signatur. */
     data class Konto(
         val kontoId: String,

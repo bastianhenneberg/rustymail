@@ -44,7 +44,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.Signaturblatt
-import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.langeZeit
@@ -88,9 +87,8 @@ fun SchreibenScreen(
             // Was der Scaffold unten schon abzieht (die Navigationsleiste), steckt
             // auch im Abstand der Tastatur: verbraucht, sonst klafft eine Lücke.
             Maske(
+                zustand,
                 inhalt,
-                zustand.editor,
-                zustand.signatur,
                 aktionen,
                 Modifier.padding(innen).consumeWindowInsets(innen),
             )
@@ -118,6 +116,7 @@ private fun Kopfleiste(
             }
         },
         actions = {
+            AttachButton(enabled = bereit && !laeuft, aktionen::attach)
             IconButton(onClick = aktionen::verwerfen, enabled = bereit && !laeuft) {
                 Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
             }
@@ -149,14 +148,14 @@ private fun Kopfleiste(
 
 @Composable
 private fun Maske(
+    zustand: SchreibenZustand,
     inhalt: Entwurfsinhalt,
-    editor: Schreibeditor?,
-    signatur: Signatur?,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
+    val editor = zustand.editor
     Column(modifier.fillMaxSize().imePadding()) {
-        Felder(inhalt, editor, signatur, aktionen, Modifier.weight(1f))
+        Felder(zustand, inhalt, aktionen, Modifier.weight(1f))
         // Über der Tastatur, wie bei den Mail-Apps der Plattform.
         if (editor != null) Werkzeugleiste(editor, aktionen::bildEinfuegen)
     }
@@ -164,18 +163,22 @@ private fun Maske(
 
 @Composable
 private fun Felder(
+    zustand: SchreibenZustand,
     inhalt: Entwurfsinhalt,
-    editor: Schreibeditor?,
-    signatur: Signatur?,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
+    val editor = zustand.editor
+    val signatur = zustand.signatur
     Nachrichtfuellend(
         modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        oben = { Kopffelder(inhalt, aktionen) },
+        oben = {
+            Kopffelder(inhalt, aktionen)
+            if (zustand.attachments.isNotEmpty()) AttachmentChips(zustand.attachments, aktionen::removeAttachment)
+        },
         nachricht = {
             if (editor != null) {
                 Nachrichtenfeld(editor, aktionen::htmlEinfuegen)

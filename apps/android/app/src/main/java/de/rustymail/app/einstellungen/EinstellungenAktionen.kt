@@ -1,6 +1,7 @@
 package de.rustymail.app.einstellungen
 
 import de.rustymail.app.kern.Farbschema
+import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.kern.KontoAnsicht
@@ -10,6 +11,7 @@ data class Aussehen(
     val modus: Modus,
     val farbschema: Farbschema,
     val readingOrder: ReadingOrder = ReadingOrder.OLDEST_FIRST,
+    val mailFont: MailFont = MailFont.SANS_SERIF,
 )
 
 /** Ob neue Post sich meldet, und ob Android das erlaubt. */
@@ -31,11 +33,17 @@ interface EinstellungenAktionen {
 
     fun kontoHinzufuegen()
 
+    /** The page „Assistent“. */
+    fun assistant()
+
     fun darstellung(modus: Modus)
 
     fun farbschema(schema: Farbschema)
 
     fun readingOrder(order: ReadingOrder)
+
+    /** The family for mails that name none. */
+    fun mailFont(font: MailFont)
 
     /** Neue Post melden, wenn die App nicht vorn ist. */
     fun benachrichtigungen(an: Boolean)

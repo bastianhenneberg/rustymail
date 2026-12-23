@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -126,6 +127,65 @@ class PostfachViewModelTest {
             override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) {
                 zurueck += verschiebung
             }
+
+            override suspend fun gelesenSetzen(
+                ordnerId: String,
+                threadId: String,
+                gelesen: Boolean,
+            ) {
+                marked += "$ordnerId $threadId seen=$gelesen"
+            }
+
+            override suspend fun markieren(
+                ordnerId: String,
+                threadId: String,
+                markiert: Boolean,
+            ) {
+                marked += "$ordnerId $threadId flag=$markiert"
+            }
+        }
+
+    private val marked = mutableListOf<String>()
+
+    /** Seen and flagged change the rows at once and end the selection; the core gets each conversation. */
+    @Test
+    fun seen_and_flagged_go_to_the_core_and_show_at_once() =
+        runTest(haupt.dispatcher) {
+            eingang = listOf(zeile("a", ungelesen = true), zeile("b", ungelesen = true))
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.umzug.auswahlWechseln("a")
+            postfach.flags.setSeen(listOf("a"), seen = true)
+            val stand = postfach.zustand.value
+            assertFalse(stand.zeilen.first { it.threadId == "a" }.ungelesen)
+            assertTrue(stand.zeilen.first { it.threadId == "b" }.ungelesen)
+            assertTrue(stand.auswahl.isEmpty())
+            postfach.flags.setFlagged(listOf("a", "b"), flagged = true)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("k1/INBOX a seen=true", "k1/INBOX a flag=true", "k1/INBOX b flag=true"),
+                marked,
+            )
+        }
+
+    /** The spam folder is the core's choice, kept in the state for the bar. */
+    @Test
+    fun the_spam_folder_comes_from_the_core() =
+        runTest(haupt.dispatcher) {
+            val postfach =
+                PostfachViewModel(
+                    quelle(kern),
+                    ereignisse,
+                    zeigen = { _, _ -> },
+                    anzeigename = { it.beschriftung },
+                    spamFolder = { alle -> alle.firstOrNull { it.pfad == "Archive" } },
+                )
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "k1/Archive",
+                postfach.zustand.value.spamFolder
+                    ?.id,
+            )
         }
 
     private val umzuege = mutableListOf<Triple<String, List<String>, String>>()

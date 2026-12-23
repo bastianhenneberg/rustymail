@@ -19,7 +19,8 @@ interface ListenAktionen {
 /** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */
 interface PostfachAktionen :
     UmzugAktionen,
-    ListenAktionen {
+    ListenAktionen,
+    FlagActions {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)
