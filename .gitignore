@@ -7,3 +7,4 @@
 
 # Speicherabbilder abgestürzter Läufe (systemd schreibt sie ins Arbeitsverzeichnis)
 core.[0-9]*
+__pycache__/

@@ -1,0 +1,212 @@
+import XCTest
+
+/// What the iPhone gains with #11776, against GreenMail: the timeline, the
+/// count in the list, the order, approved senders, attachments, choosing
+/// several, the mail font and the signature kind — light and dark. The post
+/// comes from `docs/parity_testpost.py`.
+final class ParityTour: XCTestCase {
+    private static let account = Testkonto(adresse: "ios-abgleich@localhost", benutzer: "ios-abgleich@localhost")
+    private static let conversation = "Terrasse am Nordhang"
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func test1Tour() throws {
+        let app = try setUpAccount()
+        tour(app, dark: false)
+        choose("Dunkel", app)
+        tour(app, dark: true)
+        choose("Hell", app)
+        once(app)
+    }
+
+    /// The screens shown in both appearances; `dark` only names the pictures.
+    @MainActor
+    private func tour(_ app: XCUIApplication, dark: Bool) {
+        let mode = dark ? "dunkel" : "hell"
+
+        // 2 — The count in the list, own replies from Sent included.
+        let thread = row(Self.conversation, app)
+        warten(thread, 30, "Das Gespräch")
+        // The row reads as one element; the count is part of its label.
+        XCTAssertTrue(thread.label.contains(" Nachrichten"), "Keine Zahl in der Liste: \(thread.label)")
+        picture("90-liste-zahl-\(mode)", app)
+
+        // 1 — The timeline: opens at the first unread, with its day row.
+        thread.tap()
+        warten(app.descendants(matching: .any)["tag"].firstMatch, 30, "Eine Tageszeile")
+        sleep(2)
+        picture("91-zeitleiste-ungelesen-\(mode)", app)
+        for _ in 0..<4 { app.swipeDown() }
+        sleep(1)
+        picture("92-zeitleiste-anfang-\(mode)", app)
+        back(app)
+
+        // 3 — Settings → Lesen, and the timeline the other way round.
+        app.buttons["einstellungen"].tap()
+        warten(app.buttons["reihenfolge"], 10, "Die Reihenfolge")
+        app.buttons["reihenfolge"].tap()
+        warten(app.buttons["Neueste zuerst"], 10, "„Neueste zuerst“")
+        app.buttons["Neueste zuerst"].tap()
+        sleep(1)
+        picture("93-einstellungen-lesen-\(mode)", app)
+        back(app)
+        thread.tap()
+        warten(app.descendants(matching: .any)["tag"].firstMatch, 30, "Eine Tageszeile")
+        for _ in 0..<4 { app.swipeDown() }
+        sleep(1)
+        picture("94-zeitleiste-neueste-zuerst-\(mode)", app)
+        back(app)
+        app.buttons["einstellungen"].tap()
+        app.buttons["reihenfolge"].tap()
+        app.buttons["Älteste zuerst"].tap()
+        back(app)
+
+        // 5 — Attachments: the list in the message, then Quick Look.
+        self.row("Pflanzplan Nordhang", app).tap()
+        let attachment = app.buttons.matching(identifier: "anhang").firstMatch
+        warten(attachment, 30, "Der Anhang")
+        sleep(1)
+        picture("95-anhang-\(mode)", app)
+        attachment.tap()
+        sleep(3)
+        picture("96-quicklook-\(mode)", app)
+        closeQuickLook(app)
+        back(app)
+
+        // 6 — Choosing several.
+        app.buttons["auswaehlen"].tap()
+        warten(app.buttons["auswahlFertig"], 10, "Die Auswahl")
+        self.row("Lena Sommer", app).tap()
+        self.row("Schlüsselübergabe", app).tap()
+        sleep(1)
+        XCTAssertTrue(app.navigationBars["2 ausgewählt"].exists, "Die Zahl der Gewählten im Titel")
+        picture("97-auswahl-\(mode)", app)
+        app.buttons["auswahlMehr"].tap()
+        sleep(1)
+        picture("98-auswahl-mehr-\(mode)", app)
+        // Back out of the menu without acting, then end choosing.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.buttons["auswahlFertig"].tap()
+
+        // 6 — The context menu of a row.
+        self.row("Lena Sommer", app).press(forDuration: 1.2)
+        warten(app.buttons["Allen antworten"], 10, "Das Kontextmenü")
+        sleep(1)
+        picture("99-kontextmenue-\(mode)", app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        sleep(1)
+    }
+
+    /// What is shown once, in light.
+    @MainActor
+    private func once(_ app: XCUIApplication) {
+        // 4 — Approve a sender: the images load at once, the bar offers the way back.
+        row("Stauden im Winter", app).tap()
+        warten(app.buttons["bilderImmer"], 30, "„Immer von … laden“")
+        picture("100-bilder-gesperrt", app)
+        app.buttons["bilderImmer"].tap()
+        sleep(3)
+        picture("101-bilder-freigegeben", app)
+        back(app)
+        app.buttons["einstellungen"].tap()
+        app.buttons["bilderfreigaben"].tap()
+        let approved = app.staticTexts.matching(identifier: "freigabe").firstMatch
+        warten(approved, 10, "Der freigegebene Absender")
+        XCTAssertEqual(approved.label, "post@stauden.example")
+        picture("102-bilderfreigaben", app)
+        back(app)
+
+        // 7 — The mail font, seen on a mail without one of its own.
+        app.buttons["mailschrift"].tap()
+        app.buttons["Mit Serifen"].tap()
+        sleep(1)
+        picture("103-mailschrift", app)
+        back(app)
+        row("Stauden im Winter", app).tap()
+        sleep(3)
+        picture("104-mailschrift-serif", app)
+        back(app)
+
+        // 5 — Forwarding carries the attachment along: it stands under the subject.
+        row("Pflanzplan Nordhang", app).press(forDuration: 1.2)
+        warten(app.buttons["Weiterleiten"], 10, "Das Kontextmenü")
+        app.buttons["Weiterleiten"].tap()
+        warten(app.descendants(matching: .any)["entwurfAnhang"].firstMatch, 20, "Der Anhang in der Schreibmaske")
+        sleep(1)
+        picture("105-weiterleiten-anhang", app)
+        app.buttons["anhaengen"].tap()
+        sleep(2)
+        picture("106-dateiwahl", app)
+        if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() } else if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        sleep(1)
+        app.buttons["schliessen"].tap()
+        warten(app.buttons["schreiben"], 20, "Das Postfach")
+
+        // 7 — The signature kind.
+        app.buttons["einstellungen"].tap()
+        let account = app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS %@", Self.account.adresse)).firstMatch
+        warten(account, 10, "Das Konto")
+        account.tap()
+        warten(app.descendants(matching: .any)["signaturArt"].firstMatch, 10, "Die Art der Signatur")
+        for _ in 0..<2 { app.collectionViews.firstMatch.swipeUp() }
+        sleep(1)
+        picture("107-signatur-art", app)
+    }
+
+    // MARK: Helpers
+
+    @MainActor
+    private func setUpAccount() throws -> XCUIApplication {
+        _ = try testpasswort()
+        let app = frischStarten()
+        // GreenMail takes the address as the password of an account it made itself.
+        greenmailEintragen(app, konto: Self.account, passwort: Self.account.adresse)
+        anlegen(app)
+        warten(app.buttons["schreiben"], 60, "Das Postfach")
+        warten(row("Pflanzplan Nordhang", app), 60, "Die Testpost")
+        // Sent comes after the first sync; then the count includes own replies.
+        sleep(5)
+        return app
+    }
+
+    @MainActor
+    private func row(_ part: String, _ app: XCUIApplication) -> XCUIElement {
+        app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    @MainActor
+    private func back(_ app: XCUIApplication) {
+        for _ in 0..<3 where !app.buttons["schreiben"].waitForExistence(timeout: 2) {
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        warten(app.buttons["schreiben"], 10, "Das Postfach")
+    }
+
+    @MainActor
+    private func closeQuickLook(_ app: XCUIApplication) {
+        for label in ["Fertig", "Done", "Schließen", "Close"] where app.buttons[label].exists {
+            app.buttons[label].tap()
+            sleep(1)
+            return
+        }
+        app.swipeDown()
+        sleep(1)
+    }
+
+    @MainActor
+    private func choose(_ appearance: String, _ app: XCUIApplication) {
+        app.buttons["einstellungen"].tap()
+        warten(app.buttons[appearance], 10, "„\(appearance)“")
+        app.buttons[appearance].tap()
+        sleep(1)
+        back(app)
+    }
+
+    @MainActor
+    private func picture(_ name: String, _ app: XCUIApplication) {
+        bild(name, app)
+    }
+}

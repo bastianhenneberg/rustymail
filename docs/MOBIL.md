@@ -183,6 +183,8 @@ apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; 
                                         # docs/nachzug_testpost.py laufen lassen
 apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
                                         # docs/sortierung_testpost.py laufen lassen
+apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilder, Anhänge,
+                                        # Auswahl, Mailschrift; vorher docs/parity_testpost.py
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail

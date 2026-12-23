@@ -26,6 +26,10 @@
 #   ./build.sh --testserver nachholen   Ältere Mails nachholen (#11675). Die Post
 #                                  dazu liefert docs/nachholen_testpost.py ein,
 #                                  auf 4993 steht docs/nachholen_vermittler.py.
+#   ./build.sh --testserver parity     Was #11776 nachzieht: Zeitleiste, Zahl,
+#                                  Reihenfolge, Bilderfreigabe, Anhänge,
+#                                  Auswahl, Mailschrift, Signatur-Art. Die Post
+#                                  dazu liefert docs/parity_testpost.py ein.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -192,7 +196,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -208,6 +212,7 @@ for schritt in "$@"; do
         nachzug) test_name=${RUSTYMAIL_UITEST:-NachzugRundgang} ;;
         sortierung) test_name=${RUSTYMAIL_UITEST:-SortierRundgang} ;;
         nachholen) test_name=${RUSTYMAIL_UITEST:-NachholRundgang} ;;
+        parity) test_name=${RUSTYMAIL_UITEST:-ParityTour} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
