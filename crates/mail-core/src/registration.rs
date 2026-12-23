@@ -1,14 +1,14 @@
-//! Die Anbieter mit Browser-Anmeldung — und die EINE Stelle, an der unsere
-//! Registrierungen bei ihnen stehen.
+//! The providers with browser login — and the ONE place where our
+//! registrations with them are kept.
 //!
-//! **Hier eintragen:** die drei Konstanten direkt unter diesem Kopf. Wie man
-//! zu den Werten kommt, steht im README unter „Browser-Anmeldung". Eine
-//! Umgebungsvariable gleichen Namens beim Bauen geht vor (`option_env!`) —
-//! für einen Probebau mit anderer Registrierung.
+//! **Enter them here:** the three constants directly below this header. How
+//! to get the values is described in the README under "Browser-Anmeldung".
+//! An environment variable of the same name at build time takes precedence
+//! (`option_env!`) — for a trial build with a different registration.
 //!
-//! Geheim ist keiner der Werte. Sie stecken in jedem ausgelieferten Programm,
-//! auch Googles „Client-Secret" für Desktop-Apps; die Sicherheit kommt von
-//! PKCE und der Umleitung auf den eigenen Rechner (RFC 8252 §8.5).
+//! None of the values is secret. They are in every shipped program, Google's
+//! "Client-Secret" for desktop apps included; the security comes from PKCE
+//! and the redirect to the own machine (RFC 8252 §8.5).
 
 use std::time::Duration;
 
@@ -17,11 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::{AuthMethod, ConnectionSettings, TlsMode};
 
-/// Google Cloud Console → Clients → Typ „Desktop-App": die Client-ID.
+/// Google Cloud Console → Clients → type "Desktop-App": the client ID.
 const GOOGLE_ID: &str = or(option_env!("RUSTYMAIL_GOOGLE_KENNUNG"), "");
-/// Ebenda: das „Client-Secret".
+/// Same place: the "Client-Secret".
 const GOOGLE_SECRET: &str = or(option_env!("RUSTYMAIL_GOOGLE_GEHEIMNIS"), "");
-/// Microsoft Entra → App-Registrierungen: die „Anwendungs-ID (Client)".
+/// Microsoft Entra → App-Registrierungen: the "Anwendungs-ID (Client)".
 const MICROSOFT_CLIENT_ID: &str = or(
     option_env!("RUSTYMAIL_MICROSOFT_KENNUNG"),
     "239b442e-39ae-41ed-a6a5-c5278165ba05",
@@ -34,20 +34,20 @@ const fn or(env: Option<&'static str>, registered: &'static str) -> &'static str
     }
 }
 
-/// Die Mandantennummer, unter der Microsoft alle persönlichen Konten führt
+/// The tenant ID under which Microsoft keeps all personal accounts
 /// (outlook.com, hotmail, live).
 const MICROSOFT_PERSONAL: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
 
-/// Wie lange eine begonnene Anmeldung auf die Rückkehr wartet.
+/// How long a login that has started waits for the callback.
 pub(crate) const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Ein Anbieter, bei dem man sich im Browser anmeldet statt mit Passwort und
-/// Serverangaben.
+/// A provider where one logs in in the browser instead of with a password
+/// and server details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Provider {
     Google,
-    /// Outlook.com, Hotmail und Microsoft 365.
+    /// Outlook.com, Hotmail and Microsoft 365.
     Microsoft,
 }
 
@@ -59,11 +59,11 @@ impl Provider {
         }
     }
 
-    /// Die Umleitung auf den eigenen Rechner, für einen Lauscher auf `port`.
+    /// The redirect to the own machine, for a listener on `port`.
     ///
-    /// Google will die Adresse in Ziffern (RFC 8252 §7.3). Bei Microsoft lässt
-    /// sich in der Oberfläche nur `http://localhost` eintragen, und nur dort
-    /// wird der Port beim Vergleich übergangen.
+    /// Google wants the address in digits (RFC 8252 §7.3). At Microsoft only
+    /// `http://localhost` can be entered in the UI, and only there is the
+    /// port ignored in the comparison.
     pub fn redirect(self, port: u16) -> String {
         match self {
             Self::Google => format!("http://127.0.0.1:{port}"),
@@ -72,16 +72,16 @@ impl Provider {
     }
 }
 
-/// Alles, was der Kern über einen Anbieter weiss: wie man sich anmeldet und
-/// wo das Postfach liegt.
+/// Everything the core knows about a provider: how to log in and where the
+/// mailbox is.
 #[derive(Debug, Clone)]
 pub struct ProviderProfile {
     pub oauth: ProviderConfig,
     pub imap: (String, u16),
     pub smtp: (String, u16),
-    /// Der Postausgang für persönliche Konten, wenn er ein anderer ist.
+    /// The outgoing server for personal accounts, if it is a different one.
     pub smtp_personal: Option<(String, u16)>,
-    /// Nur für Tests: GreenMail kennt seine Nutzer nicht unter der Adresse.
+    /// Tests only: GreenMail does not know its users by their address.
     #[cfg(feature = "test-support")]
     pub username: Option<String>,
 }
@@ -94,12 +94,13 @@ impl ProviderProfile {
                 oauth: ProviderConfig {
                     id: GOOGLE_ID.to_owned(),
                     secret: (!GOOGLE_SECRET.is_empty()).then(|| GOOGLE_SECRET.to_owned()),
-                    authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
+                    authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth"
+                        .to_owned(),
                     token_endpoint: "https://oauth2.googleapis.com/token".to_owned(),
                     scopes: "https://mail.google.com/ openid email".to_owned(),
                     required_scope: Some("https://mail.google.com/".to_owned()),
-                    // Ohne `offline` gibt es kein Refresh-Token, und ohne
-                    // `consent` nur beim allerersten Mal eines.
+                    // Without `offline` there is no refresh token, and without
+                    // `consent` only on the very first time.
                     extra_params: vec![pair("access_type", "offline"), pair("prompt", "consent")],
                 },
                 imap: ("imap.gmail.com".to_owned(), 993),
@@ -111,26 +112,26 @@ impl ProviderProfile {
             Provider::Microsoft => Self {
                 oauth: ProviderConfig {
                     id: MICROSOFT_CLIENT_ID.to_owned(),
-                    // Eine öffentliche Anwendung; ein Secret lehnt Microsoft
-                    // hier sogar ab.
+                    // A public application; Microsoft even rejects a secret
+                    // here.
                     secret: None,
                     authorization_endpoint:
                         "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".to_owned(),
                     token_endpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token"
                         .to_owned(),
-                    // `profile` bringt `preferred_username` (der Anmeldename,
-                    // der von der Adresse abweichen kann) und `tid`.
+                    // `profile` brings `preferred_username` (the login name,
+                    // which can differ from the address) and `tid`.
                     scopes: "https://outlook.office.com/IMAP.AccessAsUser.All \
                                https://outlook.office.com/SMTP.Send offline_access openid email \
                                profile"
                         .to_owned(),
                     required_scope: None,
-                    // Sonst nimmt Microsoft wortlos das Konto, das im Browser
-                    // gerade angemeldet ist.
+                    // Otherwise Microsoft silently takes the account that is
+                    // currently logged in in the browser.
                     extra_params: vec![pair("prompt", "select_account")],
                 },
                 imap: ("outlook.office365.com".to_owned(), 993),
-                // 465 ist dort zu (gemessen am 14.12.2026); 587 ist STARTTLS.
+                // 465 is closed there (measured on 2026-12-14); 587 is STARTTLS.
                 smtp: ("smtp.office365.com".to_owned(), 587),
                 smtp_personal: Some(("smtp-mail.outlook.com".to_owned(), 587)),
                 #[cfg(feature = "test-support")]
@@ -186,7 +187,7 @@ mod tests {
             &Pkce::from_verifier("v"),
             None,
         )
-        .expect("Adresse")
+        .expect("url")
     }
 
     #[test]
@@ -204,7 +205,7 @@ mod tests {
             "code_challenge_method=S256",
             "client_id=kennung",
         ] {
-            assert!(url.contains(part), "{part} fehlt: {url}");
+            assert!(url.contains(part), "{part} missing: {url}");
         }
     }
 
@@ -222,7 +223,7 @@ mod tests {
             "prompt=select_account",
             "code_challenge_method=S256",
         ] {
-            assert!(url.contains(part), "{part} fehlt: {url}");
+            assert!(url.contains(part), "{part} missing: {url}");
         }
     }
 

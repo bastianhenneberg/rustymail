@@ -1,6 +1,6 @@
-//! Die Büroklammer in der Liste (#11665), gegen einen echten IMAP-Server.
-//! Benutzer `anhang` (Passwort `geheim`); jeder Test legt sich einen eigenen
-//! Ordner an. Der Port steht in `RUSTYMAIL_GREENMAIL_PORT`, sonst 3993.
+//! The paperclip in the list (#11665), against a real IMAP server.
+//! User `anhang` (password `geheim`); each test creates its own folder. The
+//! port is in `RUSTYMAIL_GREENMAIL_PORT`, otherwise 3993.
 //!
 //! ```sh
 //! cargo test -p mail-core --test attachment_check_against_greenmail -- --ignored --nocapture
@@ -51,7 +51,7 @@ impl Setup {
     }
 
     async fn via(port: u16, path: &str) -> Self {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = Core::new(
             CoreConfig {
                 data_dir: dir.path().to_string_lossy().into_owned(),
@@ -59,7 +59,7 @@ impl Setup {
             Arc::new(PocketKeyring::default()),
             Arc::new(Recorder::default()),
         )
-        .expect("Kern");
+        .expect("core");
         let account = core
             .create_account(NewAccount {
                 sender_name: None,
@@ -80,7 +80,7 @@ impl Setup {
                 secret: "geheim".into(),
             })
             .await
-            .expect("anlegen");
+            .expect("create");
         Self {
             core,
             folder: format!("{account}/{path}"),
@@ -90,10 +90,10 @@ impl Setup {
 
     async fn sync(&self) {
         let done = self.core.sync(self.folder.clone()).await;
-        done.expect("Abgleich");
+        done.expect("sync");
     }
 
-    /// Betreff und Büroklammer, neueste zuerst.
+    /// Subject and paperclip, newest first.
     async fn list(&self, filter: ListFilter) -> Vec<(String, bool)> {
         let mut rows = Vec::new();
         let mut marker = None;
@@ -102,7 +102,7 @@ impl Setup {
                 .core
                 .thread_list(self.folder.clone(), filter, marker, 3, None)
                 .await
-                .expect("Liste");
+                .expect("list");
             rows.extend(
                 page.rows
                     .into_iter()
@@ -117,7 +117,7 @@ impl Setup {
 
     fn sql(&self, command: &str) -> usize {
         mail_store::Store::open(&self.dir.path().join("postfach.sqlite3"))
-            .expect("Datenbank")
+            .expect("database")
             .connection()
             .execute(command, [])
             .expect(command)
@@ -146,7 +146,7 @@ fn file(main_type: &str, name: &str, extra: &str) -> String {
     )
 }
 
-/// Name, Inhalt, und ob er eine Büroklammer trägt.
+/// Name, content, and whether it carries a paperclip.
 fn cases() -> Vec<(&'static str, String, bool)> {
     let pdf = file("application/pdf", "Rechnung.pdf", "");
     let gmail = file("application/pdf", "Gmail.pdf", "Content-ID: <f_m1x>\r\n");
@@ -174,7 +174,7 @@ async fn folder_with(purpose: &str, mails: &[(String, String)]) -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let path = format!("{purpose}{}", now.as_nanos());
     let device = device();
-    device.create_folder(&path).await.expect("Ordner");
+    device.create_folder(&path).await.expect("folder");
     for (n, (subject, content)) in mails.iter().enumerate() {
         let at = 1_700_000_000 + n as i64 * 3_600;
         let raw = format!(
@@ -185,7 +185,7 @@ async fn folder_with(purpose: &str, mails: &[(String, String)]) -> String {
         device
             .append(&path, raw.as_bytes(), at * 1_000, &[Flag::Seen])
             .await
-            .expect("einlegen");
+            .expect("append");
     }
     path
 }
@@ -204,8 +204,8 @@ async fn with_cases(purpose: &str) -> (Setup, Vec<(String, bool)>) {
     (setup, expected)
 }
 
-/// Gleich nach dem Abgleich, ohne eine Mail zu öffnen — und nach dem Laden
-/// aller Körper unverändert: Server und Mail sagen dasselbe.
+/// Right after the sync, without opening a mail — and unchanged after loading
+/// all bodies: server and mail say the same.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn the_paperclip_shows_after_sync_and_stays_on_open() {
@@ -219,11 +219,12 @@ async fn the_paperclip_shows_after_sync_and_stays_on_open() {
     );
 
     let loaded = setup.core.preload(setup.folder.clone(), 50).await;
-    assert_eq!(loaded.expect("Körper"), expected.len() as u32);
+    assert_eq!(loaded.expect("bodies"), expected.len() as u32);
     assert_eq!(setup.list(ListFilter::All).await, expected);
 }
 
-/// Was der Server über den Aufbau sagt, gilt nur, bis die Mail selbst da ist.
+/// What the server says about the structure holds only until the mail itself
+/// is there.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn the_loaded_body_corrects_both_ways() {
@@ -234,19 +235,20 @@ async fn the_loaded_body_corrects_both_ways() {
         .iter()
         .map(|(name, has)| (name.clone(), !has))
         .collect();
-    // Ein weiterer Abgleich fragt nicht noch einmal.
+    // Another sync does not ask again.
     setup.sync().await;
     assert_eq!(setup.list(ListFilter::All).await, reversed);
     setup
         .core
         .preload(setup.folder.clone(), 50)
         .await
-        .expect("Körper");
+        .expect("bodies");
     assert_eq!(setup.list(ListFilter::All).await, expected);
 }
 
-/// 450 Mails, jede dritte mit PDF: Das Gerät kennt 400 davon aus der Zeit vor
-/// dieser Fassung. Ein Abgleich trägt alle nach, auch die nachgeholten.
+/// 450 mails, every third with a PDF: the device knows 400 of them from the
+/// time before this version. One sync fills in all of them, the backfilled
+/// ones too.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn existing_mail_is_filled_in_once() {
@@ -265,7 +267,7 @@ async fn existing_mail_is_filled_in_once() {
     setup.sync().await;
     let backfill = || async {
         let batch = setup.core.backfill_older(setup.folder.clone()).await;
-        batch.expect("Nachholen").new_ones
+        batch.expect("backfill").new_ones
     };
     assert_eq!(backfill().await, 200);
     let expected = |since: usize| -> Vec<(String, bool)> {
@@ -277,7 +279,7 @@ async fn existing_mail_is_filled_in_once() {
     };
     assert_eq!(setup.list(ListFilter::WithAttachment).await, expected(50));
 
-    // So sieht es auf einem Gerät nach der Wanderung aus.
+    // This is how it looks on a device after the migration.
     setup.sql("UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0");
     assert!(setup.list(ListFilter::WithAttachment).await.is_empty());
     setup.sync().await;
@@ -291,8 +293,8 @@ async fn existing_mail_is_filled_in_once() {
     );
 }
 
-/// Was es kostet, den Bestand eines Ordners nachzutragen. Der Ordner steht in
-/// `RUSTYMAIL_MESSORDNER` und ist vorher zu füllen.
+/// What it costs to fill in a folder's contents. The folder is named in
+/// `RUSTYMAIL_MESSORDNER` and has to be filled beforehand.
 #[tokio::test]
 #[ignore = "Messung, kein Urteil"]
 async fn measure_fill_in() {
@@ -307,7 +309,7 @@ async fn measure_fill_in() {
         .core
         .backfill_older(setup.folder.clone())
         .await
-        .expect("Nachholen")
+        .expect("backfill")
         .more_at_server
     {}
     for _ in 0..5 {

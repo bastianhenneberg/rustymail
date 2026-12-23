@@ -1,11 +1,11 @@
-//! Eigene Dateien anhängen, gegen einen echten Server: senden → abgleichen
-//! → der Anhang liegt byte-gleich im Eingang UND in „Gesendet".
+//! Attaching own files, against a real server: send → sync → the
+//! attachment is byte-identical in the inbox AND in "Gesendet".
 //!
-//! Gebraucht wird der GreenMail-Container mit dem Benutzer `anhaenge`
-//! (Passwort `geheim`) und dessen Ordner „Gesendet". GreenMail legt nur
-//! INBOX an; „Gesendet" einmal per IMAP-CREATE anlegen. Ein eigener
-//! Benutzer, damit dieser Test nicht mit `account_against_greenmail` um
-//! denselben Bestand konkurriert.
+//! Needs the GreenMail container with the user `anhaenge` (password
+//! `geheim`) and its folder "Gesendet". GreenMail only creates INBOX;
+//! create "Gesendet" once via IMAP CREATE. A user of its own, so that this
+//! test does not compete with `account_against_greenmail` for the same
+//! contents.
 //!
 //! ```sh
 //! cargo test -p mail-core --test attachments_against_greenmail -- --ignored --nocapture
@@ -40,9 +40,9 @@ impl Keyring for PocketKeyring {
     }
 }
 
-/// Merkt sich Störungen. Eine fehlgeschlagene Kopie in „Gesendet" meldet
-/// der Kern nicht als Fehler von `senden` (die Mail ist ja unterwegs),
-/// sondern als Störung — die soll der Test sehen.
+/// Records failures. A failed copy to "Gesendet" is not reported by the
+/// core as an error of `send` (the mail is on its way, after all), but as
+/// a failure — and the test should see it.
 #[derive(Default)]
 struct Listener {
     failures: Mutex<Vec<String>>,
@@ -80,7 +80,7 @@ fn draft() -> NewAccount {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `anhaenge`"]
 async fn own_files_arrive_and_are_in_sent() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let listener = Arc::new(Listener::default());
     let core = Core::new(
         CoreConfig {
@@ -89,10 +89,10 @@ async fn own_files_arrive_and_are_in_sent() {
         Arc::new(PocketKeyring::default()),
         listener.clone(),
     )
-    .expect("Kern");
-    let id = core.create_account(draft()).await.expect("anlegen");
+    .expect("core");
+    let id = core.create_account(draft()).await.expect("create");
 
-    let folder = core.folders(id.clone()).await.expect("Ordner");
+    let folder = core.folders(id.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
@@ -102,19 +102,19 @@ async fn own_files_arrive_and_are_in_sent() {
     let sent = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("Gesendet"))
-        .expect("Ordner „Gesendet“ fehlt — einmal per IMAP-CREATE anlegen")
+        .expect("folder \"Gesendet\" is missing — create it once via IMAP CREATE")
         .id
         .clone();
 
-    // Ein eindeutiger Betreff je Lauf: Der Testserver sammelt an.
+    // A unique subject per run: the test server accumulates.
     let tag = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos();
     let subject = format!("Anhangtest {tag}");
 
-    // Binär, mit jedem Bytewert und Zeilenenden, die eine falsche Kodierung
-    // verbiegen würde; dazu eine Textdatei mit Umlauten im Namen.
+    // Binary, with every byte value and line endings that a wrong encoding
+    // would bend; plus a text file with umlauts in its name.
     let binary: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
     let text = "Zeile 1\r\nZeile 2 mit ä\n.\nEnde".as_bytes().to_vec();
     core.send(OutgoingMail {
@@ -140,33 +140,33 @@ async fn own_files_arrive_and_are_in_sent() {
         ],
     })
     .await
-    .expect("senden");
+    .expect("send");
 
     let failures = listener.failures.lock().unwrap().clone();
-    assert!(failures.is_empty(), "Störungen beim Senden: {failures:?}");
+    assert!(failures.is_empty(), "failures while sending: {failures:?}");
 
     for (folder_id, position) in [(&inbox, "Eingang"), (&sent, "Gesendet")] {
-        // GreenMail stellt zu, sobald SMTP fertig ist — aber nicht
-        // zwingend, bevor die Antwort beim Client ist. Ein paar Versuche.
+        // GreenMail delivers as soon as SMTP is done — but not necessarily
+        // before the response has reached the client. A few attempts.
         let mut found = None;
         for _ in 0..20 {
-            core.sync(folder_id.clone()).await.expect("Abgleich");
+            core.sync(folder_id.clone()).await.expect("sync");
             let page = core
                 .threads(folder_id.clone(), None, 200)
                 .await
-                .expect("Liste");
+                .expect("list");
             found = page.rows.into_iter().find(|z| z.subject == subject);
             if found.is_some() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
-        let row = found.unwrap_or_else(|| panic!("Mail fehlt in {position}"));
+        let row = found.unwrap_or_else(|| panic!("mail missing in {position}"));
 
         let messages = core
             .thread(folder_id.clone(), row.thread_id.clone())
             .await
-            .expect("Gespräch");
+            .expect("thread");
         let attachments: Vec<_> = messages[0]
             .attachments
             .iter()
@@ -178,17 +178,17 @@ async fn own_files_arrive_and_are_in_sent() {
         let first = core
             .attachment(attachments[0].id.clone())
             .await
-            .expect("Anhang 1");
+            .expect("attachment 1");
         assert_eq!(first.media_type, "application/octet-stream", "{position}");
         assert!(
             first.content == binary,
-            "{position}: Binärdatei nicht byte-gleich"
+            "{position}: binary file not byte-identical"
         );
 
         let second = core
             .attachment(attachments[1].id.clone())
             .await
-            .expect("Anhang 2");
+            .expect("attachment 2");
         assert!(
             second.media_type.starts_with("text/plain"),
             "{position}: {}",
@@ -196,7 +196,7 @@ async fn own_files_arrive_and_are_in_sent() {
         );
         assert_eq!(
             second.content, text,
-            "{position}: Textdatei nicht byte-gleich"
+            "{position}: text file not byte-identical"
         );
         println!(
             "{position}: beide Anhänge byte-gleich ({} + {} Bytes)",

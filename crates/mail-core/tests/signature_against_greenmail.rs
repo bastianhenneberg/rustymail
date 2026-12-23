@@ -1,12 +1,11 @@
-//! HTML-Signatur mit Logo, gegen einen echten Server (#11448): einsetzen →
-//! als Entwurf ablegen → auf einem zweiten Gerät öffnen (Signatur nicht
-//! doppelt) → senden → im Eingang liegt `multipart/mixed` mit
-//! `alternative` + `related`, und die `cid:` im HTML passt zur Content-ID
-//! des Logos.
+//! HTML signature with logo, against a real server (#11448): insert → store
+//! as a draft → open on a second device (signature not doubled) → send → the
+//! inbox holds `multipart/mixed` with `alternative` + `related`, and the
+//! `cid:` in the HTML matches the logo's Content-ID.
 //!
-//! Benutzer `anhaenge` im GreenMail-Container (schreibt sich selbst). Die
-//! Rohfassungen landen zusätzlich als .eml in `RUSTYMAIL_EML_ABLAGE`, falls
-//! gesetzt — für den Gegentest in anderen Programmen.
+//! User `anhaenge` in the GreenMail container (writes to itself). The raw
+//! messages also land as .eml in `RUSTYMAIL_EML_ABLAGE`, if set — for the
+//! counter-test in other programs.
 //!
 //! ```sh
 //! RUSTYMAIL_EML_ABLAGE=/var/tmp/rm-signaturen-bilder \
@@ -25,8 +24,8 @@ use mail_proto::AccountBackend;
 const USERNAME: &str = "anhaenge";
 const LOGO: &[u8] = include_bytes!("data/signature-logo.png");
 
-/// So kommt eine Signatur aus einem Generator: Tabelle, Inline-Stile, ein
-/// Verweis — und hier dazu, was die Bereinigung entfernen muss.
+/// This is how a signature comes out of a generator: table, inline styles, a
+/// link — and here in addition what sanitizing has to remove.
 const SIGNATURE: &str = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;font-size:13px;color:#333">
 <tr><td style="padding-bottom:6px"><b style="font-size:15px;color:#16a085">Bastian Henneberg</b><br>Peppermint Digital</td></tr>
 <tr><td>Tel. 0421 123 456 · <a href="https://peppermint-digital.de" style="color:#16a085">peppermint-digital.de</a></td></tr>
@@ -65,7 +64,7 @@ struct Device {
 }
 
 async fn device() -> Device {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = Core::new(
         CoreConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
@@ -73,7 +72,7 @@ async fn device() -> Device {
         Arc::new(PocketKeyring::default()),
         Arc::new(Deaf),
     )
-    .expect("Kern");
+    .expect("core");
     let account_id = core
         .create_account(NewAccount {
             sender_name: Some("Bastian Henneberg".into()),
@@ -94,11 +93,11 @@ async fn device() -> Device {
             secret: "geheim".into(),
         })
         .await
-        .expect("anlegen");
+        .expect("create");
     let drafts = core
         .folders(account_id.clone())
         .await
-        .expect("Ordner")
+        .expect("folders")
         .into_iter()
         .find(|folder| folder.role == FolderRole::Drafts)
         .map(|folder| folder.id)
@@ -125,7 +124,10 @@ fn server() -> mail_proto::imap::ImapBackend {
 
 async fn at_server(path: &str, subject: &str) -> Vec<Vec<u8>> {
     let server = server();
-    let page = server.headers(path, None, u32::MAX).await.expect("Bestand");
+    let page = server
+        .headers(path, None, u32::MAX)
+        .await
+        .expect("contents");
     let mut found = Vec::new();
     for header in page.headers {
         if header.subject == subject {
@@ -133,7 +135,7 @@ async fn at_server(path: &str, subject: &str) -> Vec<Vec<u8>> {
                 server
                     .raw_message(path, &header.id)
                     .await
-                    .expect("Rohfassung"),
+                    .expect("raw message"),
             );
         }
     }
@@ -142,20 +144,20 @@ async fn at_server(path: &str, subject: &str) -> Vec<Vec<u8>> {
 
 fn save(name: &str, raw: &[u8]) {
     if let Ok(folder) = std::env::var("RUSTYMAIL_EML_ABLAGE") {
-        std::fs::create_dir_all(&folder).expect("Ablage");
+        std::fs::create_dir_all(&folder).expect("output folder");
         let path = std::path::Path::new(&folder).join(name);
-        std::fs::write(&path, raw).expect("schreiben");
+        std::fs::write(&path, raw).expect("write");
         println!("abgelegt: {}", path.display());
     }
 }
 
-/// Prüft den Aufbau und gibt die Content-ID des Logos zurück.
+/// Checks the structure and returns the logo's Content-ID.
 fn check_structure(raw: &[u8]) -> String {
     let source = String::from_utf8_lossy(raw);
     let position = |what: &str| {
         source
             .find(what)
-            .unwrap_or_else(|| panic!("{what} fehlt:\n{source}"))
+            .unwrap_or_else(|| panic!("{what} missing:\n{source}"))
     };
     let order = [
         position("Content-Type: multipart/mixed"),
@@ -168,19 +170,19 @@ fn check_structure(raw: &[u8]) -> String {
     ];
     assert!(
         order.windows(2).all(|pair| pair[0] < pair[1]),
-        "Aufbau: {order:?}\n{source}"
+        "structure: {order:?}\n{source}"
     );
 
     let message = mail_parser::MessageParser::default()
         .parse(raw)
-        .expect("zerlegbar");
+        .expect("parsable");
     let html = message.body_html(0).expect("HTML");
     let text = message.body_text(0).expect("Text");
     let logo = message
         .attachments()
         .find(|part| part.content_id().is_some())
-        .expect("Logo mit Content-ID");
-    assert_eq!(logo.decoded().as_ref(), LOGO, "Logo byte-gleich");
+        .expect("logo with Content-ID");
+    assert_eq!(logo.decoded().as_ref(), LOGO, "logo byte-identical");
     let cid = logo
         .content_id()
         .expect("cid")
@@ -188,26 +190,26 @@ fn check_structure(raw: &[u8]) -> String {
         .to_owned();
     assert!(
         html.contains(&format!("cid:{cid}")),
-        "cid passt nicht: {html}"
+        "cid does not match: {html}"
     );
-    // Auf schmalen Bildschirmen nicht breiter als die Mail (#11448).
+    // On narrow screens not wider than the mail (#11448).
     assert!(
         html.contains("max-width:100%;height:auto"),
-        "Logo ohne max-width: {html}"
+        "logo without max-width: {html}"
     );
     for gone in ["<script", "alert(", "onerror", "fremd.invalid"] {
-        assert!(!html.contains(gone), "{gone} im HTML: {html}");
+        assert!(!html.contains(gone), "{gone} in the HTML: {html}");
     }
     assert!(html.contains("Bastian Henneberg") && html.contains("Guten Tag,"));
     assert!(
         html.find("Guten Tag,").expect("Text") < html.find("Bastian Henneberg").expect("Sig"),
-        "Signatur unter dem Text"
+        "signature below the text"
     );
     assert!(
         text.contains("-- ") && text.contains("Bastian Henneberg"),
         "{text}"
     );
-    assert!(!text.contains('<'), "Textteil ohne Marken: {text}");
+    assert!(!text.contains('<'), "text part without tags: {text}");
     let pdf = message
         .attachments()
         .find(|part| part.attachment_name() == Some("angebot.pdf"))
@@ -222,7 +224,7 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
     let computer = device().await;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos();
     let subject = format!("Signatur mit Logo {now}");
 
@@ -232,7 +234,7 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
         .await
         .expect("HTML");
     assert_eq!(signature.kind, SignatureKind::Html);
-    assert_eq!(signature.remote_images, 1, "der Zähler ist fremd");
+    assert_eq!(signature.remote_images, 1, "the counter is remote");
     println!("Hinweise: {:?}", signature.hints);
     let signature = computer
         .core
@@ -246,33 +248,33 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
         )
         .await
         .expect("Logo");
-    // Den Zähler entfernt die Person, indem sie das HTML ohne ihn einsetzt —
-    // „Bilder übernehmen" würde ihn holen, und den gibt es nicht.
+    // The person removes the counter by inserting the HTML without it —
+    // "Bilder übernehmen" would fetch it, and it does not exist.
     let with_counter = signature.html.clone().expect("HTML");
     let start = with_counter
         .find(r#"<img src="https://fremd.invalid"#)
-        .expect("Zähler");
-    let end = start + with_counter[start..].find('>').expect("Ende") + 1;
+        .expect("counter");
+    let end = start + with_counter[start..].find('>').expect("end") + 1;
     let without_counter = format!("{}{}", &with_counter[..start], &with_counter[end..]);
     let signature = computer
         .core
         .set_html_signature(computer.account_id.clone(), without_counter)
         .await
-        .expect("HTML ohne Zähler");
+        .expect("HTML without counter");
     assert_eq!(signature.remote_images, 0, "{:?}", signature.html);
-    assert_eq!(signature.images.len(), 1, "das Logo bleibt");
+    assert_eq!(signature.images.len(), 1, "the logo stays");
     let adopted = computer
         .core
         .adopt_signature_images(computer.account_id.clone())
         .await
-        .expect("nichts zu holen");
+        .expect("nothing to fetch");
     assert_eq!(adopted.images.len(), 1);
 
     let template = computer
         .core
         .compose_template(computer.account_id.clone(), ComposeKind::New, None)
         .await
-        .expect("Vorlage");
+        .expect("template");
     assert!(template.html_signature);
     let content = DraftContent {
         account_id: computer.account_id.clone(),
@@ -291,7 +293,7 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
         .core
         .save_draft(id.clone(), 1, content.clone())
         .await
-        .expect("speichern");
+        .expect("save");
     computer
         .core
         .attach_to_draft(
@@ -303,45 +305,41 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
             }],
         )
         .await
-        .expect("anhängen");
+        .expect("attach");
     computer
         .core
         .sync_drafts(computer.account_id.clone())
         .await
-        .expect("ablegen");
+        .expect("store");
 
-    // Der Entwurf beim Server hat dieselbe Form wie die Mail.
+    // The draft at the server has the same shape as the mail.
     let drafts_path = computer
         .drafts
         .split_once('/')
         .map(|(_, path)| path.to_owned())
-        .expect("Pfad");
+        .expect("path");
     let draft = at_server(&drafts_path, &subject).await;
     assert_eq!(draft.len(), 1);
     check_structure(&draft[0]);
     save("signatur-entwurf.eml", &draft[0]);
 
-    // Ein zweites Gerät öffnet ihn: Text ohne Signatur, Signatur an, das
-    // Logo kein Anhang.
+    // A second device opens it: text without signature, signature on, the
+    // logo not an attachment.
     let phone = device().await;
-    phone
-        .core
-        .sync(phone.drafts.clone())
-        .await
-        .expect("Abgleich");
+    phone.core.sync(phone.drafts.clone()).await.expect("sync");
     let row = phone
         .core
         .drafts(phone.drafts.clone())
         .await
-        .expect("Liste")
+        .expect("list")
         .into_iter()
         .find(|row| row.subject == subject)
-        .expect("Entwurf auf dem Telefon");
+        .expect("draft on the phone");
     let pending = phone
         .core
         .open_draft(phone.drafts.clone(), row.thread_id)
         .await
-        .expect("öffnen");
+        .expect("open");
     assert_eq!(pending.content.text.trim_end(), content.text);
     assert!(pending.content.with_signature);
     assert!(!pending.loses_formatting);
@@ -357,9 +355,9 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
         .core
         .discard_draft(pending.id)
         .await
-        .expect("Telefon verwirft seine Kopie");
+        .expect("phone discards its copy");
 
-    computer.core.send_draft(id).await.expect("senden");
+    computer.core.send_draft(id).await.expect("send");
     let mut arrived = Vec::new();
     for _ in 0..40 {
         arrived = at_server("INBOX", &subject).await;
@@ -376,32 +374,32 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
     );
     save("signatur-mail.eml", &arrived[0]);
 
-    // Die Schnellantwort (`antworten`, ohne Entwurf) trägt die Signatur
-    // auch, mit dem Logo als Inline-Bild.
+    // The quick reply (`reply`, without a draft) carries the signature too,
+    // with the logo as an inline image.
     let inbox = computer
         .core
         .folders(computer.account_id.clone())
         .await
-        .expect("Ordner")
+        .expect("folders")
         .into_iter()
         .find(|folder| folder.role == FolderRole::Inbox)
-        .expect("Eingang")
+        .expect("inbox")
         .id;
-    computer.core.sync(inbox.clone()).await.expect("abgleichen");
+    computer.core.sync(inbox.clone()).await.expect("sync");
     let thread = computer
         .core
         .threads(inbox.clone(), None, 50)
         .await
-        .expect("Gespräche")
+        .expect("threads")
         .rows
         .into_iter()
         .find(|row| row.subject == subject)
-        .expect("das Gespräch");
+        .expect("the thread");
     computer
         .core
         .reply(inbox, thread.thread_id, "Danke, ist angekommen.".into())
         .await
-        .expect("antworten");
+        .expect("reply");
     let reply_subject = format!("Re: {subject}");
     let mut response = Vec::new();
     for _ in 0..40 {
@@ -411,16 +409,16 @@ async fn html_signature_with_logo_goes_as_draft_and_as_mail() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
-    assert_eq!(response.len(), 1, "die Antwort");
+    assert_eq!(response.len(), 1, "the reply");
     let source = String::from_utf8_lossy(&response[0]);
     assert!(source.contains("multipart/related"), "{source}");
     let message = mail_parser::MessageParser::default()
         .parse(&response[0])
-        .expect("zerlegbar");
+        .expect("parsable");
     let html = message.body_html(0).expect("HTML");
-    let own = html.find("Danke, ist angekommen.").expect("eigener Text");
-    let signature_text = html.find("Bastian Henneberg").expect("Signatur");
-    // `antworten` schickt den Text, wie er kommt — ohne Zitat.
+    let own = html.find("Danke, ist angekommen.").expect("own text");
+    let signature_text = html.find("Bastian Henneberg").expect("signature");
+    // `reply` sends the text as it comes — without a quote.
     assert!(own < signature_text, "{html}");
     assert_eq!(html.matches("data-rustymail-signatur").count(), 1, "{html}");
     let logo = message

@@ -1,9 +1,9 @@
-//! Konten anlegen, auflisten, entfernen.
+//! Create, list and remove accounts.
 //!
-//! Die Zugangsdaten sind hier in zwei Teile geschnitten, und das ist der
-//! wichtigste Satz dieser Datei: **`Verbindungsdaten` wandern in die
-//! Datenbank, das Geheimnis wandert in den Tresor.** Beides zusammen gibt es
-//! nur für die Dauer einer Verbindung, im Speicher, nie auf der Platte.
+//! The server access is cut in two here, and that is the most important
+//! sentence of this file: **`ConnectionSettings` go into the database, the
+//! secret goes into the keyring.** The two exist together only for the
+//! duration of a connection, in memory, never on disk.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,37 +29,37 @@ impl MailProtocol {
     pub(crate) fn from_text(text: &str) -> Self {
         match text {
             "jmap" => Self::Jmap,
-            // Unbekanntes als IMAP zu lesen ist die harmlosere Richtung: Ein
-            // IMAP-Versuch gegen einen JMAP-Server scheitert sichtbar, und
-            // niemand verliert dadurch Daten.
+            // Reading the unknown as IMAP is the more harmless direction: an
+            // IMAP attempt against a JMAP server fails visibly, and nobody
+            // loses data because of it.
             _ => Self::Imap,
         }
     }
 }
 
-/// Wie sich der Client ausweist.
+/// How the client identifies itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum AuthMethod {
     #[default]
     #[serde(rename = "Passwort")]
     Password,
-    /// SASL XOAUTH2 — das, was Gmail und Outlook verlangen. Steht auch ein
-    /// `anbieter` dabei, liegt im Tresor das Refresh-Token, und der Kern holt
-    /// sich damit Zugriffstoken; ohne gilt der Tresorinhalt als Token selbst.
+    /// SASL XOAUTH2 — what Gmail and Outlook require. If a `provider` is set
+    /// as well, the keyring holds the refresh token, and the core uses it to
+    /// fetch access tokens; without one, the keyring content is the token itself.
     XOauth2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum TlsMode {
-    /// Implizites TLS, der Regelfall (993 / 465).
+    /// Implicit TLS, the usual case (993 / 465).
     Tls,
-    /// Klartext mit anschließendem STARTTLS (143 / 587).
+    /// Plain text followed by STARTTLS (143 / 587).
     Starttls,
 }
 
-/// Alles, was zum Verbinden nötig ist — **außer** dem Geheimnis.
+/// Everything needed to connect — **except** the secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ConnectionSettings {
@@ -69,23 +69,23 @@ pub struct ConnectionSettings {
     pub username: String,
     #[serde(rename = "verschluesselung")]
     pub tls_mode: TlsMode,
-    /// Nur bei JMAP: die Adresse der Sitzungsressource.
+    /// JMAP only: the address of the session resource.
     #[serde(rename = "jmap_sitzung")]
     pub jmap_session: Option<String>,
-    /// Postausgang. Leer heisst: derselbe Rechner wie der Posteingang — das
-    /// stimmt bei manchen Anbietern und bei vielen nicht.
+    /// Outgoing server. Empty means: the same host as the incoming server —
+    /// that is true for some providers and not for many.
     ///
-    /// `serde(default)` ist Pflicht und kein Beiwerk: Die Verbindungsdaten
-    /// liegen als JSON in der Datenbank, und ein Konto, das vor dieser
-    /// Erweiterung angelegt wurde, hat das Feld nicht. Ohne Vorgabewert
-    /// liesse sich so ein Konto nicht mehr lesen — und zwar genau einmal,
-    /// beim ersten Start nach dem Update.
-    /// Passwort oder Zugriffstoken? Entscheidet, wie der Tresorinhalt
-    /// gelesen wird — und ob er ablaufen kann.
+    /// `serde(default)` is required, not decoration: the connection settings
+    /// are stored as JSON in the database, and an account created before
+    /// this extension does not have the field. Without a default such an
+    /// account could no longer be read — and exactly once, at the first
+    /// start after the update.
+    /// Password or access token? Decides how the keyring content is read —
+    /// and whether it can expire.
     #[serde(default, rename = "anmeldeart")]
     pub auth_method: AuthMethod,
-    /// Bei wem sich das Konto im Browser anmeldet. Gesetzt nur von
-    /// `Kern::anmeldung_abschliessen`.
+    /// With whom the account logs in in the browser. Set only by
+    /// `Core::finish_login`.
     #[serde(default, rename = "anbieter")]
     pub provider: Option<Provider>,
     #[serde(default)]
@@ -94,23 +94,23 @@ pub struct ConnectionSettings {
     pub smtp_port: Option<u16>,
 }
 
-/// Was die Oberfläche beim Anlegen übergibt. Das Geheimnis steht hier ein
-/// einziges Mal — danach existiert es nur noch im Tresor.
+/// What the UI passes when creating an account. The secret appears here a
+/// single time — afterwards it exists only in the keyring.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct NewAccount {
     pub label: String,
     pub address: String,
-    /// Der Name im „Von". Leer oder `None`: nur die Adresse.
+    /// The name in "Von". Empty or `None`: only the address.
     pub sender_name: Option<String>,
     pub protocol: MailProtocol,
     pub connection: ConnectionSettings,
     pub secret: String,
 }
 
-/// Was die Einstellungen eines Kontos zeigen — alles ausser dem Geheimnis.
-/// Das Passwort geht nie zurück an die Oberfläche: Was sie nicht hat, kann
-/// sie auch nicht versehentlich anzeigen oder protokollieren.
+/// What an account's settings show — everything except the secret.
+/// The password never goes back to the UI: what it does not have, it
+/// cannot accidentally display or log either.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct AccountSettings {
@@ -120,12 +120,12 @@ pub struct AccountSettings {
     pub sender_name: Option<String>,
     pub protocol: MailProtocol,
     pub connection: ConnectionSettings,
-    /// Klartext, ohne Trenner. Geändert wird sie mit `Kern::signatur_setzen`.
+    /// Plain text, without separator. It is changed with `Core::set_signature`.
     pub signature: Option<String>,
 }
 
-/// Eine Änderung an einem bestehenden Konto. `geheimnis: None` lässt das
-/// gespeicherte Passwort stehen.
+/// A change to an existing account. `secret: None` keeps the stored
+/// password.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct AccountChange {
@@ -137,17 +137,17 @@ pub struct AccountChange {
     pub secret: Option<String>,
 }
 
-/// Ein leerer Name zählt als keiner.
+/// An empty name counts as none.
 pub(crate) fn name_or_none(name: Option<String>) -> Option<String> {
     name.map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
 }
 
-/// Der Name, unter dem das Geheimnis eines Kontos im Tresor liegt.
+/// The name under which an account's secret is stored in the keyring.
 ///
-/// Als Funktion und nicht als Zeichenkette an drei Stellen: Beim Entfernen
-/// muss derselbe Name entstehen wie beim Anlegen, sonst bleibt ein Eintrag im
-/// Schlüsselbund des Benutzers zurück, den niemand mehr zuordnen kann.
+/// A function and not a string in three places: removing must produce the
+/// same name as creating, otherwise an entry stays behind in the user's
+/// keyring that nobody can attribute any more.
 pub(crate) fn keyring_id(account_id: &str) -> String {
     format!("konto:{account_id}:zugang")
 }

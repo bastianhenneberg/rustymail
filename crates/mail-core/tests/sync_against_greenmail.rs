@@ -1,12 +1,12 @@
-//! Der Abgleich gegen einen echten IMAP-Server — Benutzer `abgleich` im
-//! GreenMail-Container, damit kein anderer Test dieselbe Post verbraucht.
+//! The sync against a real IMAP server — user `abgleich` in the GreenMail
+//! container, so that no other test uses up the same mail.
 //!
 //! ```sh
 //! cargo test -p mail-core --test sync_against_greenmail -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! `--test-threads=1`, weil beide Tests denselben Eingang benutzen: Die
-//! Messung zählt mit, was der andere Test gerade einliefert.
+//! `--test-threads=1`, because both tests use the same inbox: the
+//! measurement would count what the other test is delivering right now.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -39,7 +39,7 @@ impl Keyring for PocketKeyring {
     }
 }
 
-/// Merkt sich, wie viele Kopfzeilen der letzte Abgleich geholt hat.
+/// Remembers how many headers the last sync fetched.
 #[derive(Default)]
 struct Counter {
     newest_last: Mutex<Option<u32>>,
@@ -63,7 +63,7 @@ fn build_core(dir: &tempfile::TempDir, counter: Arc<Counter>) -> Arc<Core> {
         Arc::new(PocketKeyring::default()),
         counter,
     )
-    .expect("Kern")
+    .expect("core")
 }
 
 fn draft() -> NewAccount {
@@ -87,8 +87,8 @@ fn draft() -> NewAccount {
     }
 }
 
-/// Eine eigene Verbindung neben dem Kern — sie spielt „das Telefon", das
-/// auf dem Server etwas ändert, während der Rechner nichts davon weiss.
+/// A connection of its own beside the core — it plays "the phone" that
+/// changes something on the server while the computer knows nothing of it.
 fn other_device() -> mail_proto::imap::ImapBackend {
     mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
@@ -113,14 +113,14 @@ fn raw_mail(tag: &str, subject: &str) -> String {
     )
 }
 
-/// Füllt den Eingang auf mindestens `mindestens` Nachrichten. Läuft der Test
-/// ein zweites Mal, ist nichts mehr zu tun.
+/// Fills the inbox up to at least `at_least` messages. If the test runs a
+/// second time, there is nothing left to do.
 async fn fill_inbox(at_least: usize) {
     let device = other_device();
     let existing = device
         .headers("INBOX", None, u32::MAX)
         .await
-        .expect("Bestand lesen")
+        .expect("read contents")
         .headers
         .len();
     for number in existing..at_least {
@@ -131,7 +131,7 @@ async fn fill_inbox(at_least: usize) {
         device
             .append("INBOX", raw.as_bytes(), 1_765_706_400_000, &[])
             .await
-            .expect("einliefern");
+            .expect("deliver");
     }
 }
 
@@ -140,40 +140,40 @@ fn median(mut values: Vec<f64>) -> f64 {
     values[values.len() / 2]
 }
 
-/// Was ein Abgleich kostet, bei dem sich nichts geändert hat.
+/// What a sync costs in which nothing has changed.
 ///
-/// Gemessen wird der fünfte bis vierzehnte Abgleich: Der erste liest den
-/// Ordner überhaupt erst ein, und die gemerkte Verbindung soll stehen —
-/// sonst misst man die TLS-Anmeldung und nicht den Abgleich.
+/// The fifth to fourteenth syncs are measured: the first one reads the
+/// folder in for the first time, and the remembered connection should be
+/// up — otherwise one measures the TLS login and not the sync.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn measure_sync_without_change() {
     fill_inbox(500).await;
 
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let counter = Arc::new(Counter::default());
     let core = build_core(&dir, counter.clone());
-    let id = core.create_account(draft()).await.expect("anlegen");
-    let folder = core.folders(id).await.expect("Ordner");
+    let id = core.create_account(draft()).await.expect("create");
+    let folder = core.folders(id).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
 
     let start = Instant::now();
-    core.sync(inbox.id.clone()).await.expect("erster Abgleich");
+    core.sync(inbox.id.clone()).await.expect("first sync");
     let first_ms = start.elapsed().as_secs_f64() * 1000.0;
     let first_headers = counter.newest_last.lock().unwrap().unwrap_or(0);
 
     for _ in 0..3 {
-        core.sync(inbox.id.clone()).await.expect("Vorlauf");
+        core.sync(inbox.id.clone()).await.expect("warm-up");
     }
 
     let mut durations = Vec::new();
     let mut headers = Vec::new();
     for _ in 0..10 {
         let start = Instant::now();
-        core.sync(inbox.id.clone()).await.expect("Abgleich");
+        core.sync(inbox.id.clone()).await.expect("sync");
         durations.push(start.elapsed().as_secs_f64() * 1000.0);
         headers.push(counter.newest_last.lock().unwrap().unwrap_or(0));
     }
@@ -188,15 +188,15 @@ async fn measure_sync_without_change() {
     );
 }
 
-/// Was die Datenbank über eine Nachricht weiss: (gelesen, markiert), oder
-/// `None`, wenn sie dort nicht steht. Direkt aus der Datei gelesen — die
-/// Gesprächsliste fasst zusammen und könnte einen Fehler verdecken.
+/// What the database knows about a message: (seen, flagged), or `None` if
+/// it is not there. Read directly from the file — the thread list
+/// aggregates and could hide an error.
 fn in_the_database(
     dir: &tempfile::TempDir,
     folder_id: &str,
     id: &str,
 ) -> (Option<(bool, bool)>, usize) {
-    let store = mail_store::Store::open(&dir.path().join("postfach.sqlite3")).expect("Datenbank");
+    let store = mail_store::Store::open(&dir.path().join("postfach.sqlite3")).expect("database");
     let row = store
         .connection()
         .query_row(
@@ -206,39 +206,39 @@ fn in_the_database(
             |z| Ok((z.get::<_, bool>(0)?, z.get::<_, bool>(1)?)),
         )
         .ok();
-    let count = store.server_ids(folder_id).expect("Kennungen").len();
+    let count = store.server_ids(folder_id).expect("ids").len();
     (row, count)
 }
 
-/// Neu, Flagge, gelöscht — jedes Mal auf einem „anderen Gerät" ausgelöst,
-/// jedes Mal danach ein Abgleich, jedes Mal die Datenbank geprüft. Und
-/// jedes Mal gezählt, wie viele Kopfzeilen über die Leitung gingen: Der
-/// Test soll rot werden, wenn der Abgleich still wieder alles holt.
+/// New, flag, deleted — each time triggered on an "other device", each
+/// time followed by a sync, each time the database checked. And each time
+/// counted how many headers went over the wire: the test should turn red
+/// if the sync silently fetches everything again.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn new_flag_deleted_arrive() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let counter = Arc::new(Counter::default());
     let core = build_core(&dir, counter.clone());
-    let id = core.create_account(draft()).await.expect("anlegen");
-    let folder = core.folders(id).await.expect("Ordner");
+    let id = core.create_account(draft()).await.expect("create");
+    let folder = core.folders(id).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
     let device = other_device();
 
-    // Den Eingang nicht leer lassen: Ohne bekannte Nachrichten nimmt der
-    // Abgleich zu Recht den vollen Weg, und der Test prüfte nichts.
+    // Do not leave the inbox empty: without known messages the sync rightly
+    // takes the full path, and the test would check nothing.
     fill_inbox(3).await;
-    core.sync(inbox.id.clone()).await.expect("erster Abgleich");
+    core.sync(inbox.id.clone()).await.expect("first sync");
     let new_ones = || counter.newest_last.lock().unwrap().unwrap_or(u32::MAX);
 
-    // Ruhe: nichts geändert, keine Kopfzeile.
-    core.sync(inbox.id.clone()).await.expect("ruhiger Abgleich");
-    assert_eq!(new_ones(), 0, "ohne Änderung wurden Kopfzeilen geholt");
+    // Quiet: nothing changed, no header.
+    core.sync(inbox.id.clone()).await.expect("quiet sync");
+    assert_eq!(new_ones(), 0, "headers were fetched without a change");
 
-    // 1. Neu.
+    // 1. New.
     let tag = format!(
         "probe-{}",
         std::time::SystemTime::now()
@@ -255,30 +255,28 @@ async fn new_flag_deleted_arrive() {
             &[],
         )
         .await
-        .expect("einliefern");
+        .expect("deliver");
     let newest = device
         .headers("INBOX", None, 1)
         .await
-        .expect("Kopfzeilen")
+        .expect("headers")
         .headers
         .remove(0);
-    assert_eq!(newest.subject, subject, "die Probe ist nicht die neueste");
+    assert_eq!(newest.subject, subject, "the probe is not the newest");
     let uid = newest.id;
 
     let (_, count_before) = in_the_database(&dir, &inbox.id, &uid);
-    core.sync(inbox.id.clone())
-        .await
-        .expect("Abgleich nach neu");
-    assert_eq!(new_ones(), 1, "für eine neue Mail genau eine Kopfzeile");
+    core.sync(inbox.id.clone()).await.expect("sync after new");
+    assert_eq!(new_ones(), 1, "exactly one header for one new mail");
     let (row, count) = in_the_database(&dir, &inbox.id, &uid);
     assert_eq!(
         row,
         Some((false, false)),
-        "die neue Mail fehlt oder ist schon gelesen"
+        "the new mail is missing or already seen"
     );
     assert_eq!(count, count_before + 1);
 
-    // 2. Flagge — gelesen und markiert, auf dem anderen Gerät.
+    // 2. Flag — seen and flagged, on the other device.
     device
         .set_flags(
             "INBOX",
@@ -287,88 +285,79 @@ async fn new_flag_deleted_arrive() {
             &[],
         )
         .await
-        .expect("Flaggen setzen");
-    core.sync(inbox.id.clone())
-        .await
-        .expect("Abgleich nach Flagge");
-    assert_eq!(new_ones(), 0, "eine Flagge darf keine Kopfzeilen kosten");
+        .expect("set flags");
+    core.sync(inbox.id.clone()).await.expect("sync after flag");
+    assert_eq!(new_ones(), 0, "a flag must not cost any headers");
     let (row, count_after_flag) = in_the_database(&dir, &inbox.id, &uid);
-    assert_eq!(row, Some((true, true)), "die Flaggen sind nicht angekommen");
+    assert_eq!(row, Some((true, true)), "the flags have not arrived");
     assert_eq!(count_after_flag, count);
 
-    // Und die Oberfläche sieht es auch.
+    // And the UI sees it too.
     let list = core
         .threads(inbox.id.clone(), None, 1000)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = list
         .rows
         .iter()
         .find(|row| row.subject == subject)
-        .expect("die Probe fehlt in der Liste");
+        .expect("the probe is missing from the list");
     assert!(
         !listed_thread.unread && listed_thread.flagged,
-        "Liste: {listed_thread:?}"
+        "list: {listed_thread:?}"
     );
 
-    // Flagge wieder weg.
+    // Flag gone again.
     device
         .set_flags("INBOX", &uid, &[], &[mail_proto::Flag::Flagged])
         .await
-        .expect("Flagge löschen");
+        .expect("delete flag");
     core.sync(inbox.id.clone())
         .await
-        .expect("Abgleich nach Entmarkieren");
+        .expect("sync after unflagging");
     let (row, _) = in_the_database(&dir, &inbox.id, &uid);
-    assert_eq!(
-        row,
-        Some((true, false)),
-        "das Entmarkieren ist nicht angekommen"
-    );
+    assert_eq!(row, Some((true, false)), "the unflagging has not arrived");
 
-    // 3. Gelöscht (EXPUNGE auf dem anderen Gerät).
+    // 3. Deleted (EXPUNGE on the other device).
     device
         .set_flags("INBOX", &uid, &[mail_proto::Flag::Deleted], &[])
         .await
-        .expect("als gelöscht markieren");
+        .expect("mark as deleted");
     device.sweep("INBOX").await.expect("EXPUNGE");
     core.sync(inbox.id.clone())
         .await
-        .expect("Abgleich nach Löschen");
-    assert_eq!(new_ones(), 0, "ein Löschen darf keine Kopfzeilen kosten");
+        .expect("sync after deleting");
+    assert_eq!(new_ones(), 0, "a deletion must not cost any headers");
     let (row, count_after) = in_the_database(&dir, &inbox.id, &uid);
-    assert_eq!(row, None, "die gelöschte Mail steht noch in der Datenbank");
+    assert_eq!(row, None, "the deleted mail is still in the database");
     assert_eq!(count_after, count - 1);
 }
 
-/// Auf einem anderen Gerät verschoben: Im Quellordner ist die Mail danach
-/// weg, im Zielordner da — beides über den kurzen Weg, ohne die alten
-/// Kopfzeilen neu zu holen.
+/// Moved on another device: afterwards the mail is gone from the source
+/// folder and there in the target folder — both via the short path,
+/// without fetching the old headers again.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn moved_on_the_server_arrives() {
     let device = other_device();
-    device
-        .create_folder("Ablage")
-        .await
-        .expect("Ablage anlegen");
+    device.create_folder("Ablage").await.expect("create Ablage");
     fill_inbox(3).await;
 
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let counter = Arc::new(Counter::default());
     let core = build_core(&dir, counter.clone());
-    let id = core.create_account(draft()).await.expect("anlegen");
-    let folder = core.folders(id).await.expect("Ordner");
+    let id = core.create_account(draft()).await.expect("create");
+    let folder = core.folders(id).await.expect("folders");
     let find = |path: &str| {
         folder
             .iter()
             .find(|o| o.path.eq_ignore_ascii_case(path))
-            .unwrap_or_else(|| panic!("{path} fehlt"))
+            .unwrap_or_else(|| panic!("{path} missing"))
             .id
             .clone()
     };
     let (inbox, sent_copy) = (find("INBOX"), find("Ablage"));
-    core.sync(inbox.clone()).await.expect("Eingang");
+    core.sync(inbox.clone()).await.expect("inbox");
     core.sync(sent_copy.clone()).await.expect("Ablage");
     let new_ones = || counter.newest_last.lock().unwrap().unwrap_or(u32::MAX);
 
@@ -388,62 +377,62 @@ async fn moved_on_the_server_arrives() {
             &[],
         )
         .await
-        .expect("einliefern");
+        .expect("deliver");
     let uid = device
         .headers("INBOX", None, 1)
         .await
-        .expect("Kopfzeilen")
+        .expect("headers")
         .headers
         .remove(0)
         .id;
-    core.sync(inbox.clone()).await.expect("Eingang nach neu");
+    core.sync(inbox.clone()).await.expect("inbox after new");
     assert_eq!(in_the_database(&dir, &inbox, &uid).0, Some((false, false)));
 
     device
         .move_message("INBOX", &uid, "Ablage")
         .await
-        .expect("verschieben");
+        .expect("move");
 
-    core.sync(inbox.clone()).await.expect("Eingang nach Umzug");
+    core.sync(inbox.clone()).await.expect("inbox after move");
     assert_eq!(
         new_ones(),
         0,
-        "ein Umzug darf im Quellordner keine Kopfzeilen kosten"
+        "a move must not cost any headers in the source folder"
     );
     assert_eq!(
         in_the_database(&dir, &inbox, &uid).0,
         None,
-        "die verschobene Mail steht noch im Eingang"
+        "the moved mail is still in the inbox"
     );
 
     core.sync(sent_copy.clone())
         .await
-        .expect("Ablage nach Umzug");
-    assert_eq!(new_ones(), 1, "im Zielordner genau eine neue Kopfzeile");
+        .expect("Ablage after move");
+    assert_eq!(new_ones(), 1, "exactly one new header in the target folder");
     let list = core
         .threads(sent_copy.clone(), None, 1000)
         .await
-        .expect("Liste");
+        .expect("list");
     assert!(
         list.rows.iter().any(|row| row.subject == subject),
-        "die verschobene Mail fehlt in der Ablage"
+        "the moved mail is missing from Ablage"
     );
 }
 
-/// Ein Gespräch mit zwei ungelesenen Nachrichten, von denen eine aufgeklappt
-/// wird: Nur sie ist danach gelesen — hier UND auf dem Server, sonst stünde
-/// sie auf dem Telefon weiter als ungelesen da. Die andere bleibt es.
+/// A thread with two unread messages, one of which is expanded: only that
+/// one is seen afterwards — here AND on the server, otherwise it would
+/// still show as unread on the phone. The other one stays unread.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn a_read_message_reaches_the_server_on_its_own() {
     fill_inbox(3).await;
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir, Arc::new(Counter::default()));
-    let id = core.create_account(draft()).await.expect("anlegen");
+    let id = core.create_account(draft()).await.expect("create");
     let inbox = core
         .folders(id.clone())
         .await
-        .expect("Ordner")
+        .expect("folders")
         .into_iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX")
@@ -468,27 +457,27 @@ async fn a_read_message_reaches_the_server_on_its_own() {
         device
             .append("INBOX", raw.as_bytes(), 1_765_710_000_000, &[])
             .await
-            .expect("einliefern");
+            .expect("deliver");
     }
 
-    core.sync(inbox.clone()).await.expect("Abgleich");
+    core.sync(inbox.clone()).await.expect("sync");
     let listed_thread = core
         .threads(inbox.clone(), None, 1000)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .into_iter()
         .find(|row| row.subject.contains(&subject))
-        .expect("die Probe fehlt in der Liste")
+        .expect("the probe is missing from the list")
         .thread_id;
     let thread = core
         .thread(inbox.clone(), listed_thread.clone())
         .await
-        .expect("Gespräch");
+        .expect("thread");
     assert_eq!(thread.len(), 2);
     assert!(
         thread.iter().all(|message| message.unread),
-        "das Holen der Texte hat etwas als gelesen gesetzt"
+        "fetching the texts set something as seen"
     );
 
     core.set_messages_seen(
@@ -498,14 +487,14 @@ async fn a_read_message_reaches_the_server_on_its_own() {
         true,
     )
     .await
-    .expect("gelesen setzen");
-    assert_eq!(core.pending_jobs(id).await.expect("offen"), 0);
+    .expect("set seen");
+    assert_eq!(core.pending_jobs(id).await.expect("pending"), 0);
 
     let seen_on_the_server = || async {
         let mut page = device
             .headers("INBOX", None, 2)
             .await
-            .expect("Kopfzeilen")
+            .expect("headers")
             .headers;
         page.sort_by_key(|header| header.subject.starts_with("Re:"));
         assert!(page.iter().all(|header| header.subject.contains(&subject)));
@@ -515,28 +504,28 @@ async fn a_read_message_reaches_the_server_on_its_own() {
     };
     assert_eq!(seen_on_the_server().await, [false, true]);
 
-    // Und nach dem nächsten Abgleich steht es hier noch genauso.
-    core.sync(inbox.clone()).await.expect("Abgleich");
+    // And after the next sync it is still exactly the same here.
+    core.sync(inbox.clone()).await.expect("sync");
     let after: Vec<bool> = core
         .thread(inbox, listed_thread)
         .await
-        .expect("Gespräch")
+        .expect("thread")
         .iter()
         .map(|message| message.unread)
         .collect();
     assert_eq!(after, [true, false]);
 
-    // Aufräumen, damit der nächste Lauf nicht mehr Post vorfindet.
+    // Clean up, so that the next run does not find more mail.
     for header in device
         .headers("INBOX", None, 2)
         .await
-        .expect("Kopfzeilen")
+        .expect("headers")
         .headers
     {
         device
             .set_flags("INBOX", &header.id, &[mail_proto::Flag::Deleted], &[])
             .await
-            .expect("als gelöscht markieren");
+            .expect("mark as deleted");
     }
     device.sweep("INBOX").await.expect("EXPUNGE");
 }

@@ -1,81 +1,83 @@
-//! Neue Post, ohne dass jemand klickt.
+//! New mail without anyone clicking.
 //!
-//! Ein Beobachter je Konto hält den Eingang frisch und, seltener, die
-//! übrigen Ordner. Er hört auf die Klingel des Servers (IMAP IDLE, JMAP-Push)
-//! und fragt im Takt nach, wo keine Klingel läutet. Was er findet, geht den
-//! gewöhnlichen Weg: `Kern::abgleichen` schreibt es in den Bestand und meldet
-//! `AbgleichFertig` an den Hörer der Oberfläche.
+//! One watcher per account keeps the inbox fresh and, less often, the other
+//! folders. It listens to the server's notifier (IMAP IDLE, JMAP push) and
+//! polls on a schedule where no notifier rings. What it finds goes the
+//! ordinary way: `Core::sync` writes it into the contents and reports
+//! `SyncFinished` to the UI's listener.
 //!
-//! **Die Plattform startet und stoppt ihn.** Auf dem Desktop läuft er, solange
-//! das Fenster offen ist. iOS und Android lassen eine App im Hintergrund
-//! keine Verbindung offen halten; dort beendet die Hülle die `Beobachtung`,
-//! wenn die App in den Hintergrund geht, und startet sie beim Zurückkommen
-//! neu (Push über APNs/FCM ist ein eigener Auftrag). Android lässt sie
-//! weiterlaufen, solange Benachrichtigungen an sind — bis das System dem
-//! Prozess das Netz sperrt (ab Android 15 nach Sekunden, `docs/MOBIL.md`). Deshalb trägt der
-//! Beobachter keinen Zustand, der ein Beenden überdauern müsste: Neu
-//! gestartet, gleicht er einmal ab und hört dann wieder zu.
+//! **The platform starts and stops it.** On the desktop it runs as long as
+//! the window is open. iOS and Android do not let an app in the background
+//! keep a connection open; there the shell ends the `Watch` when the app
+//! goes into the background, and starts it again when it comes back (push
+//! via APNs/FCM is a separate task). Android lets it keep running as long as
+//! notifications are on — until the system cuts the process off from the
+//! network (from Android 15 after seconds, `docs/MOBIL.md`). That is why the
+//! watcher carries no state that would have to survive being ended: started
+//! anew, it syncs once and then listens again.
 //!
-//! **Die Takte.**
-//! - Gezeigter Ordner und — ohne Klingel — Eingang: **60 s.** Eine Minute ist
-//!   die Wartezeit, die man bei Post noch als „gleich" erlebt. Kürzer brächte
-//!   bei einem ruhigen Postfach nur Anfragen ohne Ergebnis: Ein Abgleich ohne
-//!   Änderung kostet seit #11388 eine kleine Anfrage (Stalwart ~20 ms), aber
-//!   jede Anfrage weckt Funk und Server.
-//! - Alle übrigen schon einmal abgeglichenen Ordner: **5 min.** In sie fällt
-//!   neue Post nur über Serverregeln, und für ihre Zähler in der Seitenleiste
-//!   reichen Minuten. Je Ordner ist es eine Anfrage — bei zwanzig Ordnern im
-//!   Minutentakt wären das zwanzig in der Minute für fast nie etwas.
-//! - Mit Klingel bekommt der Eingang, solange er nicht auf dem Schirm ist,
-//!   statt des Takts alle **25 min** eine Sicherheitsfrage — im selben Zug,
-//!   in dem das IDLE vor den 30 Minuten erneuert wird, nach denen ein Server
-//!   es verwerfen darf (RFC 2177). Ist er auf dem Schirm, bleibt es beim
-//!   Minutentakt: Die Klingel bringt neue Post in Sekunden, aber nicht jeder
-//!   Server meldet im IDLE, was ein anderes Gerät an Flaggen ändert
-//!   (GreenMail nicht, gemessen am 14.12.2026).
+//! **The intervals.**
+//! - Shown folder and — without a notifier — inbox: **60 s.** A minute is
+//!   the wait that one still experiences as "right away" for mail. Shorter
+//!   would only bring requests without result for a quiet mailbox: since
+//!   #11388 a sync without change costs one small request (Stalwart ~20 ms),
+//!   but every request wakes the radio and the server.
+//! - All other folders synced at least once: **5 min.** New mail only lands
+//!   in them through server rules, and minutes are enough for their counters
+//!   in the sidebar. It is one request per folder — with twenty folders on a
+//!   one-minute interval that would be twenty a minute for almost never
+//!   anything.
+//! - With a notifier, the inbox, as long as it is not on screen, gets a
+//!   safety check every **25 min** instead of the interval — in the same go
+//!   in which the IDLE is renewed before the 30 minutes after which a server
+//!   may drop it (RFC 2177). If it is on screen, the one-minute interval
+//!   stays: the notifier brings new mail in seconds, but not every server
+//!   reports in IDLE what another device changes in flags (GreenMail does
+//!   not, measured on 2026-12-14).
 //!
-//! **Schlaf.** Schläft der Rechner, stirbt die Verbindung der Klingel oft
-//! still — sie wartet dann auf ein IDLE, das niemand mehr bedient. Der
-//! Beobachter vergleicht deshalb alle 15 s die Wanduhr mit der monotonen Uhr
-//! (die im Schlaf steht). Springt die Wanduhr, war der Rechner weg: Klingel
-//! neu, alles sofort abgleichen. `anstossen` tut das Zweite auf Zuruf der
-//! Plattform (Fenster wieder vorn, App im Vordergrund).
+//! **Sleep.** When the computer sleeps, the notifier's connection often dies
+//! silently — it then waits for an IDLE that nobody serves any more. The
+//! watcher therefore compares the wall clock with the monotonic clock
+//! (which stands still during sleep) every 15 s. If the wall clock jumps,
+//! the computer was away: new notifier, sync everything at once. `nudge`
+//! does the second part when the platform calls for it (window in front
+//! again, app in the foreground).
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use mail_proto::{Notifier, Notice};
+use mail_proto::{Notice, Notifier};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::error::Result;
 
-/// Wie oft was geschieht. Eigene Struktur, damit Tests mit Millisekunden
-/// arbeiten können statt mit Minuten.
+/// How often what happens. A struct of its own, so that tests can work with
+/// milliseconds instead of minutes.
 #[derive(Debug, Clone)]
 pub(crate) struct Intervals {
-    /// Gezeigter Ordner, und der Eingang, wenn keine Klingel läutet.
+    /// Shown folder, and the inbox when no notifier rings.
     pub shown: Duration,
-    /// Die übrigen abgeglichenen Ordner.
+    /// The other synced folders.
     pub others: Duration,
-    /// Höchste Wartezeit eines IDLE, danach wird es erneuert; zugleich die
-    /// Sicherheitsfrage am Eingang trotz Klingel.
+    /// Longest wait of an IDLE, after which it is renewed; also the safety
+    /// check on the inbox despite a notifier.
     pub renew: Duration,
-    /// Wie oft auf einen Sprung der Wanduhr (Schlaf) geprüft wird.
+    /// How often a jump of the wall clock (sleep) is checked for.
     pub check_awake: Duration,
-    /// Ab so viel Vorsprung der Wanduhr gilt der Rechner als aufgewacht.
+    /// From this much lead of the wall clock the computer counts as woken up.
     pub jump_from: Duration,
-    /// Wartezeit nach dem ersten gescheiterten Versuch, eine Klingel zu
-    /// bekommen; danach verdoppelt bis `rueckoff_hoechstens`.
+    /// Wait after the first failed attempt to get a notifier; then doubled
+    /// up to `backoff_max`.
     pub backoff_start: Duration,
     pub backoff_max: Duration,
-    /// Eine Klingel, die so kurz lebte, zählt als gescheiterter Versuch —
-    /// sonst baut ein Server, der jede neue Verbindung gleich wieder kappt,
-    /// eine Anmeldeschleife ohne Pause.
+    /// A notifier that lived this briefly counts as a failed attempt —
+    /// otherwise a server that drops every new connection right away builds
+    /// a login loop without a pause.
     pub short_lived: Duration,
-    /// Überhaupt nach einer Klingel fragen. Aus nur in Tests, die den Takt
-    /// prüfen.
+    /// Ask for a notifier at all. Off only in tests that check the
+    /// interval.
     pub push: bool,
 }
 
@@ -101,8 +103,8 @@ enum Command {
     Stop,
 }
 
-/// Ein laufender Beobachter. Fällt der letzte Verweis darauf, endet er —
-/// eine vergessene Beobachtung hält keine Verbindung offen.
+/// A running watcher. When the last reference to it is dropped, it ends —
+/// a forgotten watch keeps no connection open.
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct Watch {
     commands: mpsc::UnboundedSender<Command>,
@@ -110,32 +112,32 @@ pub struct Watch {
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
 impl Watch {
-    /// Welcher Ordner gerade auf dem Schirm ist. Er wird im kurzen Takt
-    /// nachgefragt, auch wenn er nicht der Eingang ist. `None`: keiner.
+    /// Which folder is on screen right now. It is polled on the short
+    /// interval, even if it is not the inbox. `None`: none.
     pub fn show_folder(&self, folder_id: Option<String>) {
         let _ = self.commands.send(Command::Show(folder_id));
     }
 
-    /// Jetzt abgleichen, statt auf den Takt zu warten — wenn das Fenster
-    /// wieder vorn ist oder die App in den Vordergrund kommt.
+    /// Sync now instead of waiting for the interval — when the window is in
+    /// front again or the app comes into the foreground.
     pub fn nudge(&self) {
         let _ = self.commands.send(Command::Nudge);
     }
 
-    /// Beenden und die Verbindung der Klingel schliessen. Auf Mobil, bevor
-    /// die App in den Hintergrund geht. Danach tut die Beobachtung nichts mehr.
+    /// End and close the notifier's connection. On mobile, before the app
+    /// goes into the background. After that the watch does nothing more.
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }
 }
 
-/// Was der Beobachter vom Kern braucht. Ein eigenes Merkmal, damit sich die
-/// Ablaufregeln ohne Server und ohne Minuten prüfen lassen.
+/// What the watcher needs from the core. A trait of its own, so that the
+/// scheduling rules can be tested without a server and without minutes.
 #[async_trait]
 pub(crate) trait PostOffice: Send + Sync {
-    /// Gibt es den Kern noch? Wenn nicht, endet der Beobachter.
+    /// Does the core still exist? If not, the watcher ends.
     fn is_alive(&self) -> bool;
-    /// Kennung und Serverpfad des Eingangs.
+    /// Id and server path of the inbox.
     async fn inbox(&self) -> Result<(String, String)>;
     async fn notifier(&self, path: &str) -> Result<Option<Box<dyn Notifier>>>;
     async fn sync(&self, folder_id: &str) -> Result<()>;
@@ -148,8 +150,8 @@ pub(crate) fn start(post_office: Arc<dyn PostOffice>, intervals: Intervals) -> W
     Watch { commands }
 }
 
-/// Merkt, ob der Rechner geschlafen hat: Im Schlaf steht die monotone Uhr,
-/// die Wanduhr läuft weiter.
+/// Notices whether the computer has slept: during sleep the monotonic clock
+/// stands still, the wall clock keeps running.
 struct Clock {
     wall: SystemTime,
     monotonic: Instant,
@@ -176,8 +178,8 @@ impl Clock {
     }
 }
 
-/// Ob die Wanduhr der monotonen um mehr als `ab` vorausgelaufen ist. Eine
-/// Wanduhr, die zurückspringt (Zeitabgleich), ist kein Schlaf.
+/// Whether the wall clock has run ahead of the monotonic one by more than
+/// `since`. A wall clock that jumps back (time sync) is not sleep.
 fn sleep_jump(wall: Duration, monotonic: Duration, since: Duration) -> bool {
     wall > monotonic + since
 }
@@ -212,8 +214,8 @@ impl WatcherState {
             push_possible: intervals.push,
             notifier_attempt: now,
             failed_attempts: 0,
-            // Beim Start einmal alles: Seit dem letzten Lauf kann überall
-            // etwas gekommen sein.
+            // Everything once at startup: since the last run something may
+            // have arrived anywhere.
             inbox_due: now,
             shown_due: now + intervals.shown,
             others_due: now,
@@ -243,18 +245,17 @@ impl WatcherState {
         self.inbox.as_ref().map(|(id, _)| id.as_str())
     }
 
-    /// Der gezeigte Ordner, wenn er nicht der Eingang ist.
+    /// The shown folder, if it is not the inbox.
     fn shown_own(&self) -> Option<&str> {
         self.shown
             .as_deref()
             .filter(|shown| Some(*shown) != self.inbox_id())
     }
 
-    /// Mit Klingel braucht der Eingang keinen Takt — ausser er ist auf dem
-    /// Schirm. Nicht jeder Server meldet im IDLE, was ein anderes Gerät an
-    /// Flaggen ändert (GreenMail etwa nicht, gemessen am 14.12.2026); das
-    /// „gelesen" vom Telefon soll in der offenen Liste trotzdem binnen einer
-    /// Minute ankommen.
+    /// With a notifier the inbox needs no interval — unless it is on screen.
+    /// Not every server reports in IDLE what another device changes in flags
+    /// (GreenMail for one does not, measured on 2026-12-14); the "seen" from
+    /// the phone should still arrive in the open list within a minute.
     fn inbox_interval(&self, has_notifier: bool) -> Duration {
         let shown = self.shown.is_some() && self.shown.as_deref() == self.inbox_id();
         if has_notifier && !shown {
@@ -309,18 +310,18 @@ impl WatcherState {
                         }
                     }
                 }
-                Err(error) => tracing::debug!(%error, "Ordnerliste für den Takt fehlt"),
+                Err(error) => tracing::debug!(%error, "folder list for the interval missing"),
             }
             self.others_due = Instant::now() + self.intervals.others;
         }
     }
 }
 
-/// Ein Fehler hier ist keiner für den Benutzer: Offline oder ein
-/// Serverschluckauf, der nächste Takt versucht es wieder.
+/// An error here is not one for the user: offline or a server hiccup, the
+/// next interval tries again.
 async fn sync(post_office: &dyn PostOffice, folder_id: &str) {
     if let Err(error) = post_office.sync(folder_id).await {
-        tracing::debug!(%folder_id, %error, "Abgleich im Hintergrund gescheitert");
+        tracing::debug!(%folder_id, %error, "background sync failed");
     }
 }
 
@@ -348,7 +349,7 @@ async fn run_loop(
                 }
                 Err(error) => {
                     state.failed_attempts += 1;
-                    tracing::debug!(%error, "Eingang nicht ermittelt");
+                    tracing::debug!(%error, "inbox not determined");
                     state.inbox_attempt =
                         Instant::now() + state.backoff().max(state.intervals.backoff_start);
                 }
@@ -363,14 +364,15 @@ async fn run_loop(
                 Ok(Some(new)) => {
                     notifier = Some(new);
                     notifier_since = Instant::now();
-                    // Was in der Zeit ohne Klingel kam, hat niemand gemeldet.
+                    // What came during the time without a notifier, nobody
+                    // reported.
                     state.inbox_due = Instant::now();
                 }
                 Ok(None) => state.push_possible = false,
                 Err(error) => {
                     state.failed_attempts += 1;
                     let pause = state.backoff();
-                    tracing::debug!(%error, ?pause, "keine Klingel — bis dahin Takt");
+                    tracing::debug!(%error, ?pause, "no notifier — polling until then");
                     state.notifier_attempt = Instant::now() + pause;
                 }
             }
@@ -396,8 +398,8 @@ async fn run_loop(
                         None | Some(Command::Stop) => break Outcome::End,
                         Some(Command::Show(folder)) => {
                             state.shown = folder;
-                            // Den Ordnerwechsel gleicht die Oberfläche selbst
-                            // ab; der Takt beginnt danach.
+                            // The UI syncs the folder change itself; the
+                            // interval starts after that.
                             let interval = Instant::now() + state.intervals.shown;
                             state.shown_due = interval;
                             state.inbox_due = state.inbox_due.min(
@@ -432,10 +434,10 @@ async fn run_loop(
         match outgoing {
             Outcome::End => return,
             Outcome::Notifier(Ok(Notice::Changed)) => {
-                // Der Eingang sofort. Der gezeigte Ordner auch: Bei JMAP
-                // gilt die Klingel dem ganzen Konto, und eine Mail, die ein
-                // anderes Gerät in diesen Ordner verschoben hat, soll nicht
-                // eine Minute fehlen.
+                // The inbox at once. The shown folder too: with JMAP the
+                // notifier covers the whole account, and a mail that another
+                // device moved into this folder should not be missing for a
+                // minute.
                 state.inbox_due = Instant::now();
                 state.shown_due = Instant::now();
                 state.failed_attempts = 0;
@@ -449,14 +451,14 @@ async fn run_loop(
                     state.failed_attempts = 0;
                 }
                 let pause = state.backoff();
-                tracing::info!(%error, ?pause, "Klingel verloren — neu verbinden");
+                tracing::info!(%error, ?pause, "notifier lost — reconnecting");
                 state.notifier_attempt = Instant::now() + pause;
-                // Ohne Klingel gilt wieder der Takt, nicht die lange Frist,
-                // die mit Klingel galt.
+                // Without a notifier the interval applies again, not the long
+                // timeout that applied with a notifier.
                 state.inbox_due = state.inbox_due.min(Instant::now() + state.intervals.shown);
             }
             Outcome::WokeUp => {
-                tracing::info!("Rechner war im Schlaf — neu verbinden und abgleichen");
+                tracing::info!("computer was asleep — reconnecting and syncing");
                 notifier = None;
                 state.failed_attempts = 0;
                 state.notifier_attempt = Instant::now();
@@ -473,8 +475,8 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-    /// Eine Klingel, deren Läuten der Test auslöst. `None` im Kanal heisst:
-    /// Verbindung weg.
+    /// A notifier whose ringing the test triggers. `None` in the channel
+    /// means: connection gone.
     struct TestNotifier {
         rings: mpsc::UnboundedReceiver<Option<()>>,
     }
@@ -494,7 +496,7 @@ mod tests {
     struct TestOffice {
         synced: Mutex<Vec<String>>,
         notify: AtomicU32,
-        /// Der Test legt hier den Sender der jeweils nächsten Klingel ab.
+        /// The test puts the sender of the next notifier here.
         rings: Mutex<Option<mpsc::UnboundedSender<Option<()>>>>,
         supports_push: AtomicBool,
         notifier_fails: AtomicBool,
@@ -549,7 +551,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .expect("Klingel steht")
+                .expect("notifier is up")
                 .send(value)
                 .unwrap();
         }
@@ -585,8 +587,8 @@ mod tests {
             office.number("k/Archiv"),
             office.number("k/Gesendet"),
         );
-        // Eingang und gezeigter Ordner etwa alle 200 ms, Gesendet alle 600.
-        assert!((4..=7).contains(&inbox), "Eingang {inbox}");
+        // Inbox and shown folder about every 200 ms, Gesendet every 600.
+        assert!((4..=7).contains(&inbox), "inbox {inbox}");
         assert!((3..=7).contains(&archive), "Archiv {archive}");
         assert!((1..=2).contains(&sent), "Gesendet {sent}");
         assert_eq!(office.notify.load(Ordering::SeqCst), 0);
@@ -598,7 +600,7 @@ mod tests {
         office.supports_push.store(true, Ordering::SeqCst);
         let watch = start(office.clone(), fast());
         wait(500).await;
-        // Einmal zum Nachholen, als die Klingel kam — dann nichts mehr.
+        // Once to catch up when the notifier came — then nothing more.
         assert_eq!(
             office.number("k/INBOX"),
             1,
@@ -608,11 +610,11 @@ mod tests {
 
         office.rings(Some(()));
         wait(30).await;
-        assert_eq!(office.number("k/INBOX"), 2, "sofort nach dem Läuten");
-        assert_eq!(office.notify.load(Ordering::SeqCst), 1, "dieselbe Klingel");
+        assert_eq!(office.number("k/INBOX"), 2, "right after the ring");
+        assert_eq!(office.notify.load(Ordering::SeqCst), 1, "the same notifier");
 
-        // Auf dem Schirm bekommt der Eingang trotz Klingel den Takt —
-        // für Flaggen, die der Server im IDLE nicht meldet.
+        // On screen the inbox gets the interval despite the notifier —
+        // for flags that the server does not report in IDLE.
         watch.show_folder(Some("k/INBOX".into()));
         wait(500).await;
         assert!(
@@ -631,21 +633,21 @@ mod tests {
         wait(100).await;
         assert_eq!(office.number("k/INBOX"), 1);
 
-        // Verbindung weg: sofort neu, und der Eingang wird nachgeholt.
+        // Connection gone: new one at once, and the inbox is caught up.
         office.rings(None);
         wait(60).await;
         assert_eq!(office.notify.load(Ordering::SeqCst), 2);
         assert_eq!(office.number("k/INBOX"), 2);
 
-        // Der Server lässt eine Weile niemanden herein: Takt statt Klingel,
-        // mit wachsender Pause zwischen den Versuchen.
+        // The server lets nobody in for a while: interval instead of
+        // notifier, with a growing pause between the attempts.
         office.notifier_fails.store(true, Ordering::SeqCst);
         office.rings(None);
         wait(1000).await;
         let attempts = office.notify.load(Ordering::SeqCst) - 2;
-        // Pausen 0 (verlorene Klingel), dann 100, 200, 400, 400 … ms.
-        assert!((3..=5).contains(&attempts), "Versuche {attempts}");
-        assert!(office.number("k/INBOX") >= 5, "Takt läuft weiter");
+        // Pauses 0 (lost notifier), then 100, 200, 400, 400 … ms.
+        assert!((3..=5).contains(&attempts), "attempts {attempts}");
+        assert!(office.number("k/INBOX") >= 5, "interval keeps running");
 
         office.notifier_fails.store(false, Ordering::SeqCst);
         wait(500).await;
@@ -655,7 +657,7 @@ mod tests {
         assert_eq!(
             office.number("k/INBOX"),
             before + 1,
-            "die neue Klingel läutet"
+            "the new notifier rings"
         );
         watch.stop();
     }
@@ -677,7 +679,7 @@ mod tests {
         wait(30).await;
         let after = office.synced.lock().unwrap().len();
         wait(100).await;
-        assert_eq!(office.synced.lock().unwrap().len(), after, "beendet");
+        assert_eq!(office.synced.lock().unwrap().len(), after, "stopped");
     }
 
     #[test]
@@ -685,11 +687,8 @@ mod tests {
         let since = Duration::from_secs(30);
         let s = Duration::from_secs;
         assert!(!sleep_jump(s(15), s(15), since));
-        assert!(
-            !sleep_jump(s(40), s(15), since),
-            "25 s Vorsprung: kein Schlaf"
-        );
+        assert!(!sleep_jump(s(40), s(15), since), "25 s lead: no sleep");
         assert!(sleep_jump(s(3600), s(15), since));
-        assert!(!sleep_jump(s(0), s(15), since), "Uhr zurückgestellt");
+        assert!(!sleep_jump(s(0), s(15), since), "clock set back");
     }
 }

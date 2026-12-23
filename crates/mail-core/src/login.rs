@@ -1,14 +1,14 @@
-//! Anmelden im Browser und die Token danach.
+//! Logging in in the browser, and the tokens afterwards.
 //!
-//! **Der Schnitt zur Plattform.** Der Kern liefert die Adresse für den Browser
-//! (`anmeldung_beginnen`) und nimmt die Adresse entgegen, mit der der Browser
-//! zurückkommt (`anmeldung_abschliessen`). Dazwischen lauscht auf allen drei
-//! Plattformen derselbe `Rueckweg` kurz auf dem eigenen Gerät (RFC 8252 §7.3);
-//! die Hülle öffnet nur den Browser und reicht die Adresse weiter.
+//! **The cut to the platform.** The core supplies the address for the browser
+//! (`begin_login`) and takes the address the browser comes back with
+//! (`finish_login`). In between, on all three platforms the same
+//! `LoopbackListener` briefly listens on the device itself (RFC 8252 §7.3);
+//! the shell only opens the browser and passes the address on.
 //!
-//! **Wo was liegt.** Im Tresor steht bei diesen Konten das Refresh-Token — das
-//! Dauerhafte. Das Zugriffstoken (eine Stunde) gibt es nur hier im Speicher;
-//! in die Datenbank kommt keines von beiden.
+//! **What lives where.** For these accounts the keyring holds the refresh
+//! token — the lasting one. The access token (one hour) exists only here in
+//! memory; neither of them goes into the database.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -25,48 +25,48 @@ use crate::event::Event;
 use crate::info::Health;
 use crate::registration::{LOGIN_TIMEOUT, Provider, ProviderProfile};
 
-/// So lange vor dem Ablauf wird schon erneuert. Ein Token, das beim Absenden
-/// noch gilt und beim Ankommen nicht mehr, kostet eine abgelehnte Anmeldung.
+/// Refreshing starts this long before expiry. A token that is still valid
+/// when sent and no longer when it arrives costs a rejected login.
 const LEAD_TIME: Duration = Duration::from_secs(5 * 60);
 
-/// Wie der Zustand „Anmeldung nötig" in der Spalte `gesundheit` steht.
+/// How the state "Anmeldung nötig" is stored in the column `gesundheit`.
 pub(crate) const LOGIN_REQUIRED: &str = "anmeldung-noetig";
 
-/// Was dem Menschen dazu gesagt wird. Die Gründe der Anbieter
-/// („AADSTS70043: The refresh token …") helfen ihm nicht; sie stehen im
-/// Protokoll.
+/// What the person is told about it. The providers' reasons
+/// ("AADSTS70043: The refresh token …") do not help them; they are in the
+/// log.
 pub const LOGIN_REQUIRED_TEXT: &str =
     "Der Zugriff auf dieses Konto ist abgelaufen oder wurde widerrufen. Bitte neu anmelden.";
 
-/// Eine begonnene Anmeldung.
+/// A login that has been started.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct BrowserLogin {
-    /// Im Browser des Systems öffnen — nicht in einem eingebetteten: Google
-    /// lehnt den ab, und der Nutzer sähe nicht, wem er sein Passwort gibt.
+    /// Open in the system browser — not in an embedded one: Google refuses
+    /// that, and the user would not see whom they give their password to.
     pub address: String,
-    /// Steht als `state` in der Rückkehr-Adresse. Wer auf sie wartet, erkennt
-    /// daran, welche gemeint ist.
+    /// Stands as `state` in the callback address. Whoever waits for it can
+    /// tell from it which one is meant.
     pub id: String,
 }
 
 impl BrowserLogin {
-    /// Ob `adresse` die Rückkehr zu genau dieser Anmeldung ist. Für Hüllen,
-    /// die auf einem offenen Port lauschen: Was sonst noch anklopft, soll die
-    /// Anmeldung nicht beenden.
+    /// Whether `address` is the callback to exactly this login. For shells
+    /// that listen on an open port: whatever else knocks must not end the
+    /// login.
     pub fn is_meant(&self, address: &str) -> bool {
         oauth::parse_callback(address).is_some_and(|callback| callback.state == self.id)
     }
 }
 
-/// Das Ergebnis einer Anmeldung.
+/// The outcome of a login.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct LoginResult {
     pub account_id: String,
-    /// `false`, wenn es das Konto schon gab und nur der Zugriff erneuert wurde.
+    /// `false` if the account already existed and only its access was renewed.
     pub new: bool,
-    /// Ob Posteingang und Postausgang die Anmeldung auch annehmen.
+    /// Whether incoming and outgoing server accept the login too.
     pub health: Health,
 }
 
@@ -80,29 +80,31 @@ struct Pending {
 
 struct Access {
     token: String,
-    /// Wanduhr, nicht `Instant`: Die monotone Uhr steht unter Linux im Schlaf
-    /// still, und nach einer Nacht gälte das Token von gestern noch als frisch.
+    /// Wall clock, not `Instant`: on Linux the monotonic clock stands still
+    /// during sleep, and after a night yesterday's token would still count as
+    /// fresh.
     expires_at: SystemTime,
-    /// Geholt, weil der Server das vorige abgelehnt hat. Lehnt er auch dieses
-    /// ab, liegt es nicht am Token — sonst holte der Takt jede Minute ein neues.
+    /// Fetched because the server rejected the previous one. If it rejects
+    /// this one too, the token is not the cause — otherwise the timer would
+    /// fetch a new one every minute.
     after_rejection: bool,
 }
 
 #[derive(Default)]
 struct TokenState {
     access: Option<Access>,
-    /// Der Anbieter will den Menschen sehen. Bis zur neuen Anmeldung wird er
-    /// nicht mehr gefragt.
+    /// The provider wants to see the person. Until the next login it is not
+    /// asked again.
     refused: bool,
 }
 
-/// Der Anteil des Kerns an den Browser-Anmeldungen.
+/// The core's share of the browser logins.
 #[derive(Default)]
 pub(crate) struct Logins {
     pending: Mutex<HashMap<String, Pending>>,
-    /// Eine asynchrone Sperre je Konto, über die Erneuerung hinweg gehalten:
-    /// Abgleich, Klingel und Senden fragen gleichzeitig, und es soll trotzdem
-    /// nur EINE Erneuerung geben.
+    /// One async lock per account, held across the refresh: sync, notifier
+    /// and sending ask at the same time, and there should still be only ONE
+    /// refresh.
     token: Mutex<HashMap<String, Arc<tokio::sync::Mutex<TokenState>>>>,
     #[cfg(feature = "test-support")]
     fallback: Mutex<HashMap<Provider, ProviderProfile>>,
@@ -116,15 +118,14 @@ fn lock<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Beginnt eine Anmeldung im Browser.
+    /// Begins a login in the browser.
     ///
-    /// `umleitung` ist die Adresse, an die der Anbieter den Browser
-    /// zurückschickt — auf dem Desktop aus `Anbieter::umleitung`. Mit
-    /// `konto_id` wird ein bestehendes Konto neu angemeldet, ohne entsteht
-    /// beim Abschliessen ein neues.
+    /// `redirect` is the address the provider sends the browser back to — on
+    /// the desktop from `Provider::redirect`. With `account_id` an existing
+    /// account logs in again; without it, finishing creates a new one.
     ///
-    /// Fehlt dieser Fassung die Registrierung beim Anbieter, ist das ein
-    /// `Fehler::Eingabe`, dessen Text so auf den Schirm kann.
+    /// If this version lacks the registration with the provider, that is a
+    /// `CoreError::InvalidInput` whose text can go on screen as it is.
     pub async fn begin_login(
         &self,
         provider: Provider,
@@ -167,16 +168,16 @@ impl Core {
         Ok(BrowserLogin { address, id })
     }
 
-    /// Schliesst die Anmeldung ab: `rueckkehr` ist die vollständige Adresse,
-    /// mit der der Browser zurückkam. Legt das Konto an oder erneuert seinen
-    /// Zugriff und prüft danach die Verbindung.
+    /// Finishes the login: `callback` is the full address the browser came
+    /// back with. Creates the account or renews its access, and then checks
+    /// the connection.
     pub async fn finish_login(&self, callback: String) -> Result<LoginResult> {
         let unknown = || CoreError::LoginRejected {
             reason: "Diese Rückkehr gehört zu keiner laufenden Anmeldung. Bitte neu beginnen."
                 .into(),
         };
         let callback = oauth::parse_callback(&callback).ok_or_else(unknown)?;
-        // Herausnehmen, nicht nachsehen: Jede Anmeldung gilt einmal.
+        // Take it out, do not just look: each login is valid once.
         let pending = lock(&self.logins.pending)?
             .remove(&callback.state)
             .filter(|pending| pending.since.elapsed() < LOGIN_TIMEOUT)
@@ -210,8 +211,8 @@ impl Core {
             Some(account_id) => {
                 let row = self.account_row(&account_id)?;
                 let previous = read_connection_settings(&row)?;
-                // Ein anderes Konto unter dem alten Namen: Der Bestand auf
-                // diesem Gerät gehörte dann jemand anderem.
+                // A different account under the old name: the contents on
+                // this device would then belong to someone else.
                 if !previous.username.eq_ignore_ascii_case(&connection.username) {
                     return Err(CoreError::InvalidInput {
                         reason: format!(
@@ -254,7 +255,7 @@ impl Core {
             };
         }
         self.forget_backend(&account_id);
-        tracing::info!(%account_id, new, provider = pending.provider.name(), "im Browser angemeldet");
+        tracing::info!(%account_id, new, provider = pending.provider.name(), "logged in in the browser");
 
         let health = self.check_connection(account_id.clone()).await?;
         Ok(LoginResult {
@@ -265,7 +266,7 @@ impl Core {
     }
 }
 
-/// Was nicht über die FFI-Grenze geht.
+/// What does not cross the FFI boundary.
 impl Core {
     pub(crate) fn provider_profile(&self, provider: Provider) -> Result<ProviderProfile> {
         #[cfg(feature = "test-support")]
@@ -275,8 +276,8 @@ impl Core {
         Ok(ProviderProfile::for_provider(provider))
     }
 
-    /// Stellt einen nachgeahmten Anbieter an die Stelle des echten. Nur im
-    /// Test-Bau vorhanden.
+    /// Puts a fake provider in place of the real one. Only present in the
+    /// test build.
     #[cfg(feature = "test-support")]
     pub fn replace_provider(
         &self,
@@ -289,15 +290,15 @@ impl Core {
         Ok(())
     }
 
-    /// Stellt Google UND Microsoft auf einen nachgeahmten Dienst um
-    /// (`docs/oauth_testanbieter.py`), wenn die Angaben dazu da sind: in der
-    /// Umgebungsvariable `RUSTYMAIL_TESTANBIETER` (iOS-Oberflächentest, über
-    /// `launchEnvironment`) oder in `testanbieter.json` im Datenverzeichnis
-    /// (Android: `adb shell run-as …`). So braucht weder Kotlin noch Swift
-    /// Testcode in der App.
+    /// Switches Google AND Microsoft to a fake service
+    /// (`docs/oauth_testanbieter.py`) when the details for it are there: in
+    /// the environment variable `RUSTYMAIL_TESTANBIETER` (iOS UI test, via
+    /// `launchEnvironment`) or in `testanbieter.json` in the data directory
+    /// (Android: `adb shell run-as …`). That way neither Kotlin nor Swift
+    /// needs test code in the app.
     ///
-    /// Nur im Test-Bau vorhanden; im ausgelieferten Programm liest niemand
-    /// Variable oder Datei.
+    /// Only present in the test build; in the shipped program nobody reads
+    /// the variable or the file.
     #[cfg(feature = "test-support")]
     pub(crate) fn load_test_provider(&self, dir: &std::path::Path) {
         let env = std::env::var("RUSTYMAIL_TESTANBIETER").ok();
@@ -325,7 +326,7 @@ impl Core {
         let details: TestProvider = match serde_json::from_str(&text) {
             Ok(details) => details,
             Err(error) => {
-                tracing::error!(%error, "Testanbieter nicht lesbar");
+                tracing::error!(%error, "test provider not readable");
                 return;
             }
         };
@@ -340,14 +341,15 @@ impl Core {
                 profile.username = details.username.clone();
             });
             if let Err(error) = replaced {
-                tracing::error!(%error, "Testanbieter nicht eingesetzt");
+                tracing::error!(%error, "test provider not put in place");
             }
         }
-        tracing::warn!(service = %details.service, "Browser-Anmeldung geht an den Testanbieter");
+        tracing::warn!(service = %details.service, "browser login goes to the test provider");
     }
 
-    /// Die Tokenquelle für das Backend eines Kontos. Hält den Kern nur
-    /// schwach: Der Kern hält die Backends, und im Kreis gäbe ihn niemand frei.
+    /// The token source for an account's backend. Holds the core only
+    /// weakly: the core holds the backends, and in a cycle nobody would free
+    /// it.
     pub(crate) fn token_source(&self, account_id: &str) -> Arc<dyn TokenSource> {
         Arc::new(AccountTokenSource {
             core: self.self_ref.clone(),
@@ -355,7 +357,7 @@ impl Core {
         })
     }
 
-    /// Ob zuletzt klar war, dass nur eine neue Anmeldung hilft.
+    /// Whether it was last clear that only a new login helps.
     pub(crate) async fn refused(&self, account_id: &str) -> bool {
         match self.token_state(account_id) {
             Ok(state) => state.lock().await.refused,
@@ -396,10 +398,10 @@ impl Core {
             .map(|row| row.id))
     }
 
-    /// Ein Zugriffstoken, das noch eine Weile gilt; erneuert es bei Bedarf.
+    /// An access token that is valid for a while yet; refreshes it if needed.
     ///
-    /// `abgelehnt` ist das Token, das der Server eben nicht genommen hat.
-    /// Dafür gibt es genau einmal ein neues und danach `None`.
+    /// `rejected` is the token the server just did not accept. For it there
+    /// is a new one exactly once, and `None` after that.
     async fn access_token(
         &self,
         account_id: &str,
@@ -412,8 +414,8 @@ impl Core {
         }
         let mut after_rejection = false;
         if let Some(access) = &state.access {
-            // Wurde ein ÄLTERES Token abgelehnt, hat inzwischen schon jemand
-            // erneuert, und das jetzige ist die Antwort.
+            // If an OLDER token was rejected, someone has refreshed in the
+            // meantime, and the current one is the answer.
             after_rejection = rejected == Some(access.token.as_str());
             if after_rejection && access.after_rejection {
                 return Ok(None);
@@ -437,10 +439,10 @@ impl Core {
             }
             Err(error) => return Err(error.into()),
         };
-        // Microsoft gibt bei jeder Erneuerung ein neues Refresh-Token aus. Das
-        // alte gilt noch eine Weile, deshalb ist ein klemmender Tresor hier
-        // kein Grund, die Anmeldung scheitern zu lassen. Ist das Konto
-        // inzwischen entfernt, bleibt auch im Tresor nichts zurück.
+        // Microsoft issues a new refresh token on every refresh. The old one
+        // stays valid for a while, so a stuck keyring is no reason here to
+        // let the login fail. If the account has been removed in the
+        // meantime, nothing is left behind in the keyring either.
         if let Some(new) = response
             .refresh_token
             .as_ref()
@@ -448,19 +450,19 @@ impl Core {
             && self.account_row(account_id).is_ok()
             && let Err(error) = self.keyring.write(slot, new.clone())
         {
-            tracing::warn!(%account_id, %error, "neues Refresh-Token nicht abgelegt");
+            tracing::warn!(%account_id, %error, "new refresh token not stored");
         }
-        tracing::debug!(%account_id, after_rejection, "Zugriffstoken erneuert");
+        tracing::debug!(%account_id, after_rejection, "access token refreshed");
         let access = access_from(&response, after_rejection);
         let token = access.token.clone();
         state.access = Some(access);
         Ok(Some(token))
     }
 
-    /// Merkt sich, dass nur eine neue Anmeldung hilft, und sagt es der
-    /// Oberfläche — sonst stünde ein Konto still, ohne dass jemand es merkt.
+    /// Remembers that only a new login helps, and tells the UI — otherwise an
+    /// account would stand still without anyone noticing.
     fn refuse(&self, account_id: &str, state: &mut TokenState, reason: &str) -> CoreError {
-        tracing::warn!(%account_id, %reason, "Zugriff nicht erneuert — Anmeldung nötig");
+        tracing::warn!(%account_id, %reason, "access not refreshed — login required");
         state.refused = true;
         state.access = None;
         let saved = self.store().and_then(|store| {
@@ -469,7 +471,7 @@ impl Core {
                 .map_err(store_error)
         });
         if let Err(error) = saved {
-            tracing::warn!(%account_id, %error, "Zustand nicht gespeichert");
+            tracing::warn!(%account_id, %error, "state not saved");
         }
         self.listener.on_event(Event::AccountHealth {
             account_id: account_id.to_owned(),

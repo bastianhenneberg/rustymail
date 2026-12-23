@@ -1,41 +1,40 @@
-//! Das Absenderbild der Mailliste: Initialen in einem Farbkreis.
+//! The sender avatar of the mail list: initials in a colored circle.
 //!
-//! Im Kern, damit derselbe Absender auf jedem Gerät gleich aussieht. Ohne
-//! Netz: Ein Logo oder Foto zu laden verriete nach aussen, von wem man Post
-//! bekommt.
+//! In the core, so that the same sender looks the same on every device.
+//! Without network: loading a logo or photo would tell the outside world
+//! whom one gets mail from.
 
 use crate::info::Address;
 
-/// Die Schrift im Kreis, als 0xRRGGBB — auf jeder Farbe der Palette.
+/// The text in the circle, as 0xRRGGBB — on every color of the palette.
 const FONT: u32 = 0xFFFFFF;
 
-/// Was im Kreis vor einer Zeile steht.
+/// What is in the circle in front of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SenderAvatar {
-    /// Ein oder zwei Zeichen, gross.
+    /// One or two characters, upper case.
     pub initials: String,
-    /// Die Kreisfarbe, 0xRRGGBB. Hängt nur an der Adresse.
+    /// The circle color, 0xRRGGBB. Depends only on the address.
     pub color: u32,
-    /// Die Schriftfarbe darauf, 0xRRGGBB.
+    /// The text color on it, 0xRRGGBB.
     pub font: u32,
 }
 
 impl SenderAvatar {
-    /// Die Kreisfarben, als 0xRRGGBB. Alle gleich hell, und zwar genau so, dass
-    /// beides geht: weisse Schrift hält 4,5:1, und der Kreis hebt sich von
-    /// weissem wie von dunklem Grund ab. Deshalb gilt EINE Palette in jedem
-    /// Farbschema, hell und dunkel.
+    /// The circle colors, as 0xRRGGBB. All equally light, and exactly so that
+    /// both work: white text keeps 4.5:1, and the circle stands out against a
+    /// white as well as a dark background. That is why ONE palette applies in
+    /// every color scheme, light and dark.
     ///
-    /// Reihenfolge und Länge nicht ändern: Sonst bekommt jeder Absender eine
-    /// andere Farbe, und Geräte mit verschiedenen Fassungen widersprechen sich.
+    /// Do not change order or length: otherwise every sender gets a different
+    /// color, and devices with different versions contradict each other.
     pub const PALETTE: [u32; 11] = [
         0xC5496E, 0xC74D3D, 0xB55E06, 0x956F00, 0x617F09, 0x0C864D, 0x0C8283, 0x007CB7, 0x546ED5,
         0x8261CD, 0xA954AE,
     ];
 
-    /// `None`, wenn weder Name noch Adresse einen Buchstaben oder eine Ziffer
-    /// hergeben.
+    /// `None` if neither name nor address yields a letter or a digit.
     pub(crate) fn from(person: &Address) -> Option<Self> {
         let initials = person
             .name
@@ -49,8 +48,8 @@ impl SenderAvatar {
         })
     }
 
-    /// Das Bild für eine Liste von Empfängern: der erste, der man nicht
-    /// selbst ist. Nur an sich selbst geschrieben: man selbst.
+    /// The avatar for a list of recipients: the first one who is not
+    /// oneself. Written only to oneself: oneself.
     pub(crate) fn for_recipients(recipients: &[Address], own_address: &str) -> Option<Self> {
         recipients
             .iter()
@@ -71,7 +70,8 @@ pub(crate) fn same_address(one: &str, other: &str) -> bool {
     one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
-/// „Muster, Max (Vertrieb)“ heisst Max Muster: ohne Zusatz, Vorname vorn.
+/// "Muster, Max (Vertrieb)" means Max Muster: without the suffix, first name
+/// first.
 pub(crate) fn first_name_first(name: &str) -> String {
     let without_suffix = match name.split_once(['(', '[']) {
         Some((front, _)) if front.contains(char::is_alphanumeric) => front,
@@ -85,8 +85,8 @@ pub(crate) fn first_name_first(name: &str) -> String {
     .to_owned()
 }
 
-/// Erster und letzter Wortanfang. `None`, wenn der Name nichts hergibt oder
-/// in Wahrheit eine Adresse ist.
+/// First and last word start. `None` if the name yields nothing or is
+/// really an address.
 fn initials_from_name(name: &str) -> Option<String> {
     let name = name.trim_matches(|z: char| z.is_whitespace() || z.is_ascii_punctuation());
     if name.contains('@') && !name.contains(char::is_whitespace) {
@@ -96,7 +96,7 @@ fn initials_from_name(name: &str) -> Option<String> {
         .split_whitespace()
         .filter_map(word_start)
         .collect();
-    // Zahlen nur, wenn es keine Buchstaben gibt: „Agentur 24“ ist „A“.
+    // Digits only if there are no letters: "Agentur 24" is "A".
     let letters: Vec<&String> = starts
         .iter()
         .filter(|start| start.starts_with(char::is_alphabetic))
@@ -114,25 +114,25 @@ fn initial_from_address(address: &str) -> Option<String> {
     word_start(before_at)
 }
 
-/// Der erste Buchstabe oder die erste Ziffer eines Wortes, gross. Emoji,
-/// Anführungszeichen und andere Zeichen davor zählen nicht.
+/// The first letter or the first digit of a word, upper case. Emoji, quotes
+/// and other characters before it do not count.
 fn word_start(word: &str) -> Option<String> {
     let mut chars = word.chars().skip_while(|z| !z.is_alphanumeric());
     let first = chars.next()?;
     let mut large = first.to_uppercase();
     let mut start = match (large.next(), large.next()) {
         (Some(one), None) => one.to_string(),
-        // „ß“ und Ligaturen würden zu mehreren Zeichen.
+        // "ß" and ligatures would become several characters.
         _ => first.to_string(),
     };
-    // Zerlegte Umlaute (macOS schreibt „U“ + Trema): Das Zeichen gehört dazu.
+    // Decomposed umlauts (macOS writes "U" + diaeresis): the mark belongs to it.
     start.extend(chars.take_while(|z| ('\u{300}'..='\u{36F}').contains(z)));
     Some(start)
 }
 
-/// FNV-1a über die kleingeschriebene Adresse. Von Hand, weil `DefaultHasher`
-/// zwischen Rust-Fassungen anders rechnen darf: Nach einem Update sähe jeder
-/// Absender anders aus.
+/// FNV-1a over the lower-cased address. By hand, because `DefaultHasher` may
+/// compute differently between Rust versions: after an update every sender
+/// would look different.
 fn color(address: &str) -> u32 {
     let hash = address
         .trim()
@@ -218,8 +218,8 @@ mod tests {
         assert_eq!(initials(Some("🎉"), ""), None);
     }
 
-    /// Feste Werte: Ändert sich einer, sieht nach dem Update jeder Absender
-    /// anders aus als auf dem Gerät daneben.
+    /// Fixed values: if one changes, after the update every sender looks
+    /// different than on the device next to it.
     #[test]
     fn color_depends_only_on_the_address_and_stays() {
         assert_eq!(color("lena@beispiel.de"), color(" Lena@Beispiel.DE "));
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn colors_are_evenly_distributed() {
-        // Übliche Postfachnamen bei vielen Firmen, nicht zufällige Zeichen.
+        // Common mailbox names at many companies, not random characters.
         let names = ["info", "kontakt", "buchhaltung", "max.muster", "noreply"];
         let mut count = std::collections::HashMap::new();
         for company in 0..1_000 {
@@ -265,8 +265,8 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    /// WCAG AA für die Schrift. Sie steht im Kreis, nie auf dem Grund
-    /// dahinter — die Zahl gilt deshalb in jedem Farbschema.
+    /// WCAG AA for the text. It is in the circle, never on the background
+    /// behind it — so the number holds in every color scheme.
     #[test]
     fn every_color_keeps_the_contrast_to_the_text() {
         for color in SenderAvatar::PALETTE {
@@ -274,7 +274,7 @@ mod tests {
             println!("{color:06X}: {value:.2}");
             assert!(value >= 4.5, "{color:06X}: {value:.2}");
         }
-        // Gegenprobe: Die Rechnung kann auch Nein sagen (Weiss auf Honig).
+        // Counter-check: the calculation can say no too (white on honey).
         assert!(contrast(FONT, 0xFABE00) < 4.5);
     }
 
@@ -286,7 +286,7 @@ mod tests {
             SenderAvatar::for_recipients(to, "ICH@beispiel.de").map(|image| image.initials)
         };
         assert_eq!(image(&[me.clone(), eva]).as_deref(), Some("EK"));
-        assert_eq!(image(&[me]).as_deref(), Some("IS"), "Notiz an sich selbst");
+        assert_eq!(image(&[me]).as_deref(), Some("IS"), "note to oneself");
         assert_eq!(image(&[]), None);
     }
 
@@ -316,7 +316,7 @@ mod tests {
         }
 
         fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
-            let dir = tempfile::tempdir().expect("Verzeichnis");
+            let dir = tempfile::tempdir().expect("directory");
             let core = Core::new(
                 CoreConfig {
                     data_dir: dir.path().to_string_lossy().into_owned(),
@@ -324,9 +324,9 @@ mod tests {
                 Arc::new(Fake),
                 Arc::new(Fake),
             )
-            .expect("Kern");
+            .expect("core");
             {
-                let store = core.store().expect("Speicher");
+                let store = core.store().expect("store");
                 store
                     .write_account(&mail_store::AccountRow {
                         id: "k1".into(),
@@ -339,18 +339,18 @@ mod tests {
                         health: None,
                         sender_name: None,
                     })
-                    .expect("Konto");
+                    .expect("account");
                 for path in ["INBOX", "Sent"] {
                     store
                         .save_folder(&format!("k1/{path}"), "k1", path, '/')
-                        .expect("Ordner");
+                        .expect("folder");
                 }
             }
             core.new_mail_ledger.save_sent("k1", "k1/Sent");
             (core, dir)
         }
 
-        /// `am` ist zugleich die Kennung.
+        /// `at` is also the id.
         fn mail(
             core: &Core,
             path: &str,
@@ -360,7 +360,7 @@ mod tests {
             to: Option<&str>,
         ) {
             let id = format!("k1/{path}/{at}");
-            let mut store = core.store().expect("Speicher");
+            let mut store = core.store().expect("store");
             store
                 .write_messages(&[mail_store::MessageRow {
                     id: id.clone(),
@@ -381,7 +381,7 @@ mod tests {
                     has_attachment: false,
                     recipients: None,
                 }])
-                .expect("Nachricht");
+                .expect("message");
             if let Some(to) = to {
                 let raw = format!(
                     "From: {}\r\nTo: {to}\r\nSubject: Angebot\r\n\r\nHallo\r\n",
@@ -389,7 +389,7 @@ mod tests {
                 );
                 store
                     .write_body(&id, None, None, raw.as_bytes())
-                    .expect("Körper");
+                    .expect("body");
             }
         }
 
@@ -397,7 +397,7 @@ mod tests {
             let page = core
                 .threads(format!("k1/{path}"), None, 10)
                 .await
-                .expect("Liste");
+                .expect("list");
             assert_eq!(page.rows.len(), 1);
             page.rows[0].clone()
         }
@@ -420,21 +420,21 @@ mod tests {
             mail(&core, "INBOX", "t", 1, LENA, None);
             mail(&core, "INBOX", "t", 2, MAX, None);
             mail(&core, "INBOX", "t", 3, ME, Some("lena@beispiel.de"));
-            let image = image(&core, "INBOX").await.expect("Bild");
+            let image = image(&core, "INBOX").await.expect("avatar");
             assert_eq!(image.initials, "MM");
             assert_eq!(image.color, color("max@beispiel.de"));
 
             let hits = core
                 .search("k1".into(), "Angebot".into(), 10)
                 .await
-                .expect("Suche");
+                .expect("search");
             assert_eq!(hits.hits[0].row.sender_avatar, Some(image));
         }
 
         #[tokio::test]
         async fn in_sent_the_recipient_is_shown() {
             let (core, _folder) = mailbox();
-            // Unter einer Zweitadresse verschickt: auch das ist man selbst.
+            // Sent under a second address: that is oneself too.
             let second = ("Ich Selbst", "vertrieb@beispiel.de");
             mail(
                 &core,
@@ -444,27 +444,27 @@ mod tests {
                 second,
                 Some("\"Sommer, Lena\" <lena@beispiel.de>"),
             );
-            let image = image(&core, "Sent").await.expect("Bild");
+            let image = image(&core, "Sent").await.expect("avatar");
             assert_eq!(image.initials, "LS");
             assert_eq!(image.color, color("lena@beispiel.de"));
         }
 
-        /// Bis #11648 hat der Abgleich den Namen nicht abgelegt. Diese Mails
-        /// kommen nicht noch einmal; ihr Name steht nur in der Rohfassung.
+        /// Until #11648 the sync did not store the name. These mails do not
+        /// come again; their name is only in the raw message.
         #[tokio::test]
         async fn contents_without_name_take_it_from_the_raw_message() {
             let (core, _folder) = mailbox();
             mail(&core, "INBOX", "t", 1, LENA, None);
             let store = |command: &dyn Fn(&mut mail_store::Store)| {
-                command(&mut core.store().expect("Speicher"))
+                command(&mut core.store().expect("store"))
             };
             store(&|store| {
                 store
                     .connection()
                     .execute("UPDATE nachrichten SET von_name = NULL", [])
-                    .expect("alter Bestand");
+                    .expect("old contents");
             });
-            assert_eq!(image(&core, "INBOX").await.expect("Bild").initials, "L");
+            assert_eq!(image(&core, "INBOX").await.expect("avatar").initials, "L");
             store(&|store| {
                 store
                     .write_body(
@@ -473,13 +473,13 @@ mod tests {
                         None,
                         b"From: \"Sommer, Lena\" <Lena@beispiel.de>\r\n\r\nHallo\r\n",
                     )
-                    .expect("Körper");
+                    .expect("body");
             });
-            assert_eq!(image(&core, "INBOX").await.expect("Bild").initials, "LS");
+            assert_eq!(image(&core, "INBOX").await.expect("avatar").initials, "LS");
         }
 
-        /// Der Letzte steht vorn: zu ihm gehört der Kreis. Man selbst kommt
-        /// nie vor, auch nicht in anderer Schreibweise der Adresse.
+        /// The last one comes first: the circle belongs to them. Oneself
+        /// never appears, not even with the address spelled differently.
         #[tokio::test]
         async fn the_row_shows_the_names_of_the_others() {
             let (core, _folder) = mailbox();
@@ -489,7 +489,7 @@ mod tests {
             assert_eq!(who(&core, "INBOX").await, "Lena Sommer");
             mail(&core, "INBOX", "t", 3, MAX, None);
             assert_eq!(who(&core, "INBOX").await, "Max Muster, Lena S.");
-            // Noch eine von Lena: Sie rückt vor und steht nicht doppelt da.
+            // One more from Lena: she moves to the front and is not listed twice.
             mail(
                 &core,
                 "INBOX",
@@ -499,12 +499,12 @@ mod tests {
                 None,
             );
             assert_eq!(who(&core, "INBOX").await, "Lena Sommer, Max M.");
-            assert_eq!(image(&core, "INBOX").await.expect("Bild").initials, "LS");
+            assert_eq!(image(&core, "INBOX").await.expect("avatar").initials, "LS");
 
             let hits = core
                 .search("k1".into(), "Angebot".into(), 10)
                 .await
-                .expect("Suche");
+                .expect("search");
             assert_eq!(hits.hits[0].row.participants, ["Lena Sommer", "Max M."]);
         }
 
@@ -526,8 +526,8 @@ mod tests {
             }
         }
 
-        /// Alter Bestand, dessen Rohfassung nie geholt wurde: Genannt wird,
-        /// wer im Gespräch geschrieben hat, nie man selbst.
+        /// Old contents whose raw message was never fetched: named is whoever
+        /// wrote in the thread, never oneself.
         #[tokio::test]
         async fn without_a_known_recipient_the_one_from_the_thread_is_shown() {
             let (core, _folder) = mailbox();
@@ -537,8 +537,8 @@ mod tests {
             assert_eq!(who(&core, "Sent").await, "An: Lena Sommer");
         }
 
-        /// Nachgetragen wird stapelweise, und danach kommt die Liste ohne
-        /// Rohfassung aus: Hier ist sie weg, Namen und Bild stehen noch da.
+        /// Filling in happens in batches, and afterwards the list does without
+        /// the raw message: here it is gone, names and avatar are still there.
         #[tokio::test]
         async fn contents_get_recipients_and_names_from_the_raw_message() {
             let (core, _folder) = mailbox();
@@ -560,7 +560,7 @@ mod tests {
             );
             mail(&core, "INBOX", "t", 3, LENA, Some("ich@beispiel.de"));
             let command = |sql: &str| {
-                let store = core.store().expect("Speicher");
+                let store = core.store().expect("store");
                 store.connection().execute(sql, []).expect(sql);
             };
             command(
@@ -568,21 +568,25 @@ mod tests {
                  WHERE nachricht_id = 'k1/INBOX/3'",
             );
             command("UPDATE nachrichten SET von_name = NULL");
-            assert_eq!(who(&core, "Sent").await, "An: Muster, Max", "auch vorher");
+            assert_eq!(
+                who(&core, "Sent").await,
+                "An: Muster, Max",
+                "before as well"
+            );
 
-            assert_eq!(core.fill_in_recipients(2).expect("nachtragen"), 2);
-            assert_eq!(core.fill_in_recipients(2).expect("nachtragen"), 1);
-            assert_eq!(core.fill_in_recipients(2).expect("nachtragen"), 0);
+            assert_eq!(core.fill_in_recipients(2).expect("fill in"), 2);
+            assert_eq!(core.fill_in_recipients(2).expect("fill in"), 1);
+            assert_eq!(core.fill_in_recipients(2).expect("fill in"), 0);
             command("UPDATE koerper SET roh = NULL");
             assert_eq!(who(&core, "Sent").await, "An: Muster, Max");
-            assert_eq!(image(&core, "Sent").await.expect("Bild").initials, "MM");
+            assert_eq!(image(&core, "Sent").await.expect("avatar").initials, "MM");
             assert_eq!(who(&core, "INBOX").await, "Sommer, Lena");
         }
 
-        /// Was die Bilder kosten, in „Gesendet“ und in einem Eingang aus der
-        /// Zeit ohne abgelegte Namen: je 1.200 Gespräche, jede zehnte Mail mit
-        /// 3 MB Anhang. `cargo test -p mail-core --lib
-        /// ladezeit -- --ignored --nocapture`
+        /// What the avatars cost, in "Gesendet" and in an inbox from the time
+        /// without stored names: 1,200 threads each, every tenth mail with a
+        /// 3 MB attachment. `cargo test -p mail-core --lib
+        /// load_time_of_the_list -- --ignored --nocapture`
         #[tokio::test]
         #[ignore = "Messung, kein Urteil"]
         async fn load_time_of_the_list() {
@@ -609,16 +613,16 @@ mod tests {
                     };
                     let raw = format!("From: {} <{}>\r\nTo: {to}\r\n\r\n{extra}", from.0, from.1);
                     core.store()
-                        .expect("Speicher")
+                        .expect("store")
                         .write_body(&format!("k1/{path}/{at}"), None, None, raw.as_bytes())
-                        .expect("Körper");
+                        .expect("body");
                 }
             }
             core.store()
-                .expect("Speicher")
+                .expect("store")
                 .connection()
                 .execute("UPDATE nachrichten SET von_name = NULL", [])
-                .expect("alter Bestand");
+                .expect("old contents");
             for (state, path, count) in ["vor", "nach"].into_iter().flat_map(|state| {
                 ["Sent", "INBOX"]
                     .into_iter()
@@ -640,15 +644,15 @@ mod tests {
                     let start = std::time::Instant::now();
                     let rows = core
                         .store()
-                        .expect("Speicher")
+                        .expect("store")
                         .threads(&folder_id, None, count);
                     without.push(start.elapsed());
-                    assert_eq!(rows.expect("Liste").len(), count as usize);
+                    assert_eq!(rows.expect("list").len(), count as usize);
 
                     let start = std::time::Instant::now();
                     let page = core.threads(folder_id.clone(), None, count).await;
                     with.push(start.elapsed());
-                    let rows = page.expect("Liste").rows;
+                    let rows = page.expect("list").rows;
                     assert!(rows.iter().all(|row| {
                         row.sender_avatar
                             .as_ref()
@@ -664,15 +668,15 @@ mod tests {
             }
         }
 
-        /// Vor dem Vorladen sind die Empfänger unbekannt. Dann nie die
-        /// eigenen Initialen, sondern der andere im Gespräch oder nichts.
+        /// Before preloading the recipients are unknown. Then never the own
+        /// initials, but the other person in the thread or nothing.
         #[tokio::test]
         async fn without_a_raw_message_sent_never_shows_the_own_initials() {
             let (core, _folder) = mailbox();
             mail(&core, "Sent", "t", 2, ME, None);
             assert_eq!(image(&core, "Sent").await, None);
             mail(&core, "INBOX", "t", 1, LENA, None);
-            assert_eq!(image(&core, "Sent").await.expect("Bild").initials, "LS");
+            assert_eq!(image(&core, "Sent").await.expect("avatar").initials, "LS");
         }
     }
 

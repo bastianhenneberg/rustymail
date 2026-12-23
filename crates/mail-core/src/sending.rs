@@ -1,26 +1,24 @@
-//! Senden ohne Doppelversand (Bug #1851).
+//! Sending without sending twice (bug #1851).
 //!
-//! Einen Entwurf senden heisst: einliefern, in „Gesendet" ablegen, den
-//! Entwurf beenden. Stirbt die App mitten darin, weiss niemand, wie weit sie
-//! kam — und ein zweites Senden verschickt die Mail womöglich zweimal.
+//! Sending a draft means: submit it, file it in "Gesendet", finish the
+//! draft. If the app dies in the middle of that, nobody knows how far it got
+//! — and a second send may deliver the mail twice.
 //!
-//! Deshalb steht VOR dem Einliefern in der Datenbank, unter welcher
-//! Message-Id der Entwurf hinausgeht (`versand_message_id`). Diese Kennung
-//! trägt auch die Kopie in „Gesendet". Wer einen solchen Entwurf wiederfindet
-//! — der nächste Abgleich oder ein neuer Druck auf „Senden" —, sieht dort
-//! nach:
+//! That is why, BEFORE submitting, the database records under which
+//! Message-Id the draft goes out (`versand_message_id`). The copy in
+//! "Gesendet" carries the same id. Whoever comes across such a draft again
+//! — the next sync or another press of "Senden" — looks there:
 //!
-//! - **Liegt sie in „Gesendet":** Die Mail ist draussen. Der Entwurf wird
-//!   beendet, als wäre nichts gewesen.
-//! - **Liegt sie dort nicht:** Entweder kam die App nie zum Einliefern, oder
-//!   sie starb zwischen Einliefern und Ablegen. Unterscheiden lässt sich das
-//!   nicht. Der Entwurf bleibt, trägt einen Hinweis, und die Person
-//!   entscheidet (`entwurf_versand_klaeren`). Still noch einmal gesendet wird
-//!   nie.
+//! - **It is in "Gesendet":** the mail is out. The draft is finished as if
+//!   nothing had happened.
+//! - **It is not there:** either the app never got to submitting, or it died
+//!   between submitting and filing. The two cannot be told apart. The draft
+//!   stays, carries a hint, and the person decides
+//!   (`resolve_draft_submission`). It is never silently sent again.
 //!
-//! Solange in DIESEM Prozess gesendet wird, hält `entwurf_senden` eine
-//! Sperre je Entwurf. Ein Abgleich, der währenddessen vorbeikommt, lässt den
-//! Versuch in Ruhe — er ist kein abgebrochener, sondern ein laufender.
+//! While sending is going on in THIS process, `send_draft` holds a lock per
+//! draft. A sync that comes by in the meantime leaves the attempt alone — it
+//! is not an interrupted one but a running one.
 
 use mail_proto::AccountBackend;
 use mail_store::Submission;
@@ -30,39 +28,39 @@ use crate::core::{Core, folder_with_role, now_ms, store_error};
 use crate::draft::{OWN, absent, as_attachments, read_chain};
 use crate::error::{CoreError, Result};
 
-/// Die Stellen des Sendewegs, an denen ein Test die App „sterben" lässt
-/// (`absturz_vormerken`, nur mit `test-support`).
+/// The points on the sending path where a test lets the app "die"
+/// (`schedule_crash`, only with `test-support`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendStage {
-    /// Der Versuch ist vermerkt, eingeliefert ist noch nichts.
+    /// The attempt is recorded, nothing is submitted yet.
     Scheduled,
-    /// Der Server hat die Mail angenommen; „Gesendet" kennt sie noch nicht.
+    /// The server has accepted the mail; "Gesendet" does not know it yet.
     Submitted,
-    /// Sie liegt in „Gesendet"; der Entwurf steht noch.
+    /// It is in "Gesendet"; the draft still exists.
     Filed,
 }
 
 #[cfg(feature = "test-support")]
 static CRASH: std::sync::Mutex<Vec<(String, SendStage)>> = std::sync::Mutex::new(Vec::new());
 
-/// Nur für Tests: Beim nächsten Senden dieses Entwurfs bricht der Kern an
-/// `stelle` ab, ohne irgendetwas aufzuräumen — wie ein Absturz. Danach gilt
-/// der Haken nicht mehr.
+/// Tests only: on the next send of this draft the core stops at `stage`
+/// without cleaning up anything — like a crash. After that the hook no
+/// longer applies.
 #[cfg(feature = "test-support")]
 pub fn schedule_crash(draft_id: &str, stage: SendStage) {
     CRASH
         .lock()
-        .expect("Absturzhaken")
+        .expect("crash hook")
         .push((draft_id.to_owned(), stage));
 }
 
-/// Gibt `Err` zurück, wenn ein Test an dieser Stelle einen Absturz verlangt.
-/// Ohne `test-support` tut es nichts.
+/// Returns `Err` when a test asks for a crash at this point. Without
+/// `test-support` it does nothing.
 #[allow(unused_variables)]
 pub(crate) fn checkpoint(submission_id: &str, stage: SendStage) -> Result<()> {
     #[cfg(feature = "test-support")]
     {
-        let mut scheduled = CRASH.lock().expect("Absturzhaken");
+        let mut scheduled = CRASH.lock().expect("crash hook");
         if let Some(position_in_hook) = scheduled.iter().position(|(id, entry_stage)| {
             *entry_stage == stage && submission_id.starts_with(&format!("versand.{id}."))
         }) {
@@ -75,8 +73,8 @@ pub(crate) fn checkpoint(submission_id: &str, stage: SendStage) -> Result<()> {
     Ok(())
 }
 
-/// Die Message-Id eines Sendeversuchs, ohne spitze Klammern. Je Versuch
-/// einmalig; der Entwurf steckt darin, damit ein Test seinen Haken findet.
+/// The Message-Id of a send attempt, without angle brackets. Unique per
+/// attempt; the draft is part of it so that a test finds its hook.
 fn submission_id(draft_id: &str, at: i64) -> String {
     format!("versand.{draft_id}.{at}@rustymail")
 }
@@ -85,7 +83,7 @@ fn lock_for(draft_id: &str) -> String {
     format!("versand:{draft_id}")
 }
 
-/// Was die Suche in „Gesendet" ergab.
+/// What the search in "Gesendet" found.
 enum Finding {
     Sent,
     Unclear,
@@ -93,15 +91,15 @@ enum Finding {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Schickt einen gespeicherten Entwurf ab. Danach gibt es ihn nicht mehr;
-    /// scheitert der Versand, bleibt er, wie er war. Die Kopie beim Server
-    /// räumt das nächste `entwuerfe_abgleichen` weg.
+    /// Sends a saved draft. Afterwards it no longer exists; if sending fails,
+    /// it stays as it was. The next `sync_drafts` clears away the copy at the
+    /// server.
     ///
-    /// Steht von einem früheren Versuch noch offen, ob die Mail draussen ist
-    /// (die App starb dabei), sendet er NICHT: Liegt sie in „Gesendet", wird
-    /// der Entwurf still beendet und `Ok` zurückgegeben; sonst kommt
-    /// `Fehler::VersandUnklar`, und die Person entscheidet über
-    /// `entwurf_versand_klaeren`.
+    /// If an earlier attempt left open whether the mail is out (the app died
+    /// during it), it does NOT send: if the mail is in "Gesendet", the draft
+    /// is silently finished and `Ok` is returned; otherwise
+    /// `CoreError::SendingUnclear` comes back, and the person decides via
+    /// `resolve_draft_submission`.
     pub async fn send_draft(&self, draft_id: String) -> Result<()> {
         let lock = self.sync_lock(&lock_for(&draft_id))?;
         let Ok(_sending) = lock.try_lock() else {
@@ -172,14 +170,14 @@ impl Core {
             )
             .await;
         if let Err(error) = submitted {
-            // Nachgestellter Absturz: nichts aufräumen, wie im echten Fall.
+            // Simulated crash: clean up nothing, as in the real case.
             #[cfg(feature = "test-support")]
             if matches!(&error, CoreError::Store { reason } if reason.starts_with("Absturz nachgestellt"))
             {
                 return Err(error);
             }
-            // Der Server hat abgelehnt oder war nicht da: Die Person sieht
-            // den Fehler und sendet, wenn sie will, selbst noch einmal.
+            // The server refused or was not there: the person sees the
+            // error and, if they want, sends again themselves.
             self.store()?
                 .forget_draft_submission(&draft_id)
                 .map_err(store_error)?;
@@ -189,9 +187,9 @@ impl Core {
         self.finish_as_sent(&draft_id)
     }
 
-    /// Die Antwort der Person auf `Fehler::VersandUnklar`. `gesendet`: Die
-    /// Mail ist angekommen — der Entwurf wird beendet. Sonst wird er wieder
-    /// ein gewöhnlicher Entwurf und kann gesendet werden.
+    /// The person's answer to `CoreError::SendingUnclear`. `sent`: the mail
+    /// has arrived — the draft is finished. Otherwise it becomes an ordinary
+    /// draft again and can be sent.
     pub async fn resolve_draft_submission(&self, draft_id: String, sent: bool) -> Result<()> {
         let lock = self.sync_lock(&lock_for(&draft_id))?;
         let Ok(_free) = lock.try_lock() else {
@@ -210,8 +208,8 @@ impl Core {
 }
 
 impl Core {
-    /// `abgebrochene_versuche_klaeren`, und die Oberfläche erfährt, welche
-    /// Entwürfe damit aus der Liste gehen.
+    /// `resolve_interrupted_attempts`, and the UI learns which drafts leave
+    /// the list because of it.
     pub(crate) async fn report_interrupted_attempts(&self, account_id: &str) -> Result<()> {
         let finished = self.resolve_interrupted_attempts(account_id).await?;
         if finished.is_empty() {
@@ -230,9 +228,9 @@ impl Core {
         Ok(())
     }
 
-    /// Für jeden Abgleich: Versuche, die ein früherer Lauf der App nicht zu
-    /// Ende brachte. Liegt die Mail in „Gesendet", ist der Entwurf fertig;
-    /// sonst bleibt er mit seinem Hinweis stehen. Gibt die beendeten zurück.
+    /// For every sync: attempts that an earlier run of the app did not
+    /// complete. If the mail is in "Gesendet", the draft is done; otherwise
+    /// it stays with its hint. Returns the finished ones.
     pub(crate) async fn resolve_interrupted_attempts(
         &self,
         account_id: &str,
@@ -244,12 +242,12 @@ impl Core {
         let mut finished = Vec::new();
         for (id, sending) in pending {
             let lock = self.sync_lock(&lock_for(&id))?;
-            // Läuft gerade: kein abgebrochener Versuch.
+            // Running right now: not an interrupted attempt.
             let Ok(_free) = lock.try_lock() else {
                 continue;
             };
-            // Nachsehen, ob der Versuch noch steht: Zwischen Liste und Sperre
-            // kann er zu Ende gegangen sein.
+            // Check whether the attempt still stands: between the list and
+            // the lock it may have completed.
             let still = self
                 .store()?
                 .draft(&id)
@@ -259,7 +257,7 @@ impl Core {
                 continue;
             }
             if let Finding::Sent = self.check_server(account_id, &sending).await? {
-                tracing::info!(draft = %id, "abgebrochener Versand war angekommen");
+                tracing::info!(draft = %id, "interrupted sending had arrived");
                 self.finish_as_sent(&id)?;
                 finished.push(id);
             }
@@ -267,9 +265,9 @@ impl Core {
         Ok(finished)
     }
 
-    /// Liegt die Mail dieses Versuchs in „Gesendet"? Gmail und Microsoft
-    /// legen selbst ab, alle anderen tut es der Kern — in beiden Fällen
-    /// unter der Message-Id des Versuchs.
+    /// Is this attempt's mail in "Gesendet"? Gmail and Microsoft file it
+    /// themselves, for all others the core does — in both cases under the
+    /// attempt's Message-Id.
     async fn check_server(&self, account_id: &str, sending: &Submission) -> Result<Finding> {
         let backend = self.backend(account_id)?;
         let folder = backend.folders().await?;
@@ -285,15 +283,15 @@ impl Core {
     }
 
     fn finish_as_sent(&self, draft_id: &str) -> Result<()> {
-        // Ab hier ist die Mail weg. Ein Fehler beim Aufräumen darf daraus
-        // keinen gescheiterten Versand machen — sonst sendet jemand zweimal.
-        // Der Vermerk bleibt dann stehen, und der nächste Abgleich findet
-        // die Mail in „Gesendet".
+        // From here on the mail is gone. An error while cleaning up must not
+        // turn this into a failed send — otherwise someone sends twice.
+        // The record then stays, and the next sync finds the mail in
+        // "Gesendet".
         let finished = self
             .store()
             .and_then(|mut store| store.finish_draft(draft_id, now_ms()).map_err(store_error));
         if let Err(error) = finished {
-            tracing::error!(%draft_id, %error, "Gesendeter Entwurf blieb stehen");
+            tracing::error!(%draft_id, %error, "sent draft was left behind");
             self.listener.on_event(crate::event::Event::Failure {
                 text: "Die Mail ist gesendet, ihr Entwurf ließ sich aber nicht entfernen. \
                        Bitte nicht noch einmal senden."
@@ -304,16 +302,16 @@ impl Core {
     }
 }
 
-/// Wo die Kopie liegt — auch bei Gmail und Microsoft, die selbst ablegen:
-/// Erst über SPECIAL-USE `\Sent` („[Gmail]/Sent Mail“, „[Gmail]/Gesendet“,
-/// „Sent Items“), dann über den Namen. NICHT „[Gmail]/All Mail“: Dort läge
-/// sie zwar auch, aber auch jeder Entwurf mit derselben Kennung.
+/// Where the copy is — also at Gmail and Microsoft, which file it
+/// themselves: first via SPECIAL-USE `\Sent` ("[Gmail]/Sent Mail",
+/// "[Gmail]/Gesendet", "Sent Items"), then by name. NOT "[Gmail]/All Mail":
+/// it would be there too, but so would every draft with the same id.
 fn sent_folder(folder: &[mail_proto::Folder]) -> Option<String> {
     folder_with_role(folder, "sent")
 }
 
-/// Nur ein Fund zählt. „Nicht da" sagt hier nichts: Die Kopie kann noch
-/// fehlen, obwohl die Mail hinaus ist.
+/// Only a hit counts. "Not there" says nothing here: the copy may still be
+/// missing although the mail is out.
 async fn found_in(backend: &dyn AccountBackend, path: &str, message_id: &str) -> Result<bool> {
     Ok(matches!(
         backend.find_by_message_id(path, message_id).await?,
@@ -341,8 +339,8 @@ mod tests {
 
     #[test]
     fn at_gmail_sent_mail_is_searched_not_all_mail() {
-        // So listet Gmail (englisch); ein eigenes Label „Sent“ ohne Rolle
-        // darf nicht gewinnen.
+        // This is how Gmail lists them (in English); an own label "Sent"
+        // without a role must not win.
         let list = [
             folder("INBOX", None),
             folder("Sent", None),
@@ -351,7 +349,7 @@ mod tests {
             folder("[Gmail]/Sent Mail", Some("sent")),
         ];
         assert_eq!(sent_folder(&list).as_deref(), Some("[Gmail]/Sent Mail"));
-        // Deutsch eingestellt.
+        // Set to German.
         let list = [
             folder("INBOX", None),
             folder("[Gmail]/Alle Nachrichten", Some("all")),
@@ -368,7 +366,7 @@ mod tests {
             folder("Sent Items", Some("sent")),
         ];
         assert_eq!(sent_folder(&list).as_deref(), Some("Sent Items"));
-        // Ein Exchange ohne SPECIAL-USE, deutsch.
+        // An Exchange without SPECIAL-USE, in German.
         let list = [
             folder("INBOX", None),
             folder("Entwürfe", None),

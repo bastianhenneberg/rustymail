@@ -1,11 +1,11 @@
-//! Suche beim Server, gegen einen echten: Eine Mail in einem Ordner, der nie
-//! abgeglichen wurde, findet die lokale Suche nicht — „Auch auf dem Server
-//! suchen" findet sie, legt sie ab und zeigt sie über die lokale Suche.
+//! Search at the server, against a real one: a mail in a folder that was never
+//! synced is not found by the local search — "Auch auf dem Server
+//! suchen" finds it, files it and shows it through the local search.
 //!
-//! Gebraucht wird der GreenMail-Container mit dem Benutzer `anhaenge`
-//! (Passwort `geheim`). Der Test legt seinen Ordner selbst an und eine Mail
-//! mit eindeutigen Wörtern hinein; der Testserver sammelt an, gesucht wird
-//! nur nach den Wörtern dieses Laufs.
+//! Needs the GreenMail container with the user `anhaenge`
+//! (password `geheim`). The test creates its folder itself and puts a mail
+//! with unique words into it; the test server accumulates, so the search is
+//! only for the words of this run.
 //!
 //! ```sh
 //! cargo test -p mail-core --test search_against_greenmail -- --ignored --nocapture
@@ -19,7 +19,7 @@ use mail_core::{
     Result, TlsMode,
 };
 use mail_proto::imap::ImapBackend;
-use mail_proto::{AuthMethod, AccountBackend, ServerAccess};
+use mail_proto::{AccountBackend, AuthMethod, ServerAccess};
 
 #[derive(Default)]
 struct PocketKeyring {
@@ -86,18 +86,18 @@ fn mailbox() -> ImapBackend {
 async fn a_never_synced_mail_is_found_only_by_server_search() {
     let tag = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos();
-    // Nur im Text, nicht im Betreff — und eines mit Umlaut, das als Literal
-    // mit CHARSET UTF-8 hinausgeht.
+    // Only in the body, not in the subject — and one with an umlaut, which goes
+    // out as a literal with CHARSET UTF-8.
     let word = format!("Kellerfund{tag}");
     let umlaut_word = format!("Größenänderung{tag}");
     let folder = "Serversuche";
 
-    // Eine alte Mail direkt beim Server ablegen, an der App vorbei: wie
-    // Post von 2019, die der Abgleich nie holt.
+    // File an old mail directly at the server, bypassing the app: like
+    // mail from 2019 that the sync never fetches.
     let server = mailbox();
-    server.create_folder(folder).await.expect("Ordner anlegen");
+    server.create_folder(folder).await.expect("create folder");
     let raw = format!(
         "From: Archiv <archiv@localhost>\r\n\
          To: anhaenge@localhost\r\n\
@@ -114,9 +114,9 @@ async fn a_never_synced_mail_is_found_only_by_server_search() {
     server
         .append(folder, raw.as_bytes(), 1_551_686_400_000, &[])
         .await
-        .expect("einlegen");
+        .expect("append");
 
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = Core::new(
         CoreConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
@@ -124,22 +124,22 @@ async fn a_never_synced_mail_is_found_only_by_server_search() {
         Arc::new(PocketKeyring::default()),
         Arc::new(Deaf),
     )
-    .expect("Kern");
-    let account = core.create_account(draft()).await.expect("anlegen");
+    .expect("core");
+    let account = core.create_account(draft()).await.expect("create");
 
-    // Gegenprobe: lokal liegt nichts davon.
+    // Counter-check: none of it is here locally.
     let local = core
         .search(account.clone(), word.clone(), 50)
         .await
-        .expect("lokal suchen");
+        .expect("search locally");
     assert!(local.local_only);
-    assert_eq!(local.hits.len(), 0, "lokal darf sie nicht liegen");
+    assert_eq!(local.hits.len(), 0, "it must not be here locally");
 
-    // Beim Server: gefunden, im richtigen Ordner, mit Ausschnitt.
+    // At the server: found, in the right folder, with a snippet.
     let at_server = core
         .search_on_server(account.clone(), word.clone(), 50)
         .await
-        .expect("beim Server suchen");
+        .expect("search at the server");
     assert!(!at_server.local_only);
     assert_eq!(at_server.query, word);
     println!(
@@ -156,31 +156,31 @@ async fn a_never_synced_mail_is_found_only_by_server_search() {
             .iter()
             .any(|piece| piece.highlighted
                 && piece.text.to_lowercase().contains(&word.to_lowercase())),
-        "Körper geholt, Wort hervorgehoben: {:?}",
+        "body fetched, word highlighted: {:?}",
         hits.snippet
     );
     assert!(at_server.not_searched_folders.is_empty());
 
-    // Danach liegt sie hier: Die lokale Suche findet sie ohne Netz.
+    // After that it is here: the local search finds it without network.
     let after = core
         .search(account.clone(), word.clone(), 50)
         .await
-        .expect("wieder lokal");
+        .expect("local again");
     assert_eq!(after.hits.len(), 1);
 
-    // Mit Umlaut, so wie getippt.
+    // With an umlaut, as typed.
     let umlaut = core
         .search_on_server(account.clone(), umlaut_word.clone(), 50)
         .await
-        .expect("Umlaut beim Server");
-    assert_eq!(umlaut.hits.len(), 1, "{umlaut_word} beim Server");
+        .expect("umlaut at the server");
+    assert_eq!(umlaut.hits.len(), 1, "{umlaut_word} at the server");
     assert_eq!(umlaut.hits[0].folder_id, format!("{account}/{folder}"));
 
-    // Zweimal gesucht legt nichts doppelt an.
+    // Searching twice creates nothing twice.
     let once_more = core
         .search_on_server(account.clone(), word.clone(), 50)
         .await
-        .expect("noch einmal");
+        .expect("once more");
     assert_eq!(once_more.hits.len(), 1);
     assert_eq!(once_more.hits[0].row.count, 1);
 }

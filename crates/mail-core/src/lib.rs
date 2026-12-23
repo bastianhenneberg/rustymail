@@ -1,19 +1,19 @@
-//! Der Kern des Mail-Clients: alles außer der Darstellung.
+//! The core of the mail client: everything except rendering.
 //!
-//! Drei Oberflächen hängen daran — die Desktop-App (linkt diese Kiste
-//! direkt), SwiftUI auf iOS und Compose auf Android (über `bindings/mail-ffi`).
-//! Was hier liegt, muss auf allen drei gleich sein; was sich pro Plattform
-//! unterscheidet, gehört in eine Hülle: Zugangsdaten (`Tresor`), die
-//! Darstellung des Textkörpers, Benachrichtigungen, Dateiauswahl.
+//! Three front ends hang off it — the desktop app (links this crate
+//! directly), SwiftUI on iOS and Compose on Android (via `bindings/mail-ffi`).
+//! What lives here must be the same on all three; what differs per platform
+//! belongs in a shell: credentials (`Keyring`), rendering of the message
+//! body, notifications, file picking.
 //!
-//! Diese App steht für sich. Sie hat nichts mit `peppermint/mailbox` zu tun —
-//! das Paket bleibt, wo es ist, und bedient die Online-Produkte weiter. Hier
-//! gibt es keine Mitte, keine Zuweisung und keine Werkzeugleiste aus einem
-//! fremden System.
+//! This app stands on its own. It has nothing to do with `peppermint/mailbox` —
+//! that package stays where it is and keeps serving the online products. Here
+//! there is no middle column, no assignment and no toolbar from a
+//! foreign system.
 //!
-//! Diese Kiste baut ohne NDK, ohne Xcode und ohne JVM. Das ist Absicht und
-//! soll so bleiben: Es ist der Unterschied zwischen „ich kann die Logik
-//! prüfen" und „ich erfahre nach 15 Minuten Cloud-Build, ob sie stimmt".
+//! This crate builds without NDK, without Xcode and without JVM. That is
+//! deliberate and should stay so: it is the difference between "I can check
+//! the logic" and "I find out after a 15-minute cloud build whether it is right".
 
 pub mod account;
 pub mod assistant;
@@ -89,9 +89,9 @@ pub use sort_order::{ListFilter, SortOrder};
 pub use thread::QuoteFold;
 pub use watcher::Watch;
 
-/// Der feste Filter für jeden Logger einer Hülle — siehe
-/// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen
-/// muss.
+/// The fixed filter for every logger of a shell — see
+/// `mail_proto::logging`. Here, so that no shell has to know mail-proto
+/// itself.
 pub use mail_proto::logging::{VERBOSE_TARGETS, log_allowed};
 
 #[cfg(feature = "ffi")]

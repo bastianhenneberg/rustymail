@@ -21,7 +21,7 @@ fn block(kind: BlockKind, runs: Vec<Run>) -> ComposeBlock {
     }
 }
 
-/// Ein Dokument mit allem, was der Editor kann.
+/// A document with everything the editor can do.
 fn everything() -> ComposeDocument {
     let mut quoted = ComposeBlock::paragraph(vec![run("Ursprünglicher Text")]);
     quoted.quote = 1;
@@ -98,8 +98,8 @@ fn round_trip_document_html_document() {
     let document = everything();
     let html = as_html(&document);
     let back = from_html(&html);
-    assert_eq!(back, document, "\nHTML war:\n{html}");
-    // Und ein zweites Mal: stabil.
+    assert_eq!(back, document, "\nHTML was:\n{html}");
+    // And a second time: stable.
     assert_eq!(as_html(&back), html);
 }
 
@@ -120,9 +120,9 @@ fn html_is_fit_for_mail() {
         "style=\"font-size:12px\"",
         "<table>",
     ] {
-        assert!(html.contains(expected), "fehlt {expected}:\n{html}");
+        assert!(html.contains(expected), "missing {expected}:\n{html}");
     }
-    // Keine Klassen und kein Stilblock: Gmail wirft beides weg.
+    // No classes and no style block: Gmail throws both away.
     assert!(!html.contains("class="));
     assert!(!html.contains("<style"));
 }
@@ -135,7 +135,7 @@ fn nested_list_stays_in_the_item() {
     let closing = html[one..].find("</li>").unwrap() + one;
     assert!(
         inner < closing,
-        "Die innere Liste gehört in den Punkt „eins“:\n{html}"
+        "the inner list belongs in the item \"eins\":\n{html}"
     );
 }
 
@@ -196,15 +196,15 @@ fn insert_sanitizes() {
         "iframe",
         "tracker",
     ] {
-        assert!(!html.contains(gone), "{gone} ist noch da:\n{html}");
+        assert!(!html.contains(gone), "{gone} is still there:\n{html}");
     }
     let text = inserted.document.as_text();
     assert!(text.contains("Hallo Welt"), "{text}");
     assert!(
         text.contains("Klick"),
-        "Der Text eines entfernten Verweises bleibt: {text}"
+        "the text of a removed link stays: {text}"
     );
-    // Gegenprobe: Ein erlaubter Verweis bleibt.
+    // Counter-check: an allowed link stays.
     let good = insert_from_html(r#"<a href="https://peppermint.de">gut</a>"#);
     assert!(as_html(&good.document).contains("href=\"https://peppermint.de\""));
     assert!(inserted.hints.iter().any(|h| h.contains("fremden Servern")));
@@ -232,7 +232,7 @@ fn insert_embeds_data_images() {
 
 #[test]
 fn foreign_html_becomes_readable() {
-    // So kommt es aus Outlook, Gmail und dem Browser.
+    // This is how it comes out of Outlook, Gmail and the browser.
     let document = from_html(
         r##"<html><body><p class="MsoNormal">Erster Absatz</p><p class="MsoNormal">Zweiter</p>
         <div dir="ltr"><span style="font-weight:bold">fett per Stil</span> und
@@ -262,7 +262,7 @@ fn table_is_kept() {
     let document = from_html(signature);
     assert_eq!(document.blocks.len(), 2);
     let BlockKind::Preserved { html } = &document.blocks[0].kind else {
-        panic!("Die Tabelle muss bewahrt bleiben: {:?}", document.blocks[0]);
+        panic!("the table must stay preserved: {:?}", document.blocks[0]);
     };
     for part in [
         "cellpadding=\"0\"",
@@ -270,9 +270,9 @@ fn table_is_kept() {
         "<b>Bastian</b>",
         "color:#333",
     ] {
-        assert!(html.contains(part), "{part} fehlt in {html}");
+        assert!(html.contains(part), "{part} missing in {html}");
     }
-    // Und so geht es wieder hinaus.
+    // And this is how it goes out again.
     assert!(as_html(&document).contains("cellpadding=\"0\""));
 }
 
@@ -308,7 +308,7 @@ fn quote_start_in_the_document() {
     assert_eq!(new_document(None).quote_start(), 1);
 }
 
-// ─── Bearbeiten ────────────────────────────────────────────────────────────
+// ─── Editing ───────────────────────────────────────────────────────────────
 
 fn s(block: usize, byte: usize) -> Position {
     Position::new(block, byte)
@@ -326,14 +326,14 @@ fn type_delete_split_join() {
     marker = split(&mut d, marker);
     replace(&mut d, marker, marker, "Welt", &TextStyle::default());
     assert_eq!(texts(&d), ["Grüße", "Welt"]);
-    // Mitten im Wort teilen.
+    // Split in the middle of a word.
     let marker2 = split(&mut d, s(0, 3));
     assert_eq!(texts(&d), ["Gr", "üße", "Welt"]);
     assert_eq!(marker2, s(1, 0));
-    // Rückschritt am Anfang verbindet wieder.
+    // Backspace at the start joins again.
     assert_eq!(backspace_at_start(&mut d, 1), s(0, 2));
     assert_eq!(texts(&d), ["Grüße", "Welt"]);
-    // Über Blockgrenzen löschen.
+    // Delete across block boundaries.
     let marker = delete(&mut d, s(0, 2), s(1, 2));
     assert_eq!(marker, s(0, 2));
     assert_eq!(texts(&d), ["Grlt"]);
@@ -351,12 +351,12 @@ fn toggle_bold_and_keep_typing() {
         StyleFlag::Bold
     ));
     assert_eq!(d.blocks[0].runs, vec![run("Hallo "), bold("Welt")]);
-    // Im fetten Wort wird fett weitergetippt.
+    // Inside the bold word, typing continues in bold.
     let style = typing_style(&d, s(0, 10));
     assert!(style.bold);
     replace(&mut d, s(0, 10), s(0, 10), "!", &style);
     assert_eq!(d.blocks[0].runs, vec![run("Hallo "), bold("Welt!")]);
-    // Ganz fett → Umschalten nimmt es weg.
+    // All bold → toggling removes it.
     assert!(!toggle_style_flag(
         &mut d,
         s(0, 6),
@@ -364,7 +364,7 @@ fn toggle_bold_and_keep_typing() {
         StyleFlag::Bold
     ));
     assert_eq!(d.blocks[0].runs, vec![run("Hallo Welt!")]);
-    // Teilweise fett → Umschalten macht alles fett.
+    // Partly bold → toggling makes everything bold.
     toggle_style_flag(&mut d, s(0, 0), s(0, 5), StyleFlag::Bold);
     assert!(toggle_style_flag(
         &mut d,
@@ -393,10 +393,10 @@ fn set_edit_remove_link() {
         (from, until, target.as_str()),
         (s(0, 4), s(0, 9), "https://peppermint.de")
     );
-    // Hinter dem Link tippt man ohne Link weiter.
+    // After the link, typing continues without the link.
     assert_eq!(typing_style(&d, s(0, 9)).link, None);
     assert!(typing_style(&d, s(0, 6)).link.is_some());
-    // Gefährliche Ziele werden nicht gesetzt.
+    // Dangerous targets are not set.
     assert!(!set_link(
         &mut d,
         from,
@@ -414,7 +414,7 @@ fn set_edit_remove_link() {
     assert_eq!(d.blocks[0].runs, vec![run("Zur Seite gehen")]);
 }
 
-/// Was jemand in den Verweis-Dialog tippt (auch auf Android und iOS, #11455).
+/// What someone types into the link dialog (on Android and iOS too, #11455).
 #[test]
 fn link_from_the_dialog() {
     let target = |input: &str| complete_link(input);
@@ -431,7 +431,7 @@ fn link_from_the_dialog() {
         Some("mailto:lena@localhost")
     );
     assert_eq!(target("mailto:a@b.de").as_deref(), Some("mailto:a@b.de"));
-    // Gegenprobe: was kein Ziel sein darf.
+    // Counter-check: what must not be a target.
     assert_eq!(target("javascript:alert(1)"), None);
     assert_eq!(target("javascript:alert(document.cookie)"), None);
     assert_eq!(target("data:text/html,x"), None);
@@ -452,18 +452,18 @@ fn lists_indent_and_exit() {
     );
     assert!(indent(&mut d, s(1, 0), s(1, 0), 1));
     assert_eq!(d.blocks[1].kind, BlockKind::Bullet { depth: 1 });
-    // Eingabe am Ende eines Punkts: neuer Punkt gleicher Ebene.
+    // Enter at the end of an item: a new item on the same level.
     let marker = split(&mut d, s(1, 1));
     assert_eq!(d.blocks[2].kind, BlockKind::Bullet { depth: 1 });
-    // Eingabe im leeren Punkt rückt aus, dann verlässt sie die Liste.
+    // Enter in an empty item outdents, then it leaves the list.
     split(&mut d, marker);
     assert_eq!(d.blocks[2].kind, BlockKind::Bullet { depth: 0 });
     split(&mut d, marker);
     assert_eq!(d.blocks[2].kind, BlockKind::Paragraph);
-    // Derselbe Knopf schaltet die Liste wieder ab.
+    // The same button switches the list off again.
     set_paragraph_format(&mut d, s(0, 0), s(0, 0), ParagraphFormat::Bullet);
     assert_eq!(d.blocks[0].kind, BlockKind::Paragraph);
-    // Nummeriert zählt je Ebene.
+    // Numbered counts per level.
     let mut n = ComposeDocument::from_plain_text("x\ny\nz");
     set_paragraph_format(&mut n, s(0, 0), s(2, 0), ParagraphFormat::Numbered);
     indent(&mut n, s(1, 0), s(1, 0), 1);
@@ -488,20 +488,20 @@ fn backspace_removes_the_shape_first() {
 fn preserved_block_is_a_whole() {
     let mut d = from_html("<div>vor</div><table><tr><td>T</td></tr></table><div>nach</div>");
     assert!(d.blocks[1].is_preserved());
-    // Tippen am bewahrten Block schreibt in einen neuen Absatz dahinter.
+    // Typing at the preserved block writes into a new paragraph after it.
     let marker = replace(&mut d, s(1, 1), s(1, 1), "x", &TextStyle::default());
     assert_eq!(texts(&d), ["vor", "", "x", "nach"]);
     assert!(d.blocks[1].is_preserved());
     assert_eq!(marker, s(2, 1));
-    // Eine Auswahl, die ihn ganz umfasst, löscht ihn.
+    // A selection that covers all of it deletes it.
     delete(&mut d, s(0, 3), s(2, 0));
     assert_eq!(texts(&d), ["vorx", "nach"]);
-    // Eine Auswahl, die an ihm nur endet, lässt ihn stehen.
+    // A selection that merely ends at it leaves it in place.
     let mut d = from_html("<div>vor</div><table><tr><td>T</td></tr></table>");
     delete(&mut d, s(0, 1), s(1, 0));
     assert_eq!(d.blocks.len(), 2);
     assert!(d.blocks[1].is_preserved());
-    // Rückschritt dahinter nimmt ihn weg.
+    // Backspace after it removes it.
     let mut d = from_html("<table><tr><td>T</td></tr></table><div>nach</div>");
     backspace_at_start(&mut d, 1);
     assert_eq!(texts(&d), ["nach"]);
@@ -530,7 +530,7 @@ fn cut_and_paste() {
     );
     assert_eq!(target.blocks[3].text(), "eiB");
     assert_eq!(marker, s(3, 2));
-    // Einzeiliges fügt sich in den Absatz, ohne seine Form zu ändern.
+    // A single line fits into the paragraph without changing its format.
     let single_line = snippet(&d, s(0, 0), s(0, 5));
     let marker = insert_document(&mut d, s(5, 0), s(5, 0), single_line);
     assert_eq!(d.blocks[5].text(), "Titeleins.a");
@@ -601,7 +601,7 @@ fn align_round_trip() {
     );
     assert!(html.contains("text-align:right"), "{html}");
     assert_eq!(from_html(&html), d);
-    // Fremde Schreibweisen: `align`, `<center>`, Stil am `<p>`.
+    // Foreign spellings: `align`, `<center>`, style on the `<p>`.
     let foreign = from_html(
         "<div align=\"center\">A</div><center>B</center>\
          <p style=\"margin:0;text-align: right\">C</p><div>D</div>",
@@ -616,7 +616,7 @@ fn align_round_trip() {
             TextAlign::Left
         ]
     );
-    // Eingabe übernimmt die Ausrichtung, „Formatierung entfernen" nimmt sie.
+    // Enter keeps the alignment, "Formatierung entfernen" removes it.
     let end = split(&mut d, s(0, 4));
     assert_eq!(d.blocks[end.block].align, TextAlign::Center);
     clear_formatting(&mut d, s(0, 0), s(2, 0));
@@ -644,8 +644,8 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Ausführbares in einem bewahrten Block (#11537). Gezählt wird, was der
-/// Bereiniger des Kerns entfernt.
+/// Executable content in a preserved block (#11537). What counts is what the
+/// core's sanitizer removes.
 const EVIL_TABLE: &str = r#"<table><tbody><tr><td><a href="javascript:boese()" onclick="boese()">k</a><img src="x.png" onerror="boese()"><script>boese()</script></td></tr></tbody></table>"#;
 
 fn executable(html: &str) -> Vec<&'static str> {
@@ -656,9 +656,8 @@ fn executable(html: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Ein bewahrter Block kann aus einem Entwurf stammen, der mit einem
-/// älteren Bereiniger gespeichert wurde, oder über die FFI-Grenze kommen.
-/// Hinaus geht er trotzdem nur bereinigt.
+/// A preserved block may come from a draft saved with an older sanitizer,
+/// or across the FFI boundary. It still goes out only sanitized.
 #[test]
 fn preserved_goes_out_only_sanitized() {
     let document = ComposeDocument {
@@ -677,8 +676,8 @@ fn preserved_goes_out_only_sanitized() {
     );
 }
 
-/// Gewöhnliche Tabellen mit Verweisen gehen Byte für Byte so hinaus, wie
-/// sie im Block stehen.
+/// Ordinary tables with links go out byte for byte as they are in the
+/// block.
 #[test]
 fn harmless_preserved_stays_byte_identical() {
     let table = r#"<table cellpadding="0" style="border:0"><tbody><tr><td style="color:#333"><a href="https://beispiel.de/a?b=1&amp;c=2">Web</a> <a href="mailto:k@beispiel.de">Mail</a><br><img src="cid:logo.1@rustymail" width="80" alt="Logo"></td></tr></tbody></table>"#;
@@ -686,17 +685,17 @@ fn harmless_preserved_stays_byte_identical() {
         blocks: vec![block(BlockKind::Preserved { html: table.into() }, vec![])],
     };
     assert_eq!(as_html_body(&document), format!("{table}\n"));
-    // Herein ebenso: Was html5ever schreibt, lässt der Bereiniger stehen.
+    // Coming in likewise: what html5ever writes, the sanitizer leaves alone.
     assert_eq!(from_html(&as_html(&document)), document);
 }
 
-/// Herein: Auch wenn ein Aufrufer unbereinigtes HTML gibt, steht im
-/// bewahrten Block nichts Ausführbares.
+/// Coming in: even if a caller passes unsanitized HTML, nothing executable
+/// ends up in the preserved block.
 #[test]
 fn preserved_comes_in_only_sanitized() {
     let document = from_html(EVIL_TABLE);
     let BlockKind::Preserved { html } = &document.blocks[0].kind else {
-        panic!("Tabelle nicht bewahrt: {:?}", document.blocks);
+        panic!("table not preserved: {:?}", document.blocks);
     };
     assert_eq!(executable(html), Vec::<&str>::new(), "{html}");
 }

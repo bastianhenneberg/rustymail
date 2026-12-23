@@ -1,8 +1,8 @@
-//! „Gesendet“ im Hintergrund abgleichen, ohne dass es etwas kostet (#11547).
+//! Syncing "Gesendet" in the background without it costing anything (#11547).
 //!
-//! Gegen GreenMail mit einem eigenen Benutzer: GreenMail legt ihn beim
-//! ersten SMTP-Empfang selbst an, Passwort ist die Adresse. So berührt der
-//! Test weder `test` noch `abgleich` und braucht keine Änderung am Container.
+//! Against GreenMail with its own user: GreenMail creates it itself on the
+//! first SMTP delivery, the password is the address. That way the test
+//! touches neither `test` nor `abgleich` and needs no change to the container.
 //!
 //! ```sh
 //! cargo test -p mail-core --test sent_against_greenmail -- --ignored --nocapture --test-threads=1
@@ -20,8 +20,8 @@ use mail_proto::AccountBackend;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const ADDRESS: &str = "fadenprobe@localhost";
-/// So viele liegen in „Gesendet“: mehr als die 200, die ein voller Abgleich
-/// holt — ein voller Lauf ist damit an seinen 200 Kopfzeilen zu erkennen.
+/// This many are in "Gesendet": more than the 200 a full sync fetches — so a
+/// full run can be recognised by its 200 headers.
 const SENT: usize = 300;
 
 #[derive(Default)]
@@ -43,8 +43,8 @@ impl Keyring for PocketKeyring {
     }
 }
 
-/// Merkt sich je Ordner, wie viele Kopfzeilen der letzte Abgleich übers Netz
-/// geholt hat, und wann welcher Abgleich fertig war.
+/// Records per folder how many headers the last sync fetched over the
+/// network, and when which sync finished.
 #[derive(Default)]
 struct Transcript_ {
     new_ones: Mutex<HashMap<String, u32>>,
@@ -80,19 +80,19 @@ fn other_device() -> mail_proto::imap::ImapBackend {
     })
 }
 
-/// Eine Mail über SMTP (3025, Klartext). Beim ersten Mal legt GreenMail
-/// damit den Benutzer an.
+/// A mail via SMTP (3025, plain text). The first time, GreenMail creates the
+/// user with it.
 async fn submit(subject: &str) {
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", 3025))
         .await
-        .expect("SMTP erreichbar");
+        .expect("SMTP reachable");
     let (read, mut compose) = stream.into_split();
     let mut read = BufReader::new(read);
     let mut row = String::new();
     async fn response(read: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, row: &mut String) {
         loop {
             row.clear();
-            read.read_line(row).await.expect("SMTP-Antwort");
+            read.read_line(row).await.expect("SMTP response");
             assert!(row.starts_with('2') || row.starts_with('3'), "SMTP: {row}");
             if row.as_bytes().get(3) != Some(&b'-') {
                 return;
@@ -124,8 +124,8 @@ fn sent_messages(number: usize) -> String {
     )
 }
 
-/// Eingang mit mindestens 50, „Gesendet“ mit genau `GESENDET` Nachrichten —
-/// beim zweiten Lauf ist nichts mehr zu tun.
+/// Inbox with at least 50, "Gesendet" with exactly `SENT` messages — on the
+/// second run there is nothing left to do.
 async fn fill_mailbox() -> mail_proto::imap::ImapBackend {
     if other_device().folders().await.is_err() {
         submit("Benutzer anlegen").await;
@@ -134,7 +134,7 @@ async fn fill_mailbox() -> mail_proto::imap::ImapBackend {
     let in_inbox = device
         .headers("INBOX", None, u32::MAX)
         .await
-        .expect("Eingang lesen")
+        .expect("read inbox")
         .headers
         .len();
     for number in in_inbox..50 {
@@ -144,7 +144,7 @@ async fn fill_mailbox() -> mail_proto::imap::ImapBackend {
     let in_sent = device
         .headers("Sent", None, u32::MAX)
         .await
-        .expect("Gesendet lesen")
+        .expect("read Sent")
         .headers
         .len();
     for number in in_sent..SENT {
@@ -156,7 +156,7 @@ async fn fill_mailbox() -> mail_proto::imap::ImapBackend {
                 &[mail_proto::Flag::Seen],
             )
             .await
-            .expect("Gesendet füllen");
+            .expect("fill Sent");
     }
     device
 }
@@ -170,15 +170,15 @@ struct Setup {
     _dir: tempfile::TempDir,
 }
 
-/// Ein frischer Kern mit eigenem Datenverzeichnis: Jeder Abgleich darin ist
-/// ein erster.
+/// A fresh core with its own data directory: every sync in it is a first
+/// one.
 async fn set_up() -> Setup {
     set_up_via(3993).await
 }
 
-/// Wie `aufbauen`, der Kern spricht aber über `port` — den Lauscher.
+/// Like `set_up`, but the core talks via `port` — the listener.
 async fn set_up_via(port: u16) -> Setup {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let protocol = Arc::new(Transcript_::default());
     let core = Core::new(
         CoreConfig {
@@ -187,7 +187,7 @@ async fn set_up_via(port: u16) -> Setup {
         Arc::new(PocketKeyring::default()),
         protocol.clone(),
     )
-    .expect("Kern");
+    .expect("core");
     let account = core
         .create_account(NewAccount {
             sender_name: None,
@@ -208,15 +208,15 @@ async fn set_up_via(port: u16) -> Setup {
             secret: ADDRESS.into(),
         })
         .await
-        .expect("anlegen");
-    // Wie der Desktop: erst die Ordnerliste. Dabei merkt sich der Kern,
-    // welcher Ordner „Gesendet“ ist.
-    let folder = core.folders(account.clone()).await.expect("Ordner");
+        .expect("create");
+    // Like the desktop: first the folder list. In doing so the core
+    // remembers which folder is "Gesendet".
+    let folder = core.folders(account.clone()).await.expect("folders");
     let id = |path: &str| {
         folder
             .iter()
             .find(|o| o.path.eq_ignore_ascii_case(path))
-            .unwrap_or_else(|| panic!("{path} fehlt"))
+            .unwrap_or_else(|| panic!("{path} missing"))
             .id
             .clone()
     };
@@ -237,7 +237,7 @@ fn new_ones(setup: &Setup, folder_id: &str) -> u32 {
         .lock()
         .unwrap()
         .get(folder_id)
-        .expect("kein AbgleichFertig")
+        .expect("no SyncFinished")
 }
 
 fn median(mut values: Vec<f64>) -> f64 {
@@ -245,8 +245,8 @@ fn median(mut values: Vec<f64>) -> f64 {
     values[values.len() / 2]
 }
 
-/// Nur der erste Abgleich holt Kopfzeilen; danach geht übers Netz, was
-/// neu ist — nichts, oder die eine neue eigene Antwort.
+/// Only the first sync fetches headers; after that, what goes over the
+/// network is what is new — nothing, or the one new own reply.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn sent_fetches_only_changes_after_the_first_time() {
@@ -259,12 +259,12 @@ async fn sent_fetches_only_changes_after_the_first_time() {
             .core
             .sync_sent(setup.account.clone())
             .await
-            .expect("erster Abgleich"),
-        "Gesendet nicht erkannt"
+            .expect("first sync"),
+        "Sent not recognised"
     );
     let first_ms = start.elapsed().as_secs_f64() * 1000.0;
     let first = new_ones(&setup, &setup.sent);
-    assert_eq!(first, 200, "der erste Abgleich ist der volle");
+    assert_eq!(first, 200, "the first sync is the full one");
 
     let mut durations = Vec::new();
     for _ in 0..5 {
@@ -273,16 +273,16 @@ async fn sent_fetches_only_changes_after_the_first_time() {
             .core
             .sync_sent(setup.account.clone())
             .await
-            .expect("Abgleich");
+            .expect("sync");
         durations.push(start.elapsed().as_secs_f64() * 1000.0);
         assert_eq!(
             new_ones(&setup, &setup.sent),
             0,
-            "ohne Änderung geht keine Kopfzeile übers Netz"
+            "without a change no header goes over the network"
         );
     }
 
-    // Eine neue eigene Antwort, von einem anderen Gerät verschickt.
+    // A new own reply, sent from another device.
     let number = SENT + random_number();
     device
         .append(
@@ -292,24 +292,24 @@ async fn sent_fetches_only_changes_after_the_first_time() {
             &[mail_proto::Flag::Seen],
         )
         .await
-        .expect("neue Antwort");
+        .expect("new reply");
     setup
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("Abgleich nach neuer Antwort");
-    assert_eq!(new_ones(&setup, &setup.sent), 1, "genau die neue");
-    // Wieder aufräumen, damit der nächste Lauf mit `GESENDET` beginnt.
+        .expect("sync after new reply");
+    assert_eq!(new_ones(&setup, &setup.sent), 1, "exactly the new one");
+    // Clean up again so that the next run starts with `SENT`.
     let locations = device
         .find_by_message_id("Sent", &format!("gesendet-{number}@fadenprobe"))
         .await
-        .expect("finden")
+        .expect("find")
         .locations();
     for location in locations {
         device
             .delete_permanently("Sent", &location)
             .await
-            .expect("aufräumen");
+            .expect("clean up");
     }
 
     println!(
@@ -319,8 +319,8 @@ async fn sent_fetches_only_changes_after_the_first_time() {
     );
 }
 
-/// Wer die Mail bekam, steht nach dem Abgleich in der Liste — mit Namen und
-/// ohne dass eine einzige Rohfassung geholt wurde (#11648).
+/// Who got the mail is in the list after the sync — with names, and without
+/// a single raw message being fetched (#11648).
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn sent_names_the_recipient_right_after_sync() {
@@ -342,50 +342,50 @@ async fn sent_names_the_recipient_right_after_sync() {
             &[mail_proto::Flag::Seen],
         )
         .await
-        .expect("ablegen");
+        .expect("save");
     let setup = set_up().await;
     setup
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("Abgleich");
+        .expect("sync");
     let rows = setup
         .core
         .threads(setup.sent.clone(), None, 200)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows;
-    // Erst aufräumen, dann urteilen: Der nächste Lauf beginnt mit `GESENDET`.
+    // Clean up first, then judge: the next run starts with `SENT`.
     for location in device
         .find_by_message_id("Sent", &format!("gesendet-{number}@fadenprobe"))
         .await
-        .expect("finden")
+        .expect("find")
         .locations()
     {
         device
             .delete_permanently("Sent", &location)
             .await
-            .expect("aufräumen");
+            .expect("clean up");
     }
 
     let probe = rows
         .iter()
         .find(|row| row.subject == subject)
-        .expect("die Probe fehlt");
+        .expect("the probe is missing");
     assert_eq!(probe.participants, ["An: Özlem Ünal, Max M."]);
-    assert_eq!(probe.sender_avatar.as_ref().expect("Bild").initials, "ÖÜ");
+    assert_eq!(probe.sender_avatar.as_ref().expect("image").initials, "ÖÜ");
     for row in rows.iter().filter(|row| row.subject.starts_with("Antwort")) {
         assert_eq!(row.participants, ["An: kunde@beispiel.example"]);
     }
 }
 
-/// Der Eingang ist nicht später da, weil „Gesendet“ mit abgeglichen wird.
+/// The inbox does not arrive later because "Gesendet" is synced too.
 ///
-/// Beide teilen sich eine IMAP-Verbindung. Gegenprobe (Reihenfolge der
-/// beiden `spawn` vertauscht): Kommt „Gesendet“ zuerst dran, braucht der
-/// erste Eingangs-Abgleich etwa das Doppelte, und dieser Test schlägt fehl.
-/// Der Desktop wartet deshalb mit „Gesendet“, bis der Eingang fertig ist;
-/// hier steht der härtere Fall: beide fast gleichzeitig, der Eingang zuerst.
+/// Both share one IMAP connection. Counter-check (order of the two `spawn`
+/// swapped): if "Gesendet" goes first, the first inbox sync takes about
+/// twice as long, and this test fails. That is why the desktop holds
+/// "Gesendet" back until the inbox is done; here is the harder case: both
+/// almost at once, the inbox first.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn the_inbox_does_not_wait_for_sent() {
@@ -397,7 +397,7 @@ async fn the_inbox_does_not_wait_for_sent() {
     for _ in 0..5 {
         let setup = set_up().await;
         let start = Instant::now();
-        setup.core.sync(setup.inbox.clone()).await.expect("Eingang");
+        setup.core.sync(setup.inbox.clone()).await.expect("inbox");
         alone.push(start.elapsed().as_secs_f64() * 1000.0);
 
         let setup = set_up().await;
@@ -408,9 +408,9 @@ async fn the_inbox_does_not_wait_for_sent() {
         let core = setup.core.clone();
         let account = setup.account.clone();
         let sent_task = tokio::spawn(async move { core.sync_sent(account).await });
-        inbox_job.await.expect("Auftrag").expect("Eingang");
+        inbox_job.await.expect("job").expect("inbox");
         with_sent.push(start.elapsed().as_secs_f64() * 1000.0);
-        sent_task.await.expect("Auftrag").expect("Gesendet");
+        sent_task.await.expect("job").expect("Sent");
 
         let done = setup.protocol.done.lock().unwrap().clone();
         let position = |folder: &str| done.iter().position(|(id, _)| id == folder);
@@ -425,20 +425,17 @@ async fn the_inbox_does_not_wait_for_sent() {
         "MESSUNG erster Eingangs-Abgleich (5 Läufe, je frischer Kern): allein Median {alone_ms:.0} ms {alone:.0?}; \
          gleichzeitig mit Gesendet Median {with_ms:.0} ms {with_sent:.0?}; Eingang zuerst fertig: {inbox_first}/5"
     );
-    assert_eq!(
-        inbox_first, 5,
-        "der Eingang muss vor „Gesendet“ fertig sein"
-    );
-    // Grosszügig, weil der Rechner unter Last steht: Ein Abgleich von
-    // „Gesendet“ VOR dem Eingang (200 Kopfzeilen) würde ihn ein Vielfaches
-    // kosten, nicht ein paar Prozent.
+    assert_eq!(inbox_first, 5, "the inbox must be done before \"Gesendet\"");
+    // Generous, because the machine is under load: a sync of "Gesendet"
+    // BEFORE the inbox (200 headers) would cost it many times over, not a
+    // few percent.
     assert!(
         with_ms <= alone_ms * 1.5 + 50.0,
-        "Eingang mit Gesendet {with_ms:.0} ms gegen allein {alone_ms:.0} ms"
+        "inbox with Sent {with_ms:.0} ms against alone {alone_ms:.0} ms"
     );
 }
 
-/// Eine Nummer, die kein anderer Lauf gerade benutzt.
+/// A number that no other run is using right now.
 fn random_number() -> usize {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -448,29 +445,30 @@ fn random_number() -> usize {
 }
 
 // ---------------------------------------------------------------------
-// Mitschnitt auf Protokollebene
+// Recording at protocol level
 // ---------------------------------------------------------------------
 
-/// Was über die Leitung ging, seit dem letzten `leeren`.
+/// What went over the wire since the last `clear`.
 #[derive(Default, Clone)]
 struct Count {
-    /// Befehle des Kerns, Anmeldung unkenntlich.
+    /// The core's commands, login made unrecognisable.
     commands: Vec<String>,
-    /// Bytes vom Kern zum Server und zurück (Klartext, ohne TLS-Rahmen).
+    /// Bytes from the core to the server and back (plain text, without TLS
+    /// framing).
     sent_bytes: usize,
     back: usize,
-    /// Unmarkierte `* n FETCH`-Antworten: je eine Nachricht, deren Daten
-    /// (Kopfzeilen oder nur Flaggen) übertragen wurden.
+    /// Untagged `* n FETCH` responses: one message each whose data (headers
+    /// or only flags) was transferred.
     fetch_responses: usize,
-    /// Davon mit Kopfzeilen (`BODY[HEADER…]`), also teuer.
+    /// Of those, the ones with headers (`BODY[HEADER…]`), i.e. expensive.
     with_headers: usize,
 }
 
 type Recording = Arc<Mutex<Count>>;
 
-/// Sitzt zwischen Kern und GreenMail und sieht den Klartext: zum Kern hin
-/// TLS mit dem Testzertifikat aus mail-proto (der Kern prüft mit
-/// `test-support` nicht), zu GreenMail hin TLS ohne Prüfung.
+/// Sits between the core and GreenMail and sees the plain text: towards the
+/// core TLS with the test certificate from mail-proto (with `test-support`
+/// the core does not verify), towards GreenMail TLS without verification.
 async fn listener(recording: Recording) -> u16 {
     use std::sync::Arc as A;
     mail_proto::tls::ensure_crypto_provider();
@@ -482,14 +480,14 @@ async fn listener(recording: Recording) -> u16 {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     let accept = tokio_rustls::TlsAcceptor::from(A::new(server));
     let join = tokio_rustls::TlsConnector::from(
         mail_proto::tls::config(mail_proto::tls::Trust::Unverified).expect("TLS"),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("binden");
+        .expect("bind");
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((inner, _)) = listener.accept().await {
@@ -504,7 +502,7 @@ async fn listener(recording: Recording) -> u16 {
                     .await
                     .expect("GreenMail");
                 let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-                let outer = join.connect(name, outer).await.expect("TLS zu GreenMail");
+                let outer = join.connect(name, outer).await.expect("TLS to GreenMail");
                 let (mut inner_read, mut inner_write) = tokio::io::split(inner);
                 let (mut outer_read, mut outer_write) = tokio::io::split(outer);
                 let sent_bytes = {
@@ -552,8 +550,8 @@ async fn listener(recording: Recording) -> u16 {
                         {
                             let mut count = recording.lock().unwrap();
                             count.back += n;
-                            // Nur Zeilenanfänge ansehen: Literale (die
-                            // Kopfzeilen selbst) enthalten auch „FETCH“.
+                            // Look only at line starts: literals (the
+                            // headers themselves) contain "FETCH" too.
                             for &byte in &buffer[..n] {
                                 if line_start {
                                     row.clear();
@@ -594,8 +592,8 @@ fn fetch_commands(count: &Count) -> Vec<&String> {
         .collect()
 }
 
-/// (1) Auf der Leitung: Was kostet ein Abgleich von „Gesendet“ ohne neue
-/// Mail, verglichen mit dem ersten — Befehle, FETCH-Antworten, Bytes.
+/// (1) On the wire: what does a sync of "Gesendet" without new mail cost,
+/// compared with the first — commands, FETCH responses, bytes.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn recording_sent_second_sync() {
@@ -623,7 +621,7 @@ async fn recording_sent_second_sync() {
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("erster");
+        .expect("first");
     let first = clear(&recording);
     report("erster Abgleich", &first);
 
@@ -631,7 +629,7 @@ async fn recording_sent_second_sync() {
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("zweiter");
+        .expect("second");
     let second = clear(&recording);
     report("zweiter Abgleich, keine neue Mail", &second);
 
@@ -644,40 +642,40 @@ async fn recording_sent_second_sync() {
             &[mail_proto::Flag::Seen],
         )
         .await
-        .expect("neue Antwort");
+        .expect("new reply");
     clear(&recording);
     setup
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("dritter");
+        .expect("third");
     let third = clear(&recording);
     report("dritter Abgleich, eine neue Mail", &third);
     for location in device
         .find_by_message_id("Sent", &format!("gesendet-{number}@fadenprobe"))
         .await
-        .expect("finden")
+        .expect("find")
         .locations()
     {
         device
             .delete_permanently("Sent", &location)
             .await
-            .expect("aufräumen");
+            .expect("clean up");
     }
 
-    assert_eq!(first.with_headers, 200, "der erste holt 200 Kopfzeilen");
-    assert_eq!(second.with_headers, 0, "ohne neue Mail keine Kopfzeile");
-    assert_eq!(third.with_headers, 1, "mit einer neuen Mail genau eine");
+    assert_eq!(first.with_headers, 200, "the first fetches 200 headers");
+    assert_eq!(second.with_headers, 0, "without new mail no header");
+    assert_eq!(third.with_headers, 1, "with one new mail exactly one");
     assert!(
         second.back * 4 < first.back,
-        "zweiter {} Bytes gegen erster {}",
+        "second {} bytes against first {}",
         second.back,
         first.back
     );
 }
 
-/// (2) Im Beobachter: Wer kommt im Takt zuerst dran? Gemessen an den
-/// fertigen Abgleichen und an den geöffneten Ordnern auf der Leitung.
+/// (2) In the watcher: who goes first in each tick? Measured by the finished
+/// syncs and by the folders opened on the wire.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn recording_watcher_inbox_first() {
@@ -685,13 +683,13 @@ async fn recording_watcher_inbox_first() {
     let recording = Recording::default();
     let port = listener(recording.clone()).await;
     let setup = set_up_via(port).await;
-    // Wie im Alltag: Eingang und „Gesendet“ waren schon einmal da.
-    setup.core.sync(setup.inbox.clone()).await.expect("Eingang");
+    // As in everyday use: inbox and "Gesendet" have been there before.
+    setup.core.sync(setup.inbox.clone()).await.expect("inbox");
     setup
         .core
         .sync_sent(setup.account.clone())
         .await
-        .expect("Gesendet");
+        .expect("Sent");
     setup.protocol.done.lock().unwrap().clear();
     clear(&recording);
 
@@ -702,7 +700,7 @@ async fn recording_watcher_inbox_first() {
         .clone()
         .watch_with(setup.account.clone(), interval, false)
         .await
-        .expect("beobachten");
+        .expect("watch");
     tokio::time::sleep(std::time::Duration::from_millis(4500)).await;
     drop(watch);
 
@@ -742,20 +740,20 @@ async fn recording_watcher_inbox_first() {
         count.fetch_responses, count.with_headers, count.back
     );
 
-    // Jede Runde mit „Gesendet“: Vor ihm ist der Eingang dieser Runde fertig.
+    // Every round with "Gesendet": before it, this round's inbox is done.
     let mut rounds_with_sent = 0;
     for (position, (id, _)) in done.iter().enumerate() {
         if *id == setup.sent {
             rounds_with_sent += 1;
             assert!(
                 position > 0 && done[position - 1].0 == setup.inbox,
-                "„Gesendet“ ohne Eingang davor: {order:?}"
+                "\"Gesendet\" without the inbox before it: {order:?}"
             );
         }
     }
     assert!(
         rounds_with_sent >= 1,
-        "„Gesendet“ kam im Takt nicht dran: {order:?}"
+        "\"Gesendet\" never had its turn in the tick: {order:?}"
     );
-    assert_eq!(count.with_headers, 0, "ohne neue Mail keine Kopfzeile");
+    assert_eq!(count.with_headers, 0, "without new mail no header");
 }

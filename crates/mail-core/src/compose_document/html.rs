@@ -1,22 +1,22 @@
-//! Schreibdokument ↔ HTML.
+//! ComposeDocument ↔ HTML.
 //!
-//! **Hinaus** geht eine feste, schlichte Form, die jedes Mailprogramm zeigt:
-//! `<div>` je Absatz (wie Gmail und Apple Mail, ohne Abstand dazwischen —
-//! eine leere Zeile ist ein leerer Absatz), Listen als `<ul>`/`<ol>`,
-//! Zitate als `<blockquote type="cite">`, Auszeichnung als `<b>`, `<i>`,
-//! `<u>`, `<s>`, Farbe als `<span style="color:…">`, Größe am Absatz. Keine
-//! Klassen, kein `<style>`-Block: Gmail wirft beides teils weg.
+//! **Out** goes a fixed, plain form that every mail program shows: `<div>`
+//! per paragraph (like Gmail and Apple Mail, without spacing in between —
+//! an empty line is an empty paragraph), lists as `<ul>`/`<ol>`, quotes as
+//! `<blockquote type="cite">`, styling as `<b>`, `<i>`, `<u>`, `<s>`, color
+//! as `<span style="color:…">`, size on the paragraph. No classes, no
+//! `<style>` block: Gmail partly throws both away.
 //!
-//! **Herein** kommt jedes HTML — das eigene zurück (Entwurf), ein Original
-//! zum Zitieren, Eingefügtes aus dem Browser. Bereinigt wird vorher
-//! (`koerper::bereinigen`, beim Einfügen `signatur_bereinigen`); hier fällt
-//! zusätzlich weg, was ein Verweisziel sein könnte und keines sein darf
-//! (`javascript:`, `data:`). Was sich nicht abbilden lässt (Tabellen),
-//! bleibt als `Blockart::Bewahrt` — dessen HTML wird herein und hinaus
-//! noch einmal mit `koerper::bereinigen` gefasst (#11537).
+//! **In** comes any HTML — our own coming back (draft), an original to
+//! quote, something pasted from the browser. It is sanitized beforehand
+//! (`body::sanitize`, when pasting `sanitize_signature`); here, in
+//! addition, whatever could be a link target and must not be one is dropped
+//! (`javascript:`, `data:`). What cannot be mapped (tables) stays as
+//! `BlockKind::Preserved` — its HTML is passed through `body::sanitize`
+//! once more, both in and out (#11537).
 //!
-//! Zusicherung, von den Tests gehalten: Dokument → HTML → Dokument ergibt
-//! dasselbe Dokument.
+//! Guarantee, held by the tests: document → HTML → document yields the
+//! same document.
 
 use std::rc::Rc;
 
@@ -25,16 +25,16 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 
 use super::{BlockKind, ComposeBlock, ComposeDocument, FontSize, InlineImage, Run, TextAlign};
 
-// ─── Hinaus ────────────────────────────────────────────────────────────────
+// ─── Out ───────────────────────────────────────────────────────────────────
 
-/// Das ganze HTML-Dokument einer Mail.
+/// The whole HTML document of a mail.
 pub fn as_html(document: &ComposeDocument) -> String {
     html_frame(&as_html_body(document))
 }
 
-/// Steht am `<body>` jeder formatiert gebauten Mail. Daran erkennt der
-/// Kern einen eigenen Entwurf vom Server als formatiert wieder — auch wenn
-/// er eine HTML-Signatur trägt wie ein Klartext-Entwurf mit Signatur.
+/// Sits on the `<body>` of every mail built as formatted. By it the core
+/// recognises its own draft from the server as formatted again — even if
+/// it carries an HTML signature like a plain-text draft with a signature.
 pub(crate) const FORMATTED_MARKER: &str = "data-rustymail-formatiert";
 
 pub(crate) fn html_frame(body: &str) -> String {
@@ -44,19 +44,19 @@ pub(crate) fn html_frame(body: &str) -> String {
     )
 }
 
-/// Nur der Inhalt von `<body>`.
+/// Only the content of `<body>`.
 pub fn as_html_body(document: &ComposeDocument) -> String {
     blocks_as_html(&document.blocks)
 }
 
 pub(crate) const QUOTE_START: &str = "<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:2px solid #ccc;padding-left:1ex\">";
 
-/// Eine Folge von Blöcken als HTML. Eigene Funktion, weil beim Bauen einer
-/// Mail die Signatur zwischen eigenen Text und Zitat kommt.
+/// A sequence of blocks as HTML. A function of its own, because when a mail
+/// is built the signature goes between the own text and the quote.
 pub(crate) fn blocks_as_html(blocks: &[ComposeBlock]) -> String {
     let mut out = String::with_capacity(blocks.len() * 48);
     let mut quote_depth = 0u32;
-    // Offene Listen von außen nach innen: (nummeriert, Punkt offen).
+    // Open lists from outside in: (numbered, item open).
     let mut lists: Vec<(bool, bool)> = Vec::new();
 
     fn close_lists(out: &mut String, lists: &mut Vec<(bool, bool)>, until: usize) {
@@ -127,11 +127,11 @@ pub(crate) fn blocks_as_html(blocks: &[ComposeBlock]) -> String {
                 }
             }
             BlockKind::Preserved { html } => {
-                // Noch einmal bereinigen, obwohl es beim Hereinkommen schon
-                // geschah: Ein gespeicherter Entwurf kann von einem älteren,
-                // nachgiebigeren Bereiniger stammen, und über die FFI-Grenze
-                // kommt jedes Dokument. Was hinausgeht, geht an fremde
-                // Mailprogramme (#11537). Harmloses bleibt bytegleich.
+                // Sanitize once more, although it already happened on the
+                // way in: a saved draft may come from an older, more lenient
+                // sanitizer, and any document comes across the FFI boundary.
+                // What goes out goes to foreign mail programs (#11537).
+                // Harmless content stays byte-identical.
                 out.push_str(crate::body::sanitize(html.trim()).trim());
                 out.push('\n');
             }
@@ -145,7 +145,7 @@ pub(crate) fn blocks_as_html(blocks: &[ComposeBlock]) -> String {
     out
 }
 
-/// Das `style`-Attribut eines Blocks: `vorweg`, Größe und Ausrichtung.
+/// The `style` attribute of a block: `prefix`, size and alignment.
 fn block_style(block: &ComposeBlock, prefix: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !prefix.is_empty() {
@@ -167,12 +167,12 @@ fn block_style(block: &ComposeBlock, prefix: &str) -> String {
 fn runs_as_html(runs: &[Run], out: &mut String) {
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
     if text.is_empty() {
-        // Ohne `<br>` hat ein leerer Absatz keine Höhe.
+        // Without `<br>` an empty paragraph has no height.
         out.push_str("<br>");
         return;
     }
     let chars: Vec<char> = text.chars().collect();
-    let mut position = 0usize; // Zeichen-Stelle im ganzen Block
+    let mut position = 0usize; // character position in the whole block
     for run in runs {
         if let Some(image) = &run.image {
             out.push_str(&image_tag(image, run.link.as_deref()));
@@ -211,9 +211,9 @@ fn runs_as_html(runs: &[Run], out: &mut String) {
                 '\n' => out.push_str("<br>"),
                 '\t' => out.push_str("&nbsp;&nbsp;&nbsp;&nbsp;"),
                 ' ' => {
-                    // HTML zieht Leerraum zusammen und wirft ihn am Rand
-                    // einer Zeile weg. Wo ein Leerzeichen sonst verschwände,
-                    // steht ein festes.
+                    // HTML collapses whitespace and throws it away at the
+                    // edge of a line. Where a space would otherwise vanish,
+                    // a non-breaking one is written.
                     let at_edge =
                         matches!(before, None | Some('\n')) || matches!(after, None | Some('\n'));
                     if at_edge || before == Some(' ') {
@@ -230,7 +230,7 @@ fn runs_as_html(runs: &[Run], out: &mut String) {
             out.push_str(closing_tag);
         }
     }
-    // Ein Umbruch am Ende braucht ein zweites `<br>`, sonst sieht man ihn nicht.
+    // A line break at the end needs a second `<br>`, otherwise it is not visible.
     if text.ends_with('\n') {
         out.push_str("<br>");
     }
@@ -261,11 +261,11 @@ fn escape_attribute(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
-// ─── Herein ────────────────────────────────────────────────────────────────
+// ─── In ────────────────────────────────────────────────────────────────────
 
-/// Liest (bereits bereinigtes) HTML als Schreibdokument. Die eingesetzte
-/// HTML-Signatur (Marke `data-rustymail-signatur`) fällt weg: Sie kommt beim
-/// Bauen der Mail wieder hinzu und stünde sonst doppelt da.
+/// Reads (already sanitized) HTML as a compose document. The inserted HTML
+/// signature (marker `data-rustymail-signatur`) is dropped: it is added
+/// again when the mail is built and would otherwise appear twice.
 pub fn from_html(html: &str) -> ComposeDocument {
     let dom = match html5ever::parse_document(RcDom::default(), Default::default())
         .from_utf8()
@@ -280,7 +280,7 @@ pub fn from_html(html: &str) -> ComposeDocument {
     let mut document = ComposeDocument {
         blocks: reader.blocks,
     };
-    // Leere Absätze am Ende sind Reste von `<br>` und Rahmen.
+    // Empty paragraphs at the end are leftovers of `<br>` and frames.
     while document.blocks.len() > 1 && document.blocks.last().is_some_and(ComposeBlock::is_empty) {
         document.blocks.pop();
     }
@@ -288,20 +288,20 @@ pub fn from_html(html: &str) -> ComposeDocument {
     document
 }
 
-/// Was eingefügtes HTML ergab.
+/// What pasted HTML yielded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Insertion {
     pub document: ComposeDocument,
-    /// Eingebettete (`data:`) Bilder. Die Oberfläche legt sie beim Entwurf
-    /// ab (`Kern::entwurf_bilder_ablegen`), bevor sie das Dokument speichert.
+    /// Embedded (`data:`) images. The UI saves them with the draft
+    /// (`Core::save_draft_images`) before it saves the document.
     pub images: Vec<super::ComposeImage>,
     pub hints: Vec<String>,
 }
 
-/// Eingefügtes HTML (aus dem Browser, einem anderen Mailprogramm): erst
-/// bereinigt wie eine Signatur, `data:`-Bilder werden eigene Bilder, fremde
-/// Bilder fallen weg — der Editor holt nichts aus dem Netz.
+/// Pasted HTML (from the browser, another mail program): first sanitized
+/// like a signature, `data:` images become images of their own, foreign
+/// images are dropped — the editor fetches nothing from the network.
 pub fn insert_from_html(html: &str) -> Insertion {
     let mut hints = Vec::new();
     let clean_name = crate::signature::sanitize_signature(html, &mut hints);
@@ -317,7 +317,7 @@ pub fn insert_from_html(html: &str) -> Insertion {
         ));
     }
     let mut document = from_html(&clean_name);
-    // Was schon ein Absatz ohne Inhalt war, bleibt nicht als Rest stehen.
+    // What already was a paragraph without content does not stay as a leftover.
     while document.blocks.len() > 1 && document.blocks[0].is_empty() {
         document.blocks.remove(0);
     }
@@ -351,9 +351,9 @@ struct Style {
     color: Option<String>,
     link: Option<String>,
     quote: u32,
-    /// Offene Listen von außen nach innen: nummeriert?
+    /// Open lists from outside in: numbered?
     lists: Vec<bool>,
-    /// Die Art, die ein hier beginnender Block bekommt.
+    /// The kind a block starting here gets.
     kind: Option<BlockKind>,
     size: FontSize,
     align: TextAlign,
@@ -363,10 +363,10 @@ struct Style {
 #[derive(Default)]
 struct Reader {
     blocks: Vec<ComposeBlock>,
-    /// Der Block, der gerade entsteht.
+    /// The block being built right now.
     pending: Option<ComposeBlock>,
-    /// Ein `<p>` hat einen Abstand danach; vor dem nächsten Block steht dann
-    /// ein leerer Absatz.
+    /// A `<p>` has spacing after it; the next block is then preceded by an
+    /// empty paragraph.
     spacing: bool,
 }
 
@@ -387,11 +387,11 @@ impl Reader {
                 runs: Vec::new(),
             });
         }
-        self.pending.as_mut().expect("eben angelegt")
+        self.pending.as_mut().expect("just created")
     }
 
-    /// Schliesst den offenen Block. Ein Umbruch am Ende (`<br>` vor `</div>`)
-    /// zählt nicht — außer er ist alles, dann ist es ein leerer Absatz.
+    /// Closes the open block. A line break at the end (`<br>` before `</div>`)
+    /// does not count — unless it is everything, then it is an empty paragraph.
     fn finish(&mut self) {
         let Some(mut block) = self.pending.take() else {
             return;
@@ -410,8 +410,8 @@ impl Reader {
         let text = if style.preformatted {
             text.replace("\r\n", "\n")
         } else {
-            // Leerraum zusammenziehen wie HTML, aber nur ASCII-Leerraum:
-            // ein festes Leerzeichen bleibt eines (und wird ein normales).
+            // Collapse whitespace like HTML, but only ASCII whitespace: a
+            // non-breaking space stays one (and becomes a normal one).
             let mut out = String::with_capacity(text.len());
             let mut empty = false;
             for chars in text.chars() {
@@ -425,7 +425,7 @@ impl Reader {
                     empty = false;
                 }
             }
-            // Am Anfang einer Zeile trägt Leerraum nichts.
+            // At the start of a line whitespace carries nothing.
             let before = self
                 .pending
                 .as_ref()
@@ -523,9 +523,9 @@ impl Reader {
                     }
                     "table" | "hr" | "svg" | "video" | "audio" | "iframe" | "object" | "math" => {
                         self.finish();
-                        // Das Zurückschreiben aus dem Baum liest anders als
-                        // der Bereiniger davor; also danach bereinigen. Was
-                        // zu Recht bleibt, ändert sich dabei nicht.
+                        // Serializing back from the tree reads differently
+                        // from the sanitizer before it; so sanitize afterwards.
+                        // What rightly stays does not change in the process.
                         let html = crate::body::sanitize(&serialize(node));
                         if !html.trim().is_empty() {
                             self.blocks.push(ComposeBlock {
@@ -583,8 +583,8 @@ impl Reader {
                         self.finish();
                         self.children(node, &style);
                         self.finish();
-                        // `<p>` hat in jedem Programm einen Abstand darunter,
-                        // außer der Absender hat ihn abgestellt (Outlook:
+                        // `<p>` has spacing below it in every program, unless
+                        // the sender has switched it off (Outlook:
                         // `margin:0`).
                         if marker == "p"
                             && style.lists.is_empty()
@@ -650,7 +650,7 @@ fn serialize(node: &Rc<markup5ever_rcdom::Node>) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Was ein `style`-Attribut zur Auszeichnung beiträgt.
+/// What a `style` attribute contributes to the styling.
 fn read_style(css: &str, style: &mut Style) {
     for declaration in css.split(';') {
         let Some((name, value)) = declaration.split_once(':') else {
@@ -731,7 +731,7 @@ fn read_size(value: &str) -> Option<FontSize> {
     })
 }
 
-/// Eine Farbe als `#rrggbb`, oder `None`, wenn sie nicht zu lesen ist.
+/// A color as `#rrggbb`, or `None` if it cannot be read.
 pub(crate) fn read_color(value: &str) -> Option<String> {
     let value = value.trim().to_ascii_lowercase();
     if let Some(hex) = value.strip_prefix('#') {
@@ -779,7 +779,7 @@ pub(crate) fn read_color(value: &str) -> Option<String> {
     Some(name.to_owned())
 }
 
-/// Nur Ziele, die ein Empfänger gefahrlos öffnen kann.
+/// Only targets a recipient can open safely.
 pub(crate) fn link_target(target: &str) -> Option<String> {
     let target = target.trim();
     let lower = target.to_ascii_lowercase();

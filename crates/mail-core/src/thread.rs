@@ -1,27 +1,28 @@
-//! Ein Gespräch ruhig lesen: zitierter Verlauf und wiederholte Signaturen
-//! werden eingeklappt — aber nur, wo das nachweislich nichts verschweigt.
+//! Reading a thread in peace: quoted history and repeated signatures are
+//! folded — but only where that demonstrably hides nothing.
 //!
-//! Eine Antwort trägt meist die ganze Vorgeschichte als Zitat mit, und jede
-//! Nachricht desselben Absenders dieselbe Signatur samt Logo. Im Gespräch
-//! stehen die zitierten Nachrichten aber ohnehin oben. Gezeigt werden soll
-//! deshalb, was in DIESER Nachricht neu ist.
+//! A reply usually carries the whole prior history as a quote, and every
+//! message from the same sender carries the same signature including the
+//! logo. In the thread, though, the quoted messages stand above anyway. So
+//! what should be shown is what is new in THIS message.
 //!
-//! Die Gefahr ist die umgekehrte: Ein falsch erkanntes Zitat lässt Inhalt
-//! verschwinden, den es sonst nirgends gibt. Deshalb gilt:
+//! The danger is the reverse: a wrongly detected quote makes content vanish
+//! that exists nowhere else. Hence:
 //!
-//! - **Nur der Schwanz.** Abgeschnitten wird ab dem Beginn des Verlaufs bis
-//!   zum Ende, nie in der Mitte. Steht nach einem markierten Zitat noch
-//!   eigener Text (Antworten zwischen den Zeilen), bleibt alles stehen.
-//! - **Nur, was belegt doppelt ist.** Der Verlauf wird mit den übrigen
-//!   Nachrichten des Gesprächs verglichen. Kommt er dort nicht vor — das
-//!   Original liegt woanders, oder es ist gar keines —, bleibt er stehen.
-//! - **Weiterleitungen bleiben ganz.** Bei „WG:“ ist das Zitat der Inhalt.
-//! - **Nie ein leerer Rest.** Bleibt vor dem Verlauf kein Text, bleibt alles.
-//! - **Die Signatur nur, wenn derselbe Absender sie im Gespräch schon
-//!   einmal gezeigt hat.** Die erste bleibt ganz.
+//! - **Only the tail.** Cutting goes from the start of the history to the
+//!   end, never in the middle. If own text follows a marked quote (replies
+//!   between the lines), everything stays.
+//! - **Only what is proven to be a duplicate.** The history is compared with
+//!   the other messages of the thread. If it does not occur there — the
+//!   original is elsewhere, or there is none at all —, it stays.
+//! - **Forwards stay whole.** With "WG:" the quote is the content.
+//! - **Never an empty remainder.** If no text is left before the history,
+//!   everything stays.
+//! - **The signature only if the same sender has already shown it once in
+//!   the thread.** The first one stays whole.
 //!
-//! Was hier gekürzt wird, ist eine Anzeige. Gespeichert wird nichts anders,
-//! und die Oberfläche bietet beides mit einem Klick wieder an.
+//! What is shortened here is a display. Nothing is stored differently, and
+//! the UI offers both again with one click.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -31,26 +32,26 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
 
 use crate::info::{Body, MessageInfo};
 
-/// Was an einer Nachricht eingeklappt werden darf. Die Fassungen stehen im
-/// Format des Körpers: HTML bei `Koerper::Html`, sonst Text.
+/// What of a message may be folded. The versions are in the body's format:
+/// HTML for `Body::Html`, otherwise text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct QuoteFold {
-    /// Die Nachricht ohne den zitierten Verlauf. `None`: Es gibt keinen,
-    /// oder er ist nicht belegt — dann zeigt die Oberfläche alles.
+    /// The message without the quoted history. `None`: there is none, or it
+    /// is not backed — then the UI shows everything.
     pub without_quote: Option<String>,
-    /// Wie viele Nachrichten der Verlauf zitiert (gezählte Köpfe), für den
-    /// Hinweis am Knopf. 0 ohne Verlauf.
+    /// How many messages the history quotes (counted headers), for the hint
+    /// on the button. 0 without history.
     pub quoted_count: u32,
-    /// Zusätzlich ohne die Signatur, die derselbe Absender im Gespräch schon
-    /// gezeigt hat. `None`: keine wiederholte Signatur.
+    /// Additionally without the signature the same sender has already shown
+    /// in the thread. `None`: no repeated signature.
     pub without_signature: Option<String>,
-    /// Die gekürzte Signatur in einer Zeile („Name · Funktion · Firma“).
+    /// The shortened signature in one line ("Name · Funktion · Firma").
     pub signature_line: Option<String>,
 }
 
-/// Faltet ein Gespräch. Die Reihenfolge ist die der Anzeige (älteste
-/// zuerst); „schon einmal gezeigt“ heisst: weiter oben.
+/// Folds a thread. The order is that of the display (oldest first);
+/// "already shown once" means: further up.
 pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
     let parts: Vec<ParsedMessage> = messages.iter().map(ParsedMessage::from_message).collect();
     let word_lists: Vec<Vec<String>> = messages
@@ -63,7 +64,7 @@ pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
         let part = &parts[position];
         let mut quote_fold = QuoteFold::default();
 
-        // 1. Der Verlauf.
+        // 1. The history.
         let mut cut = None;
         if let Some(start) = part.history
             && !is_forward(&message.subject)
@@ -86,9 +87,9 @@ pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
             }
         }
 
-        // 2. Die Signatur — nur am Ende dessen, was stehen bleibt. Gibt es
-        //    einen Verlauf, der stehen bleibt, ist die Signatur nicht das
-        //    Ende; dort wird nichts gekürzt.
+        // 2. The signature — only at the end of what stays. If there is a
+        //    history that stays, the signature is not the end; nothing is
+        //    shortened there.
         if cut.is_some() || part.history.is_none() {
             let own = part.lines_until(cut.or(part.history));
             let earlier = messages[..position]
@@ -106,7 +107,7 @@ pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
     result
 }
 
-/// „WG:“, „Fwd:“ … — dort ist das Zitat der Inhalt.
+/// "WG:", "Fwd:" … — there the quote is the content.
 fn is_forward(subject: &str) -> bool {
     let lower = subject.trim_start().to_lowercase();
     ["wg:", "fw:", "fwd:", "wtr:", "tr:", "weitergeleitet:"]
@@ -115,39 +116,39 @@ fn is_forward(subject: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Zeilen
+// Lines
 // ---------------------------------------------------------------------------
 
-/// Eine Zeile, wie ein Leser sie sieht, und wo sie im Körper beginnt: bei
-/// HTML der Knoten (Vorordnungs-Nummer), bei Text die Zeilennummer.
+/// A line as a reader sees it, and where it starts in the body: for HTML the
+/// node (pre-order number), for text the line number.
 #[derive(Debug, Clone)]
 struct Line {
     text: String,
     start: usize,
-    /// In einem markierten Zitat (`blockquote`, „> …“).
+    /// Inside a marked quote (`blockquote`, "> …").
     in_quote: bool,
 }
 
-/// Wo ein Verlauf beginnen kann.
+/// Where a history can start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Marker {
-    /// Ein markiertes Zitat (`blockquote type=cite`, Gmail, „> …“). Danach
-    /// darf kein eigener Text mehr kommen.
+    /// A marked quote (`blockquote type=cite`, Gmail, "> …"). After it no
+    /// own text may follow.
     Quote,
-    /// Ein Kopf, nach dem per Konvention alles Zitat ist (Outlook
-    /// „Von:/Gesendet:“, „-----Ursprüngliche Nachricht-----“).
+    /// A header after which, by convention, everything is quote (Outlook
+    /// "Von:/Gesendet:", "-----Ursprüngliche Nachricht-----").
     Header,
-    /// „Weitergeleitete Nachricht“ — nie einklappen.
+    /// "Weitergeleitete Nachricht" — never fold.
     Forward,
 }
 
-/// Eine Nachricht, zerlegt in Zeilen, mit dem Beginn ihres Verlaufs.
+/// A message split into lines, with the start of its history.
 struct ParsedMessage {
     form: Form,
     rows: Vec<Line>,
-    /// Kandidaten in Körperreihenfolge.
+    /// Candidates in body order.
     markers: Vec<(usize, Marker)>,
-    /// Der Beginn des Verlaufs, falls einer am Schwanz steht.
+    /// The start of the history, if one stands at the tail.
     history: Option<usize>,
 }
 
@@ -178,16 +179,16 @@ impl ParsedMessage {
         read
     }
 
-    /// Die erste Marke, ab der bis zum Ende nur noch Verlauf steht.
+    /// The first marker from which only history follows up to the end.
     fn tail(&self) -> Option<usize> {
         let (start, marker) = *self.markers.first()?;
         match marker {
             Marker::Forward => None,
             Marker::Header => Some(start),
             Marker::Quote => {
-                // Kommt nach dem ersten markierten Zitat noch Text, der in
-                // keinem Zitat steht und kein weiterer Kopf ist, antwortet
-                // jemand zwischen den Zeilen: nichts abschneiden.
+                // If after the first marked quote there is still text that is
+                // in no quote and is not another header, someone is replying
+                // between the lines: cut nothing.
                 let own_after = self.rows.iter().any(|row| {
                     row.start >= start
                         && !row.in_quote
@@ -200,7 +201,7 @@ impl ParsedMessage {
         }
     }
 
-    /// Steht vor dem Verlauf etwas zu lesen?
+    /// Is there anything to read before the history?
     fn own_text_before(&self, start: usize) -> bool {
         self.rows
             .iter()
@@ -214,9 +215,9 @@ impl ParsedMessage {
             .collect()
     }
 
-    /// Der Verlauf als Abschnitte von Wörtern. Köpfe und Einleitungen
-    /// trennen Abschnitte, statt herausgeschnitten zu werden: Sonst entstünden
-    /// über die Lücke Wortfolgen, die es nirgends gibt.
+    /// The history as sections of words. Headers and attributions separate
+    /// sections instead of being cut out: otherwise word sequences would form
+    /// across the gap that exist nowhere.
     fn history_sections(&self, start: usize) -> Vec<Vec<String>> {
         let mut sections = vec![Vec::new()];
         for row in self.rows.iter().filter(|row| row.start >= start) {
@@ -230,8 +231,8 @@ impl ParsedMessage {
         sections
     }
 
-    /// Wie viele Nachrichten der Verlauf zitiert: gezählte Köpfe und
-    /// Einleitungen.
+    /// How many messages the history quotes: counted headers and
+    /// attributions.
     fn headers_from(&self, start: usize) -> u32 {
         let mut headers = 0;
         let mut previous_was_header = false;
@@ -241,7 +242,7 @@ impl ParsedMessage {
                 || lower.starts_with("from:")
                 || is_attribution(&row.text)
                 || is_original_separator(&row.text);
-            // „-----Original-----“ und das „Von:“ darunter sind ein Kopf.
+            // "-----Original-----" and the "Von:" below it are one header.
             if is_header && !previous_was_header {
                 headers += 1;
             }
@@ -250,7 +251,7 @@ impl ParsedMessage {
         headers
     }
 
-    /// Der Körper bis vor `ende` (Knoten bzw. Zeile), im Format des Körpers.
+    /// The body up to before `end` (node or line), in the body's format.
     fn until(&self, end: usize) -> String {
         match &self.form {
             Form::Html(html) => html_until(html, end),
@@ -269,7 +270,7 @@ fn has_letters(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
 }
 
-/// „Am 14.12.2026 um 09:12 schrieb Jana Albrecht:“, „On … wrote:“.
+/// "Am 14.12.2026 um 09:12 schrieb Jana Albrecht:", "On … wrote:".
 fn is_attribution(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     lower.ends_with(':')
@@ -293,7 +294,7 @@ fn is_forward_header(text: &str) -> bool {
         || lower.contains("anfang der weitergeleiteten")
 }
 
-/// Eine Zeile eines Mailkopfs im Zitat („Von: …“, „Betreff: …“).
+/// A line of a mail header in the quote ("Von: …", "Betreff: …").
 fn is_header_line(text: &str) -> bool {
     let lower = text.trim_start_matches(['>', ' ']).trim().to_lowercase();
     [
@@ -315,7 +316,7 @@ fn is_header_line(text: &str) -> bool {
         || is_original_separator(text)
 }
 
-/// „Von:“ bzw. „From:“, und in den nächsten Zeilen ein „Gesendet:“/„Date:“.
+/// "Von:" or "From:", and in the next lines a "Gesendet:"/"Date:".
 fn is_outlook_header(rows: &[&str]) -> bool {
     let Some(first) = rows.first() else {
         return false;
@@ -346,8 +347,9 @@ fn read_text(text: &str) -> (Vec<Line>, Vec<(usize, Marker)>) {
             start: number,
             in_quote: row.trim_start().starts_with('>'),
         })
-        // Leerzeilen sind wie bei HTML keine Zeilen: Die vor einem Zitat
-        // beendete sonst den Vergleich der Signaturen, der hinten beginnt.
+        // Blank lines, as with HTML, are not lines: the one before a quote
+        // would otherwise end the comparison of signatures, which starts at
+        // the back.
         .filter(|row| !row.text.is_empty())
         .collect();
     let mut markers = Vec::new();
@@ -380,10 +382,10 @@ fn dom(html: &str) -> RcDom {
     html5ever::parse_document(RcDom::default(), Default::default())
         .from_utf8()
         .read_from(&mut html.as_bytes())
-        .expect("aus dem Speicher lesen schlägt nicht fehl")
+        .expect("reading from memory does not fail")
 }
 
-/// Elemente, die eine Zeile beenden.
+/// Elements that end a line.
 const BLOCK: &[&str] = &[
     "p",
     "div",
@@ -412,7 +414,7 @@ const BLOCK: &[&str] = &[
     "dt",
     "dd",
 ];
-/// Elemente, deren Inhalt niemand liest.
+/// Elements whose content nobody reads.
 const SILENT: &[&str] = &["head", "style", "script", "title", "template", "noscript"];
 
 struct Reader {
@@ -423,8 +425,8 @@ struct Reader {
     line_in_quote: bool,
     quote_depth: usize,
     markers: Vec<(usize, Marker)>,
-    /// Nur Text sammeln, keine Marken suchen — für den Blick in einen
-    /// Teilbaum, der selbst gerade als Marke geprüft wird.
+    /// Only collect text, do not look for markers — for looking into a
+    /// subtree that is itself being checked as a marker.
     text_only: bool,
 }
 
@@ -471,7 +473,7 @@ impl Reader {
             NodeData::Element { name, attrs, .. } => {
                 let element = name.local.to_ascii_lowercase();
                 if SILENT.contains(&&*element) {
-                    // Nummern trotzdem vergeben, damit sie zu `html_bis` passen.
+                    // Assign numbers anyway, so they match `html_until`.
                     self.number += count_rows(node) - 1;
                     return;
                 }
@@ -542,12 +544,12 @@ impl Reader {
     }
 }
 
-/// Wie viele Knoten ein Teilbaum hat (er selbst eingeschlossen).
+/// How many nodes a subtree has (itself included).
 fn count_rows(node: &Handle) -> usize {
     1 + node.children.borrow().iter().map(count_rows).sum::<usize>()
 }
 
-/// Der Text eines Teilbaums mit Zeilenumbrüchen an Blockgrenzen.
+/// The text of a subtree with line breaks at block boundaries.
 fn text_of(node: &Handle) -> String {
     let mut reader = Reader::new(true);
     reader.read(node);
@@ -566,9 +568,9 @@ fn read_html(html: &str) -> (Vec<Line>, Vec<(usize, Marker)>) {
     reader.read(&dom.document);
     reader.line_break();
 
-    // Köpfe, die nur als Text dastehen: „-----Ursprüngliche Nachricht-----“,
-    // ein „Von:/Gesendet:“ ohne Rahmen, „Am … schrieb …:“ vor einem Zitat,
-    // „Weitergeleitete Nachricht“.
+    // Headers that stand only as text: "-----Ursprüngliche Nachricht-----",
+    // a "Von:/Gesendet:" without a frame, "Am … schrieb …:" before a quote,
+    // "Weitergeleitete Nachricht".
     let texts: Vec<&str> = reader.rows.iter().map(|row| row.text.as_str()).collect();
     for (position, row) in reader.rows.iter().enumerate() {
         let quote_after = reader
@@ -594,9 +596,9 @@ fn read_html(html: &str) -> (Vec<Line>, Vec<(usize, Marker)>) {
     (reader.rows, reader.markers)
 }
 
-/// Das HTML bis vor den Knoten mit der Vorordnungs-Nummer `ende`: Er und
-/// alles, was danach kommt, fällt weg; was davor steht, bleibt mit seinen
-/// Eltern stehen. Eltern, in denen nichts mehr steht, fallen mit.
+/// The HTML up to before the node with the pre-order number `end`: it and
+/// everything after it is dropped; what stands before it stays with its
+/// parents. Parents with nothing left in them are dropped too.
 fn html_until(html: &str, end: usize) -> String {
     let dom = dom(html);
     if let Some(node) = find(&dom.document, end, &mut 0) {
@@ -605,11 +607,11 @@ fn html_until(html: &str, end: usize) -> String {
     let mut output = Vec::new();
     let root: SerializableHandle = dom.document.clone().into();
     html5ever::serialize(&mut output, &root, Default::default())
-        .expect("in den Speicher schreiben schlägt nicht fehl");
+        .expect("writing to memory does not fail");
     String::from_utf8(output).unwrap_or_default()
 }
 
-/// Den Knoten mit der Nummer `ziel` in Vorordnung, gezählt wie im `Leser`.
+/// The node with the number `target` in pre-order, counted as in `Reader`.
 fn find(node: &Handle, target: usize, number: &mut usize) -> Option<Handle> {
     if *number == target {
         return Some(node.clone());
@@ -629,10 +631,10 @@ fn find(node: &Handle, target: usize, number: &mut usize) -> Option<Handle> {
     None
 }
 
-/// Entfernt den Knoten, seine folgenden Geschwister und auf jeder Ebene
-/// darüber die folgenden Geschwister der Vorfahren. Ein Vorfahr, in dem
-/// danach nichts mehr zu sehen ist, geht mit: Von einer Signatur in einer
-/// Tabelle bliebe sonst der leere Rahmen mit seiner Linie.
+/// Removes the node, its following siblings and, on every level above, the
+/// following siblings of the ancestors. An ancestor in which nothing is
+/// visible afterwards goes too: of a signature in a table, the empty frame
+/// with its line would otherwise remain.
 fn truncate(node: &Handle) {
     let mut current = node.clone();
     let mut including_self = true;
@@ -658,20 +660,20 @@ fn truncate(node: &Handle) {
     }
 }
 
-/// Ein Element, das nur umschliesst — nicht das Gerüst des Dokuments.
+/// An element that only wraps — not the skeleton of the document.
 fn is_wrapper(node: &Handle) -> bool {
     matches!(&node.data, NodeData::Element { name, .. }
         if !matches!(&*name.local, "html" | "body"))
 }
 
-/// Elemente, die auch ohne Text etwas zeigen.
+/// Elements that show something even without text.
 const VISIBLE: &[&str] = &[
     "img", "svg", "picture", "video", "audio", "canvas", "object", "embed", "iframe", "hr",
     "input", "button",
 ];
 
-/// Steht in dem Teilbaum noch etwas? Auch der Text eines `<style>` zählt: Er
-/// formt, was davor steht.
+/// Is there still something in the subtree? The text of a `<style>` counts
+/// too: it shapes what stands before it.
 fn has_content(node: &Handle) -> bool {
     match &node.data {
         NodeData::Text { contents } => !contents.borrow().trim().is_empty(),
@@ -681,10 +683,10 @@ fn has_content(node: &Handle) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Beleg: Steht der Verlauf im Gespräch?
+// Evidence: is the history in the thread?
 // ---------------------------------------------------------------------------
 
-/// Kleingeschriebene Wörter, ohne Satzzeichen und Zitatzeichen.
+/// Lowercased words, without punctuation and quote marks.
 fn words(text: &str) -> Vec<String> {
     text.split(|chars: char| !chars.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -700,12 +702,12 @@ fn shingles(words: &[String]) -> impl Iterator<Item = Vec<&str>> {
         .map(|window| window.iter().map(String::as_str).collect())
 }
 
-/// Ob der Verlauf im übrigen Gespräch vorkommt. Gezählt werden Folgen von
-/// vier Wörtern je Abschnitt: Zeilenumbrüche, Zitatzeichen und andere
-/// Formatierung ändern daran nichts, eine fremde Mail aber fast alles. 90 %
-/// lassen Platz für Kleinigkeiten (ein umbrochenes Datum, eine
-/// „[cid:…]“-Marke), nicht für einen Absatz, den es sonst nirgends gibt.
-/// Abschnitte unter vier Wörtern zählen Wort für Wort.
+/// Whether the history occurs in the rest of the thread. Counted are
+/// sequences of four words per section: line breaks, quote marks and other
+/// formatting change nothing about that, a foreign mail almost everything.
+/// 90 % leaves room for small things (a wrapped date, a "[cid:…]" marker),
+/// not for a paragraph that exists nowhere else. Sections of fewer than four
+/// words count word by word.
 fn backed(
     sections: &[Vec<String>],
     shingle_set: &HashSet<Vec<&str>>,
@@ -727,16 +729,16 @@ fn backed(
             }
         }
     }
-    // Nichts zu vergleichen heisst: nichts, was verloren gehen könnte.
+    // Nothing to compare means: nothing that could be lost.
     all == 0 || found * 10 >= all * 9
 }
 
 // ---------------------------------------------------------------------------
-// Wiederholte Signatur
+// Repeated signature
 // ---------------------------------------------------------------------------
 
 struct Signature {
-    /// Wo sie beginnt (Knoten bzw. Zeile).
+    /// Where it starts (node or line).
     start: usize,
     row: String,
 }
@@ -786,8 +788,8 @@ fn is_closing(text: &str) -> bool {
         .any(|closing| lower == *closing || lower.starts_with(&format!("{closing} ")))
 }
 
-/// Der gemeinsame Schluss mit früheren Nachrichten desselben Absenders, ohne
-/// Gruss und Namen darüber — die gehören zur Nachricht.
+/// The ending shared with earlier messages of the same sender, without the
+/// closing and name above it — those belong to the message.
 fn repeated_signature<'a>(
     own: &[&'a Line],
     earlier: impl Iterator<Item = Vec<&'a Line>>,
@@ -810,7 +812,7 @@ fn repeated_signature<'a>(
     if let Some(delimiter) = range.iter().position(|row| row.text.trim() == "--") {
         start += delimiter;
     } else if let Some(closing) = range.iter().rposition(|row| is_closing(&row.text)) {
-        // Gruss und die Zeile mit dem Namen bleiben stehen.
+        // The closing and the line with the name stay.
         start += (closing + 2).min(range.len());
     }
     let signature = &own[start..];
@@ -820,8 +822,8 @@ fn repeated_signature<'a>(
         .filter(|text| *text != "--" && has_letters(text))
         .collect();
     let chars: usize = readable.iter().map(|text| text.chars().count()).sum();
-    // Zu wenig, um es eine Signatur zu nennen — und davor muss etwas
-    // bleiben, das kein Gruss ist.
+    // Too little to call it a signature — and something that is not a
+    // closing must remain before it.
     if readable.len() < 2 || chars < 30 {
         return None;
     }

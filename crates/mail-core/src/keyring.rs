@@ -1,17 +1,17 @@
-//! Zugangsdaten gehören nicht in den Kern.
+//! Credentials do not belong in the core.
 //!
-//! Der Kern braucht ein Passwort oder Token für die Dauer einer Verbindung
-//! und danach nicht mehr. Wo es zwischen zwei Starts liegt, entscheidet die
-//! Plattform: iOS Keychain, Android Keystore, auf dem Linux-Desktop der
-//! Secret Service. Hielte der Kern es selbst, läge es in einer Datei, die
-//! jede andere App auf dem Rechner lesen kann — und ein Speicherabbild des
-//! Prozesses enthielte es im Klartext.
+//! The core needs a password or token for the duration of a connection
+//! and not afterwards. Where it lives between two launches is up to the
+//! platform: iOS Keychain, Android Keystore, the Secret Service on the Linux
+//! desktop. If the core held it itself, it would sit in a file that any
+//! other app on the machine can read — and a memory dump of the process
+//! would contain it in plain text.
 
 use crate::error::Result;
 
 #[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
 pub trait Keyring: Send + Sync {
-    /// `kennung` ist stabil pro Konto und Zweck, etwa `"konto:7:imap"`.
+    /// `id` is stable per account and purpose, e.g. `"konto:7:imap"`.
     fn read(&self, id: String) -> Result<Option<String>>;
     fn write(&self, id: String, secret: String) -> Result<()>;
     fn delete(&self, id: String) -> Result<()>;

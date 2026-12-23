@@ -1,19 +1,18 @@
-//! Schreiben: Antworten, Allen antworten, Weiterleiten, neue Mail.
+//! Composing: reply, reply all, forward, new mail.
 //!
-//! Zwei Hälften. Die **Vorlage** belegt eine Maske vor — wer ist Empfänger,
-//! wie heisst der Betreff, was wird zitiert. Der **Bau** macht aus dem, was
-//! die Person daraus gemacht hat, eine fertige RFC-5322-Nachricht.
+//! Two halves. The **template** pre-fills a compose form — who is the
+//! recipient, what is the subject, what is quoted. The **build** turns what
+//! the person made of it into a finished RFC 5322 message.
 //!
-//! Beides steht im Kern und nicht in der Oberfläche, weil es drei
-//! Oberflächen gibt. „Allen antworten" ohne die eigene Adresse, ein „Re:"
-//! ohne „Re: AW:", eine Blindkopie, die nicht im Kopf der versandten Mail
-//! steht: Das soll einmal richtig sein, nicht dreimal fast.
+//! Both live in the core and not in the UI because there are three UIs.
+//! "Allen antworten" without one's own address, a "Re:" without "Re: AW:",
+//! a Bcc that does not stand in the header of the sent mail: that should be
+//! right once, not almost right three times.
 //!
-//! Was eine Antwort zu einer Antwort macht, ist nicht das „Re:" im Betreff,
-//! sondern `In-Reply-To` und `References`. Fehlen die, landet sie beim
-//! Empfänger als neues Gespräch — auch wenn der Betreff stimmt. Das fällt
-//! dem Absender nie auf, weil sein eigener Client über den Betreff
-//! zusammenführt.
+//! What makes a reply a reply is not the "Re:" in the subject but
+//! `In-Reply-To` and `References`. If those are missing, it lands at the
+//! recipient as a new thread — even if the subject matches. The sender never
+//! notices, because their own client merges by subject.
 
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address as HeaderAddress;
@@ -34,45 +33,45 @@ pub enum ComposeKind {
     Forward,
 }
 
-/// Womit die Maske vorbelegt wird.
+/// What the compose form is pre-filled with.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ComposeTemplate {
     pub account_id: String,
     pub kind: ComposeKind,
-    /// Unter dieser Kennung speichert die Maske ihren Entwurf
-    /// (`Kern::entwurf_speichern`). Es gibt ihn erst, wenn sie das tut.
+    /// The compose form saves its draft under this id
+    /// (`Core::save_draft`). The draft only exists once it does that.
     pub draft_id: String,
-    /// Die Signatur des Kontos samt Trenner („-- "), fertig zum Einsetzen:
-    /// unter den eigenen Text, bei Antworten über das Zitat. Nur bei einer
-    /// Klartext-Signatur; bei einer HTML-Signatur `None`.
+    /// The account's signature including the delimiter ("-- "), ready to
+    /// insert: below the own text, for replies above the quote. Only for a
+    /// plain-text signature; for an HTML signature `None`.
     pub signature: Option<String>,
-    /// Das Konto hat eine HTML-Signatur. Sie steht NICHT im Text: Die Maske
-    /// zeigt sie als Vorschau unter dem Text (`Kern::signatur`) und gibt mit
-    /// `Entwurfsinhalt::mit_signatur` an, ob sie mitgeht.
+    /// The account has an HTML signature. It is NOT in the text: the compose
+    /// form shows it as a preview below the text (`Core::signature`) and
+    /// states with `DraftContent::with_signature` whether it goes along.
     pub html_signature: bool,
-    /// Das Konto schreibt neue Mails formatiert (`Kern::schreibweise_setzen`).
-    /// Bei „Nur Text“ steht eine HTML-Signatur als ihre Textfassung in
-    /// `signatur`, und `html_signatur` ist falsch — die Mail geht als reiner
-    /// Text.
+    /// The account writes new mails formatted (`Core::set_compose_format`).
+    /// With "Nur Text" an HTML signature stands as its text version in
+    /// `signature`, and `html_signature` is false — the mail goes out as
+    /// plain text.
     pub formatted: bool,
-    /// Die Nachricht, auf die sich die Mail bezieht. Geht unverändert in den
-    /// Sendeauftrag zurück.
+    /// The message the mail refers to. Goes back unchanged into the
+    /// `OutgoingMail`.
     pub reference_local_id: Option<String>,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
     pub subject: String,
     pub quote: Option<Quote>,
-    /// Was beim Weiterleiten mitgeht. Bei Antworten leer: Wer antwortet,
-    /// schickt dem Absender nicht seine eigenen Anhänge zurück.
+    /// What goes along when forwarding. Empty for replies: whoever replies
+    /// does not send the sender their own attachments back.
     pub attachments: Vec<AttachmentInfo>,
 }
 
-/// Die Nachricht, auf die sich die neue bezieht.
+/// The message the new one refers to.
 ///
-/// Die Einleitungszeile („Am 13.12.2026 schrieb …") baut die Oberfläche:
-/// Ein Datum formatiert jede Plattform mit ihren eigenen, lokalisierten
-/// Mitteln. Deshalb kommen hier die Teile, nicht der fertige Satz.
+/// The attribution line ("Am 13.12.2026 schrieb …") is built by the UI:
+/// every platform formats a date with its own localised means. That is why
+/// the parts come here, not the finished sentence.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Quote {
@@ -81,20 +80,20 @@ pub struct Quote {
     pub cc: Vec<Address>,
     pub subject: String,
     pub sent_at: i64,
-    /// Beim Antworten Zeile für Zeile mit „> " eingerückt, beim
-    /// Weiterleiten unverändert.
+    /// When replying, indented line by line with "> ", when forwarding
+    /// unchanged.
     pub text: String,
-    /// Das Original als Dokument zum formatierten Zitieren: aus seinem HTML
-    /// (bereinigt), sonst aus seinem Text. Nicht eingerückt — das tut
-    /// `schreibdokument::zitat_dokument`. Bilder des Originals sind nicht
-    /// dabei (sie stehen dort als ihr Alt-Text); Tabellen bleiben bewahrt.
+    /// The original as a document for formatted quoting: from its HTML
+    /// (sanitized), otherwise from its text. Not indented — that is done by
+    /// `compose_document::quote_document`. The original's images are not
+    /// included (they stand there as their alt text); tables are preserved.
     pub document: crate::compose_document::ComposeDocument,
 }
 
-/// Was die Person abschickt.
+/// What the person sends.
 ///
-/// Die Empfänger kommen als Text, so wie sie im Feld stehen: Zerlegt wird
-/// hier, damit „Name <a@b>, c@d; e@f" auf allen Plattformen dasselbe ergibt.
+/// The recipients come as text, as they stand in the field: they are split
+/// here, so that "Name <a@b>, c@d; e@f" gives the same on all platforms.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct OutgoingMail {
@@ -106,17 +105,17 @@ pub struct OutgoingMail {
     pub bcc: String,
     pub subject: String,
     pub text: String,
-    /// Eigene Dateien, die mitgehen — zusätzlich zu dem, was beim
-    /// Weiterleiten ohnehin mitgeht.
+    /// Own files that go along — in addition to what goes along when
+    /// forwarding anyway.
     pub files: Vec<DraftFile>,
 }
 
-/// Eine Datei, die die Person anhängt.
+/// A file the person attaches.
 ///
-/// Sie kommt als Bytes über die Grenze, nicht als Pfad: iOS und Android
-/// geben einer App keinen frei lesbaren Pfad, sondern einen Inhalt, den sie
-/// selbst lesen muss. Den Medientyp darf die Oberfläche mitgeben, wenn ihr
-/// System ihn kennt; sonst rät ihn der Kern aus der Endung.
+/// It comes across the boundary as bytes, not as a path: iOS and Android do
+/// not give an app a freely readable path but content it has to read itself.
+/// The UI may pass the media type if its system knows it; otherwise the core
+/// guesses it from the extension.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DraftFile {
@@ -125,18 +124,17 @@ pub struct DraftFile {
     pub content: Vec<u8>,
 }
 
-/// Wie viel an Anhängen eine Mail höchstens mitnimmt: 25 MiB, gezählt als
-/// Rohbytes aller Anhänge zusammen.
+/// How much in attachments a mail takes at most: 25 MiB, counted as the raw
+/// bytes of all attachments together.
 ///
-/// 25 MB ist die Grenze, die Gmail und Outlook nennen und die die meisten
-/// anderen übernommen haben. Mit der Base64-Kodierung wird die Mail rund ein
-/// Drittel größer; die Server zählen meist die kodierte Mail und lassen
-/// dafür Luft (Gmail nimmt rund 35 MB an). Wer an einen kleineren Server
-/// schickt, bekommt die Ablehnung vom Server — aber niemand wartet
-/// minutenlang auf den Versand einer Mail, die keiner annimmt.
+/// 25 MB is the limit Gmail and Outlook state and that most others have
+/// adopted. With Base64 encoding the mail grows by about a third; servers
+/// usually count the encoded mail and leave room for it (Gmail accepts about
+/// 35 MB). Whoever sends to a smaller server gets the rejection from the
+/// server — but nobody waits minutes for sending a mail that nobody accepts.
 pub const MAX_ATTACHMENTS: u64 = 25 * 1024 * 1024;
 
-/// Was aus der Rohfassung einer Nachricht zum Schreiben gebraucht wird.
+/// What is needed from a message's raw message for composing.
 pub(crate) struct Header {
     pub from: Option<Address>,
     pub reply_to: Vec<Address>,
@@ -147,7 +145,7 @@ pub(crate) struct Header {
     pub message_id: Option<String>,
     pub references: Vec<String>,
     pub text: String,
-    /// Der HTML-Teil, bereinigt — zum formatierten Zitieren.
+    /// The HTML part, sanitized — for formatted quoting.
     pub html: Option<String>,
     pub attachments: Vec<AttachmentInfo>,
 }
@@ -156,8 +154,8 @@ pub(crate) fn read_header(raw_data: &[u8], local_id: &str) -> Option<Header> {
     let message = MessageParser::default().parse(raw_data)?;
     let parsed = body::parse(raw_data, local_id)?;
 
-    // Zum Zitieren ist der Textteil besser als der aus dem HTML gewonnene
-    // Text: Er ist das, was der Absender als Text gemeint hat.
+    // For quoting, the text part is better than text obtained from the
+    // HTML: it is what the sender meant as text.
     let html = parsed.html.clone();
     let text = match parsed.text {
         Some(text) => text,
@@ -192,8 +190,8 @@ pub(crate) fn read_header(raw_data: &[u8], local_id: &str) -> Option<Header> {
     })
 }
 
-/// Absender, An und Kopie aus der Rohfassung — nur die Kopfzeilen, ohne
-/// den Körper zu zerlegen. Für die Leseansicht, die das je Nachricht braucht.
+/// Sender, To and Cc from the raw message — only the headers, without
+/// parsing the body. For the reading view, which needs this per message.
 pub(crate) fn participants(
     raw_data: &[u8],
 ) -> Option<(Option<Address>, Vec<Address>, Vec<Address>)> {
@@ -205,7 +203,7 @@ pub(crate) fn participants(
     ))
 }
 
-/// Belegt die Maske vor.
+/// Pre-fills the compose form.
 pub(crate) fn template(
     kind: ComposeKind,
     account_id: &str,
@@ -216,7 +214,7 @@ pub(crate) fn template(
         account_id: account_id.to_owned(),
         kind,
         draft_id: uuid::Uuid::new_v4().to_string(),
-        // Setzt der Kern ein, der das Konto kennt.
+        // Filled in by the core, which knows the account.
         signature: None,
         html_signature: false,
         formatted: true,
@@ -238,8 +236,8 @@ pub(crate) fn template(
         name: None,
         address: String::new(),
     });
-    // Auf die eigene Nachricht antworten heisst: an deren Empfänger, nicht
-    // an sich selbst. So antwortet man aus „Gesendet" heraus nach.
+    // Replying to one's own message means: to its recipients, not to
+    // oneself. That is how one follows up from "Gesendet".
     let written_by_self = addresses_equal(&from.address, own_address);
 
     let mut to: Vec<Address> = Vec::new();
@@ -264,10 +262,10 @@ pub(crate) fn template(
         }
         ComposeKind::Forward | ComposeKind::New => {}
     }
-    // Die eigene Adresse fliegt raus, und niemand steht zweimal da — auch
-    // nicht einmal in An und einmal in Kopie.
-    // Eine Mail an sich selbst: Dann bleibt man eben drin, statt eine
-    // Antwort ohne Empfänger vorzubelegen.
+    // One's own address is dropped, and nobody appears twice — not even
+    // once in To and once in Cc.
+    // A mail to oneself: then one simply stays in, instead of pre-filling a
+    // reply without recipients.
     let before = to.clone();
     to.retain(|address| !addresses_equal(&address.address, own_address));
     if to.is_empty() {
@@ -311,8 +309,8 @@ pub(crate) fn template(
     }
 }
 
-/// Das Original als Dokument. Bilder des Originals gehen nicht mit (ihre
-/// Teile gehören zur anderen Mail); an ihrer Stelle steht ihr Alt-Text.
+/// The original as a document. The original's images do not go along (their
+/// parts belong to the other mail); their alt text stands in their place.
 fn quotable(header: &Header) -> crate::compose_document::ComposeDocument {
     use crate::compose_document::{ComposeDocument, Run};
     let mut document = match header
@@ -375,8 +373,8 @@ pub(crate) fn with_prefix(
     }
 }
 
-/// „Fwd:", „Fw:" und das deutsche „WG:" zählen. Wer nur auf „Fwd:" prüft,
-/// baut „Fwd: WG: Angebot".
+/// "Fwd:", "Fw:" and the German "WG:" count. Whoever checks only for "Fwd:"
+/// builds "Fwd: WG: Angebot".
 fn is_forward(subject: &str) -> bool {
     let lower = subject.trim_start().to_lowercase();
     ["fwd:", "fw:", "wg:"]
@@ -398,11 +396,11 @@ fn indent(text: &str) -> String {
         .join("\n")
 }
 
-/// Zerlegt ein Empfängerfeld: „Name <a@b>, c@d; "Nachname, Vorname" <e@f>".
+/// Splits a recipient field: "Name <a@b>, c@d; "Nachname, Vorname" <e@f>".
 ///
-/// Ein Komma in Anführungszeichen oder spitzen Klammern trennt nicht. Was
-/// keine Adresse ist, wird gemeldet und nicht still übergangen — sonst geht
-/// eine Mail an zwei von drei Leuten, und niemand merkt es.
+/// A comma inside quotes or angle brackets does not separate. What is not an
+/// address is reported and not silently skipped — otherwise a mail goes to
+/// two of three people, and nobody notices.
 pub fn read_addresses(field: &str) -> Result<Vec<Address>> {
     split_addresses(field)
         .iter()
@@ -414,9 +412,9 @@ pub fn read_addresses(field: &str) -> Result<Vec<Address>> {
         .collect()
 }
 
-/// Wie `adressen_lesen`, für einen Entwurf: Was noch keine Adresse ist, wird
-/// übergangen. Der Entwurf auf diesem Gerät behält das Feld, wie es ist; nur
-/// seine Kopie beim Server muss mit gültigen Kopfzeilen auskommen.
+/// Like `read_addresses`, for a draft: what is not yet an address is
+/// skipped. The draft on this device keeps the field as it is; only its copy
+/// at the server has to make do with valid headers.
 pub(crate) fn valid_addresses(field: &str) -> Vec<Address> {
     split_addresses(field)
         .iter()
@@ -424,15 +422,15 @@ pub(crate) fn valid_addresses(field: &str) -> Vec<Address> {
         .collect()
 }
 
-/// Adressen so, wie man sie in ein Feld tippen würde — das Gegenstück zu
-/// `adressen_lesen`.
+/// Addresses as one would type them into a field — the counterpart of
+/// `read_addresses`.
 pub fn addresses_as_field(addresses: &[Address]) -> String {
     addresses
         .iter()
         .map(|address| match &address.name {
             Some(name) if !name.trim().is_empty() && name != &address.address => {
-                // Diese Zeichen im Namen brächen das Feld an der falschen
-                // Stelle auf. Ein Anführungszeichen darin geht verloren.
+                // These characters in the name would split the field in the
+                // wrong place. A quote mark in it is lost.
                 let name = name.replace('"', "");
                 if name.contains([',', ';', '<', '>']) {
                     format!("\"{name}\" <{}>", address.address)
@@ -488,8 +486,8 @@ fn read_address(piece: &str) -> Option<Address> {
 }
 
 fn is_address(text: &str) -> bool {
-    // Kein Punkt in der Domain verlangt: `postmaster@localhost` und Namen im
-    // eigenen Netz sind gültig, und das eigene Testkonto heisst so.
+    // No dot required in the domain: `postmaster@localhost` and names in the
+    // local network are valid, and the own test account is named like that.
     let Some((local, domain)) = text.split_once('@') else {
         return false;
     };
@@ -503,17 +501,16 @@ fn is_address(text: &str) -> bool {
             .any(|chars| chars.is_whitespace() || matches!(chars, '<' | '>' | ',' | ';' | '"'))
 }
 
-/// Ein Anhang, der mitgeht — beim Weiterleiten aus der Rohfassung, sonst
-/// aus den Dateien, die die Person angehängt hat.
+/// An attachment that goes along — when forwarding from the raw message,
+/// otherwise from the files the person attached.
 pub(crate) struct Attachment {
     pub file_name: String,
     pub media_type: String,
     pub content: Vec<u8>,
 }
 
-/// Die eigenen Dateien als Beilagen. Der Dateiname wird bereinigt — er geht
-/// in den Kopf der Mail, und ein „../" oder ein Zeilenumbruch hat dort
-/// nichts zu suchen.
+/// The own files as attachments. The file name is sanitized — it goes into
+/// the mail's header, and a "../" or a line break has no business there.
 pub(crate) fn attachments_from_files(files: Vec<DraftFile>) -> Vec<Attachment> {
     files
         .into_iter()
@@ -533,10 +530,10 @@ pub(crate) fn attachments_from_files(files: Vec<DraftFile>) -> Vec<Attachment> {
         .collect()
 }
 
-/// Der Medientyp aus der Endung. Eine kleine Tabelle der Typen, die man
-/// tatsächlich anhängt; alles andere ist `application/octet-stream`. Damit
-/// kann jeder Empfänger umgehen — er bietet die Datei zum Speichern an,
-/// statt sie falsch zu öffnen.
+/// The media type from the extension. A small table of the types people
+/// actually attach; everything else is `application/octet-stream`. Every
+/// recipient can handle that — it offers the file for saving instead of
+/// opening it wrongly.
 pub fn guess_media_type(file_name: &str) -> &'static str {
     let extension = file_name
         .rsplit_once('.')
@@ -581,8 +578,8 @@ pub fn guess_media_type(file_name: &str) -> &'static str {
     }
 }
 
-/// Prüft, ob die Anhänge zusammen unter der Grenze bleiben. Vor dem Senden,
-/// damit eine zu große Mail gar nicht erst ins Netz geht.
+/// Checks whether the attachments together stay below the limit. Before
+/// sending, so that a mail that is too large never goes onto the network.
 pub(crate) fn check_size(attachments: &[Attachment]) -> Result<()> {
     let total: u64 = attachments.iter().map(|b| b.content.len() as u64).sum();
     if total <= MAX_ATTACHMENTS {
@@ -599,8 +596,8 @@ pub(crate) fn check_size(attachments: &[Attachment]) -> Result<()> {
     })
 }
 
-/// Die echten Anhänge einer Nachricht, ohne Inline-Bilder: Die gehören zur
-/// Signatur oder zum Layout des Originals und nicht in die Weiterleitung.
+/// The real attachments of a message, without inline images: those belong to
+/// the signature or the layout of the original and not into the forward.
 pub(crate) fn attachments(raw_data: &[u8]) -> Vec<Attachment> {
     attachments_if(raw_data, |part| {
         !(part.is_inline() || part.content_id().is_some())
@@ -635,7 +632,7 @@ fn attachments_if(
         .collect()
 }
 
-/// Alles, was in die fertige Nachricht geht.
+/// Everything that goes into the finished message.
 pub(crate) struct Outcome<'a> {
     pub from_name: Option<&'a str>,
     pub from_address: &'a str,
@@ -644,45 +641,44 @@ pub(crate) struct Outcome<'a> {
     pub bcc: &'a [Address],
     pub subject: &'a str,
     pub text: &'a str,
-    /// Die Message-Id der Nachricht, auf die geantwortet wird.
+    /// The Message-Id of the message being replied to.
     pub reference: Option<&'a str>,
-    /// Die bisherige Kette. Die Kennung des Bezugs kommt ans Ende.
+    /// The chain so far. The id of the reference goes at the end.
     pub references: &'a [String],
     pub attachments: &'a [Attachment],
     pub sent_at: i64,
-    /// Die HTML-Signatur, die eingesetzt wird. Mit ihr wird die Mail
-    /// `multipart/alternative` mit einem HTML-Teil, ihre Bilder gehen als
+    /// The HTML signature that is inserted. With it the mail becomes
+    /// `multipart/alternative` with an HTML part, its images go as
     /// `multipart/related`.
     pub signature: Option<&'a crate::signature::SignaturePart>,
-    /// Formatiert geschrieben: Dann gilt das Dokument und nicht `text`, und
-    /// die Mail hat immer einen HTML-Teil.
+    /// Written formatted: then the document applies and not `text`, and the
+    /// mail always has an HTML part.
     pub document: Option<&'a crate::compose_document::ComposeDocument>,
-    /// Die Bilder im Text des Dokuments. Mit geht nur, worauf es zeigt.
+    /// The images in the document's text. Only what it points to goes along.
     pub images: &'a [crate::compose_document::ComposeImage],
 }
 
-/// Baut die fertige Nachricht und gibt sie samt Message-Id zurück.
+/// Builds the finished message and returns it together with its Message-Id.
 ///
-/// `mit_blindkopie`: Nur für die Kopie in „Gesendet". In der versandten
-/// Fassung darf die Blindkopie nicht im Kopf stehen — sonst ist sie keine.
-/// Die Empfänger der Blindkopie bekommen die Mail über den Umschlag, nicht
-/// über den Kopf.
+/// `with_bcc`: only for the copy in "Gesendet". In the sent version the Bcc
+/// must not stand in the header — otherwise it is not blind. The Bcc
+/// recipients get the mail via the envelope, not via the header.
 pub(crate) fn build(outgoing: &Outcome<'_>, with_bcc: bool) -> (Vec<u8>, String) {
     let own_id = format!(
         "{}.{}@rustymail",
         outgoing.sent_at,
-        // Kein Zufall: Dieselbe Eingabe muss dieselbe Nachricht ergeben,
-        // sonst lässt sich ein Sendevorgang nicht wiederholen, ohne eine
-        // zweite Mail zu erzeugen — und die Kopie in „Gesendet" bekäme eine
-        // andere Kennung als die versandte Mail.
+        // No randomness: the same input must give the same message,
+        // otherwise a send cannot be repeated without producing a second
+        // mail — and the copy in "Gesendet" would get a different id than
+        // the sent mail.
         outgoing.from_address.replace(['@', '.'], "-")
     );
     let raw = build_with_id(outgoing, with_bcc, &own_id);
     (raw, own_id)
 }
 
-/// Wie `bauen`, mit vorgegebener Message-Id (ohne spitze Klammern). Für die
-/// Kopie eines Entwurfs, die darüber wiedergefunden wird.
+/// Like `build`, with a given Message-Id (without angle brackets). For the
+/// copy of a draft, which is found again through it.
 pub(crate) fn build_with_id(outgoing: &Outcome<'_>, with_bcc: bool, own_id: &str) -> Vec<u8> {
     let mut chain: Vec<String> = outgoing
         .references
@@ -696,7 +692,7 @@ pub(crate) fn build_with_id(outgoing: &Outcome<'_>, with_bcc: bool, own_id: &str
         }
     }
 
-    // Ohne Namen nur die Adresse — nicht `"post@x.de" <post@x.de>`.
+    // Without a name only the address — not `"post@x.de" <post@x.de>`.
     let from = match outgoing
         .from_name
         .map(str::trim)
@@ -746,19 +742,19 @@ pub(crate) fn build_with_id(outgoing: &Outcome<'_>, with_bcc: bool, own_id: &str
     builder.write_to_vec().unwrap_or_default()
 }
 
-/// Der Körper einer Mail mit HTML-Signatur. Von Hand gebaut, weil
-/// mail-builder Inline-Bilder neben die Anhänge in `multipart/mixed` legt;
-/// dort gehören sie nicht hin, und manche Programme zeigen sie dann als
-/// Anhang statt im Text.
+/// The body of a mail with an HTML signature. Built by hand because
+/// mail-builder puts inline images next to the attachments in
+/// `multipart/mixed`; they do not belong there, and some programs then show
+/// them as attachments instead of in the text.
 ///
 /// ```text
-/// multipart/mixed              (nur mit Anhängen)
+/// multipart/mixed              (only with attachments)
 /// ├─ multipart/alternative
-/// │  ├─ text/plain             Text + „-- " + Textfassung der Signatur + Zitat
-/// │  └─ multipart/related      (nur mit Bildern)
-/// │     ├─ text/html           Text + Signatur + Zitat
-/// │     └─ image/…             Content-ID, inline — je Bild
-/// └─ Anhänge
+/// │  ├─ text/plain             text + "-- " + text version of the signature + quote
+/// │  └─ multipart/related      (only with images)
+/// │     ├─ text/html           text + signature + quote
+/// │     └─ image/…             Content-ID, inline — one per image
+/// └─ attachments
 /// ```
 fn body_with_signature<'a>(
     outgoing: &'a Outcome<'_>,
@@ -810,16 +806,16 @@ fn body_with_signature<'a>(
     MimePart::new("multipart/mixed", parts)
 }
 
-/// Der Körper einer formatiert geschriebenen Mail.
+/// The body of a mail written formatted.
 ///
 /// ```text
-/// multipart/mixed              (nur mit Anhängen)
+/// multipart/mixed              (only with attachments)
 /// ├─ multipart/alternative
-/// │  ├─ text/plain             Textfassung des Dokuments (+ „-- " + Signatur)
-/// │  └─ multipart/related      (nur mit Bildern)
-/// │     ├─ text/html           Dokument, Signatur über dem Zitat
-/// │     └─ image/…             Bilder im Text und der Signatur, je mit Content-ID
-/// └─ Anhänge
+/// │  ├─ text/plain             text version of the document (+ "-- " + signature)
+/// │  └─ multipart/related      (only with images)
+/// │     ├─ text/html           document, signature above the quote
+/// │     └─ image/…             images in the text and the signature, each with Content-ID
+/// └─ attachments
 /// ```
 fn body_formatted<'a>(
     outgoing: &'a Outcome<'_>,
@@ -914,8 +910,8 @@ fn body_formatted<'a>(
     MimePart::new("multipart/mixed", parts)
 }
 
-/// Die eingebetteten Bilder einer Nachricht, deren Content-ID in `cids`
-/// steht — beim Wiederöffnen eines formatierten Entwurfs.
+/// The embedded images of a message whose Content-ID is in `cids` — when
+/// reopening a formatted draft.
 pub(crate) fn inline_images(
     raw_data: &[u8],
     cids: &std::collections::HashSet<String>,
@@ -954,7 +950,8 @@ pub(crate) fn inline_images(
         .collect()
 }
 
-/// Alle Anhänge ausser den Bildern der eigenen Signatur und denen in `cids`.
+/// All attachments except the images of the own signature and those in
+/// `cids`.
 pub(crate) fn attachments_except(
     raw_data: &[u8],
     cids: &std::collections::HashSet<String>,
@@ -1144,7 +1141,7 @@ mod tests {
             ME,
             Some(("n", &header("a@b.de", &[], &[], "x"))),
         );
-        assert_eq!(v.quote.expect("zitat").text, "> Hallo\n>\n> Gruss");
+        assert_eq!(v.quote.expect("quote").text, "> Hallo\n>\n> Gruss");
     }
 
     #[test]
@@ -1152,7 +1149,7 @@ mod tests {
         let list = read_addresses(
             "Kunde <kunde@beispiel.de>, \"Henneberg, Bastian\" <b@beispiel.de>; c@beispiel.de,",
         )
-        .expect("lesbar");
+        .expect("readable");
         assert_eq!(
             addresses_of(&list),
             ["kunde@beispiel.de", "b@beispiel.de", "c@beispiel.de"]
@@ -1162,13 +1159,13 @@ mod tests {
 
     #[test]
     fn a_broken_address_is_reported_not_swallowed() {
-        let error = read_addresses("a@beispiel.de, kollege").expect_err("muss scheitern");
+        let error = read_addresses("a@beispiel.de, kollege").expect_err("must fail");
         assert!(error.to_string().contains("kollege"), "{error}");
         assert!(read_addresses("@beispiel.de").is_err());
         assert!(read_addresses("a@").is_err());
         assert!(read_addresses("a b@beispiel.de").is_err());
         assert!(read_addresses("postmaster@localhost").is_ok());
-        assert!(read_addresses("").expect("leer ist erlaubt").is_empty());
+        assert!(read_addresses("").expect("empty is allowed").is_empty());
     }
 
     fn outgoing<'a>(
@@ -1243,8 +1240,8 @@ mod tests {
         let (sent_copy, id_filed) = build(&outgoing(&to, &bcc, None, &[]), true);
         assert!(!as_text(&sending).contains("geheim@beispiel.de"));
         assert!(as_text(&sent_copy).contains("geheim@beispiel.de"));
-        // Dieselbe Mail — sonst passt die Kopie in „Gesendet" nicht zur
-        // versandten, und der Verlauf zeigt sie zweimal.
+        // The same mail — otherwise the copy in "Gesendet" does not match the
+        // sent one, and the thread shows it twice.
         assert_eq!(id_sent, id_filed);
     }
 
@@ -1281,8 +1278,8 @@ mod tests {
     #[test]
     fn an_own_file_comes_out_byte_for_byte() {
         let to = [addr("kunde@beispiel.de")];
-        // Jeder Bytewert einmal, dazu CR und LF mitten drin: Was die
-        // Kodierung verbiegt, fällt hier auf.
+        // Every byte value once, plus CR and LF in the middle: whatever the
+        // encoding bends shows up here.
         let content: Vec<u8> = (0..=255u8).chain(*b"\r\n\r\n.\r\n").collect();
         let own = attachments_from_files(vec![file("Bericht.pdf", None, content.clone())]);
         let mut a = outgoing(&to, &[], None, &[]);
@@ -1302,7 +1299,7 @@ mod tests {
             file("bild.PNG", None, vec![1]),
             file("notiz", Some("text/plain"), vec![2]),
             file("unbekannt.xyz", None, vec![3]),
-            // Ein Zeilenumbruch im Typ wäre eine eingeschmuggelte Kopfzeile.
+            // A line break in the type would be a smuggled-in header line.
             file("a.csv", Some("text/plain\r\nBcc: x@y.de"), vec![4]),
             file("../../.bashrc", None, vec![5]),
         ]);
@@ -1325,16 +1322,16 @@ mod tests {
         let mib = 1024 * 1024;
         let exact =
             attachments_from_files(vec![file("a.bin", None, vec![0; MAX_ATTACHMENTS as usize])]);
-        assert!(check_size(&exact).is_ok(), "genau 25 MiB passen noch");
+        assert!(check_size(&exact).is_ok(), "exactly 25 MiB still fit");
 
-        // Einzeln jede unter der Grenze, zusammen darüber.
+        // Each one below the limit on its own, together above it.
         let mut attachments = attachments_from_files(vec![file("a.bin", None, vec![0; 20 * mib])]);
         attachments.extend(attachments_from_files(vec![file(
             "b.bin",
             None,
             vec![0; 6 * mib],
         )]));
-        let error = check_size(&attachments).expect_err("26 MiB sind zu viel");
+        let error = check_size(&attachments).expect_err("26 MiB is too much");
         assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
         let text = error.to_string();
         assert!(text.contains("26,0 MB") && text.contains("25 MB"), "{text}");
@@ -1342,7 +1339,7 @@ mod tests {
 
     #[test]
     fn forwarded_and_own_attachments_go_along_together() {
-        // Die weitergeleitete Mail, wie sie im Postfach liegt.
+        // The forwarded mail as it lies in the mailbox.
         let to = [addr("kunde@beispiel.de")];
         let original = [Attachment {
             file_name: "zahlen.csv".into(),
@@ -1353,14 +1350,14 @@ mod tests {
         a.attachments = &original;
         let (raw_original, _) = build(&a, false);
 
-        // So setzt `Kern::senden` die Beilagen zusammen.
+        // This is how `Core::send` puts the attachments together.
         let mut new_attachments = attachments(&raw_original);
         new_attachments.extend(attachments_from_files(vec![file(
             "foto.jpg",
             None,
             vec![0xFF, 0xD8, 0xFF, 0x00, 0x42],
         )]));
-        check_size(&new_attachments).expect("klein genug");
+        check_size(&new_attachments).expect("small enough");
         let mut a = outgoing(&to, &[], None, &[]);
         a.attachments = &new_attachments;
         let (raw, _) = build(&a, true);
@@ -1394,8 +1391,8 @@ mod tests {
             &outgoing(&to, &[], Some("<zweite@beispiel.de>"), &chain),
             false,
         );
-        let k = read_header(&raw, "n").expect("lesbar");
-        assert_eq!(k.from.expect("von").address, ME);
+        let k = read_header(&raw, "n").expect("readable");
+        assert_eq!(k.from.expect("from").address, ME);
         assert_eq!(addresses_of(&k.to), ["kunde@beispiel.de"]);
         assert_eq!(k.message_id.as_deref(), Some(id.as_str()));
         assert_eq!(k.references, ["erste@beispiel.de", "zweite@beispiel.de"]);

@@ -1,36 +1,36 @@
-//! Aus HTML wird ein **Dokument** — und das zeichnet jede Plattform selbst.
+//! HTML becomes a **document** — and each platform paints that itself.
 //!
-//! Der Schnitt ist die eigentliche Entscheidung hinter Aufgabe #9869. Die
-//! naheliegenden Wege waren eine eingebettete WebView (ausdrücklich nicht
-//! gewollt: Skript-Laufzeit und eigener Netzzugang in der Anzeige fremder
-//! Post) oder eine vollständige HTML-Maschine wie Blitz (ein zweites grosses
-//! Stück Software, dessen Ausgabe trotzdem nicht in eine native Liste passt).
+//! The cut is the actual decision behind task #9869. The
+//! obvious ways were an embedded WebView (explicitly not
+//! wanted: a script runtime and its own network access while showing foreign
+//! mail) or a complete HTML engine like Blitz (a second large
+//! piece of software whose output still does not fit into a native list).
 //!
-//! Stattdessen: Der Kern macht aus dem bereinigten HTML eine **flache Folge
-//! von Blöcken** mit Textabschnitten. Die trägt alles, was eine Mail
-//! braucht — Absätze, Überschriften, Listen, Zitate, Links, Tabellenzeilen —
-//! und nichts, was sie nicht braucht. Gezeichnet wird sie mit den
-//! Bordmitteln der jeweiligen Plattform: Iced auf dem Desktop, SwiftUI auf
-//! iOS, Compose auf Android. Drei Darstellungen, eine Lesart.
+//! Instead: the core turns the sanitized HTML into a **flat sequence
+//! of blocks** with text sections. It carries everything a mail
+//! needs — paragraphs, headings, lists, quotes, links, table rows —
+//! and nothing it does not need. It is painted with the
+//! built-in means of each platform: Iced on the desktop, SwiftUI on
+//! iOS, Compose on Android. Three renderings, one reading.
 //!
-//! **Flach und nicht verschachtelt** aus zwei Gründen: Eine Liste zeichnet
-//! sich leichter, wenn sie eine Folge von Punkten mit Ebene ist statt eines
-//! Baums; und die FFI-Grenze trägt keine rekursiven Aufzählungen ohne
-//! Umschweife.
+//! **Flat and not nested** for two reasons: a list is easier to paint
+//! when it is a sequence of items with a level instead of a
+//! tree; and the FFI boundary does not carry recursive enums without
+//! detours.
 
 use std::rc::Rc;
 
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
-/// Ein Stück Text mit seiner Auszeichnung.
+/// A piece of text with its styling.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct TextSection {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
-    /// Zieladresse, falls der Abschnitt ein Verweis ist.
+    /// Target address, if the section is a link.
     pub link: Option<String>,
 }
 
@@ -39,7 +39,7 @@ pub struct TextSection {
 pub enum Block {
     Paragraph {
         sections: Vec<TextSection>,
-        /// Wie tief zitiert. Mail-Verläufe stapeln das gern vierfach.
+        /// How deeply quoted. Mail histories like to stack this four levels deep.
         quote_level: u32,
     },
     Heading {
@@ -49,12 +49,12 @@ pub enum Block {
     ListItem {
         sections: Vec<TextSection>,
         depth: u32,
-        /// Bei nummerierten Listen die Nummer, sonst leer.
+        /// The number in numbered lists, otherwise empty.
         number: Option<u32>,
     },
     Divider,
     ComposeImage {
-        /// `cid:…` für Inline-Bilder, sonst die ursprüngliche Adresse.
+        /// `cid:…` for inline images, otherwise the original address.
         source: String,
         old: String,
     },
@@ -71,7 +71,7 @@ pub struct MailDocument {
 }
 
 impl MailDocument {
-    /// Der reine Text des Dokuments — für Vorschauzeilen und die Suche.
+    /// The plain text of the document — for preview lines and search.
     pub fn as_text(&self) -> String {
         let mut rows = Vec::new();
         for block in &self.blocks {
@@ -101,16 +101,16 @@ fn merge_adjacent(sections: &[TextSection]) -> String {
         .to_owned()
 }
 
-/// [`aus_html`] für iOS und Android: Die gefalteten Fassungen (`faden.rs`)
-/// kommen als HTML, die schlichte Ansicht zeichnet aber ein Dokument. Eine
-/// freie Funktion, keine Methode des Kerns — die Apps implementieren dessen
-/// Schnittstelle selbst.
+/// [`from_html`] for iOS and Android: the folded versions (`thread.rs`)
+/// come as HTML, but the plain view paints a document. A
+/// free function, not a method of the core — the apps implement its
+/// interface themselves.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn document_from_html(html: String) -> MailDocument {
     from_html(&html)
 }
 
-/// Wandelt (bereits bereinigtes) HTML in ein Dokument.
+/// Converts (already sanitized) HTML into a document.
 pub fn from_html(html: &str) -> MailDocument {
     let dom = html5ever::parse_document(RcDom::default(), Default::default())
         .from_utf8()
@@ -119,7 +119,7 @@ pub fn from_html(html: &str) -> MailDocument {
             html5ever::parse_document(RcDom::default(), Default::default())
                 .from_utf8()
                 .read_from(&mut "".as_bytes())
-                .expect("leeres Dokument")
+                .expect("empty document")
         });
 
     let mut builder = Builder::default();
@@ -136,9 +136,9 @@ struct Style {
     italic: bool,
     link: Option<String>,
     list_level: u32,
-    /// Nummer des nächsten Punkts, falls in einer nummerierten Liste.
+    /// Number of the next item, if in a numbered list.
     number: Option<u32>,
-    /// In `<pre>` bleiben Leerzeichen und Umbrüche stehen.
+    /// In `<pre>` spaces and line breaks are kept.
     preformatted: bool,
 }
 
@@ -156,18 +156,18 @@ impl Builder {
             return;
         }
 
-        // Leerraum zusammenziehen wie HTML es tut — aber führenden und
-        // folgenden getrennt behandeln. Wer beides mit `trim` wegwirft, klebt
-        // `Das ist` und `wichtig` zusammen, sobald zwischen ihnen eine
-        // Auszeichnung steht. Das sieht man erst im fertigen Text, und dann
-        // sucht man es im Zeichner statt hier.
+        // Collapse whitespace as HTML does — but treat leading and
+        // trailing separately. Whoever throws both away with `trim` glues
+        // `Das ist` and `wichtig` together as soon as there is styling
+        // between them. You only see that in the finished text, and then
+        // you look for it in the renderer instead of here.
         let leading = text.starts_with(char::is_whitespace);
         let trailing = text.ends_with(char::is_whitespace);
         let core = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
         if core.is_empty() {
-            // Reiner Leerraum zwischen zwei Marken: genau ein Leerzeichen,
-            // und nur wenn davor schon etwas steht.
+            // Pure whitespace between two tags: exactly one space,
+            // and only if something already comes before it.
             if (leading || trailing) && self.ends_with_char() {
                 self.append_piece(" ".to_owned(), style);
             }
@@ -186,8 +186,8 @@ impl Builder {
         self.append_piece(composed, style);
     }
 
-    /// Steht am Ende des bisher Gesammelten ein Zeichen, das kein Leerraum
-    /// ist? Nur dann ist ein trennendes Leerzeichen sinnvoll.
+    /// Does what has been collected so far end in a character that is not
+    /// whitespace? Only then does a separating space make sense.
     fn ends_with_char(&self) -> bool {
         self.pending
             .last()
@@ -200,9 +200,9 @@ impl Builder {
             return;
         }
 
-        // Gleich ausgezeichnete Nachbarn zusammenfassen: Sonst entsteht aus
-        // `<b>Hallo</b><b> Welt</b>` zweimal dasselbe, und die Darstellung
-        // bekommt doppelt so viele Stücke wie nötig.
+        // Merge neighbours with the same styling: otherwise
+        // `<b>Hallo</b><b> Welt</b>` becomes the same thing twice, and rendering
+        // gets twice as many pieces as needed.
         if let Some(last) = self.pending.last_mut() {
             if last.bold == style.bold && last.italic == style.italic && last.link == style.link {
                 last.text.push_str(&text);
@@ -257,9 +257,9 @@ impl Builder {
                 };
 
                 match marker.as_str() {
-                    // Was im Kopf steht, gehört nicht in den Text. `<style>`
-                    // und `<title>` sind Textknoten — ohne diese Zeile stünde
-                    // das Stylesheet mitten in der Mail.
+                    // What is in the head does not belong in the text. `<style>`
+                    // and `<title>` are text nodes — without this line the
+                    // stylesheet would end up in the middle of the mail.
                     "head" | "style" | "title" | "script" => return,
 
                     "br" => {
@@ -417,8 +417,8 @@ mod tests {
         }
     }
 
-    /// Was über die Grenze zu iOS und Android geht, liest sich wie am
-    /// Desktop: gefaltetes HTML wird dasselbe Dokument.
+    /// What crosses the boundary to iOS and Android reads as on the
+    /// desktop: folded HTML becomes the same document.
     #[test]
     fn the_free_function_returns_the_same_document() {
         let html = "<p>Passt <b>so</b>.</p><blockquote><p>Alt</p></blockquote>";
@@ -440,14 +440,14 @@ mod tests {
     fn bold_and_italic_arrive_as_style() {
         let document = from_html("<p>Das ist <b>wichtig</b> und <i>schräg</i>.</p>");
         let Block::Paragraph { sections, .. } = &document.blocks[0] else {
-            panic!("kein Absatz");
+            panic!("no paragraph");
         };
 
-        let bold = sections.iter().find(|a| a.bold).expect("nichts fett");
+        let bold = sections.iter().find(|a| a.bold).expect("nothing bold");
         assert_eq!(bold.text, "wichtig");
-        let italic = sections.iter().find(|a| a.italic).expect("nichts kursiv");
+        let italic = sections.iter().find(|a| a.italic).expect("nothing italic");
         assert_eq!(italic.text, "schräg");
-        // Und der Text bleibt vollständig.
+        // And the text stays complete.
         assert_eq!(merge_adjacent(sections), "Das ist wichtig und schräg.");
     }
 
@@ -456,12 +456,9 @@ mod tests {
         let document =
             from_html(r#"<p>Siehe <a href="https://beispiel.de/angebot">Angebot</a>.</p>"#);
         let Block::Paragraph { sections, .. } = &document.blocks[0] else {
-            panic!("kein Absatz");
+            panic!("no paragraph");
         };
-        let link = sections
-            .iter()
-            .find(|a| a.link.is_some())
-            .expect("kein Verweis");
+        let link = sections.iter().find(|a| a.link.is_some()).expect("no link");
         assert_eq!(link.text, "Angebot");
         assert_eq!(link.link.as_deref(), Some("https://beispiel.de/angebot"));
     }
@@ -513,7 +510,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(levels, vec![0, 1], "Zitatebene nicht erkannt");
+        assert_eq!(levels, vec![0, 1], "quote level not detected");
     }
 
     #[test]
@@ -539,24 +536,24 @@ mod tests {
 
     #[test]
     fn the_stylesheet_does_not_end_up_in_the_text() {
-        // Der Fehler, den fast jede selbstgebaute HTML-zu-Text-Umwandlung
-        // macht: `<style>` ist ein Textknoten, und sein Inhalt steht dann
-        // mitten in der Mail.
+        // The mistake almost every home-made HTML-to-text conversion
+        // makes: `<style>` is a text node, and its content then ends up
+        // in the middle of the mail.
         let document = from_html(
             "<html><head><style>.a{color:red}</style><title>Egal</title></head>\
              <body><p>Guten Tag</p></body></html>",
         );
         let text = document.as_text();
-        assert!(!text.contains("color"), "Stylesheet im Text: {text:?}");
-        assert!(!text.contains("Egal"), "Titel im Text: {text:?}");
+        assert!(!text.contains("color"), "stylesheet in the text: {text:?}");
+        assert!(!text.contains("Egal"), "title in the text: {text:?}");
         assert_eq!(text, "Guten Tag");
     }
 
     #[test]
     fn broken_html_does_not_break() {
-        // Mail-HTML ist regelmässig kaputt. Nichts davon darf zu einer
-        // Panik führen — ein Absturz beim Öffnen einer Mail ist das
-        // Schlimmste, was ein Mailprogramm tun kann.
+        // Mail HTML is regularly broken. None of it may lead to a
+        // panic — a crash when opening a mail is the
+        // worst thing a mail program can do.
         for broken in [
             "<p>offen",
             "<b><i>verschachtelt falsch</b></i>",
@@ -575,7 +572,7 @@ mod tests {
         let document = from_html("<p>Guten   Tag,\n   wie geht es?</p>");
         assert_eq!(text_of(&document.blocks[0]), "Guten Tag, wie geht es?");
 
-        // Zwischen zwei Auszeichnungen darf das Leerzeichen nicht wegfallen.
+        // Between two styled pieces the space must not disappear.
         let with_style = from_html("<p><b>Angebot</b> <i>1147</i></p>");
         assert_eq!(text_of(&with_style.blocks[0]), "Angebot 1147");
     }
@@ -590,7 +587,7 @@ mod tests {
                 Block::ComposeImage { source, old } => Some((source.clone(), old.clone())),
                 _ => None,
             })
-            .expect("kein Bild");
+            .expect("no image");
         assert_eq!(image.0, "cid:logo@firma");
         assert_eq!(image.1, "Firmenlogo");
     }

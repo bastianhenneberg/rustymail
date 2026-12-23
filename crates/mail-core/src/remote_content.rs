@@ -1,29 +1,29 @@
-//! Externe Bilder eines Absenders ohne Nachfrage laden (#11657).
+//! Loading a sender's remote images without asking (#11657).
 //!
-//! Der Abruf eines externen Bildes verrät dem Absender, dass und wann gelesen
-//! wurde. Wer das für einen Absender in Kauf nimmt, soll es einmal sagen
-//! müssen und nicht bei jeder Mail.
+//! Fetching a remote image tells the sender that and when the mail was
+//! read. Whoever accepts that for a sender should have to say so once and
+//! not for every mail.
 //!
-//! **Eine Absenderadresse ist leicht gefälscht.** Ohne Prüfung lüde die
-//! Freigabe für `shop@beispiel.de` auch die Zählpixel von jedem, der diese
-//! Adresse ins „Von" schreibt. Deshalb entscheidet der Kern je Nachricht, was
-//! gilt — die Oberfläche fragt nur:
+//! **A sender address is easily forged.** Without a check, the permission
+//! for `shop@beispiel.de` would also load the tracking pixels of anyone who
+//! writes this address into the "Von". That is why the core decides per
+//! message what applies — the UI only asks:
 //!
-//! | `Authentication-Results` des Empfangsservers    | Freigegebener Absender |
+//! | `Authentication-Results` of the receiving server | Allowed sender         |
 //! |--------------------------------------------------|------------------------|
-//! | `dkim=pass` oder `dmarc=pass` für seine Domain   | lädt sofort            |
-//! | da, aber nichts davon (`fail`, `none`, fremd)    | bleibt aus, mit Hinweis |
-//! | `dmarc=fail`, auch neben einem `pass`            | bleibt aus, mit Hinweis |
-//! | fehlt ganz                                       | lädt sofort            |
+//! | `dkim=pass` or `dmarc=pass` for its domain       | loads at once          |
+//! | present, but none of that (`fail`, `none`, foreign) | stays off, with a hint |
+//! | `dmarc=fail`, even beside a `pass`               | stays off, with a hint |
+//! | missing entirely                                 | loads at once          |
 //!
-//! Der letzte Fall ist eine bewusste Lücke: Mancher Server prüft nicht oder
-//! schreibt es nicht hin, und dort wäre die Freigabe sonst wirkungslos.
+//! The last case is a deliberate gap: some servers do not check or do not
+//! write it down, and there the permission would otherwise have no effect.
 //!
-//! Gelesen wird der Kopf aus der abgelegten Rohfassung. Sie liegt immer da,
-//! wo es Bilder zu zeigen gibt — kein zusätzlicher Kopf beim Abgleich, und
-//! Bestand braucht kein Nachtragen.
+//! The header is read from the stored raw message. It is always there where
+//! there are images to show — no extra header during sync, and existing
+//! mail needs no filling in.
 //!
-//! Geladen wird über denselben Weg wie nach einem Klick (`Kern::fremdes_bild`).
+//! Loading goes the same way as after a click (`Core::remote_image`).
 
 use mail_parser::{HeaderName, MessageParser};
 
@@ -31,17 +31,16 @@ use crate::body;
 use crate::core::{Core, store_error};
 use crate::error::{CoreError, Result};
 
-/// Was für die externen Bilder einer Nachricht gilt.
+/// What applies to the remote images of a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum RemoteContentPermission {
-    /// Der Absender ist nicht freigegeben: fragen.
+    /// The sender is not allowed: ask.
     NotAllowed,
-    /// Freigegeben: ohne Nachfrage laden.
+    /// Allowed: load without asking.
     Allowed,
-    /// Freigegeben, aber ob die Mail wirklich von ihm kommt, hat der
-    /// Empfangsserver nicht bestätigt. Bilder bleiben aus; die Oberfläche
-    /// sagt, warum.
+    /// Allowed, but the receiving server has not confirmed that the mail
+    /// really comes from them. Images stay off; the UI says why.
     Unverified,
 }
 
@@ -49,16 +48,16 @@ pub enum RemoteContentPermission {
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct RemoteContentState {
     pub local_id: String,
-    /// Die Adresse, für die eine Freigabe gälte, kleingeschrieben. Leer, wenn
-    /// es keine eindeutige gibt — dann gibt es auch nichts freizugeben.
+    /// The address a permission would apply to, in lower case. Empty if
+    /// there is no unambiguous one — then there is nothing to allow either.
     pub sender: String,
     pub permission: RemoteContentPermission,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Was für die externen Bilder dieser Nachrichten gilt, in derselben
-    /// Reihenfolge. Nach jeder Änderung einer Freigabe neu fragen.
+    /// What applies to the remote images of these messages, in the same
+    /// order. Ask again after every change to a permission.
     pub async fn remote_content_state(
         &self,
         local_ids: Vec<String>,
@@ -87,7 +86,7 @@ impl Core {
             .collect()
     }
 
-    /// Externe Bilder dieses Absenders künftig ohne Nachfrage laden.
+    /// Load this sender's remote images without asking from now on.
     pub async fn set_remote_content(&self, sender: String) -> Result<()> {
         let sender = normalized_address(&sender);
         if !sender
@@ -103,29 +102,30 @@ impl Core {
             .map_err(store_error)
     }
 
-    /// Wieder bei jeder Mail fragen.
+    /// Ask for every mail again.
     pub async fn remove_remote_content(&self, sender: String) -> Result<()> {
         self.store()?
             .remove_remote_content(&normalized_address(&sender))
             .map_err(store_error)
     }
 
-    /// Alle freigegebenen Absender, nach dem Alphabet — für die Einstellungen.
+    /// All allowed senders, alphabetically — for the settings.
     pub async fn remote_content_permissions(&self) -> Result<Vec<String>> {
         self.store()?.remote_content().map_err(store_error)
     }
 }
 
-/// So steht eine Adresse in der Freigabe: „Shop@Beispiel.DE“ und
-/// „shop@beispiel.de“ sind derselbe Absender.
+/// This is how an address is kept in the permission: "Shop@Beispiel.DE" and
+/// "shop@beispiel.de" are the same sender.
 fn normalized_address(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
-/// Der Absender einer Nachricht und ob die Freigabe für ihn gelten darf.
+/// The sender of a message and whether the permission may apply to them.
 ///
-/// `None` ohne eindeutigen Absender. Zwei Adressen im „Von" sind erlaubt, aber
-/// selten, und geprüft hat der Server nur eine davon: Dann gilt keine.
+/// `None` without an unambiguous sender. Two addresses in the "Von" are
+/// allowed, but rare, and the server checked only one of them: then none
+/// applies.
 fn check_sender(raw_data: &[u8]) -> Option<(String, bool)> {
     let message = MessageParser::default().parse_headers(raw_data)?;
     let headers = message.headers();
@@ -138,10 +138,10 @@ fn check_sender(raw_data: &[u8]) -> Option<(String, bool)> {
     let sender = normalized_address(&sender.address);
     let (_, domain) = sender.rsplit_once('@')?;
 
-    // Nur der OBERSTE zählt: Jeder Server setzt seinen Kopf über die, die
-    // schon da sind. Was darunter steht, hat die Mail mitgebracht, und dort
-    // kann jeder `dkim=pass` hineinschreiben. Deshalb auch nicht
-    // `koepfe.get(…)` — das liefert den letzten.
+    // Only the TOPMOST one counts: every server puts its header above the
+    // ones already there. What is below came with the mail, and anyone can
+    // write `dkim=pass` there. That is also why not `headers.get(…)` — that
+    // returns the last one.
     let real = headers
         .all(HeaderName::AuthenticationResults)
         .next()
@@ -149,7 +149,8 @@ fn check_sender(raw_data: &[u8]) -> Option<(String, bool)> {
     Some((sender, real))
 }
 
-/// Ob ein `Authentication-Results` (RFC 8601) die Domain des „Von" bestätigt.
+/// Whether an `Authentication-Results` (RFC 8601) confirms the domain of the
+/// "Von".
 fn confirmed(header: &str, domain: &str) -> bool {
     let mut passed = false;
     for check in checks(header) {
@@ -160,21 +161,21 @@ fn confirmed(header: &str, domain: &str) -> bool {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.as_str())
         };
-        // Die erste Angabe ist Verfahren und Ergebnis. Der Name des Servers
-        // davor ist keine Angabe und fällt weg; Microsoft lässt ihn aus.
+        // The first entry is method and result. The server name before it
+        // is not an entry and is dropped; Microsoft leaves it out.
         let Some((method, result)) = check.first() else {
             continue;
         };
         match (method.as_str(), result.as_str()) {
-            // DMARC prüft immer die Domain des „Von". Steht sie dabei, muss
-            // es auch diese sein.
+            // DMARC always checks the domain of the "Von". If it is given,
+            // it must be this one too.
             ("dmarc", "pass") => {
                 passed |= info("header.from").is_none_or(|from| covers(from, domain));
             }
             ("dmarc", "fail") => return false,
-            // Eine gültige Signatur sagt nur, WER unterschrieben hat. Ohne
-            // den Vergleich käme jede Fälschung durch, die der Fälscher mit
-            // seiner eigenen Domain signiert.
+            // A valid signature only says WHO signed. Without the
+            // comparison every forgery would get through that the forger
+            // signs with their own domain.
             ("dkim", "pass") => {
                 passed |= info("header.d")
                     .or_else(|| info("header.i").and_then(|who| who.rsplit('@').next()))
@@ -186,10 +187,10 @@ fn confirmed(header: &str, domain: &str) -> bool {
     passed
 }
 
-/// Ob `geprueft` für `domain` sprechen darf: dieselbe oder eine darüber.
-/// Umgekehrt nicht — wem eine Unterdomain gehört, der ist nicht die Domain.
-/// Die lockere Ausrichtung von DMARC kennt auch diese Richtung; sie meldet
-/// dann der Server selbst mit `dmarc=pass`.
+/// Whether `checked` may speak for `domain`: the same one or one above it.
+/// Not the other way round — whoever owns a subdomain is not the domain.
+/// DMARC's relaxed alignment knows this direction too; the server then
+/// reports it itself with `dmarc=pass`.
 fn covers(checked: &str, domain: &str) -> bool {
     let checked = checked.trim_end_matches('.');
     checked == domain
@@ -199,20 +200,20 @@ fn covers(checked: &str, domain: &str) -> bool {
                 .is_some_and(|before| before.ends_with('.')))
 }
 
-/// Zerlegt den Kopf in seine Prüfungen, jede eine Folge von `name=wert`,
-/// alles kleingeschrieben.
+/// Splits the header into its checks, each a sequence of `name=value`, all
+/// in lower case.
 ///
-/// Kommentare und Anführungszeichen werden gelesen und nicht überlesen: In
-/// beiden steht auch Text, den der Absender bestimmt (seine Umschlagadresse,
-/// sein HELO), und darin darf ein `; dkim=pass` nichts bewirken.
+/// Comments and quotes are parsed, not skipped over: both also contain text
+/// the sender determines (their envelope address, their HELO), and a
+/// `; dkim=pass` in there must have no effect.
 fn checks(header: &str) -> Vec<Vec<(String, String)>> {
     let mut all = vec![vec![String::new()]];
     let mut chars = header.chars();
     let mut depth = 0_u32;
     let mut in_quotes = false;
     while let Some(one) = chars.next() {
-        let words = all.last_mut().expect("nie leer");
-        let word = words.last_mut().expect("nie leer");
+        let words = all.last_mut().expect("never empty");
+        let word = words.last_mut().expect("never empty");
         match one {
             '\\' if depth > 0 || in_quotes => {
                 let next_item = chars.next();
@@ -237,7 +238,7 @@ fn checks(header: &str) -> Vec<Vec<(String, String)>> {
 
     all.into_iter()
         .map(|words| {
-            // Um das Gleichheitszeichen darf Platz sein: „dkim = pass“.
+            // There may be space around the equals sign: "dkim = pass".
             let mut details: Vec<String> = Vec::new();
             for word in words.into_iter().filter(|word| !word.is_empty()) {
                 match details.last_mut() {
@@ -254,7 +255,7 @@ fn checks(header: &str) -> Vec<Vec<(String, String)>> {
                 .iter()
                 .filter_map(|info| info.split_once('='))
                 .map(|(name, value)| {
-                    // „dkim/1=pass“: die Fassung des Verfahrens zählt nicht.
+                    // "dkim/1=pass": the version of the method does not count.
                     let name = name.split('/').next().unwrap_or_default();
                     (name.to_lowercase(), value.to_lowercase())
                 })

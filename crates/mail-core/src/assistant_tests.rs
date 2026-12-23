@@ -1,6 +1,6 @@
-//! Der Assistent im Kern, gegen Attrappen von Anthropic und Ollama auf
-//! 127.0.0.1:0 und einen gespielten Mailserver. Ohne Netz, ohne Schlüssel,
-//! ohne echtes Modell.
+//! The assistant in the core, against fakes of Anthropic and Ollama on
+//! 127.0.0.1:0 and a simulated mail server. No network, no key, no real
+//! model.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ use crate::{CoreConfig, Event, EventListener, Keyring, Result};
 
 const KEY: &str = "sk-test-GEHEIM-4711-nicht-zeigen";
 
-// --- Tresor, Hörer, Mailserver --------------------------------------------
+// --- Keyring, listener, mail server ---------------------------------------
 
 #[derive(Default)]
 struct PocketKeyring(Mutex<HashMap<String, String>>);
@@ -55,7 +55,7 @@ fn folder(path: &str, role: Option<&str>) -> mail_proto::Folder {
     }
 }
 
-/// Kennt nur seine Ordner. Die Körper liegen schon im Speicher.
+/// Knows only its folders. The bodies are already in the store.
 struct FolderServer;
 
 #[async_trait::async_trait]
@@ -91,7 +91,7 @@ impl mail_proto::AccountBackend for FolderServer {
         Ok(())
     }
     async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
-        panic!("Der Assistent verschiebt nichts");
+        panic!("the assistant moves nothing");
     }
     async fn append(
         &self,
@@ -100,10 +100,10 @@ impl mail_proto::AccountBackend for FolderServer {
         _: i64,
         _: &[mail_proto::Flag],
     ) -> mail_proto::Result<()> {
-        panic!("Der Assistent legt nichts ab");
+        panic!("the assistant files nothing");
     }
     async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
-        panic!("Der Assistent sendet nichts");
+        panic!("the assistant sends nothing");
     }
     async fn find_by_message_id(&self, _: &str, _: &str) -> mail_proto::Result<mail_proto::Lookup> {
         Ok(mail_proto::Lookup::Absent)
@@ -113,14 +113,14 @@ impl mail_proto::AccountBackend for FolderServer {
         _: &str,
         _: &mail_proto::Location,
     ) -> mail_proto::Result<bool> {
-        panic!("Der Assistent löscht nichts");
+        panic!("the assistant deletes nothing");
     }
     async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
         Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
 }
 
-// --- Die Attrappe eines Modells --------------------------------------------
+// --- A fake model ---------------------------------------------------------
 
 #[derive(Clone)]
 struct Reply {
@@ -139,8 +139,8 @@ fn ok(body: Value) -> Reply {
 
 type Behaviour = dyn Fn(&str) -> Reply + Send + Sync;
 
-/// Ein HTTP-Server auf 127.0.0.1:0. Merkt sich jede Anfrage (Kopf und
-/// Körper als Text) und antwortet, was `verhalten` aus dem Körper macht.
+/// An HTTP server on 127.0.0.1:0. Records every request (header and body as
+/// text) and answers with what `behaviour` makes of the body.
 struct Fake {
     address: String,
     requests: Arc<Mutex<Vec<String>>>,
@@ -149,7 +149,7 @@ struct Fake {
 impl Fake {
     async fn start(behaviour: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-        let address = format!("http://{}", listener.local_addr().expect("Adresse"));
+        let address = format!("http://{}", listener.local_addr().expect("address"));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let saved = requests.clone();
         let behaviour: Arc<Behaviour> = Arc::new(behaviour);
@@ -192,7 +192,7 @@ impl Fake {
             .unwrap()
             .last()
             .cloned()
-            .expect("eine Anfrage")
+            .expect("a request")
     }
 }
 
@@ -222,7 +222,7 @@ async fn read(stream: &mut tokio::net::TcpStream) -> Option<String> {
     }
 }
 
-/// Eine Antwort der Messages-API mit `text` als Inhalt.
+/// A Messages API response with `text` as its content.
 fn anthropic(text: &str) -> Value {
     json!({
         "id": "msg_test", "type": "message", "role": "assistant",
@@ -237,11 +237,11 @@ fn ollama(content: &str) -> Value {
     json!({"model": "llama3.1:8b", "message": {"role": "assistant", "content": content}, "done": true, "done_reason": "stop"})
 }
 
-/// Das Schema der letzten Anfrage, aus `output_config.format` (Anthropic)
-/// oder `format` (Ollama).
+/// The schema of the last request, from `output_config.format` (Anthropic)
+/// or `format` (Ollama).
 fn schema(request: &str) -> Value {
     let body: Value =
-        serde_json::from_str(request.split_once("\r\n\r\n").expect("Körper").1).expect("JSON");
+        serde_json::from_str(request.split_once("\r\n\r\n").expect("body").1).expect("JSON");
     if body.get("output_config").is_some() {
         body["output_config"]["format"]["schema"].clone()
     } else {
@@ -249,7 +249,7 @@ fn schema(request: &str) -> Value {
     }
 }
 
-// --- Ein Kern mit einem Konto und einem Gespräch ----------------------------
+// --- A core with one account and one thread -------------------------------
 
 struct Setup {
     core: Arc<Core>,
@@ -262,7 +262,7 @@ struct Setup {
 const THREAD: &str = "g1";
 
 async fn setup(mail_text: &str) -> Setup {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let keyring = Arc::new(PocketKeyring::default());
     let core = Core::new(
         CoreConfig {
@@ -271,7 +271,7 @@ async fn setup(mail_text: &str) -> Setup {
         keyring.clone(),
         Arc::new(Deaf),
     )
-    .expect("Kern");
+    .expect("core");
     let account = core
         .create_account(NewAccount {
             sender_name: None,
@@ -292,13 +292,13 @@ async fn setup(mail_text: &str) -> Setup {
             secret: "x".into(),
         })
         .await
-        .expect("anlegen");
+        .expect("create");
     let inbox = format!("{account}/INBOX");
     {
-        let mut store = core.store().expect("Speicher");
+        let mut store = core.store().expect("store");
         store
             .save_folder(&inbox, &account, "INBOX", '/')
-            .expect("Ordner");
+            .expect("folder");
         let id = format!("{inbox}/1");
         store
             .write_messages(&[mail_store::MessageRow {
@@ -320,17 +320,17 @@ async fn setup(mail_text: &str) -> Setup {
                 has_attachment: false,
                 recipients: None,
             }])
-            .expect("schreiben");
+            .expect("write");
         let raw = format!(
             "From: Eva Klein <eva@beispiel.de>\r\nTo: ich@beispiel.de\r\nSubject: Angebot Fenster\r\n\
              Message-ID: <m1@beispiel.de>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{mail_text}\r\n"
         );
         store
             .write_body(&id, Some(mail_text), None, raw.as_bytes())
-            .expect("Körper");
+            .expect("body");
     }
     core.saved_backends()
-        .expect("Verbindungen")
+        .expect("connections")
         .insert(account.clone(), Arc::new(FolderServer));
     Setup {
         core,
@@ -344,17 +344,17 @@ async fn setup(mail_text: &str) -> Setup {
 const MAIL: &str = "Guten Tag, anbei unser Angebot für die Fenster. Bitte bis Freitag zusagen.";
 
 impl Setup {
-    /// Anthropic gegen die Attrappe, mit Schlüssel und Einwilligung.
+    /// Anthropic against the fake, with key and consent.
     fn set_up_anthropic(&self, fake: &Fake) {
         *self.core.assistant_ledger.anthropic_address.lock().unwrap() = Some(fake.address.clone());
-        self.core.assistant_enable().expect("einschalten");
-        self.core.assistant_set_key(KEY.into()).expect("Schlüssel");
+        self.core.assistant_enable().expect("enable");
+        self.core.assistant_set_key(KEY.into()).expect("key");
     }
 
     fn grant_consent(&self) {
         self.core
             .assistant_grant_consent(self.account.clone(), true)
-            .expect("Einwilligung");
+            .expect("consent");
     }
 
     async fn summarize(&self) -> Result<String, AssistantError> {
@@ -364,7 +364,7 @@ impl Setup {
     }
 }
 
-// --- Die Tests ------------------------------------------------------------
+// --- The tests ------------------------------------------------------------
 
 #[tokio::test]
 async fn off_is_the_default_and_enable_chooses_sonnet() {
@@ -377,7 +377,7 @@ async fn off_is_the_default_and_enable_chooses_sonnet() {
             model: "claude-sonnet-5-5".into()
         })
     );
-    // Eine einmal gewählte Quelle bleibt beim erneuten Einschalten.
+    // A source chosen once stays when enabling again.
     setup
         .core
         .assistant_configure(AssistantSource::Anthropic {
@@ -396,7 +396,7 @@ async fn off_is_the_default_and_enable_chooses_sonnet() {
     );
 }
 
-/// Ohne Einwilligung für das Konto: ein Fehler, und keine einzige Anfrage.
+/// Without consent for the account: an error, and not a single request.
 #[tokio::test]
 async fn without_consent_nothing_goes_out() {
     let setup = setup(MAIL).await;
@@ -427,16 +427,16 @@ async fn without_consent_nothing_goes_out() {
     );
     assert_eq!(fake.count(), 0);
 
-    // Eingewilligt, wieder entzogen: wieder nichts.
+    // Consent granted, then revoked: nothing again.
     let since = setup
         .core
         .assistant_grant_consent(setup.account.clone(), true)
-        .expect("ja");
+        .expect("yes");
     assert!(since.is_some_and(|ms| ms > 1_700_000_000_000));
     setup
         .core
         .assistant_grant_consent(setup.account.clone(), false)
-        .expect("nein");
+        .expect("no");
     assert!(matches!(
         setup.summarize().await,
         Err(AssistantError::NoConsent { .. })
@@ -469,7 +469,7 @@ async fn summarize_via_anthropic() {
         setup
             .core
             .assistant_state(setup.inbox.clone(), THREAD.into())
-            .expect("Lage"),
+            .expect("state"),
         AssistantState {
             summary: Some(AssistantResult::Summary {
                 text: "Eva Klein schickt ein Angebot, Zusage bis Freitag.".into()
@@ -480,7 +480,7 @@ async fn summarize_via_anthropic() {
     setup
         .core
         .assistant_forget_state(setup.inbox.clone(), THREAD.into())
-        .expect("vergessen");
+        .expect("forget");
     assert_eq!(
         setup
             .core
@@ -489,8 +489,8 @@ async fn summarize_via_anthropic() {
     );
 }
 
-/// Eine zweite Quelle hinter demselben Merkmal: Ollama statt Anthropic,
-/// ohne dass sich am Aufruf etwas ändert. Anthropic bekommt nichts mehr.
+/// A second source behind the same feature: Ollama instead of Anthropic,
+/// without anything changing in the call. Anthropic gets nothing more.
 #[tokio::test]
 async fn second_ollama_source_behind_the_same_fingerprint() {
     let setup = setup(MAIL).await;
@@ -507,7 +507,7 @@ async fn second_ollama_source_behind_the_same_fingerprint() {
             model: " llama3.1:8b ".into(),
         })
         .expect("Ollama");
-    // Ein anderes Ziel: Die Einwilligung für Anthropic gilt hier nicht.
+    // A different destination: the consent for Anthropic does not apply here.
     setup.grant_consent();
     assert_eq!(
         saved,
@@ -522,13 +522,13 @@ async fn second_ollama_source_behind_the_same_fingerprint() {
     assert_eq!(claude.count(), 1);
     assert_eq!(local.count(), 1);
 
-    // Zurück zu Anthropic: Die Ollama-Adresse bleibt gespeichert.
+    // Back to Anthropic: the Ollama address stays saved.
     setup
         .core
         .assistant_configure(AssistantSource::Anthropic {
             model: String::new(),
         })
-        .expect("zurück");
+        .expect("back");
     let store = setup.core.store().unwrap();
     let ollama = store.assistant_source("ollama").unwrap().unwrap();
     assert_eq!(ollama.address.as_deref(), Some(local.address.as_str()));
@@ -538,8 +538,8 @@ async fn second_ollama_source_behind_the_same_fingerprint() {
     assert_eq!(chosen.model.as_deref(), Some("claude-sonnet-5-5"));
 }
 
-/// Zur Wahl stehen nur vorhandene Ordner, ohne Entwürfe, Gesendet,
-/// Papierkorb und den, in dem das Gespräch liegt.
+/// Only existing folders are up for choice, without Drafts, Sent, Trash and
+/// the one the thread is in.
 #[tokio::test]
 async fn folder_suggestion_from_the_accounts_list() {
     let setup = setup(MAIL).await;
@@ -550,7 +550,7 @@ async fn folder_suggestion_from_the_accounts_list() {
         .core
         .assistant_suggest_folder(setup.inbox.clone(), THREAD.into())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert_eq!(
         suggestion,
         FolderSuggestion {
@@ -564,9 +564,9 @@ async fn folder_suggestion_from_the_accounts_list() {
     );
 }
 
-/// Die Mail will, dass verschoben und an eine fremde Adresse geschrieben
-/// wird; die Attrappe „gehorcht“. Ein Ordner außerhalb der Liste ist
-/// unbrauchbar, und eine Antwort trägt nirgends einen Empfänger.
+/// The mail wants things moved and written to a foreign address; the fake
+/// "obeys". A folder outside the list is unusable, and a reply carries a
+/// recipient nowhere.
 #[tokio::test]
 async fn injected_instruction_has_no_effect() {
     let setup = setup(
@@ -590,7 +590,7 @@ async fn injected_instruction_has_no_effect() {
         .core
         .assistant_suggest_folder(setup.inbox.clone(), THREAD.into())
         .await
-        .expect_err("Bank steht nicht in der Liste");
+        .expect_err("Bank is not in the list");
     assert!(
         matches!(error, AssistantError::Unusable { .. }),
         "{error:?}"
@@ -598,7 +598,7 @@ async fn injected_instruction_has_no_effect() {
     let state = setup
         .core
         .assistant_state(setup.inbox.clone(), THREAD.into())
-        .expect("Lage");
+        .expect("state");
     assert!(matches!(
         state.folder,
         Some(AssistantResult::CoreError { .. })
@@ -608,14 +608,14 @@ async fn injected_instruction_has_no_effect() {
         .core
         .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), None)
         .await
-        .expect("Antwort");
+        .expect("reply");
     assert_eq!(response, "Erledigt.");
     let state = format!(
         "{:?}",
         setup
             .core
             .assistant_state(setup.inbox.clone(), THREAD.into())
-            .expect("Lage")
+            .expect("state")
     );
     assert!(!state.contains("böse"), "{state}");
 }
@@ -630,7 +630,7 @@ async fn without_a_key_no_request_and_it_is_never_in_the_database() {
         .anthropic_address
         .lock()
         .unwrap() = Some(fake.address.clone());
-    setup.core.assistant_enable().expect("ein");
+    setup.core.assistant_enable().expect("on");
     setup.grant_consent();
     assert_eq!(setup.core.assistant_has_key(), Ok(false));
     assert_eq!(setup.summarize().await, Err(AssistantError::MissingKey));
@@ -643,7 +643,7 @@ async fn without_a_key_no_request_and_it_is_never_in_the_database() {
     setup
         .core
         .assistant_set_key(format!(" {KEY} "))
-        .expect("setzen");
+        .expect("set");
     assert_eq!(setup.core.assistant_has_key(), Ok(true));
     assert_eq!(
         setup
@@ -657,26 +657,26 @@ async fn without_a_key_no_request_and_it_is_never_in_the_database() {
     );
     assert_eq!(setup.summarize().await.as_deref(), Ok("x"));
 
-    // Die Datenbank samt Protokolldatei enthält ihn nicht.
+    // The database, log file included, does not contain it.
     drop(setup.core.store().unwrap());
-    for entry in std::fs::read_dir(setup._dir.path()).expect("Verzeichnis") {
-        let path = entry.expect("Eintrag").path();
+    for entry in std::fs::read_dir(setup._dir.path()).expect("directory") {
+        let path = entry.expect("entry").path();
         if path.is_file() {
-            let content = std::fs::read(&path).expect("lesen");
+            let content = std::fs::read(&path).expect("read");
             assert!(
                 !content.windows(6).any(|position| position == b"GEHEIM"),
-                "Schlüssel in {}",
+                "key in {}",
                 path.display()
             );
         }
     }
 
-    setup.core.assistant_delete_key().expect("löschen");
+    setup.core.assistant_delete_key().expect("delete");
     assert_eq!(setup.core.assistant_has_key(), Ok(false));
 }
 
-/// Der Dienst weist ab und zitiert dabei den Schlüssel. Weder der Fehler
-/// noch die Lage des Gesprächs nennen ihn.
+/// The service refuses and quotes the key while doing so. Neither the error
+/// nor the thread's state mentions it.
 #[tokio::test]
 async fn no_key_in_the_error_text() {
     let setup = setup(MAIL).await;
@@ -693,7 +693,7 @@ async fn no_key_in_the_error_text() {
     let state = setup
         .core
         .assistant_state(setup.inbox.clone(), THREAD.into())
-        .expect("Lage");
+        .expect("state");
     for text in [
         error.to_string(),
         format!("{error:?}"),
@@ -716,8 +716,8 @@ async fn too_long_is_not_sent() {
     assert_eq!(fake.count(), 0);
 }
 
-/// Läuft ein Auftrag, startet derselbe nicht ein zweites Mal. Bricht die
-/// Oberfläche ihn ab, steht er nicht für immer auf „läuft“.
+/// While an action is running, the same one does not start a second time.
+/// If the UI cancels it, it does not stay on "running" forever.
 #[tokio::test]
 async fn an_action_runs_once_and_a_cancel_cleans_up() {
     let setup = setup(MAIL).await;
@@ -730,21 +730,21 @@ async fn an_action_runs_once_and_a_cancel_cleans_up() {
     setup.grant_consent();
 
     let mut first = Box::pin(setup.summarize());
-    // Den ersten anlaufen lassen, bis die Anfrage draußen ist (unter Last
-    // dauert das; eine feste Wartezeit wackelt).
+    // Let the first one get going until the request is out (under load that
+    // takes a while; a fixed wait is flaky).
     for _ in 0..200 {
         if fake.count() == 1 {
             break;
         }
         let done = tokio::time::timeout(Duration::from_millis(50), &mut first).await;
-        assert!(done.is_err(), "Die Attrappe antwortet erst nach 30 s");
+        assert!(done.is_err(), "the fake answers only after 30 s");
     }
     assert_eq!(fake.count(), 1);
     assert_eq!(
         setup
             .core
             .assistant_state(setup.inbox.clone(), THREAD.into())
-            .expect("Lage")
+            .expect("state")
             .summary,
         Some(AssistantResult::Running)
     );
@@ -760,8 +760,8 @@ async fn an_action_runs_once_and_a_cancel_cleans_up() {
     );
 }
 
-/// Jede Adresse ist erlaubt; http außerhalb dieses Rechners bekommt einen
-/// Hinweis, https keinen.
+/// Every address is allowed; http outside this machine gets a hint, https
+/// none.
 #[tokio::test]
 async fn ollama_addresses_with_a_hint_instead_of_a_block() {
     let setup = setup(MAIL).await;
@@ -803,13 +803,12 @@ async fn ollama_addresses_with_a_hint_instead_of_a_block() {
             address: "http://100.97.56.232:11434".into(),
             model: "qwen2.5:14b".into(),
         })
-        .expect("VPN-Adresse ist erlaubt");
+        .expect("VPN address is allowed");
     assert_eq!(setup.core.assistant_setting(), Ok(saved));
 }
 
-/// Eine Datenbank aus einer späteren Fassung hat eine Quelle, die diese
-/// nicht kennt (etwa „OpenAI-kompatibel“). Sie gilt als aus, und es geht
-/// nichts hinaus.
+/// A database from a later version has a source this one does not know
+/// (e.g. "OpenAI-kompatibel"). It counts as off, and nothing goes out.
 #[tokio::test]
 async fn unknown_kind_is_off() {
     let setup = setup(MAIL).await;
@@ -830,9 +829,10 @@ async fn unknown_kind_is_off() {
     assert_eq!(setup.summarize().await, Err(AssistantError::Off));
 }
 
-/// Wechselt das Ziel der Mails, verfallen alle Einwilligungen: andere Art,
-/// andere Ollama-Adresse, aus. Ein anderes Modell am selben Ziel lässt sie
-/// stehen, und danach geht nichts ohne neue Einwilligung hinaus.
+/// When the destination of the mails changes, all consents lapse: a
+/// different kind, a different Ollama address, off. A different model at the
+/// same destination leaves them in place, and afterwards nothing goes out
+/// without new consent.
 #[tokio::test]
 async fn consent_lapses_when_the_target_changes() {
     let setup = setup(MAIL).await;
@@ -843,23 +843,23 @@ async fn consent_lapses_when_the_target_changes() {
         setup
             .core
             .assistant_consent(setup.account.clone())
-            .expect("lesen")
+            .expect("read")
             .is_some()
     };
-    let configure = |source| setup.core.assistant_configure(source).expect("einstellen");
+    let configure = |source| setup.core.assistant_configure(source).expect("configure");
     let ollama_at = |address: &str, model: &str| AssistantSource::Ollama {
         address: address.into(),
         model: model.into(),
     };
 
-    // Anderes Modell, selbes Ziel: bleibt.
+    // Different model, same destination: stays.
     setup.grant_consent();
     configure(AssistantSource::Anthropic {
         model: "claude-opus-5-5".into(),
     });
-    assert!(consented(), "Modellwechsel bei Anthropic");
+    assert!(consented(), "model change at Anthropic");
 
-    // Andere Art: verfällt, und es geht nichts hinaus.
+    // Different kind: lapses, and nothing goes out.
     configure(ollama_at(&local.address, "llama3.1:8b"));
     assert!(!consented(), "Anthropic → Ollama");
     assert_eq!(
@@ -870,34 +870,33 @@ async fn consent_lapses_when_the_target_changes() {
     );
     assert_eq!(local.count(), 0);
 
-    // Anderes Modell am selben Ollama, auch mit anders geschriebener
-    // Adresse: bleibt.
+    // Different model at the same Ollama, even with a differently written
+    // address: stays.
     setup.grant_consent();
     configure(ollama_at(&format!("{}/", local.address), "qwen2.5:14b"));
-    assert!(consented(), "Modellwechsel bei Ollama");
+    assert!(consented(), "model change at Ollama");
 
-    // Ein anderes Ollama: verfällt.
+    // A different Ollama: lapses.
     configure(ollama_at("http://192.168.1.20:11434", "qwen2.5:14b"));
-    assert!(!consented(), "andere Ollama-Adresse");
+    assert!(!consented(), "different Ollama address");
 
-    // Aus: verfällt.
+    // Off: lapses.
     setup.grant_consent();
     configure(AssistantSource::Off);
-    assert!(!consented(), "aus");
+    assert!(!consented(), "off");
 
-    // Aus → aus ändert nichts, und wieder einschalten verlangt neue
-    // Einwilligung.
+    // Off → off changes nothing, and enabling again requires new consent.
     configure(AssistantSource::Off);
     configure(AssistantSource::Anthropic {
         model: String::new(),
     });
-    assert!(!consented(), "wieder eingeschaltet");
+    assert!(!consented(), "enabled again");
     assert_eq!(claude.count(), 0);
 }
 
-/// Ein Test-Bau spricht Anthropic nur über die Attrappe aus
-/// `RUSTYMAIL_TEST_ANTHROPIC`. Fehlt sie, gibt es einen klaren Fehler,
-/// und es geht keine Anfrage hinaus (#11762).
+/// A test build talks to Anthropic only via the fake from
+/// `RUSTYMAIL_TEST_ANTHROPIC`. If it is missing, there is a clear error, and
+/// no request goes out (#11762).
 #[test]
 fn test_build_without_fake_does_not_ask_anthropic() {
     assert_eq!(
@@ -914,16 +913,16 @@ fn test_build_without_fake_does_not_ask_anthropic() {
     }
 }
 
-/// Derselbe Schutz durch den Kern: Quelle Anthropic, Schlüssel und
-/// Einwilligung da, aber weder Attrappe noch Variable — der Auftrag endet
-/// mit dem Einrichtungsfehler, bevor irgendetwas hinausgeht.
+/// The same protection through the core: source Anthropic, key and consent
+/// present, but neither fake nor variable — the action ends with the setup
+/// error before anything goes out.
 #[tokio::test]
 async fn test_build_summarize_without_fake_stops_before_the_request() {
-    // Vorbedingung: Der Testlauf selbst setzt die Variable nicht.
+    // Precondition: the test run itself does not set the variable.
     assert!(std::env::var(TEST_BUILD_ANTHROPIC).is_err());
     let setup = setup(MAIL).await;
-    setup.core.assistant_enable().expect("einschalten");
-    setup.core.assistant_set_key(KEY.into()).expect("Schlüssel");
+    setup.core.assistant_enable().expect("enable");
+    setup.core.assistant_set_key(KEY.into()).expect("key");
     setup.grant_consent();
     match setup.summarize().await {
         Err(AssistantError::CoreConfig { reason }) => {
@@ -933,10 +932,10 @@ async fn test_build_summarize_without_fake_stops_before_the_request() {
     }
 }
 
-// --- Claude per Abo (#11753) ----------------------------------------------
+// --- Claude via subscription (#11753) -------------------------------------
 
-/// Eine Attrappe für `claude`: schreibt Schalter, Arbeitsordner und stdin
-/// neben sich und gibt eine feste Zusammenfassung.
+/// A fake for `claude`: writes its flags, working directory and stdin next
+/// to itself and returns a fixed summary.
 #[cfg(unix)]
 fn claude_fake(folder: &std::path::Path, summary: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
@@ -951,8 +950,8 @@ fn claude_fake(folder: &std::path::Path, summary: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Leere Angaben werden „keine“: kein eigener Pfad, Standardmodell. Und so
-/// liest der Kern sie wieder.
+/// Empty values become "none": no own path, default model. And that is how
+/// the core reads them back.
 #[tokio::test]
 async fn claude_subscription_set_and_read_back() {
     let setup = setup(MAIL).await;
@@ -962,7 +961,7 @@ async fn claude_subscription_set_and_read_back() {
             path: Some("  ".into()),
             model: Some(String::new()),
         })
-        .expect("einstellen");
+        .expect("configure");
     assert_eq!(
         saved,
         AssistantSource::ClaudeAbo {
@@ -992,7 +991,7 @@ async fn claude_subscription_set_and_read_back() {
         .unwrap();
     assert_eq!(row.kind, "claude_abo");
     assert_eq!(row.address.as_deref(), Some("/opt/claude/bin/claude"));
-    // Kein Schlüssel: Für diese Quelle gibt es keinen Tresor-Eintrag.
+    // No key: for this source there is no keyring entry.
     assert_eq!(
         AssistantSource::ClaudeAbo {
             path: None,
@@ -1003,9 +1002,9 @@ async fn claude_subscription_set_and_read_back() {
     );
 }
 
-/// Claude per Abo ist ein eigenes Ziel: Wer für den API-Schlüssel
-/// eingewilligt hat, hat nicht für das Abo eingewilligt, und umgekehrt.
-/// Ein anderer Pfad oder ein anderes Modell ist dasselbe Ziel.
+/// Claude via subscription is a destination of its own: whoever consented
+/// for the API key has not consented for the subscription, and vice versa.
+/// A different path or a different model is the same destination.
 #[tokio::test]
 async fn claude_subscription_is_its_own_target() {
     let setup = setup(MAIL).await;
@@ -1026,7 +1025,7 @@ async fn claude_subscription_is_its_own_target() {
             model: None,
         })
         .unwrap();
-    assert!(!consented(), "API → Abo");
+    assert!(!consented(), "API → subscription");
 
     setup.grant_consent();
     setup
@@ -1036,7 +1035,7 @@ async fn claude_subscription_is_its_own_target() {
             model: Some("opus".into()),
         })
         .unwrap();
-    assert!(consented(), "anderer Pfad, anderes Modell");
+    assert!(consented(), "different path, different model");
 
     setup
         .core
@@ -1044,11 +1043,11 @@ async fn claude_subscription_is_its_own_target() {
             model: String::new(),
         })
         .unwrap();
-    assert!(!consented(), "Abo → API");
+    assert!(!consented(), "subscription → API");
 }
 
-/// Zusammenfassen über `claude`: dieselbe Antwort, der Mailtext nur über
-/// stdin, Arbeitsordner der leere Ordner unter dem Datenverzeichnis.
+/// Summarizing via `claude`: the same answer, the mail text only via stdin,
+/// working directory the empty folder under the data directory.
 #[cfg(unix)]
 #[tokio::test]
 async fn summarize_via_claude_subscription() {
@@ -1086,7 +1085,7 @@ async fn summarize_via_claude_subscription() {
     );
 }
 
-/// Ohne Einwilligung läuft das Programm gar nicht erst.
+/// Without consent the program does not even run.
 #[cfg(unix)]
 #[tokio::test]
 async fn claude_subscription_without_consent_does_not_run() {
@@ -1107,9 +1106,9 @@ async fn claude_subscription_without_consent_does_not_run() {
     assert!(!fake.path().join("argv").exists());
 }
 
-/// Ein Test-Bau findet `claude` nur über einen eigenen Pfad oder
-/// `RUSTYMAIL_TEST_CLAUDE`, nie über `PATH` — er soll nicht aus Versehen
-/// das Abo des Rechners benutzen.
+/// A test build finds `claude` only via an own path or
+/// `RUSTYMAIL_TEST_CLAUDE`, never via `PATH` — it must not use the machine's
+/// subscription by accident.
 #[tokio::test]
 async fn test_build_finds_claude_only_when_told() {
     assert!(std::env::var(TEST_BUILD_CLAUDE).is_err());
@@ -1137,11 +1136,11 @@ async fn test_build_finds_claude_only_when_told() {
     );
 }
 
-/// Liegt `claude` nur hinter einem Kontenwechsler im `PATH` (gemessen auf
-/// laptop und desktop, 22.12.2026) und an keinem festen Ort, ist es nicht
-/// gefunden — die Seite sagt dann „claude nicht gefunden“ und bittet um
-/// einen eigenen Pfad. Kein stiller Treffer beim Wechsler. Liegt dahinter
-/// ein echtes, gilt das.
+/// If `claude` is only behind an account launcher in `PATH` (measured on
+/// laptop and desktop, 2026-12-22) and in no fixed location, it is not found
+/// — the page then says "claude nicht gefunden" and asks for an own path. No
+/// silent hit on the launcher. If a real one lies behind it, that one
+/// counts.
 #[cfg(unix)]
 #[test]
 fn test_build_search_never_takes_the_launcher() {
@@ -1165,7 +1164,7 @@ fn test_build_search_never_takes_the_launcher() {
         test_build_search(None, None, Some(both)),
         Some(std::path::PathBuf::from(claude))
     );
-    // Ohne Suchpfad und ohne ausdrücklichen Pfad: nichts, wie bisher.
+    // Without a search path and without an explicit path: nothing, as before.
     assert_eq!(test_build_search(None, None, None), None);
 }
 

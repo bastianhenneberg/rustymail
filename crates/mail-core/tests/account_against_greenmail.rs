@@ -1,10 +1,9 @@
-//! Die ganze Kette, ohne Oberfläche: Konto anlegen → Geheimnis in den Tresor
-//! → Verbindungsdaten in die Datenbank → IMAP-Verbindung → Ordnerliste.
+//! The whole chain, without a UI: create account → secret into the keyring →
+//! connection settings into the database → IMAP connection → folder list.
 //!
-//! Das ist der Test, der zählt. Die Teile einzeln geprüft zu haben sagt
-//! nichts darüber, ob sie zusammenfinden — und genau an der Naht zwischen
-//! Tresor und Datenbank entsteht der Fehler, den man erst beim Verbinden
-//! merkt.
+//! This is the test that counts. Having checked the parts one by one says
+//! nothing about whether they fit together — and right at the seam between
+//! keyring and database arises the error one only notices when connecting.
 //!
 //! ```sh
 //! cargo test -p mail-core --test account_against_greenmail -- --ignored --nocapture
@@ -53,7 +52,7 @@ fn build_core(dir: &tempfile::TempDir) -> std::sync::Arc<Core> {
         Arc::new(PocketKeyring::default()),
         Arc::new(Deaf),
     )
-    .expect("Kern")
+    .expect("core")
 }
 
 fn draft(secret: &str) -> NewAccount {
@@ -80,25 +79,25 @@ fn draft(secret: &str) -> NewAccount {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn from_created_account_to_folder_list() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
 
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
-    let folder = core.folders(id.clone()).await.expect("Ordnerliste");
+    let id = core.create_account(draft("geheim")).await.expect("create");
+    let folder = core.folders(id.clone()).await.expect("folder list");
 
-    assert!(!folder.is_empty(), "keine Ordner");
+    assert!(!folder.is_empty(), "no folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
-        .expect("INBOX fehlt");
+        .expect("INBOX missing");
 
-    // Die Rolle muss erkannt sein, sonst sucht die Oberfläche den Eingang am
-    // Namen — und der heisst in jeder Sprache anders.
+    // The role must be recognised, otherwise the UI looks for the inbox by
+    // name — and that is different in every language.
     assert_eq!(inbox.role, mail_core::FolderRole::Inbox);
-    // Die Kennung trägt das Konto mit, sonst kollidieren zwei INBOXen.
+    // The id carries the account, otherwise two INBOXes collide.
     assert!(
         inbox.id.starts_with(&id),
-        "Ordnerkennung ohne Konto: {}",
+        "folder id without account: {}",
         inbox.id
     );
 }
@@ -106,39 +105,38 @@ async fn from_created_account_to_folder_list() {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn a_wrong_password_reports_itself_as_such() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
 
-    let id = core.create_account(draft("falsch")).await.expect("anlegen");
+    let id = core.create_account(draft("falsch")).await.expect("create");
 
-    // Der Unterschied ist für die Oberfläche entscheidend: Bei
-    // AnmeldungAbgelehnt zeigt sie eine Anmeldemaske, bei NichtErreichbar
-    // einen Wiederholen-Knopf. Ein gemeinsamer „Fehler" liesse ihr nur die
-    // Entschuldigung.
-    let error = core.folders(id).await.expect_err("muss scheitern");
+    // The difference is decisive for the UI: with `LoginRejected` it shows a
+    // login form, with `Unreachable` a retry button. A shared "error" would
+    // leave it only the apology.
+    let error = core.folders(id).await.expect_err("must fail");
     assert!(
         matches!(error, mail_core::CoreError::LoginRejected { .. }),
-        "falsche Fehlerart: {error:?}"
+        "wrong kind of error: {error:?}"
     );
 }
 
-/// Bug #1860: GreenMail auf 3143 antwortet, kann aber kein STARTTLS. Das ist
-/// eine Antwort, kein Netzaussetzer — und so steht es in der Prüfung, die
-/// Desktop und Android wörtlich zeigen. Meldet sich nie an: Der Abbruch
-/// kommt vor dem LOGIN, den Benutzer gibt es nicht einmal.
+/// Bug #1860: GreenMail on 3143 answers but cannot do STARTTLS. That is a
+/// response, not a network dropout — and that is how it reads in the check
+/// that desktop and Android show verbatim. Never logs in: the abort comes
+/// before LOGIN, the user does not even exist.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn without_starttls_it_is_unexpected_not_unreachable() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
     let mut without = draft("geheim");
     without.address = "reste@localhost".into();
     without.connection.username = "reste".into();
     without.connection.port = 3143;
     without.connection.tls_mode = TlsMode::Starttls;
-    let id = core.create_account(without).await.expect("anlegen");
+    let id = core.create_account(without).await.expect("create");
 
-    let health = core.check_connection(id.clone()).await.expect("Prüfung");
+    let health = core.check_connection(id.clone()).await.expect("check");
     let mail_core::Health::Broken { reason } = &health else {
         panic!("{health:?}");
     };
@@ -147,7 +145,7 @@ async fn without_starttls_it_is_unexpected_not_unreachable() {
             .starts_with("Unerwartete Antwort vom Server: localhost:3143 bietet kein STARTTLS an"),
         "{reason}"
     );
-    let error = core.folders(id).await.expect_err("kein Klartext");
+    let error = core.folders(id).await.expect_err("no plaintext");
     assert!(
         matches!(error, mail_core::CoreError::Unexpected { .. }),
         "{error:?}"
@@ -157,44 +155,44 @@ async fn without_starttls_it_is_unexpected_not_unreachable() {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn references_merge_and_unrelated_mail_stays_apart() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id.clone()).await.expect("Ordnerliste");
+    let folder = core.folders(id.clone()).await.expect("folder list");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
 
-    // Vor dem Abgleich ist die Liste leer — und zwar ohne Fehler. Die
-    // Oberfläche soll beim ersten Öffnen nichts zeigen, nicht scheitern.
+    // Before the sync the list is empty — and without an error. The UI
+    // should show nothing on first opening, not fail.
     let before = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("leere Liste");
+        .expect("empty list");
     assert!(before.rows.is_empty());
 
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Gesprächsliste");
+        .expect("thread list");
 
-    // Worum es geht: Referenzen führen zusammen, und sonst nichts. Nicht
-    // geprüft wird die ANZAHL der Gespräche — der Testserver sammelt über
-    // Läufe hinweg an, und eine absolute Zahl wäre beim nächsten Lauf rot,
-    // ohne dass am Code etwas falsch wäre.
+    // What this is about: references bring together, and nothing else. The
+    // NUMBER of threads is not checked — the test server accumulates across
+    // runs, and an absolute number would be red on the next run without
+    // anything being wrong in the code.
     let listed_thread = page
         .rows
         .iter()
         .find(|row| row.subject.contains("Grünflächenpflege"))
-        .expect("das Angebot fehlt");
+        .expect("the offer is missing");
     assert_eq!(
         listed_thread.count,
         2,
-        "Ausgangsmail und Antwort gehören zusammen, sind es aber nicht: {:?}",
+        "original mail and reply belong together but are not: {:?}",
         page.rows
             .iter()
             .map(|z| (&z.subject, z.count))
@@ -205,84 +203,84 @@ async fn references_merge_and_unrelated_mail_stays_apart() {
         .rows
         .iter()
         .find(|row| row.subject.contains("Rechnung"))
-        .expect("die Rechnung fehlt");
+        .expect("the invoice is missing");
     assert_eq!(
         invoice.count, 1,
-        "die Rechnung wurde in ein fremdes Gespräch gezogen"
+        "the invoice was pulled into a foreign thread"
     );
     assert_ne!(
         listed_thread.thread_id, invoice.thread_id,
-        "zwei unabhängige Vorgänge in einem Gespräch"
+        "two unrelated matters in one thread"
     );
 
-    // Der Betreff kommt aus der neuesten Nachricht des Strangs.
+    // The subject comes from the newest message of the thread.
     assert!(
         listed_thread.subject.starts_with("Re: "),
-        "Betreff: {}",
+        "subject: {}",
         listed_thread.subject
     );
-    // Beide Absender sind beteiligt.
+    // Both senders take part.
     assert_eq!(
         listed_thread.participants.len(),
         2,
         "{:?}",
         listed_thread.participants
     );
-    // Ungelesen, denn niemand hat sie geöffnet — und das Holen der
-    // Kopfzeilen darf daran nichts ändern.
-    assert!(listed_thread.unread, "der Abgleich hat \\Seen gesetzt");
-    assert!(listed_thread.last_message_at > 0, "kein Zeitstempel");
+    // Unread, since nobody opened them — and fetching the headers must not
+    // change that.
+    assert!(listed_thread.unread, "the sync set \\Seen");
+    assert!(listed_thread.last_message_at > 0, "no timestamp");
 
-    // Ein zweiter Abgleich darf nichts verdoppeln.
-    core.sync(inbox.id.clone()).await.expect("zweiter Abgleich");
+    // A second sync must not double anything.
+    core.sync(inbox.id.clone()).await.expect("second sync");
     let again = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let after = again
         .rows
         .iter()
         .find(|row| row.thread_id == listed_thread.thread_id)
-        .expect("Gespräch verschwunden");
-    assert_eq!(after.count, 2, "der zweite Abgleich hat verdoppelt");
+        .expect("thread vanished");
+    assert_eq!(after.count, 2, "the second sync doubled");
     assert_eq!(
         again.rows.len(),
         page.rows.len(),
-        "der zweite Abgleich hat Gespräche erfunden"
+        "the second sync made up threads"
     );
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn opening_a_thread_returns_both_messages_with_text() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id).await.expect("Ordner");
+    let folder = core.folders(id).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = page
         .rows
         .iter()
         .find(|row| row.count == 2)
-        .expect("Gespräch mit zwei Nachrichten");
+        .expect("thread with two messages");
 
     let messages = core
         .thread(inbox.id.clone(), listed_thread.thread_id.clone())
         .await
-        .expect("Gespräch");
+        .expect("thread");
 
     assert_eq!(messages.len(), 2);
-    // Älteste zuerst — so liest man einen Verlauf.
+    // Oldest first — that is how one reads a timeline.
     assert!(messages[0].sent_at <= messages[1].sent_at);
 
     for message in &messages {
@@ -292,7 +290,7 @@ async fn opening_a_thread_returns_both_messages_with_text() {
         };
         assert!(
             !text.trim().is_empty(),
-            "leerer Körper bei {}",
+            "empty body for {}",
             message.subject
         );
     }
@@ -300,64 +298,64 @@ async fn opening_a_thread_returns_both_messages_with_text() {
     let outgoing_mail = messages
         .iter()
         .find(|n| n.body_text().contains("Angebot anpassen"))
-        .expect("der Text der Ausgangsmail fehlt");
+        .expect("the text of the original mail is missing");
 
-    // Eine reine Textmail muss Text BLEIBEN. mail-parser rechnet auf Wunsch
-    // Textteile in HTML um; wer das für echtes HTML hält, macht daraus
-    // wieder Text — und dabei werden aus Absätzen Leerzeichen. Genau das
-    // stand am 12.11.2026 im Fenster.
+    // A plain text mail must STAY text. mail-parser converts text parts to
+    // HTML on request; whoever takes that for real HTML turns it back into
+    // text — and paragraphs become spaces on the way. Exactly that was in
+    // the window on 2026-11-12.
     assert!(
         matches!(outgoing_mail.body, mail_core::Body::Text { .. }),
-        "aus der Textmail wurde HTML: {:?}",
+        "the text mail became HTML: {:?}",
         outgoing_mail.body
     );
     assert!(
         outgoing_mail.body_text().contains('\n'),
-        "die Absätze sind verloren gegangen: {:?}",
+        "the paragraphs got lost: {:?}",
         outgoing_mail.body_text()
     );
 
-    // Zweites Öffnen darf NICHT noch einmal holen — der Körper liegt jetzt
-    // in der Datenbank. Prüfbar daran, dass es auch dann geht, wenn man
-    // dem Konto das Passwort nimmt: ohne Netzzugriff kein Fehler.
+    // Opening a second time must NOT fetch again — the body is in the
+    // database now. Checkable by the fact that it works even if the account
+    // loses its password: no network access, no error.
     let again = core
         .thread(inbox.id.clone(), listed_thread.thread_id.clone())
         .await
-        .expect("zweites Öffnen");
+        .expect("second opening");
     assert_eq!(again.len(), 2);
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn an_attachment_is_recognised_and_not_counted_as_inline() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id).await.expect("Ordner");
+    let folder = core.folders(id).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let invoice = page
         .rows
         .iter()
         .find(|row| row.subject.contains("Rechnung"))
-        .expect("Rechnung");
+        .expect("invoice");
 
     let messages = core
         .thread(inbox.id.clone(), invoice.thread_id.clone())
         .await
-        .expect("Gespräch");
+        .expect("thread");
 
     let attachments = &messages[0].attachments;
-    assert_eq!(attachments.len(), 1, "Anhänge: {attachments:?}");
+    assert_eq!(attachments.len(), 1, "attachments: {attachments:?}");
     assert_eq!(attachments[0].file_name, "zahlen.csv");
     assert!(
         attachments[0].media_type.starts_with("text/csv"),
@@ -367,49 +365,46 @@ async fn an_attachment_is_recognised_and_not_counted_as_inline() {
     assert!(attachments[0].size > 0);
 }
 
-
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn a_reply_goes_out_and_the_copy_is_in_sent() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id.clone()).await.expect("Ordner");
+    let folder = core.folders(id.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
-    // Auf die Mail an sich selbst antworten — nur dann landet die Antwort
-    // wieder im eigenen Posteingang und lässt sich nachweisen.
+        .expect("list");
+    // Reply to the mail to oneself — only then does the reply land in the
+    // own inbox again and can be proven.
     let note = page
         .rows
         .iter()
         .find(|row| row.subject.contains("Notiz an mich"))
-        .expect("Notiz an mich fehlt in der Testpost");
+        .expect("\"Notiz an mich\" missing from the test mail");
 
-    // Der Testserver sammelt über Läufe hinweg an — jeder Durchgang legt
-    // eine Antwort dazu. Deshalb wird die VERÄNDERUNG geprüft, nicht eine
-    // absolute Zahl: Ein Test, der ein jungfräuliches Postfach voraussetzt,
-    // ist beim zweiten Lauf rot und sagt nichts über den Code.
+    // The test server accumulates across runs — every pass adds a reply.
+    // That is why the CHANGE is checked, not an absolute number: a test that
+    // assumes a pristine mailbox is red on the second run and says nothing
+    // about the code.
     let before = note.count;
     let copies_before = {
         let sent = folder
             .iter()
             .find(|o| o.path.eq_ignore_ascii_case("Gesendet"))
-            .expect("Gesendet-Ordner fehlt");
-        core.sync(sent.id.clone())
-            .await
-            .expect("Gesendet abgleichen");
+            .expect("\"Gesendet\" folder missing");
+        core.sync(sent.id.clone()).await.expect("sync \"Gesendet\"");
         core.threads(sent.id.clone(), None, 100)
             .await
-            .expect("Liste")
+            .expect("list")
             .rows
             .iter()
             .map(|row| row.count)
@@ -422,26 +417,26 @@ async fn a_reply_goes_out_and_the_copy_is_in_sent() {
         "Erledigt, danke.".to_owned(),
     )
     .await
-    .expect("antworten");
+    .expect("reply");
 
-    // Der Nachweis: Die Antwort kommt als neue Nachricht wieder an, und sie
-    // landet im GESPRÄCH der Ausgangsmail — das zeigt, dass In-Reply-To und
-    // References gesetzt waren.
-    core.sync(inbox.id.clone()).await.expect("zweiter Abgleich");
+    // The proof: the reply arrives back as a new message, and it lands in
+    // the THREAD of the original mail — that shows In-Reply-To and
+    // References were set.
+    core.sync(inbox.id.clone()).await.expect("second sync");
     let after = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
 
     let listed_thread = after
         .rows
         .iter()
         .find(|row| row.subject.contains("Notiz an mich"))
-        .expect("Gespräch verschwunden");
+        .expect("thread vanished");
     assert_eq!(
         listed_thread.count,
         before + 1,
-        "die Antwort hängt nicht am Gespräch: {:?}",
+        "the reply is not attached to the thread: {:?}",
         after
             .rows
             .iter()
@@ -449,25 +444,23 @@ async fn a_reply_goes_out_and_the_copy_is_in_sent() {
             .collect::<Vec<_>>()
     );
 
-    // Und die Kopie liegt in „Gesendet" — gefunden über den Namen, weil
-    // GreenMail keine SPECIAL-USE-Merkmale meldet.
+    // And the copy is in "Gesendet" — found by name, because GreenMail
+    // reports no SPECIAL-USE attributes.
     let sent = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("Gesendet"))
-        .expect("Gesendet-Ordner fehlt");
-    core.sync(sent.id.clone())
-        .await
-        .expect("Gesendet abgleichen");
+        .expect("\"Gesendet\" folder missing");
+    core.sync(sent.id.clone()).await.expect("sync \"Gesendet\"");
 
     let copies = core
         .threads(sent.id.clone(), None, 100)
         .await
-        .expect("Liste");
+        .expect("list");
     let copies_after: u32 = copies.rows.iter().map(|row| row.count).sum();
     assert_eq!(
         copies_after,
         copies_before + 1,
-        "die Kopie fehlt in Gesendet: {:?}",
+        "the copy is missing in \"Gesendet\": {:?}",
         copies
             .rows
             .iter()
@@ -479,168 +472,159 @@ async fn a_reply_goes_out_and_the_copy_is_in_sent() {
         .rows
         .iter()
         .find(|row| row.subject.contains("Notiz an mich"))
-        .expect("Kopie der Antwort fehlt");
-    // Als gelesen abgelegt — man hat sie selbst geschrieben.
-    assert!(!cc.unread, "die eigene Kopie steht als ungelesen");
+        .expect("copy of the reply missing");
+    // Stored as seen — one wrote it oneself.
+    assert!(!cc.unread, "the own copy shows as unread");
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn a_flag_is_set_locally_at_once_and_reaches_the_server() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id.clone()).await.expect("Ordner");
+    let folder = core.folders(id.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = page
         .rows
         .iter()
         .find(|row| row.subject.contains("Rechnung"))
-        .expect("Rechnung");
+        .expect("invoice");
     let unread_before = listed_thread.unread;
 
     core.set_seen(inbox.id.clone(), listed_thread.thread_id.clone(), true)
         .await
-        .expect("gelesen setzen");
+        .expect("set seen");
 
-    // 1. Lokal sofort — ohne auf den Server zu warten.
+    // 1. Locally at once — without waiting for the server.
     let after = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let thread_after = after
         .rows
         .iter()
         .find(|row| row.thread_id == listed_thread.thread_id)
-        .expect("Gespräch verschwunden");
+        .expect("thread vanished");
     assert!(
         !thread_after.unread,
-        "lokal nicht auf gelesen gesetzt (vorher ungelesen: {unread_before})"
+        "not set to seen locally (unread before: {unread_before})"
     );
 
-    // 2. Die Warteschlange ist leer — der Auftrag ist durch.
+    // 2. The queue is empty — the job went through.
     assert_eq!(
-        core.pending_jobs(id.clone()).await.expect("Warteschlange"),
+        core.pending_jobs(id.clone()).await.expect("queue"),
         0,
-        "der Auftrag hängt noch"
+        "the job is still stuck"
     );
 
-    // 3. Und der Server hat es auch. Nachweis über einen frischen Abgleich
-    // in einem LEEREN Verzeichnis: Was dort ankommt, kommt ausschliesslich
-    // vom Server.
-    let second = tempfile::tempdir().expect("Verzeichnis");
+    // 3. And the server has it too. Proof through a fresh sync in an EMPTY
+    // directory: whatever arrives there comes only from the server.
+    let second = tempfile::tempdir().expect("directory");
     let fresh = build_core(&second);
-    let id2 = fresh
-        .create_account(draft("geheim"))
-        .await
-        .expect("anlegen");
-    let folder2 = fresh.folders(id2).await.expect("Ordner");
+    let id2 = fresh.create_account(draft("geheim")).await.expect("create");
+    let folder2 = fresh.folders(id2).await.expect("folders");
     let inbox2 = folder2
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    fresh.sync(inbox2.id.clone()).await.expect("Abgleich");
+    fresh.sync(inbox2.id.clone()).await.expect("sync");
 
     let from_server = fresh
         .threads(inbox2.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let at_server = from_server
         .rows
         .iter()
         .find(|row| row.subject.contains("Rechnung"))
-        .expect("Rechnung fehlt beim Server");
-    assert!(
-        !at_server.unread,
-        "die Flagge ist nie beim Server angekommen"
-    );
+        .expect("invoice missing at the server");
+    assert!(!at_server.unread, "the flag never arrived at the server");
 
-    // Aufräumen, damit der nächste Lauf wieder mit ungelesen beginnt.
+    // Clean up, so that the next run starts with unread again.
     core.set_seen(inbox.id.clone(), listed_thread.thread_id.clone(), false)
         .await
-        .expect("zurücksetzen");
+        .expect("reset");
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn without_a_server_the_change_stays_local_and_waits() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
 
-    // Erst mit richtigem Passwort anlegen und lesen …
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
-    let folder = core.folders(id.clone()).await.expect("Ordner");
+    // First create and read with the right password …
+    let id = core.create_account(draft("geheim")).await.expect("create");
+    let folder = core.folders(id.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
         .expect("INBOX");
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = &page.rows[0];
 
-    // … dann das Konto auf einen Port umbiegen, auf dem niemand antwortet.
-    // Das ist die ehrlichste Nachbildung von „kein Netz": Der Aufruf
-    // scheitert, und zwar erst nach dem lokalen Schreiben.
+    // … then bend the account to a port where nobody answers. That is the
+    // most honest imitation of "no network": the call fails, and only after
+    // the local write.
     let broken = {
         let mut draft = draft("geheim");
         draft.connection.port = 3999;
         draft
     };
-    let id_broken = core.create_account(broken).await.expect("anlegen");
+    let id_broken = core.create_account(broken).await.expect("create");
     let folder_broken = format!("{id_broken}/INBOX");
 
-    // Für das kaputte Konto gibt es noch keine Nachrichten — deshalb am
-    // ersten Konto markieren und nur prüfen, dass der Versuch nicht die
-    // lokale Änderung verhindert.
+    // The broken account has no messages yet — so flag on the first account
+    // and only check that the attempt does not prevent the local change.
     core.set_flagged(inbox.id.clone(), listed_thread.thread_id.clone(), true)
         .await
-        .expect("markieren");
+        .expect("flag");
 
     let after = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     assert!(
         after.rows.iter().any(|row| row.flagged),
-        "lokal nicht markiert"
+        "not flagged locally"
     );
 
-    // Und das kaputte Konto: ein Auftrag, der nicht durchgeht, bleibt
-    // stehen statt verloren zu gehen.
+    // And the broken account: a job that does not go through stays instead
+    // of getting lost.
     let _ = core.sync(folder_broken).await;
     assert_eq!(
-        core.pending_jobs(id_broken).await.expect("Warteschlange"),
+        core.pending_jobs(id_broken).await.expect("queue"),
         0,
-        "für das kaputte Konto wurde nichts angelegt"
+        "nothing was created for the broken account"
     );
 
     core.set_flagged(inbox.id.clone(), listed_thread.thread_id.clone(), false)
         .await
-        .expect("zurücksetzen");
+        .expect("reset");
 }
 
-/// Legt eine eigene Nachricht im Eingang ab und gibt ihren Betreff zurück.
+/// Stores a message of its own in the inbox and returns its subject.
 ///
-/// Tests, die etwas verschieben oder löschen, dürfen nicht die gemeinsame
-/// Testpost verbrauchen — sonst sind beim nächsten Lauf andere Tests rot,
-/// und zwar ohne dass am Code etwas falsch wäre. Genau das ist am
-/// 12.11.2026 passiert.
+/// Tests that move or delete something must not use up the shared test
+/// mail — otherwise other tests are red on the next run, without anything
+/// being wrong in the code. Exactly that happened on 2026-11-12.
 async fn store_own_message(tag: &str) -> String {
-    use mail_proto::{AuthMethod, AccountBackend, TlsMode};
+    use mail_proto::{AccountBackend, AuthMethod, TlsMode};
 
     let backend = mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
@@ -666,7 +650,7 @@ async fn store_own_message(tag: &str) -> String {
     backend
         .append("INBOX", raw_data.as_bytes(), 1_763_000_000_000, &[])
         .await
-        .expect("Wegwerfnachricht ablegen");
+        .expect("store throwaway message");
 
     subject
 }
@@ -674,11 +658,11 @@ async fn store_own_message(tag: &str) -> String {
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
 async fn archive_takes_the_thread_out_of_the_inbox_into_the_archive() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = build_core(&dir);
-    let id = core.create_account(draft("geheim")).await.expect("anlegen");
+    let id = core.create_account(draft("geheim")).await.expect("create");
 
-    let folder = core.folders(id.clone()).await.expect("Ordner");
+    let folder = core.folders(id.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("INBOX"))
@@ -686,62 +670,58 @@ async fn archive_takes_the_thread_out_of_the_inbox_into_the_archive() {
     let archive = folder
         .iter()
         .find(|o| o.path.eq_ignore_ascii_case("Archiv"))
-        .expect("Archiv-Ordner fehlt im Testserver");
+        .expect("\"Archiv\" folder missing in the test server");
 
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
-    core.sync(archive.id.clone())
-        .await
-        .expect("Archiv abgleichen");
+    core.sync(inbox.id.clone()).await.expect("sync");
+    core.sync(archive.id.clone()).await.expect("sync archive");
 
     let archive_before = core
         .threads(archive.id.clone(), None, 100)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .iter()
         .map(|row| row.count)
         .sum::<u32>();
 
-    // Eigene Nachricht statt der gemeinsamen Testpost.
+    // A message of its own instead of the shared test mail.
     let subject = store_own_message("archiv").await;
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 100)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = page
         .rows
         .iter()
         .find(|row| row.subject == subject)
-        .expect("die eigene Nachricht fehlt");
+        .expect("the own message is missing");
     let count = listed_thread.count;
 
     core.archive(inbox.id.clone(), listed_thread.thread_id.clone())
         .await
-        .expect("archivieren");
+        .expect("archive");
 
-    // 1. Lokal sofort weg — ohne auf den Server zu warten.
+    // 1. Gone locally at once — without waiting for the server.
     let after = core
         .threads(inbox.id.clone(), None, 50)
         .await
-        .expect("Liste");
+        .expect("list");
     assert!(
         !after
             .rows
             .iter()
             .any(|row| row.thread_id == listed_thread.thread_id),
-        "das Gespräch steht noch im Eingang"
+        "the thread is still in the inbox"
     );
 
-    // 2. Beim Server angekommen: Der Abgleich des Archivs findet es.
-    core.sync(archive.id.clone())
-        .await
-        .expect("Archiv abgleichen");
+    // 2. Arrived at the server: the sync of the archive finds it.
+    core.sync(archive.id.clone()).await.expect("sync archive");
     let archive_after = core
         .threads(archive.id.clone(), None, 100)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .iter()
         .map(|row| row.count)
@@ -750,17 +730,17 @@ async fn archive_takes_the_thread_out_of_the_inbox_into_the_archive() {
     assert_eq!(
         archive_after,
         archive_before + count,
-        "im Archiv ist nichts dazugekommen"
+        "nothing was added to the archive"
     );
 
-    // 3. Und der Eingang hat es auch beim Server nicht mehr.
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    // 3. And the inbox no longer has it at the server either.
+    core.sync(inbox.id.clone()).await.expect("sync");
     let inbox_after = core
         .threads(inbox.id.clone(), None, 100)
         .await
-        .expect("Liste");
+        .expect("list");
     assert!(
         !inbox_after.rows.iter().any(|row| row.subject == subject),
-        "der Abgleich holt sie aus dem Eingang zurück — sie wurde nie verschoben"
+        "the sync brings it back from the inbox — it was never moved"
     );
 }

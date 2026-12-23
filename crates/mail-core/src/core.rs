@@ -1,16 +1,15 @@
-//! Die Fassade. Alles, was die Oberflächen aufrufen, steht hier.
+//! The facade. Everything the UIs call is here.
 //!
-//! Regeln für diese Datei:
+//! Rules for this file:
 //!
-//! 1. **Befehle rein, Ansichten raus.** Keine Zugriffsfunktionen auf einzelne
-//!    Felder, keine Handles auf innere Objekte. Ein Kern, der `betreff(id)`
-//!    einzeln anbietet, wird von der Liste pro Zeile mehrfach gerufen.
-//! 2. **Nichts Blockierendes.** Jede Methode, die Netz oder Platte berührt,
-//!    ist `async`; UniFFI macht daraus Swift-`async` und Kotlin-`suspend`.
-//! 3. **Keine Panik.** Fehler werden zurückgegeben. Eine Panik über die
-//!    FFI-Grenze ist undefiniertes Verhalten, über JNI bringt sie die
-//!    Laufzeitumgebung um — auf dem Gerät sieht beides aus wie ein Absturz
-//!    ohne Ursache.
+//! 1. **Commands in, infos out.** No accessor functions for single fields,
+//!    no handles to inner objects. A core that offers `subject(id)` on its
+//!    own gets called several times per row by the list.
+//! 2. **Nothing blocking.** Every method that touches network or disk is
+//!    `async`; UniFFI turns that into Swift `async` and Kotlin `suspend`.
+//! 3. **No panics.** Errors are returned. A panic across the FFI boundary
+//!    is undefined behaviour, across JNI it kills the runtime — on the
+//!    device both look like a crash without a cause.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -43,45 +42,45 @@ use crate::sort_order::{ListFilter, SortOrder};
 use crate::sync;
 use crate::watcher::{self, Watch};
 
-/// So viele Kopfzeilen holt der erste Abgleich eines Ordners, die neuesten.
-/// Ältere kommen bisher nicht nach (#11666).
+/// This many headers the first sync of a folder fetches, the newest.
+/// Older ones do not follow so far (#11666).
 pub(crate) const FIRST_WINDOW: u32 = 200;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct CoreConfig {
-    /// Wohin die lokale Datenbank gehört. Auf Mobile das von der Plattform
-    /// zugewiesene Verzeichnis — der Kern darf sich keines aussuchen.
+    /// Where the local database belongs. On mobile the directory assigned by
+    /// the platform — the core must not pick one itself.
     pub data_dir: String,
 }
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct Core {
     store: Mutex<Store>,
-    /// Ein Backend je Konto, wiederverwendet. Beide Protokolle sind darauf
-    /// gebaut: IMAP hält seine angemeldete Verbindung, JMAP seine Sitzung
-    /// und seine offenen HTTPS-Verbindungen. Wer für jede Anfrage ein neues
-    /// baut, bezahlt jedes Mal Verbindungsaufbau, Verschlüsselung und
-    /// Anmeldung — gemessen am 14.12.2026 rund 100 ms je Schritt, auch für
-    /// Anfragen, die selbst nur einen Bruchteil davon brauchen.
+    /// One backend per account, reused. Both protocols are built for it:
+    /// IMAP keeps its logged-in connection, JMAP its session and its open
+    /// HTTPS connections. Whoever builds a new one for every request pays
+    /// for connection setup, encryption and login every time — measured on
+    /// 2026-12-14 at about 100 ms per step, even for requests that
+    /// themselves need only a fraction of that.
     backends: Mutex<HashMap<String, Arc<dyn AccountBackend>>>,
     pub(crate) keyring: Arc<dyn Keyring>,
     pub(crate) listener: Arc<dyn EventListener>,
-    /// Laufende Browser-Anmeldungen und die Zugriffstoken danach.
+    /// Running browser logins and the access tokens afterwards.
     pub(crate) logins: Logins,
-    /// Für die Tokenquelle in den Backends, die zum Kern zurück muss.
+    /// For the token source in the backends, which has to get back to the core.
     pub(crate) self_ref: Weak<Core>,
-    /// Eine Sperre je Ordner für `abgleichen`. Der Beobachter gleicht im
-    /// Hintergrund ab, die Oberfläche beim Ordnerwechsel — gleichzeitig auf
-    /// demselben Ordner rechneten beide vom selben alten Stand aus.
+    /// One lock per folder for `sync`. The watcher syncs in the background,
+    /// the UI when the folder changes — at the same time on the same folder
+    /// both would compute from the same old state.
     sync_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Wann je Konto zuletzt beim Server nach fremd Geschlummertem gesehen
-    /// wurde (`schlummer_wecken`).
+    /// When the server was last checked per account for mail snoozed
+    /// elsewhere (`wake_snoozed`).
     pub(crate) snooze_check: Mutex<HashMap<String, i64>>,
-    /// Wann aus einem Abgleich `NeuePost` wird (siehe `neue_post`).
+    /// When a sync turns into `NewMail` (see `new_mail`).
     pub(crate) new_mail_ledger: crate::new_mail::NewMailLedger,
-    /// Was der Postfachassistent je Gespräch gerade tut oder vorliegen hat,
-    /// nur im Arbeitsspeicher.
+    /// What the mailbox assistant is currently doing or has ready per
+    /// thread, in memory only.
     pub(crate) assistant_ledger: crate::assistant::AssistantLedger,
 }
 
@@ -104,7 +103,7 @@ impl Core {
             })?;
 
         if let Err(error) = store.clean_up_drafts(now_ms() - crate::draft::TOMBSTONE_KEEP_MS) {
-            tracing::warn!(%error, "Alte Entwürfe nicht aufgeräumt");
+            tracing::warn!(%error, "old drafts not cleaned up");
         }
 
         let core = Arc::new_cyclic(|self_ref| Self {
@@ -132,15 +131,14 @@ impl Core {
         Ok(rows.into_iter().map(as_info).collect())
     }
 
-    /// Legt ein Konto an und gibt seine Kennung zurück.
+    /// Creates an account and returns its id.
     ///
-    /// Die Reihenfolge ist Absicht: **erst der Tresor, dann die Zeile.**
-    /// Scheitert der Tresor, gibt es kein Konto, das auf ein Geheimnis zeigt,
-    /// welches nicht existiert — die Oberfläche zeigte sonst ein Postfach,
-    /// das sich bei jedem Verbindungsversuch wortlos weigert. Scheitert
-    /// umgekehrt die Zeile, wird der Tresoreintrag wieder entfernt; bleibt er
-    /// liegen, sammelt sich im Schlüsselbund des Benutzers Müll an, den
-    /// niemand mehr zuordnen kann.
+    /// The order is deliberate: **first the keyring, then the row.** If the
+    /// keyring fails, there is no account pointing to a secret that does not
+    /// exist — otherwise the UI would show a mailbox that silently refuses
+    /// every connection attempt. If, the other way round, the row fails, the
+    /// keyring entry is removed again; if it stayed, garbage would pile up
+    /// in the user's keyring that nobody can attribute any more.
     pub async fn create_account(&self, draft: NewAccount) -> Result<String> {
         if draft.address.trim().is_empty() {
             return Err(CoreError::NotFound {
@@ -189,7 +187,7 @@ impl Core {
         Ok(id)
     }
 
-    /// Die Einstellungen eines Kontos, ohne Geheimnis.
+    /// An account's settings, without the secret.
     pub async fn account_settings(&self, account_id: String) -> Result<AccountSettings> {
         let row = self.account_row(&account_id)?;
         let connection = read_connection_settings(&row)?;
@@ -204,16 +202,15 @@ impl Core {
         })
     }
 
-    /// Ändert ein Konto.
+    /// Changes an account.
     ///
-    /// Zeigt das Konto danach auf einen anderen Server (anderes Protokoll,
-    /// anderer Rechner, anderer Benutzer), wird der lokale Bestand geleert:
-    /// Die gespeicherten Kennungen gelten dort nicht.
+    /// If the account then points to a different server (other protocol,
+    /// other host, other user), the local contents are cleared: the stored
+    /// ids are not valid there.
     ///
-    /// Das Geheimnis wird wie beim Anlegen ZUERST geschrieben und bei einem
-    /// Fehlschlag der Zeile wiederhergestellt — sonst stünde ein Konto mit
-    /// alten Verbindungsdaten und neuem Passwort da, das zu keinem Server
-    /// passt.
+    /// As when creating, the secret is written FIRST and restored if the
+    /// row fails — otherwise there would be an account with old connection
+    /// settings and a new password that fits no server.
     pub async fn edit_account(&self, account_id: String, mut change: AccountChange) -> Result<()> {
         self.forget_backend(&account_id);
         let address = change.address.trim().to_owned();
@@ -230,9 +227,9 @@ impl Core {
 
         let old = self.account_row(&account_id)?;
         let old_connection = read_connection_settings(&old).ok();
-        // Server und Zugang eines im Browser angemeldeten Kontos gehören der
-        // Anmeldung. Ein hier eingetipptes Passwort überschriebe das
-        // Refresh-Token, und das Konto wäre ausgesperrt.
+        // Server and server access of an account logged in in the browser
+        // belong to the login. A password typed in here would overwrite the
+        // refresh token, and the account would be locked out.
         if let Some(before) = old_connection.as_ref().filter(|v| v.provider.is_some()) {
             change.connection = before.clone();
             change.secret = None;
@@ -275,7 +272,7 @@ impl Core {
             protocol: new_protocol.to_owned(),
             server_access_json: Some(server_access_json),
             keyring_id: Some(keyring_key.clone()),
-            // Nach einer Änderung weiss niemand, ob es noch geht.
+            // After a change nobody knows whether it still works.
             last_checked_at: None,
             health: None,
             sender_name: name_or_none(change.sender_name),
@@ -308,18 +305,17 @@ impl Core {
         }
 
         if server_changed {
-            tracing::info!(%account_id, "Konto zeigt auf einen anderen Server — Bestand geleert");
+            tracing::info!(%account_id, "account points to a different server — contents cleared");
         }
         Ok(())
     }
 
-    /// Meldet sich bei einem gespeicherten Konto an, liest und sendet nichts,
-    /// und merkt sich das Ergebnis. Ein Fehlschlag ist hier kein Fehler,
-    /// sondern das Ergebnis: `Gesundheit::Kaputt` mit dem Grund.
+    /// Logs in to a saved account, reads and sends nothing, and saves the
+    /// result. A failure is not an error here but the result:
+    /// `Health::Broken` with the reason.
     pub async fn check_connection(&self, account_id: String) -> Result<Health> {
-        // Ein eigenes Backend, nicht das gemerkte: Eine Prüfung soll sich
-        // wirklich anmelden, nicht eine Verbindung von vor einer Stunde
-        // bestätigen.
+        // A backend of its own, not the saved one: a check should really
+        // log in, not confirm a connection from an hour ago.
         let result = match self.new_backend(&account_id) {
             Ok(backend) => backend.check_connection().await.map_err(CoreError::from),
             Err(error) => Err(error),
@@ -350,17 +346,17 @@ impl Core {
         Ok(health)
     }
 
-    /// Prüft Verbindungsdaten, BEVOR sie gespeichert werden. Mit `konto_id`
-    /// und leerem Geheimnis gilt das gespeicherte Passwort dieses Kontos —
-    /// beim Bearbeiten muss niemand es neu eintippen, um zu prüfen.
+    /// Checks connection settings BEFORE they are saved. With `account_id`
+    /// and an empty secret, the saved password of that account applies —
+    /// when editing, nobody has to type it again in order to check.
     pub async fn check_draft(
         &self,
         draft: NewAccount,
         account_id: Option<String>,
     ) -> Result<Health> {
         let backend = match (draft.secret.is_empty(), account_id) {
-            // Im Browser angemeldet: Geprüft wird der gespeicherte Zugang,
-            // denn einen anderen kann das Formular nicht eingeben.
+            // Logged in in the browser: the saved server access is checked,
+            // because the form cannot enter a different one.
             (_, Some(account_id)) if draft.connection.provider.is_some() => {
                 self.new_backend(&account_id)?
             }
@@ -385,7 +381,7 @@ impl Core {
         })
     }
 
-    /// Entfernt das Konto, alles daran Hängende und den Tresoreintrag.
+    /// Removes the account, everything attached to it and the keyring entry.
     pub async fn remove_account(&self, account_id: String) -> Result<()> {
         self.forget_backend(&account_id);
         let keyring_key = self
@@ -411,12 +407,12 @@ impl Core {
         }
         self.forget_token(&account_id);
 
-        // Der Tresoreintrag wird NACH der Zeile entfernt und sein Fehlschlag
-        // nicht weitergegeben: Das Konto ist weg, und ein Geheimnis ohne
-        // Konto ist unschön, aber nicht gefährlich. Die andere Reihenfolge
-        // könnte ein Konto zurücklassen, dessen Geheimnis fehlt.
+        // The keyring entry is removed AFTER the row and its failure is not
+        // passed on: the account is gone, and a secret without an account is
+        // unpleasant, but not dangerous. The other order could leave behind
+        // an account whose secret is missing.
         if let Err(error) = self.keyring.delete(keyring_key) {
-            tracing::warn!(%account_id, %error, "Tresoreintrag blieb liegen");
+            tracing::warn!(%account_id, %error, "keyring entry left behind");
         }
 
         Ok(())
@@ -425,11 +421,11 @@ impl Core {
     pub async fn folders(&self, account_id: String) -> Result<Vec<FolderInfo>> {
         let backend = self.backend(&account_id)?;
         let folders = backend.folders().await?;
-        // Nennt der Server keinen Entwürfe-Ordner, gilt der mit dem üblichen
-        // Namen — derselbe, in den der Kern die Entwürfe legt.
+        // If the server names no drafts folder, the one with the usual name
+        // applies — the same one the core puts the drafts into.
         let drafts = folder_with_role(&folders, "drafts");
-        // Ebenso „Gesendet“: Aus ihm kommen die eigenen Antworten eines
-        // Gesprächs, und der Hintergrund gleicht ihn deshalb mit ab.
+        // Likewise "Gesendet": the own replies of a thread come from it, and
+        // the background therefore syncs it as well.
         if let Some(sent) = folder_with_role(&folders, "sent") {
             self.new_mail_ledger
                 .save_sent(&account_id, &format!("{account_id}/{sent}"));
@@ -454,10 +450,10 @@ impl Core {
             .into_iter()
             .map(|folders| {
                 let id = format!("{account_id}/{}", folders.path);
-                // Was der Server zählt, gilt (JMAP liefert es mit, und es
-                // umfasst auch, was hier noch nicht abgeglichen ist). Meldet
-                // er nichts — IMAP fragt nicht eigens nach —, zählt der
-                // eigene Bestand.
+                // What the server counts applies (JMAP delivers it along, and
+                // it also covers what has not been synced here yet). If it
+                // reports nothing — IMAP does not ask separately —, the own
+                // contents count.
                 let unread = if folders.unread > 0 {
                     folders.unread
                 } else {
@@ -466,9 +462,8 @@ impl Core {
                 (id, folders, unread)
             })
             .map(|(id, folders, unread)| FolderInfo {
-                // Die Kennung trägt das Konto mit: Zwei Konten haben beide
-                // eine INBOX, und die Oberfläche hält nur diese Zeichenkette
-                // in der Hand.
+                // The id carries the account along: two accounts both have
+                // an INBOX, and the UI holds only this string in its hand.
                 id,
                 server_role: folders.role.clone(),
                 label: folders.name.clone(),
@@ -492,10 +487,10 @@ impl Core {
             .collect())
     }
 
-    /// Lädt die Körper der neuesten Nachrichten eines Ordners vor, damit
-    /// das Öffnen nicht auf den Server wartet. Gibt zurück, wie viele geholt
-    /// wurden. Gedacht für den Hintergrund nach einem Abgleich: Ein Fehler
-    /// hier ist kein Fehler fürs Lesen — beim Öffnen wird ohnehin nachgeholt.
+    /// Preloads the bodies of a folder's newest messages, so that opening
+    /// does not wait for the server. Returns how many were fetched. Meant for
+    /// the background after a sync: an error here is no error for reading —
+    /// opening fetches them anyway.
     pub async fn preload(&self, folder_id: String, count: u32) -> Result<u32> {
         let (account_id, path) = parse(&folder_id)?;
         let missing = self
@@ -508,18 +503,18 @@ impl Core {
             return Ok(0);
         }
         let count = missing.len() as u32;
-        // Eigene Verbindung: Bei IMAP liefe sonst das Öffnen einer Mail
-        // hinter 25 vorzuladenden an.
+        // A connection of its own: with IMAP, opening a mail would otherwise
+        // queue up behind 25 to be preloaded.
         let backend = self.new_backend(&account_id)?;
         self.fetch_body(backend.as_ref(), &path, missing).await?;
         Ok(count)
     }
 
-    /// Ungelesene Nachrichten je Ordner, nur aus dem eigenen Bestand — ohne
-    /// Netz. Für die Zahlen an den Ordnern, nachdem etwas gelesen oder
-    /// abgeglichen wurde: Dafür die Ordnerliste neu vom Server zu holen,
-    /// hiesse jedes Mal eine neue Anmeldung, und die bremst alles, was
-    /// gleichzeitig läuft.
+    /// Unread messages per folder, only from the own contents — without
+    /// network. For the numbers on the folders after something was read or
+    /// synced: fetching the folder list from the server again for that would
+    /// mean a new login every time, and that slows down everything running
+    /// at the same time.
     pub async fn count_unread(
         &self,
         account_id: String,
@@ -531,13 +526,13 @@ impl Core {
             })
     }
 
-    /// Eine Seite Gesprächszeilen, neueste zuerst und ungefiltert — **nur aus
-    /// der Datenbank**. Wer frische Post will, ruft vorher `abgleichen`; wer
-    /// filtern oder sortieren will, nimmt `gespraechsliste`.
+    /// A page of thread rows, newest first and unfiltered — **only from the
+    /// database**. Whoever wants fresh mail calls `sync` first; whoever
+    /// wants to filter or sort uses `thread_list`.
     ///
-    /// `marke` ist `None` für die erste Seite und sonst die `weitere_marke`
-    /// der vorigen. Keine Seitenzahlen: Ein IMAP-Ordner verändert sich unter
-    /// der Hand, eine Marke überlebt das.
+    /// `marker` is `None` for the first page and otherwise the `next_cursor`
+    /// of the previous one. No page numbers: an IMAP folder changes under
+    /// one's hands, a cursor survives that.
     pub async fn threads(
         &self,
         folder_id: String,
@@ -554,19 +549,19 @@ impl Core {
         )
     }
 
-    /// Alle Nachrichten eines Gesprächs, älteste zuerst.
+    /// All messages of a thread, oldest first.
     ///
-    /// Fehlende Textkörper werden einmal geholt und abgelegt. Das zweite
-    /// Öffnen geht damit ohne Netz — und ohne die Wartezeit, die eine Mail
-    /// über eine Mobilverbindung sonst jedes Mal kostet.
+    /// Missing bodies are fetched once and stored. The second opening thus
+    /// works without network — and without the wait that a mail otherwise
+    /// costs every time over a mobile connection.
     pub async fn thread(&self, folder_id: String, thread_id: String) -> Result<Vec<MessageInfo>> {
         let (account_id, path) = parse(&folder_id)?;
-        tracing::debug!(%folder_id, %thread_id, "Gespräch wird geholt");
+        tracing::debug!(%folder_id, %thread_id, "fetching thread");
 
-        // Die eigenen Antworten liegen in „Gesendet“, nicht im geöffneten
-        // Ordner. Ohne sie fehlt in jedem Gespräch die Hälfte, und Antworten
-        // anderer zitieren Nachrichten, die nirgends stehen. Der Schlüssel
-        // eines Gesprächs gilt über Ordner hinweg (`threading::gruppieren`).
+        // The own replies are in "Gesendet", not in the opened folder.
+        // Without them half of every thread is missing, and other people's
+        // replies quote messages that are nowhere to be seen. A thread's key
+        // is valid across folders (`threading::group`).
         let mut sources = vec![(folder_id.clone(), path)];
         if let Some(sent) = self.new_mail_ledger.sent(&account_id)
             && sent != folder_id
@@ -584,9 +579,9 @@ impl Core {
                     reason: error.to_string(),
                 })?;
 
-            // Erst sammeln, WAS fehlt, dann holen. Die Sperre auf dem
-            // Speicher darf nicht über einen Netzzugriff gehalten werden —
-            // sonst steht die ganze Oberfläche, solange ein Server trödelt.
+            // First collect WHAT is missing, then fetch. The lock on the store
+            // must not be held across a network access — otherwise the whole
+            // UI stands still while a server dawdles.
             let missing: Vec<(String, String)> = found
                 .iter()
                 .filter(|row| !row.body_fetched)
@@ -600,17 +595,17 @@ impl Core {
                     .await;
                 match fetched {
                     Ok(()) => {}
-                    // Der geöffnete Ordner muss gehen; „Gesendet“ ist eine
-                    // Zugabe und darf das Gespräch nicht verhindern.
+                    // The opened folder must work; "Gesendet" is an extra
+                    // and must not prevent the thread.
                     Err(error) if position > 0 => {
-                        tracing::warn!(%error, "Eigene Antworten nicht geholt");
+                        tracing::warn!(%error, "own replies not fetched");
                         continue;
                     }
                     Err(error) => return Err(error),
                 }
             }
 
-            // Noch einmal lesen — jetzt mit Körpern.
+            // Read once more — now with bodies.
             rows.extend(
                 self.store()?
                     .messages_in_thread(source, &thread_id)
@@ -622,8 +617,8 @@ impl Core {
             );
         }
 
-        // Dieselbe Nachricht in beiden Ordnern (eine Kopie an sich selbst):
-        // Die aus dem geöffneten Ordner bleibt, sie steht vorn.
+        // The same message in both folders (a copy to oneself): the one from
+        // the opened folder stays, it comes first.
         let mut seen = std::collections::HashSet::new();
         rows.retain(|row| {
             row.message_id
@@ -654,9 +649,9 @@ impl Core {
                     reason: error.to_string(),
                 })?;
 
-            // Empfänger stehen nicht in eigenen Spalten, aber in der
-            // Rohfassung, die mit dem Körper abgelegt wurde. Fehlt sie, bleibt
-            // es beim Absender aus den Kopfzeilen des Abgleichs.
+            // Recipients are not in columns of their own, but in the raw
+            // message stored with the body. If it is missing, the sender from
+            // the sync's headers is all there is.
             let raw_data = store
                 .raw_message(&row.id)
                 .ok()
@@ -677,10 +672,10 @@ impl Core {
                 .and_then(|id| by_message_id.get(&threading::clean_id(&id)))
                 .filter(|reference| **reference != row.id)
                 .cloned();
-            // Das HTML frisch aus der Rohfassung: Abgelegt ist es so, wie der
-            // Bereiniger es beim Abholen hinterliess. Behebt eine neuere
-            // Fassung einen Fehler darin (#11523: Kommentare verschluckten
-            // Teile der Mail), gilt das sonst nur für neue Post.
+            // The HTML fresh from the raw message: it is stored the way the
+            // sanitizer left it when fetching. If a newer version fixes a bug
+            // in it (#11523: comments swallowed parts of the mail), that
+            // would otherwise only apply to new mail.
             let html = raw_data
                 .as_deref()
                 .and_then(|raw_data| body::parse(raw_data, &row.id))
@@ -709,8 +704,8 @@ impl Core {
                 body: body::as_body(row.text, html),
                 attachments: attachments
                     .into_iter()
-                    // Inline-Bilder stehen im Text, nicht in der Liste
-                    // darunter.
+                    // Inline images are in the text, not in the list
+                    // below it.
                     .filter(|attachment| !attachment.inline)
                     .map(|attachment| crate::info::AttachmentInfo {
                         id: attachment.id,
@@ -727,8 +722,8 @@ impl Core {
             });
         }
 
-        // Verlauf und wiederholte Signaturen — erst, wenn alle da sind: Was
-        // ausgeblendet wird, muss im Gespräch nachweislich vorkommen.
+        // Quoted history and repeated signatures — only once all are there:
+        // what is hidden must provably occur in the thread.
         let folds = crate::thread::fold(&infos);
         for (info, quote_fold) in infos.iter_mut().zip(folds) {
             info.quote_fold = Some(quote_fold);
@@ -737,11 +732,11 @@ impl Core {
         Ok(infos)
     }
 
-    /// Belegt eine Schreibmaske vor: Empfänger, Betreff, Zitat, Anhänge.
+    /// Prefills a compose form: recipients, subject, quote, attachments.
     ///
-    /// Meist antwortet man auf etwas, das man gerade liest; dann liegt die
-    /// Rohfassung lokal und es geht nichts ins Netz. Wurde die Nachricht nie
-    /// geöffnet, holt der Kern sie hier.
+    /// Mostly one replies to something one is reading right now; then the
+    /// raw message is local and nothing goes to the network. If the message
+    /// was never opened, the core fetches it here.
     pub async fn compose_template(
         &self,
         account_id: String,
@@ -750,9 +745,9 @@ impl Core {
     ) -> Result<ComposeTemplate> {
         let account = self.account_row(&account_id)?;
         let formatted = self.read_compose_format(&account_id)?;
-        // Eine HTML-Signatur steht nicht im Text; dann keine Klartext-
-        // Signatur zum Einsetzen. Wer „Nur Text“ schreibt, bekommt ihre
-        // Textfassung in den Text — die Mail geht dann als reiner Text.
+        // An HTML signature is not in the text; then no plain-text signature
+        // to insert. Whoever writes "Nur Text" gets its text version in the
+        // text — the mail then goes out as plain text.
         let html_part = self.signature_part(&account_id, true)?;
         let html_signature = html_part.is_some() && formatted;
         let signature = match html_part {
@@ -786,13 +781,13 @@ impl Core {
         })
     }
 
-    /// Schickt eine Mail ab und legt die Kopie in „Gesendet".
+    /// Sends a mail and puts the copy into "Gesendet".
     ///
-    /// Reihenfolge mit Bedacht: **erst senden, dann die Kopie ablegen.**
-    /// Scheitert die Kopie, ist die Mail trotzdem unterwegs — und genau das
-    /// wird gemeldet, statt den ganzen Vorgang als Fehler auszugeben. Ein
-    /// Client, der einen geglückten Versand als Fehlschlag meldet, bringt
-    /// Leute dazu, ein zweites Mal zu senden.
+    /// The order is deliberate: **first send, then store the copy.** If the
+    /// copy fails, the mail is on its way nonetheless — and exactly that is
+    /// reported, instead of presenting the whole operation as an error. A
+    /// client that reports a successful sending as a failure makes people
+    /// send a second time.
     pub async fn send(&self, action: OutgoingMail) -> Result<()> {
         let to = compose::read_addresses(&action.to)?;
         let cc = compose::read_addresses(&action.cc)?;
@@ -805,8 +800,8 @@ impl Core {
 
         let account = self.account_row(&action.account_id)?;
 
-        // Was vom Bezug gebraucht wird: bei Antworten die Kette, beim
-        // Weiterleiten die Anhänge. Eine neue Mail hat keinen Bezug.
+        // What is needed from the reference: for replies the chain, for
+        // forwarding the attachments. A new mail has no reference.
         let mut reference_id = None;
         let mut chain = Vec::new();
         let mut attachments = Vec::new();
@@ -825,9 +820,9 @@ impl Core {
                 ComposeKind::New => {}
             }
         }
-        // Die eigenen Dateien hinter die weitergeleiteten, und die Grenze
-        // über alle zusammen: Der Server zählt die ganze Mail, nicht die
-        // Herkunft ihrer Anhänge.
+        // The own files after the forwarded ones, and the limit over all of
+        // them together: the server counts the whole mail, not the origin of
+        // its attachments.
         attachments.extend(compose::attachments_from_files(action.files));
         compose::check_size(&attachments)?;
 
@@ -844,10 +839,10 @@ impl Core {
             references: &chain,
             attachments: &attachments,
             sent_at: now_ms(),
-            // Ohne Entwurf gibt es keinen Schalter je Mail: Eine HTML-Signatur
-            // des Kontos geht mit, wie jede neue Mail sie trägt. Den Text
-            // ergänzt die Vorlage dann nicht (`schreibvorlage`) — doppelt
-            // steht sie nie.
+            // Without a draft there is no switch per mail: an HTML signature
+            // of the account goes along, as every new mail carries it. The
+            // template then does not add it to the text (`compose_template`)
+            // — it never appears twice.
             signature: signature.as_ref(),
             document: None,
             images: &[],
@@ -857,8 +852,8 @@ impl Core {
 }
 
 impl Core {
-    /// Der zweite Teil von `senden`: die fertige Mail abschicken und die
-    /// Kopie ablegen. Auch `entwurf_senden` geht hier durch.
+    /// The second part of `send`: send off the finished mail and store the
+    /// copy. `send_draft` goes through here as well.
     pub(crate) async fn submit(
         &self,
         account: &AccountRow,
@@ -868,9 +863,9 @@ impl Core {
         self.submit_as(account, outgoing, &id).await
     }
 
-    /// Wie `einliefern`, unter einer vorher vergebenen Message-Id — damit
-    /// sich die Mail nach einem Absturz in „Gesendet" wiederfinden lässt
-    /// (siehe `versand.rs`).
+    /// Like `submit`, under a Message-Id assigned beforehand — so that the
+    /// mail can be found again in "Gesendet" after a crash (see
+    /// `sending.rs`).
     pub(crate) async fn submit_as(
         &self,
         account: &AccountRow,
@@ -881,7 +876,7 @@ impl Core {
         let sending = compose::build_with_id(outgoing, false, id);
         let sent_copy = compose::build_with_id(outgoing, true, id);
 
-        // Der Umschlag trägt alle — auch die Blindkopie, die im Kopf fehlt.
+        // The envelope carries everyone — including the bcc, which is missing from the header.
         let recipients: Vec<String> = outgoing
             .to
             .iter()
@@ -896,21 +891,21 @@ impl Core {
             .await?;
         crate::sending::checkpoint(id, crate::sending::SendStage::Submitted)?;
 
-        // Gmail und Microsoft legen selbst ab, was über ihren Postausgang
-        // geht. Eine zweite Kopie stünde doppelt in „Gesendet".
+        // Gmail and Microsoft store themselves what goes through their
+        // outgoing server. A second copy would appear twice in "Gesendet".
         if read_connection_settings(account)?.provider.is_some() {
             return Ok(());
         }
 
-        // Ab hier ist die Mail weg. Was jetzt noch schiefgeht, darf den
-        // Versand nicht nachträglich zum Fehler machen.
+        // From here on the mail is gone. Whatever goes wrong now must not
+        // turn the sending into an error after the fact.
         match self
             .file_sent(backend.as_ref(), &account.id, &sent_copy, now)
             .await
         {
-            Ok(folders) => tracing::debug!(%folders, "Kopie abgelegt"),
+            Ok(folders) => tracing::debug!(%folders, "copy stored"),
             Err(error) => {
-                tracing::warn!(%error, "Kopie in Gesendet fehlgeschlagen");
+                tracing::warn!(%error, "copy to Gesendet failed");
                 self.listener.on_event(crate::event::Event::Failure {
                     text: format!(
                         "Die Mail ist unterwegs, aber die Kopie in „Gesendet“ \
@@ -926,8 +921,8 @@ impl Core {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Antwortet dem Absender der neuesten Nachricht eines Gesprächs — die
-    /// kurze Form von `schreibvorlage` + `senden`.
+    /// Replies to the sender of the newest message of a thread — the short
+    /// form of `compose_template` + `send`.
     pub async fn reply(&self, folder_id: String, thread_id: String, text: String) -> Result<()> {
         let (account_id, _path) = parse(&folder_id)?;
         let newest = self
@@ -965,7 +960,7 @@ impl Core {
         .await
     }
 
-    /// Der Inhalt eines Anhangs, zum Öffnen oder Speichern.
+    /// The content of an attachment, for opening or saving.
     pub async fn attachment(&self, attachment_id: String) -> Result<AttachmentContent> {
         let absent = || CoreError::NotFound {
             what: format!("Anhang {attachment_id}"),
@@ -975,8 +970,8 @@ impl Core {
         attachment::at_position(&raw_data, position).ok_or_else(absent)
     }
 
-    /// Ein Inline-Bild (`cid:…`) einer Nachricht. Es steckt in der Mail
-    /// selbst; es zu zeigen verrät niemandem etwas.
+    /// An inline image (`cid:…`) of a message. It is inside the mail itself;
+    /// showing it gives nothing away to anybody.
     pub async fn inline_image(
         &self,
         local_id: String,
@@ -988,9 +983,9 @@ impl Core {
         })
     }
 
-    /// Ein externes Bild. NUR auf ausdrücklichen Wunsch der Person aufrufen
-    /// — der Abruf ist eine Lesebestätigung an den Absender. Der Wunsch kann
-    /// auch für alle Mails eines Absenders gelten: `Kern::bilderstand`.
+    /// A remote image. Call ONLY at the person's explicit request — the fetch
+    /// is a read receipt to the sender. The request may also apply to all
+    /// mails of a sender: `Core::remote_content_state`.
     pub async fn remote_image(&self, address: String) -> Result<AttachmentContent> {
         let (content, media_type) = mail_proto::image::fetch(&address).await?;
         let file_name =
@@ -1008,16 +1003,15 @@ impl Core {
         ))
     }
 
-    /// Setzt ein ganzes Gespräch auf gelesen oder ungelesen.
+    /// Sets a whole thread to seen or unread.
     pub async fn set_seen(&self, folder_id: String, thread_id: String, read: bool) -> Result<()> {
         self.set_flag(&folder_id, &thread_id, None, "gelesen", read)
             .await
     }
 
-    /// Setzt einzelne Nachrichten eines Gesprächs auf gelesen oder
-    /// ungelesen; die übrigen bleiben, wie sie sind. Für ein offenes
-    /// Gespräch, in das gerade Post kommt: Gelesen ist, was auf dem Schirm
-    /// stand — nicht, was inzwischen dazukam.
+    /// Sets single messages of a thread to seen or unread; the others stay
+    /// as they are. For an open thread into which mail is arriving right
+    /// now: seen is what was on the screen — not what has come in since.
     pub async fn set_messages_seen(
         &self,
         folder_id: String,
@@ -1039,11 +1033,10 @@ impl Core {
             .await
     }
 
-    /// Wie viele lokale Änderungen noch auf den Server warten.
+    /// How many local changes are still waiting for the server.
     ///
-    /// Die Oberfläche kann das anzeigen — „3 Änderungen noch nicht
-    /// übertragen" ist ehrlicher als ein Haken, der so tut, als wäre alles
-    /// erledigt.
+    /// The UI can show that — "3 Änderungen noch nicht übertragen" is more
+    /// honest than a checkmark pretending everything is done.
     pub async fn pending_jobs(&self, account_id: String) -> Result<u32> {
         let pending = self
             .store()?
@@ -1054,12 +1047,11 @@ impl Core {
         Ok(pending.len() as u32)
     }
 
-    /// Arbeitet ab, was lokal passiert ist und noch nicht beim Server ist.
+    /// Works off what happened locally and is not at the server yet.
     ///
-    /// Scheitert ein Auftrag, wird er gezählt und bleibt liegen — der
-    /// nächste Abgleich nimmt ihn wieder mit. Nach `VERSUCHE_MAX`
-    /// Fehlversuchen bleibt er endgültig liegen, statt jeden weiteren
-    /// Abgleich zu blockieren.
+    /// If a job fails, it is counted and stays queued — the next sync takes
+    /// it along again. After `MAX_ATTEMPTS` failed attempts it stays there
+    /// for good, instead of blocking every further sync.
     pub async fn process_queue(&self, account_id: String) -> Result<u32> {
         let jobs = self
             .store()?
@@ -1086,7 +1078,7 @@ impl Core {
                     done += 1;
                 }
                 Err(error) => {
-                    tracing::warn!(action = action.id, %error, "Auftrag gescheitert");
+                    tracing::warn!(action = action.id, %error, "job failed");
                     self.store()?
                         .job_failed(action.id, &error.to_string())
                         .map_err(|error| CoreError::Store {
@@ -1099,27 +1091,27 @@ impl Core {
         Ok(done)
     }
 
-    /// Legt ein Gespräch ins Archiv.
+    /// Puts a thread into the archive.
     pub async fn archive(&self, folder_id: String, thread_id: String) -> Result<()> {
         self.move_messages(&folder_id, &thread_id, "archive").await
     }
 
-    /// Wirft ein Gespräch in den Papierkorb.
+    /// Throws a thread into the trash.
     ///
-    /// Nicht löschen, sondern verschieben: `\Deleted` plus EXPUNGE wäre
-    /// endgültig, und ein versehentlicher Griff daneben wäre nicht mehr
-    /// zurückzunehmen. Den Papierkorb leert der Benutzer selbst.
+    /// Not delete, but move: `\Deleted` plus EXPUNGE would be final, and an
+    /// accidental slip could no longer be undone. The user empties the trash
+    /// themselves.
     pub async fn delete(&self, folder_id: String, thread_id: String) -> Result<()> {
         self.move_messages(&folder_id, &thread_id, "trash").await
     }
 
-    /// Sucht im eigenen Bestand eines Kontos — Betreff, Absender,
-    /// Empfänger, Text —, über alle Ordner. Neueste Treffer zuerst, je
-    /// Ordner und Gespräch eine Zeile.
+    /// Searches the own contents of an account — subject, sender,
+    /// recipients, text —, across all folders. Newest hits first, one row
+    /// per folder and thread.
     ///
-    /// Ohne Netz und schnell genug für jeden Tastendruck. Was nie
-    /// abgeglichen wurde, findet sie nicht (`Suchergebnis::nur_lokal`).
-    /// Eine leere Eingabe ist kein Fehler, sondern kein Treffer.
+    /// Without network and fast enough for every keystroke. What was never
+    /// synced it does not find (`SearchResult::local_only`). An empty input
+    /// is not an error, but no hit.
     pub async fn search(
         &self,
         account_id: String,
@@ -1133,8 +1125,8 @@ impl Core {
                 reason: error.to_string(),
             })?;
 
-        // Ausschnitte rechnen ohne die Sperre: Das ist Textarbeit, und die
-        // Gesprächsliste soll derweil lesen können.
+        // Compute snippets without the lock: that is text work, and the
+        // thread list should be able to read meanwhile.
         Ok(SearchResult {
             hits: self.with_correspondents(search_hits(rows, &query))?,
             query,
@@ -1143,20 +1135,21 @@ impl Core {
         })
     }
 
-    /// Sucht auch beim Server — für Mails, die hier nicht liegen: ältere als
-    /// der Abgleich holt, und Ordner, die nie geöffnet wurden. Gedacht für
-    /// einen ausdrücklichen Griff („Auch auf dem Server suchen“, Enter), nicht
-    /// für jeden Tastendruck: Bei IMAP ist das ein Befehl je Ordner.
+    /// Also searches at the server — for mails that are not here: older ones
+    /// than the sync fetches, and folders that were never opened. Meant for
+    /// an explicit action ("Auch auf dem Server suchen", Enter), not for
+    /// every keystroke: with IMAP that is one command per folder.
     ///
-    /// Was der Server findet und hier fehlt, wird als Kopfzeilen abgelegt
-    /// (wie beim Abgleich, ins Gespräch eingeordnet) und von den ersten zehn
-    /// auch der Körper geholt, damit Ausschnitt und Hervorhebung stimmen.
-    /// Gezeigt wird alles über die lokale Suche — EINE Trefferliste, in der
-    /// die Funde vom Server stehen, auch wo der eigene Index sie nicht trifft.
+    /// What the server finds and is missing here is stored as headers (as
+    /// in the sync, filed into the thread), and for the first ten the body
+    /// is fetched as well, so that snippet and highlighting are right.
+    /// Everything is shown through the local search — ONE hit list that
+    /// contains the server's hits, even where the own index does not match
+    /// them.
     ///
-    /// `nur_lokal` ist danach `false`. Ordner, die den Suchbefehl abgelehnt
-    /// haben (oder deren Bestand sich beim Server geändert hat), stehen in
-    /// `nicht_durchsucht`; die übrigen sind trotzdem durchsucht.
+    /// `local_only` is `false` afterwards. Folders that rejected the search
+    /// command (or whose contents changed at the server) are in
+    /// `not_searched_folders`; the others are searched nonetheless.
     pub async fn search_on_server(
         &self,
         account_id: String,
@@ -1173,26 +1166,26 @@ impl Core {
             });
         }
 
-        // Eigene Verbindung: Eine Suche über alle Ordner dauert, und das
-        // Öffnen einer Mail soll nicht hinter ihr anstehen.
+        // A connection of its own: a search across all folders takes a
+        // while, and opening a mail should not queue up behind it.
         let backend = self.new_backend(&account_id)?;
         self.search_at(backend.as_ref(), account_id, query, count)
             .await
     }
 
-    /// Trägt höchstens `anzahl` Nachrichten in den Suchindex nach, die dort
-    /// fehlen, und sagt, wie viele es waren — 0 heisst: fertig.
+    /// Fills in at most `count` messages missing from the search index, and
+    /// says how many there were — 0 means: done.
     ///
-    /// Vorweg Empfänger und Absendernamen für die Liste, wo sie aus der Zeit
-    /// vor Fassung 11 fehlen — derselbe Anlass, dieselbe Schleife, und so
-    /// muss keine Oberfläche davon wissen.
+    /// First recipients and sender names for the list, where they are
+    /// missing from the time before version 11 — the same occasion, the same
+    /// loop, and so no UI has to know about it.
     ///
-    /// Für Bestand von vor dem Index: erst Kopfzeilen, dann Empfänger und
-    /// Text schon geholter Körper, aus der abgelegten Rohfassung, ohne Netz.
-    /// Gedacht für den Hintergrund, in einer Schleife bis 0. Jeder Aufruf
-    /// schreibt fest, was er geschafft hat; wird die App mittendrin beendet,
-    /// macht der nächste Start beim Rest weiter. Die Sperre auf dem Speicher
-    /// wird nur zum Lesen und Schreiben genommen, nicht fürs Zerlegen.
+    /// For contents from before the index: first headers, then recipients
+    /// and text of bodies already fetched, from the stored raw message,
+    /// without network. Meant for the background, in a loop until 0. Every
+    /// call commits what it managed; if the app is ended midway, the next
+    /// start continues with the rest. The lock on the store is taken only
+    /// for reading and writing, not for parsing.
     pub async fn fill_in_search(&self, count: u32) -> Result<u32> {
         let count = count.max(1);
         let store_error = |error: mail_store::StoreError| CoreError::Store {
@@ -1235,11 +1228,11 @@ impl Core {
         Ok(done.len() as u32)
     }
 
-    /// Hält das Konto frisch, ohne dass jemand klickt: hört auf die Klingel
-    /// des Servers (IMAP IDLE, JMAP-Push) und fragt im Takt nach, wo keine
-    /// läutet. Was ankommt, meldet `AbgleichFertig`. Läuft, bis die
-    /// `Beobachtung` beendet wird oder fällt — die Plattform entscheidet,
-    /// wann (siehe `beobachter`).
+    /// Keeps the account fresh without anybody clicking: listens to the
+    /// server's notifier (IMAP IDLE, JMAP push) and polls on the tick where
+    /// none rings. What arrives is reported by `SyncFinished`. Runs until the
+    /// `Watch` is ended or dropped — the platform decides when (see
+    /// `watcher`).
     pub async fn watch(self: Arc<Self>, account_id: String) -> Result<Arc<Watch>> {
         self.account_row(&account_id)?;
         Ok(Arc::new(watcher::start(
@@ -1251,11 +1244,11 @@ impl Core {
         )))
     }
 
-    /// Holt die neuesten Kopfzeilen eines Ordners und schreibt sie.
+    /// Fetches the newest headers of a folder and writes them.
     ///
-    /// Noch ohne CONDSTORE und ohne Warteschlange — das ist Aufgabe #9864.
-    /// Was hier schon richtig ist: Es wird einmal geholt, einmal zugeordnet,
-    /// einmal geschrieben, und die Oberfläche erfährt es über ein Ereignis.
+    /// Still without CONDSTORE and without a queue — that is task #9864.
+    /// What is already right here: it is fetched once, assigned once,
+    /// written once, and the UI learns about it through an event.
     pub async fn sync(&self, folder_id: String) -> Result<()> {
         let (account_id, path) = parse(&folder_id)?;
         let lock = self.sync_lock(&folder_id)?;
@@ -1266,23 +1259,21 @@ impl Core {
             folder_id: folder_id.clone(),
         });
 
-        // ZUERST die Warteschlange, DANN lesen. Andersherum überschreibt
-        // der Stand vom Server die lokale Änderung, die noch gar nicht dort
-        // angekommen ist — und die als gelesen markierte Mail ist wieder
-        // ungelesen.
+        // FIRST the queue, THEN read. The other way round, the state from
+        // the server overwrites the local change that has not even arrived
+        // there yet — and the mail marked as seen is unread again.
         if let Err(error) = self.process_queue(account_id.clone()).await {
-            tracing::warn!(%error, "Warteschlange vor dem Abgleich nicht leer");
+            tracing::warn!(%error, "queue not empty before the sync");
         }
         if let Err(error) = self.upload_drafts(&account_id, false).await {
-            tracing::warn!(%error, "Entwürfe vor dem Abgleich nicht übertragen");
+            tracing::warn!(%error, "drafts not uploaded before the sync");
         }
 
         let backend = self.backend(&account_id)?;
 
-        // Erst fragen, was sich geändert hat. Das kostet bei einem ruhigen
-        // Ordner eine kleine Anfrage statt 200 Kopfzeilen. Geht das nicht —
-        // kein Stand, anderer Ordner, Server kann es nicht —, dann wie
-        // bisher vollständig.
+        // First ask what has changed. For a quiet folder that costs one small
+        // request instead of 200 headers. If that does not work — no state,
+        // different folder, server cannot do it —, then complete as before.
         let (state, known) = {
             let store = self.store()?;
             let state = store.folder_sync_state(&folder_id).map_err(store_error)?;
@@ -1309,8 +1300,8 @@ impl Core {
                     .await?
             }
         };
-        tracing::debug!(%folder_id, ?synced, "abgeglichen");
-        // Was jetzt neu ist, hat seine Büroklammer, bevor die Liste es zeigt.
+        tracing::debug!(%folder_id, ?synced, "synced");
+        // What is new now has its paper clip before the list shows it.
         let detected = self
             .detect_attachments(&*backend, &folder_id, &path, 1)
             .await;
@@ -1333,8 +1324,8 @@ impl Core {
         });
         self.report_new_mail(&account_id, &folder_id, synced.new_unread);
 
-        // Der Altbestand, einmal nach dem Update: Darauf wartet keine neue
-        // Post.
+        // The old contents, once after the update: no new mail waits for
+        // that.
         if detected.more {
             let rest = self
                 .detect_attachments(&*backend, &folder_id, &path, usize::MAX)
@@ -1355,13 +1346,13 @@ impl Core {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Gleicht „Gesendet“ ab, sofern die Ordnerliste (`ordner`) ihn genannt
-    /// hat — daraus kommen die eigenen Antworten eines Gesprächs. Ein
-    /// Ordner, den nie jemand öffnet, würde sonst nie abgeglichen.
-    /// `false`: Es ist (noch) keiner bekannt.
+    /// Syncs "Gesendet", provided the folder list (`folders`) has named it —
+    /// the own replies of a thread come from there. A folder that nobody
+    /// ever opens would otherwise never be synced.
+    /// `false`: none is known (yet).
     ///
-    /// Auch für die Apps: Nur der Kern kennt den Ordner, wenn der Server
-    /// keine Rolle nennt und er sich allein am Namen erkennen lässt.
+    /// For the apps as well: only the core knows the folder when the server
+    /// names no role and it can be recognised by its name alone.
     pub async fn sync_sent(&self, account_id: String) -> Result<bool> {
         let Some(sent) = self.new_mail_ledger.sent(&account_id) else {
             return Ok(false);
@@ -1372,7 +1363,7 @@ impl Core {
 }
 
 impl Core {
-    /// Der Weg von `suchen_auf_server` mit einem gegebenen Backend.
+    /// The path of `search_on_server` with a given backend.
     async fn search_at(
         &self,
         backend: &dyn AccountBackend,
@@ -1386,7 +1377,7 @@ impl Core {
         tracing::debug!(
             hits = wanted.hits.len(),
             rejected = wanted.rejected.len(),
-            "Suche beim Server"
+            "search at the server"
         );
 
         let mut not_searched_folders: Vec<String> = wanted
@@ -1408,8 +1399,8 @@ impl Core {
                 .iter()
                 .find(|folders| folders.path == path)
                 .map_or('/', |folders| folders.delimiter);
-            // Nicht gleichzeitig mit einem Abgleich desselben Ordners
-            // schreiben: Beide ordnen ins Gespräch ein.
+            // Do not write at the same time as a sync of the same folder:
+            // both file into the thread.
             let lock = self.sync_lock(&folder_id)?;
             let _locked = lock.lock().await;
             let mut store = self.store()?;
@@ -1417,14 +1408,14 @@ impl Core {
                 .save_folder(&folder_id, &account_id, &path, delimiter)
                 .map_err(store_error)?;
 
-            // Eine UID gilt nur zu ihrer UIDVALIDITY. Weicht die gemerkte ab,
-            // zeigt jede gespeicherte UID auf etwas anderes — das räumt der
-            // nächste Abgleich auf, nicht die Suche. Bis dahin bleibt der
-            // Ordner aussen vor.
+            // A UID is only valid with its UIDVALIDITY. If the saved one
+            // differs, every stored UID points to something else — the next
+            // sync cleans that up, not the search. Until then the folder is
+            // left out.
             if let Some(from_server) = hits.first().and_then(|hit| hit.uidvalidity) {
                 match store.uidvalidity(&folder_id).map_err(store_error)? {
                     Some(saved) if saved != from_server => {
-                        tracing::warn!(%folder_id, saved, from_server, "Suche: Ordner erst abgleichen");
+                        tracing::warn!(%folder_id, saved, from_server, "search: sync the folder first");
                         not_searched_folders.push(folder_id);
                         continue;
                     }
@@ -1464,9 +1455,9 @@ impl Core {
             self.detect_attachments(backend, &folder_id, path, 1).await;
         }
 
-        // Körper der ersten zehn neuen Funde: ohne ihn kein Ausschnitt, und
-        // die Mail stünde ohne Grund in der Liste. Ein Fehler hier kostet
-        // nur den Ausschnitt.
+        // Body of the first ten new hits: without it no snippet, and the mail
+        // would be in the list for no visible reason. An error here costs
+        // only the snippet.
         let mut rest = SERVER_HITS_WITH_BODY;
         for (path, ids) in without_body {
             if rest == 0 {
@@ -1475,7 +1466,7 @@ impl Core {
             let ids: Vec<(String, String)> = ids.into_iter().take(rest).collect();
             rest -= ids.len();
             if let Err(error) = self.fetch_body(backend, &path, ids).await {
-                tracing::warn!(%path, %error, "Suche: Körper der Funde nicht geholt");
+                tracing::warn!(%path, %error, "search: bodies of the hits not fetched");
             }
         }
 
@@ -1493,11 +1484,11 @@ impl Core {
 }
 
 impl Core {
-    /// Der volle Abgleich: die neuesten 200 Kopfzeilen holen und einordnen.
+    /// The full sync: fetch the newest 200 headers and file them.
     ///
-    /// Läuft beim ersten Mal, nach einer geänderten UIDVALIDITY und wenn der
-    /// Server keine Änderungen nennen kann. Er merkt sich danach den Stand,
-    /// damit der nächste Abgleich den kurzen Weg nehmen kann.
+    /// Runs the first time, after a changed UIDVALIDITY and when the server
+    /// cannot name changes. Afterwards it saves the state, so that the next
+    /// sync can take the short path.
     async fn full_sync(
         &self,
         backend: &dyn mail_proto::AccountBackend,
@@ -1512,13 +1503,13 @@ impl Core {
             .save_folder(folder_id, account_id, path, '/')
             .map_err(store_error)?;
 
-        // Die UIDVALIDITY ZUERST prüfen, vor dem Schreiben.
+        // Check the UIDVALIDITY FIRST, before writing.
         //
-        // Ändert sie sich, zeigt jede gespeicherte UID auf eine andere
-        // Nachricht. Wer dann einfach weiterschreibt, behält alte Betreffs
-        // unter neuen Kennungen — die Liste zeigt Nachrichten, die es so nie
-        // gab, und die echten fehlen. Genau das ist am 12.11.2026 passiert,
-        // nachdem der Testserver neu gestartet wurde.
+        // If it changes, every stored UID points to a different message.
+        // Whoever simply goes on writing keeps old subjects under new ids —
+        // the list shows messages that never existed like that, and the real
+        // ones are missing. Exactly that happened on 2026-11-12, after the
+        // test server was restarted.
         let mut rebuilt = false;
         if let Some(from_server) = page.uidvalidity
             && let Some((old, deleted)) =
@@ -1526,7 +1517,7 @@ impl Core {
         {
             tracing::warn!(
                 %folder_id, old, new = from_server, deleted,
-                "UIDVALIDITY hat sich geändert — Ordner neu gelesen"
+                "UIDVALIDITY has changed — folder read again"
             );
             rebuilt = true;
             self.listener.on_event(crate::event::Event::Failure {
@@ -1537,10 +1528,10 @@ impl Core {
             });
         }
 
-        // Aufgeräumt wird nur bei einer Seite, die beweisbar vom Server kommt:
-        // mit UIDVALIDITY (IMAP) oder `state` (JMAP). Eine leere Antwort aus
-        // einer stillschweigend geschlossenen Verbindung hat keines von
-        // beiden — und würde sonst den ganzen Ordner lokal leeren.
+        // Cleanup happens only for a page that provably comes from the
+        // server: with UIDVALIDITY (IMAP) or `state` (JMAP). An empty
+        // response from a silently closed connection has neither — and
+        // would otherwise empty the whole folder locally.
         let real = page
             .sync_state
             .as_ref()
@@ -1556,8 +1547,8 @@ impl Core {
             now_ms(),
         )
         .map_err(store_error)?;
-        // Neu gelesen heisst nicht neu angekommen: Nach einer neuen
-        // UIDVALIDITY ist jede Nachricht unbekannt.
+        // Read again does not mean newly arrived: after a new UIDVALIDITY
+        // every message is unknown.
         if rebuilt {
             synced.new_unread.clear();
         }
@@ -1566,16 +1557,16 @@ impl Core {
 }
 
 impl Core {
-    /// Lokal sofort, beim Server irgendwann.
+    /// Locally at once, at the server eventually.
     ///
-    /// Die Reihenfolge ist der Kern der Sache: **erst lokal, dann in die
-    /// Warteschlange, dann versuchen.** Die Oberfläche zeigt die Änderung
-    /// sofort, und ob der Server gerade erreichbar ist, spielt keine Rolle.
-    /// Umgekehrt — erst zum Server, dann lokal — hängt jede Änderung an der
-    /// Netzverbindung, und im Zug tut sich nichts.
+    /// The order is the heart of the matter: **first locally, then into the
+    /// queue, then try.** The UI shows the change at once, and whether the
+    /// server is reachable right now does not matter. The other way round —
+    /// first to the server, then locally — every change hangs on the network
+    /// connection, and on the train nothing happens.
     ///
-    /// `nur`: auf diese Nachrichten des Gesprächs beschränkt; `None` meint
-    /// das ganze.
+    /// `only`: limited to these messages of the thread; `None` means the
+    /// whole one.
     async fn set_flag(
         &self,
         folder_id: &str,
@@ -1642,29 +1633,29 @@ impl Core {
             });
         }
 
-        // Der Versuch, es gleich loszuwerden. Scheitert er, ist das KEIN
-        // Fehler für den Aufrufer: Lokal stimmt alles, und der nächste
-        // Abgleich nimmt den Auftrag mit.
+        // The attempt to get rid of it right away. If it fails, that is NOT
+        // an error for the caller: locally everything is right, and the next
+        // sync takes the job along.
         if let Err(error) = self.process_queue(account_id).await {
-            tracing::debug!(%error, "Warteschlange noch nicht leer");
+            tracing::debug!(%error, "queue not empty yet");
         }
 
         Ok(())
     }
 
-    /// Verschiebt ein Gespräch in den Ordner mit dieser Rolle.
+    /// Moves a thread into the folder with this role.
     ///
-    /// Lokal verschwinden die Zeilen sofort — und zwar durch **Löschen**,
-    /// nicht durch Umhängen: Im Zielordner bekommt die Nachricht beim Server
-    /// eine neue Kennung, und eine selbst ausgedachte wäre beim nächsten
-    /// Abgleich eine Nachricht, die es nicht gibt. Der Abgleich des
-    /// Zielordners holt sie ordentlich wieder.
+    /// Locally the rows disappear at once — by **deleting**, not by
+    /// re-attaching: in the target folder the message gets a new id at the
+    /// server, and one made up here would be a message that does not exist
+    /// at the next sync. The sync of the target folder fetches it properly
+    /// again.
     async fn move_messages(&self, folder_id: &str, thread_id: &str, role: &str) -> Result<()> {
         let (account_id, _path) = parse(folder_id)?;
 
-        // Das Ziel steht beim Server, nicht in der Datenbank — und es muss
-        // VOR dem lokalen Löschen feststehen. Sonst sind die Zeilen weg und
-        // der Auftrag hat kein Ziel.
+        // The target is at the server, not in the database — and it must be
+        // settled BEFORE the local delete. Otherwise the rows are gone and
+        // the job has no target.
         let backend = self.backend(&account_id)?;
         let folders = backend.folders().await?;
         let target = folder_with_role(&folders, role).ok_or_else(|| CoreError::NotFound {
@@ -1710,7 +1701,7 @@ impl Core {
         }
 
         if let Err(error) = self.process_queue(account_id).await {
-            tracing::debug!(%error, "Warteschlange noch nicht leer");
+            tracing::debug!(%error, "queue not empty yet");
         }
 
         Ok(())
@@ -1778,11 +1769,11 @@ impl Core {
         }
     }
 
-    /// Legt die Kopie in den Gesendet-Ordner.
+    /// Puts the copy into the sent folder.
     ///
-    /// Der Ordner wird über seine ROLLE gesucht, nicht über den Namen: Er
-    /// heisst je nach Anbieter und Spracheinstellung „Sent", „Gesendet",
-    /// „Sent Items" oder „[Gmail]/Gesendet".
+    /// The folder is looked up by its ROLE, not by its name: depending on
+    /// provider and language setting it is called "Sent", "Gesendet",
+    /// "Sent Items" or "[Gmail]/Gesendet".
     async fn file_sent(
         &self,
         backend: &dyn AccountBackend,
@@ -1793,22 +1784,22 @@ impl Core {
         let folders = backend.folders().await?;
         let target = match find_sent(&folders) {
             Some(target) => target,
-            // Ohne Kopie beim Server wüsste nach einem Absturz niemand, ob
-            // die Mail draussen ist (Bug #1851, `versand.rs`).
+            // Without a copy at the server nobody would know after a crash
+            // whether the mail is out (bug #1851, `sending.rs`).
             None => {
                 let target = backend.create_sent_folder().await.map_err(|error| {
-                    tracing::warn!(%error, "Gesendet-Ordner nicht anlegbar");
+                    tracing::warn!(%error, "sent folder cannot be created");
                     CoreError::NotFound {
                         what: format!("Gesendet-Ordner in Konto {account_id}"),
                     }
                 })?;
-                tracing::info!(path = %target, "Gesendet-Ordner angelegt");
+                tracing::info!(path = %target, "sent folder created");
                 target
             }
         };
 
-        // Mit dem Zeitpunkt des Sendens, nicht dem des Ablegens — und als
-        // gelesen, denn man hat sie ja selbst geschrieben.
+        // With the time of sending, not of storing — and as seen, since one
+        // wrote it oneself, after all.
         backend
             .append(&target, raw_data, now, &[mail_proto::Flag::Seen])
             .await?;
@@ -1817,16 +1808,16 @@ impl Core {
     }
 }
 
-/// Was NICHT über die Grenze geht. Eigener Block ohne `uniffi::export`:
-/// Das Attribut nimmt jede Methode seines Blocks mit, unabhängig von der
-/// Sichtbarkeit, und scheitert dann an Rückgabetypen, die es in Swift und
-/// Kotlin nicht gibt.
+/// What does NOT cross the boundary. A block of its own without
+/// `uniffi::export`: the attribute takes along every method of its block,
+/// regardless of visibility, and then fails on return types that do not
+/// exist in Swift and Kotlin.
 impl Core {
-    /// Die Verbindungsdaten eines Kontos, Geheimnis inklusive. Nur für den
-    /// Kern selbst — über die FFI-Grenze geht das nicht hinaus.
+    /// An account's connection settings, secret included. Only for the core
+    /// itself — this does not go out across the FFI boundary.
     ///
-    /// Noch ruft es nur der Test; der erste Aufrufer im Betrieb ist die
-    /// IMAP-Anbindung (Aufgabe #9863).
+    /// So far only the test calls it; the first caller in production is the
+    /// IMAP binding (task #9863).
     #[allow(dead_code)]
     pub(crate) fn server_access(&self, account_id: &str) -> Result<(ConnectionSettings, String)> {
         let row = self
@@ -1855,29 +1846,29 @@ impl Core {
         Ok((connection, secret))
     }
 
-    /// Baut das Protokoll-Backend für ein Konto. Jeder Aufruf baut ein
-    /// neues — die Wiederverwendung der Verbindung steckt im Backend selbst,
-    /// und eine Verbindungsverwaltung über Kontogrenzen hinweg gehört in den
-    /// Abgleich (#9864), nicht hierher.
-    /// Holt Rohfassungen vom Server und legt Körper und Anhänge ab.
+    /// Builds the protocol backend for an account. Every call builds a new
+    /// one — reusing the connection is the backend's own business, and
+    /// connection management across accounts belongs in the sync (#9864),
+    /// not here.
+    /// Fetches raw messages from the server and stores bodies and attachments.
     ///
-    /// Die Sperre auf dem Speicher wird nur fürs Schreiben genommen, nie über
-    /// einen Netzzugriff gehalten — sonst steht die ganze Oberfläche, solange
-    /// ein Server trödelt. Zweimal dieselbe Nachricht zu holen (Öffnen und
-    /// Vorladen gleichzeitig) schadet nicht: Beide Schreibvorgänge ersetzen.
+    /// The lock on the store is taken only for writing, never held across a
+    /// network access — otherwise the whole UI stands still while a server
+    /// dawdles. Fetching the same message twice (opening and preloading at
+    /// the same time) does no harm: both writes replace.
     pub(crate) async fn fetch_body(
         &self,
         backend: &dyn AccountBackend,
         path: &str,
         missing: Vec<(String, String)>,
     ) -> Result<()> {
-        tracing::debug!(count = missing.len(), "Körper fehlen");
+        tracing::debug!(count = missing.len(), "bodies missing");
         for (local_id, id) in missing {
-            tracing::debug!(%id, "Rohfassung wird geholt");
+            tracing::debug!(%id, "fetching raw message");
             let raw_data = backend.raw_message(path, &id).await?;
-            tracing::debug!(%id, bytes = raw_data.len(), "Rohfassung da");
+            tracing::debug!(%id, bytes = raw_data.len(), "raw message here");
             let Some(parsed) = body::parse(&raw_data, &local_id) else {
-                tracing::warn!(%local_id, "Rohfassung nicht zerlegbar");
+                tracing::warn!(%local_id, "raw message cannot be parsed");
                 continue;
             };
 
@@ -1903,14 +1894,14 @@ impl Core {
         Ok(())
     }
 
-    /// Das gemerkte Backend des Kontos, beim ersten Mal gebaut.
+    /// The account's saved backend, built the first time.
     pub(crate) fn backend(&self, account_id: &str) -> Result<Arc<dyn AccountBackend>> {
         if let Some(backend) = self.saved_backends()?.get(account_id) {
             return Ok(backend.clone());
         }
-        // Außerhalb der Sperre bauen: Das liest den Tresor, und der kann
-        // dauern. Bauen zwei gleichzeitig, gewinnt das erste; das zweite ist
-        // nur eine überzählige Verbindung, kein Fehler.
+        // Build outside the lock: that reads the keyring, and that can take
+        // a while. If two build at the same time, the first wins; the second
+        // is only a surplus connection, not an error.
         let new: Arc<dyn AccountBackend> = Arc::from(self.new_backend(account_id)?);
         Ok(self
             .saved_backends()?
@@ -1919,17 +1910,16 @@ impl Core {
             .clone())
     }
 
-    /// Ein frisches Backend mit eigener Verbindung, nicht gemerkt. Für
-    /// Prüfungen und für lange Arbeit im Hintergrund, die das gemerkte nicht
-    /// blockieren soll (IMAP arbeitet auf einer Verbindung eins nach dem
-    /// anderen ab).
+    /// A fresh backend with a connection of its own, not saved. For checks
+    /// and for long work in the background that should not block the saved
+    /// one (IMAP works through one thing after the other on a connection).
     pub(crate) fn new_backend(&self, account_id: &str) -> Result<Box<dyn AccountBackend>> {
         let row = self.account_row(account_id)?;
         let protocol = MailProtocol::from_text(&row.protocol);
         let connection = read_connection_settings(&row)?;
         if connection.provider.is_some() {
-            // Kein Geheimnis mitgeben: Im Tresor steht das Refresh-Token, und
-            // das hat beim Mailserver nichts verloren.
+            // Pass no secret: the keyring holds the refresh token, and that
+            // has no business at the mail server.
             let source = self.token_source(account_id);
             return Ok(build_backend(
                 protocol,
@@ -1942,8 +1932,8 @@ impl Core {
         Ok(build_backend(protocol, &connection, secret, None))
     }
 
-    /// Das gemerkte Backend verwerfen — nach jeder Änderung an Server,
-    /// Anmeldung oder Passwort, sonst arbeitet es mit dem alten Zugang weiter.
+    /// Discard the saved backend — after every change to server, login or
+    /// password, otherwise it goes on working with the old server access.
     pub(crate) fn forget_backend(&self, account_id: &str) {
         if let Ok(mut backends) = self.saved_backends() {
             backends.remove(account_id);
@@ -1966,9 +1956,9 @@ impl Core {
     }
 
     pub(crate) fn store(&self) -> Result<MutexGuard<'_, Store>> {
-        // Eine vergiftete Sperre heisst: ein anderer Thread ist WÄHREND eines
-        // Schreibvorgangs gestorben. Weiterarbeiten wäre Arbeiten auf einem
-        // Stand, von dem niemand weiss, wie halb er ist.
+        // A poisoned lock means: another thread died DURING a write. Going on
+        // would mean working on a state of which nobody knows how half-done
+        // it is.
         self.store.lock().map_err(|_| CoreError::Store {
             reason: "Sperre vergiftet — ein voriger Zugriff ist abgebrochen".into(),
         })
@@ -1985,9 +1975,9 @@ impl Core {
             })
     }
 
-    /// Die Rohfassung einer Nachricht DIESES Kontos. Eine Nachricht aus
-    /// einem anderen Konto gilt als nicht gefunden: Sonst ginge eine
-    /// Weiterleitung mit fremden Anhängen von der falschen Adresse raus.
+    /// The raw message of a message of THIS account. A message from another
+    /// account counts as not found: otherwise a forward with foreign
+    /// attachments would go out from the wrong address.
     pub(crate) async fn read_raw_message(
         &self,
         account_id: &str,
@@ -1996,22 +1986,23 @@ impl Core {
         self.save_raw_message(Some(account_id), local_id).await
     }
 
-    /// Die Rohfassung einer Nachricht, gleich aus welchem Konto. Nur zum
-    /// Lesen — beim Senden gilt `rohfassung_lesen` mit Kontoprüfung.
+    /// The raw message of a message, from whichever account. Only for
+    /// reading — when sending, `read_raw_message` with its account check
+    /// applies.
     async fn raw_message_without_account(&self, local_id: &str) -> Result<Vec<u8>> {
         self.save_raw_message(None, local_id).await
     }
 
-    /// Aus dem Bestand, und wenn sie dort fehlt, vom Server — samt Ablage,
-    /// wie beim Öffnen. Wer aus der Liste heraus antwortet, hat die Mail
-    /// nie geöffnet; das ist kein Fehler der Person.
+    /// From the contents, and if it is missing there, from the server —
+    /// including storing it, as when opening. Whoever replies from the list
+    /// has never opened the mail; that is not the person's fault.
     async fn save_raw_message(
         &self,
         only_account: Option<&str>,
         local_id: &str,
     ) -> Result<Vec<u8>> {
         let (owner, raw_data) = self.raw_message_in_store(local_id)?;
-        // Vor dem Holen prüfen: Für eine fremde Nachricht geht nichts ins Netz.
+        // Check before fetching: for a foreign message nothing goes to the network.
         if only_account.is_some_and(|account_id| account_id != owner) {
             return Err(CoreError::NotFound {
                 what: format!("Nachricht {local_id}"),
@@ -2033,7 +2024,7 @@ impl Core {
             })
     }
 
-    /// Konto und, falls schon geholt, Rohfassung einer Nachricht.
+    /// Account and, if already fetched, raw message of a message.
     fn raw_message_in_store(&self, local_id: &str) -> Result<(String, Option<Vec<u8>>)> {
         self.store()?
             .raw_message(local_id)
@@ -2055,9 +2046,9 @@ impl Core {
             compose::read_header(&raw_data, local_id).ok_or_else(|| CoreError::Store {
                 reason: format!("Nachricht {local_id} ist nicht zerlegbar"),
             })?;
-        // Ohne `Date:` stünde im Zitat „Am 01.01.1970“. Dann das Datum, das
-        // auch die Liste und die Leseansicht zeigen: der Eingang beim
-        // Server (#11537).
+        // Without `Date:` the quote would say "Am 01.01.1970". Then the date
+        // that the list and the reading view show as well: the arrival at
+        // the server (#11537).
         if header.sent_at <= 0
             && let Some(at) = self.store()?.sent_at(local_id).map_err(store_error)?
         {
@@ -2067,11 +2058,11 @@ impl Core {
     }
 }
 
-/// So viele neue Funde der Serversuche bekommen ihren Körper gleich mit.
+/// This many new hits of the server search get their body right away.
 const SERVER_HITS_WITH_BODY: usize = 10;
 
-/// Suchzeilen des Speichers als Treffer der Oberfläche: Betreff und
-/// Ausschnitt mit Hervorhebung der gesuchten Wörter.
+/// The store's search rows as hits for the UI: subject and snippet with the
+/// searched words highlighted.
 fn search_hits(rows: Vec<mail_store::SearchRow>, query: &str) -> Vec<SearchHit> {
     let words = search::words(query);
     rows.into_iter()
@@ -2096,7 +2087,7 @@ fn search_hits(rows: Vec<mail_store::SearchRow>, query: &str) -> Vec<SearchHit> 
                 row: ThreadSummary {
                     thread_id: row.thread_key,
                     subject,
-                    // Beides setzt `Kern::mit_gegenueber`.
+                    // Both are set by `Core::with_correspondents`.
                     participants: Vec::new(),
                     sender_avatar: None,
                     preview: snippet.iter().map(|piece| piece.text.as_str()).collect(),
@@ -2119,9 +2110,9 @@ pub(crate) fn store_error(error: mail_store::StoreError) -> CoreError {
     }
 }
 
-/// Baut das Protokoll-Backend aus Verbindungsdaten und Geheimnis. Jeder
-/// Aufruf baut ein neues — die Wiederverwendung der Verbindung steckt im
-/// Backend selbst.
+/// Builds the protocol backend from connection settings and secret. Every
+/// call builds a new one — reusing the connection is the backend's own
+/// business.
 fn build_backend(
     protocol: MailProtocol,
     connection: &ConnectionSettings,
@@ -2150,9 +2141,9 @@ fn build_backend(
                 .clone()
                 .unwrap_or_else(|| connection.host.clone()),
             port: smtp_port,
-            // 465 ist implizites TLS, 587 STARTTLS (RFC 8314). Bietet der
-            // Server auf 587 kein STARTTLS an, ist das ein Fehler — einen
-            // Rückfall auf Klartext gibt es nicht.
+            // 465 is implicit TLS, 587 STARTTLS (RFC 8314). If the server
+            // offers no STARTTLS on 587, that is an error — there is no
+            // fallback to plain text.
             tls_mode: if smtp_port == 587 {
                 mail_proto::TlsMode::Starttls
             } else {
@@ -2163,9 +2154,9 @@ fn build_backend(
 
     match protocol {
         MailProtocol::Imap => {
-            // Der ungeprüfte Weg existiert nur mit `test-support` und
-            // steht deshalb hier als cfg, nicht als Feld am Konto: Ein
-            // Feld landete irgendwann als Haken in der Oberfläche.
+            // The unverified path exists only with `test-support` and is
+            // therefore a cfg here, not a field on the account: a field
+            // would end up as a checkbox in the UI at some point.
             #[cfg(feature = "test-support")]
             let backend = mail_proto::imap::ImapBackend::new_unverified(server_access);
             #[cfg(not(feature = "test-support"))]
@@ -2176,8 +2167,8 @@ fn build_backend(
             })
         }
         MailProtocol::Jmap => Box::new(mail_proto::jmap::JmapBackend::new(
-            // Ohne eigene Sitzungsadresse der Host selbst — JMAP findet
-            // den Rest über `/.well-known/jmap`.
+            // Without a session address of its own, the host itself — JMAP
+            // finds the rest via `/.well-known/jmap`.
             connection
                 .jmap_session
                 .clone()
@@ -2188,8 +2179,8 @@ fn build_backend(
     }
 }
 
-/// Ohne eigene Sitzungsadresse: der Server selbst, mit Port nur, wenn er
-/// nicht der übliche ist. Ein Port 0 (alte Konten ohne Angabe) zählt als 443.
+/// Without a session address of its own: the server itself, with a port
+/// only if it is not the usual one. Port 0 (old accounts without one) counts as 443.
 fn jmap_base(host: &str, port: u16) -> String {
     match port {
         0 | 443 => format!("https://{host}"),
@@ -2223,20 +2214,20 @@ fn as_info(row: AccountRow) -> AccountInfo {
             Some(reason) => Health::Broken {
                 reason: reason.to_owned(),
             },
-            // Noch nie verbunden — das ist kein Fehler, und die Oberfläche
-            // soll dafür kein rotes Zeichen setzen.
+            // Never connected yet — that is not an error, and the UI should
+            // not show a red sign for it.
             None => Health::Unknown,
         },
-        // Kommt aus dem Abgleich, Aufgabe #9864.
+        // Comes from the sync, task #9864.
         unread: 0,
     }
 }
 
-/// `<konto-id>/<pfad>` wieder auseinandernehmen.
+/// Take `<account-id>/<path>` apart again.
 ///
-/// Die Kontokennung ist eine UUID und enthält keinen Schrägstrich; ein
-/// Ordnerpfad darf einen enthalten. Deshalb wird beim ERSTEN getrennt und
-/// nicht beim letzten.
+/// The account id is a UUID and contains no slash; a folder path may
+/// contain one. That is why the split is at the FIRST one and not at the
+/// last.
 pub(crate) fn parse(folder_id: &str) -> Result<(String, String)> {
     folder_id
         .split_once('/')
@@ -2246,10 +2237,10 @@ pub(crate) fn parse(folder_id: &str) -> Result<(String, String)> {
         })
 }
 
-/// `<konto>/<pfad>/<kennung>` → (`<konto>/<pfad>`, kennung).
+/// `<account>/<path>/<id>` → (`<account>/<path>`, id).
 ///
-/// Von RECHTS trennen: Der Ordnerpfad darf Schrägstriche enthalten, die
-/// Serverkennung nicht — weder eine IMAP-UID noch eine JMAP-Id.
+/// Split from the RIGHT: the folder path may contain slashes, the server id
+/// may not — neither an IMAP UID nor a JMAP id.
 pub(crate) fn split_id(local_id: &str) -> Result<(String, String)> {
     local_id
         .rsplit_once('/')
@@ -2288,16 +2279,16 @@ fn listed_parent(folder: &mail_proto::Folder, listed: &[mail_proto::Folder]) -> 
     None
 }
 
-/// Die Rolle kommt aus SPECIAL-USE, nicht aus dem Namen — mit INBOX als
-/// einziger Ausnahme, denn die ist in RFC 3501 namentlich festgelegt.
+/// The role comes from SPECIAL-USE, not from the name — with INBOX as the
+/// only exception, because RFC 3501 fixes it by name.
 pub(crate) fn role(folders: &mail_proto::Folder) -> FolderRole {
     if folders.path.eq_ignore_ascii_case("INBOX") {
         return FolderRole::Inbox;
     }
 
     match folders.role.as_deref() {
-        // Bei JMAP ist der Pfad eine Mailbox-Id; der Eingang erkennt sich
-        // dort nur an der Rolle.
+        // With JMAP the path is a mailbox id; there the inbox can only be
+        // recognised by its role.
         Some("inbox") => FolderRole::Inbox,
         Some("sent") => FolderRole::Sent,
         Some("drafts") => FolderRole::Drafts,
@@ -2308,8 +2299,8 @@ pub(crate) fn role(folders: &mail_proto::Folder) -> FolderRole {
     }
 }
 
-/// Der Weg des Beobachters in den Kern. Hält den Kern nur schwach: Ist er
-/// weg, endet der Beobachter, statt ihn am Leben zu halten.
+/// The watcher's way into the core. Holds the core only weakly: if it is
+/// gone, the watcher ends instead of keeping it alive.
 struct CorePostOffice {
     core: std::sync::Weak<Core>,
     account_id: String,
@@ -2352,10 +2343,10 @@ impl watcher::PostOffice for CorePostOffice {
 
     async fn sync(&self, folder_id: &str) -> Result<()> {
         let core = self.core()?;
-        // Bei jedem Takt auch der Wecker: ohne Netz, solange nichts fällig
-        // ist. Scheitert er, darf das den Abgleich nicht aufhalten.
+        // On every tick the alarm clock as well: without network as long as
+        // nothing is due. If it fails, that must not hold up the sync.
         if let Err(error) = core.wake_snoozed(self.account_id.clone()).await {
-            tracing::debug!(%error, "Schlummer-Wecker");
+            tracing::debug!(%error, "snooze alarm");
         }
         core.sync(folder_id.to_owned()).await
     }
@@ -2366,8 +2357,8 @@ impl watcher::PostOffice for CorePostOffice {
             .store()?
             .synced_folders(&self.account_id)
             .map_err(store_error)?;
-        // „Gesendet“ gehört dazu, auch wenn ihn nie jemand geöffnet hat:
-        // Sonst fehlen in jedem Gespräch die eigenen Antworten.
+        // "Gesendet" belongs to them, even if nobody ever opened it:
+        // otherwise the own replies are missing from every thread.
         if let Some(sent) = core.new_mail_ledger.sent(&self.account_id)
             && !folders.contains(&sent)
         {
@@ -2379,8 +2370,8 @@ impl watcher::PostOffice for CorePostOffice {
 
 #[cfg(feature = "test-support")]
 impl Core {
-    /// Wie `beobachten`, mit eigenen Takten — für Tests, die nicht Minuten
-    /// warten wollen oder den Weg ohne Klingel prüfen.
+    /// Like `watch`, with intervals of its own — for tests that do not want
+    /// to wait minutes or that check the path without a notifier.
     pub async fn watch_with(
         self: Arc<Self>,
         account_id: String,
@@ -2403,9 +2394,9 @@ impl Core {
     }
 }
 
-/// Der Protokoll-Begriff der Datenbank ist eine Zeichenkette; hier wird sie
-/// wieder zum Typ. Steht hier und nicht in der Oberfläche, damit nicht jede
-/// der drei Plattformen ihre eigene Lesart erfindet.
+/// The database's notion of protocol is a string; here it becomes the type
+/// again. It is here and not in the UI, so that not each of the three
+/// platforms invents its own reading.
 pub fn protocol_from_text(text: &str) -> MailProtocol {
     MailProtocol::from_text(text)
 }
@@ -2419,9 +2410,9 @@ mod tests {
     use crate::account::TlsMode;
     use crate::event::Event;
 
-    /// Tresor für Tests. Nicht der echte Schlüsselbund: Ein Test, der in den
-    /// Schlüsselbund des Benutzers schreibt, hinterlässt dort Einträge und
-    /// scheitert auf jedem Rechner ohne laufenden Dienst.
+    /// Keyring for tests. Not the real keyring: a test that writes into the
+    /// user's keyring leaves entries there and fails on every machine
+    /// without a running service.
     #[derive(Default)]
     struct PocketKeyring {
         content: StdMutex<HashMap<String, String>>,
@@ -2443,9 +2434,9 @@ mod tests {
         }
     }
 
-    /// Ein Tresor, der sich weigert — für den Fall, der im Betrieb wirklich
-    /// vorkommt: kein Schlüsselbund-Dienst, oder der Benutzer bricht die
-    /// Freigabe ab.
+    /// A keyring that refuses — for the case that really happens in
+    /// production: no keyring service, or the user cancels the permission
+    /// prompt.
     struct StubbornKeyring;
 
     impl Keyring for StubbornKeyring {
@@ -2492,7 +2483,7 @@ mod tests {
     }
 
     fn core(keyring: Arc<dyn Keyring>) -> (Arc<Core>, tempfile::TempDir) {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = Core::new(
             CoreConfig {
                 data_dir: dir.path().to_string_lossy().into_owned(),
@@ -2500,7 +2491,7 @@ mod tests {
             keyring,
             Arc::new(Deaf),
         )
-        .expect("Kern");
+        .expect("core");
         (core, dir)
     }
 
@@ -2509,27 +2500,27 @@ mod tests {
         let keyring = Arc::new(PocketKeyring::default());
         let (core, _dir) = core(keyring.clone());
 
-        assert!(core.accounts().await.expect("leer").is_empty());
+        assert!(core.accounts().await.expect("empty").is_empty());
 
-        let id = core.create_account(draft()).await.expect("anlegen");
+        let id = core.create_account(draft()).await.expect("create");
 
-        let accounts = core.accounts().await.expect("auflisten");
+        let accounts = core.accounts().await.expect("list");
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].address, "post@beispiel.de");
-        // Noch nie verbunden ist kein Fehler.
+        // Never connected yet is not an error.
         assert_eq!(accounts[0].health, Health::Unknown);
 
-        // Beide Hälften finden wieder zusammen.
-        let (connection, secret) = core.server_access(&id).expect("Zugang");
+        // Both halves come together again.
+        let (connection, secret) = core.server_access(&id).expect("server access");
         assert_eq!(connection.host, "mail.beispiel.de");
         assert_eq!(connection.port, 993);
         assert_eq!(secret, "Streng-geheim-42");
 
-        core.remove_account(id.clone()).await.expect("entfernen");
-        assert!(core.accounts().await.expect("leer").is_empty());
+        core.remove_account(id.clone()).await.expect("remove");
+        assert!(core.accounts().await.expect("empty").is_empty());
         assert!(
-            keyring.read(keyring_id(&id)).expect("lesen").is_none(),
-            "Tresoreintrag blieb liegen"
+            keyring.read(keyring_id(&id)).expect("read").is_none(),
+            "keyring entry left behind"
         );
     }
 
@@ -2547,21 +2538,19 @@ mod tests {
     #[tokio::test]
     async fn edit_without_password_keeps_the_stored_one() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let id = core.create_account(draft()).await.expect("anlegen");
+        let id = core.create_account(draft()).await.expect("create");
 
-        let mut change = change_from(core.account_settings(id.clone()).await.expect("lesen"));
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
         change.label = "Büro".into();
         change.sender_name = Some("  Bastian Henneberg ".into());
         change.secret = Some(String::new());
-        core.edit_account(id.clone(), change)
-            .await
-            .expect("bearbeiten");
+        core.edit_account(id.clone(), change).await.expect("edit");
 
-        let after = core.account_settings(id.clone()).await.expect("lesen");
+        let after = core.account_settings(id.clone()).await.expect("read");
         assert_eq!(after.label, "Büro");
         assert_eq!(after.sender_name.as_deref(), Some("Bastian Henneberg"));
         assert_eq!(
-            core.server_access(&id).expect("Zugang").1,
+            core.server_access(&id).expect("server access").1,
             "Streng-geheim-42"
         );
     }
@@ -2569,58 +2558,52 @@ mod tests {
     #[tokio::test]
     async fn edit_with_password_replaces_it() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let id = core.create_account(draft()).await.expect("anlegen");
-        let mut change = change_from(core.account_settings(id.clone()).await.expect("lesen"));
+        let id = core.create_account(draft()).await.expect("create");
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
         change.secret = Some("Neu-99".into());
-        core.edit_account(id.clone(), change)
-            .await
-            .expect("bearbeiten");
-        assert_eq!(core.server_access(&id).expect("Zugang").1, "Neu-99");
+        core.edit_account(id.clone(), change).await.expect("edit");
+        assert_eq!(core.server_access(&id).expect("server access").1, "Neu-99");
     }
 
     #[tokio::test]
     async fn another_server_clears_the_contents_a_new_name_does_not() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let id = core.create_account(draft()).await.expect("anlegen");
+        let id = core.create_account(draft()).await.expect("create");
         let create_folder = || {
             core.store()
-                .expect("speicher")
+                .expect("store")
                 .save_folder(&format!("{id}/INBOX"), &id, "INBOX", '/')
-                .expect("ordner");
+                .expect("folder");
         };
         let folder_count = || -> i64 {
             core.store()
-                .expect("speicher")
+                .expect("store")
                 .connection()
                 .query_row(
                     "SELECT count(*) FROM ordner WHERE konto_id = ?1",
                     [&id],
                     |z| z.get(0),
                 )
-                .expect("zaehlen")
+                .expect("count")
         };
 
         create_folder();
-        let mut change = change_from(core.account_settings(id.clone()).await.expect("lesen"));
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
         change.label = "Umbenannt".into();
-        core.edit_account(id.clone(), change)
-            .await
-            .expect("bearbeiten");
-        assert_eq!(folder_count(), 1, "eine neue Beschriftung wirft nichts weg");
+        core.edit_account(id.clone(), change).await.expect("edit");
+        assert_eq!(folder_count(), 1, "a new label throws nothing away");
 
-        let mut change = change_from(core.account_settings(id.clone()).await.expect("lesen"));
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
         change.protocol = MailProtocol::Jmap;
-        core.edit_account(id.clone(), change)
-            .await
-            .expect("bearbeiten");
-        assert_eq!(folder_count(), 0, "IMAP-Kennungen gelten bei JMAP nicht");
+        core.edit_account(id.clone(), change).await.expect("edit");
+        assert_eq!(folder_count(), 0, "IMAP ids are not valid with JMAP");
     }
 
     #[tokio::test]
     async fn edit_without_address_is_rejected() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let id = core.create_account(draft()).await.expect("anlegen");
-        let mut change = change_from(core.account_settings(id.clone()).await.expect("lesen"));
+        let id = core.create_account(draft()).await.expect("create");
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
         change.address = "  ".into();
         assert!(matches!(
             core.edit_account(id, change).await,
@@ -2631,10 +2614,10 @@ mod tests {
     #[tokio::test]
     async fn too_large_attachments_never_reach_the_network() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let id = core.create_account(draft()).await.expect("anlegen");
-        // Kein Server antwortet für dieses Konto. Käme die Prüfung erst
-        // nach dem Verbinden, wäre der Fehler einer des Netzes oder der
-        // Anmeldung — nicht der Eingabe.
+        let id = core.create_account(draft()).await.expect("create");
+        // No server answers for this account. If the check came only after
+        // connecting, the error would be one of the network or the login —
+        // not of the input.
         let result = core
             .send(OutgoingMail {
                 account_id: id,
@@ -2661,15 +2644,15 @@ mod tests {
     #[tokio::test]
     async fn the_secret_is_not_in_the_database_file() {
         let (core, dir) = core(Arc::new(PocketKeyring::default()));
-        core.create_account(draft()).await.expect("anlegen");
+        core.create_account(draft()).await.expect("create");
 
-        // WAL abschliessen, sonst steckt der Inhalt noch im Begleitjournal
-        // und der Test prüft eine halbe Datei.
+        // Finish the WAL, otherwise the content is still in the side journal
+        // and the test checks half a file.
         drop(core);
 
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir.path()).expect("lesen") {
-            let path = entry.expect("Eintrag").path();
+        for entry in std::fs::read_dir(dir.path()).expect("read") {
+            let path = entry.expect("entry").path();
             let raw_data = std::fs::read(&path).unwrap_or_default();
             if raw_data
                 .windows(b"Streng-geheim-42".len())
@@ -2681,7 +2664,7 @@ mod tests {
 
         assert!(
             found.is_empty(),
-            "Das Passwort steht im Klartext auf der Platte: {found:?}"
+            "the password is on disk in plain text: {found:?}"
         );
     }
 
@@ -2690,11 +2673,11 @@ mod tests {
         let (core, _dir) = core(Arc::new(StubbornKeyring));
 
         let error = core.create_account(draft()).await;
-        assert!(error.is_err(), "Anlegen muss scheitern");
+        assert!(error.is_err(), "creating must fail");
 
         assert!(
-            core.accounts().await.expect("auflisten").is_empty(),
-            "Es bleibt ein Konto zurück, dessen Geheimnis nirgends liegt"
+            core.accounts().await.expect("list").is_empty(),
+            "an account is left behind whose secret is stored nowhere"
         );
     }
 
@@ -2713,27 +2696,27 @@ mod tests {
 
         let mut without = draft();
         without.label = String::new();
-        core.create_account(without).await.expect("anlegen");
+        core.create_account(without).await.expect("create");
 
-        let accounts = core.accounts().await.expect("auflisten");
+        let accounts = core.accounts().await.expect("list");
         assert_eq!(accounts[0].label, "post@beispiel.de");
     }
 
-    /// #11523: Abgelegtes HTML stammt vom Bereiniger zur Zeit des Abholens.
-    /// Hatte der einen Fehler, heilt das Öffnen die Mail aus der Rohfassung.
+    /// #11523: Stored HTML comes from the sanitizer at the time of fetching.
+    /// If that had a bug, opening heals the mail from the raw message.
     #[tokio::test]
     async fn thread_sanitizes_html_fresh_from_the_raw_message() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
         let mut without_network = draft();
         without_network.connection.host = "127.0.0.1".into();
         without_network.connection.port = 1;
-        let account = core.create_account(without_network).await.expect("anlegen");
+        let account = core.create_account(without_network).await.expect("create");
         let folders = format!("{account}/INBOX");
         {
-            let mut store = core.store().expect("Speicher");
+            let mut store = core.store().expect("store");
             store
                 .save_folder(&folders, &account, "INBOX", '/')
-                .expect("Ordner");
+                .expect("folder");
             let row = mail_store::MessageRow {
                 id: format!("{folders}/1"),
                 account_id: account.clone(),
@@ -2753,41 +2736,41 @@ mod tests {
                 has_attachment: false,
                 recipients: None,
             };
-            store.write_messages(&[row]).expect("schreiben");
+            store.write_messages(&[row]).expect("write");
             let raw = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
                        Content-Type: text/html; charset=utf-8\r\n\r\n\
                        <p>Davor</p><!-- chokes on web fonts --><p>Zustellung morgen</p>\r\n";
-            // So hat es der alte Bereiniger abgelegt: Kommentar ohne Ende.
+            // This is how the old sanitizer stored it: comment without an end.
             let old = "<p>Davor</p><!-- chokes><p>Zustellung morgen</p>";
             store
                 .write_body(&format!("{folders}/1"), None, Some(old), raw.as_bytes())
-                .expect("Körper");
+                .expect("body");
         }
         let thread = core
             .thread(folders.clone(), "t".into())
             .await
-            .expect("Gespräch");
+            .expect("thread");
         let crate::info::Body::Html { html, .. } = &thread[0].body else {
-            panic!("HTML erwartet");
+            panic!("HTML expected");
         };
         assert_eq!(html.trim(), "<p>Davor</p><p>Zustellung morgen</p>");
     }
 
-    /// Ohne Netz: Nur die genannte Nachricht wird gelesen, und genau ein
-    /// Auftrag wartet auf den Server.
+    /// Without network: only the named message becomes seen, and exactly one
+    /// job waits for the server.
     #[tokio::test]
     async fn one_message_seen_leaves_the_others_unread() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
         let mut without_network = draft();
         without_network.connection.host = "127.0.0.1".into();
         without_network.connection.port = 1;
-        let account = core.create_account(without_network).await.expect("anlegen");
+        let account = core.create_account(without_network).await.expect("create");
         let folders = format!("{account}/INBOX");
         {
-            let mut store = core.store().expect("Speicher");
+            let mut store = core.store().expect("store");
             store
                 .save_folder(&folders, &account, "INBOX", '/')
-                .expect("Ordner");
+                .expect("folder");
             let rows: Vec<_> = (0..3)
                 .map(|position| mail_store::MessageRow {
                     id: format!("{folders}/{position}"),
@@ -2809,11 +2792,11 @@ mod tests {
                     recipients: None,
                 })
                 .collect();
-            store.write_messages(&rows).expect("schreiben");
+            store.write_messages(&rows).expect("write");
             for row in &rows {
                 store
                     .write_body(&row.id, Some("Text"), None, b"")
-                    .expect("Körper");
+                    .expect("body");
             }
         }
 
@@ -2825,22 +2808,27 @@ mod tests {
                 true,
             )
         };
-        set("1").await.expect("lokal gilt es auch ohne Netz");
+        set("1")
+            .await
+            .expect("locally it applies even without network");
 
         let unread: Vec<bool> = core
             .thread(folders.clone(), "t".into())
             .await
-            .expect("Gespräch")
+            .expect("thread")
             .iter()
             .map(|message| message.unread)
             .collect();
         assert_eq!(unread, [true, false, true]);
-        assert_eq!(core.pending_jobs(account.clone()).await.expect("offen"), 1);
-        assert!(set("9").await.is_err(), "die gibt es in dem Gespräch nicht");
+        assert_eq!(core.pending_jobs(account.clone()).await.expect("open"), 1);
+        assert!(
+            set("9").await.is_err(),
+            "that one does not exist in the thread"
+        );
     }
 
-    /// Ein Postfach mit genau einer Mail. Zählt, wie oft sie geholt wurde,
-    /// und merkt sich, was verschickt wurde.
+    /// A mailbox with exactly one mail. Counts how often it was fetched, and
+    /// records what was sent.
     #[derive(Default)]
     struct OneMailServer {
         fetched: StdMutex<Vec<(String, String)>>,
@@ -2924,17 +2912,17 @@ mod tests {
         }
     }
 
-    /// Ein Kern, der eine Mail nur aus den Kopfzeilen kennt — abgeglichen,
-    /// nie geöffnet. Der Ordnerpfad trägt absichtlich einen Schrägstrich.
+    /// A core that knows a mail only from its headers — synced, never
+    /// opened. The folder path deliberately carries a slash.
     async fn unopened() -> (Arc<Core>, Arc<OneMailServer>, String, tempfile::TempDir) {
         let (core, dir) = core(Arc::new(PocketKeyring::default()));
-        let account = core.create_account(draft()).await.expect("anlegen");
+        let account = core.create_account(draft()).await.expect("create");
         let folders = format!("{account}/Kunden/Nord");
         {
-            let mut store = core.store().expect("Speicher");
+            let mut store = core.store().expect("store");
             store
                 .save_folder(&folders, &account, "Kunden/Nord", '/')
-                .expect("Ordner");
+                .expect("folder");
             store
                 .write_messages(&[mail_store::MessageRow {
                     id: format!("{folders}/7"),
@@ -2955,11 +2943,11 @@ mod tests {
                     has_attachment: true,
                     recipients: None,
                 }])
-                .expect("schreiben");
+                .expect("write");
         }
         let server = Arc::new(OneMailServer::default());
         core.saved_backends()
-            .expect("Verbindungen")
+            .expect("connections")
             .insert(account.clone(), server.clone());
         (core, server, account, dir)
     }
@@ -2974,20 +2962,20 @@ mod tests {
             "Am Montag.".into(),
         )
         .await
-        .expect("antworten, ohne vorher zu öffnen");
+        .expect("reply without opening first");
 
         assert_eq!(
             *server.fetched.lock().unwrap(),
             [("Kunden/Nord".to_owned(), "7".to_owned())],
-            "genau einmal geholt — danach liegt sie im Bestand"
+            "fetched exactly once — after that it is in the contents"
         );
         let mail = String::from_utf8_lossy(&server.sent.lock().unwrap()[0]).into_owned();
         assert!(mail.contains("In-Reply-To: <ziegel@beispiel.de>"), "{mail}");
-        // Antworten ist nicht Öffnen: Gelesen setzt der Kern dabei nichts.
+        // Replying is not opening: the core sets nothing to seen while doing it.
         let page = core
             .threads(format!("{account}/Kunden/Nord"), None, 10)
             .await
-            .expect("Liste");
+            .expect("list");
         assert!(page.rows[0].unread);
     }
 
@@ -3006,22 +2994,25 @@ mod tests {
             files: Vec::new(),
         })
         .await
-        .expect("weiterleiten");
+        .expect("forward");
         let mail = String::from_utf8_lossy(&server.sent.lock().unwrap()[0]).into_owned();
-        assert!(mail.contains("plan.pdf"), "der Anhang fehlt: {mail}");
+        assert!(
+            mail.contains("plan.pdf"),
+            "the attachment is missing: {mail}"
+        );
 
         let (core, _server, account, _dir) = unopened().await;
         let attachment = core
             .attachment(format!("{account}/Kunden/Nord/7/anhang/0"))
             .await
-            .expect("Anhang");
+            .expect("attachment");
         assert_eq!(attachment.content, b"PLAN");
     }
 
     #[tokio::test]
     async fn a_foreign_message_is_still_not_fetched() {
         let (core, server, account, _dir) = unopened().await;
-        let other = core.create_account(draft()).await.expect("anlegen");
+        let other = core.create_account(draft()).await.expect("create");
         let result = core
             .compose_template(
                 other,
@@ -3036,20 +3027,20 @@ mod tests {
         assert!(server.fetched.lock().unwrap().is_empty());
     }
 
-    /// Eine Nachricht im Eingang, mit Körper; `gesendet_am` wie beim
-    /// Abgleich (ohne `Date:` das Eingangsdatum des Servers).
+    /// One message in the inbox, with body; `sent_at` as in the sync
+    /// (without `Date:` the server's received date).
     async fn one_message(
         raw: &str,
         sent_at: i64,
     ) -> (Arc<Core>, String, String, tempfile::TempDir) {
         let (core, dir) = core(Arc::new(PocketKeyring::default()));
-        let account = core.create_account(draft()).await.expect("anlegen");
+        let account = core.create_account(draft()).await.expect("create");
         let folders = format!("{account}/INBOX");
         let id = format!("{folders}/1");
-        let mut store = core.store().expect("Speicher");
+        let mut store = core.store().expect("store");
         store
             .save_folder(&folders, &account, "INBOX", '/')
-            .expect("Ordner");
+            .expect("folder");
         store
             .write_messages(&[mail_store::MessageRow {
                 id: id.clone(),
@@ -3070,16 +3061,16 @@ mod tests {
                 has_attachment: false,
                 recipients: None,
             }])
-            .expect("schreiben");
+            .expect("write");
         store
             .write_body(&id, None, None, raw.as_bytes())
-            .expect("Körper");
+            .expect("body");
         drop(store);
         (core, account, id, dir)
     }
 
-    /// #11537: Fehlt `Date:`, nimmt das Zitat das Eingangsdatum wie die
-    /// Leseansicht — nicht den 01.01.1970. Mit `Date:` gilt weiter `Date:`.
+    /// #11537: If `Date:` is missing, the quote takes the received date like
+    /// the reading view — not 1970-01-01. With `Date:`, `Date:` still applies.
     #[tokio::test]
     async fn quote_without_date_takes_the_received_date() {
         const INBOX: i64 = 1_765_706_400_000;
@@ -3089,22 +3080,21 @@ mod tests {
         let template = core
             .compose_template(account, ComposeKind::Reply, Some(id))
             .await
-            .expect("Vorlage");
-        assert_eq!(template.quote.expect("Zitat").sent_at, INBOX);
+            .expect("template");
+        assert_eq!(template.quote.expect("quote").sent_at, INBOX);
 
         let with = format!("Date: Tue, 14 Nov 2023 22:13:20 +0000\r\n{without}");
         let (core, account, id, _dir) = one_message(&with, INBOX).await;
         let template = core
             .compose_template(account, ComposeKind::Reply, Some(id))
             .await
-            .expect("Vorlage");
-        assert_eq!(template.quote.expect("Zitat").sent_at, 1_700_000_000_000);
+            .expect("template");
+        assert_eq!(template.quote.expect("quote").sent_at, 1_700_000_000_000);
     }
 
-    /// #11537: Das Zitat einer Mail mit `javascript:`, `on*` und `<script>`
-    /// in einer Tabelle (bewahrter Block) trägt davon nichts — weder in der
-    /// Vorlage noch in der Mail, die daraus gebaut wird. Gewöhnliche
-    /// Verweise bleiben.
+    /// #11537: The quote of a mail with `javascript:`, `on*` and `<script>`
+    /// in a table (preserved block) carries none of it — neither in the
+    /// template nor in the mail built from it. Ordinary links stay.
     #[tokio::test]
     async fn quote_carries_nothing_executable() {
         let raw = "From: kunde@beispiel.de\r\nTo: ich@beispiel.de\r\nSubject: Angebot\r\n\
@@ -3122,13 +3112,13 @@ mod tests {
             let quote = core
                 .compose_template(account.clone(), kind, Some(id.clone()))
                 .await
-                .expect("Vorlage")
+                .expect("template")
                 .quote
-                .expect("Zitat");
+                .expect("quote");
             let Some(crate::compose_document::BlockKind::Preserved { html }) =
                 quote.document.blocks.first().map(|block| &block.kind)
             else {
-                panic!("Tabelle nicht bewahrt: {:?}", quote.document);
+                panic!("table not preserved: {:?}", quote.document);
             };
             let built = crate::compose_document::as_html(&quote.document);
             for html in [html.as_str(), built.as_str()] {
@@ -3140,25 +3130,25 @@ mod tests {
                     r#"href="https://beispiel.de/web""#,
                     r#"href="mailto:k@beispiel.de""#,
                 ] {
-                    assert!(html.contains(stays), "{kind:?}: {stays} fehlt in {html}");
+                    assert!(html.contains(stays), "{kind:?}: {stays} missing in {html}");
                 }
             }
         }
     }
 
-    /// Der Nachbau auf einem Gerät mit Bestand von vor dem Index: in
-    /// Stapeln, und ein abgebrochener Lauf (App beendet) setzt beim Rest an,
-    /// statt von vorn zu beginnen oder etwas doppelt zu machen.
+    /// The rebuild on a device with contents from before the index: in
+    /// batches, and an interrupted run (app ended) resumes with the rest
+    /// instead of starting from scratch or doing something twice.
     #[tokio::test]
     async fn search_is_filled_in_in_batches_and_resumably() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let account = core.create_account(draft()).await.expect("anlegen");
+        let account = core.create_account(draft()).await.expect("create");
         let folders = format!("{account}/INBOX");
         {
-            let mut store = core.store().expect("Speicher");
+            let mut store = core.store().expect("store");
             store
                 .save_folder(&folders, &account, "INBOX", '/')
-                .expect("Ordner");
+                .expect("folder");
             let rows: Vec<_> = (0..3)
                 .map(|position| mail_store::MessageRow {
                     id: format!("{folders}/{position}"),
@@ -3177,11 +3167,11 @@ mod tests {
                     seen: false,
                     flagged: false,
                     has_attachment: false,
-                    // Schon bekannt: Hier geht es um den Suchindex.
+                    // Already known: this is about the search index.
                     recipients: Some("[[],[]]".into()),
                 })
                 .collect();
-            store.write_messages(&rows).expect("schreiben");
+            store.write_messages(&rows).expect("write");
             for position in 0..3 {
                 let raw = format!(
                     "From: a@beispiel.de\r\nTo: Bauleitung <bau@firma.de>\r\n\
@@ -3194,13 +3184,13 @@ mod tests {
                         None,
                         raw.as_bytes(),
                     )
-                    .expect("Körper");
+                    .expect("body");
             }
-            // So steht es auf einem Gerät, das Fassung 5 gerade bekommt.
+            // This is the state on a device that is just getting version 5.
             store
                 .connection()
                 .execute("DELETE FROM suchtext", [])
-                .expect("leeren");
+                .expect("clear");
         }
         let hits = |word: &str| {
             let core = core.clone();
@@ -3209,35 +3199,35 @@ mod tests {
             async move {
                 core.search(account, word, 10)
                     .await
-                    .expect("suchen")
+                    .expect("search")
                     .hits
                     .len()
             }
         };
         assert_eq!(hits("mail").await, 0);
 
-        // Zwei Stapel à 2: erst Kopfzeilen …
-        assert_eq!(core.fill_in_search(2).await.expect("nachtragen"), 2);
-        // … hier „beendet" die App. Der nächste Start macht weiter:
-        assert_eq!(core.fill_in_search(2).await.expect("nachtragen"), 1);
-        assert_eq!(hits("mail").await, 3, "alle Kopfzeilen da");
-        assert_eq!(hits("ziegel").await, 0, "Texte noch nicht");
+        // Two batches of 2: first headers …
+        assert_eq!(core.fill_in_search(2).await.expect("fill in"), 2);
+        // … here the app "ends". The next start continues:
+        assert_eq!(core.fill_in_search(2).await.expect("fill in"), 1);
+        assert_eq!(hits("mail").await, 3, "all headers there");
+        assert_eq!(hits("ziegel").await, 0, "texts not yet");
 
-        assert_eq!(core.fill_in_search(2).await.expect("nachtragen"), 2);
+        assert_eq!(core.fill_in_search(2).await.expect("fill in"), 2);
         assert_eq!(hits("ziegel").await, 2);
-        assert_eq!(core.fill_in_search(2).await.expect("nachtragen"), 1);
-        assert_eq!(
-            core.fill_in_search(2).await.expect("nachtragen"),
-            0,
-            "fertig"
-        );
+        assert_eq!(core.fill_in_search(2).await.expect("fill in"), 1);
+        assert_eq!(core.fill_in_search(2).await.expect("fill in"), 0, "done");
         assert_eq!(hits("ziegel").await, 3);
-        assert_eq!(hits("bauleitung").await, 3, "Empfänger aus der Rohfassung");
+        assert_eq!(
+            hits("bauleitung").await,
+            3,
+            "recipients from the raw message"
+        );
 
         let result = core
             .search(account.clone(), "ziegel".into(), 10)
             .await
-            .expect("suchen");
+            .expect("search");
         assert!(result.local_only);
         assert_eq!(result.query, "ziegel");
         assert!(
@@ -3248,9 +3238,9 @@ mod tests {
         );
     }
 
-    /// Ein Server, dessen Suche in drei Ordnern dreierlei ergibt: INBOX hat
-    /// inzwischen eine andere UIDVALIDITY, „Archiv" liefert einen Fund,
-    /// „Kaputt" lehnt ab.
+    /// A server whose search yields three different things in three
+    /// folders: INBOX meanwhile has a different UIDVALIDITY, "Archiv"
+    /// returns a hit, "Kaputt" rejects.
     struct SearchServer;
 
     #[async_trait::async_trait]
@@ -3311,7 +3301,7 @@ mod tests {
             Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
         async fn raw_message(&self, path: &str, id: &str) -> mail_proto::Result<Vec<u8>> {
-            assert_eq!((path, id), ("Archiv", "8"), "nur der neue Fund");
+            assert_eq!((path, id), ("Archiv", "8"), "only the new hit");
             Ok(b"From: archiv@beispiel.de\r\nSubject: Alte Unterlagen\r\n\
                  Message-ID: <8@beispiel.de>\r\n\r\nIm Keller lag ein Kellerfund.\r\n"
                 .to_vec())
@@ -3362,23 +3352,23 @@ mod tests {
     #[tokio::test]
     async fn server_hits_land_in_the_local_search_except_for_a_foreign_epoch() {
         let (core, _dir) = core(Arc::new(PocketKeyring::default()));
-        let account = core.create_account(draft()).await.expect("anlegen");
+        let account = core.create_account(draft()).await.expect("create");
         let inbox = format!("{account}/INBOX");
         let archive = format!("{account}/Archiv");
         {
-            // Die INBOX kennt dieses Gerät mit einer anderen UIDVALIDITY:
-            // UID 3 dort ist eine andere Nachricht als die beim Server.
-            let store = core.store().expect("Speicher");
+            // This device knows the INBOX with a different UIDVALIDITY:
+            // UID 3 there is a different message than the one at the server.
+            let store = core.store().expect("store");
             store
                 .save_folder(&inbox, &account, "INBOX", '/')
-                .expect("Ordner");
-            store.save_uidvalidity(&inbox, 4).expect("merken");
+                .expect("folder");
+            store.save_uidvalidity(&inbox, 4).expect("save");
         }
 
         let result = core
             .search_at(&SearchServer, account.clone(), "Kellerfund".into(), 50)
             .await
-            .expect("suchen");
+            .expect("search");
 
         assert!(!result.local_only);
         assert_eq!(result.hits.len(), 1);
@@ -3388,20 +3378,20 @@ mod tests {
                 .snippet
                 .iter()
                 .any(|piece| piece.highlighted && piece.text == "Kellerfund"),
-            "Körper geholt: {:?}",
+            "body fetched: {:?}",
             result.hits[0].snippet
         );
         let mut not_searched = result.not_searched_folders.clone();
         not_searched.sort();
         assert_eq!(not_searched, [inbox.clone(), format!("{account}/Kaputt")]);
 
-        let store = core.store().expect("Speicher");
-        // Nichts in die INBOX geschrieben, ihre UIDVALIDITY nicht angetastet;
-        // die des Archivs gemerkt, damit der nächste Abgleich sie prüft.
+        let store = core.store().expect("store");
+        // Nothing written into the INBOX, its UIDVALIDITY not touched; the
+        // archive's saved, so that the next sync checks it.
         assert!(store.server_ids(&inbox).expect("INBOX").is_empty());
         assert_eq!(store.uidvalidity(&inbox).expect("INBOX"), Some(4));
-        assert_eq!(store.uidvalidity(&archive).expect("Archiv"), Some(9));
-        assert_eq!(store.server_ids(&archive).expect("Archiv"), ["8"]);
+        assert_eq!(store.uidvalidity(&archive).expect("archive"), Some(9));
+        assert_eq!(store.server_ids(&archive).expect("archive"), ["8"]);
     }
 }
 
@@ -3454,17 +3444,13 @@ mod sent_tests {
             "INBOX.Gesendet",
         ] {
             let list = [folders("INBOX", None), folders(name, None)];
-            assert_eq!(
-                find_sent(&list).as_deref(),
-                Some(name),
-                "nicht gefunden: {name}"
-            );
+            assert_eq!(find_sent(&list).as_deref(), Some(name), "not found: {name}");
         }
     }
 
     #[test]
     fn a_similar_name_does_not_count() {
-        // Sonst landet die Kopie im Ablageordner eines Kunden.
+        // Otherwise the copy ends up in a customer's filing folder.
         let list = [
             folders("INBOX", None),
             folders("Rechnungen gesendet 2024", None),
@@ -3499,7 +3485,7 @@ mod sent_tests {
             assert_eq!(
                 folder_with_role(&list, role).as_deref(),
                 Some(name),
-                "{name} nicht als {role} erkannt"
+                "{name} not recognised as {role}"
             );
         }
     }
@@ -3515,7 +3501,7 @@ mod sent_tests {
             folder_with_role(&gmail, "archive").as_deref(),
             Some("[Gmail]/Alle Nachrichten")
         );
-        // Ein echtes Archiv geht vor, und für andere Rollen gilt das nicht.
+        // A real archive takes precedence, and this does not apply to other roles.
         let with_archive = [folders("Alles", Some("all")), folders("Archiv", None)];
         assert_eq!(
             folder_with_role(&with_archive, "archive").as_deref(),
@@ -3528,15 +3514,15 @@ mod sent_tests {
     fn connection_settings_from_before_browser_login_stay_readable() {
         let old = r#"{"host":"h","port":993,"benutzer":"b","verschluesselung":"Tls",
             "jmap_sitzung":null,"anmeldeart":"Passwort","smtp_host":null,"smtp_port":null}"#;
-        let data: crate::ConnectionSettings = serde_json::from_str(old).expect("lesbar");
+        let data: crate::ConnectionSettings = serde_json::from_str(old).expect("readable");
         assert_eq!(data.provider, None);
     }
 
     #[test]
     fn a_similarly_named_folder_is_not_trash() {
-        // „Papierkorb 2024" ist ein Ablageordner. Wer ihn für den
-        // Papierkorb hält, wirft Post an eine Stelle, an der sie niemand
-        // sucht — und löscht sie beim Leeren mit.
+        // "Papierkorb 2024" is a filing folder. Whoever takes it for the
+        // trash throws mail to a place where nobody looks for it — and
+        // deletes it along with the rest when emptying.
         let list = [folders("INBOX", None), folders("Papierkorb 2024", None)];
         assert_eq!(folder_with_role(&list, "trash"), None);
     }

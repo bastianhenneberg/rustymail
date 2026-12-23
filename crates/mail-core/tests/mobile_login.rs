@@ -1,7 +1,7 @@
-//! Der Weg der Handys durch die Browser-Anmeldung: Lauscher aus dem Kern
-//! (`Rueckweg`), nachgeahmter Anbieter über `testanbieter.json` — so, wie der
-//! Testbau der Android- und der iOS-App ihn benutzt. Ohne Netz und ohne
-//! Postfach (Port 1 ist zu).
+//! The phones' path through the browser login: listener from the core
+//! (`LoopbackListener`), fake provider via `testanbieter.json` — the way the
+//! test build of the Android and the iOS app uses it. Without network and
+//! without a mailbox (port 1 is closed).
 
 mod support;
 
@@ -23,20 +23,23 @@ fn core(dir: &tempfile::TempDir) -> Arc<Core> {
         Arc::new(PocketKeyring::default()),
         Arc::new(Recorder::default()),
     )
-    .expect("Kern")
+    .expect("core")
 }
 
-/// Was der Browser tut: der Umleitung folgen, bis zum Lauscher.
+/// What the browser does: follow the redirect, up to the listener.
 async fn browser_returns(port: u16, query: &str) -> String {
     let mut stream = TcpStream::connect(("127.0.0.1", port))
         .await
-        .expect("Verbindung");
+        .expect("connection");
     stream
         .write_all(format!("GET /?{query} HTTP/1.1\r\nhost: localhost\r\n\r\n").as_bytes())
         .await
-        .expect("Anfrage");
+        .expect("request");
     let mut response = String::new();
-    stream.read_to_string(&mut response).await.expect("Antwort");
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("response");
     response
 }
 
@@ -44,7 +47,7 @@ async fn browser_returns(port: u16, query: &str) -> String {
 async fn microsoft_on_the_phone_with_the_test_provider_from_the_file() {
     let service = LoginService::new(|_| exchange(ADDRESS, "z1", "r1", 3600)).await;
     let base = service.address.trim_end_matches("/token").to_owned();
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     std::fs::write(
         dir.path().join("testanbieter.json"),
         format!(
@@ -52,10 +55,10 @@ async fn microsoft_on_the_phone_with_the_test_provider_from_the_file() {
                 "benutzer": "original"}}"#
         ),
     )
-    .expect("Datei");
+    .expect("file");
     let core = core(&dir);
 
-    let loopback = LoopbackListener::open(Some(BACK.into())).expect("Rückweg");
+    let loopback = LoopbackListener::open(Some(BACK.into())).expect("loopback listener");
     let port = loopback.port();
     let start = core
         .begin_login(
@@ -64,7 +67,7 @@ async fn microsoft_on_the_phone_with_the_test_provider_from_the_file() {
             None,
         )
         .await
-        .expect("begonnen");
+        .expect("started");
     assert!(
         start.address.starts_with(&format!("{base}/anmelden?")),
         "{}",
@@ -87,19 +90,22 @@ async fn microsoft_on_the_phone_with_the_test_provider_from_the_file() {
         response.contains(&format!("location: {BACK}\r\n")),
         "{response}"
     );
-    let callback = wait.await.expect("Aufgabe").expect("Rückkehr");
+    let callback = wait.await.expect("task").expect("callback");
 
-    let done = core.finish_login(callback).await.expect("angemeldet");
+    let done = core.finish_login(callback).await.expect("logged in");
     assert!(done.new);
     {
-        let requests = service.requests.lock().expect("Anfragen");
+        let requests = service.requests.lock().expect("requests");
         assert_eq!(
             requests[0]["redirect_uri"],
             format!("http://localhost:{port}")
         );
         assert_eq!(requests[0]["client_id"], "test-kennung");
     }
-    let account = core.account_settings(done.account_id).await.expect("Konto");
+    let account = core
+        .account_settings(done.account_id)
+        .await
+        .expect("account");
     assert_eq!(account.address, ADDRESS);
     assert_eq!(account.connection.provider, Some(Provider::Microsoft));
     assert_eq!(account.connection.username, "original");
@@ -108,9 +114,9 @@ async fn microsoft_on_the_phone_with_the_test_provider_from_the_file() {
 
 #[tokio::test]
 async fn without_a_file_the_real_provider_stays() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = core(&dir);
-    let loopback = LoopbackListener::open(None).expect("Rückweg");
+    let loopback = LoopbackListener::open(None).expect("loopback listener");
     let start = core
         .begin_login(
             Provider::Microsoft,
@@ -118,7 +124,7 @@ async fn without_a_file_the_real_provider_stays() {
             None,
         )
         .await
-        .expect("begonnen");
+        .expect("started");
     assert!(
         start
             .address
@@ -128,11 +134,11 @@ async fn without_a_file_the_real_provider_stays() {
     );
 }
 
-/// Der iOS-Oberflächentest kommt nicht ins Datenverzeichnis der App; er gibt
-/// die Angaben über `launchEnvironment` (`RUSTYMAIL_TESTANBIETER`) mit.
+/// The iOS UI test cannot reach the app's data directory; it passes the
+/// settings via `launchEnvironment` (`RUSTYMAIL_TESTANBIETER`).
 #[tokio::test]
 async fn the_settings_may_also_come_from_the_environment() {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = core(&dir);
     core.test_provider_from(
         dir.path(),
@@ -145,7 +151,7 @@ async fn the_settings_may_also_come_from_the_environment() {
     let start = core
         .begin_login(Provider::Google, "http://127.0.0.1:1".into(), None)
         .await
-        .expect("begonnen");
+        .expect("started");
     assert!(
         start.address.starts_with("http://127.0.0.1:4790/anmelden?"),
         "{}",

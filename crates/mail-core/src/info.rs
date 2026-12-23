@@ -1,13 +1,13 @@
-//! Die ViewModels — das, was über die Grenze nach draußen geht.
+//! The view models — what goes out across the boundary.
 //!
-//! Grobkörnig mit Absicht. Ein Kern, der `betreff(id)` und `absender(id)`
-//! einzeln anbietet, wird von der Oberfläche pro Zeile dreimal gerufen; bei
-//! 200 Zeilen sind das 600 Grenzübertritte für einen Bildschirm. Hier geht
-//! stattdessen die fertige Zeile raus.
+//! Coarse on purpose. A core that offers `subject(id)` and `sender(id)`
+//! separately gets called three times per row by the UI; with 200 rows that
+//! is 600 boundary crossings for one screen. Here the finished row goes out
+//! instead.
 //!
-//! Zeitpunkte sind Unix-Millisekunden (`i64`), keine Datumstypen: Swift und
-//! Kotlin haben eigene, und eine Zeitzone, die über die Grenze wandert, ist
-//! eine Fehlerquelle ohne Gegenwert.
+//! Timestamps are Unix milliseconds (`i64`), not date types: Swift and Kotlin
+//! have their own, and a time zone travelling across the boundary is a source
+//! of errors with nothing in return.
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -15,7 +15,7 @@ pub struct AccountInfo {
     pub id: String,
     pub label: String,
     pub address: String,
-    /// Der Name im „Von" ausgehender Mails, falls gesetzt.
+    /// The name in the "From" of outgoing mails, if set.
     pub sender_name: Option<String>,
     pub health: Health,
     pub unread: u32,
@@ -25,19 +25,19 @@ pub struct AccountInfo {
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Health {
     Good,
-    /// Erreichbar, aber mit Vorbehalt — etwa ein Token, das bald abläuft.
+    /// Reachable, but with a caveat — say a token that expires soon.
     Degraded {
         reason: String,
     },
     Broken {
         reason: String,
     },
-    /// Der Zugriff ist widerrufen oder verfallen (nur bei Anmeldung im
-    /// Browser). Warten hilft nicht: Die Oberfläche bietet „Neu anmelden" an.
+    /// Access was revoked or has lapsed (only with login in the browser).
+    /// Waiting does not help: the UI offers "Neu anmelden".
     LoginRequired {
         reason: String,
     },
-    /// Noch nie verbunden.
+    /// Never connected yet.
     Unknown,
 }
 
@@ -47,16 +47,16 @@ pub struct FolderInfo {
     pub id: String,
     pub path: String,
     pub label: String,
-    /// Posteingang, Gesendet, Papierkorb … — die Oberfläche soll Systemordner
-    /// nicht an deutschen Namen erraten müssen.
+    /// Inbox, Sent, Trash … — the UI should not have to guess system folders
+    /// from German names.
     pub role: FolderRole,
     pub total: u32,
     pub unread: u32,
-    /// Was der Server selbst über die Rolle sagt (SPECIAL-USE ohne
-    /// Rückstrich, JMAP `role`), roh — auch Rollen, die `rolle` nicht
-    /// kennt. Gmail hat kein Archiv, nur „Alle Nachrichten" (`all`): Dorthin
-    /// archiviert der Kern, und eine Oberfläche muss das sehen können
-    /// (`ordner_fuer_rolle`). `None`: Der Server nennt keine.
+    /// What the server itself says about the role (SPECIAL-USE without the
+    /// backslash, JMAP `role`), raw — including roles that `role` does not
+    /// know. Gmail has no archive, only "All Mail" (`all`): that is where the
+    /// core archives to, and a UI has to be able to see it
+    /// (`folder_for_role`). `None`: the server names none.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub server_role: Option<String>,
     /// The `id` of the folder this one sits in — always one in the same
@@ -76,18 +76,18 @@ pub enum FolderRole {
     Trash,
     Spam,
     Archive,
-    /// Der Ordner „Schlummern", den diese App für geschlummerte Gespräche
-    /// anlegt. Keine Rolle des Servers — erkannt am Namen.
+    /// The "Schlummern" folder this app creates for snoozed threads. Not a
+    /// server role — recognised by its name.
     Snoozed,
     Other,
 }
 
-/// Wie ein Ordner in der Oberfläche heißt. Systemordner heißen bei jedem
-/// Anbieter anders („INBOX“, „Sent Items“, „Gesendete Objekte“,
-/// „[Gmail]/Sent Mail“); die App nennt sie einheitlich nach ihrer Rolle.
-/// Nur eigene Ordner behalten ihre Beschriftung.
+/// What a folder is called in the UI. System folders are named differently
+/// at every provider ("INBOX", "Sent Items", "Gesendete Objekte",
+/// "[Gmail]/Sent Mail"); the app names them uniformly by their role. Only
+/// own folders keep their label.
 ///
-/// Im Kern, damit Desktop, Android und iOS dieselben Namen zeigen.
+/// In the core, so that desktop, Android and iOS show the same names.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn folder_display_name(role: FolderRole, label: String) -> String {
     match role {
@@ -108,9 +108,9 @@ pub fn folder_display_name(role: FolderRole, label: String) -> String {
 pub struct ThreadSummary {
     pub thread_id: String,
     pub subject: String,
-    /// Mit wem das Gespräch geführt wird, fertig zum Anzeigen: Namen, sonst
-    /// Adressen, der letzte zuerst und nie man selbst. Wo man der Absender
-    /// ist, eine Angabe „An: …“.
+    /// Who the thread is with, ready to display: names, otherwise addresses,
+    /// the latest first and never oneself. Where one is the sender, an entry
+    /// "An: …".
     pub participants: Vec<String>,
     pub preview: String,
     pub last_message_at: i64,
@@ -118,11 +118,11 @@ pub struct ThreadSummary {
     pub unread: bool,
     pub flagged: bool,
     pub has_attachment: bool,
-    /// Bis wann geschlummert, falls geschlummert.
+    /// Snoozed until when, if snoozed.
     pub snoozed_until: Option<i64>,
-    /// Der Kreis vor der Zeile: mit wem das Gespräch geführt wird. `None`,
-    /// solange das nicht bekannt ist — die Oberfläche zeigt dann einen Kreis
-    /// ohne Initialen, damit die Zeilen untereinander anfangen.
+    /// The circle in front of the row: who the thread is with. `None` as
+    /// long as that is not known — the UI then shows a circle without
+    /// initials, so that the rows start aligned below each other.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub sender_avatar: Option<crate::sender_avatar::SenderAvatar>,
 }
@@ -138,26 +138,24 @@ pub struct MessageInfo {
     pub cc: Vec<Address>,
     pub bcc: Vec<Address>,
     pub sent_at: i64,
-    /// Noch nicht gelesen — je Nachricht, nicht je Gespräch: Kommt in ein
-    /// offenes Gespräch eine neue, ist nur sie es.
+    /// Not read yet — per message, not per thread: if a new one arrives in
+    /// an open thread, only it is unread.
     pub unread: bool,
-    /// Der Textkörper, bereits aufbereitet: Inline-Bilder sind durch
-    /// `cid:`-Ersetzung auf lokale Kennungen umgeschrieben, nicht auf
-    /// Fremdadressen. Was nach aussen zeigt, zeigt nach aussen erst, wenn
-    /// die Person es erlaubt.
+    /// The text body, already prepared: inline images are rewritten by
+    /// `cid:` replacement to local ids, not to foreign addresses. Whatever
+    /// points outside only points outside once the person allows it.
     pub body: Body,
     pub attachments: Vec<AttachmentInfo>,
-    /// Vom Konto selbst geschickt — eine eigene Antwort aus „Gesendet“
-    /// oder eine Kopie an sich selbst.
+    /// Sent by the account itself — an own reply from "Gesendet" or a copy
+    /// to oneself.
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub from_me: bool,
-    /// Die Kennung (`id`) der Nachricht im selben Gespräch, auf die diese
-    /// antwortet (In-Reply-To). `None`, wenn sie dort nicht steht oder der
-    /// Kopf fehlt.
+    /// The id (`id`) of the message in the same thread that this one replies
+    /// to (In-Reply-To). `None` if it is not there or the header is missing.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub reply_to_id: Option<String>,
-    /// Was sich einklappen lässt, ohne etwas zu verschweigen — siehe
-    /// `faden.rs`. `None`, solange niemand gefaltet hat.
+    /// What can be folded away without hiding anything — see `thread.rs`.
+    /// `None` as long as nobody has folded.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub quote_fold: Option<crate::thread::QuoteFold>,
 }
@@ -172,20 +170,20 @@ pub struct Address {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Body {
-    /// Reiner Text. Immer vorhanden, notfalls aus dem HTML gewonnen.
+    /// Plain text. Always present, if need be derived from the HTML.
     Text { content: String },
-    /// Ein zerlegtes HTML-Dokument: eine flache Folge von Blöcken, die
-    /// jede Plattform mit ihren eigenen Mitteln zeichnet. Kein HTML mehr,
-    /// keine WebView — siehe `dokument.rs`.
+    /// A parsed HTML document: a flat sequence of blocks that each platform
+    /// paints with its own means. No HTML any more, no WebView — see
+    /// `document.rs`.
     Html {
         document: crate::document::MailDocument,
-        /// Reiner Text derselben Nachricht, für Vorschau und Suche.
+        /// Plain text of the same message, for preview and search.
         text_fallback: String,
-        /// Das **bereinigte** HTML für die Originalansicht (so, wie der
-        /// Absender die Mail gemeint hat). Ohne Skripte, Ereignis-Attribute,
-        /// Formulare und eingebettete Rahmen; fremde Adressen stehen noch
-        /// darin, geladen werden sie erst, wenn die Person es erlaubt — das
-        /// entscheidet die Oberfläche, nicht dieses Feld.
+        /// The **sanitized** HTML for the original view (the way the sender
+        /// meant the mail). Without scripts, event attributes, forms and
+        /// embedded frames; foreign addresses are still in it, they are
+        /// loaded only once the person allows it — the UI decides that, not
+        /// this field.
         html: String,
     },
 }
@@ -197,19 +195,19 @@ pub struct AttachmentInfo {
     pub file_name: String,
     pub media_type: String,
     pub size: u64,
-    /// Inline-Bilder stehen im Textkörper und gehören nicht in die
-    /// Anhangsliste darunter.
+    /// Inline images are in the text body and do not belong in the
+    /// attachment list below it.
     pub inline: bool,
-    /// Die Content-Id, auf die der Textkörper per `cid:` verweist.
+    /// The Content-Id the text body refers to with `cid:`.
     pub content_id: Option<String>,
 }
 
 impl MessageInfo {
-    /// Der darstellbare Text, egal welcher Teil vorliegt.
+    /// The displayable text, whichever part is present.
     ///
-    /// Steht hier und nicht in der Oberfläche: Sonst baut jede der drei
-    /// Plattformen die Fallunterscheidung nach, und eine davon vergisst den
-    /// HTML-Fall — bei Newslettern bliebe die Anzeige dort leer.
+    /// It is here and not in the UI: otherwise each of the three platforms
+    /// rebuilds the case distinction, and one of them forgets the HTML case
+    /// — for newsletters the display there would stay empty.
     pub fn body_text(&self) -> String {
         match &self.body {
             Body::Text { content } => content.clone(),
@@ -218,23 +216,22 @@ impl MessageInfo {
     }
 }
 
-/// Eine Seite Gesprächszeilen samt Marke für die nächste. Keine Seitenzahlen:
-/// IMAP-Ordner verändern sich unter der Hand, eine Marke überlebt das.
+/// One page of thread rows together with the cursor for the next. No page
+/// numbers: IMAP folders change underhand, a cursor survives that.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ThreadPage {
     pub rows: Vec<ThreadSummary>,
     pub next_cursor: Option<String>,
-    /// Beim Server können ältere Mails liegen, die nicht auf diesem Gerät
-    /// sind. „Älteste zuerst“ und jeder Filter kennen sie nicht — die
-    /// Oberfläche sagt das dazu.
+    /// The server may hold older mails that are not on this device.
+    /// "Älteste zuerst" and every filter do not know them — the UI says so.
     #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub older_at_server: bool,
 }
 
-/// Ein Stück Text, hervorgehoben oder nicht. Eine Zeile mit Treffern ist
-/// eine Folge solcher Stücke — keine Zeichenpositionen, weil Rust, Swift und
-/// Kotlin Zeichen verschieden zählen.
+/// A piece of text, highlighted or not. A line with hits is a sequence of
+/// such pieces — no character positions, because Rust, Swift and Kotlin
+/// count characters differently.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct TextPiece {
@@ -242,41 +239,41 @@ pub struct TextPiece {
     pub highlighted: bool,
 }
 
-/// Ein Gespräch, das die Suche gefunden hat, in dem Ordner, in dem es liegt.
+/// A thread the search found, in the folder it sits in.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SearchHit {
-    /// Damit wird das Gespräch geöffnet (`Kern::gespraech`).
+    /// This opens the thread (`Core::thread`).
     pub folder_id: String,
-    /// Für den Ordner-Hinweis an der Zeile. Die Beschriftung kennt die
-    /// Oberfläche aus ihrer Ordnerliste.
+    /// For the folder hint on the row. The UI knows the label from its
+    /// folder list.
     pub folder_path: String,
-    /// Die Zeile wie in der Gesprächsliste; `betreff` ist der Betreff der
-    /// neuesten PASSENDEN Nachricht, `vorschau` der Ausschnitt als Text.
+    /// The row as in the thread list; `subject` is the subject of the newest
+    /// MATCHING message, `preview` the snippet as text.
     pub row: ThreadSummary,
-    /// Derselbe Betreff mit Hervorhebung.
+    /// The same subject with highlighting.
     pub subject: Vec<TextPiece>,
-    /// Ein Ausschnitt des Textes um den ersten Treffer, mit Hervorhebung.
-    /// Leer, solange der Körper der Nachricht nicht geholt ist.
+    /// A snippet of the text around the first hit, with highlighting. Empty
+    /// as long as the body of the message has not been fetched.
     pub snippet: Vec<TextPiece>,
 }
 
-/// Das Ergebnis einer Suche.
+/// The result of a search.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SearchResult {
-    /// Die Eingabe, auf die das hier antwortet. Eine Oberfläche, die bei
-    /// jedem Tastendruck sucht, bekommt Antworten in beliebiger Reihenfolge
-    /// zurück und verwirft die, die nicht mehr zur Eingabe passen.
+    /// The input this answers. A UI that searches on every keystroke gets
+    /// answers back in any order and discards those that no longer match
+    /// the input.
     pub query: String,
     pub hits: Vec<SearchHit>,
-    /// Nur der eigene Bestand ist durchsucht (`Kern::suchen`). Mails, die
-    /// nie abgeglichen wurden, fehlen; die findet `Kern::suchen_auf_server`,
-    /// und dessen Ergebnis trägt hier `false`.
+    /// Only the own contents were searched (`Core::search`). Mails that were
+    /// never synced are missing; `Core::search_on_server` finds those, and
+    /// its result carries `false` here.
     pub local_only: bool,
-    /// Ordner (Kennungen wie in der Ordnerliste), in denen die Suche beim
-    /// Server nicht ging — der Server hat abgelehnt, oder der Ordner muss
-    /// erst abgeglichen werden. Leer bei der lokalen Suche.
+    /// Folders (ids as in the folder list) where the search at the server
+    /// did not work — the server refused, or the folder has to be synced
+    /// first. Empty for the local search.
     pub not_searched_folders: Vec<String>,
 }
 

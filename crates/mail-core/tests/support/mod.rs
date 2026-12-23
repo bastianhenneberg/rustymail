@@ -1,4 +1,4 @@
-//! Ein nachgeahmter Anmeldedienst und ein Tresor für die OAuth-Tests.
+//! A fake login service and a keyring for the OAuth tests.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -16,20 +16,20 @@ pub struct PocketKeyring(pub Mutex<HashMap<String, String>>);
 
 impl PocketKeyring {
     pub fn content(&self) -> Vec<String> {
-        self.0.lock().expect("Tresor").values().cloned().collect()
+        self.0.lock().expect("keyring").values().cloned().collect()
     }
 }
 
 impl Keyring for PocketKeyring {
     fn read(&self, id: String) -> Result<Option<String>> {
-        Ok(self.0.lock().expect("Tresor").get(&id).cloned())
+        Ok(self.0.lock().expect("keyring").get(&id).cloned())
     }
     fn write(&self, id: String, secret: String) -> Result<()> {
-        self.0.lock().expect("Tresor").insert(id, secret);
+        self.0.lock().expect("keyring").insert(id, secret);
         Ok(())
     }
     fn delete(&self, id: String) -> Result<()> {
-        self.0.lock().expect("Tresor").remove(&id);
+        self.0.lock().expect("keyring").remove(&id);
         Ok(())
     }
 }
@@ -39,14 +39,14 @@ pub struct Recorder(pub Mutex<Vec<Event>>);
 
 impl EventListener for Recorder {
     fn on_event(&self, event: Event) {
-        self.0.lock().expect("Merker").push(event);
+        self.0.lock().expect("recorder").push(event);
     }
 }
 
 pub type Form = HashMap<String, String>;
 type Rule = dyn Fn(&Form) -> (u16, Value) + Send + Sync;
 
-/// Ein Token-Endpunkt auf dem eigenen Rechner.
+/// A token endpoint on this machine.
 pub struct LoginService {
     pub address: String,
     pub requests: Arc<Mutex<Vec<Form>>>,
@@ -56,7 +56,7 @@ pub struct LoginService {
 impl LoginService {
     pub async fn new(rule: impl Fn(&Form) -> (u16, Value) + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-        let address = format!("http://{}/token", listener.local_addr().expect("Adresse"));
+        let address = format!("http://{}/token", listener.local_addr().expect("address"));
         let requests: Arc<Mutex<Vec<Form>>> = Arc::default();
         let rule: Arc<Mutex<Box<Rule>>> = Arc::new(Mutex::new(Box::new(rule)));
         let (save, reply) = (requests.clone(), rule.clone());
@@ -86,8 +86,8 @@ impl LoginService {
                     }
                 };
                 let form = form(&body);
-                save.lock().expect("Anfragen").push(form.clone());
-                let (status, json) = reply.lock().expect("Regel")(&form);
+                save.lock().expect("requests").push(form.clone());
+                let (status, json) = reply.lock().expect("rule")(&form);
                 let json = json.to_string();
                 let _ = stream
                     .write_all(
@@ -109,20 +109,20 @@ impl LoginService {
     }
 
     pub fn change(&self, rule: impl Fn(&Form) -> (u16, Value) + Send + Sync + 'static) {
-        *self.rule.lock().expect("Regel") = Box::new(rule);
+        *self.rule.lock().expect("rule") = Box::new(rule);
     }
 
     pub fn count(&self, grant_type: &str) -> usize {
         self.requests
             .lock()
-            .expect("Anfragen")
+            .expect("requests")
             .iter()
             .filter(|form| form["grant_type"] == grant_type)
             .count()
     }
 }
 
-/// `a=b&c=d` samt Prozent-Kodierung lesen.
+/// Read `a=b&c=d` including percent-encoding.
 pub fn form(text: &str) -> Form {
     let decode = |text: &str| {
         let bytes = text.as_bytes();
@@ -147,7 +147,7 @@ pub fn form(text: &str) -> Form {
         .collect()
 }
 
-/// Base64url ohne Auffüllung — für das `id_token`.
+/// Base64url without padding — for the `id_token`.
 fn base64url(bytes: &[u8]) -> String {
     const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut text = String::new();
@@ -167,7 +167,7 @@ pub fn id_token(address: &str) -> String {
     format!("e30.{}.x", base64url(details.as_bytes()))
 }
 
-/// Eine vollständige Antwort auf den Code-Tausch.
+/// A complete response to the code exchange.
 pub fn exchange(address: &str, access: &str, refresh: &str, valid_for: u64) -> (u16, Value) {
     (
         200,
@@ -186,10 +186,10 @@ pub struct Setup {
     pub dir: tempfile::TempDir,
 }
 
-/// Ein Kern, bei dem „Google" der nachgeahmte Dienst ist und das Postfach
-/// auf `imap`/`smtp` auf diesem Rechner liegt.
+/// A core where "Google" is the fake service and the mailbox
+/// is at `imap`/`smtp` on this machine.
 pub async fn setup(service: LoginService, username: Option<&str>, imap: u16, smtp: u16) -> Setup {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let keyring = Arc::new(PocketKeyring::default());
     let recorder = Arc::new(Recorder::default());
     let core = Core::new(
@@ -199,7 +199,7 @@ pub async fn setup(service: LoginService, username: Option<&str>, imap: u16, smt
         keyring.clone(),
         recorder.clone(),
     )
-    .expect("Kern");
+    .expect("core");
     core.replace_provider(Provider::Google, |profile| {
         profile.oauth.id = "test-kennung".into();
         profile.oauth.secret = Some("test-geheimnis".into());
@@ -208,7 +208,7 @@ pub async fn setup(service: LoginService, username: Option<&str>, imap: u16, smt
         profile.smtp = ("localhost".into(), smtp);
         profile.username = username.map(str::to_owned);
     })
-    .expect("Ersatz");
+    .expect("replacement");
     Setup {
         core,
         keyring,
@@ -219,7 +219,7 @@ pub async fn setup(service: LoginService, username: Option<&str>, imap: u16, smt
 }
 
 impl Setup {
-    /// Anfang, Browser und Ende in einem. Der „Browser" stimmt sofort zu.
+    /// Begin, browser and finish in one. The "browser" consents at once.
     pub async fn log_in(&self, account_id: Option<String>) -> Result<mail_core::LoginResult> {
         let start = self
             .core
@@ -238,17 +238,17 @@ impl Setup {
     }
 }
 
-/// Leitet durch und zählt, was der Server schickt.
+/// Passes through and counts what the server sends.
 pub async fn counting_stream(target: u16) -> (u16, Arc<AtomicU64>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binden");
-    let here = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let here = listener.local_addr().expect("address").port();
     let counter = Arc::new(AtomicU64::new(0));
     let sum = counter.clone();
     tokio::spawn(async move {
         while let Ok((customer, _)) = listener.accept().await {
             let server = TcpStream::connect(("127.0.0.1", target))
                 .await
-                .expect("Ziel");
+                .expect("target");
             let (mut from_client, mut to_client) = customer.into_split();
             let (mut from_server, mut to_server) = server.into_split();
             tokio::spawn(async move { tokio::io::copy(&mut from_client, &mut to_server).await });

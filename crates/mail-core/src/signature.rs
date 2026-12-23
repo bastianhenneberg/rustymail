@@ -1,23 +1,23 @@
-//! HTML-Signaturen mit Bildern, je Konto (#11448).
+//! HTML signatures with images, per account (#11448).
 //!
-//! Wer eine HTML-Signatur hat, hat sie meist schon als HTML — aus Outlook,
-//! vom Webdesigner, aus einem Generator. Deshalb gibt es hier keinen Editor,
-//! sondern drei Wege hinein: HTML einsetzen, ein Bild einfügen, fremde Bilder
-//! einmal holen und einbetten.
+//! Whoever has an HTML signature usually already has it as HTML — from Outlook,
+//! from the web designer, from a generator. That is why there is no editor here,
+//! but three ways in: paste HTML, insert an image, fetch remote images
+//! once and embed them.
 //!
-//! **Bereinigt wird beim Speichern**, mit demselben Riegel wie beim Lesen
-//! (`koerper::bereinigen`), und darüber hinaus, was in einer Signatur nichts
-//! verloren hat, weil sie in fremde Mails eingesetzt wird:
-//! - `<style>`-Blöcke: Sie gälten für die ganze Mail, nicht nur für die
-//!   Signatur, und Gmail wirft sie ohnehin teils weg. Was zählt, steht in
-//!   den `style`-Attributen — so bauen Generatoren Signaturen.
-//! - `url(…)` auf fremde Server (externes CSS, Hintergrundbilder).
-//! - Kommentare, also auch Outlooks `<!--[if mso]>`-Weichen.
-//! - `<head>`, `<title>`, der Rahmen eines ganzen Dokuments.
+//! **Sanitized on save**, with the same bar as when reading
+//! (`body::sanitize`), and beyond that, whatever has no place in a signature
+//! because it is inserted into other mails:
+//! - `<style>` blocks: they would apply to the whole mail, not only to the
+//!   signature, and Gmail partly throws them away anyway. What counts is in
+//!   the `style` attributes — that is how generators build signatures.
+//! - `url(…)` to remote servers (external CSS, background images).
+//! - Comments, and so also Outlook's `<!--[if mso]>` switches.
+//! - `<head>`, `<title>`, the frame of a whole document.
 //!
-//! **Bilder liegen beim Konto** (`signatur_bilder`) und stehen im HTML nur als
-//! `cid:`. Beim Versand gehen sie als `multipart/related` mit — fremde Bilder
-//! blockieren die meisten Empfänger, eingebettete nicht.
+//! **Images live with the account** (`signatur_bilder`) and appear in the HTML only as
+//! `cid:`. When sending they go along as `multipart/related` — remote images
+//! are blocked by most recipients, embedded ones are not.
 
 use std::collections::HashSet;
 
@@ -29,75 +29,75 @@ use crate::core::{Core, store_error};
 use crate::document::{self, Block};
 use crate::error::{CoreError, Result};
 
-/// Höchstens so groß darf ein einzelnes Bild der Signatur sein. Eine
-/// Signatur geht mit jeder Mail mit; ein Logo braucht selten mehr als 50 KB.
+/// A single image of the signature may be at most this large. A
+/// signature goes along with every mail; a logo rarely needs more than 50 KB.
 pub const SIGNATURE_IMAGE_MAX: usize = 1024 * 1024;
 
-/// Höchstens so viele Pixel breit oder hoch. Ein Logo für Retina-Schirme
-/// hat 600–800; was darüber liegt, ist ein Foto, das niemand verkleinert hat.
+/// At most this many pixels wide or high. A logo for Retina screens
+/// has 600–800; anything above that is a photo nobody has scaled down.
 pub const SIGNATURE_IMAGE_PIXELS_MAX: u32 = 2000;
 
-/// So breit wird ein Bild höchstens angezeigt. Breitere Bilder (Retina-Logos)
-/// bekommen eine Breitenangabe, damit Outlook sie nicht in voller Größe zeigt.
+/// An image is shown at most this wide. Wider images (Retina logos)
+/// get a width attribute, so that Outlook does not show them at full size.
 const MAX_DISPLAY_WIDTH: u32 = 600;
 
-/// Mehr HTML braucht keine Signatur. Was darüber liegt, ist ein Newsletter
-/// oder eingefügtes Base64, das zu groß war.
+/// No signature needs more HTML. Anything above that is a newsletter
+/// or pasted Base64 that was too large.
 const HTML_MAX: usize = 256 * 1024;
 
-/// Damit erkennt der Kern eine eigene Signatur in einer Mail wieder (Entwurf
-/// beim Server wieder öffnen). Steht am Element, das die Signatur umschließt.
+/// With this the core recognises its own signature in a mail again (reopening a
+/// draft from the server). It sits on the element that wraps the signature.
 pub(crate) const MARKER: &str = "data-rustymail-signatur";
 
-/// So beginnen die Content-IDs der Signaturbilder. Beim Wiederöffnen eines
-/// Entwurfs sind sie keine Anhänge.
+/// The Content-IDs of signature images start like this. When a
+/// draft is reopened they are not attachments.
 pub(crate) const CID_PREFIX: &str = "signatur.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum SignatureKind {
-    /// Klartext, steht im Text der Mail mit dem Trenner „-- ".
+    /// Plain text, sits in the text of the mail with the delimiter "-- ".
     Text,
-    /// HTML mit eingebetteten Bildern. Steht nicht im Text, sondern wird beim
-    /// Bauen der Mail eingesetzt.
+    /// HTML with embedded images. Not in the text, but inserted when
+    /// the mail is built.
     Html,
 }
 
-/// Ein Bild der HTML-Signatur.
+/// An image of the HTML signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SignatureImage {
-    /// Ohne spitze Klammern, so wie es im HTML nach `cid:` steht.
+    /// Without angle brackets, as it appears in the HTML after `cid:`.
     pub content_id: String,
     pub file_name: String,
     pub media_type: String,
     pub content: Vec<u8>,
 }
 
-/// Die Signatur eines Kontos, wie die Einstellungen sie zeigen.
+/// The signature of an account, as the settings show it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Signature {
-    /// Welche gilt.
+    /// Which one applies.
     pub kind: SignatureKind,
-    /// Die Klartext-Signatur, ohne Trenner. Bleibt erhalten, wenn auf HTML
-    /// umgestellt wird.
+    /// The plain-text signature, without delimiter. Is kept when switching
+    /// to HTML.
     pub text: Option<String>,
-    /// Die HTML-Signatur, bereinigt; Bilder als `cid:`.
+    /// The HTML signature, sanitized; images as `cid:`.
     pub html: Option<String>,
-    /// Die Bilder, auf die `html` zeigt. Für die Vorschau.
+    /// The images `html` points to. For the preview.
     pub images: Vec<SignatureImage>,
-    /// So steht die HTML-Signatur im Textteil der Mail.
+    /// This is how the HTML signature appears in the text part of the mail.
     pub text_version: String,
-    /// Bilder, die noch von einem fremden Server kommen.
-    /// `Kern::signatur_bilder_uebernehmen` bettet sie ein.
+    /// Images that still come from a remote server.
+    /// `Core::adopt_signature_images` embeds them.
     pub remote_images: u32,
-    /// Was beim letzten Ändern geschah und die Person wissen sollte: was die
-    /// Bereinigung entfernt hat, welches Bild nicht kam.
+    /// What happened at the last change that the person should know: what the
+    /// sanitizing removed, which image did not arrive.
     pub hints: Vec<String>,
 }
 
-/// Was beim Bauen einer Mail eingesetzt wird.
+/// What is inserted when a mail is built.
 #[derive(Debug, Clone)]
 pub(crate) struct SignaturePart {
     pub html: String,
@@ -107,12 +107,12 @@ pub(crate) struct SignaturePart {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Die Signatur eines Kontos — Text, HTML und Bilder.
+    /// The signature of an account — text, HTML and images.
     pub async fn signature(&self, account_id: String) -> Result<Signature> {
         self.read_signature(&account_id, Vec::new())
     }
 
-    /// Stellt um, welche Signatur gilt. Die andere bleibt gespeichert.
+    /// Switches which signature applies. The other one stays stored.
     pub async fn set_signature_kind(
         &self,
         account_id: String,
@@ -128,16 +128,16 @@ impl Core {
         self.read_signature(&account_id, Vec::new())
     }
 
-    /// Setzt die HTML-Signatur und stellt das Konto auf HTML.
+    /// Sets the HTML signature and switches the account to HTML.
     ///
-    /// Das HTML wird bereinigt. Eingebettete `data:`-Bilder (so fügen
-    /// Generatoren und Outlook sie oft ein) werden zu Bildern der Signatur;
-    /// Bilder, die schon da waren und weiter benutzt werden, bleiben. Fremde
-    /// Bilder (`http…`) bleiben fremd, bis `signatur_bilder_uebernehmen`.
+    /// The HTML is sanitized. Embedded `data:` images (that is how
+    /// generators and Outlook often insert them) become images of the signature;
+    /// images that were already there and are still used stay. Remote
+    /// images (`http…`) stay remote until `adopt_signature_images`.
     pub async fn set_html_signature(&self, account_id: String, html: String) -> Result<Signature> {
         if html.len() > HTML_MAX * 8 {
-            // Grob vorab: Base64-Bilder blähen das Eingefügte auf, deshalb
-            // erst nach dem Herauslösen genau prüfen.
+            // Rough check up front: Base64 images bloat what was pasted, so
+            // check precisely only after extracting them.
             return Err(CoreError::InvalidInput {
                 reason: "Das HTML ist zu groß für eine Signatur.".into(),
             });
@@ -167,10 +167,10 @@ impl Core {
         self.read_signature(&account_id, hints)
     }
 
-    /// Speichert die Signatur aus dem Editor (#11452) und stellt das Konto
-    /// auf HTML. `bilder` sind Bilder, die im Editor neu eingefügt wurden
-    /// (`schreibdokument::bild_vorbereiten`); die schon gespeicherten bleiben,
-    /// solange das Dokument auf sie zeigt.
+    /// Saves the signature from the editor (#11452) and switches the account
+    /// to HTML. `images` are images newly inserted in the editor
+    /// (`compose_document::prepare_image`); the ones already stored stay
+    /// as long as the document points to them.
     pub async fn set_signature_document(
         &self,
         account_id: String,
@@ -213,13 +213,13 @@ impl Core {
             });
         }
         let images = existing.into_iter().chain(new_ones).collect();
-        // Stellt das Konto zugleich auf HTML.
+        // Also switches the account to HTML.
         self.write_html_and_images(&account_id, &clean_name, images)?;
         self.read_signature(&account_id, hints)
     }
 
-    /// Wie neue Mails des Kontos beginnen: formatiert (`true`) oder als
-    /// reiner Text. Gilt für die nächste Schreibvorlage.
+    /// How new mails of the account start: formatted (`true`) or as
+    /// plain text. Applies to the next compose template.
     pub async fn set_compose_format(&self, account_id: String, formatted: bool) -> Result<()> {
         let present = self
             .store()?
@@ -235,8 +235,8 @@ impl Core {
         self.read_compose_format(&account_id)
     }
 
-    /// Fügt ein Bild am Ende der HTML-Signatur ein und stellt das Konto auf
-    /// HTML. Nur PNG, JPEG und GIF — die zeigen alle Mailprogramme.
+    /// Inserts an image at the end of the HTML signature and switches the account to
+    /// HTML. Only PNG, JPEG and GIF — all mail programs show those.
     pub async fn insert_signature_image(
         &self,
         account_id: String,
@@ -266,10 +266,10 @@ impl Core {
         self.read_signature(&account_id, Vec::new())
     }
 
-    /// Holt die Bilder, die die HTML-Signatur noch von fremden Servern lädt,
-    /// einmal und bettet sie ein. Viele Empfänger blockieren fremde Bilder;
-    /// eingebettete zeigen sie. Was nicht kommt oder nicht taugt, bleibt
-    /// fremd und steht in `hinweise`.
+    /// Fetches the images that the HTML signature still loads from remote servers
+    /// once and embeds them. Many recipients block remote images;
+    /// embedded ones they show. Whatever does not arrive or is no good stays
+    /// remote and is listed in `hints`.
     pub async fn adopt_signature_images(&self, account_id: String) -> Result<Signature> {
         let row = self
             .store()?
@@ -356,8 +356,8 @@ impl Core {
             .collect())
     }
 
-    /// Schreibt HTML und Bilder. Bilder, auf die das HTML nicht (mehr)
-    /// zeigt, fallen weg — sonst wüchse die Tabelle mit jedem Einfügen.
+    /// Writes HTML and images. Images the HTML does not point to (any more)
+    /// are dropped — otherwise the table would grow with every insertion.
     fn write_html_and_images(
         &self,
         account_id: &str,
@@ -396,8 +396,8 @@ impl Core {
         Ok(signature_from(row, images, hints))
     }
 
-    /// Was beim Bauen einer Mail eingesetzt wird: die HTML-Signatur des
-    /// Kontos, wenn sie gilt, nicht leer ist und die Mail sie haben soll.
+    /// What is inserted when a mail is built: the HTML signature of the
+    /// account, if it applies, is not empty and the mail is to have it.
     pub(crate) fn signature_part(
         &self,
         account_id: &str,
@@ -472,8 +472,8 @@ fn new_content_id() -> String {
     format!("{CID_PREFIX}{}@rustymail", uuid::Uuid::new_v4().simple())
 }
 
-/// Bereinigt eingefügtes Signatur-HTML. Was entfernt wurde, steht danach
-/// als ein Satz in `hinweise`.
+/// Sanitizes pasted signature HTML. What was removed is afterwards
+/// listed as one sentence in `hints`.
 pub(crate) fn sanitize_signature(html: &str, hints: &mut Vec<String>) -> String {
     let mut removed: Vec<&str> = Vec::new();
 
@@ -500,7 +500,7 @@ pub(crate) fn sanitize_signature(html: &str, hints: &mut Vec<String>) -> String 
     if dangerous {
         removed.push("CSS-Ausdrücke und festgesetzte Positionen");
     }
-    // Rahmen eines ganzen Dokuments, die ohne <body> stehen blieben.
+    // Frame of a whole document that remained without <body>.
     let text = remove_tags(&text, &["html", "/html", "body", "/body", "!doctype"]);
     if !removed.is_empty() {
         hints.push(format!(
@@ -511,7 +511,7 @@ pub(crate) fn sanitize_signature(html: &str, hints: &mut Vec<String>) -> String 
     text.trim().to_owned()
 }
 
-/// Bei einem ganzen Dokument nur der Inhalt von `<body>`.
+/// For a whole document, only the content of `<body>`.
 fn body_content(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let Some(start) = lower.find("<body") else {
@@ -544,8 +544,8 @@ fn remove_comments(html: &str) -> String {
     clean_name
 }
 
-/// Entfernt ein Element samt Inhalt, alle Vorkommen, ohne Rücksicht auf
-/// Groß- und Kleinschreibung.
+/// Removes an element with its content, all occurrences, regardless of
+/// upper and lower case.
 fn remove_element(html: &str, element: &str) -> String {
     let mut clean_name = String::with_capacity(html.len());
     let mut rest = html;
@@ -571,14 +571,14 @@ fn remove_element(html: &str, element: &str) -> String {
                     None => "",
                 }
             }
-            // Ohne Schluss: lieber den Rest verwerfen als halbes CSS als
-            // Text stehen lassen.
+            // Without an end: better drop the rest than leave half the CSS
+            // standing as text.
             None => "",
         };
     }
 }
 
-/// Entfernt einzelne Marken (ohne Inhalt), z. B. `<html …>` und `</body>`.
+/// Removes single tags (without content), e.g. `<html …>` and `</body>`.
 fn remove_tags(html: &str, names: &[&str]) -> String {
     let mut clean_name = String::with_capacity(html.len());
     let mut rest = html;
@@ -601,8 +601,8 @@ fn remove_tags(html: &str, names: &[&str]) -> String {
     clean_name
 }
 
-/// `url(…)` auf alles außer `cid:` wird zu `none`; `@import` fällt weg.
-/// Liefert, ob etwas entfernt wurde.
+/// `url(…)` to anything except `cid:` becomes `none`; `@import` is dropped.
+/// Returns whether something was removed.
 fn remove_remote_urls(html: &str) -> (String, bool) {
     let mut clean_name = String::with_capacity(html.len());
     let mut rest = html;
@@ -619,7 +619,7 @@ fn remove_remote_urls(html: &str) -> (String, bool) {
         };
         clean_name.push_str(&rest[..start]);
         if lower[start..].starts_with("@import") {
-            // Bis zum Ende der Regel.
+            // Up to the end of the rule.
             let end = lower[start..]
                 .find([';', '"', '\'', '>'])
                 .map(|e| start + e + usize::from(lower.as_bytes()[start + e] == b';'))
@@ -646,11 +646,11 @@ fn remove_remote_urls(html: &str) -> (String, bool) {
     }
 }
 
-/// Was in einem `style` sonst noch etwas anderes tut als gestalten: alte
-/// IE-Ausdrücke (`expression(…)`, `behavior`, `-moz-binding`) führen Code
-/// aus; `position:fixed`/`absolute` legt die Signatur über den Text der
-/// Mail. Inline-Stile selbst bleiben — an ihnen hängen Schrift, Farbe und
-/// Tabellenbreiten jeder Signatur aus Outlook oder einem Generator.
+/// Whatever in a `style` does something other than styling: old
+/// IE expressions (`expression(…)`, `behavior`, `-moz-binding`) run code;
+/// `position:fixed`/`absolute` puts the signature over the text of the
+/// mail. Inline styles themselves stay — font, colour and
+/// table widths of every signature from Outlook or a generator depend on them.
 fn defuse_dangerous_styles(html: &str) -> (String, bool) {
     let mut out = String::with_capacity(html.len());
     let mut changed = false;
@@ -703,11 +703,11 @@ fn defuse_dangerous_styles(html: &str) -> (String, bool) {
     (out, changed)
 }
 
-/// Der Wert eines `style`-Attributs, entschärft.
+/// The value of a `style` attribute, defused.
 fn defuse_style(style: &str) -> (String, bool) {
     let mut text = style.to_owned();
     let mut changed = false;
-    // `expression(` bis zur passenden Klammer.
+    // `expression(` up to the matching parenthesis.
     loop {
         let lower = text.to_ascii_lowercase();
         let Some(start) = lower.find("expression(") else {
@@ -735,7 +735,7 @@ fn defuse_style(style: &str) -> (String, bool) {
         text.replace_range(start..end, "none");
         changed = true;
     }
-    // Eigenschaften, deren Wert bis `;` oder zum Ende des Attributs weg muss.
+    // Properties whose value must go up to `;` or the end of the attribute.
     for property in ["behavior", "-moz-binding"] {
         loop {
             let lower = text.to_ascii_lowercase();
@@ -792,7 +792,7 @@ fn defuse_style(style: &str) -> (String, bool) {
     (out, changed)
 }
 
-/// Die `src` aller `<img>`, in Reihenfolge.
+/// The `src` of all `<img>`, in order.
 pub(crate) fn img_sources(html: &str) -> Vec<String> {
     let mut sources = Vec::new();
     replace_img_sources(html, |source| {
@@ -802,9 +802,9 @@ pub(crate) fn img_sources(html: &str) -> Vec<String> {
     sources
 }
 
-/// Geht durch alle `<img>` und lässt `ersetzen` über ihr `src` entscheiden:
-/// `None` lässt es, `Some(Some(neu))` ersetzt es, `Some(None)` entfernt das
-/// ganze Bild.
+/// Goes through all `<img>` and lets `replace` decide about their `src`:
+/// `None` leaves it, `Some(Some(new))` replaces it, `Some(None)` removes the
+/// whole image.
 fn replace_img_sources(
     html: &str,
     mut replace: impl FnMut(&str) -> Option<Option<String>>,
@@ -844,8 +844,8 @@ fn replace_img_sources(
     clean_name
 }
 
-/// Das Ende einer Marke: das erste `>` außerhalb von Anführungszeichen.
-/// `data:`-Adressen enthalten kein `>`, aber Alt-Texte schon einmal.
+/// The end of a tag: the first `>` outside quotation marks.
+/// `data:` addresses contain no `>`, but alt texts sometimes do.
 fn tag_end(rest: &str) -> usize {
     let mut quote_mark: Option<u8> = None;
     for (position, chars) in rest.bytes().enumerate() {
@@ -859,8 +859,8 @@ fn tag_end(rest: &str) -> usize {
     rest.len()
 }
 
-/// Wo der Wert des Attributs `name` in der Marke steht (ohne
-/// Anführungszeichen).
+/// Where the value of the attribute `name` is in the tag (without
+/// quotation marks).
 fn attribute_value(marker: &str, name: &str) -> Option<(usize, usize)> {
     let bytes = marker.as_bytes();
     let lower = marker.to_ascii_lowercase();
@@ -912,7 +912,7 @@ fn is_remote(source: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Alle Content-IDs, auf die das HTML zeigt.
+/// All Content-IDs the HTML points to.
 fn cid_links(html: &str) -> HashSet<String> {
     let mut hits = HashSet::new();
     let lower = html.to_ascii_lowercase();
@@ -929,14 +929,14 @@ fn cid_links(html: &str) -> HashSet<String> {
     hits
 }
 
-/// `data:image/…;base64,…` in `<img>` wird zu einem Bild der Signatur.
-/// Was kein taugliches Bild ist, fällt mit einem Hinweis weg.
+/// `data:image/…;base64,…` in `<img>` becomes an image of the signature.
+/// Whatever is not a usable image is dropped with a hint.
 fn extract_data_images(html: &str, hints: &mut Vec<String>) -> (String, Vec<SignatureImage>) {
     extract_data_images_with(html, hints, CID_PREFIX)
 }
 
-/// Wie `data_bilder_herausloesen`, mit eigenem Anfang der Content-IDs
-/// (Bilder im Text einer Mail statt in der Signatur).
+/// Like `extract_data_images`, with its own prefix for the Content-IDs
+/// (images in the text of a mail instead of in the signature).
 pub(crate) fn extract_data_images_with(
     html: &str,
     hints: &mut Vec<String>,
@@ -992,8 +992,8 @@ pub(crate) fn extract_data_images_with(
     (new, images)
 }
 
-/// Bilder mit einer Quelle, die nirgends funktioniert (`file:`, relative
-/// Pfade, `javascript:`), fallen weg.
+/// Images with a source that works nowhere (`file:`, relative
+/// paths, `javascript:`) are dropped.
 fn remove_unusable_sources(
     html: &str,
     known: &HashSet<String>,
@@ -1003,9 +1003,9 @@ fn remove_unusable_sources(
     let new = replace_img_sources(html, |source| {
         let source = source.trim();
         let lower = source.to_ascii_lowercase();
-        // `cid:` nur, wenn es das Bild hier gibt. Outlook schreibt
-        // `cid:image001.png@…` für Bilder, die es selbst mitschickt — hier
-        // gibt es die nicht.
+        // `cid:` only if the image exists here. Outlook writes
+        // `cid:image001.png@…` for images it sends along itself — those
+        // do not exist here.
         let own = lower.starts_with("cid:") && known.contains(&source[4..]);
         if own || is_remote(&lower) {
             None
@@ -1024,8 +1024,8 @@ fn remove_unusable_sources(
     (new, gone)
 }
 
-/// Die Signatur als Klartext für den `text/plain`-Teil: der Text der Blöcke,
-/// Bilder weggelassen.
+/// The signature as plain text for the `text/plain` part: the text of the blocks,
+/// images left out.
 pub(crate) fn text_version(html: &str) -> String {
     let document = document::from_html(html);
     let mut rows: Vec<String> = Vec::new();
@@ -1048,7 +1048,7 @@ pub(crate) fn text_version(html: &str) -> String {
             Block::ComposeImage { .. } | Block::Divider => {}
         }
     }
-    // Bilder in Tabellenzellen stehen dort als „[Alt-Text]“.
+    // Images in table cells appear there as "[alt text]".
     let image_texts: HashSet<String> = img_alt_texts(html)
         .into_iter()
         .map(|old| format!("[{}]", old.trim()))
@@ -1061,7 +1061,7 @@ pub(crate) fn text_version(html: &str) -> String {
         .join("\n")
 }
 
-/// Die Alt-Texte aller `<img>`.
+/// The alt texts of all `<img>`.
 fn img_alt_texts(html: &str) -> Vec<String> {
     let mut alts = Vec::new();
     let mut rest = html;
@@ -1080,8 +1080,8 @@ fn img_alt_texts(html: &str) -> Vec<String> {
     alts
 }
 
-/// Eine `<img>`-Marke für ein eingefügtes Bild. Breite und Höhe stehen
-/// dabei, sonst zeigt Outlook ein Retina-Logo in doppelter Größe.
+/// An `<img>` tag for an inserted image. Width and height are
+/// included, otherwise Outlook shows a Retina logo at double size.
 fn img_tag(content_id: &str, file_name: &str, width: u32, height: u32) -> String {
     let (width, height) = if width > MAX_DISPLAY_WIDTH {
         let new_height =
@@ -1111,7 +1111,7 @@ fn file_name_from_address(address: &str) -> String {
     }
 }
 
-/// Was die Prüfung eines Bildes ergab.
+/// What validating an image found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Checked {
     pub media_type: &'static str,
@@ -1119,8 +1119,8 @@ pub(crate) struct Checked {
     pub height: u32,
 }
 
-/// Prüft ein Bild für die Signatur: Format, Dateigröße, Pixelgröße. Das
-/// Format kommt aus den ersten Bytes, nicht aus der Endung.
+/// Validates an image for the signature: format, file size, pixel size. The
+/// format comes from the first bytes, not from the extension.
 pub(crate) fn validate_image(file_name: &str, content: &[u8]) -> Result<Checked> {
     let input = |reason: String| CoreError::InvalidInput { reason };
     if content.len() > SIGNATURE_IMAGE_MAX {
@@ -1153,8 +1153,8 @@ pub(crate) fn validate_image(file_name: &str, content: &[u8]) -> Result<Checked>
     })
 }
 
-/// Format und Pixelgröße aus dem Dateikopf — PNG, GIF, JPEG. Ohne
-/// Bildbibliothek: Der Kern braucht nur diese drei Zahlen.
+/// Format and pixel size from the file header — PNG, GIF, JPEG. Without an
+/// image library: the core needs only these three numbers.
 pub(crate) fn image_dimensions(content: &[u8]) -> Option<(&'static str, u32, u32)> {
     let be32 = |position: usize| -> Option<u32> {
         Some(u32::from_be_bytes(
@@ -1184,12 +1184,12 @@ pub(crate) fn image_dimensions(content: &[u8]) -> Option<(&'static str, u32, u32
                 return None;
             }
             let marker = content[position + 1];
-            // Füllbytes
+            // Fill bytes
             if marker == 0xFF {
                 position += 1;
                 continue;
             }
-            // Marken ohne Länge.
+            // Markers without length.
             if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
                 position += 2;
                 continue;
@@ -1211,16 +1211,16 @@ pub(crate) fn image_dimensions(content: &[u8]) -> Option<(&'static str, u32, u32
     None
 }
 
-/// Wo im Text das Zitat beginnt — darüber gehört die Signatur. Ohne Zitat
-/// das Ende des Texts.
+/// Where in the text the quote starts — the signature belongs above it. Without a quote,
+/// the end of the text.
 ///
-/// Beide Oberflächen belegen das Textfeld gleich vor (`vorbelegung`): beim
-/// Weiterleiten die Zeile „---------- Weitergeleitete Nachricht ----------",
-/// beim Antworten die Einleitung („Am … schrieb …:") und darunter das mit
-/// „>" eingerückte Original. Gesucht wird deshalb der Weiterleitungskopf oder
-/// der Block eingerückter Zeilen am Ende samt der Zeile davor, wenn sie auf
-/// „:" endet. Wer zwischen den Zitaten antwortet, bekommt die Signatur über
-/// den letzten Block — dorthin, wo bei dieser Art zu schreiben das Ende ist.
+/// Both UIs prefill the text field the same way (`vorbelegung`): when
+/// forwarding the line "---------- Weitergeleitete Nachricht ----------",
+/// when replying the attribution ("Am … schrieb …:") and below it the original
+/// indented with ">". So what is looked for is the forward header or
+/// the block of indented lines at the end together with the line before it, if it ends
+/// in ":". Whoever replies between the quotes gets the signature above
+/// the last block — where, in this way of writing, the end is.
 pub(crate) fn quote_start(text: &str) -> usize {
     const FORWARD: &str = "---------- Weitergeleitete Nachricht ----------";
     let mut starts: Vec<(usize, &str)> = Vec::new();
@@ -1232,7 +1232,7 @@ pub(crate) fn quote_start(text: &str) -> usize {
     if let Some((start, _)) = starts.iter().find(|(_, row)| row.trim() == FORWARD) {
         return *start;
     }
-    // Von hinten: leere Zeilen und eingerückte Zeilen gehören zum Zitat.
+    // From the back: empty lines and indented lines belong to the quote.
     let mut first = starts.len();
     let mut indented = false;
     while first > 0 {
@@ -1247,7 +1247,7 @@ pub(crate) fn quote_start(text: &str) -> usize {
     if !indented {
         return text.len();
     }
-    // Leere Zeilen über dem Zitat gehören zum eigenen Text.
+    // Empty lines above the quote belong to the own text.
     while first < starts.len() && starts[first].1.trim().is_empty() {
         first += 1;
     }
@@ -1257,9 +1257,9 @@ pub(crate) fn quote_start(text: &str) -> usize {
     starts.get(first).map_or(text.len(), |(start, _)| *start)
 }
 
-/// Der eigene Text als einfaches HTML: maskiert, Absätze, Zeilenumbrüche,
-/// mit „>" eingerückte Zeilen als `<blockquote type="cite">` — so zeigen sie
-/// alle Programme als Zitat.
+/// The own text as simple HTML: escaped, paragraphs, line breaks,
+/// lines indented with ">" as `<blockquote type="cite">` — that way
+/// all programs show them as a quote.
 pub(crate) fn html_from_text(text: &str) -> String {
     let rows: Vec<&str> = text.lines().collect();
     let mut html = String::with_capacity(text.len() + 64);
@@ -1287,7 +1287,7 @@ fn lines_as_html(rows: &[&str], html: &mut String) {
             position = end;
             continue;
         }
-        // Ein Absatz: bis zur nächsten leeren oder eingerückten Zeile.
+        // A paragraph: up to the next empty or indented line.
         if rows[position].trim().is_empty() {
             position += 1;
             continue;
@@ -1313,7 +1313,7 @@ fn escape(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            // Mehrere Leerzeichen bleiben sichtbar (Einrückungen in Listen).
+            // Several spaces stay visible (indentation in lists).
             ' ' if empty_before => out.push_str("&nbsp;"),
             '\t' => out.push_str("&nbsp;&nbsp;&nbsp;&nbsp;"),
             other => out.push(other),
@@ -1323,7 +1323,7 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// Das ganze HTML einer Mail: eigener Text, Signatur, Zitat.
+/// The whole HTML of a mail: own text, signature, quote.
 pub(crate) fn html_with_signature(text: &str, signature: &SignaturePart) -> String {
     let limit = quote_start(text);
     let (own, quote) = text.split_at(limit);
@@ -1344,11 +1344,11 @@ pub(crate) fn html_with_signature(text: &str, signature: &SignaturePart) -> Stri
     html
 }
 
-/// Jedes Bild der Signatur bekommt `max-width:100%;height:auto` — zusätzlich
-/// zu `width`/`height`, die Programme ohne CSS (Outlook) brauchen. Auf einem
-/// schmalen Bildschirm läuft ein 480 Pixel breites Logo sonst rechts hinaus.
-/// Beim Versand gesetzt, nicht beim Speichern: So gilt es auch für
-/// Signaturen, die schon gespeichert sind.
+/// Every image of the signature gets `max-width:100%;height:auto` — in addition
+/// to `width`/`height`, which programs without CSS (Outlook) need. On a
+/// narrow screen a 480-pixel-wide logo otherwise runs off to the right.
+/// Set when sending, not when saving: that way it also applies to
+/// signatures that are already stored.
 pub(crate) fn narrow_images(html: &str) -> String {
     const NARROW: &str = "max-width:100%;height:auto";
     let mut out = String::with_capacity(html.len() + 64);
@@ -1356,10 +1356,10 @@ pub(crate) fn narrow_images(html: &str) -> String {
     while let Some(start) = rest.to_ascii_lowercase().find("<img") {
         let end = start + tag_end(&rest[start..]) - 1;
         if rest.as_bytes()[end] != b'>' {
-            // Nicht geschlossen: so lassen, wie es ist.
+            // Not closed: leave it as it is.
             break;
         }
-        // `ende` zeigt auf das `>`; ein `/` davor bleibt am Schluss.
+        // `end` points at the `>`; a `/` before it stays at the end.
         let mut tag = rest[start..end].to_owned();
         let closing = if tag.ends_with('/') {
             tag.pop();
@@ -1395,8 +1395,8 @@ pub(crate) fn narrow_images(html: &str) -> String {
     out
 }
 
-/// Der Textteil einer Mail mit HTML-Signatur: eigener Text, Trenner,
-/// Textfassung der Signatur, Zitat.
+/// The text part of a mail with an HTML signature: own text, delimiter,
+/// text version of the signature, quote.
 pub(crate) fn text_with_signature(text: &str, signature: &SignaturePart) -> String {
     let limit = quote_start(text);
     let (own, quote) = text.split_at(limit);
@@ -1411,9 +1411,9 @@ pub(crate) fn text_with_signature(text: &str, signature: &SignaturePart) -> Stri
     out
 }
 
-/// Das Gegenstück zu `text_mit_signatur` für einen Entwurf, der vom Server
-/// wieder geöffnet wird: Die Textfassung der Signatur fällt heraus, damit
-/// sie beim nächsten Speichern nicht doppelt dasteht.
+/// The counterpart of `text_with_signature` for a draft that is reopened
+/// from the server: the text version of the signature is taken out, so that
+/// it does not appear twice at the next save.
 pub(crate) fn take_signature_out_of_text(text: &str) -> String {
     let limit = quote_start(text);
     let (own, quote) = text.split_at(limit);
@@ -1469,7 +1469,7 @@ mod tests {
             "<form",
             "<input",
         ] {
-            assert!(!lower.contains(gone), "{gone} blieb stehen: {clean_name}");
+            assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
         assert!(
             clean_name.contains("Bastian") && clean_name.contains("cid:a"),
@@ -1490,12 +1490,12 @@ mod tests {
             "fremd.de", "<style", "@import", "<title", "<head", "<html", "<body", "<!--",
             "doctype", "<link",
         ] {
-            assert!(!lower.contains(gone), "{gone} blieb stehen: {clean_name}");
+            assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
         assert!(clean_name.contains("Bastian Henneberg"), "{clean_name}");
         assert!(
             clean_name.contains("color:#333"),
-            "Inline-Stil bleibt: {clean_name}"
+            "inline style stays: {clean_name}"
         );
         assert!(!hints.is_empty());
     }
@@ -1516,7 +1516,7 @@ mod tests {
             "-moz-binding",
             "fremd.de",
         ] {
-            assert!(!lower.contains(gone), "{gone} blieb stehen: {clean_name}");
+            assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
         for stays in [
             "color:#c00",
@@ -1525,13 +1525,13 @@ mod tests {
             "padding:4px",
             "width:100%",
         ] {
-            assert!(clean_name.contains(stays), "{stays} fehlt: {clean_name}");
+            assert!(clean_name.contains(stays), "{stays} missing: {clean_name}");
         }
         assert!(clean_name.contains("position:static"), "{clean_name}");
         assert_eq!(hints.len(), 1, "{hints:?}");
         assert!(hints[0].contains("CSS-Ausdrücke"), "{hints:?}");
 
-        // Gegenprobe: Wörter im Text sind kein CSS.
+        // Counter-check: words in the text are not CSS.
         let mut hints = Vec::new();
         let text =
             r#"<p title="position:fixed">Unsere position: absolute Spitze, expression(gut).</p>"#;
@@ -1540,9 +1540,9 @@ mod tests {
         assert!(hints.is_empty(), "{hints:?}");
     }
 
-    /// So kommt eine Signatur aus Outlook („Signaturen“-Ordner, .htm):
-    /// Word-HTML mit Klassen, `<o:p>`, bedingten Kommentaren, Inline-Stilen
-    /// an jeder Zelle und einem Logo als relativer Pfad oder `cid:image001`.
+    /// This is how a signature comes from Outlook ("Signaturen" folder, .htm):
+    /// Word HTML with classes, `<o:p>`, conditional comments, inline styles
+    /// on every cell and a logo as a relative path or `cid:image001`.
     #[test]
     fn a_signature_from_outlook_keeps_its_styling() {
         let raw = r##"<html xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><style><!-- p.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;} --></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit" spidmax="1026" /></xml><![endif]--></head><body lang=DE link="#0563C1" vlink="#954F72"><div class=WordSection1><table class=MsoNormalTable border=0 cellspacing=0 cellpadding=0 width=520 style='width:390.0pt;border-collapse:collapse'><tr><td width=140 valign=top style='width:105.0pt;padding:0cm 7.5pt 0cm 0cm'><p class=MsoNormal><img width=120 height=40 id="Bild_x0020_1" src="Signatur-Dateien/image001.png" alt="Peppermint Digital"></p></td><td valign=top style='border:none;border-left:solid #2E9C7A 1.5pt;padding:0cm 0cm 0cm 7.5pt'><p class=MsoNormal><b><span style='font-size:10.0pt;font-family:"Arial",sans-serif;color:#1F2937'>Bastian Henneberg<o:p></o:p></span></b></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif;color:#6B7280'>Geschäftsführer · Peppermint Digital<o:p></o:p></span></p><p class=MsoNormal><span style='font-size:9.0pt;font-family:"Arial",sans-serif'><a href="https://peppermint-digital.de"><span style='color:#2E9C7A'>peppermint-digital.de</span></a><o:p></o:p></span></p><p class=MsoNormal><img width=16 height=16 src="cid:image002.png@01DB4F1A.2C3D4E50" alt="LinkedIn"></p></td></tr></table></div></body></html>"##;
@@ -1551,7 +1551,7 @@ mod tests {
         let known = HashSet::new();
         let (clean_name, gone) = remove_unusable_sources(&clean_name, &known, &mut hints);
 
-        // Gestaltung bleibt: Schrift, Farbe, Breiten, Rahmen der Zelle.
+        // Styling stays: font, colour, widths, border of the cell.
         for stays in [
             "width:390.0pt",
             "border-left:solid #2E9C7A 1.5pt",
@@ -1563,11 +1563,11 @@ mod tests {
             "Geschäftsführer · Peppermint Digital",
             r#"href="https://peppermint-digital.de""#,
         ] {
-            assert!(clean_name.contains(stays), "{stays} fehlt: {clean_name}");
+            assert!(clean_name.contains(stays), "{stays} missing: {clean_name}");
         }
-        // Weg: der Kopf mit seinem Stylesheet, die Word-Kommentare und die
-        // beiden Bilder, die es hier nicht gibt (relativer Pfad, Outlooks
-        // eigene cid) — sie stünden beim Empfänger als kaputtes Bild da.
+        // Gone: the head with its stylesheet, the Word comments and the
+        // two images that do not exist here (relative path, Outlook's
+        // own cid) — they would show up as a broken image for the recipient.
         let lower = clean_name.to_lowercase();
         for gone in [
             "<style",
@@ -1578,20 +1578,20 @@ mod tests {
             "image001",
             "image002",
         ] {
-            assert!(!lower.contains(gone), "{gone} blieb stehen: {clean_name}");
+            assert!(!lower.contains(gone), "{gone} remained: {clean_name}");
         }
         assert_eq!(gone, 2);
         assert!(
             hints.iter().any(|h| h.contains("Bild")),
-            "Das fehlende Logo wird gemeldet: {hints:?}"
+            "the missing logo is reported: {hints:?}"
         );
-        // Die Textfassung trägt Name und Adresse.
+        // The text version carries name and address.
         let text = text_version(&clean_name);
         assert!(text.contains("Bastian Henneberg"), "{text}");
         assert!(text.contains("peppermint-digital.de"), "{text}");
     }
 
-    /// Auf einem schmalen Bildschirm darf das Logo nicht rechts hinauslaufen.
+    /// On a narrow screen the logo must not run off to the right.
     #[test]
     fn signature_images_are_narrowed_when_sent() {
         let html = r#"<p><img src="cid:a" width="480" height="120" style="display:block;border:0"></p><img src='cid:b' width=600><img src="cid:c" style="max-width:50%" /><p>Text mit <img im Satz></p>"#;
@@ -1604,13 +1604,13 @@ mod tests {
             narrow.contains(r#"<img src='cid:b' width=600 style="max-width:100%;height:auto">"#),
             "{narrow}"
         );
-        // Wer selbst eine Höchstbreite setzt, behält sie.
+        // Whoever sets a maximum width themselves keeps it.
         assert!(
             narrow.contains(r#"<img src="cid:c" style="max-width:50%" />"#),
             "{narrow}"
         );
         assert_eq!(narrow.matches("max-width:100%").count(), 2 + 1, "{narrow}");
-        // Und es steht im versandten HTML, auch bei schon gespeicherten Signaturen.
+        // And it is in the sent HTML, also for signatures that are already stored.
         let part = SignaturePart {
             html: r#"<img src="cid:a" width="480" height="120">"#.into(),
             text_version: String::new(),
@@ -1637,7 +1637,7 @@ mod tests {
     fn data_images_become_cid_images() {
         let image = png(120, 40);
         let base64 = {
-            // Kleiner Base64-Kodierer für den Test.
+            // Small Base64 encoder for the test.
             const Z: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
             let mut out = String::new();
             for piece in image.chunks(3) {
@@ -1671,7 +1671,7 @@ mod tests {
         );
         assert!(!html.contains("data:"), "{html}");
 
-        // Kein Bild: fliegt raus, mit Hinweis.
+        // Not an image: thrown out, with a hint.
         let mut hints = Vec::new();
         let (html, images) =
             extract_data_images(r#"<img src="data:image/png;base64,QUJD">"#, &mut hints);
@@ -1682,34 +1682,34 @@ mod tests {
 
     #[test]
     fn images_are_validated() {
-        let good = validate_image("logo.png", &png(240, 80)).expect("taugt");
+        let good = validate_image("logo.png", &png(240, 80)).expect("usable");
         assert_eq!(
             (good.media_type, good.width, good.height),
             ("image/png", 240, 80)
         );
 
-        let too_wide = validate_image("foto.png", &png(4000, 3000)).expect_err("zu breit");
+        let too_wide = validate_image("foto.png", &png(4000, 3000)).expect_err("too wide");
         assert!(too_wide.to_string().contains("4000 × 3000"), "{too_wide}");
 
         let mut large = png(100, 100);
         large.resize(SIGNATURE_IMAGE_MAX + 1, 0);
-        let too_large = validate_image("gross.png", &large).expect_err("zu groß");
+        let too_large = validate_image("gross.png", &large).expect_err("too large");
         assert!(
             too_large.to_string().contains("höchstens 1024 KB"),
             "{too_large}"
         );
 
         let svg = validate_image("logo.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>")
-            .expect_err("kein SVG");
+            .expect_err("no SVG");
         assert!(svg.to_string().contains("kein PNG"), "{svg}");
 
         let gif = b"GIF89a\x40\x01\x20\x00rest";
         assert_eq!(
             image_dimensions(gif),
             Some(("image/gif", 320, 32)),
-            "GIF: Breite und Höhe in Little Endian"
+            "GIF: width and height in little endian"
         );
-        // JPEG: SOI, APP0 (Länge 16), SOF0 mit 480 × 120.
+        // JPEG: SOI, APP0 (length 16), SOF0 with 480 × 120.
         let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
         jpeg.extend([0u8; 14]);
         jpeg.extend([0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x78, 0x01, 0xE0, 0x03]);
@@ -1723,7 +1723,7 @@ mod tests {
         );
         assert!(!text.contains("Logo") && !text.contains('<'), "{text}");
         for part in ["Bastian Henneberg", "Peppermint Digital", "peppermint.de"] {
-            assert!(text.contains(part), "{part} fehlt: {text}");
+            assert!(text.contains(part), "{part} missing: {text}");
         }
     }
 
@@ -1753,17 +1753,17 @@ mod tests {
             "Danke & bis bald\n\n-- \nBastian\nPeppermint\n\nAm 13.12.2026 schrieb k@x:\n> <Hallo>\n"
         );
         let html = html_with_signature(text, &part);
-        let sig = html.find(MARKER).expect("Signatur");
-        let quote = html.find("<blockquote").expect("Zitat");
-        assert!(html.find("Danke &amp; bis bald").expect("Text") < sig && sig < quote);
-        assert!(html.contains("&lt;Hallo&gt;"), "maskiert: {html}");
+        let sig = html.find(MARKER).expect("signature");
+        let quote = html.find("<blockquote").expect("quote");
+        assert!(html.find("Danke &amp; bis bald").expect("text") < sig && sig < quote);
+        assert!(html.contains("&lt;Hallo&gt;"), "escaped: {html}");
 
-        // Wieder heraus: Der Text ist wieder der getippte.
+        // Out again: the text is again what was typed.
         assert_eq!(
             take_signature_out_of_text(&plain),
             "Danke & bis bald\n\nAm 13.12.2026 schrieb k@x:\n> <Hallo>"
         );
-        // Ohne eigenen Text (neue Mail, nur Signatur).
+        // Without own text (new mail, only signature).
         let empty = text_with_signature("", &part);
         assert_eq!(take_signature_out_of_text(&empty), "");
     }

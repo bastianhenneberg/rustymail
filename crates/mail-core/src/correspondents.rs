@@ -1,6 +1,5 @@
-//! Mit wem ein Gespräch geführt wird: der Kreis und die Namen einer
-//! Listenzeile. Beides aus einer Hand, damit nie ein Bild neben dem Namen
-//! eines anderen steht.
+//! Who a thread is with: the circle and the names of a list row. Both from
+//! one source, so that an image never stands next to someone else's name.
 
 use crate::compose;
 use crate::core::{Core, store_error};
@@ -10,23 +9,23 @@ use crate::sender_avatar::{SenderAvatar, first_name_first, same_address};
 
 pub(crate) struct Correspondent {
     pub image: Option<SenderAvatar>,
-    /// Für `ThreadZeile::beteiligte`, nie man selbst.
+    /// For `ThreadSummary::participants`, never oneself.
     pub names: Vec<String>,
 }
 
-/// Steht vor den Empfängern, wo man selbst der Absender ist.
+/// Stands before the recipients where oneself is the sender.
 pub(crate) const TO: &str = "An: ";
 
-/// Wem ein Ordner gehört — für die Namen vieler Gespräche auf einmal.
+/// Whose folder it is — for the names of many threads at once.
 pub(crate) struct FolderOwner {
     own: String,
     sent: bool,
 }
 
 impl FolderOwner {
-    /// Dieselben Namen wie `Kern::gegenueber`, aus den Nachrichten eines
-    /// Gesprächs in diesem Ordner, neueste zuerst. `None`, wenn der
-    /// Empfänger dort nicht steht.
+    /// The same names as `Core::correspondents`, from the messages of a
+    /// thread in this folder, newest first. `None` if the recipient is not
+    /// stored there.
     pub(crate) fn names(&self, mails: &[&mail_store::SenderInfo]) -> Option<Vec<String>> {
         if !self.sent {
             let mut others: Vec<Address> = Vec::new();
@@ -56,7 +55,7 @@ impl FolderOwner {
     }
 }
 
-/// Wie `Speicher::fremde_absender`.
+/// Like `Store::other_senders`.
 const MAX_SENDERS: usize = 10;
 
 impl Core {
@@ -69,13 +68,13 @@ impl Core {
         })
     }
 
-    /// Das Gegenüber eines Gesprächs in einem Ordner: die fremden Absender,
-    /// der letzte zuerst. Hat man dort nur selbst geschrieben, die Empfänger
-    /// — in „Gesendet“ immer die, auch wenn die Mail unter einer Zweitadresse
-    /// hinausging.
+    /// The correspondent of a thread in a folder: the foreign senders, the
+    /// last one first. If only oneself wrote there, the recipients — in
+    /// "Gesendet" always those, even when the mail went out under a second
+    /// address.
     ///
-    /// Die Empfänger legt der Abgleich ab. Bei Bestand von vor Fassung 11
-    /// stehen sie in der Rohfassung, oder sie sind nicht bekannt.
+    /// The sync stores the recipients. For contents from before version 11
+    /// they are in the raw message, or they are not known.
     pub(crate) fn correspondents(&self, folder_id: &str, thread_id: &str) -> Result<Correspondent> {
         let (account_id, _) = crate::core::parse(folder_id)?;
         let store = self.store()?;
@@ -116,8 +115,8 @@ impl Core {
                 image: SenderAvatar::for_recipients(&[to, cc].concat(), &own),
             });
         }
-        // Alter Bestand, dessen Rohfassung nie geholt wurde. Am ehesten ging
-        // die Mail an den, der im Gespräch zuletzt geschrieben hat.
+        // Old contents whose raw message was never fetched. Most likely the
+        // mail went to whoever wrote last in the thread.
         let last = others(None)?.into_iter().next();
         Ok(Correspondent {
             image: last.as_ref().and_then(SenderAvatar::from),
@@ -128,15 +127,14 @@ impl Core {
         })
     }
 
-    /// Trägt Empfänger und Absendernamen für höchstens `anzahl` Nachrichten
-    /// von vor Fassung 11 nach, aus der abgelegten Rohfassung. 0 heisst:
-    /// fertig.
+    /// Fills in recipients and sender names for at most `count` messages from
+    /// before version 11, from the stored raw message. 0 means: done.
     pub(crate) fn fill_in_recipients(&self, count: u32) -> Result<u32> {
         let pending = self
             .store()?
             .without_recipients(count)
             .map_err(store_error)?;
-        // Zerlegt wird ohne die Sperre, geschrieben in einem Zug.
+        // Parsing happens without the lock, writing in one go.
         let done: Vec<_> = pending
             .iter()
             .map(|(id, from, raw)| (id, from_header(from, raw)))
@@ -150,7 +148,7 @@ impl Core {
         Ok(done.len() as u32)
     }
 
-    /// Setzt Bilder, Namen und die Anzahl samt „Gesendet“ an Suchtreffer.
+    /// Sets images, names and the count including "Gesendet" on search hits.
     pub(crate) fn with_correspondents(&self, mut hits: Vec<SearchHit>) -> Result<Vec<SearchHit>> {
         for hit in &mut hits {
             let correspondents = self.correspondents(&hit.folder_id, &hit.row.thread_id)?;
@@ -163,11 +161,11 @@ impl Core {
     }
 }
 
-/// Mehr Empfänger legt niemand ab: Eine Zeile zeigt ein paar Namen, und ein
-/// Rundschreiben an tausend Leute soll die Liste nicht bremsen.
+/// No one stores more recipients: a row shows a few names, and a circular to
+/// a thousand people should not slow the list down.
 const MAX_RECIPIENTS: usize = 20;
 
-/// An und Kopie für die Spalte `empfaenger` (`schema/011_empfaenger.sql`).
+/// To and Cc for the column `empfaenger` (`schema/011_empfaenger.sql`).
 pub(crate) fn as_json(to: &[Address], cc: &[Address]) -> String {
     let list = |people: &[Address]| -> Vec<(Option<String>, String)> {
         people
@@ -200,9 +198,8 @@ pub(crate) fn addresses(addresses: &[mail_proto::Address]) -> Vec<Address> {
         .collect()
 }
 
-/// Empfänger (als JSON) und Absendername aus einer Rohfassung. Lässt sie
-/// sich nicht lesen, hat sie keine — sonst käme sie bei jedem Nachtragen
-/// wieder.
+/// Recipients (as JSON) and sender name from a raw message. If it cannot be
+/// read, it has none — otherwise it would come back on every fill-in.
 pub(crate) fn from_header(from_address: &str, raw: &[u8]) -> (String, Option<String>) {
     let (from, to, cc) = compose::participants(raw).unwrap_or_default();
     let from_name = from
@@ -212,8 +209,8 @@ pub(crate) fn from_header(from_address: &str, raw: &[u8]) -> (String, Option<Str
     (as_json(&to, &cc), from_name)
 }
 
-/// Der Absender einer abgelegten Nachricht; den Namen notfalls aus ihrer
-/// Rohfassung.
+/// The sender of a stored message; the name, if need be, from its raw
+/// message.
 fn sender(row: mail_store::SenderRow) -> Address {
     let name = row
         .name
@@ -224,8 +221,8 @@ fn sender(row: mail_store::SenderRow) -> Address {
     }
 }
 
-/// „An: Eva Klein“. Wer nur in Kopie steht, zählt erst, wenn sonst niemand
-/// Fremdes da ist.
+/// "An: Eva Klein". Whoever is only in Cc counts only when no one else
+/// foreign is there.
 fn to_whom(to: &[Address], cc: &[Address], own_address: &str) -> String {
     let others = |list: &[Address]| -> Vec<Address> {
         list.iter()
@@ -244,11 +241,12 @@ fn to_whom(to: &[Address], cc: &[Address], own_address: &str) -> String {
     }
 }
 
-/// Die Namen, so kurz, wie es ihre Zahl verlangt: einer ganz, zwei als „Eva
-/// Klein, Max M.“, ab drei nur Vornamen. Nach der Zahl und nicht nach der
-/// Breite — die kennt der Kern nicht, und so steht überall dasselbe.
+/// The names, as short as their number demands: one in full, two as "Eva
+/// Klein, Max M.", from three on only first names. By the number and not by
+/// the width — the core does not know that, and this way everywhere shows
+/// the same.
 fn short_names(people: &[Address]) -> Vec<String> {
-    // Dieselbe Person unter zwei Adressen steht nur einmal da.
+    // The same person under two addresses appears only once.
     let mut once: Vec<&Address> = Vec::new();
     for person in people {
         let name = full_name(person).to_lowercase();
@@ -260,7 +258,7 @@ fn short_names(people: &[Address]) -> Vec<String> {
         }
     }
     match once.as_slice() {
-        // Allein so, wie der Name in der Mail steht, auch „Muster, Max“.
+        // Alone, as the name stands in the mail, even "Muster, Max".
         [one] => vec![display_name(one)],
         [first, second] => vec![full_name(first), with_initial(second)],
         many => {
@@ -268,7 +266,7 @@ fn short_names(people: &[Address]) -> Vec<String> {
             many.iter()
                 .zip(&first_names)
                 .map(|(person, first_name)| {
-                    // Zwei Lenas: dann doch „Lena S.“.
+                    // Two Lenas: then "Lena S." after all.
                     if first_names
                         .iter()
                         .filter(|other| *other == first_name)
@@ -285,7 +283,7 @@ fn short_names(people: &[Address]) -> Vec<String> {
     }
 }
 
-/// Der Anzeigename, wenn er etwas hergibt.
+/// The display name, if it is of any use.
 fn name(person: &Address) -> Option<&str> {
     let name = person.name.as_deref()?.trim_matches(|z: char| {
         z.is_whitespace() || matches!(z, '"' | '\'' | '„' | '“' | '”' | '‚' | '‘' | '’')
@@ -297,13 +295,13 @@ fn display_name(person: &Address) -> String {
     name(person).unwrap_or(&person.address).to_owned()
 }
 
-/// Der Name für eine Aufzählung: Ein Komma darin sähe aus wie zwei Leute.
+/// The name for a list: a comma in it would look like two people.
 fn full_name(person: &Address) -> String {
     name(person).map_or_else(|| person.address.trim().to_owned(), first_name_first)
 }
 
-/// Vorname und Nachname, oder `None`, wo sich nichts sinnvoll kürzen lässt:
-/// eine Adresse, ein einzelnes Wort, „Agentur 24“, „Stadtwerke GmbH“.
+/// First name and last name, or `None` where nothing can sensibly be
+/// shortened: an address, a single word, "Agentur 24", "Stadtwerke GmbH".
 fn parsed(person: &Address) -> Option<(String, String)> {
     let name = first_name_first(name(person)?);
     let words: Vec<&str> = name
@@ -313,12 +311,12 @@ fn parsed(person: &Address) -> Option<(String, String)> {
     let (last_name, before) = words.split_last()?;
     let company = !last_name.starts_with(char::is_alphabetic)
         || last_name.chars().filter(|z| z.is_uppercase()).count() > 1;
-    // „Dr.“ und „Prof.“ sind keine Vornamen.
+    // "Dr." and "Prof." are not first names.
     let first_name = before.iter().find(|word| !word.ends_with('.'))?;
     (!company).then(|| ((*first_name).to_owned(), (*last_name).to_owned()))
 }
 
-/// „Max M.“
+/// "Max M."
 fn with_initial(person: &Address) -> String {
     match parsed(person) {
         Some((first_name, last_name)) => {
@@ -393,7 +391,7 @@ mod tests {
         assert_eq!(
             row(&["Eva Klein", "Klein, Eva"]),
             "Eva Klein",
-            "zwei Adressen"
+            "two addresses"
         );
     }
 
@@ -421,7 +419,7 @@ mod tests {
         ];
         let cc = vec![person(Some("Max"), "m@b.de")];
         let json = as_json(&to, &cc);
-        let back = from_json(&json).expect("lesbar");
+        let back = from_json(&json).expect("readable");
         let pairs = |list: &[Address]| -> Vec<_> {
             list.iter()
                 .map(|p| (p.name.clone(), p.address.clone()))
@@ -432,7 +430,10 @@ mod tests {
         assert_eq!(as_json(&[], &[]), "[[],[]]");
         assert!(from_json("kaputt").is_none());
         let many = vec![person(None, "a@b.de"); 1_000];
-        assert_eq!(from_json(&as_json(&many, &[])).expect("lesbar").0.len(), 20);
+        assert_eq!(
+            from_json(&as_json(&many, &[])).expect("readable").0.len(),
+            20
+        );
     }
 
     #[test]

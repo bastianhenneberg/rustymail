@@ -1,8 +1,8 @@
-//! Bilder eines freigegebenen Absenders, über den ganzen Weg: SMTP, IMAP,
-//! Abgleich, Gespräch, Bilderstand, Abruf (#11657).
+//! Images of an allowed sender, all the way through: SMTP, IMAP, sync,
+//! thread, remote content state, fetch (#11657).
 //!
-//! Eigener Benutzer, den GreenMail beim ersten SMTP-Empfang selbst anlegt
-//! (Passwort ist die Adresse) — siehe `sent_against_greenmail.rs`.
+//! Own user that GreenMail creates itself on the first SMTP delivery
+//! (password is the address) — see `sent_against_greenmail.rs`.
 //!
 //! ```sh
 //! cargo test -p mail-core --test remote_content_against_greenmail -- --ignored
@@ -38,15 +38,15 @@ async fn submit(mail: &str) {
     ];
     for command in commands {
         compose.write_all(command.as_bytes()).await.expect("SMTP");
-        let row = rows.next_line().await.expect("SMTP").expect("Antwort");
+        let row = rows.next_line().await.expect("SMTP").expect("response");
         assert!(row.starts_with(['2', '3']), "SMTP: {row}");
     }
 }
 
-/// Ein fremder Server, der mitschreibt, welches Bild jemand geholt hat.
+/// A foreign server that records which image someone fetched.
 async fn image_server() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let address = format!("http://{}", listener.local_addr().expect("Adresse"));
+    let address = format!("http://{}", listener.local_addr().expect("address"));
     let fetched: Arc<Mutex<Vec<String>>> = Arc::default();
     let save = fetched.clone();
     tokio::spawn(async move {
@@ -68,7 +68,7 @@ async fn image_server() -> (String, Arc<Mutex<Vec<String>>>) {
 #[ignore = "braucht den GreenMail-Container"]
 async fn the_genuine_mail_loads_at_once_the_forged_one_does_not() {
     let (server, fetched) = image_server().await;
-    // Jeder Lauf erkennt seine eigenen Mails am Betreff.
+    // Each run recognises its own mails by the subject.
     let run = uuid::Uuid::new_v4().simple().to_string();
     for (kind, check) in [
         ("echt", "dkim=pass header.d=beispiel.example; dmarc=pass"),
@@ -85,7 +85,7 @@ async fn the_genuine_mail_loads_at_once_the_forged_one_does_not() {
         .await;
     }
 
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = Core::new(
         CoreConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
@@ -93,7 +93,7 @@ async fn the_genuine_mail_loads_at_once_the_forged_one_does_not() {
         Arc::new(PocketKeyring::default()),
         Arc::new(Recorder::default()),
     )
-    .expect("Kern");
+    .expect("core");
     let account = core
         .create_account(NewAccount {
             sender_name: None,
@@ -114,37 +114,37 @@ async fn the_genuine_mail_loads_at_once_the_forged_one_does_not() {
             secret: ADDRESS.into(),
         })
         .await
-        .expect("anlegen");
+        .expect("create");
     let inbox = format!("{account}/INBOX");
-    core.folders(account).await.expect("Ordner");
-    core.sync(inbox.clone()).await.expect("Abgleich");
+    core.folders(account).await.expect("folders");
+    core.sync(inbox.clone()).await.expect("sync");
 
     let mut ids = Vec::new();
     for kind in ["echt", "falsch"] {
         let rows = core
             .threads(inbox.clone(), None, 200)
             .await
-            .expect("Liste")
+            .expect("list")
             .rows;
         let row = rows
             .iter()
             .find(|row| row.subject == format!("{kind} {run}"))
-            .expect("Mail in der Liste");
+            .expect("mail in the list");
         let thread = core
             .thread(inbox.clone(), row.thread_id.clone())
             .await
-            .expect("Gespräch");
+            .expect("thread");
         ids.push(thread[0].id.clone());
     }
 
-    // Was eine Oberfläche tut: laden, wo der Kern „sofort" sagt.
+    // What a UI does: load where the core says "allowed".
     let open = async || {
-        let all = core.remote_content_state(ids.clone()).await.expect("Stand");
+        let all = core.remote_content_state(ids.clone()).await.expect("state");
         for (state, kind) in all.iter().zip(["echt", "falsch"]) {
             assert_eq!(state.sender, SHOP);
             if state.permission == RemoteContentPermission::Allowed {
                 let image = core.remote_image(format!("{server}/{kind}.gif")).await;
-                assert_eq!(image.expect("Bild").content, b"GIF89a");
+                assert_eq!(image.expect("image").content, b"GIF89a");
             }
         }
         all.iter().map(|state| state.permission).collect::<Vec<_>>()
@@ -154,16 +154,16 @@ async fn the_genuine_mail_loads_at_once_the_forged_one_does_not() {
     assert_eq!(open().await, [NotAllowed, NotAllowed]);
     assert!(
         fetched.lock().unwrap().is_empty(),
-        "ohne Freigabe kein Abruf"
+        "no fetch without permission"
     );
 
-    core.set_remote_content(SHOP.into()).await.expect("setzen");
+    core.set_remote_content(SHOP.into()).await.expect("set");
     assert_eq!(open().await, [Allowed, Unverified]);
     assert_eq!(*fetched.lock().unwrap(), ["/echt.gif"]);
 
     core.remove_remote_content(SHOP.into())
         .await
-        .expect("entfernen");
+        .expect("remove");
     assert_eq!(open().await, [NotAllowed, NotAllowed]);
     assert_eq!(*fetched.lock().unwrap(), ["/echt.gif"]);
 }

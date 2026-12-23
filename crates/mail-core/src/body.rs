@@ -1,11 +1,10 @@
-//! MIME zerlegen: aus einer Rohfassung werden Text, HTML und Anhänge.
+//! Parsing MIME: a raw message becomes text, HTML and attachments.
 //!
-//! Die Regel, die hier alles bestimmt: **Was nach aussen zeigt, zeigt nicht
-//! nach aussen.** Eine Mail darf nichts nachladen, nichts ausführen und
-//! nichts verraten. Ein Bild von einem fremden Server ist kein Bild, sondern
-//! eine Rückmeldung an den Absender, dass gelesen wurde — mit Zeitpunkt und
-//! Adresse. Deshalb wird HTML hier bereinigt, bevor es überhaupt in die
-//! Datenbank geht.
+//! The rule that governs everything here: **What points outside does not
+//! point outside.** A mail may load nothing, run nothing and give nothing
+//! away. An image from a foreign server is not an image but a report to the
+//! sender that the mail was read — with timestamp and address. That is why
+//! HTML is sanitized here before it even goes into the database.
 
 use mail_parser::{MessageParser, MessagePart};
 use mail_proto::attachment::{Part, PartKind};
@@ -16,7 +15,7 @@ pub struct Parsed {
     pub text: Option<String>,
     pub html: Option<String>,
     pub attachments: Vec<AttachmentInfo>,
-    /// Für die Büroklammer in der Liste (Regel: `mail_proto::anhang`).
+    /// For the paper clip in the list (rule: `mail_proto::attachment`).
     pub has_attachment: bool,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
@@ -25,14 +24,14 @@ pub struct Parsed {
 pub fn parse(raw_data: &[u8], local_id: &str) -> Option<Parsed> {
     let message = MessageParser::default().parse(raw_data)?;
 
-    // NICHT `text_bodies()`/`html_bodies()` nehmen: Die rechnen ineinander um
-    // — „text parts converted" steht so im Quelltext von mail-parser. Eine
-    // reine Textmail liefert dort ein ERZEUGTES HTML, und wer das für echtes
-    // HTML hält, zeigt am Ende den Text ohne seine Absätze. Genau das war am
-    // 12.11.2026 im Fenster zu sehen.
+    // Do NOT use `text_bodies()`/`html_bodies()`: they convert into each
+    // other — "text parts converted" is what mail-parser's source says. A
+    // plain text mail yields a GENERATED HTML there, and whoever takes that
+    // for real HTML ends up showing the text without its paragraphs. Exactly
+    // that could be seen in the window on 2026-11-12.
     //
-    // Hier wird deshalb der Teil selbst angesehen: Nur ein wirkliches
-    // `text/html` gilt als HTML, nur ein wirkliches `text/plain` als Text.
+    // So here the part itself is looked at: only a real `text/html` counts
+    // as HTML, only a real `text/plain` as text.
     let html = message
         .html_body()
         .next()
@@ -47,8 +46,8 @@ pub fn parse(raw_data: &[u8], local_id: &str) -> Option<Parsed> {
         .and_then(|part| part.text())
         .map(|content| content.to_string());
 
-    // Weder Text noch HTML gefunden: Vielleicht hat mail-parser den Text als
-    // Anhang einsortiert, weil sein Typ ungültig ist (#1850).
+    // Neither text nor HTML found: maybe mail-parser filed the text as an
+    // attachment because its type is invalid (#1850).
     let invalid_as_text = if text.is_none() && html.is_none() {
         message
             .attachments()
@@ -63,8 +62,8 @@ pub fn parse(raw_data: &[u8], local_id: &str) -> Option<Parsed> {
 
     let mut attachments = Vec::new();
     for (position, part) in message.attachments().enumerate() {
-        // Seine Nummer behält jeder Anhang trotzdem: Unter ihr wird er
-        // später wieder geholt.
+        // Every attachment keeps its number all the same: it is fetched again
+        // later under it.
         if Some(position) == invalid_as_text {
             continue;
         }
@@ -88,9 +87,9 @@ pub fn parse(raw_data: &[u8], local_id: &str) -> Option<Parsed> {
                 .to_owned()
         });
 
-        // Ein eingebettetes Bild gehört in den Text, nicht in die Liste
-        // darunter — sonst steht unter jeder Signatur mit Logo ein
-        // „1 Anhang", den niemand geschickt hat.
+        // An embedded image belongs in the text, not in the list below it —
+        // otherwise every signature with a logo gets a "1 Anhang" below it
+        // that nobody sent.
         let inline = match part_kind(&part) {
             PartKind::Inline => true,
             PartKind::Body => part.is_inline(),
@@ -149,11 +148,11 @@ fn part_kind(part: &MessagePart<'_>) -> PartKind {
     .kind()
 }
 
-/// Ein Teil, dessen `Content-Type` keinen Untertyp hat (`text` statt
-/// `text/plain`, oder gleich Unsinn), ohne Dateinamen und nicht ausdrücklich
-/// als Anhang gekennzeichnet. RFC 2045, 5.2: Ein ungültiger Typ gilt als
-/// `text/plain; charset=us-ascii`. Ein Teil mit Dateinamen bleibt ein Anhang
-/// — da hat jemand eine Datei gemeint, auch wenn der Typ kaputt ist.
+/// A part whose `Content-Type` has no subtype (`text` instead of
+/// `text/plain`, or plain nonsense), without a file name and not explicitly
+/// marked as an attachment. RFC 2045, 5.2: an invalid type counts as
+/// `text/plain; charset=us-ascii`. A part with a file name stays an
+/// attachment — someone meant a file there, even if the type is broken.
 fn is_invalidly_typed_text(part: &mail_parser::MessagePart<'_>) -> bool {
     let Some(main_type) = part.content_type() else {
         return false;
@@ -167,8 +166,8 @@ fn is_invalidly_typed_text(part: &mail_parser::MessagePart<'_>) -> bool {
             .is_some_and(|kind| kind.is_attachment())
 }
 
-/// Der Inhalt eines solchen Teils als Text: im angegebenen Zeichensatz,
-/// sonst UTF-8 (das schliesst US-ASCII ein); was nicht passt, wird ersetzt.
+/// The content of such a part as text: in the given charset, otherwise
+/// UTF-8 (which includes US-ASCII); whatever does not fit is replaced.
 fn as_text(part: &mail_parser::MessagePart<'_>) -> String {
     if let Some(text) = part.text() {
         return text.into_owned();
@@ -183,8 +182,8 @@ fn as_text(part: &mail_parser::MessagePart<'_>) -> String {
         .unwrap_or_else(|| String::from_utf8_lossy(&content).into_owned())
 }
 
-/// Ohne `Content-Type` gilt `text/plain` (RFC 2045, 5.2). Sonst bliebe die
-/// Mail eines Skripts leer, in der Anzeige und in der Suche.
+/// Without `Content-Type`, `text/plain` applies (RFC 2045, 5.2). Otherwise a
+/// script's mail would stay empty, in the display and in the search.
 fn is_subtype(part: &mail_parser::MessagePart<'_>, subtype: &str) -> bool {
     let Some(main_type) = part.content_type() else {
         return subtype == "plain";
@@ -199,9 +198,9 @@ pub(crate) fn addresses(list: Option<mail_parser::AddressList<'_>>) -> Vec<Addre
         return Vec::new();
     };
 
-    // `mailboxes()` statt `iter()`: Eine Adressliste darf Gruppen enthalten
-    // („Vertrieb: a@x, b@x;"), und `iter()` liefert die Gruppe als EINEN
-    // Eintrag ohne Adresse. Die Empfänger darin fielen damit still weg.
+    // `mailboxes()` instead of `iter()`: an address list may contain groups
+    // ("Vertrieb: a@x, b@x;"), and `iter()` yields the group as ONE entry
+    // without an address. The recipients in it would silently drop out.
     list.mailboxes()
         .filter_map(|entry| {
             entry.address().map(|address| Address {
@@ -212,28 +211,28 @@ pub(crate) fn addresses(list: Option<mail_parser::AddressList<'_>>) -> Vec<Addre
         .collect()
 }
 
-/// Was aus dem HTML entfernt wird, bevor es irgendwo landet.
+/// What is removed from the HTML before it lands anywhere.
 ///
-/// Das ist der Riegel vor jeder Anzeige: Die gefährlichsten Elemente und
-/// Attribute verschwinden schon beim Zerlegen, damit sie gar nicht erst in
-/// die Datenbank kommen. Was in der Datenbank liegt, taucht sonst in einem
-/// Jahr in einer Suche, einem Export oder einem Vorschautext wieder auf — an
-/// einer Stelle, an die bei der Anzeige niemand gedacht hat.
+/// This is the bolt in front of every display: the most dangerous elements
+/// and attributes disappear already while parsing, so they never even get
+/// into the database. Whatever is in the database otherwise turns up again
+/// a year later in a search, an export or a preview text — in a place nobody
+/// thought of when displaying.
 ///
-/// Marken werden nach den Zuständen des HTML-Tokenizers gelesen (WHATWG
-/// 13.2.5), nicht mit „bis zum ersten `>`“: Ein `>` in Anführungszeichen
-/// beendet keine Marke, `/` trennt Attribute wie ein Leerzeichen, eine Marke
-/// ohne Ende gilt nicht (#11524, Bug #1892). Wichtig ist, dass dieser Leser
-/// an jeder Stelle dasselbe sieht wie der Browser, der das Ergebnis zeigt —
-/// jede Abweichung ist eine Lücke. Deshalb fallen auch die Marken weg, hinter
-/// denen ein Browser anders liest als hier: `<svg>` und `<math>` (dort ist
-/// `<style>` kein Rohtext), `<noscript>` (mit Skripten Rohtext), `<xmp>`,
+/// Tags are read following the states of the HTML tokenizer (WHATWG
+/// 13.2.5), not "up to the first `>`": a `>` in quotes does not end a tag,
+/// `/` separates attributes like a space, a tag without an end does not
+/// count (#11524, bug #1892). What matters is that this reader sees the same
+/// thing at every position as the browser that shows the result — every
+/// deviation is a hole. That is why the tags behind which a browser reads
+/// differently from here are dropped too: `<svg>` and `<math>` (there
+/// `<style>` is not raw text), `<noscript>` (raw text with scripts), `<xmp>`,
 /// `<noembed>`, `<noframes>`, `<plaintext>`.
 ///
-/// Kein Baum mit html5ever und Neuschreiben: Das schriebe jede Mail um
-/// (Anführungszeichen, ergänzte `<html>`/`<body>`), und das Zurückschreiben
-/// und erneute Zerlegen ist selbst eine bekannte Quelle für Lücken. So bleibt
-/// jede Marke, an der nichts zu entfernen ist, Byte für Byte stehen.
+/// No tree with html5ever and rewriting: that would rewrite every mail
+/// (quotes, added `<html>`/`<body>`), and writing back and parsing again is
+/// itself a known source of holes. This way every tag with nothing to remove
+/// stays byte for byte.
 pub(crate) fn sanitize(html: &str) -> String {
     let mut clean_name = String::with_capacity(html.len());
     let mut rest = html;
@@ -244,19 +243,19 @@ pub(crate) fn sanitize(html: &str) -> String {
         let bytes = rest.as_bytes();
 
         match bytes.get(1).copied() {
-            // Kommentare fallen ganz weg: Ein Browser zeigt sie nicht, und
-            // `<!--[if mso]>` gilt nur für Outlook unter Windows. Früher liefen
-            // sie durch die Ereignis-Suche wie eine Marke bis zum ersten
-            // `>` — „<!-- Outlook chokes on web fonts -->“ verlor dabei ab „ on“
-            // alles samt dem `--`, der Kommentar blieb offen und verschluckte
-            // die halbe Mail (#11523, Cerberus-Vorlagen). Wegwerfen ist die
-            // sichere Richtung: Was fehlt, kann nichts ausführen.
+            // Comments are dropped entirely: a browser does not show them, and
+            // `<!--[if mso]>` only applies to Outlook on Windows. They used to
+            // go through the event search like a tag up to the first `>` —
+            // "<!-- Outlook chokes on web fonts -->" lost everything from
+            // " on" including the `--`, the comment stayed open and swallowed
+            // half the mail (#11523, Cerberus templates). Throwing away is the
+            // safe direction: what is missing cannot run anything.
             Some(b'!') if rest.starts_with("<!--") => {
                 rest = &rest[comment_end(rest)..];
             }
-            // `<!DOCTYPE …>` und falsche Kommentare (`<!x`, `<![CDATA[`,
-            // `<?x`, `</1`) enden für den Browser am ersten `>`, auch mitten in
-            // Anführungszeichen. Nur der Doctype bleibt.
+            // `<!DOCTYPE …>` and bogus comments (`<!x`, `<![CDATA[`, `<?x`,
+            // `</1`) end at the first `>` for the browser, even in the middle
+            // of quotes. Only the doctype stays.
             Some(b'!' | b'?') => {
                 let end = rest.find('>').map(|position| position + 1);
                 if let Some(end) = end
@@ -271,9 +270,9 @@ pub(crate) fn sanitize(html: &str) -> String {
                 Some(chars) if chars.is_ascii_alphabetic() => {
                     rest = sanitize_tag(rest, &mut clean_name);
                 }
-                // `</>` übergeht der Browser.
+                // The browser skips `</>`.
                 Some(b'>') => rest = &rest[3..],
-                // `</` am Schluss ist Text.
+                // `</` at the very end is text.
                 None => {
                     clean_name.push_str("</");
                     rest = "";
@@ -286,7 +285,7 @@ pub(crate) fn sanitize(html: &str) -> String {
             Some(chars) if chars.is_ascii_alphabetic() => {
                 rest = sanitize_tag(rest, &mut clean_name);
             }
-            // Ein einzelnes `<` ohne Element ist Text und darf stehen bleiben.
+            // A lone `<` without an element is text and may stay.
             _ => {
                 clean_name.push('<');
                 rest = &rest[1..];
@@ -297,21 +296,21 @@ pub(crate) fn sanitize(html: &str) -> String {
     clean_name
 }
 
-/// Elemente, die samt Inhalt verschwinden. Ohne Schlussmarke wirft
-/// `<script>` den ganzen Rest weg, die übrigen nur sich selbst.
+/// Elements that disappear together with their content. Without a closing
+/// tag, `<script>` throws away the whole rest, the others only themselves.
 const WITH_CONTENT: [&str; 6] = [
     "script", "iframe", "object", "frameset", "select", "textarea",
 ];
 
-/// Leere Elemente, die eine fremde Adresse laden oder die Seite umlenken.
+/// Void elements that load a foreign address or redirect the page.
 const VOID_AND_AWAY: [&str; 5] = ["embed", "link", "meta", "base", "frame"];
 
-/// Elemente, deren Marken wegfallen, deren Inhalt aber bleibt. Formulare:
-/// Manche Vorlagen schliessen die ganze Mail in ein `<form>` ein; mit dem
-/// Element verschwände der Text. Ein Feld oder Knopf in einer Mail dient nur
-/// einem Zweck — etwas an einen Fremden zu schicken. Die übrigen sind die,
-/// hinter denen ein Browser anders zerlegt als dieser Leser (siehe
-/// [`bereinigen`]); ohne ihre Marke liest der Browser den Inhalt wie hier.
+/// Elements whose tags are dropped but whose content stays. Forms: some
+/// templates wrap the whole mail in a `<form>`; with the element the text
+/// would disappear. A field or button in a mail serves only one purpose — to
+/// send something to a stranger. The others are those behind which a browser
+/// parses differently from this reader (see [`sanitize`]); without their tag
+/// the browser reads the content as it is read here.
 const TAG_ONLY: [&str; 10] = [
     "form",
     "input",
@@ -325,16 +324,16 @@ const TAG_ONLY: [&str; 10] = [
     "plaintext",
 ];
 
-/// Elemente, deren Inhalt der Browser als Text liest, bis zur Schlussmarke.
-/// Dort ist `<!--` kein Kommentar, sondern CSS-Text: Word und Outlook
-/// wickeln ihr ganzes Stylesheet darin ein; fiele es als Kommentar weg,
-/// verlöre die Mail jede Formatierung.
+/// Elements whose content the browser reads as text, up to the closing tag.
+/// There `<!--` is not a comment but CSS text: Word and Outlook wrap their
+/// whole stylesheet in it; if it were dropped as a comment, the mail would
+/// lose all formatting.
 const RAW_TEXT: [&str; 2] = ["style", "title"];
 
-/// Eine Marke am Anfang von `rest` lesen, bereinigt an `sauber` hängen und
-/// zurückgeben, was danach kommt.
+/// Read a tag at the start of `rest`, append it sanitized to `clean_name`
+/// and return what comes after it.
 fn sanitize_tag<'a>(rest: &'a str, clean_name: &mut String) -> &'a str {
-    // Ohne `>` bis zum Schluss verwirft der Browser die Marke ganz.
+    // Without a `>` up to the end, the browser discards the tag entirely.
     let Some(marker) = Marker::read(rest) else {
         return "";
     };
@@ -357,8 +356,8 @@ fn sanitize_tag<'a>(rest: &'a str, clean_name: &mut String) -> &'a str {
                 let closing = &after[position..];
                 Marker::read(closing).map_or("", |end| &closing[end.end..])
             }
-            // Kein Schlusszeichen: Dann gehört der Rest zum Element. Lieber
-            // zu viel wegwerfen als ein offenes `<script>` stehen lassen.
+            // No closing tag: then the rest belongs to the element. Better to
+            // throw away too much than to leave an open `<script>` standing.
             None if name == "script" => "",
             None => after,
         };
@@ -376,8 +375,8 @@ fn sanitize_tag<'a>(rest: &'a str, clean_name: &mut String) -> &'a str {
     after
 }
 
-/// Wo in `text` die Schlussmarke `</name` steht, so wie der Tokenizer sie
-/// erkennt: Gross und klein gleich, danach Leerraum, `/` oder `>`.
+/// Where in `text` the closing tag `</name` is, as the tokenizer recognises
+/// it: case-insensitive, followed by whitespace, `/` or `>`.
 fn find_closing_tag(text: &str, name: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let length = name.len();
@@ -396,37 +395,36 @@ fn find_closing_tag(text: &str, name: &str) -> Option<usize> {
     None
 }
 
-/// Leerraum zwischen Attributen: Tab, Zeilenvorschub, Seitenvorschub,
-/// Leerzeichen — und Wagenrücklauf, den der Browser vorher in einen
-/// Zeilenvorschub verwandelt. Der senkrechte Tab gehört nicht dazu.
+/// Whitespace between attributes: tab, line feed, form feed, space — and
+/// carriage return, which the browser turns into a line feed beforehand.
+/// The vertical tab is not part of it.
 fn is_whitespace(chars: u8) -> bool {
     matches!(chars, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
 }
 
-/// Eine gelesene Marke: Stellen in der Eingabe, nichts kopiert. Alle
-/// Trennzeichen sind ASCII, deshalb liegt jede Stelle auf einer
-/// Zeichengrenze.
+/// A tag that has been read: offsets into the input, nothing copied. All
+/// delimiters are ASCII, so every offset lies on a character boundary.
 struct Marker<'a> {
     closing: bool,
     name: &'a str,
-    /// Hinter dem Namen, vor dem ersten Attribut.
+    /// After the name, before the first attribute.
     name_end: usize,
     attribute: Vec<Attribute<'a>>,
-    /// Hinter dem `>`.
+    /// After the `>`.
     end: usize,
 }
 
 struct Attribute<'a> {
     name: &'a str,
-    /// Der Wert, wie er in der Quelle steht (Entities nicht aufgelöst).
+    /// The value as it is in the source (entities not resolved).
     value: Option<&'a str>,
     from: usize,
     until: usize,
 }
 
 impl<'a> Marker<'a> {
-    /// Liest die Marke am Anfang von `text` (`<a…` oder `</a…`). `None`,
-    /// wenn sie vor dem Schluss des Textes nicht endet.
+    /// Reads the tag at the start of `text` (`<a…` or `</a…`). `None` if it
+    /// does not end before the end of the text.
     fn read(text: &'a str) -> Option<Self> {
         let bytes = text.as_bytes();
         let closing = bytes.get(1) == Some(&b'/');
@@ -444,8 +442,8 @@ impl<'a> Marker<'a> {
         let mut attribute = Vec::new();
 
         loop {
-            // Vor einem Attributnamen: `/` ohne folgendes `>` trennt wie
-            // ein Leerzeichen.
+            // Before an attribute name: `/` without a following `>` separates
+            // like a space.
             while position < bytes.len()
                 && (is_whitespace(bytes[position]) || bytes[position] == b'/')
             {
@@ -465,8 +463,8 @@ impl<'a> Marker<'a> {
                 Some(_) => {}
             }
 
-            // Der Attributname: Das erste Zeichen gehört immer dazu, auch
-            // ein `=`; `"`, `'` und `<` gehören ebenfalls zum Namen.
+            // The attribute name: the first character always belongs to it,
+            // even a `=`; `"`, `'` and `<` belong to the name as well.
             let from = position;
             position += 1;
             while position < bytes.len()
@@ -507,7 +505,7 @@ impl<'a> Marker<'a> {
                     });
                     position = end + 1;
                 }
-                // `a=>`: Der Wert fehlt, die Marke endet.
+                // `a=>`: the value is missing, the tag ends.
                 Some(b'>') => {
                     attribute.push(Attribute {
                         name: attribute_name,
@@ -534,8 +532,8 @@ impl<'a> Marker<'a> {
         }
     }
 
-    /// Die Marke ohne gefährliche Attribute an `sauber` hängen. Fällt keins
-    /// weg, steht sie unverändert da.
+    /// Append the tag without dangerous attributes to `clean_name`. If none
+    /// is dropped, it stays unchanged.
     fn compose(&self, text: &str, clean_name: &mut String) {
         let stays: Vec<bool> = self.attribute.iter().map(Attribute::is_harmless).collect();
         if stays.iter().all(|&granted| granted) {
@@ -559,8 +557,8 @@ impl<'a> Marker<'a> {
 impl Attribute<'_> {
     fn is_harmless(&self) -> bool {
         let name = self.name.to_ascii_lowercase();
-        // `onclick`, `onerror`, `onload` … — der Browser schreibt den Namen
-        // klein, also hier auch.
+        // `onclick`, `onerror`, `onload` … — the browser lowercases the name,
+        // so here too.
         if name.starts_with("on") {
             return false;
         }
@@ -571,17 +569,17 @@ impl Attribute<'_> {
         if ["javascript", "vbscript", "livescript"].contains(&schema.as_str()) {
             return false;
         }
-        // `data:text/html` als Ziel eines Verweises öffnet eine Seite mit
-        // Skript. Bilder mit `data:` bleiben.
+        // `data:text/html` as the target of a link opens a page with a
+        // script. Images with `data:` stay.
         !(name == "href" && schema == "data")
     }
 }
 
-/// Das Schema einer Adresse, so wie der Browser es sieht: Entities
-/// aufgelöst (`&#106;`, `&colon;`, `&Tab;` …), Tab und Zeilenumbruch
-/// überall entfernt, Steuerzeichen und Leerzeichen am Anfang weg, klein
-/// geschrieben. Leer, wenn es keins gibt. Im Zweifel wird eher zu viel
-/// aufgelöst — das kostet höchstens ein harmloses Attribut.
+/// The scheme of an address as the browser sees it: entities resolved
+/// (`&#106;`, `&colon;`, `&Tab;` …), tab and line break removed everywhere,
+/// control characters and spaces at the start gone, lowercased. Empty if
+/// there is none. When in doubt, rather too much is resolved — that costs at
+/// most a harmless attribute.
 fn address_scheme(value: &str) -> String {
     let mut schema = String::new();
     let mut chars = value.char_indices().peekable();
@@ -592,7 +590,7 @@ fn address_scheme(value: &str) -> String {
             && let Some((resolved, length)) = read_entity(&value[position..])
         {
             one = resolved;
-            // Das `&` ist schon gelesen.
+            // The `&` has already been read.
             for _ in 1..length {
                 chars.next();
             }
@@ -607,8 +605,8 @@ fn address_scheme(value: &str) -> String {
             }
             _ => return String::new(),
         }
-        // Längere Schemata gibt es nicht; das spart die Arbeit bei langen
-        // Werten wie `style`.
+        // Longer schemes do not exist; this saves the work for long values
+        // like `style`.
         if schema.len() > 32 {
             return String::new();
         }
@@ -616,9 +614,9 @@ fn address_scheme(value: &str) -> String {
     String::new()
 }
 
-/// Liest eine Entity am Anfang von `text` (`&#106;`, `&#x6A`, `&colon;` …)
-/// und gibt das Zeichen und die Zahl der gelesenen Zeichen zurück. Nur die,
-/// aus denen ein Schema entstehen kann; das Semikolon darf fehlen.
+/// Reads an entity at the start of `text` (`&#106;`, `&#x6A`, `&colon;` …)
+/// and returns the character and the number of characters read. Only those
+/// a scheme can be made of; the semicolon may be missing.
 fn read_entity(text: &str) -> Option<(char, usize)> {
     let bytes = text.as_bytes();
     if bytes.get(1) == Some(&b'#') {
@@ -638,7 +636,7 @@ fn read_entity(text: &str) -> Option<(char, usize)> {
             return None;
         }
         let digits = text[start..end].trim_start_matches('0');
-        // Mehr als acht Ziffern sind ohnehin kein gültiges Zeichen.
+        // More than eight digits are not a valid character anyway.
         let chars = (digits.len() <= 8)
             .then(|| u32::from_str_radix(digits, if hex { 16 } else { 10 }).unwrap_or(0))
             .and_then(char::from_u32)
@@ -655,11 +653,11 @@ fn read_entity(text: &str) -> Option<(char, usize)> {
     None
 }
 
-/// Wo ein Kommentar endet, der am Anfang von `rest` beginnt — nach den
-/// Regeln des HTML-Tokenizers, damit nichts als Kommentar wegfällt, was ein
-/// Browser schon wieder als Markup liest, und umgekehrt: `<!-->` und
-/// `<!--->` sind sofort zu Ende, sonst das erste `-->` oder `--!>`. Ohne
-/// Ende reicht der Kommentar bis zum Schluss des Dokuments.
+/// Where a comment that begins at the start of `rest` ends — by the rules of
+/// the HTML tokenizer, so that nothing is dropped as a comment that a
+/// browser already reads as markup again, and vice versa: `<!-->` and
+/// `<!--->` end at once, otherwise the first `-->` or `--!>`. Without an
+/// end, the comment reaches to the end of the document.
 fn comment_end(rest: &str) -> usize {
     let to = &rest[4..];
     if to.starts_with('>') {
@@ -677,12 +675,12 @@ fn comment_end(rest: &str) -> usize {
     earlier.map_or(rest.len(), |end| 4 + end)
 }
 
-/// Aus HTML einen lesbaren Text gewinnen.
+/// Derive a readable text from HTML.
 ///
-/// Notnagel für Nachrichten, die **nur** HTML mitbringen — und das sind
-/// mehr, als man denkt: Fast jeder Newsletter und jede Software, die Mails
-/// aus Vorlagen baut, lässt den Textteil weg. Ohne diesen Weg bliebe die
-/// Anzeige dort leer.
+/// Last resort for messages that bring **only** HTML — and there are more of
+/// those than one thinks: almost every newsletter and every piece of
+/// software that builds mails from templates leaves out the text part.
+/// Without this path the display would stay empty there.
 pub fn text_from_html(html: &str) -> String {
     let mut text = String::with_capacity(html.len() / 2);
     let mut in_tag = false;
@@ -693,8 +691,8 @@ pub fn text_from_html(html: &str) -> String {
             '<' => in_tag = true,
             '>' => {
                 in_tag = false;
-                // Eine Marke trennt Wörter — ohne das klebt „EndeAnfang"
-                // zusammen.
+                // A tag separates words — without this "EndeAnfang" sticks
+                // together.
                 if !last_was_empty {
                     text.push(' ');
                     last_was_empty = true;
@@ -726,23 +724,23 @@ fn entities(text: &str) -> String {
         .replace("&#39;", "'")
 }
 
-/// Baut den Körper für die Anzeige.
+/// Builds the body for display.
 pub fn as_body(text: Option<String>, html: Option<String>) -> Body {
     match (text, html) {
-        // Liegt beides vor (multipart/alternative), gewinnt das HTML: Der
-        // Textteil ist dort oft eine lieblose Kurzfassung. Der Ersatztext
-        // wird trotzdem aus dem HTML gewonnen und nicht aus dem Textteil —
-        // sonst zeigen zwei Oberflächen zwei verschiedene Inhalte.
+        // If both are present (multipart/alternative), the HTML wins: the
+        // text part there is often a careless short version. The fallback
+        // text is still derived from the HTML and not from the text part —
+        // otherwise two UIs show two different contents.
         (_, Some(html)) => {
-            // Noch einmal bereinigen, obwohl es beim Zerlegen schon geschah:
-            // Was vor einer Verschärfung des Bereinigers in die Datenbank
-            // kam, liegt dort in der alten Fassung. Doppelt bereinigen
-            // ändert sauberes HTML nicht.
+            // Sanitize once more, although it already happened while parsing:
+            // whatever got into the database before the sanitizer was
+            // tightened is there in the old version. Sanitizing twice does
+            // not change clean HTML.
             let html = sanitize(&html);
             let document = crate::document::from_html(&html);
-            // Der Ersatztext kommt aus dem DOKUMENT, nicht aus dem HTML:
-            // Sonst zeigen Vorschau und geöffnete Mail zwei verschiedene
-            // Inhalte, und niemand weiss, welcher stimmt.
+            // The fallback text comes from the DOCUMENT, not from the HTML:
+            // otherwise preview and opened mail show two different contents,
+            // and nobody knows which one is right.
             let text_fallback = document.as_text();
             Body::Html {
                 document,
@@ -771,16 +769,16 @@ mod tests {
         );
         assert!(
             !clean_name.contains("alert"),
-            "der Inhalt blieb stehen: {clean_name}"
+            "the content stayed: {clean_name}"
         );
         assert!(clean_name.contains("Hallo") && clean_name.contains("Welt"));
     }
 
     #[test]
     fn an_unclosed_script_eats_the_rest() {
-        // Ohne Schlusszeichen ist nicht entscheidbar, wo das Skript endet.
-        // Dann lieber den Rest wegwerfen, als ein offenes <script> stehen
-        // zu lassen.
+        // Without a closing tag it cannot be decided where the script ends.
+        // Then better throw away the rest than leave an open <script>
+        // standing.
         let clean_name = sanitize("<p>Hallo</p><script>alert('x')");
         assert!(!clean_name.contains("alert"), "{clean_name}");
         assert!(clean_name.contains("Hallo"));
@@ -799,7 +797,7 @@ mod tests {
             let clean_name = sanitize(&format!("<p>Text</p>{evil}"));
             assert!(
                 !clean_name.to_lowercase().contains("fremd.de") && !clean_name.contains("swf"),
-                "blieb stehen: {evil} → {clean_name}"
+                "stayed: {evil} → {clean_name}"
             );
             assert!(clean_name.contains("Text"));
         }
@@ -821,20 +819,20 @@ mod tests {
             "fremd.de",
             "vorbelegt",
         ] {
-            assert!(!lower.contains(gone), "{gone} blieb stehen: {clean_name}");
+            assert!(!lower.contains(gone), "{gone} stayed: {clean_name}");
         }
         assert!(
             clean_name.contains("Ihre Meinung") && clean_name.contains("Senden"),
             "{clean_name}"
         );
-        // Bereinigen ist idempotent: Der Kern bereinigt beim Lesen noch
-        // einmal, und sauberes HTML darf sich dabei nicht ändern.
+        // Sanitizing is idempotent: the core sanitizes once more when reading,
+        // and clean HTML must not change in the process.
         assert_eq!(sanitize(&clean_name), clean_name);
     }
 
     #[test]
     fn the_html_in_the_body_is_sanitized() {
-        // Auch HTML, das vor einer Verschärfung in die Datenbank kam.
+        // Also HTML that got into the database before a tightening.
         let body = as_body(
             None,
             Some(r#"<p>Hallo</p><form action="https://fremd.de"><input name="a"></form><script>x()</script>"#.to_owned()),
@@ -846,7 +844,7 @@ mod tests {
                     assert!(!html.contains(gone), "{gone}: {html}");
                 }
             }
-            other => panic!("falscher Körper: {other:?}"),
+            other => panic!("wrong body: {other:?}"),
         }
     }
 
@@ -858,7 +856,7 @@ mod tests {
             "{clean_name}"
         );
         assert!(!clean_name.contains("stehlen"), "{clean_name}");
-        // Der Rest der Marke bleibt — das Bild selbst ist nicht das Problem.
+        // The rest of the tag stays — the image itself is not the problem.
         assert!(
             clean_name.contains("bild.png") && clean_name.contains("alt="),
             "{clean_name}"
@@ -872,9 +870,9 @@ mod tests {
         assert!(clean_name.contains("klick"));
     }
 
-    /// #11523: Ein Kommentar mit „ on“ darin verlor sein `-->` und
-    /// verschluckte alles bis zum nächsten Kommentarende (Cerberus-Vorlage:
-    /// „Desktop Outlook chokes on web font references …“).
+    /// #11523: a comment with " on" in it lost its `-->` and swallowed
+    /// everything up to the next comment end (Cerberus template: "Desktop
+    /// Outlook chokes on web font references …").
     #[test]
     fn comment_with_on_swallows_nothing() {
         let raw = "<p>Davor</p><!-- Outlook chokes on web fonts --><p>Mitte</p><!-- zweiter --><p>Danach</p>";
@@ -882,12 +880,12 @@ mod tests {
         assert!(!clean_name.contains("<!--"), "{clean_name}");
         let text = crate::document::from_html(&clean_name).as_text();
         for part in ["Davor", "Mitte", "Danach"] {
-            assert!(text.contains(part), "{part} fehlt in {text:?}");
+            assert!(text.contains(part), "{part} missing in {text:?}");
         }
     }
 
-    /// Endet ein Kommentar für den Browser früher als gedacht, darf nichts
-    /// dahinter als harmloser Kommentar durchrutschen.
+    /// If a comment ends earlier for the browser than expected, nothing
+    /// behind it may slip through as a harmless comment.
     #[test]
     fn comments_end_like_in_the_browser() {
         for raw in [
@@ -898,28 +896,28 @@ mod tests {
             let clean_name = sanitize(raw);
             assert!(!clean_name.contains("alert"), "{raw} → {clean_name}");
         }
-        // Bedingte Kommentare: der Teil für alle ausser Outlook bleibt.
+        // Conditional comments: the part for everyone except Outlook stays.
         let clean_name = sanitize(
             "<!--[if mso]><p>nur Outlook</p><![endif]--><!--[if !mso]><!--><p>alle</p><!--<![endif]-->",
         );
         assert_eq!(clean_name, "<p>alle</p>");
     }
 
-    /// Word und Outlook wickeln ihr Stylesheet in `<!-- … -->`. Dort ist es
-    /// CSS, kein Kommentar — und „ only“ ist kein Ereignis-Attribut.
+    /// Word and Outlook wrap their stylesheet in `<!-- … -->`. There it is
+    /// CSS, not a comment — and " only" is not an event attribute.
     #[test]
     fn stylesheet_in_a_comment_stays() {
         let raw = "<style><!--\n@media only screen and (max-width:600px) { p { margin:0 } }\np.MsoNormal { font-family:Calibri }\n--></style><p class=MsoNormal>Text</p>";
         let clean_name = sanitize(raw);
         assert_eq!(clean_name, raw);
-        // Nach dem Stylesheet gilt wieder: Kommentare fallen weg.
+        // After the stylesheet the rule applies again: comments are dropped.
         let clean_name = sanitize(&format!("{raw}<!-- weg -->"));
         assert_eq!(clean_name, raw);
     }
 
-    /// Ein offenes `<!--` im Stylesheet darf das Ende des Stylesheets nicht
-    /// verdecken: Hinter `</style>` wird wieder bereinigt, auch bei Marken
-    /// in Grossbuchstaben.
+    /// An open `<!--` in the stylesheet must not hide the end of the
+    /// stylesheet: after `</style>` sanitizing resumes, also for tags in
+    /// upper case.
     #[test]
     fn an_open_comment_in_the_stylesheet_protects_no_event_handlers() {
         for style in ["style", "STYLE", "Style"] {
@@ -935,15 +933,15 @@ mod tests {
 
     #[test]
     fn ordinary_html_stays_untouched() {
-        // Der wichtigere Prüfpunkt: Ein Bereiniger, der zu viel wegnimmt,
-        // macht Newsletter unlesbar — und das fällt niemandem als
-        // Sicherheitsmassnahme auf, sondern als kaputte Anzeige.
+        // The more important check: a sanitizer that removes too much makes
+        // newsletters unreadable — and nobody notices that as a security
+        // measure, but as a broken display.
         let raw = r#"<table width="100%"><tr><td style="color:#333">Angebot <b>1147</b></td></tr></table>"#;
         assert_eq!(sanitize(raw), raw);
     }
 
-    /// #11524 / Bug #1892: Ein `>` in einem Attributwert beendet die Marke
-    /// nicht. Der alte Bereiniger schnitt dort ab und liess `onclick` stehen.
+    /// #11524 / bug #1892: a `>` in an attribute value does not end the tag.
+    /// The old sanitizer cut off there and left `onclick` standing.
     #[test]
     fn angle_bracket_in_quotes_does_not_end_the_tag() {
         let clean_name = sanitize(r#"<a title="x>y" onclick="boese()">k</a>"#);
@@ -954,10 +952,10 @@ mod tests {
         assert_eq!(clean_name, r#"<a title="x>y">k</a>"#);
     }
 
-    /// Was ein Browser aus dem bereinigten HTML macht: html5ever zerlegt es
-    /// wie ein Browser, einmal mit und einmal ohne Skripte (mit Skripten
-    /// ist `<noscript>` Rohtext, ohne nicht). Gezählt wird alles, was etwas
-    /// ausführen könnte.
+    /// What a browser makes of the sanitized HTML: html5ever parses it like
+    /// a browser, once with and once without scripts (with scripts
+    /// `<noscript>` is raw text, without it is not). Everything that could
+    /// run something is counted.
     fn executable(html: &str) -> Vec<String> {
         use html5ever::tendril::TendrilSink;
         use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -1030,20 +1028,19 @@ mod tests {
             let dom = html5ever::parse_document(RcDom::default(), settings)
                 .from_utf8()
                 .read_from(&mut html.as_bytes())
-                .expect("aus dem Speicher lesen schlägt nicht fehl");
+                .expect("reading from memory does not fail");
             walk(&dom.document, &mut hits);
         }
         hits
     }
 
-    /// Angriffe auf den Marken-Leser: Anführungszeichen, Trenner,
-    /// Schreibweisen, Entities, Rohtext-Elemente, Kommentare, unbeendete
-    /// Marken. Nach dem Bereinigen darf ein Browser darin nichts finden,
-    /// das ausgeführt werden kann.
+    /// Attacks on the tag reader: quotes, separators, spellings, entities,
+    /// raw-text elements, comments, unterminated tags. After sanitizing, a
+    /// browser must find nothing in it that can be run.
     #[test]
     fn attacks_on_the_tag_reader_have_no_effect() {
         let attacks = [
-            // `>` und `<` in Werten
+            // `>` and `<` in values
             r#"<a title="x>y" onclick="boese()">k</a>"#,
             r#"<a title='x>y' onclick='boese()'>k</a>"#,
             r#"<a title=x>y onclick=boese()>k</a>"#,
@@ -1052,7 +1049,7 @@ mod tests {
             r#"<a title=x<y onclick=boese()>k</a>"#,
             r#"<a title="a>b" href="https://ok.de" onmouseover='c' onfocus=d>k</a>"#,
             r#"<img alt="1 > 0" src="x" onerror="boese()">"#,
-            // ohne Wert, Grossschreibung, `/` als Trenner
+            // without value, upper case, `/` as separator
             r#"<img src=x onerror>"#,
             r#"<IMG SRC=x ONERROR=boese()>"#,
             r#"<img src=x OnErRoR=boese()>"#,
@@ -1067,7 +1064,7 @@ mod tests {
             "<img\x0csrc=x\x0conerror=boese()>",
             "<img src=x\x0bonerror=boese()>",
             "<img src=x onerror\n=\n\"boese()\">",
-            // javascript: mit Entities, Leerzeichen, Schreibweisen
+            // javascript: with entities, spaces, spellings
             r#"<a href="javascript:boese()">k</a>"#,
             r#"<a href="JaVaScRiPt:boese()">k</a>"#,
             r#"<a href=" javascript:boese()">k</a>"#,
@@ -1089,7 +1086,7 @@ mod tests {
             r#"<a href="data:text/html,<script>boese()</script>">k</a>"#,
             r##"<a href="#" HREF="javascript:boese()">k</a>"##,
             r#"<a title="x>y" href="javascript:boese()">k</a>"#,
-            // SVG und MathML: dort ist <style> kein Rohtext
+            // SVG and MathML: there <style> is not raw text
             r#"<svg onload=boese()>"#,
             r#"<svg/onload=boese()>"#,
             r#"<svg><script>boese()</script></svg>"#,
@@ -1097,7 +1094,7 @@ mod tests {
             r#"<svg><a xlink:href="javascript:boese()"><text>k</text></a></svg>"#,
             r#"<math><mtext><table><mglyph><style><img src=x onerror=boese()>"#,
             r#"<math><mi xlink:href="javascript:boese()">k</mi></math>"#,
-            // verschachtelte und verstellte Skripte
+            // nested and disguised scripts
             r#"<scr<script>ipt>boese()</script>"#,
             r#"<scr<script>ipt>boese()</scr</script>ipt>"#,
             r#"<script>boese()</script ><p>x</p>"#,
@@ -1105,12 +1102,12 @@ mod tests {
             r#"<script title=">">boese()</script>"#,
             r#"<script><!--<script></script><img src=x onerror=boese()>--></script>"#,
             "<p>\u{130}\u{130}\u{130}</p><script>boese()</script><img src=x onerror=boese()>",
-            // unbeendete Marke am Ende
+            // unterminated tag at the end
             r#"<p>a</p><img src=x onerror=boese()"#,
             r#"<p>a</p><img src=x onerror="boese()"#,
             r#"<p>a</p><a title="x>y" onclick=boese()"#,
             r#"<p>a</p><a href="javascript:boese()"#,
-            // <style>, <title> und Kommentare
+            // <style>, <title> and comments
             r#"<style><!-- </style><img src=x onerror=boese()>"#,
             r#"<style>a{}</style ><img src=x onerror=boese()>"#,
             r#"<style>/*</style>*/<img src=x onerror=boese()></style>"#,
@@ -1124,7 +1121,7 @@ mod tests {
             r#"<!-- a -- ><img src=x onerror=boese()>-->"#,
             r#"<!--[if mso]><img src=x onerror=boese()><![endif]-->"#,
             r#"<![endif]--><img src=x onerror=boese()>"#,
-            // Falsche Kommentare enden am ersten `>`, auch in Anführungszeichen
+            // Bogus comments end at the first `>`, even in quotes
             r#"<!x title="><img src=x onerror=boese()>">"#,
             r#"<?x title="><img src=x onerror=boese()>">"#,
             r#"</1 title="><img src=x onerror=boese()>">"#,
@@ -1132,7 +1129,7 @@ mod tests {
             r#"<!DOCTYPE html title="><img src=x onerror=boese()>">"#,
             r#"</a title="><img src=x onerror=boese()>">"#,
             r#"</a onclick=boese()>"#,
-            // Rohtext-Elemente, die ein Browser anders liest
+            // Raw-text elements that a browser reads differently
             r#"<noscript><p title="</noscript><img src=x onerror=boese()>"></noscript>"#,
             r#"<xmp><p title="</xmp><img src=x onerror=boese()>"></xmp>"#,
             r#"<noembed><p title="</noembed><img src=x onerror=boese()>"></noembed>"#,
@@ -1141,7 +1138,7 @@ mod tests {
             r#"<textarea><p title="</textarea><img src=x onerror=boese()>"></textarea>"#,
             r#"<plaintext><img src=x onerror=boese()>"#,
             r#"<template><img src=x onerror=boese()></template>"#,
-            // Formulare und Einbindungen mit `>` in Werten
+            // Forms and embeds with `>` in values
             r#"<form action="javascript:boese()"><button formaction="x>y" onclick=boese()>k</button></form>"#,
             r#"<input title=">" onfocus=boese() autofocus>"#,
             r#"<iframe title=">" src="javascript:boese()"></iframe>"#,
@@ -1158,8 +1155,8 @@ mod tests {
             if !hits.is_empty() {
                 error.push(format!("{raw:?}\n  → {clean_name:?}\n  → {hits:?}"));
             }
-            // Bereinigen ist idempotent: Der Kern bereinigt beim Lesen noch
-            // einmal, und sauberes HTML darf sich dabei nicht ändern.
+            // Sanitizing is idempotent: the core sanitizes once more when
+            // reading, and clean HTML must not change in the process.
             if sanitize(&clean_name) != clean_name {
                 error.push(format!("nicht idempotent: {raw:?} → {clean_name:?}"));
             }
@@ -1167,8 +1164,8 @@ mod tests {
         assert!(error.is_empty(), "{}", error.join("\n"));
     }
 
-    /// Die andere Hälfte: Was nichts ausführen kann, bleibt Byte für Byte,
-    /// auch mit `>`, `<` und Anführungszeichen in Werten.
+    /// The other half: what cannot run anything stays byte for byte, even
+    /// with `>`, `<` and quotes in values.
     #[test]
     fn harmless_tags_stay_byte_identical() {
         for raw in [
@@ -1189,10 +1186,10 @@ mod tests {
         }
     }
 
-    /// Eine Marke ohne `>` verwirft der Browser am Schluss des Dokuments —
-    /// aber das bereinigte HTML bleibt nicht immer am Schluss: Ein Zitat in
-    /// der Antwort oder eine Signatur dahinter schliesst die offene Marke,
-    /// und ihr `onerror` gälte.
+    /// The browser discards a tag without `>` at the end of the document —
+    /// but the sanitized HTML does not always stay at the end: a quote in
+    /// the reply or a signature after it closes the open tag, and its
+    /// `onerror` would apply.
     #[test]
     fn an_unclosed_tag_disappears() {
         for raw in [
@@ -1226,72 +1223,76 @@ mod tests {
 
     #[test]
     fn a_plain_text_mail_stays_text_and_keeps_its_paragraphs() {
-        // Der Fehler, der im Fenster sichtbar war: mail-parser rechnet
-        // Textteile in HTML um, wenn man `html_bodies()` fragt. Wer das für
-        // echtes HTML hält, macht daraus wieder Text — und dabei werden aus
-        // Absätzen Leerzeichen.
+        // The bug that was visible in the window: mail-parser converts text
+        // parts to HTML when asked for `html_bodies()`. Whoever takes that
+        // for real HTML turns it back into text — and paragraphs become
+        // spaces on the way.
         let raw = b"From: a@x\r\nTo: b@x\r\nSubject: Test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nGuten Tag,\r\n\r\nkoennen Sie das anpassen?\r\n\r\nViele Gruesse\r\n";
-        let parsed = parse(raw, "n1").expect("zerlegbar");
+        let parsed = parse(raw, "n1").expect("parsable");
 
-        assert!(parsed.html.is_none(), "erzeugtes HTML als echtes genommen");
-        let text = parsed.text.expect("Textteil");
+        assert!(parsed.html.is_none(), "generated HTML taken as real");
+        let text = parsed.text.expect("text part");
         assert!(
             text.contains("\n\n") || text.matches('\n').count() >= 2,
-            "die Absätze sind weg: {text:?}"
+            "the paragraphs are gone: {text:?}"
         );
 
         match as_body(Some(text), None) {
             Body::Text { content } => assert!(content.contains("Guten Tag")),
-            other => panic!("falscher Körper: {other:?}"),
+            other => panic!("wrong body: {other:?}"),
         }
     }
 
     #[test]
     fn without_content_type_it_is_a_text_mail() {
-        // RFC 2045, 5.2: Fehlt die Kopfzeile, gilt text/plain in US-ASCII.
-        // So schreiben cron, alte Geräte und viele Skripte.
+        // RFC 2045, 5.2: if the header line is missing, text/plain in
+        // US-ASCII applies. That is how cron, old devices and many scripts
+        // write.
         for raw in [
             "From: a@x\r\nSubject: x\r\n\r\nHallo Ziegel\r\n",
-            // Ein Teil ganz ohne eigene Kopfzeilen.
+            // A part entirely without header lines of its own.
             "From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
              --g\r\n\r\nHallo Ziegel\r\n--g--\r\n",
         ] {
-            let parsed = parse(raw.as_bytes(), "n1").expect("zerlegbar");
-            assert!(parsed.html.is_none(), "erzeugtes HTML: {raw}");
+            let parsed = parse(raw.as_bytes(), "n1").expect("parsable");
+            assert!(parsed.html.is_none(), "generated HTML: {raw}");
             assert!(
                 parsed
                     .text
                     .as_deref()
                     .is_some_and(|text| text.contains("Hallo Ziegel")),
-                "kein Text: {raw}"
+                "no text: {raw}"
             );
-            assert!(parsed.attachments.is_empty(), "als Anhang gezählt: {raw}");
+            assert!(
+                parsed.attachments.is_empty(),
+                "counted as attachment: {raw}"
+            );
             let (_, index) = crate::search::index_text(&parsed);
-            assert!(index.contains("Ziegel"), "nicht im Suchindex: {raw}");
+            assert!(index.contains("Ziegel"), "not in the search index: {raw}");
         }
     }
 
     #[test]
     fn text_without_subtype_is_a_text_mail() {
-        // #1850: `Content-Type: text` ist ungültig und gilt nach RFC 2045,
-        // 5.2 als text/plain. mail-parser legt den Teil als Anhang ab.
+        // #1850: `Content-Type: text` is invalid and counts as text/plain per
+        // RFC 2045, 5.2. mail-parser files the part as an attachment.
         for raw in [
             "From: a@x\r\nContent-Type: text\r\n\r\nHallo Ziegel\r\n",
             "From: a@x\r\nContent-Type: TEXT; charset=utf-8\r\n\r\nHallo Ziegel \u{fc}ber\r\n",
             "From: a@x\r\nContent-Type: kaputt\r\n\r\nHallo Ziegel\r\n",
         ] {
-            let parsed = parse(raw.as_bytes(), "n1").expect("zerlegbar");
+            let parsed = parse(raw.as_bytes(), "n1").expect("parsable");
             let text = parsed.text.as_deref().unwrap_or_default();
-            assert!(text.contains("Hallo Ziegel"), "kein Text: {text:?}");
-            assert!(parsed.attachments.is_empty(), "als Anhang gezählt");
+            assert!(text.contains("Hallo Ziegel"), "no text: {text:?}");
+            assert!(parsed.attachments.is_empty(), "counted as attachment");
         }
         let raw = b"From: a@x\r\nContent-Type: text; charset=iso-8859-1\r\n\r\n\xfcber\r\n";
         let text = parse(raw, "n1").and_then(|parsed| parsed.text);
         assert_eq!(text.as_deref().map(str::trim), Some("über"));
     }
 
-    /// Gmail gibt jedem Anhang eine Content-ID. Bis #11665 galt er deshalb als
-    /// eingebettet, und niemand sah ihn.
+    /// Gmail gives every attachment a Content-ID. Until #11665 it therefore
+    /// counted as inline, and nobody saw it.
     #[test]
     fn an_attachment_with_content_id_stays_visible_a_logo_does_not() {
         let raw = "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
@@ -1300,7 +1301,7 @@ mod tests {
              --h\r\nContent-Type: image/png; name=logo.png\r\nContent-ID: <logo>\r\n\r\nx\r\n--h--\r\n\
              --g\r\nContent-Type: application/pdf; name=Rechnung.pdf\r\nContent-ID: <f_m1x>\r\n\
              Content-Disposition: attachment; filename=Rechnung.pdf\r\n\r\nx\r\n--g--\r\n";
-        let parsed = parse(raw.as_bytes(), "n1").expect("zerlegbar");
+        let parsed = parse(raw.as_bytes(), "n1").expect("parsable");
         let attachments: Vec<_> = parsed
             .attachments
             .iter()
@@ -1315,7 +1316,7 @@ mod tests {
         let raw = b"From: a@x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=g\r\n\r\n\
              --g\r\nContent-Type: text/plain\r\n\r\nDer Text\r\n\
              --g\r\nContent-Type: text\r\nContent-Disposition: attachment; filename=\"notiz\"\r\n\r\nAnhang\r\n--g--\r\n";
-        let parsed = parse(raw, "n1").expect("zerlegbar");
+        let parsed = parse(raw, "n1").expect("parsable");
         assert!(
             parsed
                 .text
@@ -1330,8 +1331,8 @@ mod tests {
     #[test]
     fn real_html_is_recognised_as_html() {
         let raw = b"From: a@x\r\nTo: b@x\r\nSubject: Test\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hallo <b>Welt</b></p>\r\n";
-        let parsed = parse(raw, "n1").expect("zerlegbar");
-        assert!(parsed.html.is_some(), "echtes HTML nicht erkannt");
+        let parsed = parse(raw, "n1").expect("parsable");
+        assert!(parsed.html.is_some(), "real HTML not recognised");
         assert!(parsed.html.unwrap().contains("<b>"));
     }
 
@@ -1340,7 +1341,7 @@ mod tests {
         let body = as_body(None, Some("<p>Nur HTML</p>".to_owned()));
         match body {
             Body::Html { text_fallback, .. } => assert!(text_fallback.contains("Nur HTML")),
-            other => panic!("falscher Körper: {other:?}"),
+            other => panic!("wrong body: {other:?}"),
         }
     }
 }

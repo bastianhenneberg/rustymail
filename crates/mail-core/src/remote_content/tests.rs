@@ -20,7 +20,7 @@ impl EventListener for Empty {
 }
 
 fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = Core::new(
         CoreConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
@@ -28,9 +28,9 @@ fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
         Arc::new(Empty),
         Arc::new(Empty),
     )
-    .expect("Kern");
+    .expect("core");
     {
-        let store = core.store().expect("Speicher");
+        let store = core.store().expect("store");
         for command in [
             "INSERT INTO konten (id, beschriftung, adresse, protokoll)
              VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
@@ -42,9 +42,9 @@ fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
     (core, dir)
 }
 
-/// Legt eine Mail mit diesen Kopfzeilen ab, wie der Abgleich es täte.
+/// Stores a mail with these header lines, as the sync would.
 fn mail(core: &Core, id: &str, headers: &str) -> String {
-    let mut store = core.store().expect("Speicher");
+    let mut store = core.store().expect("store");
     let id = format!("k1/INBOX/{id}");
     store
         .write_messages(&[mail_store::MessageRow {
@@ -66,18 +66,18 @@ fn mail(core: &Core, id: &str, headers: &str) -> String {
             has_attachment: false,
             recipients: None,
         }])
-        .expect("Nachricht");
+        .expect("message");
     let raw =
         format!("{headers}Subject: Angebote\r\n\r\n<img src=\"https://x.example/p.gif\">\r\n");
     store
         .write_body(&id, None, None, raw.as_bytes())
-        .expect("Körper");
+        .expect("body");
     id
 }
 
 async fn state(core: &Core, id: &str) -> RemoteContentPermission {
     let state = core.remote_content_state(vec![id.to_owned()]).await;
-    state.expect("Stand").remove(0).permission
+    state.expect("state").remove(0).permission
 }
 
 const FROM: &str = "From: Shop <shop@beispiel.de>\r\n";
@@ -93,22 +93,22 @@ async fn set_and_remove_permission() {
     assert_eq!(state(&core, &id).await, RemoteContentPermission::NotAllowed);
 
     let set = || core.set_remote_content("shop@beispiel.de".into());
-    set().await.expect("setzen");
-    set().await.expect("zweimal ist einmal");
+    set().await.expect("set");
+    set().await.expect("twice is once");
     assert_eq!(state(&core, &id).await, RemoteContentPermission::Allowed);
     assert_eq!(
-        core.remote_content_permissions().await.expect("Liste"),
+        core.remote_content_permissions().await.expect("list"),
         ["shop@beispiel.de"]
     );
 
     core.remove_remote_content("shop@beispiel.de".into())
         .await
-        .expect("entfernen");
+        .expect("remove");
     assert_eq!(state(&core, &id).await, RemoteContentPermission::NotAllowed);
     assert!(
         core.remote_content_permissions()
             .await
-            .expect("Liste")
+            .expect("list")
             .is_empty()
     );
 }
@@ -119,38 +119,38 @@ async fn upper_and_lower_case_is_the_same_sender() {
     let id = mail(&core, "1", "From: Shop <SHOP@Beispiel.de>\r\n");
     core.set_remote_content(" Shop@BEISPIEL.de ".into())
         .await
-        .expect("setzen");
+        .expect("set");
     let state = core
         .remote_content_state(vec![id])
         .await
-        .expect("Stand")
+        .expect("state")
         .remove(0);
     assert_eq!(state.sender, "shop@beispiel.de");
     assert_eq!(state.permission, RemoteContentPermission::Allowed);
     core.remove_remote_content("SHOP@beispiel.de".into())
         .await
-        .expect("entfernen");
+        .expect("remove");
     assert!(
         core.remote_content_permissions()
             .await
-            .expect("Liste")
+            .expect("list")
             .is_empty()
     );
 }
 
-/// Je Adresse, nicht je Domain.
+/// Per address, not per domain.
 #[tokio::test]
 async fn another_sender_of_the_same_domain_is_not_included() {
     let (core, _folder) = mailbox();
     let id = mail(&core, "1", &format!("{GENUINE}From: fremd@beispiel.de\r\n"));
     core.set_remote_content("shop@beispiel.de".into())
         .await
-        .expect("setzen");
+        .expect("set");
     assert_eq!(state(&core, &id).await, RemoteContentPermission::NotAllowed);
 }
 
-/// Dieselbe Adresse im „Von", aber der Empfangsserver hat die Fälschung
-/// erkannt: Die Freigabe gilt für sie nicht.
+/// The same address in "From", but the receiving server detected the
+/// forgery: the permission does not apply to it.
 #[tokio::test]
 async fn a_forgery_does_not_load_despite_permission() {
     let (core, _folder) = mailbox();
@@ -158,7 +158,7 @@ async fn a_forgery_does_not_load_despite_permission() {
     let forged = mail(&core, "2", &format!("{FORGED}{FROM}"));
     core.set_remote_content("shop@beispiel.de".into())
         .await
-        .expect("setzen");
+        .expect("set");
     assert_eq!(state(&core, &real).await, RemoteContentPermission::Allowed);
     assert_eq!(
         state(&core, &forged).await,
@@ -166,20 +166,20 @@ async fn a_forgery_does_not_load_despite_permission() {
     );
 }
 
-/// Server setzen ihren Kopf obenauf. Was darunter steht, stand schon in der
-/// Mail, als sie ankam — der Fälscher hat es selbst geschrieben.
+/// Servers put their header on top. Whatever is below it was already in the
+/// mail when it arrived — the forger wrote it himself.
 #[tokio::test]
 async fn only_the_topmost_header_counts() {
     let (core, _folder) = mailbox();
     core.set_remote_content("shop@beispiel.de".into())
         .await
-        .expect("setzen");
+        .expect("set");
     let brought_along = mail(&core, "1", &format!("{FORGED}{GENUINE}{FROM}"));
     assert_eq!(
         state(&core, &brought_along).await,
         RemoteContentPermission::Unverified
     );
-    // Umgekehrt: Ein früherer Server war unzufrieden, der eigene nicht.
+    // The other way round: an earlier server was unhappy, the own one was not.
     let forwarded = mail(&core, "2", &format!("{GENUINE}{FORGED}{FROM}"));
     assert_eq!(
         state(&core, &forwarded).await,
@@ -193,17 +193,17 @@ async fn without_the_header_the_address_alone_counts() {
     let id = mail(&core, "1", FROM);
     core.set_remote_content("shop@beispiel.de".into())
         .await
-        .expect("setzen");
+        .expect("set");
     assert_eq!(state(&core, &id).await, RemoteContentPermission::Allowed);
 }
 
-/// Zwei Absender in einem „Von" oder zwei „Von": Geprüft ist höchstens einer.
+/// Two senders in one "From" or two "From": at most one of them is verified.
 #[tokio::test]
 async fn without_a_unique_sender_there_is_nothing_to_allow() {
     let (core, _folder) = mailbox();
     core.set_remote_content("shop@beispiel.de".into())
         .await
-        .expect("setzen");
+        .expect("set");
     for (id, from) in [
         ("1", "From: shop@beispiel.de, boese@x.example\r\n"),
         ("2", "From: boese@x.example\r\nFrom: shop@beispiel.de\r\n"),
@@ -213,7 +213,7 @@ async fn without_a_unique_sender_there_is_nothing_to_allow() {
         let state = core
             .remote_content_state(vec![id])
             .await
-            .expect("Stand")
+            .expect("state")
             .remove(0);
         assert_eq!(state.sender, "", "{from}");
         assert_eq!(
@@ -226,7 +226,7 @@ async fn without_a_unique_sender_there_is_nothing_to_allow() {
         .remote_content_state(vec!["gibt es nicht".into()])
         .await;
     assert_eq!(
-        state.expect("Stand")[0].permission,
+        state.expect("state")[0].permission,
         RemoteContentPermission::NotAllowed
     );
 }
@@ -243,7 +243,7 @@ async fn only_one_address_is_allowed() {
     }
 }
 
-/// Wie die Köpfe wirklich aussehen: Stalwart, Gmail, Microsoft 365.
+/// What the headers really look like: Stalwart, Gmail, Microsoft 365.
 #[test]
 fn real_spellings_are_read() {
     for header in [
@@ -251,11 +251,11 @@ fn real_spellings_are_read() {
          \tspf=pass (mail.ich.de: domain of a@b.de) smtp.mailfrom=a@b.de;\r\n\
          \tdmarc=pass header.from=beispiel.de policy.dmarc=none\r\n",
         " mx.google.com; dkim=pass header.i=@beispiel.de header.s=s1 header.b=\"x/y=\";\r\n spf=none",
-        // Microsoft nennt keinen Server, die erste Prüfung steht ganz vorn.
+        // Microsoft names no server, the first check comes right at the front.
         " dkim=pass (signature was verified) header.d=beispiel.de;dmarc=bestguesspass",
         " spf=fail smtp.mailfrom=b.de; dkim=none; dmarc=pass action=none header.from=beispiel.de",
         " mx 1; DKIM/1 = Pass (gut (sehr)) Header.D = Beispiel.DE",
-        // Zwei Signaturen, eine davon unterwegs zerbrochen.
+        // Two signatures, one of them broken in transit.
         " mx; dkim=fail header.d=versand.example; dkim=pass header.d=beispiel.de",
     ] {
         assert!(confirmed(header, "beispiel.de"), "{header}");
@@ -274,14 +274,14 @@ fn what_does_not_speak_for_the_domain_confirms_nothing() {
         "mx; dkim=none; dmarc=none",
         "mx; dkim=pass",
         "mx; spf=pass smtp.mailfrom=beispiel.de",
-        // Gültig unterschrieben, aber von jemand anderem.
+        // Validly signed, but by someone else.
         "mx; dkim=pass header.d=boese.example; dmarc=none",
         "mx; dkim=pass header.d=boesesbeispiel.de",
         "mx; dkim=pass header.d=fremd.beispiel.de",
         "mx; dkim=pass header.d=de",
         "mx; dmarc=pass header.from=boese.example",
         "mx; dkim=pass header.d=beispiel.de; dmarc=fail header.from=beispiel.de",
-        // Vom Absender bestimmter Text in Kommentar und Anführungszeichen.
+        // Text chosen by the sender in a comment and in quotes.
         "mx; spf=fail (helo x; dkim=pass header.d=beispiel.de) smtp.helo=x",
         "mx; spf=fail (a \\) ; dkim=pass header.d=beispiel.de) smtp.helo=x",
         "mx; spf=fail smtp.mailfrom=\"a; dkim=pass header.d=beispiel.de; b\"@x.example",

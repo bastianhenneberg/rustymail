@@ -1,10 +1,10 @@
-//! Kopfzeilen holen, zu Gesprächen zuordnen, speichern.
+//! Fetch headers, assign them to threads, save them.
 //!
-//! Die Trennung, auf die es ankommt: **Hier** redet jemand mit dem Server,
-//! und **nur hier**. Die Gesprächsliste liest ausschliesslich aus der
-//! Datenbank. Eine Liste, die selbst ins Netz greift, hat nichts zu zeigen,
-//! wenn das Netz fehlt — und sie zeigt beim Blättern Lücken, sobald jemand
-//! anderes im Postfach etwas verschiebt.
+//! The separation that matters: **here** someone talks to the server, and
+//! **only here**. The thread list reads exclusively from the database. A
+//! list that reaches into the network itself has nothing to show when the
+//! network is missing — and it shows gaps while paging as soon as someone
+//! else moves something in the mailbox.
 
 use std::collections::HashSet;
 
@@ -15,16 +15,15 @@ use mail_sync::threading::{self, KnownThreads, ThreadInput};
 use crate::correspondents;
 use crate::event::NewMessage;
 
-/// Wie weit der Betreff-Rückfall schauen darf: vier Wochen vor und nach der
-/// Nachricht.
+/// How far the subject fallback may look: four weeks before and after the
+/// message.
 ///
-/// Ohne Grenze hängt eine Antwort mit dem Betreff „Angebot" an dem Vorgang,
-/// der zufällig als Erstes so hiess — auch wenn der zwei Jahre alt ist.
+/// Without a limit, a reply with the subject "Angebot" attaches to whichever
+/// matter happened to be called that first — even if it is two years old.
 const SUBJECT_WINDOW_MS: i64 = 28 * 24 * 60 * 60 * 1000;
 
-/// Was die Datenbank schon weiss. Der eigene Stapel muss hier NICHT
-/// nachgehalten werden — `gruppieren` rechnet den Stapel als Ganzes und
-/// kennt seine Mitglieder selbst.
+/// What the database already knows. The own batch need NOT be tracked here
+/// — `group` computes the batch as a whole and knows its members itself.
 struct Memory<'a> {
     store: &'a Store,
     now_ms: i64,
@@ -39,7 +38,7 @@ impl KnownThreads for Memory<'_> {
         self.store
             .thread_by_subject(
                 normalized_subject,
-                // Eine Uhr, die vorgeht, macht die Nachricht nicht jünger.
+                // A clock that runs fast does not make the message younger.
                 sent_at.min(self.now_ms) - SUBJECT_WINDOW_MS,
                 sent_at + SUBJECT_WINDOW_MS,
             )
@@ -54,26 +53,25 @@ impl KnownThreads for Memory<'_> {
     }
 }
 
-/// Was der Abgleich verändert hat. Noch liest es niemand — der Rückgabewert
-/// steht hier, damit der Aufrufer es melden KANN, sobald die Oberfläche eine
-/// Stelle dafür hat.
+/// What the sync changed. Nobody reads it yet — the return value is here so
+/// that the caller CAN report it as soon as the UI has a place for it.
 #[allow(dead_code)]
 pub struct SyncOutcome {
     pub written: usize,
     pub merged: usize,
-    /// Was vor diesem Stapel nicht im Ordner lag und ungelesen ist —
-    /// ohne Entwürfe. Ob daraus eine Benachrichtigung wird, entscheidet
-    /// der Kern (Eingang? erster Abgleich?).
+    /// What was not in the folder before this batch and is unread — without
+    /// drafts. Whether that becomes a notification is up to the core (inbox?
+    /// first sync?).
     pub new_unread: Vec<NewMessage>,
 }
 
-/// Ordnet einen ganzen Stapel Kopfzeilen zu und schreibt ihn.
+/// Assigns a whole batch of headers and writes it.
 ///
-/// Der Stapel wird als Ganzes gerechnet, nicht Nachricht für Nachricht. Der
-/// Unterschied ist nicht akademisch: Eine Antwort und ihre Ausgangsmail
-/// tragen oft dieselbe Sekunde, und wer einzeln verarbeitet, hängt vom Zufall
-/// der Reihenfolge ab. Genau daran ist die erste Fassung gescheitert — aus
-/// drei Nachrichten wurden drei Gespräche statt zwei.
+/// The batch is computed as a whole, not message by message. The difference
+/// is not academic: a reply and its original mail often carry the same
+/// second, and processing them one at a time depends on the chance of the
+/// order. That is exactly where the first version failed — three messages
+/// became three threads instead of two.
 pub fn file(
     store: &mut Store,
     account_id: &str,
@@ -92,8 +90,8 @@ pub fn file(
         })
         .collect();
 
-    // VOR dem Schreiben: Danach kennt der Bestand alles, und JMAP liefert
-    // auch geänderte Nachrichten mit, die nicht neu sind.
+    // BEFORE writing: afterwards the contents know everything, and JMAP also
+    // delivers changed messages that are not new.
     let known: HashSet<String> = store.server_ids(folder_id)?.into_iter().collect();
 
     let grouping = {
@@ -105,9 +103,9 @@ pub fn file(
         .iter()
         .zip(&grouping.key)
         .map(|(header, key)| MessageRow {
-            // Die Kennung muss stabil sein: Derselbe Abgleich darf dieselbe
-            // Nachricht nicht zweimal anlegen, und nach einem Neustart muss
-            // sie wieder genauso heissen.
+            // The id must be stable: the same sync must not create the same
+            // message twice, and after a restart it must have exactly the
+            // same name again.
             id: format!("{folder_id}/{}", header.id),
             account_id: account_id.to_owned(),
             folder_id: folder_id.to_owned(),
@@ -123,7 +121,7 @@ pub fn file(
             flags: flags_as_text(&header.flags),
             seen: header.flags.contains(&Flag::Seen),
             flagged: header.flags.contains(&Flag::Flagged),
-            // Stellt danach `Kern::anhaenge_erkennen` fest.
+            // Determined afterwards by `Core::detect_attachments`.
             has_attachment: false,
             recipients: Some(correspondents::as_json(
                 &correspondents::addresses(&header.to),
@@ -140,9 +138,8 @@ pub fn file(
         merged += store.merge_threads(&[from.clone()], to)?;
     }
 
-    // Das Gespräch, wie es nach dem Zusammenlegen heisst — sonst öffnete
-    // ein Klick auf die Benachrichtigung einen Schlüssel, den es nicht mehr
-    // gibt.
+    // The thread as it is called after the merge — otherwise a click on the
+    // notification would open a key that no longer exists.
     let is_final = |key: &str| {
         grouping
             .merges
@@ -174,8 +171,8 @@ pub fn file(
     })
 }
 
-/// Merkt, worauf diese Nachrichten antworten — für den Fall, dass ihre
-/// Ausgangsmail erst später nachgeholt wird.
+/// Saves what these messages reply to — in case their original mail is only
+/// backfilled later.
 pub fn save_references(
     store: &mut Store,
     folder_id: &str,
@@ -197,27 +194,26 @@ pub fn save_references(
     store.write_references(folder_id, &references)
 }
 
-/// Was ein Abgleich am lokalen Bestand verändert hat.
+/// What a sync changed in the local contents.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Synced {
-    /// Wie viele Kopfzeilen der Server geliefert hat — das, was übers Netz
-    /// ging, nicht bloss was neu war.
+    /// How many headers the server delivered — what went over the network,
+    /// not merely what was new.
     pub headers: usize,
-    /// Bekannte Nachrichten, deren Flaggen sich geändert haben.
+    /// Known messages whose flags changed.
     pub flags: usize,
-    /// Lokal entfernte Nachrichten (beim Server gelöscht oder verschoben).
+    /// Messages removed locally (deleted or moved at the server).
     pub removed: usize,
-    /// Vorher unbekannt und ungelesen (siehe [`Ergebnis::neu_ungelesen`]).
+    /// Previously unknown and unread (see [`SyncOutcome::new_unread`]).
     pub new_unread: Vec<NewMessage>,
 }
 
-/// Prüft die UIDVALIDITY, die der Server gerade meldet, gegen die gemerkte.
+/// Checks the UIDVALIDITY the server reports right now against the saved one.
 ///
-/// Gibt `Some((alt, geloescht))` zurück, wenn der Ordner verworfen wurde:
-/// Jede gespeicherte UID zeigt dann auf eine andere Nachricht — oder auf
-/// keine. Mit dem Ordner geht auch der Abgleichstand (siehe
-/// `ordner_zuruecksetzen`), sonst überspränge der nächste Abgleich alles
-/// unter einem UIDNEXT, das zu einem anderen Ordner gehört.
+/// Returns `Some((old, deleted))` if the folder was discarded: every stored
+/// UID then points to a different message — or to none. The sync state goes
+/// with the folder (see `Store::reset_folder`), otherwise the next sync would
+/// skip everything below a UIDNEXT that belongs to a different folder.
 pub fn check_uidvalidity(
     store: &Store,
     folder_id: &str,
@@ -236,14 +232,14 @@ pub fn check_uidvalidity(
     }
 }
 
-/// Der volle Weg: eine Seite Kopfzeilen einordnen und den Stand merken.
+/// The full path: file a page of headers and save the sync state.
 ///
-/// `vollstaendig` heisst: Die Seite enthält ALLES, was im Ordner liegt (es
-/// gibt keine weitere). Nur dann lässt sich aus ihr schliessen, dass eine
-/// lokal bekannte Nachricht beim Server fehlt. Bei einer Teilseite liegt
-/// das Fehlende vielleicht nur weiter hinten. Und ob der Ordner ganz auf dem
-/// Gerät liegt, steht danach nur bei der vollen Seite fest: Hinter einer
-/// Teilseite kann nach langer Abwesenheit eine Lücke klaffen.
+/// `complete` means: the page contains EVERYTHING in the folder (there is no
+/// further one). Only then can one conclude from it that a locally known
+/// message is missing at the server. With a partial page the missing one may
+/// just be further back. And whether the folder lies entirely on the device
+/// is settled afterwards only by the full page: behind a partial page there
+/// may be a gap after a long absence.
 pub fn apply_page(
     store: &mut Store,
     account_id: &str,
@@ -280,12 +276,11 @@ pub fn apply_page(
     })
 }
 
-/// Der kurze Weg: nur das, was sich seit dem gemerkten Stand getan hat.
+/// The short path: only what has happened since the saved sync state.
 ///
-/// Reihenfolge: erst entfernen, dann Flaggen, dann Neues. Eine Kennung, die
-/// verschwunden UND neu ist, gibt es nicht (UIDs werden nicht wiederverwendet,
-/// JMAP-Ids auch nicht) — aber falls ein Server es doch tut, gewinnt das
-/// Neue, weil es zuletzt geschrieben wird.
+/// Order: first remove, then flags, then what is new. An id that is gone AND
+/// new does not exist (UIDs are not reused, JMAP ids neither) — but should a
+/// server do it anyway, the new one wins because it is written last.
 pub fn apply_changes(
     store: &mut Store,
     account_id: &str,
@@ -347,8 +342,8 @@ pub fn as_sync_state(state: &FolderSyncState) -> SyncState {
     }
 }
 
-/// Ob ein gemerkter Stand überhaupt einen Änderungsweg trägt. Ohne UIDNEXT
-/// (IMAP) und ohne `state` (JMAP) gibt es nichts, wogegen sich fragen liesse.
+/// Whether a saved sync state supports a change path at all. Without UIDNEXT
+/// (IMAP) and without `state` (JMAP) there is nothing to ask against.
 pub fn state_supports_changes(state: &FolderSyncState) -> bool {
     state.uidnext.is_some() || state.state.is_some()
 }
@@ -378,7 +373,7 @@ mod tests {
     const NOW: i64 = 1_765_706_400_000;
 
     fn store() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .write_account(&AccountRow {
                 id: "k1".into(),
@@ -391,10 +386,10 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         store
             .save_folder(FOLDER, "k1", "INBOX", '/')
-            .expect("Ordner");
+            .expect("folder");
         store
     }
 
@@ -428,7 +423,7 @@ mod tests {
         }
     }
 
-    /// (Kennung, gelesen, markiert), nach Kennung sortiert.
+    /// (id, seen, flagged), sorted by id.
     fn contents(store: &Store) -> Vec<(String, bool, bool)> {
         let mut command = store
             .connection()
@@ -436,18 +431,18 @@ mod tests {
                 "SELECT server_kennung, gelesen, markiert FROM nachrichten
                  WHERE ordner_id = ?1 ORDER BY CAST(server_kennung AS INTEGER)",
             )
-            .expect("Abfrage");
+            .expect("query");
         command
             .query_map([FOLDER], |z| Ok((z.get(0)?, z.get(1)?, z.get(2)?)))
-            .expect("Zeilen")
+            .expect("rows")
             .collect::<Result<_, _>>()
-            .expect("Zeilen")
+            .expect("rows")
     }
 
-    /// Ein Ordner mit 1, 2, 3 — so, wie ihn der erste volle Abgleich legt.
+    /// A folder with 1, 2, 3 — as the first full sync lays it down.
     fn read_in() -> Store {
         let mut store = store();
-        assert_eq!(check_uidvalidity(&store, FOLDER, 7).expect("prüfen"), None);
+        assert_eq!(check_uidvalidity(&store, FOLDER, 7).expect("check"), None);
         apply_page(
             &mut store,
             "k1",
@@ -461,21 +456,21 @@ mod tests {
             Some(&imap_sync_state(4, 3)),
             NOW,
         )
-        .expect("einlesen");
+        .expect("read in");
         store
     }
 
     #[test]
     fn sync_stores_the_sender_name() {
         let store = read_in();
-        let thread = &store.threads(FOLDER, None, 1).expect("Liste")[0].thread_key;
+        let thread = &store.threads(FOLDER, None, 1).expect("list")[0].thread_key;
         let sender = store
             .other_senders("k1", Some(FOLDER), thread, "test@beispiel.de")
-            .expect("lesen")
+            .expect("read")
             .remove(0);
         assert_eq!(sender.name.as_deref(), Some("Lena Sommer"));
         assert_eq!(sender.address, "a@beispiel.de");
-        let to = store.recipients_of_newest(FOLDER, thread).expect("lesen");
+        let to = store.recipients_of_newest(FOLDER, thread).expect("read");
         assert_eq!(
             to.recipients.as_deref(),
             Some(r#"[[["Eva Klein","eva@beispiel.de"]],[]]"#)
@@ -487,18 +482,18 @@ mod tests {
         let store = store();
         let state = store
             .folder_sync_state(FOLDER)
-            .expect("lesen")
-            .expect("Ordner");
+            .expect("read")
+            .expect("folder");
         assert!(
             !state_supports_changes(&state),
-            "ein frischer Ordner hat keinen Stand"
+            "a fresh folder has no sync state"
         );
 
         let store = read_in();
         let state = store
             .folder_sync_state(FOLDER)
-            .expect("lesen")
-            .expect("Ordner");
+            .expect("read")
+            .expect("folder");
         assert!(state_supports_changes(&state));
         assert_eq!(state.uidnext, Some(4));
         assert_eq!(state.count, Some(3));
@@ -520,7 +515,7 @@ mod tests {
             },
             NOW,
         )
-        .expect("anwenden");
+        .expect("apply");
 
         let thread_id = result
             .new_unread
@@ -545,8 +540,8 @@ mod tests {
         assert_eq!(contents(&store).len(), 4);
         let state = store
             .folder_sync_state(FOLDER)
-            .expect("lesen")
-            .expect("Ordner");
+            .expect("read")
+            .expect("folder");
         assert_eq!(state.uidnext, Some(5));
         assert_eq!(state.count, Some(4));
     }
@@ -569,10 +564,10 @@ mod tests {
             },
             NOW,
         )
-        .expect("anwenden");
+        .expect("apply");
 
-        assert_eq!(result.flags, 1, "nur Nummer 2 hat sich geändert");
-        assert_eq!(result.headers, 0, "Flaggen kosten keine Kopfzeilen");
+        assert_eq!(result.flags, 1, "only number 2 changed");
+        assert_eq!(result.headers, 0, "flags cost no headers");
         assert_eq!(
             contents(&store),
             vec![
@@ -588,7 +583,7 @@ mod tests {
                 [],
                 |z| z.get(0),
             )
-            .expect("Flaggen");
+            .expect("flags");
         assert_eq!(flags, "gelesen,markiert");
     }
 
@@ -600,15 +595,15 @@ mod tests {
             "k1",
             FOLDER,
             Changes {
-                // „99" gab es hier nie — bei JMAP meldet `Email/changes` das
-                // ganze Konto, nicht nur diesen Ordner.
+                // "99" never existed here — with JMAP, `Email/changes` reports
+                // the whole account, not just this folder.
                 removed: vec!["2".into(), "99".into()],
                 sync_state: imap_sync_state(4, 2),
                 ..Changes::default()
             },
             NOW,
         )
-        .expect("anwenden");
+        .expect("apply");
 
         assert_eq!(result.removed, 1);
         assert_eq!(
@@ -620,26 +615,26 @@ mod tests {
     #[test]
     fn changed_uidvalidity_discards_messages_and_sync_state() {
         let store = read_in();
-        let discarded = check_uidvalidity(&store, FOLDER, 8).expect("prüfen");
+        let discarded = check_uidvalidity(&store, FOLDER, 8).expect("check");
         assert_eq!(discarded, Some((7, 3)));
 
         assert!(contents(&store).is_empty());
         let state = store
             .folder_sync_state(FOLDER)
-            .expect("lesen")
-            .expect("Ordner");
+            .expect("read")
+            .expect("folder");
         assert_eq!(state.uidvalidity, Some(8));
-        // Ein UIDNEXT aus dem alten Ordner liesse den Änderungsweg alles
-        // darunter überspringen.
+        // A UIDNEXT from the old folder would make the change path skip
+        // everything below it.
         assert!(
             !state_supports_changes(&state),
-            "der alte Stand überlebt: {state:?}"
+            "the old sync state survives: {state:?}"
         );
     }
 
     #[test]
     fn full_page_cleans_up_partial_page_does_not() {
-        // Teilseite: Was fehlt, liegt vielleicht nur weiter hinten.
+        // Partial page: what is missing may just be further back.
         let mut store = read_in();
         let result = apply_page(
             &mut store,
@@ -650,11 +645,11 @@ mod tests {
             Some(&imap_sync_state(4, 3)),
             NOW,
         )
-        .expect("Teilseite");
+        .expect("partial page");
         assert_eq!(result.removed, 0);
         assert_eq!(contents(&store).len(), 3);
 
-        // Vollständig: Was fehlt, gibt es beim Server nicht mehr.
+        // Complete: what is missing no longer exists at the server.
         let result = apply_page(
             &mut store,
             "k1",
@@ -664,13 +659,13 @@ mod tests {
             Some(&imap_sync_state(4, 1)),
             NOW,
         )
-        .expect("volle Seite");
+        .expect("full page");
         assert_eq!(result.removed, 2);
         assert_eq!(contents(&store), vec![("3".into(), false, false)]);
     }
 
-    /// JMAP liefert geänderte Nachrichten mit ihren Kopfzeilen mit. Die sind
-    /// nicht neu — sonst klingelte es bei jedem „gelesen“ vom Telefon.
+    /// JMAP delivers changed messages along with their headers. They are not
+    /// new — otherwise every "seen" from the phone would ring.
     #[test]
     fn a_delivered_known_message_is_not_new() {
         let mut store = read_in();
@@ -679,14 +674,14 @@ mod tests {
             "k1",
             FOLDER,
             Changes {
-                // 2 ist bekannt und kommt (ungelesen) noch einmal mit.
+                // 2 is known and comes along (unread) once more.
                 headers: vec![header("2", vec![]), header("4", vec![])],
                 sync_state: imap_sync_state(5, 4),
                 ..Changes::default()
             },
             NOW,
         )
-        .expect("anwenden");
+        .expect("apply");
 
         let new: Vec<&str> = result
             .new_unread
@@ -696,8 +691,8 @@ mod tests {
         assert_eq!(new, [format!("{FOLDER}/4")]);
     }
 
-    /// Neu, aber schon gelesen (am Telefon, bevor dieser Abgleich lief) oder
-    /// ein Entwurf: nichts, wofür es klingeln sollte.
+    /// New, but already seen (on the phone, before this sync ran) or a draft:
+    /// nothing that should ring.
     #[test]
     fn new_but_seen_or_draft_does_not_count() {
         let mut store = read_in();
@@ -716,7 +711,7 @@ mod tests {
             },
             NOW,
         )
-        .expect("anwenden");
+        .expect("apply");
 
         let new: Vec<&str> = result
             .new_unread
@@ -724,6 +719,10 @@ mod tests {
             .map(|new| new.local_id.as_str())
             .collect();
         assert_eq!(new, [format!("{FOLDER}/6")]);
-        assert_eq!(contents(&store).len(), 6, "geschrieben wird trotzdem alles");
+        assert_eq!(
+            contents(&store).len(),
+            6,
+            "everything is written all the same"
+        );
     }
 }

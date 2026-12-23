@@ -1,24 +1,25 @@
-//! Wann neue Post eine Benachrichtigung wert ist.
+//! When new mail is worth a notification.
 //!
-//! Der Abgleich weiss, welche Nachrichten vorher nicht im Ordner lagen und
-//! ungelesen sind (`abgleich::Angeglichen::neu_ungelesen`). Daraus wird hier
-//! `Ereignis::NeuePost` — aber nur, wenn es wirklich neue Post ist und nicht
-//! etwas, das bloss zum ersten Mal gesehen wird:
+//! The sync knows which messages were not in the folder before and are
+//! unread (`sync::Synced::new_unread`). Here that becomes `Event::NewMail` —
+//! but only if it really is new mail and not something merely seen for the
+//! first time:
 //!
-//! - **Nur der Eingang.** Was in „Gesendet“ oder einem Regelordner landet,
-//!   klingelt nicht.
-//! - **Nicht beim ersten Abgleich eines Ordners seit dem Start.** Dann ist
-//!   alles „neu“, was seit dem letzten Lauf kam, oder bei einem frischen
-//!   Konto der ganze Bestand. Das ist Altbestand, keine Ankunft.
-//! - **Nicht nach einer neuen UIDVALIDITY.** Der Ordner wird dann
-//!   vollständig neu gelesen (siehe `Kern::voll_abgleichen`).
-//! - **Nicht, was dieses Programm selbst in den Eingang gelegt hat** — ein
-//!   Rückgängig nach dem Archivieren, ein Ziehen zurück in den Eingang.
-//! - **Nicht, was im selben Konto schon in einem anderen Ordner liegt.** So
-//!   sieht es aus, wenn ein anderes Gerät etwas zurückgeschoben hat.
+//! - **Only the inbox.** Whatever lands in "Gesendet" or a rule folder does
+//!   not ring.
+//! - **Not on the first sync of a folder since start.** Then everything that
+//!   came since the last run is "new", or for a fresh account the whole
+//!   contents. That is old stock, not an arrival.
+//! - **Not after a new UIDVALIDITY.** The folder is then read again
+//!   completely (see `Core::full_sync`).
+//! - **Not what this program itself put into the inbox** — an undo after
+//!   archiving, a drag back into the inbox.
+//! - **Not what already sits in another folder of the same account.** That
+//!   is what it looks like when another device moved something back.
 //!
-//! Was gilt, steht nur im Speicher dieses Laufs: Nach einem Neustart ist
-//! jeder Ordner wieder „zum ersten Mal“ dran, und genau das ist gewollt.
+//! What applies lives only in the memory of this run: after a restart every
+//! folder is on "for the first time" again, and that is exactly what is
+//! wanted.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -26,21 +27,20 @@ use std::sync::Mutex;
 use crate::core::{Core, parse};
 use crate::event::{Event, NewMessage};
 
-/// Das Gedächtnis dieses Laufs für `NeuePost`.
+/// The memory of this run for `NewMail`.
 #[derive(Default)]
 pub(crate) struct NewMailLedger {
-    /// Der Eingang je Konto, wie `Kern::ordner` ihn zuletzt gesehen hat. Bei
-    /// JMAP ist der Pfad eine Mailbox-Id; den Eingang erkennt man dort nur
-    /// an der Rolle, und die steht nicht in der Datenbank.
+    /// The inbox per account, as `Core::folders` last saw it. With JMAP the
+    /// path is a mailbox id; there the inbox is recognised only by its role,
+    /// and that is not in the database.
     inboxes: Mutex<HashMap<String, String>>,
-    /// Ordner, die seit dem Start schon einmal abgeglichen wurden.
+    /// Folders that have been synced at least once since start.
     synced: Mutex<HashSet<String>>,
-    /// Message-IDs, die dieses Programm selbst in einen Eingang verschoben
-    /// hat und deren Ankunft deshalb nicht klingeln soll. Ein Eintrag gilt
-    /// einmal.
+    /// Message-IDs that this program itself moved into an inbox and whose
+    /// arrival therefore should not ring. An entry counts once.
     self_filed: Mutex<HashSet<String>>,
-    /// Der Gesendet-Ordner je Konto, wie `Kern::ordner` ihn zuletzt gesehen
-    /// hat. Aus ihm kommen die eigenen Antworten eines Gesprächs.
+    /// The sent folder per account, as `Core::folders` last saw it. The own
+    /// replies of a thread come from it.
     sent_messages: Mutex<HashMap<String, String>>,
 }
 
@@ -57,8 +57,8 @@ impl NewMailLedger {
         }
     }
 
-    /// Der Gesendet-Ordner eines Kontos, falls die Ordnerliste ihn schon
-    /// genannt hat.
+    /// The sent folder of an account, if the folder list has named it
+    /// already.
     pub(crate) fn sent(&self, account_id: &str) -> Option<String> {
         self.sent_messages
             .lock()
@@ -66,8 +66,8 @@ impl NewMailLedger {
             .and_then(|sent_messages| sent_messages.get(account_id).cloned())
     }
 
-    /// Der Eingang: gemerkt aus der Ordnerliste, sonst — bei IMAP ohne
-    /// Ordnerliste — der Pfad `INBOX`, den RFC 3501 festlegt.
+    /// The inbox: remembered from the folder list, otherwise — for IMAP
+    /// without a folder list — the path `INBOX` that RFC 3501 defines.
     pub(crate) fn is_inbox(&self, folder_id: &str) -> bool {
         let saved = self
             .inboxes
@@ -80,8 +80,8 @@ impl NewMailLedger {
                 .unwrap_or(false)
     }
 
-    /// Ob dies der erste Abgleich des Ordners seit dem Start ist. Merkt ihn
-    /// sich dabei: Der zweite Aufruf sagt `false`.
+    /// Whether this is the folder's first sync since start. Remembers it
+    /// while doing so: the second call says `false`.
     fn first_sync(&self, folder_id: &str) -> bool {
         self.synced
             .lock()
@@ -103,7 +103,7 @@ impl NewMailLedger {
     }
 }
 
-/// Message-IDs stehen mal mit, mal ohne spitze Klammern.
+/// Message-IDs come sometimes with, sometimes without angle brackets.
 fn clean(message_id: &str) -> String {
     message_id
         .trim()
@@ -113,9 +113,9 @@ fn clean(message_id: &str) -> String {
 }
 
 impl Core {
-    /// Nach einem erfolgreichen Abgleich: meldet `NeuePost`, wenn etwas davon
-    /// wirklich neue Post ist (siehe oben). Muss bei JEDEM Abgleich gerufen
-    /// werden, auch ohne Neues — sonst gälte der nächste noch als erster.
+    /// After a successful sync: reports `NewMail` if any of it really is new
+    /// mail (see above). Must be called on EVERY sync, even without anything
+    /// new — otherwise the next one would still count as the first.
     pub(crate) fn report_new_mail(
         &self,
         account_id: &str,
@@ -148,7 +148,7 @@ impl Core {
             return;
         }
 
-        tracing::debug!(%folder_id, count = messages.len(), "neue Post");
+        tracing::debug!(%folder_id, count = messages.len(), "new mail");
         self.listener.on_event(Event::NewMail {
             account_id: account_id.to_owned(),
             folder_id: folder_id.to_owned(),
@@ -184,7 +184,7 @@ mod tests {
         }
     }
 
-    /// Hört mit und gibt je `NeuePost` die Betreffs heraus.
+    /// Listens in and hands out the subjects per `NewMail`.
     #[derive(Default)]
     struct Listener(Mutex<Vec<Event>>);
 
@@ -195,7 +195,7 @@ mod tests {
     }
 
     impl Listener {
-        /// Die Betreffs je `NeuePost` seit dem letzten Aufruf.
+        /// The subjects per `NewMail` since the last call.
         fn new_mail(&self) -> Vec<Vec<String>> {
             std::mem::take(&mut *self.0.lock().unwrap())
                 .into_iter()
@@ -209,9 +209,9 @@ mod tests {
         }
     }
 
-    /// Ein Postfach im Speicher, mit Eingang und Archiv (SPECIAL-USE).
-    /// `jmap_art`: Der Änderungsweg liefert jede Nachricht mit Kopfzeilen,
-    /// auch die bloss geänderten — so wie JMAP `Email/changes` + `get`.
+    /// An in-memory mailbox with inbox and archive (SPECIAL-USE).
+    /// `jmap_kind`: the changes path delivers every message with headers,
+    /// even the merely changed ones — like JMAP `Email/changes` + `get`.
     #[derive(Default)]
     struct FakeMailbox {
         uidvalidity: Mutex<u32>,
@@ -396,7 +396,7 @@ mod tests {
 
     impl Setup {
         async fn new(jmap_kind: bool) -> Self {
-            let dir = tempfile::tempdir().expect("Verzeichnis");
+            let dir = tempfile::tempdir().expect("directory");
             let listener = Arc::new(Listener::default());
             let core = Core::new(
                 CoreConfig {
@@ -405,7 +405,7 @@ mod tests {
                 Arc::new(PocketKeyring::default()),
                 listener.clone(),
             )
-            .expect("Kern");
+            .expect("core");
             let account = core
                 .create_account(NewAccount {
                     sender_name: None,
@@ -426,14 +426,14 @@ mod tests {
                     secret: "x".into(),
                 })
                 .await
-                .expect("anlegen");
+                .expect("create");
             let mailbox = Arc::new(FakeMailbox {
                 uidvalidity: Mutex::new(7),
                 jmap_kind,
                 ..FakeMailbox::default()
             });
             core.saved_backends()
-                .expect("Verbindungen")
+                .expect("connections")
                 .insert(account.clone(), mailbox.clone());
             Self {
                 core,
@@ -448,13 +448,13 @@ mod tests {
             self.core
                 .sync(format!("{}/{path}", self.account))
                 .await
-                .expect("abgleichen");
+                .expect("sync");
             self.listener.new_mail()
         }
     }
 
-    /// Der erste Abgleich bringt den Altbestand — still. Was danach kommt,
-    /// meldet sich, einmal.
+    /// The first sync brings the old stock — quietly. Whatever comes after
+    /// that reports itself, once.
     #[tokio::test]
     async fn first_sync_quiet_then_new_mail() {
         for jmap_kind in [false, true] {
@@ -462,19 +462,19 @@ mod tests {
             probe.mailbox.deliver("INBOX", "1", "Alt eins", vec![]);
             probe.mailbox.deliver("INBOX", "2", "Alt zwei", vec![]);
 
-            assert!(probe.sync("INBOX").await.is_empty(), "Altbestand");
+            assert!(probe.sync("INBOX").await.is_empty(), "old stock");
 
             probe.mailbox.deliver("INBOX", "3", "Angebot", vec![]);
             assert_eq!(probe.sync("INBOX").await, [["Angebot"]], "{jmap_kind}");
             assert!(
                 probe.sync("INBOX").await.is_empty(),
-                "einmal, nicht bei jedem Takt"
+                "once, not on every tick"
             );
         }
     }
 
-    /// Ein frisches Konto mit vollem Eingang: Auch der Bestand, der beim
-    /// ersten Mal ankommt, ist keine neue Post.
+    /// A fresh account with a full inbox: the contents that arrive the first
+    /// time are not new mail either.
     #[tokio::test]
     async fn a_new_account_does_not_notify_for_its_existing_mail() {
         let probe = Setup::new(false).await;
@@ -489,8 +489,8 @@ mod tests {
         assert!(probe.sync("INBOX").await.is_empty());
     }
 
-    /// Gelesen oder markiert auf einem anderen Gerät ändert nur Flaggen.
-    /// Gegenprobe im selben Aufbau: Eine echte neue Mail meldet sich.
+    /// Seen or flagged on another device only changes flags. Counter-check
+    /// in the same setup: a real new mail reports itself.
     #[tokio::test]
     async fn seen_and_flag_from_elsewhere_do_not_notify() {
         for jmap_kind in [false, true] {
@@ -500,20 +500,17 @@ mod tests {
             probe.sync("INBOX").await;
 
             probe.mailbox.flag("INBOX", "1", Flag::Seen);
-            assert!(probe.sync("INBOX").await.is_empty(), "gelesen, {jmap_kind}");
+            assert!(probe.sync("INBOX").await.is_empty(), "seen, {jmap_kind}");
             probe.mailbox.flag("INBOX", "2", Flag::Flagged);
-            assert!(
-                probe.sync("INBOX").await.is_empty(),
-                "markiert, {jmap_kind}"
-            );
+            assert!(probe.sync("INBOX").await.is_empty(), "flagged, {jmap_kind}");
 
             probe.mailbox.deliver("INBOX", "3", "Drei", vec![]);
             assert_eq!(probe.sync("INBOX").await, [["Drei"]], "{jmap_kind}");
         }
     }
 
-    /// Schon gelesen angekommen (am Telefon geöffnet, bevor hier
-    /// abgeglichen wurde): nichts. Mehrere neue: eine Meldung mit allen.
+    /// Arrived already seen (opened on the phone before the sync here):
+    /// nothing. Several new ones: one notice with all of them.
     #[tokio::test]
     async fn already_seen_quiet_several_together() {
         let probe = Setup::new(false).await;
@@ -530,7 +527,7 @@ mod tests {
         assert_eq!(probe.sync("INBOX").await, [["A", "B", "C"]]);
     }
 
-    /// Nur der Eingang klingelt — Gegenprobe im selben Aufbau.
+    /// Only the inbox rings — counter-check in the same setup.
     #[tokio::test]
     async fn other_folders_do_not_notify() {
         let probe = Setup::new(false).await;
@@ -538,7 +535,7 @@ mod tests {
             .core
             .folders(probe.account.clone())
             .await
-            .expect("Ordner");
+            .expect("folders");
         probe.sync("Archiv").await;
         probe.sync("INBOX").await;
 
@@ -548,7 +545,7 @@ mod tests {
         assert_eq!(probe.sync("INBOX").await, [["Angekommen"]]);
     }
 
-    /// Der Server baut den Eingang neu auf: alles unbekannt, nichts neu.
+    /// The server rebuilds the inbox: everything unknown, nothing new.
     #[tokio::test]
     async fn a_new_uidvalidity_does_not_notify() {
         let probe = Setup::new(false).await;
@@ -560,12 +557,12 @@ mod tests {
         assert!(probe.sync("INBOX").await.is_empty());
 
         probe.mailbox.deliver("INBOX", "3", "Drei", vec![]);
-        assert_eq!(probe.sync("INBOX").await, [["Drei"]], "danach wieder");
+        assert_eq!(probe.sync("INBOX").await, [["Drei"]], "again afterwards");
     }
 
-    /// Selbst zurückgeholt (Rückgängig nach dem Archivieren) oder von einem
-    /// anderen Gerät aus einem bekannten Ordner zurückgeschoben: keine neue
-    /// Post. Die dritte, wirklich neue, schon.
+    /// Brought back by ourselves (undo after archiving) or moved back by
+    /// another device from a known folder: no new mail. The third, really
+    /// new one, does.
     #[tokio::test]
     async fn moved_back_does_not_notify() {
         let probe = Setup::new(false).await;
@@ -573,8 +570,8 @@ mod tests {
         probe.sync("Archiv").await;
         probe.sync("INBOX").await;
 
-        // Das andere Gerät schiebt „Abgelegt“ zurück; dieses hier holt
-        // „Rueckgaengig“ selbst zurück.
+        // The other device moves "Abgelegt" back; this one brings
+        // "Rueckgaengig" back itself.
         probe
             .core
             .new_mail_ledger

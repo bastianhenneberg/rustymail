@@ -1,19 +1,19 @@
-//! Ältere Kopfzeilen vom Server nachholen (#11666).
+//! Backfill older headers from the server (#11666).
 //!
-//! Der erste Abgleich holt die neuesten 200 Kopfzeilen eines Ordners, jeder
-//! weitere nur Änderungen. Was älter ist, kommt erst, wenn jemand danach
-//! fragt: am Ende der Liste oder auf Knopfdruck. Nie von selbst — ein ganzes
-//! Postfach gehört nicht ungefragt auf ein Telefon.
+//! The first sync fetches the newest 200 headers of a folder, every later
+//! one only changes. Anything older comes only when someone asks for it:
+//! at the end of the list or at the press of a button. Never on its own — a
+//! whole mailbox does not belong on a phone unasked.
 //!
-//! **Verglichen wird, was fehlt, nicht ab wo.** Eine gemerkte Stelle („bis
-//! UID 4711 habe ich alles") stimmt nicht: Die Serversuche legt einzelne alte
-//! Mails ab, und nach einem langen Urlaub holt der volle Abgleich wieder nur
-//! die neuesten 200 und lässt dahinter eine Lücke. Das Nachholen nimmt immer
-//! die neuesten, die beim Server liegen und hier nicht, und schliesst damit
-//! auch solche Lücken.
+//! **What is compared is what is missing, not where to start.** A saved
+//! position ("I have everything up to UID 4711") is wrong: the server search
+//! files single old mails, and after a long holiday the full sync again
+//! fetches only the newest 200 and leaves a gap behind them. Backfill always
+//! takes the newest ones that are at the server and not here, and so closes
+//! such gaps too.
 //!
-//! Danach sind nachgeholte Mails gewöhnliche Mails: Der Abgleich fragt nach
-//! allen bekannten Kennungen, also kommen Flaggen und Löschungen mit.
+//! After that, backfilled mails are ordinary mails: the sync asks for all
+//! known ids, so flags and deletions come along.
 
 use std::collections::HashSet;
 
@@ -21,24 +21,24 @@ use crate::core::{Core, FIRST_WINDOW, now_ms, parse, store_error};
 use crate::error::{CoreError, Result};
 use crate::sync;
 
-/// Was ein Nachholen gebracht hat.
+/// What a backfill brought.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct BackfillResult {
-    /// So viele Mails sind dazugekommen.
+    /// This many mails were added.
     pub new_ones: u32,
-    /// Es liegen noch ältere beim Server.
+    /// There are still older ones at the server.
     pub more_at_server: bool,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Holt die nächsten älteren Kopfzeilen eines Ordners vom Server, bis zu
-    /// 200. Die Liste liest man danach neu (`gespraechsliste`): Eine ältere
-    /// Mail kann auch zu einem Gespräch gehören, das schon dasteht.
+    /// Fetches the next older headers of a folder from the server, up to
+    /// 200. Read the list again afterwards (`thread_list`): an older
+    /// mail can also belong to a thread that is already shown.
     ///
-    /// Meldet kein Ereignis und keine neue Post — wer gefragt hat, bekommt
-    /// die Antwort hier.
+    /// Reports no event and no new mail — whoever asked gets
+    /// the answer here.
     pub async fn backfill_older(&self, folder_id: String) -> Result<BackfillResult> {
         let before = self.contents(&folder_id)?;
         let fetched = {
@@ -55,8 +55,8 @@ impl Core {
         };
         let new_ones = match fetched {
             Some(new_ones) => new_ones,
-            // Nie abgeglichen, oder der Ordner ist beim Server ein anderer
-            // geworden: Dann gehören zuerst die neuesten her.
+            // Never synced, or the folder has become a different one at the
+            // server: then the newest belong here first.
             None => {
                 self.sync(folder_id.clone()).await?;
                 self.contents(&folder_id)?.saturating_sub(before)
@@ -66,7 +66,7 @@ impl Core {
             .store()?
             .may_have_older(&folder_id, FIRST_WINDOW)
             .map_err(store_error)?;
-        tracing::info!(%folder_id, new_ones, more_at_server, "Ältere nachgeholt");
+        tracing::info!(%folder_id, new_ones, more_at_server, "Backfilled older mails");
         Ok(BackfillResult {
             new_ones,
             more_at_server,
@@ -83,8 +83,8 @@ impl Core {
             .len() as u32)
     }
 
-    /// `None`: Hier fehlt die Grundlage, der Ordner muss erst abgeglichen
-    /// werden. Nur unter der Abgleichsperre des Ordners rufen.
+    /// `None`: the basis is missing here, the folder has to be synced
+    /// first. Call only while holding the folder's sync lock.
     async fn file_missing(&self, folder_id: &str) -> Result<Option<u32>> {
         let (account_id, path) = parse(folder_id)?;
         let (mut known, mut without_references, uidvalidity) = {
@@ -108,7 +108,7 @@ impl Core {
         if known.is_empty() {
             return Ok(None);
         }
-        // Hier schon weggeräumt, beim Server noch da: Sie kämen sonst zurück.
+        // Already moved away here, still at the server: otherwise they would come back.
         let pending = self.pending_moves(&account_id, folder_id)?;
         let all_done = pending.is_empty();
         known.extend(pending);
@@ -118,7 +118,7 @@ impl Core {
             let batch = backend
                 .backfill(&path, &known, &without_references, FIRST_WINDOW)
                 .await?;
-            // Andere UIDVALIDITY: Jede Kennung meint dann eine andere Mail.
+            // Different UIDVALIDITY: every id then means a different mail.
             if batch.uidvalidity != uidvalidity {
                 return Ok(None);
             }
@@ -134,16 +134,16 @@ impl Core {
             let count = new_ones.len() as u32;
 
             let mut store = self.store()?;
-            // Zuerst: Die neuen finden darüber zu ihren Antworten.
+            // First: through these the new ones find their replies.
             sync::save_references(&mut store, folder_id, &again).map_err(store_error)?;
             sync::file(&mut store, &account_id, folder_id, new_ones, now_ms())
                 .map_err(store_error)?;
             store
                 .save_complete(folder_id, batch.complete && all_done)
                 .map_err(store_error)?;
-            // Auf einem Gerät von vor #11666 bringt die erste Runde nur die
-            // Bezüge der neuesten Mails — danach weiter, bis etwas Älteres
-            // kommt.
+            // On a device from before #11666 the first round brings only the
+            // references of the newest mails — then go on until something older
+            // comes.
             if count > 0 || batch.complete {
                 return Ok(Some(count));
             }
@@ -153,8 +153,7 @@ impl Core {
         }
     }
 
-    /// Kennungen aus diesem Ordner, deren Umzug noch in der Warteschlange
-    /// steht.
+    /// Ids from this folder whose move is still waiting in the queue.
     fn pending_moves(&self, account_id: &str, folder_id: &str) -> Result<Vec<String>> {
         let jobs = self
             .store()?

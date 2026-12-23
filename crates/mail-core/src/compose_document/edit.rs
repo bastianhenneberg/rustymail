@@ -1,15 +1,15 @@
-//! Bearbeiten: was beim Tippen, Löschen und Formatieren mit dem Dokument
-//! geschieht.
+//! Editing: what happens to the document when typing, deleting and
+//! formatting.
 //!
-//! Reine Funktionen auf `Schreibdokument` und `Stelle` — ohne Fenster, ohne
-//! Schrift, mit `cargo test` zu prüfen. Der Desktop-Editor rechnet nur noch
-//! aus, *wo* etwas geschieht (Klick, Pfeiltaste, Auswahl); *was* geschieht,
-//! steht hier. Android und iOS bringen eigene Editoren mit und brauchen das
-//! nicht, dürfen es aber benutzen.
+//! Pure functions on `ComposeDocument` and `Position` — no window, no font,
+//! testable with `cargo test`. The desktop editor only works out *where*
+//! something happens (click, arrow key, selection); *what* happens is here.
+//! Android and iOS bring their own editors and do not need this, but may use
+//! it.
 //!
-//! Eine **Stelle** ist ein Block und eine Byte-Stelle in seinem Text (Bilder
-//! als `BILDZEICHEN`). Ein bewahrter Block hat die Länge 1: Stelle 0 steht
-//! davor, 1 dahinter; wer von 0 bis 1 auswählt, hat ihn ganz.
+//! A **position** is a block and a byte offset in its text (images as
+//! `IMAGE_CHAR`). A preserved block has length 1: position 0 is before it, 1
+//! after it; selecting from 0 to 1 covers all of it.
 
 use std::ops::Range;
 
@@ -30,7 +30,7 @@ impl Position {
     }
 }
 
-/// Eine Auszeichnung, die sich an- und abschalten lässt.
+/// A text style that can be switched on and off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StyleFlag {
     Bold,
@@ -77,7 +77,7 @@ impl StyleFlag {
     }
 }
 
-/// Was die Werkzeugleiste als Absatzform anbietet.
+/// What the toolbar offers as paragraph format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParagraphFormat {
     Paragraph,
@@ -86,7 +86,7 @@ pub enum ParagraphFormat {
     Numbered,
 }
 
-/// Die Länge eines Blocks in Stellen — ein bewahrter zählt 1.
+/// The length of a block in positions — a preserved one counts 1.
 pub fn length(block: &ComposeBlock) -> usize {
     if block.is_preserved() {
         1
@@ -95,13 +95,13 @@ pub fn length(block: &ComposeBlock) -> usize {
     }
 }
 
-/// Die Stelle am Ende des Dokuments.
+/// The position at the end of the document.
 pub fn end(document: &ComposeDocument) -> Position {
     let block = document.blocks.len().saturating_sub(1);
     Position::new(block, document.blocks.get(block).map_or(0, length))
 }
 
-/// Begrenzt eine Stelle auf das Dokument und auf eine Zeichengrenze.
+/// Clamps a position to the document and to a character boundary.
 pub fn clamp(document: &ComposeDocument, position: Position) -> Position {
     let block = position.block.min(document.blocks.len().saturating_sub(1));
     let Some(b) = document.blocks.get(block) else {
@@ -121,8 +121,8 @@ fn ordered(a: Position, b: Position) -> (Position, Position) {
     if a <= b { (a, b) } else { (b, a) }
 }
 
-/// Sorgt dafür, dass bei `byte` ein Lauf beginnt, und gibt dessen Stelle in
-/// `laeufe` zurück (oder `laeufe.len()` am Ende).
+/// Makes sure a run starts at `byte`, and returns its index in `runs` (or
+/// `runs.len()` at the end).
 fn cut(block: &mut ComposeBlock, byte: usize) -> usize {
     let mut start = 0;
     for position in 0..block.runs.len() {
@@ -143,9 +143,9 @@ fn cut(block: &mut ComposeBlock, byte: usize) -> usize {
     block.runs.len()
 }
 
-/// Die Läufe eines Blocks zwischen zwei Stellen, herausgenommen.
+/// The runs of a block between two positions, taken out.
 fn take_out(block: &mut ComposeBlock, from: usize, until: usize) -> Vec<Run> {
-    // Erst vorn schneiden: Ein Schnitt verschiebt die Läufe dahinter.
+    // Cut at the front first: a cut shifts the runs behind it.
     let from = cut(block, from);
     let until = cut(block, until);
     let removed: Vec<Run> = block.runs.drain(from..until).collect();
@@ -164,9 +164,9 @@ fn paragraph_like(block: &ComposeBlock) -> ComposeBlock {
     new
 }
 
-/// Verschiebt Endpunkte, die an einem bewahrten Block nichts von ihm
-/// umfassen, auf den Nachbarn: (b, 1) als Anfang wird (b+1, 0), (b, 0) als
-/// Ende wird das Ende von b-1.
+/// Moves end points that sit at a preserved block without covering any of it
+/// onto the neighbour: (b, 1) as start becomes (b+1, 0), (b, 0) as end
+/// becomes the end of b-1.
 fn preserved_edges(
     document: &ComposeDocument,
     from: Position,
@@ -186,7 +186,7 @@ fn preserved_edges(
     (from, until)
 }
 
-/// Löscht zwischen zwei Stellen und gibt die Schreibmarke danach zurück.
+/// Deletes between two positions and returns the caret afterwards.
 pub fn delete(document: &mut ComposeDocument, a: Position, b: Position) -> Position {
     let (from, until) = ordered(clamp(document, a), clamp(document, b));
     if from == until {
@@ -241,8 +241,8 @@ pub fn delete(document: &mut ComposeDocument, a: Position, b: Position) -> Posit
     }
 }
 
-/// Wo an einem bewahrten Block geschrieben wird: in einem neuen Absatz
-/// davor (Stelle 0) oder dahinter (Stelle 1).
+/// Where writing happens at a preserved block: in a new paragraph before it
+/// (position 0) or after it (position 1).
 fn writable(document: &mut ComposeDocument, position: Position) -> Position {
     let position = clamp(document, position);
     if !document.blocks[position.block].is_preserved() {
@@ -258,8 +258,8 @@ fn writable(document: &mut ComposeDocument, position: Position) -> Position {
     Position::new(target, 0)
 }
 
-/// Ersetzt den Bereich durch Text mit dieser Auszeichnung. `\n` im Text ist
-/// ein Zeilenumbruch im Absatz (Umschalt+Eingabe), kein neuer Absatz.
+/// Replaces the range with text in this style. `\n` in the text is a line
+/// break within the paragraph (Shift+Enter), not a new paragraph.
 pub fn replace(
     document: &mut ComposeDocument,
     a: Position,
@@ -279,7 +279,7 @@ pub fn replace(
     Position::new(position.block, position.byte + text.len())
 }
 
-/// Setzt ein Bild an die Stelle (ersetzt eine Auswahl).
+/// Puts an image at the position (replaces a selection).
 pub fn insert_image(
     document: &mut ComposeDocument,
     a: Position,
@@ -297,9 +297,9 @@ pub fn insert_image(
     Position::new(position.block, position.byte + length)
 }
 
-/// Eingabe: teilt den Absatz. In einem leeren Listenpunkt rückt sie aus
-/// (zuletzt ist es kein Listenpunkt mehr), in einer leeren zitierten Zeile
-/// verlässt sie eine Zitatebene — so kommt man aus beidem heraus.
+/// Enter: splits the paragraph. In an empty list item it outdents (in the
+/// end it is no longer a list item), in an empty quoted line it leaves one
+/// quote level — that is how one gets out of both.
 pub fn split(document: &mut ComposeDocument, position: Position) -> Position {
     let position = clamp(document, position);
     let block = &mut document.blocks[position.block];
@@ -331,7 +331,7 @@ pub fn split(document: &mut ComposeDocument, position: Position) -> Position {
                     .blocks
                     .get(position.block + 1)
                     .is_none_or(|next_one| next_one.quote < document.blocks[position.block].quote);
-                // Mitten im Zitat teilt eine leere Zeile es, wie überall.
+                // In the middle of a quote an empty line splits it, as anywhere.
                 if below {
                     document.blocks[position.block].quote -= 1;
                     return position;
@@ -353,7 +353,7 @@ pub fn split(document: &mut ComposeDocument, position: Position) -> Position {
         align: block.align,
         runs: rest,
     };
-    // Wer am Anfang einer Überschrift Eingabe drückt, schiebt sie nach unten.
+    // Pressing Enter at the start of a heading pushes it down.
     if position.byte == 0 && matches!(block.kind, BlockKind::Heading { .. }) {
         new.kind = block.kind.clone();
         block.kind = BlockKind::Paragraph;
@@ -363,14 +363,14 @@ pub fn split(document: &mut ComposeDocument, position: Position) -> Position {
     Position::new(position.block + 1, 0)
 }
 
-/// Rückschritt am Anfang eines Blocks. Erst fällt die Form weg (Listenpunkt,
-/// Zitatebene), dann verbindet er sich mit dem Block davor.
+/// Backspace at the start of a block. First the format goes (list item,
+/// quote level), then it joins the block before it.
 pub fn backspace_at_start(document: &mut ComposeDocument, block: usize) -> Position {
     let block = block.min(document.blocks.len().saturating_sub(1));
     let here = &document.blocks[block];
     if here.is_preserved() {
-        // Vor einem bewahrten Block: Ein leerer Absatz davor geht weg, sonst
-        // springt die Marke ans Ende des vorigen.
+        // Before a preserved block: an empty paragraph before it goes away,
+        // otherwise the caret jumps to the end of the previous one.
         if block == 0 {
             return Position::new(0, 0);
         }
@@ -408,7 +408,7 @@ pub fn backspace_at_start(document: &mut ComposeDocument, block: usize) -> Posit
     join(document, block - 1)
 }
 
-/// Entfernen am Ende eines Blocks: Der nächste kommt herauf.
+/// Delete at the end of a block: the next one comes up.
 pub fn remove_at_end(document: &mut ComposeDocument, block: usize) -> Position {
     let block = block.min(document.blocks.len().saturating_sub(1));
     let at_end = Position::new(block, length(&document.blocks[block]));
@@ -426,9 +426,9 @@ pub fn remove_at_end(document: &mut ComposeDocument, block: usize) -> Position {
     join(document, block)
 }
 
-/// Hängt Block `oben + 1` an `oben` an. Ist `oben` leer, übernimmt er die
-/// Form des unteren — sonst würde aus einem Listenpunkt unter einer leeren
-/// Zeile beim Rückschritt ein gewöhnlicher Absatz.
+/// Appends block `upper + 1` to `upper`. If `upper` is empty, it takes on
+/// the format of the lower one — otherwise a list item below an empty line
+/// would become an ordinary paragraph on backspace.
 fn join(document: &mut ComposeDocument, upper: usize) -> Position {
     let below = document.blocks.remove(upper + 1);
     let target = &mut document.blocks[upper];
@@ -444,7 +444,7 @@ fn join(document: &mut ComposeDocument, upper: usize) -> Position {
     position
 }
 
-/// Die bearbeitbaren Stücke eines Bereichs: (Block, Byte-Bereich).
+/// The editable pieces of a range: (block, byte range).
 fn pieces(
     document: &ComposeDocument,
     from: Position,
@@ -470,8 +470,8 @@ fn pieces(
     out
 }
 
-/// Wendet `f` auf alle Läufe im Bereich an (Bilder ausgenommen, wenn
-/// `bilder` falsch ist).
+/// Applies `f` to all runs in the range (images excluded if `images` is
+/// false).
 fn in_range(
     document: &mut ComposeDocument,
     from: Position,
@@ -492,7 +492,7 @@ fn in_range(
     }
 }
 
-/// Hat der ganze Text im Bereich dieses Merkmal?
+/// Does all of the text in the range have this style flag?
 pub fn style_flag_everywhere(
     document: &ComposeDocument,
     from: Position,
@@ -516,8 +516,8 @@ pub fn style_flag_everywhere(
     seen
 }
 
-/// Schaltet ein Merkmal im Bereich: Hat es schon alles, geht es weg, sonst
-/// bekommt es alles. Gibt den neuen Zustand zurück.
+/// Toggles a style flag in the range: if everything has it already, it goes
+/// away, otherwise everything gets it. Returns the new state.
 pub fn toggle_style_flag(
     document: &mut ComposeDocument,
     from: Position,
@@ -531,7 +531,7 @@ pub fn toggle_style_flag(
     value
 }
 
-/// Textfarbe im Bereich; `None` nimmt sie weg.
+/// Text colour in the range; `None` removes it.
 pub fn set_color(
     document: &mut ComposeDocument,
     from: Position,
@@ -544,9 +544,9 @@ pub fn set_color(
     });
 }
 
-/// Verweis im Bereich (auch über Bilder); `None` nimmt ihn weg. Ein Ziel,
-/// das niemand gefahrlos öffnen kann, wird nicht gesetzt. Gibt zurück, ob
-/// gesetzt wurde. „www.…“ und „name@…“ bekommen ihr Schema.
+/// Link in the range (images included); `None` removes it. A target nobody
+/// can open safely is not set. Returns whether it was set. "www.…" and
+/// "name@…" get their scheme.
 pub fn set_link(
     document: &mut ComposeDocument,
     from: Position,
@@ -564,10 +564,10 @@ pub fn set_link(
     true
 }
 
-/// Macht aus dem, was jemand in den Verweis-Dialog tippt, ein Ziel — oder
-/// `None`, wenn es keines sein darf (`javascript:`, `data:`, Leerzeichen).
-/// Exportiert, damit die Editoren auf Android und iOS dieselbe Prüfung
-/// nehmen, statt sie nachzubauen (#11455).
+/// Turns what someone types into the link dialog into a target — or `None`
+/// if it must not be one (`javascript:`, `data:`, spaces). Exported so that
+/// the editors on Android and iOS use the same check instead of rebuilding
+/// it (#11455).
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn complete_link(target: &str) -> Option<String> {
     let target = target.trim();
@@ -578,7 +578,7 @@ pub fn complete_link(target: &str) -> Option<String> {
         return Some(target);
     }
     if target.contains(':') && !target.contains('@') {
-        // Ein anderes Schema (javascript:, data:, file:) — nicht.
+        // Another scheme (javascript:, data:, file:) — no.
         return None;
     }
     if target.contains('@') && !target.contains('/') {
@@ -590,9 +590,9 @@ pub fn complete_link(target: &str) -> Option<String> {
     None
 }
 
-/// Nimmt im Bereich alle Auszeichnung weg — Verweise und Bilder bleiben.
-/// Überschriften werden Absätze, die Größe normal. Listen und Zitate
-/// bleiben: Sie sind Gliederung, keine Formatierung.
+/// Removes all styling in the range — links and images stay. Headings become
+/// paragraphs, the size normal. Lists and quotes stay: they are structure,
+/// not formatting.
 pub fn clear_formatting(document: &mut ComposeDocument, from: Position, until: Position) {
     in_range(document, from, until, false, |run| {
         run.bold = false;
@@ -616,7 +616,7 @@ fn blocks_of(document: &ComposeDocument, from: Position, until: Position) -> Ran
     from.block..until.block + 1
 }
 
-/// Welche Form die Blöcke im Bereich gemeinsam haben, falls eine.
+/// Which format the blocks in the range share, if any.
 pub fn paragraph_format(
     document: &ComposeDocument,
     from: Position,
@@ -635,8 +635,8 @@ pub fn paragraph_format(
     shapes.all(|form| form == first).then_some(first)
 }
 
-/// Setzt die Form der Blöcke. Eine Liste, die schon alle sind, wird wieder
-/// Absatz — derselbe Knopf schaltet an und aus.
+/// Sets the format of the blocks. A list that all of them already are
+/// becomes paragraph again — the same button switches on and off.
 pub fn set_paragraph_format(
     document: &mut ComposeDocument,
     from: Position,
@@ -662,9 +662,9 @@ pub fn set_paragraph_format(
     }
 }
 
-/// Rückt Listenpunkte im Bereich ein (`+1`) oder aus (`-1`). Ein
-/// Listenpunkt auf Ebene 0 wird beim Ausrücken ein Absatz. Gibt zurück, ob
-/// sich etwas änderte — sonst darf Tab etwas anderes tun.
+/// Indents list items in the range (`+1`) or outdents them (`-1`). A list
+/// item on level 0 becomes a paragraph when outdented. Returns whether
+/// anything changed — otherwise Tab may do something else.
 pub fn indent(
     document: &mut ComposeDocument,
     from: Position,
@@ -696,8 +696,8 @@ pub fn indent(
     changed
 }
 
-/// Zitat an und aus: Sind alle Blöcke zitiert, eine Ebene weniger, sonst
-/// eine mehr.
+/// Quote on and off: if all blocks are quoted, one level less, otherwise one
+/// more.
 pub fn toggle_quote(document: &mut ComposeDocument, from: Position, until: Position) {
     let range = blocks_of(document, from, until);
     let all = document.blocks[range.clone()].iter().all(|b| b.quote > 0);
@@ -719,8 +719,8 @@ pub fn set_size(document: &mut ComposeDocument, from: Position, until: Position,
     }
 }
 
-/// Richtet die Blöcke von `von` bis `bis` aus. Bewahrte bleiben, wie sie
-/// sind.
+/// Aligns the blocks from `from` to `until`. Preserved ones stay as they
+/// are.
 pub fn set_align(
     document: &mut ComposeDocument,
     from: Position,
@@ -735,8 +735,9 @@ pub fn set_align(
     }
 }
 
-/// Die Auszeichnung an der Stelle: die des Zeichens davor, am Anfang eines
-/// Blocks die des ersten. Damit tippt man im fetten Wort fett weiter.
+/// The style at the position: that of the character before it, at the start
+/// of a block that of the first. That way one keeps typing bold inside a
+/// bold word.
 pub fn style_at(document: &ComposeDocument, position: Position) -> TextStyle {
     let position = clamp(document, position);
     let block = &document.blocks[position.block];
@@ -758,9 +759,9 @@ pub fn style_at(document: &ComposeDocument, position: Position) -> TextStyle {
     found.map(Run::style).unwrap_or_default()
 }
 
-/// Mit welcher Auszeichnung an dieser Stelle getippt wird: wie davor, aber
-/// ohne Verweis, wenn der Verweis hier endet — wer hinter einem Link
-/// weiterschreibt, will den Link nicht verlängern.
+/// The style used for typing at this position: as before it, but without
+/// the link if the link ends here — whoever keeps writing after a link does
+/// not want to extend it.
 pub fn typing_style(document: &ComposeDocument, position: Position) -> TextStyle {
     let mut style = style_at(document, position);
     if style.link.is_some() {
@@ -788,8 +789,8 @@ fn next_boundary(document: &ComposeDocument, position: Position) -> Position {
     Position::new(position.block, byte)
 }
 
-/// Der ganze Verweis, in dem die Stelle steht (oder der direkt davor endet).
-/// Für „Link bearbeiten“ ohne Auswahl.
+/// The whole link the position is in (or that ends right before it). For
+/// "Link bearbeiten" without a selection.
 pub fn link_range(
     document: &ComposeDocument,
     position: Position,
@@ -818,7 +819,7 @@ pub fn link_range(
     ))
 }
 
-/// Was zwischen zwei Stellen steht, als eigenes Dokument (Kopieren).
+/// What lies between two positions, as a document of its own (copying).
 pub fn snippet(document: &ComposeDocument, a: Position, b: Position) -> ComposeDocument {
     let (from, until) = ordered(clamp(document, a), clamp(document, b));
     let mut blocks = Vec::new();
@@ -843,8 +844,8 @@ pub fn snippet(document: &ComposeDocument, a: Position, b: Position) -> ComposeD
         blocks.push(cc);
     }
     let mut document = ComposeDocument { blocks };
-    // Zitattiefe relativ zum flachsten Block: Wer aus einem Zitat kopiert,
-    // fügt Text ein, kein Zitat.
+    // Quote depth relative to the shallowest block: whoever copies from a
+    // quote pastes text, not a quote.
     let flat = document.blocks.iter().map(|b| b.quote).min().unwrap_or(0);
     for block in &mut document.blocks {
         block.quote -= flat;
@@ -853,9 +854,9 @@ pub fn snippet(document: &ComposeDocument, a: Position, b: Position) -> ComposeD
     document
 }
 
-/// Fügt ein Dokument an der Stelle ein (ersetzt eine Auswahl). Der erste
-/// Block verschmilzt mit dem Text davor, der letzte mit dem danach; was
-/// dazwischen liegt, kommt als eigene Blöcke.
+/// Inserts a document at the position (replaces a selection). The first
+/// block merges with the text before it, the last with the text after it;
+/// whatever lies between comes as blocks of its own.
 pub fn insert_document(
     document: &mut ComposeDocument,
     a: Position,
@@ -872,7 +873,7 @@ pub fn insert_document(
     for block in &mut new_ones {
         block.quote = (block.quote + target_quote).min(64);
     }
-    // Ein einzelner Absatz: nur seine Läufe, die Form des Ziels bleibt.
+    // A single paragraph: only its runs, the target's format stays.
     if new_ones.len() == 1 && !new_ones[0].is_preserved() {
         let block = &mut document.blocks[position.block];
         let here = cut(block, position.byte);
@@ -884,8 +885,8 @@ pub fn insert_document(
         block.normalize();
         return Position::new(position.block, position.byte + length);
     }
-    // Den Zielblock an der Stelle teilen: Kopf bleibt, Schwanz kommt hinter
-    // das Eingefügte.
+    // Split the target block at the position: the head stays, the tail goes
+    // behind the inserted part.
     let target = &mut document.blocks[position.block];
     let closing = target.length();
     let tail_runs = take_out(target, position.byte, closing);
@@ -898,7 +899,7 @@ pub fn insert_document(
     if first.is_preserved() {
         insert_at.push(first);
     } else if header_empty {
-        // Ein leerer Kopf nimmt die Form des Eingefügten an.
+        // An empty head takes on the format of the inserted part.
         let target = &mut document.blocks[position.block];
         target.kind = first.kind.clone();
         target.size = first.size;
@@ -914,7 +915,7 @@ pub fn insert_document(
     let last_preserved = insert_at.last().is_some_and(ComposeBlock::is_preserved);
     let end_position;
     if last_preserved || insert_at.is_empty() {
-        // Der Schwanz bleibt ein eigener Block.
+        // The tail stays a block of its own.
         let count = insert_at.len();
         end_position = if tail.is_empty() && last_preserved {
             Position::new(position.block + count, 1)
@@ -925,7 +926,7 @@ pub fn insert_document(
             insert_at.push(tail);
         }
     } else {
-        let last = insert_at.last_mut().expect("nicht leer");
+        let last = insert_at.last_mut().expect("not empty");
         let length = last.length();
         last.runs.extend(tail.runs);
         last.normalize();

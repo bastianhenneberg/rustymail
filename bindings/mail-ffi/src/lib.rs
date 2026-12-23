@@ -1,9 +1,9 @@
-//! Die FFI-Hülle. Enthält keine Logik — nur das, was die Grenze braucht.
+//! The FFI shell. Contains no logic — only what the boundary needs.
 //!
-//! Der Kern bleibt dadurch plattformneutral und auf einem gewöhnlichen
-//! Rechner baubar und testbar: ohne NDK, ohne Xcode, ohne JVM.
+//! This keeps the core platform-neutral and buildable and testable on an
+//! ordinary machine: without NDK, without Xcode, without JVM.
 //!
-//! Bindings erzeugen (ohne irgendwas global zu installieren):
+//! Generating bindings (without installing anything globally):
 //!
 //! ```sh
 //! cargo build -p mail-ffi --release
@@ -15,32 +15,32 @@
 //!     --language kotlin --out-dir bindings/kotlin/generated
 //! ```
 //!
-//! Und die zwei Dinge, die beim Einbinden regelmäßig Zeit kosten:
+//! And the two things that regularly cost time when integrating:
 //!
-//! - **Der Simulator ist ein eigenes Ziel.** `aarch64-apple-ios` ist das
-//!   Gerät, `aarch64-apple-ios-sim` der Simulator auf Apple Silicon.
-//! - **Ein statischer CocoaPods-Pod linkt nicht**, er sammelt nur
-//!   Objektdateien. `OTHER_LDFLAGS` gehört deshalb in
-//!   `user_target_xcconfig`, nicht in `pod_target_xcconfig` — sonst kommen
-//!   „Undefined symbols" aus einem Build, in dem sonst alles geklappt hat.
+//! - **The simulator is a target of its own.** `aarch64-apple-ios` is the
+//!   device, `aarch64-apple-ios-sim` the simulator on Apple Silicon.
+//! - **A static CocoaPods pod does not link**, it only collects object
+//!   files. `OTHER_LDFLAGS` therefore belongs in `user_target_xcconfig`,
+//!   not in `pod_target_xcconfig` — otherwise "Undefined symbols" come out
+//!   of a build in which everything else worked.
 
 pub use mail_core::*;
 
-/// Der Zertifikatsprüfer des Systems bekommt auf Android die JVM und den
-/// App-Kontext — einmal beim Start, bevor irgendetwas ins Netz geht
-/// (`mail_proto::tls`). Ohne das scheitert jede TLS-Verbindung zu einem
-/// echten Server, und zwar erst auf dem Gerät.
+/// On Android the system's certificate verifier gets the JVM and the app
+/// context — once at startup, before anything goes to the network
+/// (`mail_proto::tls`). Without it every TLS connection to a real server
+/// fails, and only on the device.
 ///
-/// Ein JNI-Einstieg und keine UniFFI-Funktion: UniFFI reicht weder die JVM
-/// noch ein Java-Objekt durch. Gerufen von `de.rustymail.app.Tls.einrichten`.
-/// Ein Fehler wird dort als `RuntimeException` geworfen; eine Panik fängt
-/// `with_env` ab, bevor sie die JNI-Grenze erreicht.
+/// A JNI entry point and not a UniFFI function: UniFFI passes neither the
+/// JVM nor a Java object through. Called by `de.rustymail.app.Tls.einrichten`.
+/// An error is thrown there as a `RuntimeException`; a panic is caught by
+/// `with_env` before it reaches the JNI boundary.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_de_rustymail_app_Tls_einrichten<'aufrufer>(
-    mut env: jni::EnvUnowned<'aufrufer>,
-    _class: jni::objects::JClass<'aufrufer>,
-    context: jni::objects::JObject<'aufrufer>,
+pub extern "system" fn Java_de_rustymail_app_Tls_einrichten<'caller>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    context: jni::objects::JObject<'caller>,
 ) {
     env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();

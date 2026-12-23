@@ -1,28 +1,28 @@
-//! Schlummern: ein Gespräch aus dem Weg räumen, bis es wieder dran ist.
+//! Snooze: put a thread out of the way until it is due again.
 //!
-//! **Wo der Zustand lebt.** Beim Server, damit jedes Gerät ihn sieht: Die
-//! Nachrichten liegen im Ordner „Schlummern" und tragen das Schlüsselwort
-//! `$schlummer-<unixsekunden>`. Andere Programme sehen ein Gespräch, das
-//! nicht mehr im Eingang steht, und einen Ordner, der sagt, warum. Jedes
-//! Gerät mit diesem Kern liest die Weckzeit aus dem Schlüsselwort — und das
-//! Gerät, das gerade läuft, weckt für alle. Ein Telefon muss dafür nicht im
-//! Hintergrund wach sein.
+//! **Where the state lives.** At the server, so that every device sees it: the
+//! messages are in the folder "Schlummern" and carry the keyword
+//! `$schlummer-<unixseconds>`. Other programs see a thread that is
+//! no longer in the inbox, and a folder that says why. Every
+//! device with this core reads the wake time from the keyword — and the
+//! device that happens to be running wakes for all. A phone does not have to
+//! be awake in the background for that.
 //!
-//! **Server ohne eigene Schlüsselwörter** (bei IMAP fehlt `\*` in
-//! PERMANENTFLAGS, Exchange meist): Das Gespräch zieht trotzdem nach
-//! „Schlummern", die Zeit aber steht nur auf diesem Gerät. Ein anderes
-//! Gerät sieht es dort liegen und lässt es liegen — es rät keine Zeit.
+//! **Servers without custom keywords** (with IMAP `\*` is missing from
+//! PERMANENTFLAGS, usually Exchange): the thread still moves to
+//! "Schlummern", but the time is only on this device. Another
+//! device sees it lying there and leaves it there — it does not guess a time.
 //!
-//! Auf dem Gerät liegt eine Kopie (`schlummernd`, Wanderung 007): Der Wecker
-//! muss ohne Netz wissen, was fällig ist, und die Gesprächsliste stellt ein
-//! geweckte Gespräch nach oben, obwohl ein Umzug das Datum der Mail behält.
+//! The device keeps a copy (`schlummernd`, migration 007): the alarm
+//! has to know without network what is due, and the thread list puts a
+//! woken thread at the top, although a move keeps the mail's date.
 //!
-//! **Wecken** heißt: per Message-ID im Ordner „Schlummern" finden,
-//! Schlüsselwort weg, die neueste Nachricht wieder ungelesen, zurück in den
-//! Eingang. Als Auftrag in der Warteschlange — ohne Netz geht nichts
-//! verloren, und weckt ein anderes Gerät zuerst, findet dieses nichts mehr.
+//! **Waking** means: find it by Message-ID in the folder "Schlummern",
+//! remove the keyword, mark the newest message unread again, back into the
+//! inbox. As a job in the queue — without network nothing gets
+//! lost, and if another device wakes first, this one finds nothing more.
 //!
-//! Das ist eine eigene Fähigkeit dieser App, keine Übernahme von anderswo.
+//! This is a capability of this app of its own, not something taken over from elsewhere.
 
 use std::collections::HashMap;
 
@@ -31,18 +31,18 @@ use crate::drag::{MoveReceipt, job_text, store_error};
 use crate::error::{CoreError, Result};
 use crate::info::FolderRole;
 
-/// Der Name des Ordners beim Server. ASCII, damit IMAP kein modifiziertes
-/// UTF-7 braucht, und deutsch wie der Rest der App.
+/// The name of the folder at the server. ASCII, so that IMAP needs no modified
+/// UTF-7, and German like the rest of the app.
 pub const SNOOZE_FOLDER: &str = "Schlummern";
 
-/// Wie oft ein Gerät beim Server nachsieht, ob ein anderes etwas
-/// geschlummert hat. Das eigene Wecken braucht kein Netz und läuft bei
-/// jedem Abgleich.
+/// How often a device checks at the server whether another one has
+/// snoozed something. Waking its own needs no network and runs on
+/// every sync.
 const FOREIGN_EVERY_MS: i64 = 5 * 60 * 1000;
 
-/// Ist das der Schlummern-Ordner? Über den Namen, denn eine Rolle dafür
-/// kennt weder IMAP noch JMAP. Auch unterhalb des Eingangs
-/// („INBOX.Schlummern"), wo manche Server eigene Ordner verlangen.
+/// Is this the snooze folder? By name, because neither IMAP nor JMAP
+/// knows a role for it. Also below the inbox
+/// ("INBOX.Schlummern"), where some servers require custom folders.
 pub(crate) fn is_snooze_folder(folder: &mail_proto::Folder) -> bool {
     folder.name.eq_ignore_ascii_case(SNOOZE_FOLDER)
         || folder
@@ -54,11 +54,11 @@ pub(crate) fn is_snooze_folder(folder: &mail_proto::Folder) -> bool {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Nimmt Gespräche aus `ordner_id` bis `bis` (Unix-Millisekunden) aus dem
-    /// Weg. Legt den Ordner „Schlummern" beim Server an, falls er fehlt.
+    /// Puts threads from `folder_id` out of the way until `until` (Unix
+    /// milliseconds). Creates the folder "Schlummern" at the server if it is missing.
     ///
-    /// Die Antwort ist eine Quittung wie beim Verschieben:
-    /// `verschieben_rueckgaengig` hebt das Schlummern wieder auf.
+    /// The result is a receipt as when moving:
+    /// `undo_move` cancels the snooze again.
     pub async fn snooze(
         &self,
         folder_id: String,
@@ -66,8 +66,8 @@ impl Core {
         until: i64,
     ) -> Result<MoveReceipt> {
         let (account_id, _) = parse(&folder_id)?;
-        // Auf volle Sekunden: So genau trägt das Schlüsselwort die Zeit, und
-        // alle Geräte sollen dieselbe sehen.
+        // To full seconds: that is how precisely the keyword carries the time, and
+        // all devices should see the same one.
         let until = until.div_euclid(1000) * 1000;
         if until <= now_ms() {
             return Err(CoreError::InvalidInput {
@@ -91,10 +91,10 @@ impl Core {
         let snooze_id = format!("{account_id}/{path}");
         let already_there = snooze_id == folder_id;
 
-        // Das Wort muss die Quelle annehmen (dort wird es gesetzt) und
-        // „Schlummern" behalten (dorthin zieht es mit). Sonst: trotzdem
-        // verschieben, die Zeit aber nur hier — ein Wort, das der Server
-        // still verwirft, wäre eine Weckzeit, die es nirgends gibt.
+        // The source must accept the keyword (it is set there) and
+        // "Schlummern" must keep it (it moves along there). Otherwise: move
+        // anyway, but keep the time only here — a keyword that the server
+        // silently drops would be a wake time that exists nowhere.
         let (_, source) = parse(&folder_id)?;
         let mut at_server = true;
         for validate in [source.as_str(), path.as_str()] {
@@ -102,7 +102,7 @@ impl Core {
                 Ok(true) => {}
                 Ok(false) => at_server = false,
                 Err(error) => {
-                    tracing::warn!(%error, "PERMANENTFLAGS nicht lesbar — Zeit nur lokal");
+                    tracing::warn!(%error, "PERMANENTFLAGS not readable — time only local");
                     at_server = false;
                 }
             }
@@ -113,7 +113,7 @@ impl Core {
         let word = if at_server {
             mail_store::keyword_for(until)
         } else {
-            tracing::info!("der Server behält keine eigenen Schlüsselwörter — Weckzeit nur lokal");
+            tracing::info!("the server keeps no custom keywords — wake time only local");
             String::new()
         };
 
@@ -130,8 +130,8 @@ impl Core {
         {
             let store = self.store()?;
 
-            // Erst prüfen, dann ändern: Eine Nachricht ohne Message-ID
-            // fände niemand wieder, sie bliebe in „Schlummern" liegen.
+            // Check first, then change: a message without a Message-ID
+            // would never be found again, it would stay in "Schlummern".
             let mut threads = Vec::new();
             for thread_id in &thread_ids {
                 let messages = store
@@ -160,8 +160,8 @@ impl Core {
                         .snooze_entry(&account_id, &message_id)
                         .map_err(store_error)?;
 
-                    // Erneut geschlummert: das alte Wort muss weg, sonst
-                    // trägt die Nachricht zwei Zeiten.
+                    // Snoozed again: the old keyword must go, otherwise
+                    // the message carries two times.
                     if let Some(old) =
                         old.filter(|old| !old.keyword.is_empty() && old.keyword != word)
                     {
@@ -218,21 +218,21 @@ impl Core {
         }
 
         if let Err(error) = self.process_queue(account_id).await {
-            tracing::debug!(%error, "Warteschlange noch nicht leer");
+            tracing::debug!(%error, "Queue not empty yet");
         }
-        // Damit „Schlummern" in der Seitenleiste gleich zeigt, was dort liegt.
+        // So that "Schlummern" in the sidebar shows right away what is there.
         if let Err(error) = self.sync(snooze_id).await {
-            tracing::debug!(%error, "Abgleich von Schlummern");
+            tracing::debug!(%error, "Sync of Schlummern");
         }
         Ok(receipt)
     }
 
-    /// Weckt, was fällig ist, und gibt zurück, wie viele Gespräche es waren.
+    /// Wakes what is due and returns how many threads it was.
     ///
-    /// Billig, wenn nichts fällig ist: dann ohne Netz. Alle fünf Minuten
-    /// sieht es zusätzlich beim Server nach, ob ein anderes Gerät etwas
-    /// geschlummert hat. Der Beobachter ruft das bei jedem Abgleich; eine
-    /// Plattform ohne Beobachter (Telefon im Hintergrund) ruft es selbst.
+    /// Cheap when nothing is due: then without network. Every five minutes
+    /// it also checks at the server whether another device has
+    /// snoozed something. The watcher calls this on every sync; a
+    /// platform without a watcher (phone in the background) calls it itself.
     pub async fn wake_snoozed(&self, account_id: String) -> Result<u32> {
         let now = now_ms();
 
@@ -258,7 +258,7 @@ impl Core {
                     .adopt_snoozes_from_folder(&account_id, &snooze_id)
                     .map_err(store_error)?;
                 if new > 0 {
-                    tracing::info!(new, "geschlummert von einem anderen Gerät");
+                    tracing::info!(new, "snoozed by another device");
                 }
             }
             folder = Some(list);
@@ -289,9 +289,9 @@ impl Core {
             .find(|o| is_snooze_folder(o))
             .map(|o| format!("{account_id}/{}", o.path));
 
-        // Ungelesen wird nur die neueste Nachricht je Gespräch. Wären es
-        // alle, bliebe das Gespräch fett, nachdem man es gelesen hat — die
-        // älteren sind zugeklappt, und gelesen ist nur, was aufgeklappt wurde.
+        // Only the newest message per thread becomes unread. If it were
+        // all of them, the thread would stay bold after it has been read — the
+        // older ones are collapsed, and only what was expanded counts as read.
         let newest: HashMap<String, String> = match &snooze_id {
             Some(snooze_id) => self
                 .store()?
@@ -331,18 +331,18 @@ impl Core {
 
         let account_id_copy = account_id.clone();
         if let Err(error) = self.process_queue(account_id).await {
-            tracing::debug!(%error, "Warteschlange noch nicht leer");
+            tracing::debug!(%error, "Queue not empty yet");
         }
         if let Err(error) = self.sync(inbox).await {
-            tracing::debug!(%error, "Abgleich des Eingangs nach dem Wecken");
+            tracing::debug!(%error, "Sync of the inbox after waking");
         }
         if let Some(snooze_id) = snooze_id {
             if let Err(error) = self.sync(snooze_id.clone()).await {
-                tracing::debug!(%error, "Abgleich von Schlummern nach dem Wecken");
+                tracing::debug!(%error, "Sync of Schlummern after waking");
             }
-            // Die Zeilen dort sind lokal schon weg, bevor der Abgleich läuft —
-            // der meldet deshalb „nichts geändert". Wer den Ordner gerade
-            // ansieht, muss es trotzdem erfahren.
+            // The rows there are already gone locally before the sync runs —
+            // so it reports "nothing changed". Whoever is looking at the folder
+            // right now still has to learn about it.
             self.listener.on_event(crate::event::Event::SyncFinished {
                 account_id: account_id_copy.clone(),
                 folder_id: snooze_id,
@@ -351,12 +351,12 @@ impl Core {
             });
         }
 
-        tracing::info!(threads = threads.len(), "geweckt");
+        tracing::info!(threads = threads.len(), "woken");
         Ok(threads.len() as u32)
     }
 
-    /// Wann das nächste Gespräch dieses Kontos wiederkommt — für eine
-    /// Plattform, die sich einen Wecker stellen will.
+    /// When the next thread of this account comes back — for a
+    /// platform that wants to set itself an alarm.
     pub async fn next_wake_at(&self, account_id: String) -> Result<Option<i64>> {
         self.store()?.next_wake_at(&account_id).map_err(store_error)
     }
@@ -384,7 +384,7 @@ mod tests {
     fn the_snooze_folder_is_recognised_by_name() {
         assert!(is_snooze_folder(&folder("Schlummern", "Schlummern")));
         assert!(is_snooze_folder(&folder("INBOX.Schlummern", "Schlummern")));
-        // JMAP: der Pfad ist eine Id, der Name entscheidet.
+        // JMAP: the path is an id, the name decides.
         assert!(is_snooze_folder(&folder("b7", "Schlummern")));
         assert!(!is_snooze_folder(&folder(
             "Archiv/Schlummernd",
@@ -401,10 +401,10 @@ mod tests {
     use crate::keyring::Keyring;
     use mail_proto::{AccountBackend, Flag};
 
-    /// Ein Postfach im Speicher, geteilt von zwei „Geräten". `eigene` sagt,
-    /// ob es eigene Schlüsselwörter behält — wenn nicht, verwirft es sie
-    /// still, wie ein Server ohne `\*` in PERMANENTFLAGS.
-    /// Eine Nachricht beim Server: (Pfad, Kennung, Message-ID, Flaggen).
+    /// A mailbox in memory, shared by two "devices". `own` says
+    /// whether it keeps custom keywords — if not, it drops them
+    /// silently, like a server without `\*` in PERMANENTFLAGS.
+    /// A message at the server: (path, id, Message-ID, flags).
     type ServerCopy = (String, String, String, Vec<Flag>);
 
     struct FakeServer {
@@ -514,7 +514,7 @@ mod tests {
             let mut next = self.next.lock().unwrap();
             for (location, number, ..) in self.contents.lock().unwrap().iter_mut() {
                 if location == from && number == id {
-                    // Wie IMAP MOVE: eine neue Kennung im Ziel.
+                    // Like IMAP MOVE: a new id in the target.
                     *location = to.to_owned();
                     *number = next.to_string();
                     *next += 1;
@@ -584,9 +584,9 @@ mod tests {
         fn on_event(&self, _event: Event) {}
     }
 
-    /// Ein Gerät: eigener Kern, eigenes Verzeichnis, derselbe Server.
+    /// One device: its own core, its own directory, the same server.
     async fn device(server: &Arc<FakeServer>) -> (Arc<Core>, String, tempfile::TempDir) {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = Core::new(
             CoreConfig {
                 data_dir: dir.path().to_string_lossy().into_owned(),
@@ -594,7 +594,7 @@ mod tests {
             Arc::new(PocketKeyring::default()),
             Arc::new(Deaf),
         )
-        .expect("Kern");
+        .expect("core");
         let account = core
             .create_account(NewAccount {
                 sender_name: None,
@@ -615,29 +615,29 @@ mod tests {
                 secret: "Streng-geheim-42".into(),
             })
             .await
-            .expect("Konto");
+            .expect("account");
         core.saved_backends()
-            .expect("Verbindungen")
+            .expect("connections")
             .insert(account.clone(), server.clone());
         (core, account, dir)
     }
 
-    /// Schlummert das eine Gespräch bis in gut einer Sekunde. Nicht die
-    /// gemerkte Zeit verbiegen: Der Server ist die Quelle, ein Abgleich
-    /// schriebe sie zurück — zu Recht.
+    /// Snoozes the one thread until a little over a second from now. Do not bend the
+    /// saved time: the server is the source, a sync
+    /// would write it back — rightly so.
     async fn snooze_soon(core: &Core, account: &str) -> MoveReceipt {
         let inbox = format!("{account}/INBOX");
-        core.sync(inbox.clone()).await.expect("Abgleich");
+        core.sync(inbox.clone()).await.expect("sync");
         let thread = core
             .threads(inbox.clone(), None, 10)
             .await
-            .expect("Liste")
+            .expect("list")
             .rows[0]
             .thread_id
             .clone();
         core.snooze(inbox, vec![thread], now_ms() + 1_100)
             .await
-            .expect("schlummern")
+            .expect("snooze")
     }
 
     async fn until_it_is_due() {
@@ -652,10 +652,10 @@ mod tests {
 
         let receipt = snooze_soon(&a, &account_a).await;
         assert!(receipt.snoozed);
-        assert_eq!(receipt.keyword, None, "kein Wort, das es nicht gibt");
+        assert_eq!(receipt.keyword, None, "no keyword that does not exist");
         assert!(
             server.set_to.lock().unwrap().is_empty(),
-            "nicht einmal versucht: {:?}",
+            "not even tried: {:?}",
             server.set_to.lock().unwrap()
         );
         assert_eq!(server.position(), [("Schlummern".to_owned(), Vec::new())]);
@@ -664,26 +664,26 @@ mod tests {
             .unwrap()
             .snooze_entry(&account_a, "angebot@beispiel.de")
             .unwrap()
-            .expect("die Zeit liegt hier");
+            .expect("the time is here");
         assert_eq!(entry.keyword, "");
 
-        // Gerät B sieht ein Gespräch in „Schlummern", aber keine Zeit — es
-        // lässt es liegen, statt zu raten.
+        // Device B sees a thread in "Schlummern", but no time — it
+        // leaves it there instead of guessing.
         until_it_is_due().await;
         assert_eq!(b.wake_snoozed(account_b.clone()).await.expect("B"), 0);
         assert_eq!(server.position()[0].0, "Schlummern");
 
-        // Gerät A kennt die Zeit und weckt: zurück, ungelesen.
+        // Device A knows the time and wakes: back, unread.
         assert_eq!(a.wake_snoozed(account_a.clone()).await.expect("A"), 1);
         assert_eq!(server.position(), [("INBOX".to_owned(), Vec::new())]);
         let page = a
             .threads(format!("{account_a}/INBOX"), None, 10)
             .await
-            .expect("Liste");
+            .expect("list");
         assert!(page.rows[0].unread);
         assert_eq!(page.rows[0].snoozed_until, None);
 
-        // Und B weckt danach nichts doppelt.
+        // And afterwards B wakes nothing twice.
         assert_eq!(b.wake_snoozed(account_b).await.expect("B"), 0);
     }
 
@@ -694,24 +694,24 @@ mod tests {
         let (b, account_b, _vb) = device(&server).await;
 
         let receipt = snooze_soon(&a, &account_a).await;
-        let word = receipt.keyword.clone().expect("Wort gesetzt");
+        let word = receipt.keyword.clone().expect("keyword set");
         assert!(word.starts_with(mail_store::SNOOZE_PREFIX));
         assert_eq!(
             server.position(),
             [("Schlummern".to_owned(), vec![Flag::Keyword(word.clone())])]
         );
 
-        // B liest die Zeit vom Server, noch bevor sie fällig ist.
+        // B reads the time from the server even before it is due.
         assert_eq!(b.wake_snoozed(account_b.clone()).await.expect("B"), 0);
         let at_b = b
             .store()
             .unwrap()
             .snooze_entry(&account_b, "angebot@beispiel.de")
             .unwrap()
-            .expect("B kennt die Zeit");
+            .expect("B knows the time");
         assert_eq!(at_b.keyword, word);
 
-        // A weckt — das Wort kommt dabei weg.
+        // A wakes — the keyword is removed in the process.
         until_it_is_due().await;
         assert_eq!(a.wake_snoozed(account_a).await.expect("A"), 1);
         assert_eq!(server.position(), [("INBOX".to_owned(), Vec::new())]);

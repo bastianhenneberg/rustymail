@@ -1,23 +1,23 @@
-//! Entwürfe: Wer schreibt, verliert nichts.
+//! Drafts: whoever writes loses nothing.
 //!
-//! Die maßgebliche Fassung liegt in der Datenbank dieses Geräts.
-//! `entwurf_speichern` schreibt sie sofort und ohne Netz — nach jeder Pause
-//! im Tippen, beim Schließen. Beim Server liegt eine Kopie im Ordner
-//! „Entwürfe", damit andere Geräte und Programme ihn sehen; die überträgt
-//! `entwuerfe_abgleichen`, und jeder Abgleich holt nach, was liegen blieb.
+//! The authoritative version is in this device's database. `save_draft`
+//! writes it at once and without network — after every pause in typing, on
+//! closing. At the server there is a copy in the "Entwürfe" folder, so that
+//! other devices and programs see it; `sync_drafts` transfers it, and every
+//! sync catches up on what was left behind.
 //!
-//! **Ersetzen heisst: erst die neue Fassung einlegen, dann die alte
-//! löschen.** IMAP kann eine Nachricht nicht ändern. Bricht es dazwischen
-//! ab, liegen kurz zwei da — in der anderen Reihenfolge läge keine da.
+//! **Replacing means: first put in the new version, then delete the old
+//! one.** IMAP cannot change a message. If it breaks off in between, there
+//! are briefly two — in the other order there would be none.
 //!
-//! **Gelöscht wird nur, was beweisbar die eigene Kopie ist:** über UID und
-//! UIDVALIDITY oder über eine Message-Id, die dieses Gerät für genau diese
-//! Fassung vergeben hat.
+//! **Only what is provably the own copy is deleted:** via UID and
+//! UIDVALIDITY or via a Message-Id that this device assigned to exactly this
+//! version.
 //!
-//! Was ein Entwurf von der beantworteten Mail braucht (Bezug, Kette,
-//! weitergeleitete Anhänge), übernimmt er beim ersten Speichern. Wer eine
-//! Woche später weiterschreibt, hat das Original vielleicht längst
-//! archiviert — und damit hat es eine andere Kennung.
+//! What a draft needs from the replied-to mail (reference, chain, forwarded
+//! attachments) it adopts on the first save. Whoever continues writing a
+//! week later may long since have archived the original — and with that it
+//! has a different id.
 
 use mail_parser::MessageParser;
 use mail_proto::{AccountBackend, Flag, Location, ProtocolError};
@@ -33,23 +33,24 @@ use crate::error::{CoreError, Result};
 use crate::info::{Address, AttachmentInfo, ThreadSummary};
 use crate::sender_avatar::SenderAvatar;
 
-/// So steht ein eigener Entwurf in der Liste (`ThreadZeile::thread_id`).
-/// Nachrichten- und Gesprächskennungen beginnen nie so.
+/// This is how an own draft appears in the list (`ThreadSummary::thread_id`).
+/// Message and thread ids never begin like this.
 pub(crate) const OWN: &str = "entwurf:";
 
-/// Die Vorschau eines Entwurfs, dessen Versand abbrach.
+/// The preview of a draft whose sending broke off.
 pub const SENDING_UNCLEAR: &str = "Vielleicht schon gesendet — beim Senden abgebrochen";
 
-/// So lange bleibt die leere Zeile eines gesendeten oder verworfenen
-/// Entwurfs stehen (siehe `006_entwuerfe.sql`).
+/// This long the empty row of a sent or discarded draft stays (see
+/// `006_entwuerfe.sql`).
 pub(crate) const TOMBSTONE_KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-/// Ab so viel Anhang bekommt die Übertragung eine eigene Verbindung. Auf der
-/// gemerkten liefe bei IMAP sonst jedes Öffnen einer Mail dahinter an.
+/// From this much attachment on, the transfer gets a connection of its own.
+/// On the remembered one, with IMAP every opening of a mail would otherwise
+/// queue up behind it.
 const OWN_CONNECTION_FROM: u64 = 1024 * 1024;
 
-/// Was in der Schreibmaske steht, ohne die Anhänge. Die Empfängerfelder
-/// kommen als Text, so wie sie dastehen — ein Entwurf darf halb fertig sein.
+/// What is in the compose form, without the attachments. The recipient
+/// fields come as text, just as they stand — a draft may be half finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DraftContent {
@@ -61,43 +62,42 @@ pub struct DraftContent {
     pub bcc: String,
     pub subject: String,
     pub text: String,
-    /// Die HTML-Signatur des Kontos geht mit. Sie steht nicht in `text`,
-    /// sondern wird beim Bauen über dem Zitat eingesetzt. Vorbelegt aus
-    /// `Schreibvorlage::html_signatur`; die Maske kann sie je Mail abschalten.
-    /// Bei einer Klartext-Signatur `false` — die steht im Text.
+    /// The account's HTML signature goes along. It is not in `text`, but is
+    /// inserted above the quote when building. Preset from
+    /// `ComposeTemplate::html_signature`; the form can switch it off per mail.
+    /// With a plain-text signature `false` — that one is in the text.
     pub with_signature: bool,
-    /// Formatiert geschrieben: das Dokument. Dann gilt es und nicht `text`
-    /// (den die Oberfläche trotzdem mitgeben darf, etwa für die Prüfung auf
-    /// eigenen Inhalt). `None` heißt „Nur Text“ — die Mail geht als
+    /// Written formatted: the document. Then it applies and not `text`
+    /// (which the UI may still pass along, for example for the check for own
+    /// content). `None` means "Nur Text" — the mail goes out as
     /// `text/plain`.
     pub document: Option<ComposeDocument>,
 }
 
-/// Ein Entwurf zum Weiterschreiben.
+/// A draft to continue writing.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Draft {
     pub id: String,
-    /// Die nächste Speicherung muss eine höhere Zahl mitgeben.
+    /// The next save must pass a higher number.
     pub state: i64,
     pub content: DraftContent,
     pub attachments: Vec<AttachmentInfo>,
-    /// Die Bilder im Text des Dokuments, zum Zeichnen.
+    /// The images in the text of the document, for painting.
     pub images: Vec<ComposeImage>,
-    /// Er kam mit Formatierung, die hier verloren geht. Seit es den
-    /// formatierten Editor gibt (#11452), bleibt sie erhalten — was der
-    /// Editor nicht kann, steht als bewahrter Block da. Bleibt für die
-    /// Oberflächen im Vertrag und ist `false`.
+    /// It came with formatting that is lost here. Since the formatted editor
+    /// exists (#11452) it is kept — what the editor cannot do is there as a
+    /// preserved block. Stays in the contract for the UIs and is `false`.
     pub loses_formatting: bool,
-    /// Ein früherer Versand brach ab (die App starb dabei), und ob die Mail
-    /// draussen ist, steht nicht fest: Zeitpunkt des Versuchs. Die
-    /// Oberfläche fragt die Person und ruft `entwurf_versand_klaeren`.
+    /// An earlier sending broke off (the app died during it), and whether the
+    /// mail is out is not certain: time of the attempt. The UI asks the
+    /// person and calls `resolve_draft_submission`.
     pub sending_unclear_since: Option<i64>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Setzt die Signatur eines Kontos (Klartext). Leer oder `None`: keine.
+    /// Sets an account's signature (plain text). Empty or `None`: none.
     pub async fn set_signature(&self, account_id: String, signature: Option<String>) -> Result<()> {
         let signature = signature
             .map(|text| text.replace("\r\n", "\n").trim_end().to_owned())
@@ -114,12 +114,12 @@ impl Core {
         Ok(())
     }
 
-    /// Speichert den Entwurf auf diesem Gerät. Ohne Netz.
+    /// Saves the draft on this device. Without network.
     ///
-    /// `stand` zählt die Oberfläche bei jedem Aufruf hoch: Überholen sich
-    /// zwei Speicherungen, gilt die höhere Zahl. Ist der Entwurf schon
-    /// gesendet oder verworfen, geschieht nichts. Gibt seine Anhänge zurück —
-    /// beim ersten Mal einer Weiterleitung sind das die des Originals.
+    /// The UI counts `state` up on every call: if two saves overtake each
+    /// other, the higher number applies. If the draft is already sent or
+    /// discarded, nothing happens. Returns its attachments — the first time
+    /// for a forward these are the original's.
     pub async fn save_draft(
         &self,
         draft_id: String,
@@ -157,19 +157,19 @@ impl Core {
                 now_ms(),
             )
             .map_err(store_error)?;
-        // Der Text ist sicher. Fehlt das Original, bleibt der Bezug offen;
-        // spätestens beim Senden wird er noch einmal verlangt. Hier ohne
-        // Netz: Die Oberfläche wartet beim Schliessen auf diesen Aufruf.
+        // The text is safe. If the original is missing, the reference stays
+        // open; at the latest when sending it is asked for again. Here
+        // without network: the UI waits for this call when closing.
         if saved == Saved::New
             && let Err(error) = self.adopt_reference(&draft_id, false).await
         {
-            tracing::warn!(%draft_id, %error, "Bezug des Entwurfs nicht übernommen");
+            tracing::warn!(%draft_id, %error, "draft reference not adopted");
         }
         self.draft_attachments(&draft_id)
     }
 
-    /// Hängt Dateien an einen gespeicherten Entwurf und gibt alle Anhänge
-    /// zurück. Über der Grenze wird nichts angehängt.
+    /// Attaches files to a saved draft and returns all attachments. Over the
+    /// limit nothing is attached.
     pub async fn attach_to_draft(
         &self,
         draft_id: String,
@@ -193,10 +193,10 @@ impl Core {
         self.draft_attachments(&draft_id)
     }
 
-    /// Legt Bilder für den Text eines gespeicherten Entwurfs ab — vor der
-    /// Speicherung des Dokuments, das auf sie zeigt. Ein Bild, das es unter
-    /// seiner Content-ID schon gibt, bleibt. Mit geht beim Senden nur, worauf
-    /// das Dokument dann zeigt.
+    /// Stores images for the text of a saved draft — before saving the
+    /// document that points to them. An image that already exists under its
+    /// content ID stays. When sending, only what the document then points to
+    /// goes along.
     pub async fn save_draft_images(
         &self,
         draft_id: String,
@@ -232,12 +232,12 @@ impl Core {
         self.draft_attachments(&draft_id)
     }
 
-    /// Die Liste für den Ordner „Entwürfe", neueste zuerst. Ohne Netz.
+    /// The list for the "Entwürfe" folder, newest first. Without network.
     ///
-    /// Eine Zeile je Entwurf und nicht je Gespräch: Zwei Antworten auf
-    /// dieselbe Mail sind zwei Entwürfe. `thread_id` ist hier der Schlüssel
-    /// für `entwurf_oeffnen`, `beteiligte` sind die Empfänger. Entwürfe, die
-    /// noch nicht beim Server sind, stehen mit darin.
+    /// One row per draft and not per thread: two replies to the same mail
+    /// are two drafts. `thread_id` here is the key for `open_draft`,
+    /// `participants` are the recipients. Drafts that are not at the server
+    /// yet are included.
     pub async fn drafts(&self, folder_id: String) -> Result<Vec<ThreadSummary>> {
         let (account_id, _path) = parse(&folder_id)?;
         let store = self.store()?;
@@ -288,8 +288,8 @@ impl Core {
             })
             .collect();
         for foreign in store.server_drafts(&folder_id).map_err(store_error)? {
-            // Die Empfänger stehen nur in der Rohfassung. Bis sie geholt ist,
-            // bleibt die Zeile ohne — der Absender ist man selbst.
+            // The recipients are only in the raw message. Until it is fetched
+            // the row stays without — the sender is oneself.
             let to = store
                 .raw_message(&foreign.local_id)
                 .map_err(store_error)?
@@ -312,12 +312,12 @@ impl Core {
         Ok(rows)
     }
 
-    /// Öffnet einen Entwurf zum Weiterschreiben.
+    /// Opens a draft to continue writing.
     ///
-    /// `schluessel` ist die `thread_id` aus `entwuerfe` — oder die eines
-    /// Suchtreffers in diesem Ordner. Einer von einem anderen Gerät wird
-    /// dabei zu einem eigenen; beim Server ändert das nichts, solange
-    /// niemand etwas ändert.
+    /// `key` is the `thread_id` from `drafts` — or that of a search hit in
+    /// this folder. One from another device becomes an own draft in the
+    /// process; at the server that changes nothing as long as nobody changes
+    /// anything.
     pub async fn open_draft(&self, folder_id: String, key: String) -> Result<Draft> {
         if let Some(id) = key.strip_prefix(OWN) {
             return self.draft_info(id, false);
@@ -369,7 +369,7 @@ impl Core {
 
         let id = uuid::Uuid::new_v4().to_string();
         let mut store = self.store()?;
-        // Ein zweiter Klick, während der Text noch unterwegs war.
+        // A second click while the text was still on its way.
         let existing = store
             .draft_for_copy(&folder_id, &server_id)
             .map_err(store_error)?;
@@ -401,26 +401,26 @@ impl Core {
         self.draft_info(&id, false)
     }
 
-    /// Verwirft einen Entwurf, auch einen nie gespeicherten. Hier ist er
-    /// sofort weg, beim Server nach dem nächsten `entwuerfe_abgleichen`.
+    /// Discards a draft, even one never saved. Here it is gone at once, at
+    /// the server after the next `sync_drafts`.
     pub async fn discard_draft(&self, draft_id: String) -> Result<()> {
         self.store()?
             .finish_draft(&draft_id, now_ms())
             .map_err(store_error)
     }
 
-    /// Bringt die Entwürfe eines Kontos zum Server: neue Fassungen ablegen,
-    /// überholte löschen. Jeder `abgleichen` tut das mit; eigens zu rufen
-    /// nach längerer Pause im Schreiben, beim Schließen, nach dem Senden und
-    /// nach dem Verwerfen.
+    /// Brings an account's drafts to the server: store new versions, delete
+    /// outdated ones. Every `sync` does this too; to be called separately
+    /// after a longer pause in writing, on closing, after sending and after
+    /// discarding.
     pub async fn sync_drafts(&self, account_id: String) -> Result<()> {
         self.upload_drafts(&account_id, true).await
     }
 }
 
 impl Core {
-    /// `warten: false` gibt auf, wenn schon eine Übertragung läuft: Ein
-    /// Abgleich soll nicht hinter 25 MB Anhang stehen.
+    /// `wait: false` gives up if a transfer is already running: a sync
+    /// should not wait behind 25 MB of attachment.
     pub(crate) async fn upload_drafts(&self, account_id: &str, wait: bool) -> Result<()> {
         let lock = self.sync_lock(&format!("{OWN}{account_id}"))?;
         let _locked = if wait {
@@ -433,7 +433,7 @@ impl Core {
         };
         let mut first_error = None;
         if let Err(error) = self.report_interrupted_attempts(account_id).await {
-            tracing::warn!(%error, "abgebrochene Sendeversuche nicht geprüft");
+            tracing::warn!(%error, "interrupted send attempts not checked");
             first_error = Some(error);
         }
         let to_upload = self
@@ -448,7 +448,7 @@ impl Core {
                 Some(path) => path,
                 None => {
                     let path = backend.create_drafts_folder().await?;
-                    tracing::info!(%path, "Entwürfe-Ordner angelegt");
+                    tracing::info!(%path, "drafts folder created");
                     path
                 }
             };
@@ -457,13 +457,13 @@ impl Core {
                     .upload_draft(backend.as_ref(), account_id, &path, &id)
                     .await
                 {
-                    tracing::warn!(draft = %id, %error, "Entwurf nicht abgelegt");
+                    tracing::warn!(draft = %id, %error, "draft not stored");
                     first_error.get_or_insert(error);
                 }
             }
         }
 
-        // Erst hier lesen: Das Hochladen hat gerade welche überholt.
+        // Read only here: the upload has just superseded some.
         let superseded = self
             .store()?
             .outdated_draft_copies(account_id)
@@ -477,9 +477,10 @@ impl Core {
                 match deleted {
                     Ok(()) => store.draft_copy_gone(cc.id).map_err(store_error)?,
                     Err(error) => {
-                        tracing::warn!(cc = cc.id, %error, "Alte Fassung nicht gelöscht");
-                        // Ohne Verbindung ist es kein Fehlversuch: Wer einen
-                        // Tag offline ist, soll danach keine Reste behalten.
+                        tracing::warn!(cc = cc.id, %error, "old version not deleted");
+                        // Without a connection it is not a failed attempt:
+                        // whoever is offline for a day should keep no
+                        // leftovers afterwards.
                         if !matches!(error, ProtocolError::Unreachable(_)) {
                             store.draft_copy_failed(cc.id).map_err(store_error)?;
                         }
@@ -499,10 +500,10 @@ impl Core {
         id: &str,
     ) -> Result<()> {
         if let Err(error) = self.adopt_reference(id, true).await {
-            tracing::debug!(draft = id, %error, "Bezug weiter offen");
+            tracing::debug!(draft = id, %error, "reference still pending");
         }
-        // Zeile und Dateien unter EINER Sperre: Sie gehören zur selben
-        // Fassung, und deren Nummer wird danach als hochgeladen gemerkt.
+        // Row and files under ONE lock: they belong to the same version,
+        // and its number is then remembered as uploaded.
         let (draft, attachments) = {
             let store = self.store()?;
             let Some(draft) = store
@@ -534,14 +535,14 @@ impl Core {
                 references: &chain,
                 attachments: &attachments,
                 sent_at: draft.changed_at,
-                // Dieselbe Form wie beim Versand: Wer den Entwurf in einem
-                // anderen Programm öffnet, sieht die Signatur mit Logo.
+                // The same form as when sending: whoever opens the draft in
+                // another program sees the signature with its logo.
                 signature: signature.as_ref(),
                 document: document.as_ref(),
                 images: &images,
             },
-            // Die Blindkopie gehört in den Entwurf: Er geht an niemanden,
-            // und ohne sie fehlte sie auf dem anderen Gerät.
+            // The bcc belongs in the draft: it goes to nobody, and without
+            // it the bcc would be missing on the other device.
             true,
             &message_id,
         );
@@ -572,13 +573,13 @@ impl Core {
                 location.as_ref().and_then(|location| location.uidvalidity),
             )
             .map_err(store_error)?;
-        tracing::info!(draft = id, revision = draft.revision, "Entwurf abgelegt");
+        tracing::info!(draft = id, revision = draft.revision, "draft stored");
         Ok(())
     }
 
-    /// Holt aus der Bezugsnachricht, was der Entwurf zum Senden braucht.
-    /// Ist das schon geschehen oder gibt es keinen Bezug, geschieht nichts.
-    /// `netz: false` nimmt nur, was schon auf dem Gerät liegt.
+    /// Fetches from the referenced message what the draft needs for
+    /// sending. If that already happened or there is no reference, nothing
+    /// happens. `network: false` takes only what is already on the device.
     pub(crate) async fn adopt_reference(&self, id: &str, network: bool) -> Result<()> {
         let draft = self.draft_row(id)?;
         let Some(local_id) = draft
@@ -618,8 +619,8 @@ impl Core {
             .map_err(store_error)
     }
 
-    /// Ein Entwurf, der noch lebt. `verschwunden` zählt dazu: Seine Maske
-    /// kann hier noch offen sein.
+    /// A draft that is still alive. `verschwunden` counts as such: its
+    /// compose form may still be open here.
     pub(crate) fn draft_row(&self, id: &str) -> Result<DraftRow> {
         self.store()?
             .draft(id)
@@ -645,8 +646,8 @@ impl Core {
             .collect())
     }
 
-    /// Das Dokument eines formatierten Entwurfs und die Bilder, auf die es
-    /// zeigt. Bei „Nur Text“ nichts.
+    /// The document of a formatted draft and the images it points to. For
+    /// "Nur Text" nothing.
     pub(crate) fn document_and_images(
         &self,
         draft: &DraftRow,
@@ -716,9 +717,9 @@ async fn delete_copy(
             return Ok(());
         }
     }
-    // Wir wissen nicht (mehr), wo sie liegt. Eine eigene findet sich über
-    // ihre Message-Id. Eine fremde bleibt liegen: lieber ein alter Entwurf
-    // zu viel als eine gelöschte fremde Mail.
+    // We do not know (any more) where it is. An own one is found via its
+    // Message-Id. A foreign one stays: better one old draft too many than a
+    // deleted foreign mail.
     if let Some(message_id) = &cc.own_message_id {
         for location in backend
             .find_by_message_id(path, message_id)
@@ -731,7 +732,7 @@ async fn delete_copy(
     Ok(())
 }
 
-/// Was aus der Rohfassung eines fremden Entwurfs wird.
+/// What becomes of the raw message of a foreign draft.
 struct ParsedMessage {
     kind: ComposeKind,
     fields: DraftFields,
@@ -746,17 +747,18 @@ fn read_draft(raw: &[u8]) -> Option<ParsedMessage> {
     let message = MessageParser::default().parse(raw)?;
     let header = compose::read_header(raw, "")?;
     let html = body::parse(raw, "")?.html;
-    // Die eigene HTML-Signatur macht einen Entwurf nicht zu einem
-    // formatierten: Ihr HTML kommt beim nächsten Bauen wieder dazu, der
-    // Rest ist Text. Ihre Textfassung fällt aus dem Text, sonst stünde sie
-    // nach dem nächsten Speichern zweimal da.
+    // The own HTML signature does not make a draft a formatted one: its
+    // HTML is added again on the next build, the rest is text. Its text
+    // version is taken out of the text, otherwise it would be there twice
+    // after the next save.
     let with_signature = html
         .as_deref()
         .is_some_and(|html| html.contains(crate::signature::MARKER));
-    // Formatiert ist er, wenn sein HTML mehr ist als der Text in `<p>` plus
-    // die eigene Signatur — also alles, was nicht aus `html_mit_signatur`
-    // (Klartext mit HTML-Signatur, vor #11452) stammt. Das Dokument liest
-    // die Signatur nicht mit (`aus_html` lässt die Marke aus).
+    // It is formatted if its HTML is more than the text in `<p>` plus the
+    // own signature — that is, everything that does not come from
+    // `html_with_signature` (plain text with HTML signature, before #11452).
+    // The document does not read the signature (`from_html` leaves out the
+    // marker).
     let document = html
         .as_deref()
         .filter(|html| !(with_signature && built_from_plain_text(html)))
@@ -797,9 +799,9 @@ fn read_draft(raw: &[u8]) -> Option<ParsedMessage> {
         },
         reply_to_id,
         chain: header.references,
-        // Alle, auch eingebettete Bilder: Was hier fehlte, fehlte nach dem
-        // ersten Speichern auch beim Server. Ausser den Bildern der eigenen
-        // Signatur — die setzt das nächste Bauen wieder ein.
+        // All of them, inline images too: what was missing here would also
+        // be missing at the server after the first save. Except the images
+        // of the own signature — the next build puts those back in.
         attachments: compose::attachments_except(raw, &cids),
         images: compose::inline_images(raw, &cids)
             .into_iter()
@@ -818,10 +820,10 @@ fn read_draft(raw: &[u8]) -> Option<ParsedMessage> {
     })
 }
 
-/// Stammt dieses HTML aus `signatur::html_mit_signatur`, also aus Klartext
-/// mit eingesetzter HTML-Signatur (vor #11452 oder „Nur Text“)? Dann ist es
-/// kein formatierter Entwurf. Formatiert gebaute Mails tragen die Marke am
-/// `<body>` (`schreibdokument::html_rahmen`).
+/// Does this HTML come from `signature::html_with_signature`, that is, from
+/// plain text with an inserted HTML signature (before #11452 or "Nur Text")?
+/// Then it is not a formatted draft. Mails built formatted carry the marker
+/// on the `<body>` (`compose_document::html_frame`).
 fn built_from_plain_text(html: &str) -> bool {
     !html.contains(compose_document::FORMATTED_MARKER)
 }
@@ -832,7 +834,7 @@ pub(crate) fn absent(id: &str) -> CoreError {
     }
 }
 
-/// „Max Muster, Eva" statt der ganzen Adressen.
+/// "Max Muster, Eva" instead of the full addresses.
 fn recipients_short(field: &str) -> String {
     let names: Vec<String> = compose::valid_addresses(field)
         .into_iter()
@@ -935,7 +937,7 @@ mod tests {
             Arc::new(Fake),
             Arc::new(Fake),
         )
-        .expect("Kern")
+        .expect("core")
     }
 
     async fn account(core: &Core) -> String {
@@ -945,7 +947,7 @@ mod tests {
             sender_name: None,
             protocol: MailProtocol::Imap,
             connection: ConnectionSettings {
-                // Antwortet niemand: Diese Tests laufen ohne Netz.
+                // Nobody answers: these tests run without network.
                 host: "127.0.0.1".into(),
                 port: 1,
                 username: "ich".into(),
@@ -959,7 +961,7 @@ mod tests {
             secret: "geheim".into(),
         })
         .await
-        .expect("Konto")
+        .expect("account")
     }
 
     fn content(account_id: &str, text: &str) -> DraftContent {
@@ -977,15 +979,15 @@ mod tests {
         }
     }
 
-    /// Legt eine Nachricht samt Rohfassung in einen Ordner, wie Abgleich und
-    /// Öffnen es täten.
+    /// Puts a message with its raw message into a folder, as sync and
+    /// opening would.
     fn store_message(core: &Core, account_id: &str, path: &str, uid: &str, raw: &str) -> String {
         let folder_id = format!("{account_id}/{path}");
         let id = format!("{folder_id}/{uid}");
-        let mut store = core.store().expect("Speicher");
+        let mut store = core.store().expect("store");
         store
             .save_folder(&folder_id, account_id, path, '/')
-            .expect("Ordner");
+            .expect("folder");
         store
             .write_messages(&[mail_store::MessageRow {
                 id: id.clone(),
@@ -1006,10 +1008,10 @@ mod tests {
                 has_attachment: false,
                 recipients: None,
             }])
-            .expect("Nachricht");
+            .expect("message");
         store
             .write_body(&id, None, None, raw.replace('\n', "\r\n").as_bytes())
-            .expect("Körper");
+            .expect("body");
         id
     }
 
@@ -1021,13 +1023,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_draft_survives_a_restart_without_network() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         let written = content(&account_id, "Guten Tag,\n\nhalber Satz");
         core.save_draft("e1".into(), 1, written.clone())
             .await
-            .expect("speichern");
+            .expect("save");
         core.attach_to_draft(
             "e1".into(),
             vec![DraftFile {
@@ -1037,44 +1039,44 @@ mod tests {
             }],
         )
         .await
-        .expect("anhängen");
-        // Der Server ist nicht da — das darf den Entwurf nicht kosten.
+        .expect("attach");
+        // The server is not there — that must not cost the draft.
         assert!(core.sync_drafts(account_id.clone()).await.is_err());
         drop(core);
 
         let core = core_in(dir.path());
         let folder_id = format!("{account_id}/Drafts");
-        let list = core.drafts(folder_id.clone()).await.expect("Liste");
+        let list = core.drafts(folder_id.clone()).await.expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].participants, ["An: Max Muster"]);
-        let image = list[0].sender_avatar.as_ref().expect("Bild des Empfängers");
+        let image = list[0].sender_avatar.as_ref().expect("recipient's avatar");
         assert_eq!(image.initials, "MM");
         assert!(list[0].has_attachment);
         let pending = core
             .open_draft(folder_id, list[0].thread_id.clone())
             .await
-            .expect("öffnen");
-        assert_eq!(pending.content, written, "auch das halb fertige An-Feld");
+            .expect("open");
+        assert_eq!(pending.content, written, "the half-finished To field too");
         assert_eq!(pending.state, 1);
         assert_eq!(pending.attachments[0].file_name, "plan.txt");
     }
 
     #[tokio::test]
     async fn discarded_is_gone_and_stays_gone() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.save_draft("e1".into(), 1, content(&account_id, "eins"))
             .await
-            .expect("speichern");
-        core.discard_draft("e1".into()).await.expect("verwerfen");
+            .expect("save");
+        core.discard_draft("e1".into()).await.expect("discard");
         core.save_draft("e1".into(), 2, content(&account_id, "Nachzügler"))
             .await
-            .expect("kein Fehler");
+            .expect("no error");
         assert!(
             core.drafts(format!("{account_id}/Drafts"))
                 .await
-                .expect("Liste")
+                .expect("list")
                 .is_empty()
         );
         assert!(core.send_draft("e1".into()).await.is_err());
@@ -1082,7 +1084,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_reference_holds_even_when_the_original_is_gone() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         let original = store_message(&core, &account_id, "INBOX", "1", WITH_ATTACHMENT);
@@ -1097,30 +1099,30 @@ mod tests {
                 },
             )
             .await
-            .expect("speichern");
+            .expect("save");
         }
         core.store()
-            .expect("Speicher")
+            .expect("store")
             .forget_message(&original)
-            .expect("archiviert");
+            .expect("archived");
 
-        let response = core.draft_row("a").expect("Antwort");
+        let response = core.draft_row("a").expect("reply");
         assert_eq!(response.in_reply_to.as_deref(), Some("m1@beispiel.de"));
         assert_eq!(read_chain(&response.chain_json), ["m0@beispiel.de"]);
         assert!(
             !response.has_attachment,
-            "wer antwortet, schickt nichts zurück"
+            "whoever replies sends nothing back"
         );
-        // Die Anhänge des Originals, einmal — auch nach einem zweiten Versuch.
-        core.adopt_reference("w", true).await.expect("zweites Mal");
-        let attachments = core.draft_attachments("w").expect("Anhänge");
+        // The original's attachments, once — even after a second attempt.
+        core.adopt_reference("w", true).await.expect("second time");
+        let attachments = core.draft_attachments("w").expect("attachments");
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].file_name, "a.pdf");
     }
 
     #[tokio::test]
     async fn without_the_original_the_text_is_still_safe() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.save_draft(
@@ -1133,9 +1135,9 @@ mod tests {
             },
         )
         .await
-        .expect("speichern");
-        assert_eq!(core.draft_row("a").expect("da").fields.text, "Antwort");
-        // Gesendet wird so nicht: Beim Empfänger wäre es ein neues Gespräch.
+        .expect("save");
+        assert_eq!(core.draft_row("a").expect("present").fields.text, "Antwort");
+        // It is not sent like this: at the recipient it would be a new thread.
         assert!(matches!(
             core.send_draft("a".into()).await,
             Err(CoreError::NotFound { .. })
@@ -1144,7 +1146,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_draft_from_another_device_becomes_our_own() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         let local_id = store_message(
@@ -1158,42 +1160,42 @@ mod tests {
              Content-Type: text/html; charset=utf-8\n\n<p>Guten <b>Tag</b></p>\n",
         );
         let folder_id = format!("{account_id}/Drafts");
-        let list = core.drafts(folder_id.clone()).await.expect("Liste");
+        let list = core.drafts(folder_id.clone()).await.expect("list");
         assert_eq!(list[0].thread_id, local_id);
         assert_eq!(list[0].participants, ["An: Muster, Max"]);
 
-        // Auch über die Gesprächskennung, wie ein Suchtreffer sie trägt.
+        // Also via the thread id, as a search hit carries it.
         let pending = core
             .open_draft(folder_id.clone(), "t5".into())
             .await
-            .expect("öffnen");
+            .expect("open");
         assert_eq!(pending.content.to, "\"Muster, Max\" <max@beispiel.de>");
         assert_eq!(pending.content.bcc, "chef@beispiel.de");
         assert_eq!(pending.content.kind, ComposeKind::Reply);
         assert!(pending.content.text.contains("Guten Tag"));
-        // Seit #11452 bleibt die Formatierung erhalten (vorher: verloren).
+        // Since #11452 the formatting is kept (before: lost).
         assert!(!pending.loses_formatting);
-        let document = pending.content.document.clone().expect("formatiert");
+        let document = pending.content.document.clone().expect("formatted");
         assert!(
             document.blocks[0]
                 .runs
                 .iter()
                 .any(|run| run.bold && run.text == "Tag")
         );
-        let row = core.draft_row(&pending.id).expect("Zeile");
+        let row = core.draft_row(&pending.id).expect("row");
         assert_eq!(row.in_reply_to.as_deref(), Some("m1@beispiel.de"));
 
-        // Öffnen allein ändert nichts, und ein zweites Mal ist derselbe.
+        // Opening alone changes nothing, and a second time it is the same one.
         assert!(
             core.store()
-                .expect("Speicher")
+                .expect("store")
                 .drafts_to_upload(&account_id)
-                .expect("offene")
+                .expect("pending")
                 .is_empty()
         );
-        let list = core.drafts(folder_id.clone()).await.expect("Liste");
+        let list = core.drafts(folder_id.clone()).await.expect("list");
         assert_eq!(list.len(), 1);
-        let again = core.open_draft(folder_id, local_id).await.expect("wieder");
+        let again = core.open_draft(folder_id, local_id).await.expect("again");
         assert_eq!(again.id, pending.id);
     }
 
@@ -1223,7 +1225,7 @@ mod tests {
             "entwurf.e.1@rustymail",
         );
         assert!(String::from_utf8_lossy(&raw).contains("Message-ID: <entwurf.e.1@rustymail>"));
-        let read = read_draft(&raw).expect("lesen");
+        let read = read_draft(&raw).expect("read");
         assert_eq!(read.fields.text, text);
         assert_eq!(read.fields.subject, "Übersicht");
         assert_eq!(read.fields.to, "Max <max@beispiel.de>");
@@ -1234,12 +1236,12 @@ mod tests {
 
     #[tokio::test]
     async fn too_large_attachments_never_enter_the_draft() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.save_draft("e".into(), 1, content(&account_id, "x"))
             .await
-            .expect("speichern");
+            .expect("save");
         let partial = || DraftFile {
             file_name: "halb.bin".into(),
             media_type: None,
@@ -1248,30 +1250,30 @@ mod tests {
         let attachments = core
             .attach_to_draft("e".into(), vec![partial()])
             .await
-            .expect("eine passt");
+            .expect("one fits");
         assert!(
             core.attach_to_draft("e".into(), vec![partial()])
                 .await
                 .is_err()
         );
-        assert_eq!(core.draft_attachments("e").expect("Anhänge").len(), 1);
+        assert_eq!(core.draft_attachments("e").expect("attachments").len(), 1);
         let rest = core
             .remove_draft_attachment("e".into(), attachments[0].id.clone())
             .await
-            .expect("entfernen");
+            .expect("remove");
         assert!(rest.is_empty());
     }
 
     #[tokio::test]
     async fn the_signature_is_in_every_template() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         let original = store_message(&core, &account_id, "INBOX", "1", WITH_ATTACHMENT);
         let template =
             |kind| core.compose_template(account_id.clone(), kind, Some(original.clone()));
         assert_eq!(
-            template(ComposeKind::New).await.expect("leer").signature,
+            template(ComposeKind::New).await.expect("empty").signature,
             None
         );
 
@@ -1280,26 +1282,26 @@ mod tests {
             Some("Viele Grüße\r\nBastian\n\n".into()),
         )
         .await
-        .expect("setzen");
+        .expect("set");
         for kind in [ComposeKind::New, ComposeKind::Reply, ComposeKind::Forward] {
             assert_eq!(
-                template(kind).await.expect("Vorlage").signature.as_deref(),
+                template(kind).await.expect("template").signature.as_deref(),
                 Some("-- \nViele Grüße\nBastian")
             );
         }
         assert_eq!(
             core.account_settings(account_id.clone())
                 .await
-                .expect("Einstellungen")
+                .expect("settings")
                 .signature
                 .as_deref(),
             Some("Viele Grüße\nBastian")
         );
         core.set_signature(account_id.clone(), Some("  \n".into()))
             .await
-            .expect("leeren");
+            .expect("clear");
         assert_eq!(
-            template(ComposeKind::New).await.expect("leer").signature,
+            template(ComposeKind::New).await.expect("empty").signature,
             None
         );
     }
@@ -1312,19 +1314,19 @@ mod tests {
         data
     }
 
-    /// Eine HTML-Signatur mit Logo: bereinigt gespeichert, nicht im Text der
-    /// Vorlage, beim Bauen als alternative + related mit passender cid, und
-    /// beim Wiederöffnen des Entwurfs nicht doppelt.
+    /// An HTML signature with logo: stored sanitized, not in the text of the
+    /// template, built as alternative + related with a matching cid, and not
+    /// doubled when the draft is reopened.
     #[tokio::test]
     async fn an_html_signature_goes_out_with_logo_and_does_not_come_back_twice() {
         use crate::signature::SignatureKind;
 
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.set_signature(account_id.clone(), Some("Alter Text".into()))
             .await
-            .expect("Text");
+            .expect("text");
 
         let signature = core
             .set_html_signature(
@@ -1339,7 +1341,7 @@ mod tests {
             assert!(!html.contains(gone), "{gone}: {html}");
         }
         assert!(!signature.hints.is_empty());
-        assert_eq!(signature.text.as_deref(), Some("Alter Text"), "Text bleibt");
+        assert_eq!(signature.text.as_deref(), Some("Alter Text"), "text stays");
 
         let signature = core
             .insert_signature_image(
@@ -1351,14 +1353,14 @@ mod tests {
                 },
             )
             .await
-            .expect("Bild");
+            .expect("image");
         assert_eq!(signature.images.len(), 1);
         let cid = signature.images[0].content_id.clone();
         let html = signature.html.clone().expect("HTML");
         assert!(html.contains(&format!("src=\"cid:{cid}\"")), "{html}");
         assert!(
             html.contains("width=\"600\" height=\"200\""),
-            "Retina halbiert: {html}"
+            "halved for Retina: {html}"
         );
         assert_eq!(
             signature.text_version,
@@ -1374,24 +1376,24 @@ mod tests {
                 },
             )
             .await
-            .expect_err("zu groß");
+            .expect_err("too large");
         assert!(too_large.to_string().contains("4000 × 3000"), "{too_large}");
 
         let template = core
             .compose_template(account_id.clone(), ComposeKind::New, None)
             .await
-            .expect("Vorlage");
+            .expect("template");
         assert!(template.html_signature);
-        assert_eq!(template.signature, None, "nicht im Text");
+        assert_eq!(template.signature, None, "not in the text");
 
-        // Gebaut wie beim Versand: mit Anhang, mit Zitat.
+        // Built as when sending: with attachment, with quote.
         let part = core
             .signature_part(&account_id, true)
-            .expect("lesen")
-            .expect("da");
+            .expect("read")
+            .expect("present");
         assert!(
             core.signature_part(&account_id, false)
-                .expect("lesen")
+                .expect("read")
                 .is_none()
         );
         let text = "Danke!\n\nAm 13.12.2026 um 10:00 schrieb k@beispiel.de:\n> Hallo";
@@ -1425,7 +1427,7 @@ mod tests {
         let position = |what: &str| {
             source
                 .find(what)
-                .unwrap_or_else(|| panic!("{what} fehlt:\n{source}"))
+                .unwrap_or_else(|| panic!("{what} missing:\n{source}"))
         };
         let order = [
             position("Content-Type: multipart/mixed"),
@@ -1438,19 +1440,19 @@ mod tests {
         ];
         assert!(
             order.windows(2).all(|pair| pair[0] < pair[1]),
-            "Aufbau stimmt nicht: {order:?}\n{source}"
+            "structure is wrong: {order:?}\n{source}"
         );
         assert!(source.contains(&format!("Content-ID: <{cid}>")), "{source}");
 
-        let message = MessageParser::default().parse(&raw).expect("zerlegbar");
-        let html_part = message.body_html(0).expect("HTML-Teil");
+        let message = MessageParser::default().parse(&raw).expect("parsable");
+        let html_part = message.body_html(0).expect("HTML part");
         assert!(html_part.contains(&format!("cid:{cid}")), "{html_part}");
         let sig = html_part
             .find("Bastian Henneberg")
-            .expect("Signatur im HTML");
-        assert!(html_part.find("Danke!").expect("Text") < sig);
-        assert!(sig < html_part.find("<blockquote").expect("Zitat"));
-        let plain_text = message.body_text(0).expect("Textteil");
+            .expect("signature in the HTML");
+        assert!(html_part.find("Danke!").expect("text") < sig);
+        assert!(sig < html_part.find("<blockquote").expect("quote"));
+        let plain_text = message.body_text(0).expect("text part");
         assert!(
             plain_text.contains("Danke!\n\n-- \nBastian Henneberg\nPeppermint Digital\n\nAm 13.12.2026")
                 || plain_text.contains(
@@ -1458,37 +1460,37 @@ mod tests {
                 ),
             "{plain_text:?}"
         );
-        // Beim Lesen ist das Logo kein Anhang, die PDF schon.
-        let parsed = body::parse(&raw, "n").expect("zerlegt");
+        // When reading, the logo is not an attachment, the PDF is.
+        let parsed = body::parse(&raw, "n").expect("parsed");
         let visible: Vec<_> = parsed.attachments.iter().filter(|a| !a.inline).collect();
         assert_eq!(visible.len(), 1);
         assert_eq!(visible[0].file_name, "angebot.pdf");
 
-        // Wiederöffnen (Entwurf vom Server): Text ohne Signatur, Signatur an,
-        // das Logo kein Anhang.
-        let read = read_draft(&raw).expect("lesen");
+        // Reopening (draft from the server): text without signature,
+        // signature on, the logo not an attachment.
+        let read = read_draft(&raw).expect("read");
         assert_eq!(read.fields.text, text);
         assert!(read.fields.with_signature);
         assert!(
             read.fields.html.is_none(),
-            "die eigene Signatur ist keine Formatierung"
+            "the own signature is not formatting"
         );
         assert_eq!(read.attachments.len(), 1);
         assert_eq!(read.attachments[0].file_name, "angebot.pdf");
 
-        // Zurück auf Text: Die Vorlage hat wieder die Klartext-Signatur.
+        // Back to text: the template has the plain-text signature again.
         core.set_signature_kind(account_id.clone(), SignatureKind::Text)
             .await
-            .expect("Text");
+            .expect("text");
         let template = core
             .compose_template(account_id.clone(), ComposeKind::New, None)
             .await
-            .expect("Vorlage");
+            .expect("template");
         assert!(!template.html_signature);
         assert_eq!(template.signature.as_deref(), Some("-- \nAlter Text"));
         assert!(
             core.signature_part(&account_id, true)
-                .expect("lesen")
+                .expect("read")
                 .is_none()
         );
     }
@@ -1502,7 +1504,7 @@ mod tests {
         assert_eq!(compose::signature_block("-- "), None);
     }
 
-    /// Ein formatiertes Dokument mit Liste, Verweis und Bild im Text.
+    /// A formatted document with a list, a link and an image in the text.
     fn formatted_document(image: &compose_document::InlineImage) -> ComposeDocument {
         use compose_document::{BlockKind, ComposeBlock, Run};
         let item = |text: &str| ComposeBlock {
@@ -1551,19 +1553,18 @@ mod tests {
         }
     }
 
-    /// Baut einen gespeicherten Entwurf so, wie Versand und Server-Kopie es
-    /// tun.
+    /// Builds a saved draft the way sending and the server copy do.
     async fn built(core: &Core, draft_id: &str) -> Vec<u8> {
-        let row = core.draft_row(draft_id).expect("Zeile");
+        let row = core.draft_row(draft_id).expect("row");
         let (document, images) = core.document_and_images_for_test(&row);
         let signature = core
             .signature_part(&row.account_id, row.fields.with_signature)
-            .expect("Signatur");
+            .expect("signature");
         let attachments = as_attachments(
             core.store()
-                .expect("Speicher")
+                .expect("store")
                 .draft_file_contents(draft_id)
-                .expect("Dateien"),
+                .expect("files"),
         );
         let to = compose::valid_addresses(&row.fields.to);
         compose::build_with_id(
@@ -1593,17 +1594,17 @@ mod tests {
             &self,
             row: &DraftRow,
         ) -> (Option<ComposeDocument>, Vec<ComposeImage>) {
-            self.document_and_images(row).expect("Dokument")
+            self.document_and_images(row).expect("document")
         }
     }
 
-    /// Formatiert geschrieben, mit Bild im Text, Signatur mit Logo und
-    /// Anhang: der Aufbau der Mail, die Content-IDs, die Textfassung — und
-    /// der Entwurf kommt lokal wie vom Server als dasselbe Dokument zurück,
-    /// ohne doppelte Signatur.
+    /// Written formatted, with an image in the text, a signature with logo
+    /// and an attachment: the structure of the mail, the content IDs, the
+    /// text version — and the draft comes back locally as from the server as
+    /// the same document, without a doubled signature.
     #[tokio::test]
     async fn formatted_with_image_signature_logo_and_attachment() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.set_html_signature(
@@ -1611,7 +1612,7 @@ mod tests {
             "<p><b>Bastian</b> · Peppermint</p>".into(),
         )
         .await
-        .expect("Signatur");
+        .expect("signature");
         let signature = core
             .insert_signature_image(
                 account_id.clone(),
@@ -1622,12 +1623,12 @@ mod tests {
                 },
             )
             .await
-            .expect("Logo");
+            .expect("logo");
         let logo_cid = signature.images[0].content_id.clone();
         let template = core
             .compose_template(account_id.clone(), ComposeKind::New, None)
             .await
-            .expect("Vorlage");
+            .expect("template");
         assert!(template.formatted && template.html_signature);
 
         let embedded = compose_document::prepare_image(DraftFile {
@@ -1635,27 +1636,27 @@ mod tests {
             media_type: None,
             content: png(800, 400),
         })
-        .expect("Bild");
+        .expect("image");
         let image_cid = embedded.image.content_id.clone();
         let document = formatted_document(&embedded.inline);
-        // Erst speichern, dann das Bild ablegen, dann das Dokument mit Bild.
+        // First save, then store the image, then the document with the image.
         core.save_draft(
             "f".into(),
             1,
             formatted(&account_id, ComposeDocument::default(), true),
         )
         .await
-        .expect("anlegen");
+        .expect("create");
         core.save_draft_images("f".into(), vec![embedded.image.clone()])
             .await
-            .expect("Bild ablegen");
+            .expect("store image");
         core.save_draft(
             "f".into(),
             2,
             formatted(&account_id, document.clone(), true),
         )
         .await
-        .expect("speichern");
+        .expect("save");
         let attachments = core
             .attach_to_draft(
                 "f".into(),
@@ -1666,15 +1667,19 @@ mod tests {
                 }],
             )
             .await
-            .expect("Anhang");
-        assert_eq!(attachments.len(), 1, "Das Bild im Text ist kein Anhang");
+            .expect("attachment");
+        assert_eq!(
+            attachments.len(),
+            1,
+            "the image in the text is not an attachment"
+        );
 
         let raw = built(&core, "f").await;
         let source = String::from_utf8_lossy(&raw).into_owned();
         let position = |what: &str| {
             source
                 .find(what)
-                .unwrap_or_else(|| panic!("{what} fehlt:\n{source}"))
+                .unwrap_or_else(|| panic!("{what} missing:\n{source}"))
         };
         let order = [
             position("Content-Type: multipart/mixed"),
@@ -1688,10 +1693,10 @@ mod tests {
         ];
         assert!(
             order.windows(2).all(|pair| pair[0] < pair[1]),
-            "Aufbau stimmt nicht: {order:?}\n{source}"
+            "structure is wrong: {order:?}\n{source}"
         );
-        let message = MessageParser::default().parse(&raw).expect("zerlegbar");
-        let html = message.body_html(0).expect("HTML-Teil");
+        let message = MessageParser::default().parse(&raw).expect("parsable");
+        let html = message.body_html(0).expect("HTML part");
         for part in [
             "<b>Welt</b>",
             "<li>erstens",
@@ -1699,11 +1704,11 @@ mod tests {
             &format!("src=\"cid:{image_cid}\""),
             &format!("cid:{logo_cid}"),
         ] {
-            assert!(html.contains(part), "{part} fehlt:\n{html}");
+            assert!(html.contains(part), "{part} missing:\n{html}");
         }
         let text = message
             .body_text(0)
-            .expect("Textteil")
+            .expect("text part")
             .replace("\r\n", "\n");
         assert!(
             text.contains(
@@ -1711,26 +1716,27 @@ mod tests {
             ),
             "{text:?}"
         );
-        // Beim Empfänger: ein Anhang, zwei eingebettete Bilder.
-        let parsed = body::parse(&raw, "n").expect("zerlegt");
+        // At the recipient: one attachment, two inline images.
+        let parsed = body::parse(&raw, "n").expect("parsed");
         let visible: Vec<_> = parsed.attachments.iter().filter(|a| !a.inline).collect();
         assert_eq!(visible.len(), 1, "{:?}", parsed.attachments);
 
-        // Lokal wieder öffnen: dasselbe Dokument, das Bild zum Zeichnen.
+        // Reopen locally: the same document, the image for painting.
         let pending = core
             .open_draft(format!("{account_id}/Drafts"), format!("{OWN}f"))
             .await
-            .expect("öffnen");
+            .expect("open");
         assert_eq!(pending.content.document.as_ref(), Some(&document));
         assert_eq!(pending.images.len(), 1);
         assert_eq!(pending.images[0].content_id, image_cid);
         assert!(pending.content.with_signature);
 
-        // Vom Server wieder öffnen: dasselbe Dokument, ohne Signatur darin,
-        // das Bild als Bild, das Logo gar nicht, die PDF als Anhang.
-        let read = read_draft(&raw).expect("lesen");
+        // Reopen from the server: the same document, without signature in
+        // it, the image as an image, the logo not at all, the PDF as an
+        // attachment.
+        let read = read_draft(&raw).expect("read");
         assert!(read.fields.with_signature);
-        let html = read.fields.html.as_deref().expect("formatiert");
+        let html = read.fields.html.as_deref().expect("formatted");
         assert_eq!(compose_document::from_html(html), document);
         assert!(
             !read.fields.text.contains("Bastian"),
@@ -1742,7 +1748,7 @@ mod tests {
         assert_eq!(read.attachments.len(), 1);
         assert_eq!(read.attachments[0].file_name, "angebot.pdf");
 
-        // Noch einmal gebaut steht die Signatur genau einmal darin.
+        // Built once more, the signature is in it exactly once.
         let local_id = store_message(
             &core,
             &account_id,
@@ -1755,12 +1761,12 @@ mod tests {
         let again = core
             .open_draft(format!("{account_id}/Drafts"), local_id)
             .await
-            .expect("vom Server");
+            .expect("from the server");
         assert_eq!(again.content.document.as_ref(), Some(&document));
         let raw2 = built(&core, &again.id).await;
         let html2 = MessageParser::default()
             .parse(&raw2)
-            .expect("zerlegbar")
+            .expect("parsable")
             .body_html(0)
             .expect("HTML")
             .into_owned();
@@ -1772,13 +1778,12 @@ mod tests {
         assert_eq!(html2.matches("Bastian").count(), 1, "{html2}");
     }
 
-    /// Eine Antwort zitiert das HTML-Original formatiert: Fettes bleibt
-    /// fett, eine Liste eine Liste, eine Tabelle bewahrt — und Skripte
-    /// kommen nicht mit.
+    /// A reply quotes the HTML original formatted: bold stays bold, a list a
+    /// list, a table preserved — and scripts do not come along.
     #[tokio::test]
     async fn a_reply_quotes_the_html_original() {
         use compose_document::BlockKind;
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         let original = store_message(
@@ -1796,8 +1801,8 @@ mod tests {
         let template = core
             .compose_template(account_id.clone(), ComposeKind::Reply, Some(original))
             .await
-            .expect("Vorlage");
-        let quote = template.quote.expect("Zitat");
+            .expect("template");
+        let quote = template.quote.expect("quote");
         let document = compose_document::quote_document(
             true,
             template.signature.clone(),
@@ -1823,59 +1828,51 @@ mod tests {
             quoted
                 .iter()
                 .all(|b| b.runs.iter().all(|l| l.image.is_none())),
-            "Bilder des Originals gehen nicht mit"
+            "the original's images do not come along"
         );
 
         let mut content = formatted(&account_id, document, template.html_signature);
         content.kind = ComposeKind::Reply;
-        core.save_draft("z".into(), 1, content)
-            .await
-            .expect("speichern");
+        core.save_draft("z".into(), 1, content).await.expect("save");
         let raw = built(&core, "z").await;
-        let message = MessageParser::default().parse(&raw).expect("zerlegbar");
+        let message = MessageParser::default().parse(&raw).expect("parsable");
         let html = message.body_html(0).expect("HTML");
         assert!(html.contains("<blockquote type=\"cite\""), "{html}");
         assert!(html.contains("<b>bis Freitag</b>"), "{html}");
         assert!(html.contains("<table>"), "{html}");
         assert!(!html.contains("alert"), "{html}");
-        let text = message.body_text(0).expect("Text").replace("\r\n", "\n");
+        let text = message.body_text(0).expect("text").replace("\r\n", "\n");
         assert!(
             text.contains("> Bitte bis Freitag:\n>\n> - Preis\n> - Termin\n> Zeile\n> [Logo]"),
             "{text}"
         );
     }
 
-    /// „Nur Text“ als Grundeinstellung: Die Vorlage trägt die HTML-Signatur
-    /// als Text, und die Mail geht als reiner `text/plain`.
+    /// "Nur Text" as the default setting: the template carries the HTML
+    /// signature as text, and the mail goes out as pure `text/plain`.
     #[tokio::test]
     async fn text_only_goes_as_plain_text() {
-        let dir = tempfile::tempdir().expect("Verzeichnis");
+        let dir = tempfile::tempdir().expect("directory");
         let core = core_in(dir.path());
         let account_id = account(&core).await;
         core.set_html_signature(account_id.clone(), "<p><b>Bastian</b></p>".into())
             .await
-            .expect("Signatur");
-        assert!(
-            core.compose_format(account_id.clone())
-                .await
-                .expect("lesen")
-        );
+            .expect("signature");
+        assert!(core.compose_format(account_id.clone()).await.expect("read"));
         core.set_compose_format(account_id.clone(), false)
             .await
-            .expect("Nur Text");
+            .expect("text only");
         let template = core
             .compose_template(account_id.clone(), ComposeKind::New, None)
             .await
-            .expect("Vorlage");
+            .expect("template");
         assert!(!template.formatted);
         assert!(!template.html_signature);
         assert_eq!(template.signature.as_deref(), Some("-- \nBastian"));
         let mut content = formatted(&account_id, ComposeDocument::default(), false);
         content.document = None;
         content.text = format!("Hallo\n\n{}", template.signature.unwrap_or_default());
-        core.save_draft("t".into(), 1, content)
-            .await
-            .expect("speichern");
+        core.save_draft("t".into(), 1, content).await.expect("save");
         let source = String::from_utf8_lossy(&built(&core, "t").await).into_owned();
         assert!(source.contains("Content-Type: text/plain"), "{source}");
         assert!(!source.contains("multipart"), "{source}");

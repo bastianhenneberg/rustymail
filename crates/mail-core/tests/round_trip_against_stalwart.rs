@@ -1,16 +1,16 @@
-//! Der vollständige Rundlauf gegen einen echten Mailserver.
+//! The complete round trip against a real mail server.
 //!
-//! Konto anlegen → Nachricht ablegen → abgleichen → Gespräch öffnen →
-//! antworten → die Antwort kommt an und die Kopie liegt in „Gesendet".
+//! Create account → file message → sync → open thread →
+//! reply → the reply arrives and the copy is in "Gesendet".
 //!
-//! Gegen GreenMail läuft dasselbe in `account_against_greenmail.rs`. Dieser Test
-//! prüft, was ein Testserver nicht zeigen kann: ein echtes Zertifikat gegen
-//! den Vertrauensspeicher des Systems, echte SPECIAL-USE-Merkmale (daran ist
-//! die Rollenerkennung am 12.11.2026 aufgefallen), und eine
-//! SMTP-Einlieferung über 465, die wirklich zustellt.
+//! The same runs against GreenMail in `account_against_greenmail.rs`. This test
+//! checks what a test server cannot show: a real certificate against
+//! the system's trust store, real SPECIAL-USE attributes (that is where
+//! the role detection fell over on 2026-11-12), and an
+//! SMTP submission over 465 that really delivers.
 //!
-//! Er braucht ein **eigenes Postfach** — niemals ein benutztes: Er
-//! verschickt, verschiebt und setzt Flaggen.
+//! It needs a **mailbox of its own** — never one in use: it
+//! sends, moves and sets flags.
 //!
 //! ```sh
 //! RUSTYMAIL_TEST_HOST=mail.example.de \
@@ -19,17 +19,17 @@
 //!   cargo test -p mail-core --test round_trip_against_stalwart -- --ignored --nocapture
 //! ```
 //!
-//! Mit `RUSTYMAIL_TEST_PROTOKOLL=jmap` läuft derselbe Weg über JMAP —
-//! Lesen, Senden (`EmailSubmission/set`) und die Kopie (`Email/import`).
-//! Abgelegt wird die Ausgangsnachricht in beiden Fällen per IMAP.
+//! With `RUSTYMAIL_TEST_PROTOKOLL=jmap` the same way runs over JMAP —
+//! reading, sending (`EmailSubmission/set`) and the copy (`Email/import`).
+//! The initial message is filed via IMAP in both cases.
 //!
-//! Zum Schluss ein Entwurf: speichern, zum Server, zweite Fassung ersetzt
-//! die erste, senden, danach ist „Entwürfe" davon leer.
+//! Finally a draft: save, to the server, the second version replaces
+//! the first, send, afterwards "Entwürfe" is empty of it.
 //!
-//! Eigener Test, gleiche Umgebung: `die_serversuche_findet_was_hier_nie_lag`
-//! — eine Nachricht, die nie abgeglichen wurde, findet nur die Suche auf dem
-//! Server (IMAP `UID SEARCH` bzw. JMAP `Email/query`, je nach
-//! `RUSTYMAIL_TEST_PROTOKOLL`). Danach ist sie wieder gelöscht.
+//! Separate test, same environment: `server_search_finds_what_was_never_here`
+//! — a message that was never synced is found only by the search at the
+//! server (IMAP `UID SEARCH` or JMAP `Email/query`, depending on
+//! `RUSTYMAIL_TEST_PROTOKOLL`). Afterwards it is deleted again.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -65,14 +65,14 @@ impl EventListener for Deaf {
 
 fn env() -> (String, String, String) {
     (
-        std::env::var("RUSTYMAIL_TEST_HOST").expect("RUSTYMAIL_TEST_HOST setzen"),
-        std::env::var("RUSTYMAIL_TEST_USER").expect("RUSTYMAIL_TEST_USER setzen"),
-        std::env::var("RUSTYMAIL_TEST_PASS").expect("RUSTYMAIL_TEST_PASS setzen"),
+        std::env::var("RUSTYMAIL_TEST_HOST").expect("set RUSTYMAIL_TEST_HOST"),
+        std::env::var("RUSTYMAIL_TEST_USER").expect("set RUSTYMAIL_TEST_USER"),
+        std::env::var("RUSTYMAIL_TEST_PASS").expect("set RUSTYMAIL_TEST_PASS"),
     )
 }
 
-/// JMAP ist HTTPS. Mit dem IMAP-Port spräche der Test HTTP auf 993 und
-/// scheiterte schon bei „Verbindung prüfen".
+/// JMAP is HTTPS. With the IMAP port the test would speak HTTP on 993 and
+/// fail already at "Verbindung prüfen".
 fn protocol_and_port() -> (MailProtocol, u16) {
     if std::env::var("RUSTYMAIL_TEST_PROTOKOLL").as_deref() == Ok("jmap") {
         (MailProtocol::Jmap, 443)
@@ -81,10 +81,10 @@ fn protocol_and_port() -> (MailProtocol, u16) {
     }
 }
 
-/// Legt eine Nachricht per IMAP APPEND im Eingang ab.
+/// Files a message in the inbox via IMAP APPEND.
 ///
-/// Der Test versorgt sich selbst. Ein Test, der vorhandene Post voraussetzt,
-/// ist beim zweiten Lauf rot — oder schlimmer: Er verbraucht sie.
+/// The test supplies itself. A test that assumes existing mail
+/// is red on the second run — or worse: it uses it up.
 async fn store_message(tag: &str) -> String {
     use mail_proto::AccountBackend;
 
@@ -92,9 +92,9 @@ async fn store_message(tag: &str) -> String {
     let backend = imap_access();
 
     let subject = format!("Rundlauf {tag}");
-    // Absender ist das Testpostfach SELBST. Sonst geht die Antwort an eine
-    // fremde Adresse hinaus — der erste Lauf hat genau das getan, und eine
-    // Testnachricht, die den Server verlässt, ist keine Testnachricht mehr.
+    // The sender is the test mailbox ITSELF. Otherwise the reply goes out to a
+    // foreign address — the first run did exactly that, and a
+    // test message that leaves the server is no longer a test message.
     let raw_data = format!(
         "From: {username}\r\n\
          To: {username}\r\n\
@@ -113,12 +113,12 @@ async fn store_message(tag: &str) -> String {
     backend
         .append("INBOX", raw_data.as_bytes(), 1_763_020_800_000, &[])
         .await
-        .expect("APPEND gegen den echten Server");
+        .expect("APPEND against the real server");
 
     subject
 }
 
-/// IMAP-Zugang zum Testpostfach, am Kern vorbei: zum Ablegen und Aufräumen.
+/// IMAP access to the test mailbox, bypassing the core: for filing and cleaning up.
 fn imap_access() -> mail_proto::imap::ImapBackend {
     let (host, username, secret) = env();
     mail_proto::imap::ImapBackend::new(mail_proto::ServerAccess {
@@ -132,11 +132,11 @@ fn imap_access() -> mail_proto::imap::ImapBackend {
     })
 }
 
-/// Ein Kern mit frischem Datenverzeichnis und dem Testkonto darin.
-/// Das Verzeichnis muss so lange leben wie der Kern.
+/// A core with a fresh data directory and the test account in it.
+/// The directory must live as long as the core.
 async fn core_with_account() -> (tempfile::TempDir, Arc<Core>, String) {
     let (host, username, secret) = env();
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
 
     let core = Core::new(
         CoreConfig {
@@ -145,7 +145,7 @@ async fn core_with_account() -> (tempfile::TempDir, Arc<Core>, String) {
         Arc::new(PocketKeyring::default()),
         Arc::new(Deaf),
     )
-    .expect("Kern");
+    .expect("core");
 
     let (protocol, port) = protocol_and_port();
     let account = core
@@ -162,15 +162,15 @@ async fn core_with_account() -> (tempfile::TempDir, Arc<Core>, String) {
                 auth_method: AuthMethod::Password,
                 provider: None,
                 jmap_session: None,
-                // Einlieferung über 465 mit direktem TLS. 587 lauscht auf
-                // dieser Maschine nicht, und 25 bietet kein AUTH.
+                // Submission over 465 with direct TLS. 587 does not listen on
+                // this machine, and 25 offers no AUTH.
                 smtp_host: Some(host),
                 smtp_port: Some(465),
             },
             secret,
         })
         .await
-        .expect("Konto anlegen");
+        .expect("create account");
 
     (dir, core, account)
 }
@@ -181,94 +181,92 @@ async fn the_whole_way_from_the_message_to_the_reply() {
     let (_, username, _) = env();
     let (_dir, core, account) = core_with_account().await;
 
-    // 0. Die Prüfung meldet sich an, ohne etwas zu verändern.
-    let health = core
-        .check_connection(account.clone())
-        .await
-        .expect("prüfen");
-    assert_eq!(health, mail_core::Health::Good, "Verbindung prüfen");
+    // 0. The check logs in without changing anything.
+    let health = core.check_connection(account.clone()).await.expect("check");
+    assert_eq!(health, mail_core::Health::Good, "check connection");
 
-    // 1. Die Ordner kommen MIT Rollen — das kann GreenMail nicht zeigen.
-    let folder = core.folders(account.clone()).await.expect("Ordner");
+    // 1. The folders come WITH roles — GreenMail cannot show that.
+    let folder = core.folders(account.clone()).await.expect("folders");
     let inbox = folder
         .iter()
         .find(|o| o.role == mail_core::FolderRole::Inbox)
-        .expect("Eingang");
+        .expect("inbox");
     let sent = folder
         .iter()
         .find(|o| o.role == mail_core::FolderRole::Sent)
-        .expect("Gesendet — die Rolle kommt vom Server, nicht aus dem Namen");
+        .expect("Sent — the role comes from the server, not from the name");
     println!(
         "Ordner: {} · Gesendet heisst „{}\"",
         folder.len(),
         sent.label
     );
 
-    core.sync(sent.id.clone())
-        .await
-        .expect("Gesendet abgleichen");
+    core.sync(sent.id.clone()).await.expect("sync Sent");
     let copies_before: u32 = core
         .threads(sent.id.clone(), None, 200)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .iter()
         .map(|row| row.count)
         .sum();
 
-    // 2. Eigene Nachricht ablegen und holen.
+    // 2. File our own message and fetch it.
     //
-    // Die Kennung ist je Lauf eine andere. Mit einer festen bliebe die
-    // Nachricht des vorigen Laufs liegen, und beim zweiten Mal stünden zwei
-    // gleiche Message-Ids im selben Gespräch — der Test wäre rot, ohne dass
-    // am Code etwas falsch wäre.
+    // The id is different for each run. With a fixed one the
+    // message of the previous run would stay, and the second time there would
+    // be two identical Message-Ids in the same thread — the test would be red
+    // without anything being wrong with the code.
     let tag = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Zeit")
+        .expect("time")
         .as_secs()
         .to_string();
     let subject = store_message(&tag).await;
-    core.sync(inbox.id.clone()).await.expect("Abgleich");
+    core.sync(inbox.id.clone()).await.expect("sync");
 
     let page = core
         .threads(inbox.id.clone(), None, 100)
         .await
-        .expect("Liste");
+        .expect("list");
     let listed_thread = page
         .rows
         .iter()
         .find(|row| row.subject == subject)
-        .unwrap_or_else(|| panic!("„{subject}\" nicht im Eingang"));
+        .unwrap_or_else(|| panic!("\"{subject}\" not in the inbox"));
 
-    // 3. Öffnen — der Textkörper muss seine Absätze behalten.
+    // 3. Open — the body must keep its paragraphs.
     let messages = core
         .thread(inbox.id.clone(), listed_thread.thread_id.clone())
         .await
-        .expect("Gespräch");
+        .expect("thread");
     assert_eq!(messages.len(), 1);
     let text = messages[0].body_text();
-    assert!(text.contains("können Sie das bitte prüfen"), "Text fehlt: {text:?}");
-    assert!(text.contains('\n'), "die Absätze sind verloren: {text:?}");
+    assert!(
+        text.contains("können Sie das bitte prüfen"),
+        "text missing: {text:?}"
+    );
+    assert!(text.contains('\n'), "the paragraphs are lost: {text:?}");
 
-    // 4. Antworten — echte SMTP-Einlieferung, die wirklich zustellt.
+    // 4. Reply — real SMTP submission that really delivers.
     core.reply(
         inbox.id.clone(),
         listed_thread.thread_id.clone(),
         "Ist geprüft, danke.".to_owned(),
     )
     .await
-    .expect("antworten");
+    .expect("reply");
 
-    // 5. Die Antwort kommt zurück — an dieselbe Adresse — und hängt am
-    //    Gespräch. Das beweist In-Reply-To und References.
+    // 5. The reply comes back — to the same address — and joins the
+    //    thread. That proves In-Reply-To and References.
     let mut arrived = false;
     for _ in 0..10 {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        core.sync(inbox.id.clone()).await.expect("Abgleich");
+        core.sync(inbox.id.clone()).await.expect("sync");
         let after = core
             .threads(inbox.id.clone(), None, 100)
             .await
-            .expect("Liste");
+            .expect("list");
         if after
             .rows
             .iter()
@@ -278,16 +276,14 @@ async fn the_whole_way_from_the_message_to_the_reply() {
             break;
         }
     }
-    assert!(arrived, "die Antwort kam nicht am Gespräch an");
+    assert!(arrived, "the reply did not arrive in the thread");
 
-    // 6. Und die Kopie liegt in „Gesendet" — gefunden über die Rolle.
-    core.sync(sent.id.clone())
-        .await
-        .expect("Gesendet abgleichen");
+    // 6. And the copy is in "Gesendet" — found through the role.
+    core.sync(sent.id.clone()).await.expect("sync Sent");
     let copies_after: u32 = core
         .threads(sent.id.clone(), None, 200)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .iter()
         .map(|row| row.count)
@@ -295,10 +291,10 @@ async fn the_whole_way_from_the_message_to_the_reply() {
     assert_eq!(
         copies_after,
         copies_before + 1,
-        "die Kopie fehlt in Gesendet"
+        "the copy is missing in Sent"
     );
 
-    // 7. Ein Entwurf: abgelegt, ersetzt statt verdoppelt, nach dem Senden weg.
+    // 7. A draft: filed, replaced instead of doubled, gone after sending.
     draft_round_trip(&core, &account, &username, &tag, &inbox.id).await;
 
     println!(
@@ -307,13 +303,13 @@ async fn the_whole_way_from_the_message_to_the_reply() {
     );
 }
 
-/// Wie oft der Betreff beim Server in diesem Ordner liegt — aus dem
-/// Abgleich, nicht aus der Entwurfsliste, die auch Lokales zeigt.
+/// How often the subject is in this folder at the server — from the
+/// sync, not from the draft list, which also shows local ones.
 async fn at_server(core: &Core, folder_id: &str, subject: &str) -> Vec<String> {
-    core.sync(folder_id.to_owned()).await.expect("Abgleich");
+    core.sync(folder_id.to_owned()).await.expect("sync");
     core.threads(folder_id.to_owned(), None, 200)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .into_iter()
         .filter(|row| row.subject == subject)
@@ -339,55 +335,55 @@ async fn draft_round_trip(core: &Core, account: &str, username: &str, tag: &str,
 
     core.save_draft(id.clone(), 1, content("Fassung 1"))
         .await
-        .expect("speichern");
+        .expect("save");
     core.sync_drafts(account.to_owned())
         .await
-        .expect("Fassung 1 zum Server");
-    // Erst jetzt: Hatte der Server keinen Entwürfe-Ordner, gibt es ihn nun.
+        .expect("version 1 to the server");
+    // Only now: if the server had no drafts folder, it exists now.
     let drafts = core
         .folders(account.to_owned())
         .await
-        .expect("Ordner")
+        .expect("folders")
         .into_iter()
         .find(|folder| folder.role == mail_core::FolderRole::Drafts)
-        .expect("Entwürfe — vom Server gemeldet oder eben angelegt")
+        .expect("Drafts — reported by the server or just created")
         .id;
     println!("Entwürfe: {drafts}");
     assert_eq!(
         at_server(core, &drafts, &subject).await.len(),
         1,
-        "Fassung 1"
+        "version 1"
     );
 
     core.save_draft(id.clone(), 2, content("Fassung 2"))
         .await
-        .expect("speichern");
+        .expect("save");
     core.sync_drafts(account.to_owned())
         .await
-        .expect("Fassung 2 zum Server");
+        .expect("version 2 to the server");
     let present = at_server(core, &drafts, &subject).await;
     assert_eq!(
         present.len(),
         1,
-        "Fassung 2 ersetzt Fassung 1, statt dazuzukommen"
+        "version 2 replaces version 1 instead of being added"
     );
     let revision = core
         .thread(drafts.clone(), present[0].clone())
         .await
-        .expect("Entwurf beim Server");
-    assert_eq!(revision.len(), 1, "genau eine Fassung");
+        .expect("draft at the server");
+    assert_eq!(revision.len(), 1, "exactly one version");
     assert!(
         revision[0].body_text().contains("Fassung 2"),
-        "beim Server liegt die alte Fassung"
+        "the old version is at the server"
     );
 
-    core.send_draft(id).await.expect("senden");
+    core.send_draft(id).await.expect("send");
     core.sync_drafts(account.to_owned())
         .await
-        .expect("aufräumen");
+        .expect("clean up");
     assert!(
         at_server(core, &drafts, &subject).await.is_empty(),
-        "nach dem Senden liegt der Entwurf noch in Entwürfe"
+        "after sending the draft is still in Drafts"
     );
 
     let mut arrived = false;
@@ -398,12 +394,12 @@ async fn draft_round_trip(core: &Core, account: &str, username: &str, tag: &str,
         }
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
-    assert!(arrived, "der gesendete Entwurf kam nicht an");
+    assert!(arrived, "the sent draft did not arrive");
 }
 
-/// Eine Nachricht, die dieser Kern nie abgeglichen hat, findet nur die Suche
-/// auf dem Server — danach auch die lokale. Über IMAP oder JMAP, je nach
-/// `RUSTYMAIL_TEST_PROTOKOLL`; abgelegt und aufgeräumt wird per IMAP.
+/// A message this core never synced is found only by the search
+/// at the server — afterwards by the local one too. Over IMAP or JMAP, depending on
+/// `RUSTYMAIL_TEST_PROTOKOLL`; filing and cleanup are via IMAP.
 #[tokio::test]
 #[ignore = "braucht ein eigenes Postfach auf einem echten Server"]
 async fn server_search_finds_what_was_never_here() {
@@ -412,17 +408,17 @@ async fn server_search_finds_what_was_never_here() {
     let (_, username, _) = env();
     let (_dir, core, account) = core_with_account().await;
 
-    // Ein Wort nur aus Buchstaben, je Lauf ein anderes: Ziffern im Wort
-    // zerlegt mancher Volltextindex, und ein festes Wort fände den Rest
-    // eines abgebrochenen Laufs.
+    // A word of letters only, a different one per run: some full-text indexes
+    // split digits in a word, and a fixed word would find the leftovers
+    // of an aborted run.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Zeit")
+        .expect("time")
         .as_nanos();
     let word: String =
         std::iter::once("Kellerfund".to_owned())
             .chain(nanos.to_string().chars().map(|digit| {
-                char::from(b'a' + digit.to_digit(10).expect("Ziffer") as u8).to_string()
+                char::from(b'a' + digit.to_digit(10).expect("digit") as u8).to_string()
             }))
             .collect();
     let message_id = format!("serversuche-{nanos}@beispiel.de");
@@ -440,23 +436,23 @@ async fn server_search_finds_what_was_never_here() {
     );
     imap.append("INBOX", raw_data.as_bytes(), 1_551_690_000_000, &[])
         .await
-        .expect("APPEND gegen den echten Server");
+        .expect("APPEND against the real server");
 
-    // Gegenprobe: Abgeglichen ist nichts, also findet die lokale Suche nichts.
+    // Counter-check: nothing is synced, so the local search finds nothing.
     let local = core
         .search(account.clone(), word.clone(), 20)
         .await
-        .expect("lokale Suche");
-    assert!(local.hits.is_empty(), "lokal darf sie noch nicht liegen");
+        .expect("local search");
+    assert!(local.hits.is_empty(), "it must not be here locally yet");
     assert!(local.local_only);
 
-    // Der Volltextindex des Servers kann der Ablage hinterherlaufen.
+    // The server's full-text index can lag behind the filing.
     let mut at_server = None;
     for _ in 0..10 {
         let result = core
             .search_on_server(account.clone(), word.clone(), 20)
             .await
-            .expect("Suche auf dem Server");
+            .expect("search at the server");
         if !result.hits.is_empty() {
             at_server = Some(result);
             break;
@@ -464,26 +460,26 @@ async fn server_search_finds_what_was_never_here() {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
 
-    // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
+    // Clean up first, then judge: a red run should leave nothing behind.
     let locations = imap
         .find_by_message_id("INBOX", &message_id)
         .await
-        .expect("wiederfinden")
+        .expect("find again")
         .locations();
     for location in &locations {
         imap.delete_permanently("INBOX", location)
             .await
-            .expect("aufräumen");
+            .expect("clean up");
     }
 
-    let at_server = at_server.expect("die Suche auf dem Server fand die Nachricht nicht");
+    let at_server = at_server.expect("the search at the server did not find the message");
     assert!(!at_server.local_only);
     assert!(
         at_server
             .hits
             .iter()
             .any(|hits| hits.row.subject == "Alte Unterlagen"),
-        "Treffer ohne den erwarteten Betreff: {:?}",
+        "hits without the expected subject: {:?}",
         at_server
             .hits
             .iter()
@@ -493,8 +489,8 @@ async fn server_search_finds_what_was_never_here() {
     let after = core
         .search(account.clone(), word.clone(), 20)
         .await
-        .expect("lokale Suche danach");
-    assert!(!after.hits.is_empty(), "danach liegt sie auch lokal");
+        .expect("local search afterwards");
+    assert!(!after.hits.is_empty(), "afterwards it is here locally too");
     println!(
         "Serversuche: {} Treffer, nicht durchsucht: {:?}, {} Fassung(en) aufgeräumt.",
         at_server.hits.len(),

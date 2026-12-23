@@ -1,9 +1,9 @@
-//! Messung: Wie lange dauert eine Suche je Tastendruck bei 5000 Mails?
+//! Measurement: how long does a search per keystroke take with 5000 mails?
 //!
-//! Gesucht wird bei jedem Tastendruck. Was hier über ~16 ms liegt, merkt
-//! man beim Tippen. Die Messung läuft gegen eine Datei (wie auf dem Gerät,
-//! mit WAL), nicht gegen eine Datenbank im Speicher, und rechnet Ausschnitt
-//! und Hervorhebung mit — das, was die Oberfläche wirklich abwartet.
+//! A search runs on every keystroke. Anything above ~16 ms here is noticeable
+//! while typing. The measurement runs against a file (as on the device,
+//! with WAL), not against an in-memory database, and includes snippet and
+//! highlighting — what the UI really waits for.
 //!
 //! ```sh
 //! cargo test --release -p mail-core --test search_benchmark -- --ignored --nocapture
@@ -80,8 +80,8 @@ const WORDS: &[&str] = &[
     "Mieter",
 ];
 
-/// Ein kleiner Zufall ohne eigene Kiste: lineare Kongruenz, fester Keim —
-/// jede Messung sieht denselben Bestand.
+/// A small random generator without a crate of its own: linear
+/// congruential, fixed seed — every measurement sees the same contents.
 struct Random(u64);
 impl Random {
     fn next(&mut self) -> usize {
@@ -103,15 +103,15 @@ impl Random {
 }
 
 fn median(mut values: Vec<f64>) -> f64 {
-    values.sort_by(|a, b| a.partial_cmp(b).expect("Zahl"));
+    values.sort_by(|a, b| a.partial_cmp(b).expect("number"));
     values[values.len() / 2]
 }
 
 #[test]
 #[ignore = "Messung, kein Test: mit --release und --nocapture laufen lassen"]
 fn search_per_keystroke_with_5000_mails() {
-    let folder = tempfile::tempdir().expect("Verzeichnis");
-    let mut store = Store::open(&folder.path().join("messung.db")).expect("Datenbank");
+    let folder = tempfile::tempdir().expect("directory");
+    let mut store = Store::open(&folder.path().join("messung.db")).expect("database");
     store
         .write_account(&AccountRow {
             id: "k1".into(),
@@ -124,11 +124,11 @@ fn search_per_keystroke_with_5000_mails() {
             health: None,
             sender_name: None,
         })
-        .expect("Konto");
+        .expect("account");
     for path in ["INBOX", "Sent", "Archiv"] {
         store
             .save_folder(&format!("k1/{path}"), "k1", path, '/')
-            .expect("Ordner");
+            .expect("folder");
     }
 
     let mut random = Random(11395);
@@ -157,21 +157,21 @@ fn search_per_keystroke_with_5000_mails() {
             has_attachment: false,
             recipients: None,
         });
-        // Etwa 250 Wörter, ~1,8 KB — eine gewöhnliche Geschäftsmail.
+        // About 250 words, ~1.8 KB — an ordinary business mail.
         texts.push((format!("k1/{folder}/{position}"), random.sentence(250)));
     }
-    store.write_messages(&rows).expect("schreiben");
+    store.write_messages(&rows).expect("write");
     for (id, text) in &texts {
-        store.write_body(id, Some(text), None, b"").expect("Körper");
+        store.write_body(id, Some(text), None, b"").expect("body");
         store
             .set_search_body(id, "Bauleitung bau@firma.de", text)
-            .expect("Index");
+            .expect("index");
     }
     println!(
         "Aufbau: {MAILS} Mails mit Körper in {:.0} ms",
         setup.elapsed().as_secs_f64() * 1000.0
     );
-    // Ein seltenes Wort, damit auch ein enger Treffer gemessen wird.
+    // A rare word, so that a narrow hit is measured too.
     store
         .write_messages(&[MessageRow {
             id: "k1/INBOX/selten".into(),
@@ -179,9 +179,9 @@ fn search_per_keystroke_with_5000_mails() {
             subject: "Dachsanierung Göttingen".into(),
             ..rows[0].clone()
         }])
-        .expect("schreiben");
+        .expect("write");
 
-    // Tippen, Buchstabe für Buchstabe — wie im Suchfeld.
+    // Typing, letter by letter — as in the search field.
     for input in [
         "Dachsanierung",
         "Grüße",
@@ -195,7 +195,7 @@ fn search_per_keystroke_with_5000_mails() {
             let part: String = input.chars().take(end).collect();
             let words = search::words(&part);
             let start = Instant::now();
-            let hits = store.search_messages("k1", &part, 50).expect("suchen");
+            let hits = store.search_messages("k1", &part, 50).expect("search");
             for row in &hits {
                 let _ = search::pieces(&row.subject, &words);
                 if let Some(text) = &row.text {
@@ -219,7 +219,7 @@ fn search_per_keystroke_with_5000_mails() {
         let store_only: Vec<f64> = (0..20)
             .map(|_| {
                 let start = Instant::now();
-                store.search_messages("k1", input, 50).expect("suchen");
+                store.search_messages("k1", input, 50).expect("search");
                 start.elapsed().as_secs_f64() * 1000.0
             })
             .collect();
@@ -230,10 +230,10 @@ fn search_per_keystroke_with_5000_mails() {
                     .connection()
                     .query_row(
                         "SELECT count(*) FROM suche WHERE suche MATCH ?1",
-                        [mail_store::expression(input).expect("Ausdruck")],
+                        [mail_store::expression(input).expect("expression")],
                         |z| z.get(0),
                     )
-                    .expect("zählen");
+                    .expect("count");
                 start.elapsed().as_secs_f64() * 1000.0
             })
             .collect();
@@ -246,7 +246,7 @@ fn search_per_keystroke_with_5000_mails() {
     let all: Vec<f64> = (0..20)
         .map(|_| {
             let start = Instant::now();
-            store.search_messages("k1", "a", 50).expect("suchen");
+            store.search_messages("k1", "a", 50).expect("search");
             start.elapsed().as_secs_f64() * 1000.0
         })
         .collect();

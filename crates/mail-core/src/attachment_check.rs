@@ -1,17 +1,17 @@
-//! Feststellen, welche Nachrichten einen Anhang haben (#11665) — für die
-//! Büroklammer in der Liste und den Filter „Mit Anhang", ohne dass jemand die
-//! Mail öffnet.
+//! Determining which messages have an attachment (#11665) — for the paper
+//! clip in the list and the "Mit Anhang" filter, without anyone opening the
+//! mail.
 //!
-//! Ein Weg für alles: neue Post, nachgeholte und gesuchte Mails und was vor
-//! dieser Fassung schon dalag. Wer Nachrichten einordnet, ruft danach
-//! `anhaenge_erkennen`; gefragt wird jede genau einmal.
+//! One path for everything: new mail, backfilled and searched mails, and
+//! what was already there before this version. Whoever files messages calls
+//! `detect_attachments` afterwards; each one is asked about exactly once.
 //!
-//! Die Frage geht getrennt von den Kopfzeilen hinaus: Eine Antwort auf
-//! `BODYSTRUCTURE`, die imap-proto nicht versteht, kann den ganzen Strom
-//! abbrechen. Stünde sie in derselben Anfrage, käme ein Ordner mit einer einzigen
-//! solchen Mail nie mehr durch den Abgleich. Aus demselben Grund ist ein
-//! Fehler hier keiner des Abgleichs: Dann fehlt die Büroklammer bis zum
-//! nächsten Mal.
+//! The question goes out separately from the headers: a response to
+//! `BODYSTRUCTURE` that imap-proto does not understand can break off the
+//! whole stream. If it were in the same request, a folder with a single
+//! such mail would never get through the sync again. For the same reason an
+//! error here is not an error of the sync: the paper clip is then missing
+//! until next time.
 
 use mail_proto::AccountBackend;
 use mail_store::Store;
@@ -20,20 +20,20 @@ use crate::body::{self, Parsed};
 use crate::core::{Core, store_error};
 use crate::error::Result;
 
-/// So viele Nachrichten je Frage.
+/// This many messages per question.
 const BATCH: u32 = 200;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Detected {
-    /// So viele Nachrichten tragen jetzt neu eine Büroklammer.
+    /// This many messages now carry a paper clip for the first time.
     pub with_attachment: usize,
-    /// Es sind noch welche offen.
+    /// Some are still pending.
     pub more: bool,
 }
 
 impl Core {
-    /// Stellt für die neuesten Nachrichten ohne Befund fest, ob sie einen
-    /// Anhang haben, höchstens `schuebe` × 200.
+    /// Determines for the newest messages without a finding whether they
+    /// have an attachment, at most `batches` × 200.
     pub(crate) async fn detect_attachments(
         &self,
         backend: &dyn AccountBackend,
@@ -42,8 +42,8 @@ impl Core {
         batches: usize,
     ) -> Detected {
         let mut detected = Detected::default();
-        // Worauf der Server nichts sagt, bleibt offen und darf den Rest
-        // nicht aufhalten.
+        // What the server says nothing about stays pending and must not
+        // hold up the rest.
         let mut without_reply = 0;
         for _ in 0..batches {
             let batch = self
@@ -55,7 +55,7 @@ impl Core {
                     detected.more = batch.more;
                 }
                 Err(error) => {
-                    tracing::warn!(%folder_id, %error, "Anhänge nicht erkannt");
+                    tracing::warn!(%folder_id, %error, "attachments not detected");
                     detected.more = false;
                 }
             }
@@ -82,8 +82,8 @@ impl Core {
 
         let mut queries = Vec::new();
         for message in pending {
-            // Je Nachricht neu gesperrt: Die Liste soll dazwischen lesen
-            // können.
+            // Locked anew for each message: the list should be able to read
+            // in between.
             if message.body_fetched
                 && let Some(has_attachment) = from_contents(&mut *self.store()?, &message.local_id)?
             {
@@ -107,8 +107,8 @@ impl Core {
     }
 }
 
-/// Der Befund aus der Rohfassung, die schon hier liegt. `None`: Sie fehlt
-/// oder lässt sich nicht zerlegen.
+/// The finding from the raw message that is already here. `None`: it is
+/// missing or cannot be parsed.
 fn from_contents(store: &mut Store, local_id: &str) -> Result<Option<bool>> {
     let raw_data = store
         .raw_message(local_id)
@@ -121,8 +121,8 @@ fn from_contents(store: &mut Store, local_id: &str) -> Result<Option<bool>> {
     Ok(Some(parsed.has_attachment))
 }
 
-/// Legt die Anhänge einer geladenen Mail ab. Ab hier gilt ihr Befund, gleich
-/// was der Server über den Aufbau gesagt hat.
+/// Stores the attachments of a loaded mail. From here on its finding holds,
+/// whatever the server said about the structure.
 pub(crate) fn save(store: &mut Store, local_id: &str, parsed: &Parsed) -> Result<()> {
     let attachments: Vec<_> = parsed
         .attachments

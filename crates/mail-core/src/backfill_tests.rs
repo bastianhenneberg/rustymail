@@ -35,17 +35,17 @@ impl EventListener for Recorder {
     }
 }
 
-/// Ein Ordner mit Nachrichten, aufsteigend nach UID. Rechnet wie der echte
-/// Server: erste Seite, Änderungen seit einem Stand, was fehlt.
+/// A folder with messages, ascending by UID. Computes like the real server:
+/// first page, changes since a sync state, what is missing.
 struct FolderServer {
     mails: Mutex<Vec<Headers>>,
     uidvalidity: Mutex<u32>,
-    /// Wie JMAP: ein `state`, aber weder Anzahl noch UIDVALIDITY.
+    /// Like JMAP: a `state`, but neither count nor UIDVALIDITY.
     without_count: bool,
     move_fails: bool,
     fetched: Mutex<usize>,
-    /// Nach wie vielen Mails je Anfrage gefragt wurde (`mit_anhang`).
-    /// Mail 7 kennt der Server nicht, jede zehnte hat einen Anhang.
+    /// How many mails were asked about per request (`has_attachments`).
+    /// The server does not know mail 7; every tenth has an attachment.
     structures: Mutex<Vec<usize>>,
     structures_fail: Mutex<bool>,
 }
@@ -200,7 +200,7 @@ impl AccountBackend for FolderServer {
 const TAG_MS: i64 = 24 * 60 * 60 * 1000;
 const INBOX: &str = "k1/INBOX";
 
-/// Mail Nummer `n` ist `n` Tage nach dem Anfang gekommen und gelesen.
+/// Mail number `n` arrived `n` days after the beginning and is seen.
 fn mail(n: u32) -> Headers {
     Headers {
         id: n.to_string(),
@@ -231,7 +231,7 @@ impl Setup {
     }
 
     fn with(mails: Vec<Headers>, adjust: impl FnOnce(&mut FolderServer)) -> Self {
-        let folder = tempfile::tempdir().expect("Verzeichnis");
+        let folder = tempfile::tempdir().expect("directory");
         let recorder = Arc::new(Recorder::default());
         let core = Core::new(
             CoreConfig {
@@ -240,9 +240,9 @@ impl Setup {
             Arc::new(Without),
             recorder.clone(),
         )
-        .expect("Kern");
+        .expect("core");
         core.store()
-            .expect("Speicher")
+            .expect("store")
             .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
                 label: "Ich".into(),
@@ -254,7 +254,7 @@ impl Setup {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         let mut server = FolderServer {
             mails: Mutex::new(mails),
             uidvalidity: Mutex::new(1),
@@ -267,7 +267,7 @@ impl Setup {
         adjust(&mut server);
         let server = Arc::new(server);
         core.saved_backends()
-            .expect("Verbindungen")
+            .expect("connections")
             .insert("k1".into(), server.clone());
         Self {
             core,
@@ -278,35 +278,35 @@ impl Setup {
     }
 
     async fn sync(&self) {
-        self.core.sync(INBOX.into()).await.expect("Abgleich");
+        self.core.sync(INBOX.into()).await.expect("sync");
     }
 
     async fn backfill(&self) -> BackfillResult {
         self.core
             .backfill_older(INBOX.into())
             .await
-            .expect("Nachholen")
+            .expect("backfill")
     }
 
-    /// Holt nach, bis nichts mehr kommt, und zählt die Aufrufe.
+    /// Backfills until nothing more comes, and counts the calls.
     async fn to_the_end(&self) -> Vec<u32> {
         let mut fetched = Vec::new();
         loop {
             let batch = self.backfill().await;
             fetched.push(batch.new_ones);
-            assert!(fetched.len() < 50, "hört nicht auf: {fetched:?}");
+            assert!(fetched.len() < 50, "does not stop: {fetched:?}");
             if !batch.more_at_server {
                 return fetched;
             }
         }
     }
 
-    /// Die UIDs auf dem Gerät, aufsteigend.
+    /// The UIDs on the device, ascending.
     fn here(&self) -> Vec<u32> {
-        let store = self.core.store().expect("Speicher");
+        let store = self.core.store().expect("store");
         let mut uids: Vec<u32> = store
             .server_ids(INBOX)
-            .expect("Kennungen")
+            .expect("ids")
             .iter()
             .map(|id| id.parse().unwrap())
             .collect();
@@ -318,13 +318,13 @@ impl Setup {
         self.core
             .thread_list(INBOX.into(), ListFilter::All, None, 5_000, None)
             .await
-            .expect("Liste")
+            .expect("list")
     }
 
     fn sql(&self, command: &str) {
         self.core
             .store()
-            .expect("Speicher")
+            .expect("store")
             .connection()
             .execute_batch(command)
             .expect("SQL");
@@ -343,7 +343,7 @@ async fn to_the_oldest_without_gaps_or_duplicates() {
     assert!(setup.list().await.older_at_server);
 
     assert_eq!(setup.backfill().await.new_ones, 200);
-    // Immer die nächstälteren, nicht irgendwelche.
+    // Always the next older ones, not just any.
     assert_eq!(setup.here(), (251..=650).collect::<Vec<_>>());
     assert_eq!(setup.to_the_end().await, [200, 50]);
 
@@ -355,7 +355,7 @@ async fn to_the_oldest_without_gaps_or_duplicates() {
     assert_eq!(*setup.server.fetched.lock().unwrap(), 450);
 }
 
-/// JMAP nennt keine Anzahl. Ohne Merker stünde der Hinweis dort für immer.
+/// JMAP gives no count. Without a marker the hint would stay there forever.
 #[tokio::test]
 async fn without_a_count_from_the_server_the_hint_still_ends() {
     let setup = Setup::with(many(1..=350), |server| server.without_count = true);
@@ -365,41 +365,38 @@ async fn without_a_count_from_the_server_the_hint_still_ends() {
     setup.sync().await;
     assert!(!setup.list().await.older_at_server);
 
-    // Genau 200: Die erste Seite war schon alles.
+    // Exactly 200: the first page was already everything.
     let full = Setup::with(many(1..=200), |server| server.without_count = true);
     full.sync().await;
     assert!(!full.list().await.older_at_server);
 }
 
-/// Die Serversuche legt einzelne alte Mails ab, und nach langer Abwesenheit
-/// holt der volle Abgleich nur die neuesten 200. Beides hinterlässt Lücken.
+/// The server search stores single old mails, and after a long absence the
+/// full sync fetches only the newest 200. Both leave gaps.
 #[tokio::test]
 async fn gaps_are_closed() {
     let setup = Setup::new(many(1..=300));
     setup.sync().await;
     sync::file(
-        &mut setup.core.store().expect("Speicher"),
+        &mut setup.core.store().expect("store"),
         "k1",
         INBOX,
         vec![mail(36)],
         0,
     )
-    .expect("Fund");
+    .expect("hit");
     assert_eq!(setup.to_the_end().await, [99]);
     assert_eq!(setup.here(), (1..=300).collect::<Vec<_>>());
 
     setup.server.mails.lock().unwrap().extend(many(301..=750));
     setup.sync().await;
     assert_eq!(setup.here().len(), 500);
-    assert!(
-        setup.list().await.older_at_server,
-        "die Lücke bleibt verschwiegen"
-    );
+    assert!(setup.list().await.older_at_server, "the gap is kept quiet");
     assert_eq!(setup.to_the_end().await, [200, 50]);
     assert_eq!(setup.here(), (1..=750).collect::<Vec<_>>());
 }
 
-/// Nach dem Nachholen laufen alte Mails im gewöhnlichen Abgleich mit.
+/// After the backfill, old mails are part of the ordinary sync.
 #[tokio::test]
 async fn flags_and_deletions_of_old_mail_arrive() {
     let setup = Setup::new(many(1..=450));
@@ -415,12 +412,12 @@ async fn flags_and_deletions_of_old_mail_arrive() {
     let old = rows.iter().find(|z| z.subject == "Mail 5").unwrap();
     assert!(old.flagged && old.unread);
     assert!(!rows.iter().any(|z| z.subject == "Mail 10"));
-    // Und die gelöschte kommt nicht zurück.
+    // And the deleted one does not come back.
     assert_eq!(setup.backfill().await.new_ones, 0);
     assert_eq!(setup.here().len(), 449);
 }
 
-/// Die Antwort ist da, ihre Ausgangsmail kommt erst mit dem Nachholen.
+/// The reply is there; its original mail only comes with the backfill.
 fn thread_across_the_boundary() -> Vec<Headers> {
     let mut mails = many(1..=300);
     mails[279].subject = "Re: Dachziegel".into();
@@ -442,8 +439,8 @@ async fn the_outgoing_mail_finds_its_reply() {
 
     setup.to_the_end().await;
     let rows = setup.list().await.rows;
-    assert_eq!(rows.len(), 299, "das Gespräch steht zweimal da");
-    // Unter demselben Schlüssel: Es kann gerade offen sein.
+    assert_eq!(rows.len(), 299, "the thread is listed twice");
+    // Under the same key: it may be open right now.
     let after = rows
         .iter()
         .find(|z| z.thread_id == response.thread_id)
@@ -451,8 +448,8 @@ async fn the_outgoing_mail_finds_its_reply() {
     assert_eq!(after.count, 2);
 }
 
-/// Ein Gerät, das schon vor dieser Fassung abgeglichen hat, kennt die Bezüge
-/// seiner Mails nicht. Ein Aufruf bringt trotzdem gleich etwas Älteres.
+/// A device that already synced before this version does not know the
+/// references of its mails. One call still brings something older right away.
 #[tokio::test]
 async fn an_existing_device_fills_in_the_references() {
     let setup = Setup::new(thread_across_the_boundary());
@@ -463,14 +460,15 @@ async fn an_existing_device_fills_in_the_references() {
     );
     assert_eq!(setup.to_the_end().await, [100]);
     assert_eq!(setup.list().await.rows.len(), 299);
-    // Einmal nachgetragen, nie wieder geholt.
+    // Filled in once, never fetched again.
     let fetched = *setup.server.fetched.lock().unwrap();
     assert_eq!(fetched, 300);
     setup.backfill().await;
     assert_eq!(*setup.server.fetched.lock().unwrap(), fetched);
 }
 
-/// „Re: Angebot" von vor zwei Jahren gehört nicht zum „Angebot" von gestern.
+/// "Re: Angebot" from two years ago does not belong to the "Angebot" from
+/// yesterday.
 #[tokio::test]
 async fn an_old_subject_does_not_join_a_new_thread() {
     let today = (now_ms() / TAG_MS) as u32;
@@ -496,15 +494,15 @@ async fn filed_away_does_not_come_back() {
         to_folder_id: "k1/Archive".into(),
     };
     {
-        let store = setup.core.store().expect("Speicher");
+        let store = setup.core.store().expect("store");
         store
             .create_job(
                 "k1",
                 "verschieben",
                 &serde_json::to_string(&action).unwrap(),
             )
-            .expect("Auftrag");
-        store.forget_message(&format!("{INBOX}/200")).expect("weg");
+            .expect("job");
+        store.forget_message(&format!("{INBOX}/200")).expect("gone");
     }
     assert_eq!(setup.backfill().await.new_ones, 50);
     let here = setup.here();
@@ -512,8 +510,8 @@ async fn filed_away_does_not_come_back() {
     assert!(!here.contains(&200));
 }
 
-/// Was seit dem letzten Abgleich ankam, gehört dem Abgleich: Holte es das
-/// Nachholen, wäre es danach bekannt und klingelte nie.
+/// What arrived since the last sync belongs to the sync: if the backfill
+/// fetched it, it would be known afterwards and would never ring.
 #[tokio::test]
 async fn new_mail_is_left_to_the_sync() {
     let setup = Setup::new(many(1..=250));
@@ -529,7 +527,7 @@ async fn new_mail_is_left_to_the_sync() {
     assert_eq!(*setup.recorder.0.lock().unwrap(), ["Mail 251"]);
 }
 
-/// Ungelesene alte Mails sind keine neue Post.
+/// Unread old mails are not new mail.
 #[tokio::test]
 async fn backfilled_mail_does_not_notify() {
     let mut mails = many(1..=250);
@@ -546,7 +544,7 @@ async fn a_new_uidvalidity_discards_the_old_epoch() {
     let setup = Setup::new(many(1..=450));
     setup.sync().await;
     setup.backfill().await;
-    // Dieselben UIDs, andere Mails.
+    // The same UIDs, different mails.
     *setup.server.uidvalidity.lock().unwrap() = 2;
     for mail in setup.server.mails.lock().unwrap().iter_mut() {
         mail.subject = format!("Anders {}", mail.id);
@@ -580,25 +578,25 @@ async fn oldest_first_starts_at_the_oldest_after_backfill() {
         .core
         .set_sort_order(INBOX.into(), SortOrder::OldestFirst)
         .await
-        .expect("merken");
+        .expect("save");
     assert_eq!(setup.list().await.rows[0].subject, "Mail 51");
     setup.to_the_end().await;
     assert_eq!(setup.list().await.rows[0].subject, "Mail 1");
 }
 
-/// Die Büroklammer (#11665): Was nachgeholt wird, hat sie sofort; der
-/// Altbestand bekommt sie einmal, in Schüben, und keiner hält den Rest auf.
+/// The paper clip (#11665): what is backfilled has it at once; existing
+/// mail gets it once, in batches, and none holds up the rest.
 #[tokio::test]
 async fn every_mail_is_asked_for_its_attachment_once() {
     let setup = Setup::new((1..=450).map(mail).collect());
     let asked = || std::mem::take(&mut *setup.server.structures.lock().unwrap());
     let with_attachment = || {
-        let store = setup.core.store().expect("Speicher");
+        let store = setup.core.store().expect("store");
         let number = "SELECT count(*) FROM nachrichten WHERE hat_anhang = 1";
         let number: u32 = store
             .connection()
             .query_row(number, [], |row| row.get(0))
-            .expect("Zahl");
+            .expect("number");
         number
     };
     setup.sync().await;
@@ -606,22 +604,22 @@ async fn every_mail_is_asked_for_its_attachment_once() {
     setup.to_the_end().await;
     assert_eq!((asked(), with_attachment()), (vec![200, 50], 45));
 
-    // Mail 7 bleibt offen und wird wieder gefragt, die anderen nicht.
+    // Mail 7 stays pending and is asked about again, the others are not.
     setup.sync().await;
     assert_eq!(asked(), [1]);
 
-    // Nach der Wanderung ist alles offen. Scheitert die Frage, gelingt der
-    // Abgleich trotzdem.
+    // After the migration everything is pending. If the question fails, the
+    // sync still succeeds.
     setup
         .core
         .store()
-        .expect("Speicher")
+        .expect("store")
         .connection()
         .execute(
             "UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0",
             [],
         )
-        .expect("offen");
+        .expect("pending");
     *setup.server.structures_fail.lock().unwrap() = true;
     setup.sync().await;
     assert_eq!((asked(), with_attachment()), (vec![200], 0));

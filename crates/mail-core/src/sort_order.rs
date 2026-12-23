@@ -1,20 +1,20 @@
-//! Die Mailliste filtern und sortieren (#11664) — hier und nicht in den
-//! Oberflächen, damit Desktop, Android und iOS dasselbe zeigen.
+//! Filtering and sorting the mail list (#11664) — here and not in the UIs,
+//! so that desktop, Android and iOS show the same thing.
 //!
-//! - **Filter** gelten dem Gespräch und werden nicht gemerkt: Wer morgen den
-//!   Posteingang öffnet, soll alles sehen.
-//! - **Sortierung** merkt sich der Kern je Ordner.
-//! - Beides wirkt vor dem Blättern: „Älteste zuerst" beginnt mit dem ältesten
-//!   Gespräch im Bestand, nicht mit dem ältesten der ersten Seite.
+//! - **Filters** apply to the thread and are not saved: whoever opens the
+//!   inbox tomorrow should see everything.
+//! - The core saves the **sort order** per folder.
+//! - Both take effect before paging: "Älteste zuerst" starts with the oldest
+//!   thread in the contents, not with the oldest one of the first page.
 //!
-//! Gezeigt wird, was auf dem Gerät liegt, und das sind anfangs nur die
-//! neuesten Mails eines Ordners. Ob ältere fehlen können, sagt
-//! `ThreadSeite::aeltere_beim_server`; `Kern::aeltere_nachholen` holt sie
+//! What is shown is what lies on the device, and at first that is only the
+//! newest mails of a folder. Whether older ones may be missing is told by
+//! `ThreadPage::older_at_server`; `Core::backfill_older` fetches them
 //! (#11666).
 //!
-//! Ein weiterer Filter braucht einen Fall in beiden `Listenfilter` und seine
-//! Bedingung in `mail_store` (`liste.rs`, `gruppen`) — sonst nichts. Woher
-//! „Mit Anhang" weiss, was einen hat: `anhangbefund`.
+//! Another filter needs a case in both `ListFilter`s and its condition in
+//! `mail_store` (`list.rs`, `groups`) — nothing else. How "Mit Anhang" knows
+//! what has one: `attachment_check`.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::HashMap;
@@ -26,9 +26,9 @@ use crate::correspondents;
 use crate::error::{CoreError, Result};
 use crate::info::{ThreadPage, ThreadSummary};
 
-/// Welche Gespräche die Liste zeigt. Ein Gespräch gilt als ungelesen oder
-/// markiert, sobald eine seiner Nachrichten es ist, und es hat einen Anhang,
-/// sobald eine einen hat.
+/// Which threads the list shows. A thread counts as unread or flagged as soon
+/// as one of its messages is, and it has an attachment as soon as one has
+/// one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum ListFilter {
@@ -45,13 +45,13 @@ pub enum SortOrder {
     #[default]
     NewestFirst,
     OldestFirst,
-    /// Nach dem Namen, der in der Zeile steht — in „Gesendet" also nach dem
-    /// Empfänger. Bei gleichem Namen das neueste Gespräch zuerst.
+    /// By the name shown in the row — in "Gesendet" that is the recipient.
+    /// With equal names, the newest thread first.
     Sender,
 }
 
 impl SortOrder {
-    /// So steht sie in `ordner.sortierung`. Nie umbenennen.
+    /// This is how it is stored in `ordner.sortierung`. Never rename.
     fn key(self) -> &'static str {
         match self {
             Self::NewestFirst => "neueste",
@@ -60,7 +60,7 @@ impl SortOrder {
         }
     }
 
-    /// Unbekanntes (aus einer neueren Fassung) gilt als nie gewählt.
+    /// Anything unknown (from a newer version) counts as never chosen.
     fn from_key(key: &str) -> Self {
         [Self::OldestFirst, Self::Sender]
             .into_iter()
@@ -71,16 +71,16 @@ impl SortOrder {
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
-    /// Eine Seite der Mailliste, gefiltert und in der gemerkten Sortierung
-    /// des Ordners — **nur aus der Datenbank**, wie `threads`.
+    /// One page of the mail list, filtered and in the folder's saved sort
+    /// order — **from the database only**, like `threads`.
     ///
-    /// `marke` ist `None` für die erste Seite und sonst die `weitere_marke`
-    /// der vorigen. Sie gilt nur für denselben Filter und dieselbe
-    /// Sortierung: Nach einem Wechsel von vorn beginnen.
+    /// `marker` is `None` for the first page and otherwise the `next_cursor`
+    /// of the previous one. It is valid only for the same filter and the same
+    /// sort order: after a change, start from the beginning.
     ///
-    /// `behalten` ist das gerade offene Gespräch. Es bleibt in der Liste,
-    /// auch wenn es dem Filter nicht mehr entspricht — geöffnet heisst
-    /// gelesen, und sonst verschwände es aus „Ungelesen" beim Lesen.
+    /// `keep` is the thread currently open. It stays in the list even when
+    /// it no longer matches the filter — opened means seen, and otherwise it
+    /// would vanish from "Ungelesen" while being read.
     pub async fn thread_list(
         &self,
         folder_id: String,
@@ -100,7 +100,7 @@ impl Core {
         )
     }
 
-    /// Die gemerkte Sortierung eines Ordners, sonst neueste zuerst.
+    /// A folder's saved sort order, otherwise newest first.
     pub async fn sort_order(&self, folder_id: String) -> Result<SortOrder> {
         Ok(self
             .store()?
@@ -111,12 +111,12 @@ impl Core {
             .unwrap_or_default())
     }
 
-    /// Merkt die Sortierung dieses Ordners auf diesem Gerät.
+    /// Saves this folder's sort order on this device.
     pub async fn set_sort_order(&self, folder_id: String, sort_order: SortOrder) -> Result<()> {
         let (account_id, path) = parse(&folder_id)?;
         let store = self.store()?;
-        // Vor seinem ersten Abgleich steht ein Ordner noch nicht in der
-        // Datenbank, gewählt werden kann trotzdem schon.
+        // Before its first sync a folder is not in the database yet, but a
+        // sort order can be chosen all the same.
         store
             .save_folder(&folder_id, &account_id, &path, '/')
             .map_err(store_error)?;
@@ -126,8 +126,8 @@ impl Core {
     }
 }
 
-/// Der Platz einer Zeile in der Liste, als Blättermarke. Der Name ist leer,
-/// wo nach der Zeit sortiert wird.
+/// The place of a row in the list, as a paging cursor. The name is empty
+/// where sorting is by time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Slot {
     name: String,
@@ -148,7 +148,7 @@ impl Slot {
         Ok(Self { name, last, thread })
     }
 
-    /// Nach Name, ohne Namen zuletzt; darin das neueste zuerst.
+    /// By name, without a name last; within that the newest first.
     fn by_sender(&self, other: &Self) -> Ordering {
         let rank = |slot: &Self| {
             (
@@ -199,8 +199,8 @@ impl Core {
             SortOrder::Sender => self.by_sender(folder_id, filtered, to.as_ref(), count, keep)?,
         };
 
-        // Nur setzen, wenn die Seite voll war — sonst blättert die Oberfläche
-        // ins Leere und zeigt einen Mehr-Knopf, hinter dem nichts ist.
+        // Only set when the page was full — otherwise the UI pages into
+        // nothing and shows a "more" button with nothing behind it.
         let next_cursor = (rows.len() >= count as usize)
             .then(|| rows.last().map(|(slot, _)| slot.as_cursor()))
             .flatten();
@@ -231,7 +231,7 @@ impl Core {
             } else {
                 row.subject
             },
-            // Kommt mit dem Textkörper nach.
+            // Follows with the text body.
             preview: String::new(),
             last_message_at: row.last_message_at,
             count,
@@ -242,9 +242,9 @@ impl Core {
         })
     }
 
-    /// Die Anzahl, die die Leseansicht zeigen wird: samt den eigenen
-    /// Antworten aus „Gesendet“, die `gespraech` dazuholt. Ist „Gesendet“
-    /// unbekannt oder selbst offen, bleibt es bei der des Ordners.
+    /// The count the reading view will show: including the own replies from
+    /// "Gesendet" that `thread` adds. If "Gesendet" is unknown or is itself
+    /// the open folder, it stays at the folder's count.
     pub(crate) fn count_with_sent(
         &self,
         folder_id: &str,
@@ -264,10 +264,9 @@ impl Core {
             .map_err(store_error)
     }
 
-    /// Nach dem gezeigten Namen lässt sich nicht in SQL ordnen: Er entsteht
-    /// aus allen Absendern des Gesprächs (`gegenueber::kurznamen`). Also
-    /// jedes Gespräch des Ordners benennen, ordnen, und nur die Seite
-    /// fertigstellen.
+    /// Ordering by the shown name cannot be done in SQL: it is built from all
+    /// senders of the thread (`correspondents::short_names`). So name every
+    /// thread of the folder, order them, and finish only the page.
     fn by_sender(
         &self,
         folder_id: &str,
@@ -299,8 +298,8 @@ impl Core {
                 .unwrap_or_default();
             let names = match view.names(details) {
                 Some(names) => names,
-                // Wohin eine alte gesendete Mail ging, weiss nur das
-                // Gespräch. Einzeln gefragt, denn davon gibt es wenige.
+                // Where an old sent mail went only the thread knows. Asked
+                // one by one, since there are few of them.
                 None => self.correspondents(folder_id, &row.thread_key)?.names,
             };
             rows.push((slot(sort_form(&names.join(", ")), &row), row));
@@ -329,13 +328,13 @@ fn slot(name: String, row: &ThreadRow) -> Slot {
     }
 }
 
-/// Ein Name, wie das Telefonbuch ihn ordnet (DIN 5007-1): Groß- und
-/// Kleinschreibung zählen nicht, ä steht bei a und ß bei ss, Satzzeichen und
-/// Bildchen davor zählen nicht. Ohne das „An: " aus „Gesendet" — sonst
-/// stünden dort alle unter A.
+/// A name as the phone book orders it (DIN 5007-1): case does not count,
+/// ä goes with a and ß with ss, punctuation and pictographs in front do not
+/// count. Without the "An: " from "Gesendet" — otherwise everyone there
+/// would be under A.
 ///
-/// Nicht `mail_store::suchform`: Die macht auch aus „ae" ein „a", damit die
-/// Suche beide Schreibweisen findet, und ordnete „Michael" vor „Micha".
+/// Not `mail_store::search_form`: that also turns "ae" into "a", so that the
+/// search finds both spellings, and would order "Michael" before "Micha".
 fn sort_form(name: &str) -> String {
     let name = name.strip_prefix(correspondents::TO).unwrap_or(name);
     let mut form = String::with_capacity(name.len());

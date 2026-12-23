@@ -1,5 +1,5 @@
-//! Erfundene Gespräche. Jede Regel, die etwas ausblendet, hat eine
-//! Gegenprobe, die zeigt, dass sie bei Einmaligem NICHT greift.
+//! Made-up threads. Every rule that hides something has a
+//! counter-check showing that it does NOT apply to something that occurs only once.
 
 use super::*;
 use crate::info::{Address, Body, MessageInfo};
@@ -62,7 +62,7 @@ fn outlook_header(from: &str, subject: &str) -> String {
     )
 }
 
-/// Der innere Teil eines `<body>` — so steht eine zitierte Mail im Zitat.
+/// The inner part of a `<body>` — that is how a quoted mail appears in the quote.
 fn inner(whole: &str) -> &str {
     let start = whole
         .find("<body>")
@@ -81,8 +81,8 @@ const THIRD: &str = "<p class=MsoNormal>Danke für den Vorschlag. Wir nehmen por
 das Testsystem bitte ohne öffentlichen Eintrag in Suchmaschinen.</p>\
 <p class=MsoNormal>Viele Grüße<br>Jana Albrecht</p>";
 
-/// Drei Nachrichten: Jana fragt, ich antworte (Thunderbird-Zitat), Jana
-/// antwortet mit Outlook-Zitat meiner Antwort samt ihrer Frage.
+/// Three messages: Jana asks, I reply (Thunderbird quote), Jana
+/// replies with an Outlook quote of my reply together with her question.
 fn thread() -> Vec<MessageInfo> {
     let one = outlook(FIRST, SIG_JANA, "");
     let two = format!(
@@ -103,7 +103,7 @@ fn thread() -> Vec<MessageInfo> {
 }
 
 fn revision(quote_fold: &QuoteFold) -> String {
-    let html = quote_fold.without_quote.as_deref().expect("eingeklappt");
+    let html = quote_fold.without_quote.as_deref().expect("folded");
     crate::body::text_from_html(html)
 }
 
@@ -114,20 +114,20 @@ fn the_confirmed_outlook_history_is_folded() {
     let rest = revision(three);
     assert!(
         rest.contains("ohne öffentlichen Eintrag"),
-        "eigener Text bleibt: {rest}"
+        "own text stays: {rest}"
     );
     assert!(
         rest.contains("Hafenkontor Logistik GmbH"),
-        "die Signatur bleibt in ohne_verlauf"
+        "the signature stays in without_quote"
     );
     assert!(
         !rest.contains("Mein Vorschlag"),
-        "meine zitierte Antwort ist weg: {rest}"
+        "my quoted reply is gone: {rest}"
     );
-    assert!(!rest.contains("Von:"), "der Outlook-Kopf ist weg: {rest}");
+    assert!(!rest.contains("Von:"), "the Outlook header is gone: {rest}");
     assert_eq!(
         three.quoted_count, 2,
-        "zitiert sind meine Antwort und Janas Frage"
+        "quoted are my reply and Jana's question"
     );
 }
 
@@ -138,7 +138,7 @@ fn the_thunderbird_history_goes_with_its_attribution() {
     assert!(rest.contains("Mein Vorschlag"));
     assert!(
         !rest.contains("schrieb"),
-        "die Einleitung gehört zum Verlauf: {rest}"
+        "the attribution belongs to the quoted history: {rest}"
     );
     assert!(!rest.contains("Guten Morgen"));
     assert_eq!(folds[1].quoted_count, 1);
@@ -149,8 +149,8 @@ fn the_first_message_has_nothing_to_fold() {
     assert_eq!(fold(&thread())[0], QuoteFold::default());
 }
 
-/// Gegenprobe: Der zitierte Verlauf enthält einen Absatz, den es im
-/// Gespräch sonst nicht gibt — dann bleibt alles stehen.
+/// Counter-check: the quoted history contains a paragraph that does not
+/// exist elsewhere in the thread — then everything stays.
 #[test]
 fn an_unconfirmed_paragraph_in_the_history_prevents_folding() {
     let mut messages = thread();
@@ -168,8 +168,8 @@ fn an_unconfirmed_paragraph_in_the_history_prevents_folding() {
     assert_eq!(fold(&messages)[2].without_quote, None);
 }
 
-/// Gegenprobe: Fehlt die zitierte Nachricht im Gespräch (sie liegt in
-/// einem anderen Ordner, oder es gab sie nie hier), bleibt der Verlauf.
+/// Counter-check: if the quoted message is missing from the thread (it is in
+/// another folder, or it was never here), the quoted history stays.
 #[test]
 fn without_the_original_in_the_thread_the_gmail_quote_stays() {
     let response = "<html><body><div dir=\"ltr\">Passt für mich, bitte so freigeben.<br>Clara</div>\
@@ -197,8 +197,8 @@ Die Schrift ist jetzt eine Stufe größer.</blockquote></div></body></html>";
     assert!(!rest.contains("zweite Entwurf"), "{rest}");
 }
 
-/// Wer zwischen den Zeilen antwortet, hat nach dem ersten Zitat noch
-/// eigenen Text: nichts abschneiden.
+/// Whoever replies between the lines still has own text after the first
+/// quote: cut nothing off.
 #[test]
 fn inline_replies_stay_whole() {
     let question = text(
@@ -237,11 +237,11 @@ fn a_text_quote_at_the_end_goes_with_its_attribution() {
     );
 }
 
-/// Bei einer Weiterleitung ist das Zitat der Inhalt.
+/// In a forward the quote is the content.
 #[test]
 fn a_forward_stays_whole() {
     let mut messages = thread();
-    let three = messages.pop().expect("drei");
+    let three = messages.pop().expect("three");
     let html_three = match &three.body {
         Body::Html { html, .. } => html.clone(),
         Body::Text { .. } => unreachable!(),
@@ -250,8 +250,8 @@ fn a_forward_stays_whole() {
     assert_eq!(fold(&messages)[2].without_quote, None);
 }
 
-/// Steht über dem Verlauf nichts als Leere, bleibt alles stehen — eine
-/// leere Nachricht wäre schlimmer als eine lange.
+/// If there is nothing but emptiness above the quoted history, everything stays — an
+/// empty message would be worse than a long one.
 #[test]
 fn without_own_text_the_quote_stays() {
     let mut messages = thread();
@@ -273,42 +273,42 @@ fn the_repeated_signature_becomes_one_line() {
         three.signature_line.as_deref(),
         Some("Jana Albrecht · Projektleitung Digitales · Hafenkontor Logistik GmbH")
     );
-    let short = crate::body::text_from_html(three.without_signature.as_deref().expect("kurz"));
+    let short = crate::body::text_from_html(three.without_signature.as_deref().expect("short"));
     assert!(short.contains("ohne öffentlichen Eintrag"), "{short}");
-    assert!(short.contains("Viele Grüße"), "der Gruss bleibt: {short}");
+    assert!(short.contains("Viele Grüße"), "the closing stays: {short}");
     assert!(
         short.contains("Jana Albrecht"),
-        "der Name unter dem Gruss bleibt: {short}"
+        "the name under the closing stays: {short}"
     );
     assert!(
         !short.contains("Am Speicher"),
-        "die Signatur ist weg: {short}"
+        "the signature is gone: {short}"
     );
     assert!(
         !short.contains("Mein Vorschlag"),
-        "und der Verlauf auch: {short}"
+        "and so is the quoted history: {short}"
     );
 }
 
-/// Die erste Signatur eines Absenders im Gespräch bleibt ganz.
+/// A sender's first signature in the thread stays whole.
 #[test]
 fn the_first_signature_stays() {
     assert_eq!(fold(&thread())[0].without_signature, None);
 }
 
-/// Gegenprobe: Dieselbe Signatur von jemand anderem (eine Kollegin mit
-/// Firmenvorlage) ist keine Wiederholung DIESES Absenders.
+/// Counter-check: the same signature from someone else (a colleague with the
+/// company template) is no repetition by THIS sender.
 #[test]
 fn an_identical_signature_of_another_sender_stays() {
     let mut messages = thread();
     let one = outlook(FIRST, SIG_JANA, "");
     messages[0] = html("1", "kollegin@hafenkontor.example", "Domains", &one);
-    // Der Verlauf von 3 zitiert weiter Nachricht 1 — die steht ja noch da.
+    // The quoted history of 3 still quotes message 1 — it is still there, after all.
     assert_eq!(fold(&messages)[2].without_signature, None);
 }
 
-/// Die Signatur eines Thunderbird-Nutzers mit „-- “ fällt samt Trenner; der
-/// Gruss darüber bleibt.
+/// The signature of a Thunderbird user with "-- " goes together with the delimiter; the
+/// closing above it stays.
 #[test]
 fn the_signature_with_delimiter_goes_with_its_delimiter() {
     let mail = |own: &str| {
@@ -335,7 +335,7 @@ fn the_signature_with_delimiter_goes_with_its_delimiter() {
         two.signature_line.as_deref(),
         Some("Test Benutzer · Beispiel-Agentur · Tel. 0511 555 0100")
     );
-    let short = crate::body::text_from_html(two.without_signature.as_deref().expect("kurz"));
+    let short = crate::body::text_from_html(two.without_signature.as_deref().expect("short"));
     assert!(
         short.contains("Viele Grüße") && short.contains("Freitag"),
         "{short}"
@@ -343,13 +343,13 @@ fn the_signature_with_delimiter_goes_with_its_delimiter() {
     assert!(!short.contains("0511") && !short.contains("--"), "{short}");
 }
 
-/// Gegenprobe: Bleibt der Verlauf stehen (nicht belegt), ist die Signatur
-/// nicht das Ende der Nachricht — dann wird auch sie nicht gekürzt, sonst
-/// fiele der Verlauf mit.
+/// Counter-check: if the quoted history stays (not confirmed), the signature is
+/// not the end of the message — then it is not shortened either, otherwise
+/// the quoted history would go with it.
 #[test]
 fn without_a_folded_quote_the_signature_before_it_is_not_trimmed() {
     let mut messages = thread();
-    messages.remove(1); // meine Antwort fehlt — Janas Verlauf ist nicht belegt
+    messages.remove(1); // my reply is missing — Jana's quoted history is not confirmed
     let folds = fold(&messages);
     assert_eq!(folds[1].without_quote, None);
     assert_eq!(folds[1].without_signature, None);
@@ -372,8 +372,8 @@ fn a_text_signature_is_shortened_too() {
     );
 }
 
-/// Die Signatur steht in einer Tabelle mit Trennlinie. Mit ihrem Text geht
-/// auch der Rahmen — sonst bleibt ein farbiger Strich unter dem Namen.
+/// The signature is in a table with a separator line. With its text the
+/// frame goes too — otherwise a coloured line stays under the name.
 #[test]
 fn the_shortened_signature_leaves_no_empty_frame() {
     let mail = |sentence: &str| {
@@ -387,7 +387,7 @@ Projektleitung · Hafenkontor Logistik GmbH<br>Tel. 0421 555 0192</td></tr></tab
         html("1", JANA, "A", &mail("Die Druckdaten liegen bereit.")),
         html("2", JANA, "Re: A", &mail("Seite 14 ist neu.")),
     ]);
-    let short = folds[1].without_signature.as_deref().expect("kurz");
+    let short = folds[1].without_signature.as_deref().expect("short");
     assert!(
         !short.contains("<table") && !short.contains("border-top") && !short.contains("<div"),
         "{short}"
@@ -398,8 +398,8 @@ Projektleitung · Hafenkontor Logistik GmbH<br>Tel. 0421 555 0192</td></tr></tab
     );
 }
 
-/// Gegenprobe: Steht im Rahmen noch etwas, das nicht zum belegten Text
-/// gehört (hier ein Bild), bleibt er mit ihm stehen.
+/// Counter-check: if the frame still holds something that does not belong to the
+/// confirmed text (here an image), the frame stays with it.
 #[test]
 fn a_frame_with_an_image_stays() {
     let mail = |sentence: &str, image: &str| {
@@ -418,7 +418,7 @@ Projektleitung · Hafenkontor Logistik GmbH<br>Tel. 0421 555 0192</td></tr></tab
         ),
         html("2", JANA, "Re: A", &mail("Seite 14 ist neu.", "lageplan")),
     ]);
-    let short = folds[1].without_signature.as_deref().expect("kurz");
+    let short = folds[1].without_signature.as_deref().expect("short");
     assert!(
         short.contains("cid:lageplan") && short.contains("border-top"),
         "{short}"
@@ -432,8 +432,8 @@ fn text_mail(sentence: &str, name: &str, quote: &str) -> String {
     )
 }
 
-/// Unter der Signatur steht eine Leerzeile und das Zitat, in der früheren
-/// Mail nicht: Leerzeilen dürfen den Vergleich nicht beenden.
+/// Below the signature there is a blank line and the quote, which the earlier
+/// mail does not have: blank lines must not end the comparison.
 #[test]
 fn the_text_signature_before_the_quote_goes_with_its_delimiter() {
     let first = text_mail(
@@ -455,7 +455,10 @@ fn the_text_signature_before_the_quote_goes_with_its_delimiter() {
             ),
         ),
     ]);
-    assert_eq!(folds[0].without_signature, None, "die erste bleibt ganz");
+    assert_eq!(
+        folds[0].without_signature, None,
+        "the first one stays whole"
+    );
     let two = &folds[1];
     assert_eq!(two.quoted_count, 1);
     assert!(
@@ -474,8 +477,8 @@ fn the_text_signature_before_the_quote_goes_with_its_delimiter() {
     );
 }
 
-/// Gegenprobe: Was unter „-- “ steht, ist kein Freibrief. Eine Signatur, die
-/// der Absender noch nicht gezeigt hat, bleibt.
+/// Counter-check: what is below "-- " is no free pass. A signature that
+/// the sender has not shown before stays.
 #[test]
 fn a_new_text_signature_stays_even_with_delimiter() {
     let folds = fold(&[

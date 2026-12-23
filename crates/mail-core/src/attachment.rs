@@ -1,9 +1,9 @@
-//! Anhänge und Bilder aus der abgelegten Rohfassung holen.
+//! Fetching attachments and images from the stored raw message.
 //!
-//! Die Datenbank kennt von einem Anhang nur Name, Typ und Grösse. Der Inhalt
-//! steckt in der Rohfassung, und dort bleibt er: Eine zweite Kopie jedes
-//! Anhangs in einer eigenen Tabelle verdoppelt den Speicher, ohne etwas zu
-//! können, was die Rohfassung nicht kann.
+//! The database knows only the name, type and size of an attachment. The
+//! content sits in the raw message, and there it stays: a second copy of every
+//! attachment in a table of its own doubles the storage without being able to
+//! do anything the raw message cannot.
 
 use mail_parser::{MessageParser, MessagePart};
 
@@ -15,30 +15,29 @@ pub struct AttachmentContent {
     pub content: Vec<u8>,
 }
 
-/// Die Kennung eines Anhangs ist `{nachricht}/anhang/{stelle}` — so vergibt
-/// sie `koerper::zerlegen`. Hier wird sie wieder zerlegt.
+/// The id of an attachment is `{message}/anhang/{position}` — that is how
+/// `body::parse` assigns it. Here it is split again.
 pub(crate) fn split_id(attachment_id: &str) -> Option<(&str, usize)> {
     let (message, position) = attachment_id.rsplit_once("/anhang/")?;
     Some((message, position.parse().ok()?))
 }
 
-/// Der Anhang an Stelle `stelle`, gezählt wie in `koerper::zerlegen`: über
-/// ALLE Anhänge, Inline-Bilder eingeschlossen.
+/// The attachment at `position`, counted as in `body::parse`: over ALL
+/// attachments, inline images included.
 pub(crate) fn at_position(raw_data: &[u8], position: usize) -> Option<AttachmentContent> {
     let message = MessageParser::default().parse(raw_data)?;
     let part = message.attachments().nth(position)?;
     Some(content(&part, position))
 }
 
-/// Das Inline-Bild, auf das der Körper mit `cid:…` verweist.
+/// The inline image the body points to with `cid:…`.
 ///
-/// Gesucht wird über ALLE Blätter der Mail, nicht nur über
-/// `attachments()`: mail-parser sortiert ein Inline-Bild in
-/// `multipart/mixed` (Apple Mail) oder vor dem HTML eines related-Teils in
-/// den Textkörper, und die Teile einer weitergeleiteten `message/rfc822`
-/// stehen dort gar nicht. Die Adresse ist nach RFC 2392 prozentkodiert; die
-/// Kennung vergleicht Thunderbird ohne Rücksicht auf Gross/Klein — eine
-/// genaue Übereinstimmung geht trotzdem vor.
+/// The search covers ALL leaves of the mail, not only `attachments()`:
+/// mail-parser files an inline image in `multipart/mixed` (Apple Mail) or
+/// before the HTML of a related part into the text body, and the parts of a
+/// forwarded `message/rfc822` are not there at all. The address is
+/// percent-encoded per RFC 2392; Thunderbird compares the id case-insensitively
+/// — an exact match still comes first.
 pub(crate) fn by_content_id(raw_data: &[u8], content_id: &str) -> Option<AttachmentContent> {
     let address = content_id.trim();
     let address = match address.get(..4) {
@@ -62,7 +61,7 @@ pub(crate) fn by_content_id(raw_data: &[u8], content_id: &str) -> Option<Attachm
         .map(|(position, part)| content(&part, position))
 }
 
-/// `%20` → Leerzeichen und so fort; Unvollständiges bleibt stehen.
+/// `%20` → space and so on; anything incomplete is left as it is.
 fn percent_decode(address: &str) -> String {
     let bytes = address.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -111,8 +110,8 @@ fn content(part: &MessagePart<'_>, position: usize) -> AttachmentContent {
     }
 }
 
-/// Ein Dateiname aus einer fremden Mail ist eine Eingabe von aussen. Ein
-/// „../../.bashrc" darf beim Speichern nicht aus dem Zielordner führen.
+/// A file name from a foreign mail is input from outside. A
+/// "../../.bashrc" must not lead out of the target folder when saving.
 pub fn safe_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let without_control_characters: String =
@@ -164,7 +163,7 @@ a;b\r\n\
 
     #[test]
     fn the_attachment_arrives_in_place_and_without_a_path() {
-        let attachment = at_position(MAIL, 1).expect("da");
+        let attachment = at_position(MAIL, 1).expect("present");
         assert_eq!(attachment.file_name, "zahlen.csv");
         assert_eq!(attachment.media_type, "text/csv");
         assert!(attachment.content.starts_with(b"a;b"));
@@ -172,7 +171,7 @@ a;b\r\n\
 
     #[test]
     fn the_inline_image_is_found_by_its_content_id() {
-        let image = by_content_id(MAIL, "cid:logo@x").expect("da");
+        let image = by_content_id(MAIL, "cid:logo@x").expect("present");
         assert_eq!(image.media_type, "image/png");
         assert_eq!(&image.content[..4], b"\x89PNG");
         assert!(by_content_id(MAIL, "cid:fehlt@x").is_none());
@@ -185,9 +184,9 @@ a;b\r\n\
 
     const IMAGE: &str = "Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n";
 
-    /// Thunderbird findet das Bild in jedem dieser Fälle. Bis #11546 fand
-    /// die Suche es nur, wenn mail-parser den Teil unter `attachments()`
-    /// einsortiert hatte und die Kennung Zeichen für Zeichen gleich war.
+    /// Thunderbird finds the image in each of these cases. Until #11546 the
+    /// search found it only when mail-parser had filed the part under
+    /// `attachments()` and the id was equal character for character.
     #[test]
     fn the_inline_image_is_also_found_in_the_usual_variants() {
         let cases: Vec<(&str, Vec<u8>, &str)> = vec![
@@ -241,11 +240,11 @@ a;b\r\n\
             })
             .map(|(name, _, _)| *name)
             .collect();
-        assert!(missed.is_empty(), "nicht gefunden: {missed:?}");
+        assert!(missed.is_empty(), "not found: {missed:?}");
     }
 
-    /// Ein Text- oder HTML-Teil ist kein Bild, auch wenn er (wie bei
-    /// manchen Programmen) eine Content-ID trägt.
+    /// A text or HTML part is not an image, even if it carries a Content-ID
+    /// (as with some programs).
     #[test]
     fn search_returns_no_multipart_frame() {
         let raw = mail(

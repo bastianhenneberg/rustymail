@@ -37,16 +37,16 @@ fn open(dir: &tempfile::TempDir) -> Arc<Core> {
         Arc::new(Fake),
         Arc::new(Fake),
     )
-    .expect("Kern");
+    .expect("core");
     core.new_mail_ledger.save_sent("k1", SENT);
     core
 }
 
 fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = open(&dir);
     {
-        let store = core.store().expect("Speicher");
+        let store = core.store().expect("store");
         store
             .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
@@ -59,15 +59,15 @@ fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         for (id, path) in [(INBOX, "INBOX"), (SENT, "Sent")] {
-            store.save_folder(id, "k1", path, '/').expect("Ordner");
+            store.save_folder(id, "k1", path, '/').expect("folder");
         }
     }
     (core, dir)
 }
 
-/// Eine gelesene Mail. `nummer` ist die Server-Kennung.
+/// A seen mail. `number` is the server id.
 fn mail(folder: &str, number: u32, thread_key: &str, at: i64, from: &str) -> MessageRow {
     MessageRow {
         id: format!("{folder}/{number}"),
@@ -96,12 +96,12 @@ fn mail(folder: &str, number: u32, thread_key: &str, at: i64, from: &str) -> Mes
 
 fn save(core: &Core, mails: &[MessageRow]) {
     core.store()
-        .expect("Speicher")
+        .expect("store")
         .write_messages(mails)
-        .expect("schreiben");
+        .expect("write");
 }
 
-/// Blättert die ganze Liste durch, `seite` Zeilen auf einmal.
+/// Pages through the whole list, `page` rows at a time.
 async fn all(core: &Core, folder: &str, filter: ListFilter, page: u32) -> Vec<String> {
     let mut threads = Vec::new();
     let mut marker = None;
@@ -109,7 +109,7 @@ async fn all(core: &Core, folder: &str, filter: ListFilter, page: u32) -> Vec<St
         let state = core
             .thread_list(folder.into(), filter, marker, page, None)
             .await
-            .expect("Liste");
+            .expect("list");
         assert!(state.rows.len() <= page as usize);
         threads.extend(state.rows.into_iter().map(|row| row.thread_id));
         marker = state.next_cursor;
@@ -122,7 +122,7 @@ async fn all(core: &Core, folder: &str, filter: ListFilter, page: u32) -> Vec<St
 async fn set(core: &Core, folder: &str, sort_order: SortOrder) {
     core.set_sort_order(folder.into(), sort_order)
         .await
-        .expect("merken");
+        .expect("save");
 }
 
 #[tokio::test]
@@ -137,19 +137,19 @@ async fn oldest_first_starts_with_the_oldest_of_the_folder() {
     let page = core
         .thread_list(INBOX.into(), ListFilter::All, None, 3, None)
         .await
-        .expect("Liste");
+        .expect("list");
     let first: Vec<_> = page.rows.iter().map(|z| z.thread_id.as_str()).collect();
     assert_eq!(
         first,
         ["t001", "t002", "t003"],
-        "nicht die der neuesten Seite"
+        "not those of the newest page"
     );
 
     let expected: Vec<String> = (1..=250).map(|n| format!("t{n:03}")).collect();
     assert_eq!(all(&core, INBOX, ListFilter::All, 100).await, expected);
 }
 
-/// Ein Rundlauf des Servers schreibt leicht zehn Mails in derselben Sekunde.
+/// One round of the server easily writes ten mails in the same second.
 #[tokio::test]
 async fn same_time_at_the_page_boundary_loses_nothing() {
     let (core, _folder) = mailbox();
@@ -176,7 +176,7 @@ async fn same_time_at_the_page_boundary_loses_nothing() {
 #[tokio::test]
 async fn filters_apply_to_the_thread_and_fill_the_page() {
     let (core, _folder) = mailbox();
-    // Jedes zwanzigste Gespräch ist ungelesen, jedes dreissigste markiert.
+    // Every twentieth thread is unread, every thirtieth flagged.
     let mut mails: Vec<_> = (1..=200)
         .map(|n| {
             let mut mail = mail(INBOX, n, &format!("t{n:03}"), i64::from(n) * 10, "Eva");
@@ -186,15 +186,15 @@ async fn filters_apply_to_the_thread_and_fill_the_page() {
             mail
         })
         .collect();
-    // Eine gelesene Antwort im ungelesenen Gespräch t020.
+    // A seen reply in the unread thread t020.
     mails.push(mail(INBOX, 900, "t020", 205, "Max"));
     save(&core, &mails);
 
     let page = core
         .thread_list(INBOX.into(), ListFilter::Unread, None, 5, None)
         .await
-        .expect("Liste");
-    assert_eq!(page.rows.len(), 5, "gefiltert wird vor der Grenze");
+        .expect("list");
+    assert_eq!(page.rows.len(), 5, "filtering happens before the limit");
     assert!(page.rows.iter().all(|row| row.unread));
 
     let unread = all(&core, INBOX, ListFilter::Unread, 3).await;
@@ -205,11 +205,11 @@ async fn filters_apply_to_the_thread_and_fill_the_page() {
     let with_attachment = all(&core, INBOX, ListFilter::WithAttachment, 2).await;
     assert_eq!(with_attachment, ["t200", "t160", "t120", "t080", "t040"]);
 
-    // Die volle Anzahl, nicht nur die ungelesenen.
+    // The full count, not only the unread ones.
     let page = core
         .thread_list(INBOX.into(), ListFilter::Unread, None, 50, None)
         .await
-        .expect("Liste");
+        .expect("list");
     let t020 = page.rows.iter().find(|z| z.thread_id == "t020");
     assert_eq!(t020.expect("t020").count, 2);
 }
@@ -237,22 +237,22 @@ async fn filter_and_sort_order_work_together() {
             assert_eq!(
                 all(&core, INBOX, ListFilter::Unread, page).await,
                 expected,
-                "{sort_order:?}, {page} je Seite"
+                "{sort_order:?}, {page} per page"
             );
         }
     }
 }
 
-/// Geordnet wird nach genau dem Wert, den die Zeile zeigt, mit jedem Filter
-/// und über die Seiten hinweg. Die ungelesene oder markierte Mail ist hier
-/// nie die jüngste ihres Gesprächs: Zählte ihre Zeit, stimmte die Folge nicht.
+/// Ordering is by exactly the value the row shows, with every filter and
+/// across pages. The unread or flagged mail here is never the newest of its
+/// thread: if its time counted, the order would be wrong.
 #[tokio::test]
 async fn with_a_filter_the_list_follows_the_shown_time() {
     let (core, _folder) = mailbox();
     let mut mails = Vec::new();
     for n in 1..=9_u32 {
         let thread_key = format!("t{n}");
-        // Je kleiner `n`, desto älter die auffällige Mail und desto neuer das Gespräch.
+        // The smaller `n`, the older the conspicuous mail and the newer the thread.
         let mut conspicuous = mail(INBOX, n, &thread_key, i64::from(n), "Eva");
         conspicuous.seen = n % 3 == 0;
         conspicuous.flagged = n % 2 == 0;
@@ -286,7 +286,7 @@ async fn with_a_filter_the_list_follows_the_shown_time() {
                     let state = core
                         .thread_list(INBOX.into(), filter, marker, page, None)
                         .await
-                        .expect("Liste");
+                        .expect("list");
                     shown.extend(state.rows.iter().map(|row| row.last_message_at));
                     marker = state.next_cursor;
                     if marker.is_none() {
@@ -295,14 +295,14 @@ async fn with_a_filter_the_list_follows_the_shown_time() {
                 }
                 assert_eq!(
                     shown, expected,
-                    "{filter:?}, {sort_order:?}, {page} je Seite"
+                    "{filter:?}, {sort_order:?}, {page} per page"
                 );
             }
         }
     }
 }
 
-/// Geöffnet heisst gelesen: Das offene Gespräch bleibt trotzdem stehen.
+/// Opened means seen: the open thread stays in the list nonetheless.
 #[tokio::test]
 async fn the_open_thread_stays_in_the_filter() {
     let (core, _folder) = mailbox();
@@ -322,7 +322,7 @@ async fn the_open_thread_stays_in_the_filter() {
                 Some("t1".into()),
             )
             .await
-            .expect("Liste");
+            .expect("list");
         let threads: Vec<_> = page.rows.iter().map(|z| z.thread_id.as_str()).collect();
         assert_eq!(threads, ["t3", "t1"], "{sort_order:?}");
     }
@@ -341,7 +341,7 @@ async fn sender_sorts_by_the_shown_name() {
             mail(INBOX, 5, "adresse", 5, "info@laden.de"),
             mail(INBOX, 6, "bild", 6, "🎉 Agentur"),
             mail(INBOX, 7, "pia-neu", 7, "Pia Neu"),
-            // Der letzte fremde Absender zählt, nicht man selbst.
+            // The last other sender counts, not oneself.
             mail(INBOX, 8, "selbst", 8, "Bea"),
             mail(INBOX, 9, "selbst", 9, ME),
         ],
@@ -368,10 +368,10 @@ async fn in_sent_the_recipient_counts() {
         &[
             to(1, "zoe", Some("Zoe")),
             to(2, "anna", Some("Anna")),
-            // Alter Bestand: Wer geschrieben hat, steht nur im Eingang …
+            // Old contents: who wrote is only in the inbox …
             to(3, "bert", None),
             mail(INBOX, 4, "bert", 1, "Bert"),
-            // … oder nirgends. Dann ans Ende.
+            // … or nowhere. Then to the end.
             to(5, "unbekannt", None),
         ],
     );
@@ -386,13 +386,13 @@ async fn in_sent_the_recipient_counts() {
 async fn saved_per_folder_and_across_restart() {
     let (core, dir) = mailbox();
     assert_eq!(
-        core.sort_order(INBOX.into()).await.expect("lesen"),
+        core.sort_order(INBOX.into()).await.expect("read"),
         SortOrder::NewestFirst,
-        "Vorgabe"
+        "default"
     );
     set(&core, INBOX, SortOrder::OldestFirst).await;
     set(&core, SENT, SortOrder::Sender).await;
-    // Noch nie abgeglichen, also nicht in der Datenbank.
+    // Never synced yet, so not in the database.
     set(&core, "k1/Neu", SortOrder::Sender).await;
     drop(core);
 
@@ -403,21 +403,21 @@ async fn saved_per_folder_and_across_restart() {
         ("k1/Neu", SortOrder::Sender),
         ("k1/Archiv", SortOrder::NewestFirst),
     ] {
-        let actual = core.sort_order(folder.into()).await.expect("lesen");
+        let actual = core.sort_order(folder.into()).await.expect("read");
         assert_eq!(actual, expected, "{folder}");
     }
-    // Ein Abgleich legt den Ordner erneut an und darf die Wahl nicht löschen.
+    // A sync creates the folder again and must not delete the choice.
     core.store()
-        .expect("Speicher")
+        .expect("store")
         .save_folder(INBOX, "k1", "INBOX", '/')
-        .expect("Ordner");
+        .expect("folder");
     assert_eq!(
-        core.sort_order(INBOX.into()).await.expect("lesen"),
+        core.sort_order(INBOX.into()).await.expect("read"),
         SortOrder::OldestFirst
     );
     set(&core, INBOX, SortOrder::NewestFirst).await;
     assert_eq!(
-        core.sort_order(INBOX.into()).await.expect("lesen"),
+        core.sort_order(INBOX.into()).await.expect("read"),
         SortOrder::NewestFirst
     );
 }
@@ -437,8 +437,8 @@ async fn a_broken_cursor_is_an_error() {
     assert!(matches!(result, Err(CoreError::NotFound { .. })));
 }
 
-/// „Älteste zuerst" darf nicht behaupten, die älteste des Ordners zu kennen,
-/// wenn der Server mehr hat.
+/// "Älteste zuerst" must not claim to know the oldest of the folder when
+/// the server has more.
 #[tokio::test]
 async fn the_page_says_when_the_server_may_hold_older_mail() {
     let (core, _folder) = mailbox();
@@ -449,29 +449,29 @@ async fn the_page_says_when_the_server_may_hold_older_mail() {
     let possible = async || {
         core.thread_list(INBOX.into(), ListFilter::Unread, None, 5, None)
             .await
-            .expect("Liste")
+            .expect("list")
             .older_at_server
     };
-    // JMAP nennt keine Anzahl: Ein volles erstes Fenster ist das Zeichen.
+    // JMAP gives no count: a full first window is the sign.
     assert!(!possible().await);
     save(&core, &mails[199..]);
     assert!(possible().await);
-    // IMAP nennt sie.
+    // IMAP gives it.
     for (at_server, expected) in [(200, false), (201, true)] {
         core.store()
-            .expect("Speicher")
+            .expect("store")
             .connection()
             .execute(
                 "UPDATE ordner SET server_anzahl = ?1 WHERE id = ?2",
                 (at_server, INBOX),
             )
-            .expect("Anzahl");
-        assert_eq!(possible().await, expected, "{at_server} beim Server");
+            .expect("count");
+        assert_eq!(possible().await, expected, "{at_server} at the server");
     }
 }
 
-/// 20 000 Mails in einem Ordner, 2 je Gespräch, eine Seite von 100.
-/// `cargo test --release -p mail-core --lib sortierung::tests::ladezeit --
+/// 20 000 mails in one folder, 2 per thread, a page of 100.
+/// `cargo test --release -p mail-core --lib sort_order::tests::load_time --
 /// --ignored --nocapture`
 #[tokio::test]
 #[ignore = "Messung, kein Urteil"]
@@ -502,7 +502,7 @@ async fn load_time_with_twenty_thousand_mails() {
         let start = std::time::Instant::now();
         let page = core.threads(INBOX.into(), None, 100).await;
         times.push(start.elapsed());
-        assert_eq!(page.expect("Liste").rows.len(), 100);
+        assert_eq!(page.expect("list").rows.len(), 100);
     }
     println!("threads (wie bisher): {:?}", median(times));
     for sort_order in [
@@ -519,16 +519,16 @@ async fn load_time_with_twenty_thousand_mails() {
                     .thread_list(INBOX.into(), filter, None, 100, None)
                     .await;
                 times.push(start.elapsed());
-                assert!(!page.expect("Liste").rows.is_empty());
+                assert!(!page.expect("list").rows.is_empty());
             }
             println!("{sort_order:?}, {filter:?}: {:?}", median(times));
         }
     }
 }
 
-/// #11760: Die Liste zählt, was die Leseansicht zeigt — samt den eigenen
-/// Antworten aus „Gesendet“. Eine Kopie an sich selbst zählt einmal. Und
-/// die Ansicht liefert dieselben Nachrichten, älteste zuerst.
+/// #11760: The list counts what the reading view shows — including the own
+/// replies from "Gesendet". A copy to oneself counts once. And the view
+/// returns the same messages, oldest first.
 #[tokio::test]
 async fn count_includes_own_replies_from_sent() {
     let (core, _folder) = mailbox();
@@ -541,23 +541,23 @@ async fn count_includes_own_replies_from_sent() {
         mail(SENT, 4, "t1", 40, ME),
         cc_to_me,
         mail(INBOX, 6, "t2", 50, "Max"),
-        // Ein anderes Gespräch in „Gesendet“ zählt nirgends mit.
+        // Another thread in "Gesendet" counts nowhere.
         mail(SENT, 7, "t3", 60, ME),
     ];
     save(&core, &mails);
     {
-        let mut store = core.store().expect("Speicher");
+        let mut store = core.store().expect("store");
         for row in &mails {
             store
                 .write_body(&row.id, Some("Text"), None, b"")
-                .expect("Körper");
+                .expect("body");
         }
     }
 
     let page = core
         .thread_list(INBOX.into(), ListFilter::All, None, 10, None)
         .await
-        .expect("Liste");
+        .expect("list");
     let count: Vec<(&str, u32)> = page
         .rows
         .iter()
@@ -568,7 +568,7 @@ async fn count_includes_own_replies_from_sent() {
     let thread = core
         .thread(INBOX.into(), "t1".into())
         .await
-        .expect("Gespräch");
+        .expect("thread");
     let order: Vec<(i64, bool)> = thread
         .iter()
         .map(|message| (message.sent_at, message.from_me))
@@ -576,15 +576,15 @@ async fn count_includes_own_replies_from_sent() {
     assert_eq!(
         order,
         [(10, false), (20, true), (30, false), (40, true)],
-        "älteste zuerst, die Kopie an mich nur einmal"
+        "oldest first, the copy to me only once"
     );
     assert_eq!(thread.len() as u32, count[1].1);
 
-    // In „Gesendet“ selbst zählt nur, was dort liegt.
+    // In "Gesendet" itself only what is stored there counts.
     let sent = core
         .thread_list(SENT.into(), ListFilter::All, None, 10, None)
         .await
-        .expect("Liste");
+        .expect("list");
     let t1 = sent
         .rows
         .iter()
@@ -593,10 +593,10 @@ async fn count_includes_own_replies_from_sent() {
     assert_eq!(t1.count, 2);
 }
 
-/// #11760: Was kostet es, dass die Anzahl „Gesendet“ mitzählt? 2 000
-/// Gespräche, je 3 Mails im Eingang und 2 eigene Antworten in „Gesendet“.
-/// Gemessen: die erste Seite (100) und die ganze Liste in Seiten zu 100.
-/// `cargo test --release -p mail-core --lib sortierung::tests::ladezeit_mit_gesendet
+/// #11760: What does it cost that the count includes "Gesendet"? 2 000
+/// threads, each with 3 mails in the inbox and 2 own replies in "Gesendet".
+/// Measured: the first page (100) and the whole list in pages of 100.
+/// `cargo test --release -p mail-core --lib sort_order::tests::load_time_with_sent
 /// -- --ignored --nocapture`
 #[tokio::test]
 #[ignore = "Messung, kein Urteil"]
@@ -633,7 +633,7 @@ async fn load_time_with_sent_at_two_thousand_threads() {
         let page = core
             .thread_list(INBOX.into(), ListFilter::All, None, 100, None)
             .await
-            .expect("Liste");
+            .expect("list");
         first.push(start.elapsed());
         assert_eq!(page.rows.len(), 100);
     }
@@ -643,23 +643,23 @@ async fn load_time_with_sent_at_two_thousand_threads() {
         assert_eq!(all(&core, INBOX, ListFilter::All, 100).await.len(), 2_000);
         whole.push(start.elapsed());
     }
-    // Die neue Abfrage allein, einmal je Gespräch.
+    // The new query alone, once per thread.
     let start = std::time::Instant::now();
     {
-        let store = core.store().expect("Speicher");
+        let store = core.store().expect("store");
         for thread in 0..2_000_u32 {
             let counted = store
                 .thread_message_count(INBOX, Some(SENT), &format!("t{thread}"))
-                .expect("zählen");
+                .expect("count");
             assert_eq!(counted, 5);
         }
     }
     let per_query = start.elapsed() / 2_000;
-    // Vor und nach `gespraech_anzahl`, im selben Lauf und abwechselnd, damit
-    // die Last der Maschine beide gleich trifft: die Listenabfrage des
-    // Speichers allein, und dieselbe plus die Anzahl je Zeile.
+    // Before and after `thread_message_count`, in the same run and
+    // alternating, so that the machine's load hits both equally: the store's
+    // list query alone, and the same plus the count per row.
     let (without_page, with_page, without_full, with_full) = {
-        let store = core.store().expect("Speicher");
+        let store = core.store().expect("store");
         let list = |to: Option<&ListCursor>| {
             store
                 .thread_page(
@@ -670,13 +670,13 @@ async fn load_time_with_sent_at_two_thousand_threads() {
                     None,
                     100,
                 )
-                .expect("Liste")
+                .expect("list")
         };
         let count_rows = |rows: &[ThreadRow]| {
             for row in rows {
                 let counted = store
                     .thread_message_count(INBOX, Some(SENT), &row.thread_key)
-                    .expect("zählen");
+                    .expect("count");
                 assert_eq!(counted, 5);
             }
         };
@@ -731,7 +731,7 @@ async fn load_time_with_sent_at_two_thousand_threads() {
     let count = core
         .thread_list(INBOX.into(), ListFilter::All, None, 1, None)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows[0]
         .count;
     println!(

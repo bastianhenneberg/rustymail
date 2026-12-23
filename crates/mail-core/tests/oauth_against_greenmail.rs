@@ -1,9 +1,9 @@
-//! Ein im Browser angemeldetes Konto gegen GreenMail: lesen, senden, die
-//! Klingel — mit XOAUTH2 in beide Richtungen.
+//! An account logged in through the browser against GreenMail: reading,
+//! sending, the notifier — with XOAUTH2 in both directions.
 //!
-//! GreenMail nimmt als Token das Passwort des Nutzers. Der nachgeahmte
-//! Anmeldedienst gibt also „geheim" als Zugriffstoken aus, und ein Token, das
-//! anders heisst, ist für GreenMail so falsch wie ein abgelaufenes für Gmail.
+//! GreenMail takes the user's password as the token. So the fake login
+//! service hands out "geheim" as the access token, and a token with any other
+//! value is as wrong for GreenMail as an expired one is for Gmail.
 //!
 //! ```sh
 //! cargo test -p mail-core --test oauth_against_greenmail -- --ignored --test-threads=1
@@ -37,10 +37,10 @@ async fn inbox(setup: &Setup, account_id: &str) -> String {
         .core
         .folders(account_id.to_owned())
         .await
-        .expect("Ordner")
+        .expect("folders")
         .into_iter()
         .find(|folder| folder.path.eq_ignore_ascii_case("INBOX"))
-        .expect("Eingang")
+        .expect("inbox")
         .id
 }
 
@@ -59,7 +59,7 @@ async fn send(setup: &Setup, account_id: &str, subject: &str) {
             files: Vec::new(),
         })
         .await
-        .expect("gesendet");
+        .expect("sent");
 }
 
 async fn has(setup: &Setup, folder: &str, subject: &str) -> bool {
@@ -67,7 +67,7 @@ async fn has(setup: &Setup, folder: &str, subject: &str) -> bool {
         .core
         .threads(folder.to_owned(), None, 50)
         .await
-        .expect("Liste")
+        .expect("list")
         .rows
         .iter()
         .any(|row| row.subject == subject)
@@ -76,7 +76,7 @@ async fn has(setup: &Setup, folder: &str, subject: &str) -> bool {
 fn subject(kind: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr");
+        .expect("clock");
     format!("OAuth {kind} {}", now.as_nanos())
 }
 
@@ -84,8 +84,8 @@ fn subject(kind: &str) -> String {
 #[ignore = "braucht GreenMail"]
 async fn log_in_send_sync() {
     let setup = greenmail("geheim").await;
-    let done = setup.log_in(None).await.expect("angemeldet");
-    // `Gut` heisst: IMAP und SMTP haben das Token genommen.
+    let done = setup.log_in(None).await.expect("logged in");
+    // `Good` means: IMAP and SMTP accepted the token.
     assert_eq!(done.health, Health::Good);
 
     let subject = subject("senden");
@@ -93,23 +93,23 @@ async fn log_in_send_sync() {
     let inbox = inbox(&setup, &done.account_id).await;
     let mut present = false;
     for _ in 0..20 {
-        setup.core.sync(inbox.clone()).await.expect("Abgleich");
+        setup.core.sync(inbox.clone()).await.expect("sync");
         present = has(&setup, &inbox, &subject).await;
         if present {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert!(present, "die eigene Mail kam nicht an");
+    assert!(present, "the own mail did not arrive");
     assert_eq!(setup.service.count("refresh_token"), 0);
-    // Die Kopie legt der Anbieter ab, nicht die App — also auch keine
-    // Störung über einen fehlenden Ordner „Gesendet".
+    // The provider stores the copy, not the app — so no failure about a
+    // missing "Gesendet" folder either.
     assert!(
         !setup
             .recorder
             .0
             .lock()
-            .expect("Merker")
+            .expect("recorder")
             .iter()
             .any(|event| matches!(event, Event::Failure { .. }))
     );
@@ -119,7 +119,7 @@ async fn log_in_send_sync() {
 #[ignore = "braucht GreenMail"]
 async fn a_prematurely_invalid_token_is_replaced_on_login() {
     let setup = greenmail("vorzeitig-ungueltig").await;
-    let done = setup.log_in(None).await.expect("angemeldet");
+    let done = setup.log_in(None).await.expect("logged in");
     assert_eq!(done.health, Health::Good);
     assert_eq!(setup.service.count("refresh_token"), 1);
 }
@@ -138,14 +138,14 @@ async fn if_the_server_refuses_the_token_it_is_not_refreshed_forever() {
             exchange(ADDRESS, "falsch", "r1", 3600)
         }
     });
-    let done = setup.log_in(None).await.expect("angemeldet");
+    let done = setup.log_in(None).await.expect("logged in");
     for _ in 0..3 {
         let health = setup
             .core
             .check_connection(done.account_id.clone())
             .await
-            .expect("Prüfung");
-        // Kein „neu anmelden": Der Anbieter hat ja eben ein Token gegeben.
+            .expect("check");
+        // No "log in again": the provider has just handed out a token.
         assert!(matches!(health, Health::Broken { .. }), "{health:?}");
     }
     assert_eq!(setup.service.count("refresh_token"), 1);
@@ -155,15 +155,15 @@ async fn if_the_server_refuses_the_token_it_is_not_refreshed_forever() {
 #[ignore = "braucht GreenMail"]
 async fn new_mail_comes_through_the_notifier() {
     let setup = greenmail("geheim").await;
-    let done = setup.log_in(None).await.expect("angemeldet");
+    let done = setup.log_in(None).await.expect("logged in");
     let inbox = inbox(&setup, &done.account_id).await;
-    // Takt von zehn Minuten: Was vorher ankommt, kam über IDLE.
+    // Ten-minute interval: whatever arrives before that came through IDLE.
     let watch = setup
         .core
         .clone()
         .watch_with(done.account_id.clone(), Duration::from_secs(600), true)
         .await
-        .expect("Beobachter");
+        .expect("watcher");
     tokio::time::sleep(Duration::from_secs(3)).await;
 
     let subject = subject("klingel");
@@ -177,5 +177,5 @@ async fn new_mail_comes_through_the_notifier() {
         }
     }
     watch.stop();
-    assert!(present, "die Klingel hat nicht geläutet");
+    assert!(present, "the notifier did not ring");
 }

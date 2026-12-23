@@ -1,5 +1,5 @@
-//! Entwürfe gegen einen echten IMAP-Server — Benutzer `abgleich` im
-//! GreenMail-Container.
+//! Drafts against a real IMAP server — user `abgleich` in the GreenMail
+//! container.
 //!
 //! ```sh
 //! cargo test -p mail-core --test drafts_against_greenmail -- --ignored --nocapture --test-threads=1
@@ -12,7 +12,7 @@ use mail_core::{
     ComposeKind, ConnectionSettings, Core, CoreConfig, DraftContent, DraftFile, Event,
     EventListener, FolderRole, Keyring, MailProtocol, NewAccount, Result, TlsMode,
 };
-use mail_proto::{Flag, Location, AccountBackend};
+use mail_proto::{AccountBackend, Flag, Location};
 
 const USERNAME: &str = "abgleich";
 
@@ -43,7 +43,7 @@ impl EventListener for Deaf {
     fn on_event(&self, _event: Event) {}
 }
 
-/// Ein Gerät: eigener Kern, eigene Datenbank, dasselbe Postfach.
+/// One device: its own core, its own database, the same mailbox.
 struct Device {
     core: Arc<Core>,
     account_id: String,
@@ -53,7 +53,7 @@ struct Device {
 }
 
 async fn device() -> Device {
-    let dir = tempfile::tempdir().expect("Verzeichnis");
+    let dir = tempfile::tempdir().expect("directory");
     let core = Core::new(
         CoreConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
@@ -61,7 +61,7 @@ async fn device() -> Device {
         Arc::new(PocketKeyring::default()),
         Arc::new(Deaf),
     )
-    .expect("Kern");
+    .expect("core");
     let account_id = core
         .create_account(NewAccount {
             sender_name: None,
@@ -82,26 +82,26 @@ async fn device() -> Device {
             secret: "geheim".into(),
         })
         .await
-        .expect("anlegen");
-    // Der erste Entwurf legt den Ordner an, falls der Server keinen hat.
+        .expect("create");
+    // The first draft creates the folder if the server has none.
     core.save_draft("vorlauf".into(), 1, content(&account_id, "Vorlauf", "x"))
         .await
-        .expect("Vorlauf");
+        .expect("warm-up");
     core.sync_drafts(account_id.clone())
         .await
-        .expect("Vorlauf ablegen");
+        .expect("store warm-up");
     core.discard_draft("vorlauf".into())
         .await
-        .expect("Vorlauf weg");
+        .expect("warm-up gone");
     core.sync_drafts(account_id.clone())
         .await
-        .expect("Vorlauf räumen");
-    let folder = core.folders(account_id.clone()).await.expect("Ordner");
+        .expect("clean up warm-up");
+    let folder = core.folders(account_id.clone()).await.expect("folders");
     let with_role = |role: FolderRole| {
         folder
             .iter()
             .find(|folder| folder.role == role)
-            .unwrap_or_else(|| panic!("kein Ordner mit Rolle {role:?}"))
+            .unwrap_or_else(|| panic!("no folder with role {role:?}"))
             .id
             .clone()
     };
@@ -141,18 +141,21 @@ fn server() -> mail_proto::imap::ImapBackend {
     })
 }
 
-/// Was wirklich auf dem Server liegt: (UID, Flaggen, Rohfassung), nur mit
-/// diesem Betreff.
+/// What really sits on the server: (UID, flags, raw message), only with this
+/// subject.
 async fn at_server(path: &str, subject: &str) -> Vec<(String, Vec<Flag>, String)> {
     let server = server();
-    let page = server.headers(path, None, u32::MAX).await.expect("Bestand");
+    let page = server
+        .headers(path, None, u32::MAX)
+        .await
+        .expect("contents");
     let mut found = Vec::new();
     for header in page.headers {
         if header.subject == subject {
             let raw = server
                 .raw_message(path, &header.id)
                 .await
-                .expect("Rohfassung");
+                .expect("raw message");
             found.push((
                 header.id,
                 header.flags,
@@ -164,13 +167,13 @@ async fn at_server(path: &str, subject: &str) -> Vec<(String, Vec<Flag>, String)
 }
 
 fn path(folder_id: &str) -> &str {
-    folder_id.split_once('/').expect("Konto/Pfad").1
+    folder_id.split_once('/').expect("account/path").1
 }
 
 fn subject(what: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos();
     format!("{what} {now}")
 }
@@ -189,16 +192,16 @@ async fn a_draft_is_saved_replaced_and_disappears_on_send() {
             content(&g.account_id, &subject, "erste Fassung"),
         )
         .await
-        .expect("speichern");
+        .expect("save");
     g.core
         .sync_drafts(g.account_id.clone())
         .await
-        .expect("ablegen");
+        .expect("store");
     let present = at_server(folder, &subject).await;
     assert_eq!(present.len(), 1);
     assert!(
         present[0].1.contains(&Flag::Draft),
-        "ohne \\Draft: {:?}",
+        "without \\Draft: {:?}",
         present[0].1
     );
     assert!(present[0].2.contains("erste Fassung"));
@@ -210,7 +213,7 @@ async fn a_draft_is_saved_replaced_and_disappears_on_send() {
             content(&g.account_id, &subject, "zweite Fassung"),
         )
         .await
-        .expect("speichern");
+        .expect("save");
     g.core
         .attach_to_draft(
             "e".into(),
@@ -221,24 +224,24 @@ async fn a_draft_is_saved_replaced_and_disappears_on_send() {
             }],
         )
         .await
-        .expect("anhängen");
-    // Jeder Abgleich nimmt es mit, auch der eines anderen Ordners.
-    g.core.sync(g.inbox.clone()).await.expect("Abgleich");
+        .expect("attach");
+    // Every sync takes it along, even that of another folder.
+    g.core.sync(g.inbox.clone()).await.expect("sync");
     let present = at_server(folder, &subject).await;
-    assert_eq!(present.len(), 1, "ersetzt, nicht verdoppelt");
+    assert_eq!(present.len(), 1, "replaced, not doubled");
     assert!(present[0].2.contains("zweite Fassung"));
     assert!(present[0].2.contains("plan.txt"));
 
-    // Auch in der Liste genau einmal, nachdem der Ordner abgeglichen ist.
-    g.core.sync(g.drafts.clone()).await.expect("Abgleich");
-    let rows = g.core.drafts(g.drafts.clone()).await.expect("Liste");
+    // Exactly once in the list too, after the folder is synced.
+    g.core.sync(g.drafts.clone()).await.expect("sync");
+    let rows = g.core.drafts(g.drafts.clone()).await.expect("list");
     assert_eq!(rows.iter().filter(|z| z.subject == subject).count(), 1);
 
-    g.core.send_draft("e".into()).await.expect("senden");
+    g.core.send_draft("e".into()).await.expect("send");
     g.core
         .sync_drafts(g.account_id.clone())
         .await
-        .expect("räumen");
+        .expect("clean up");
     assert!(at_server(folder, &subject).await.is_empty());
     let mut arrived = Vec::new();
     for _ in 0..20 {
@@ -270,36 +273,26 @@ async fn two_devices_write_the_same_draft() {
             content(&computer.account_id, &subject, "am Rechner"),
         )
         .await
-        .expect("speichern");
+        .expect("save");
     computer
         .core
         .sync(computer.drafts.clone())
         .await
-        .expect("ablegen und sehen");
+        .expect("store and see");
 
     let find = |rows: Vec<mail_core::ThreadSummary>| {
         rows.into_iter()
             .filter(|row| row.subject == subject)
             .collect::<Vec<_>>()
     };
-    phone
-        .core
-        .sync(phone.drafts.clone())
-        .await
-        .expect("Abgleich");
-    let rows = find(
-        phone
-            .core
-            .drafts(phone.drafts.clone())
-            .await
-            .expect("Liste"),
-    );
+    phone.core.sync(phone.drafts.clone()).await.expect("sync");
+    let rows = find(phone.core.drafts(phone.drafts.clone()).await.expect("list"));
     assert_eq!(rows.len(), 1);
     let pending = phone
         .core
         .open_draft(phone.drafts.clone(), rows[0].thread_id.clone())
         .await
-        .expect("öffnen");
+        .expect("open");
     assert_eq!(pending.content.text.trim_end(), "am Rechner");
     let mut next = pending.content.clone();
     next.text = "am Telefon weiter".into();
@@ -307,52 +300,52 @@ async fn two_devices_write_the_same_draft() {
         .core
         .save_draft(pending.id.clone(), pending.state + 1, next)
         .await
-        .expect("speichern");
+        .expect("save");
     phone
         .core
         .sync_drafts(phone.account_id.clone())
         .await
-        .expect("ersetzen");
+        .expect("replace");
     let present = at_server(folder, &subject).await;
-    assert_eq!(present.len(), 1, "der fremde wurde ersetzt");
+    assert_eq!(present.len(), 1, "the foreign one was replaced");
     assert!(present[0].2.contains("am Telefon weiter"));
 
-    // Der Rechner zeigt die neue Fassung, und seine alte nicht mehr.
+    // The computer shows the new version, and no longer its old one.
     computer
         .core
         .sync(computer.drafts.clone())
         .await
-        .expect("Abgleich");
+        .expect("sync");
     let rows = find(
         computer
             .core
             .drafts(computer.drafts.clone())
             .await
-            .expect("Liste"),
+            .expect("list"),
     );
     assert_eq!(rows.len(), 1);
     let pending = computer
         .core
         .open_draft(computer.drafts.clone(), rows[0].thread_id.clone())
         .await
-        .expect("öffnen");
+        .expect("open");
     assert_eq!(pending.content.text.trim_end(), "am Telefon weiter");
 
     computer
         .core
         .discard_draft(pending.id)
         .await
-        .expect("verwerfen");
+        .expect("discard");
     computer
         .core
         .sync_drafts(computer.account_id.clone())
         .await
-        .expect("räumen");
+        .expect("clean up");
     assert!(at_server(folder, &subject).await.is_empty());
 }
 
-/// Die App stirbt, nachdem der Server die Nachricht angenommen hat und bevor
-/// sie das weiss.
+/// The app dies after the server has accepted the message and before it
+/// knows that.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn an_abort_while_saving_leaves_no_duplicates() {
@@ -362,12 +355,12 @@ async fn an_abort_while_saving_leaves_no_duplicates() {
     g.core
         .save_draft("e".into(), 1, content(&g.account_id, &subject, "Text"))
         .await
-        .expect("speichern");
+        .expect("save");
     let message_id = "entwurf.e.abbruch@rustymail";
     mail_store::Store::open(&g.dir.path().join("postfach.sqlite3"))
-        .expect("Datenbank")
+        .expect("database")
         .schedule_draft_copy("e", &g.drafts, message_id)
-        .expect("vormerken");
+        .expect("schedule");
     server()
         .append(
             folder,
@@ -380,26 +373,26 @@ async fn an_abort_while_saving_leaves_no_duplicates() {
             &[Flag::Draft],
         )
         .await
-        .expect("einlegen");
+        .expect("append");
 
     g.core
         .sync_drafts(g.account_id.clone())
         .await
-        .expect("nachholen");
+        .expect("catch up");
     let present = at_server(folder, &subject).await;
     assert_eq!(present.len(), 1);
     assert!(
         !present[0].2.contains(message_id),
-        "die abgebrochene ist weg"
+        "the aborted one is gone"
     );
-    g.core.discard_draft("e".into()).await.expect("weg");
+    g.core.discard_draft("e".into()).await.expect("gone");
     g.core
         .sync_drafts(g.account_id.clone())
         .await
-        .expect("räumen");
+        .expect("clean up");
 }
 
-/// Nach einem Umzug des Ordners zeigt dieselbe UID auf eine fremde Mail.
+/// After the folder has moved, the same UID points to a foreign mail.
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
 async fn nothing_is_deleted_on_another_uidvalidity() {
@@ -417,8 +410,8 @@ async fn nothing_is_deleted_on_another_uidvalidity() {
             &message_id,
         )
         .await
-        .expect("einlegen")
-        .expect("GreenMail findet über die Message-Id");
+        .expect("append")
+        .expect("GreenMail finds by the Message-Id");
     let reversed = Location {
         uidvalidity: location.uidvalidity.map(|value| value + 1),
         ..location.clone()
@@ -427,14 +420,14 @@ async fn nothing_is_deleted_on_another_uidvalidity() {
         !server
             .delete_permanently(folder, &reversed)
             .await
-            .expect("ablehnen")
+            .expect("refuse")
     );
     assert_eq!(at_server(folder, &subject).await.len(), 1);
     assert!(
         server
             .delete_permanently(folder, &location)
             .await
-            .expect("löschen")
+            .expect("delete")
     );
     assert!(at_server(folder, &subject).await.is_empty());
 }
