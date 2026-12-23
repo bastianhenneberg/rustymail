@@ -264,6 +264,12 @@ de = "Markiert"
 en = "Flagged"
 on = ["desktop", "android", "ios"]
 
+[answered]
+de = "Beantwortet"
+en = "Replied"
+on = ["desktop", "android", "ios"]
+note = "The arrow in a row of the list: the last message from somebody else already has a reply. Tooltip, or what the screen reader says."
+
 [filter_with_attachment]
 de = "Mit Anhang"
 en = "With attachment"

@@ -109,6 +109,21 @@ pub fn and_more_in(language: Language, count: u64) -> String {
     }
 }
 
+/// Beantwortet
+///
+/// The arrow in a row of the list: the last message from somebody else already has a reply. Tooltip, or what the screen reader says.
+pub fn answered() -> &'static str {
+    answered_in(crate::language())
+}
+
+/// [`answered`] in a given language.
+pub fn answered_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Beantwortet",
+        Language::English => "Replied",
+    }
+}
+
 /// API-Schlüssel
 pub fn api_key() -> &'static str {
     api_key_in(crate::language())

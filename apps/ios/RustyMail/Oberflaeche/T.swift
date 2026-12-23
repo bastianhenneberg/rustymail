@@ -30,6 +30,8 @@ enum T {
     static func alwaysLoadFrom(_ sender: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("always_load_from", comment: ""), sender)
     }
+    /// Beantwortet
+    static var answered: String { NSLocalizedString("answered", comment: "") }
     /// API-Schlüssel
     static var apiKey: String { NSLocalizedString("api_key", comment: "") }
     /// API-Schlüssel (sk-ant-…)
