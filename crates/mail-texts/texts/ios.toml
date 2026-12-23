@@ -1,0 +1,627 @@
+# Texts only the iOS app shows. Written by I4 (#11774) from the literals of
+# apps/ios/RustyMail at 327b5e5; German is byte for byte what stood there,
+# checked by script against that commit.
+#
+# Generated into the String Catalog `apps/ios/RustyMail/Localizable.xcstrings`
+# and its accessors `Oberflaeche/T.swift` (`T.noConversations`,
+# `T.snoozedUntilLabel(when)`). A text that another platform needs too stays
+# here until I6 moves duplicates to shared.toml.
+
+# ---------------------------------------------------------------- Mailbox
+
+[no_conversations]
+de = "Keine Gespräche"
+en = "No conversations"
+note = "The mail list is empty and no filter is set."
+
+[mailboxes]
+de = "Postfächer"
+en = "Mailboxes"
+note = "Title of the sheet with accounts and folders."
+
+[done]
+de = "Fertig"
+en = "Done"
+note = "Closes a sheet or ends selecting."
+
+[move]
+de = "Verschieben"
+en = "Move"
+note = "Menu of folders while conversations are selected."
+
+[with_attachment_a11y]
+de = "mit Anhang"
+en = "with attachment"
+note = "VoiceOver, after the names of a row with an attachment."
+
+[flagged_a11y]
+de = "markiert"
+en = "flagged"
+note = "VoiceOver, on the star of a flagged row."
+
+[subject_missing]
+de = "(ohne Betreff)"
+en = "(no subject)"
+note = "Same text as the core's no_subject; the app shows it where the core gives an empty subject."
+
+[unknown_sender]
+de = "(unbekannt)"
+en = "(unknown)"
+note = "A row that names nobody and is not a draft."
+
+[snoozed_until_label]
+de = "Schlummert bis {when}"
+en = "Snoozed until {when}"
+note = "Under the subject of a snoozed row. {when} is e.g. \"morgen 08:00\"."
+
+[choose_date]
+de = "Datum wählen …"
+en = "Pick a date …"
+note = "Last entry of the snooze menu. Desktop and Android have pick_date without the space."
+
+[day]
+de = "Tag"
+en = "Day"
+note = "Label of the date picker when snoozing to a chosen day."
+
+[mailbox_title]
+de = "Postfach"
+en = "Mailbox"
+note = "Title of the mail list before a folder is chosen."
+
+[select_all]
+de = "Alle auswählen"
+en = "Select all"
+
+[select_none]
+de = "Keine auswählen"
+en = "Select none"
+
+[syncing]
+de = "Wird abgeglichen …"
+en = "Syncing …"
+note = "Under the title of the mail list while the account syncs."
+
+[no_connection]
+de = "Keine Verbindung: {reason}"
+en = "No connection: {reason}"
+note = "Account health above the mail list."
+
+[connection_shaky]
+de = "Verbindung wacklig: {reason}"
+en = "Connection unstable: {reason}"
+note = "Account health above the mail list."
+
+[somewhere_else]
+de = "anderswo"
+en = "elsewhere"
+note = "Folder name in \"verschoben nach …\" when the folder is not known."
+
+# ---------------------------------------------------------------- Receipts after moving
+# Before I4 the app glued "1 Gespräch" and a verb; these are the whole
+# sentences, word for word what the glued German gave.
+
+[threads_archived]
+de.one = "{count:n} Gespräch archiviert"
+de.other = "{count:n} Gespräche archiviert"
+en.one = "{count:n} conversation archived"
+en.other = "{count:n} conversations archived"
+
+[threads_deleted]
+de.one = "{count:n} Gespräch gelöscht"
+de.other = "{count:n} Gespräche gelöscht"
+en.one = "{count:n} conversation deleted"
+en.other = "{count:n} conversations deleted"
+
+[threads_moved_to]
+de.one = "{count:n} Gespräch verschoben nach {folder}"
+de.other = "{count:n} Gespräche verschoben nach {folder}"
+en.one = "{count:n} conversation moved to {folder}"
+en.other = "{count:n} conversations moved to {folder}"
+
+[threads_snoozing_until]
+de.one = "{count:n} Gespräch schlummern bis {when}"
+de.other = "{count:n} Gespräche schlummern bis {when}"
+en.one = "{count:n} conversation snoozed until {when}"
+en.other = "{count:n} conversations snoozed until {when}"
+note = "After snoozing from the list. The German \"one\" form is what the app always said."
+
+[threads_snoozed_until]
+de.one = "{count:n} Gespräch schlummert bis {when}"
+de.other = "{count:n} Gespräche schlummern bis {when}"
+en.one = "{count:n} conversation snoozed until {when}"
+en.other = "{count:n} conversations snoozed until {when}"
+note = "After snoozing an open conversation (always one)."
+
+[receipt_not_undoable]
+de = "{sentence} — nicht zurücknehmbar (ohne Message-ID)"
+en = "{sentence} — cannot be undone (no Message-ID)"
+
+[receipt_some_stay]
+de.one = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"
+de.other = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"
+en.one = "{sentence} — {count:n} of them has no Message-ID and stays"
+en.other = "{sentence} — {count:n} of them have no Message-ID and stay"
+
+# ---------------------------------------------------------------- Reading
+
+[sender_unverified_images_off]
+de = "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
+en = "Sender not verified, images stay off. The mail names {sender}, but your mail server could not confirm that."
+
+[collapses_message]
+de = "Klappt die Nachricht zu"
+en = "Collapses the message"
+note = "VoiceOver hint on an expanded message."
+
+[expands_message]
+de = "Klappt die Nachricht auf"
+en = "Expands the message"
+note = "VoiceOver hint on a collapsed message."
+
+[to_names]
+de = "an {names}"
+en = "to {names}"
+note = "Under the sender of a message: the recipients, comma separated."
+
+[unread_a11y]
+de = "ungelesen"
+en = "unread"
+note = "VoiceOver, on the dot of an unread message."
+
+[you]
+de = "Du"
+en = "You"
+note = "Stands for the account itself as sender of a message."
+
+[image_with_alt]
+de = "Bild: {alt}"
+en = "Image: {alt}"
+note = "Placeholder for an image in the plain view, with its alt text."
+
+[opens_attachment]
+de = "Öffnet den Anhang"
+en = "Opens the attachment"
+note = "VoiceOver hint."
+
+[share]
+de = "Teilen"
+en = "Share"
+note = "Icon-only button next to an attachment."
+
+# ---------------------------------------------------------------- Dates
+# Patterns for DateFormatter (Unicode TR 35). Both languages use 24 hours, as
+# before; English writes the day before the month.
+
+[locale_identifier]
+de = "de_DE"
+en = "en_GB"
+note = "Not a text: the locale that formats dates and numbers in this language."
+
+[date_list_this_year]
+de = "d. MMM"
+en = "d MMM"
+note = "Date pattern: a mail in the list from this year, not today."
+
+[date_list_other_year]
+de = "dd.MM.yy"
+en = "d MMM yy"
+note = "Date pattern: a mail in the list from another year."
+
+[date_long]
+de = "d. MMMM yyyy, HH:mm"
+en = "d MMMM yyyy, HH:mm"
+note = "Date pattern: above a message."
+
+[date_quote]
+de = "dd.MM.yyyy 'um' HH:mm"
+en = "d MMM yyyy 'at' HH:mm"
+note = "Date pattern in the line above a quote: Am {date} schrieb …"
+
+[date_day_month_time]
+de = "dd.MM. HH:mm"
+en = "d MMM HH:mm"
+note = "Date pattern after the weekday of a snooze time beyond tomorrow."
+
+[date_day_heading]
+de = "EEEE, d. MMMM"
+en = "EEEE, d MMMM"
+note = "Date pattern: the day row of the timeline, this year."
+
+[date_day_heading_year]
+de = "EEEE, d. MMMM yyyy"
+en = "EEEE, d MMMM yyyy"
+note = "Date pattern: the day row of the timeline, another year."
+
+[weekday_and_date]
+de = "{weekday} {date}"
+en = "{weekday} {date}"
+note = "A snooze time beyond tomorrow: Mo 21.12. 08:00."
+
+[weekday_sun]
+de = "So"
+en = "Sun"
+
+[weekday_mon]
+de = "Mo"
+en = "Mon"
+
+[weekday_tue]
+de = "Di"
+en = "Tue"
+
+[weekday_wed]
+de = "Mi"
+en = "Wed"
+
+[weekday_thu]
+de = "Do"
+en = "Thu"
+
+[weekday_fri]
+de = "Fr"
+en = "Fri"
+
+[weekday_sat]
+de = "Sa"
+en = "Sat"
+
+# ---------------------------------------------------------------- Writing
+
+[compose_unavailable]
+de = "Schreiben geht gerade nicht"
+en = "Writing is not possible right now"
+note = "The compose screen could not open its draft."
+
+[writing_mode]
+de = "Schreibweise"
+en = "Format"
+note = "Picker in the compose menu: formatted or plain text."
+
+[plain_text_loses]
+de = "Fett, Listen, Links und Bilder gehen dabei verloren; Listen werden zu „- “, Links zu „Text <Adresse>“."
+en = "Bold, lists, links and images are lost; lists become “- ”, links become “Text <address>”."
+note = "Under the question whether to switch a draft to plain text."
+
+[did_the_mail_arrive]
+de = "Ist die Mail angekommen?"
+en = "Did the mail arrive?"
+note = "Title when the last attempt to send broke off."
+
+[yes_it_was_sent]
+de = "Ja, sie ist gesendet"
+en = "Yes, it was sent"
+
+[no_send_again]
+de = "Nein, noch einmal senden"
+en = "No, send it again"
+
+[sending_broke_off_unclear]
+de = "Beim letzten Versuch brach der Versand ab, und ob die Mail draussen ist, ist unklar. In „Gesendet“ lag sie nicht."
+en = "Sending broke off on the last attempt, and whether the mail went out is unclear. It was not in “Sent”."
+note = "Was two literals joined with +; the German is the joined text."
+
+[to_field]
+de = "An"
+en = "To"
+note = "Label of the recipient field."
+
+[view_signature]
+de = "Ansehen"
+en = "View"
+note = "Shows the signature that will be attached."
+
+[not_saved]
+de = "Nicht gesichert: {reason}"
+en = "Not saved: {reason}"
+
+[not_attached]
+de = "Nicht angehängt: {reason}"
+en = "Not attached: {reason}"
+
+# ---------------------------------------------------------------- Editor
+
+[paragraph_style]
+de = "Absatzform"
+en = "Paragraph style"
+note = "Toolbar menu: text, heading 1–3."
+
+[align_middle]
+de = "Mitte"
+en = "Centre"
+note = "Alignment menu. Desktop and Android say align_center (Zentriert)."
+
+[from_photos]
+de = "Aus Fotos"
+en = "From Photos"
+note = "Insert image: pick from the photo library."
+
+[from_files]
+de = "Aus Dateien"
+en = "From Files"
+note = "Insert image: pick a file."
+
+[hide_keyboard]
+de = "Tastatur ausblenden"
+en = "Hide keyboard"
+
+[on_a11y]
+de = "an"
+en = "on"
+note = "VoiceOver value of a toolbar button whose format is active."
+
+[off_a11y]
+de = "aus"
+en = "off"
+note = "VoiceOver value of a toolbar button whose format is not active."
+
+[set_link]
+de = "Setzen"
+en = "Set"
+note = "Confirms the link dialog."
+
+[remove_link]
+de = "Link entfernen"
+en = "Remove link"
+
+[link_without_selection]
+de = "Ohne Auswahl wird die Adresse selbst der Text."
+en = "Without a selection the address itself becomes the text."
+
+[link_unsafe]
+de = "Diesen Link kann niemand gefahrlos öffnen."
+en = "Nobody can open this link safely."
+
+[link_allowed]
+de = "Erlaubt sind Adressen mit https://, http:// oder eine Mailadresse."
+en = "Allowed are addresses with https://, http:// or a mail address."
+
+[ok]
+de = "OK"
+en = "OK"
+
+[photo]
+de = "Foto"
+en = "Photo"
+note = "File name (without .jpg) of a photo inserted into a mail."
+
+[photo_failed]
+de = "Das Foto kam nicht: {reason}"
+en = "The photo did not arrive: {reason}"
+
+[file_unreadable_reason]
+de = "Die Datei ließ sich nicht lesen: {reason}"
+en = "The file could not be read: {reason}"
+
+# ---------------------------------------------------------------- Setting up an account
+
+[signing_in_with_in_browser]
+de = "Anmeldung bei {provider} im Browser …"
+en = "Signing in with {provider} in the browser …"
+note = "{provider} is Google or Microsoft."
+
+[with_provider]
+de = "Mit {provider}"
+en = "With {provider}"
+note = "Button: sign in with Google or Microsoft."
+
+[or_with_server_and_password]
+de = "Oder mit Server und Passwort:"
+en = "Or with server and password:"
+
+[name_optional]
+de = "Name (optional)"
+en = "Name (optional)"
+note = "The sender name, when setting up an account."
+
+[user_empty_is_address]
+de = "Benutzer (leer: die Adresse)"
+en = "User (empty: the address)"
+
+[server_example_imap]
+de = "Server, z. B. imap.example.org"
+en = "Server, e.g. imap.example.org"
+
+[server_example_smtp]
+de = "Server, z. B. smtp.example.org"
+en = "Server, e.g. smtp.example.org"
+
+[starttls_instead_of_tls]
+de = "STARTTLS statt TLS"
+en = "STARTTLS instead of TLS"
+
+[checking_connection]
+de = "Prüfe die Verbindung …"
+en = "Checking the connection …"
+
+[login_page_invalid_address]
+de = "Die Anmeldeseite hat keine gültige Adresse."
+en = "The sign-in page has no valid address."
+
+# ---------------------------------------------------------------- Settings
+
+[conversation_order]
+de = "Gespräch"
+en = "Conversation"
+note = "Picker in the reading settings: oldest or newest message first."
+
+[mail_font_short]
+de = "Mailschrift"
+en = "Mail font"
+note = "Picker in the reading settings. Desktop and Android say mail_font (Schrift in Mails)."
+
+[reading_settings_explained]
+de = "Gilt für alle Konten auf diesem Gerät. Die Mailschrift gilt für Mails, die selbst keine Schrift festlegen."
+en = "Applies to all accounts on this device. The mail font applies to mails that set no font of their own."
+
+[assistant_explained]
+de = "Fasst ein Gespräch auf Knopfdruck zusammen. Ein Vorschlag, nie mehr: Er sendet und verschiebt nichts."
+en = "Summarizes a conversation at the press of a button. A suggestion, never more: it sends and moves nothing."
+
+[appearance_light_ios]
+de = "Hell"
+en = "Light"
+note = "I6: merge into shared appearance_light"
+
+[appearance_dark_ios]
+de = "Dunkel"
+en = "Dark"
+note = "I6: merge into shared appearance_dark"
+
+[appearance_system_ios]
+de = "Wie das System"
+en = "Like the system"
+note = "I6: merge into shared appearance_system"
+
+[font_sans_ios]
+de = "Serifenlos"
+en = "Sans serif"
+note = "I6: merge into shared font_sans"
+
+[font_serif_ios]
+de = "Mit Serifen"
+en = "Serif"
+note = "I6: merge into shared font_serif"
+
+[name]
+de = "Name"
+en = "Name"
+note = "Section of the account settings."
+
+[account_name]
+de = "Name des Kontos"
+en = "Account name"
+
+[sender_name]
+de = "Absendername"
+en = "Sender name"
+
+[new_mails]
+de = "Neue Mails"
+en = "New mails"
+note = "Picker in the account settings: formatted or plain text."
+
+[new_mails_format_explained]
+de = "Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen."
+en = "Applies to the next new mail. In each mail it can be changed under “More”."
+
+[import_signature]
+de = "Signatur importieren"
+en = "Import signature"
+
+[take_over_foreign_images]
+de.one = "{count:n} Bild(er) von fremden Servern übernehmen"
+de.other = "{count:n} Bild(er) von fremden Servern übernehmen"
+en.one = "Take over {count:n} image from other servers"
+en.other = "Take over {count:n} images from other servers"
+note = "Copies the images of an imported signature into the account."
+
+[signature_explained]
+de = "Steht unter neuen Mails und über dem Zitat. Tabellen aus einer importierten Signatur bleiben genau so erhalten; sie sind umrandet und nur als Ganzes zu löschen."
+en = "Stands under new mails and above the quote. Tables from an imported signature stay exactly as they are; they have a border and can only be deleted as a whole."
+
+[signed_in_via_browser]
+de = "Angemeldet über den Browser — Server und Passwort verwaltet der Anbieter."
+en = "Signed in through the browser — the provider manages server and password."
+
+[save_account]
+de = "Sichern"
+en = "Save"
+note = "Saves the account settings."
+
+[file_unreadable]
+de = "Die Datei ließ sich nicht lesen."
+en = "The file could not be read."
+
+[remove_account_explained]
+de = "Die Post bleibt beim Server. Auf diesem Gerät verschwinden Bestand, Entwürfe und das Passwort."
+en = "The mail stays on the server. On this device the stored mail, the drafts and the password disappear."
+
+# ---------------------------------------------------------------- Search
+
+[searched_on_server_done]
+de = "Auf dem Server gesucht."
+en = "Searched on the server."
+note = "Desktop and Android say searched_on_server (Auch auf dem Server gesucht.)."
+
+[not_searched]
+de = "Nicht durchsucht: {folders}"
+en = "Not searched: {folders}"
+note = "{folders} is a comma separated list."
+
+[search_prompt]
+de = "Betreff, Absender, Text"
+en = "Subject, sender, text"
+note = "Placeholder of the search field."
+
+# ---------------------------------------------------------------- App and keychain
+
+[tests_running]
+de = "Tests laufen."
+en = "Tests running."
+note = "Shown only while the unit tests host the app."
+
+[credentials_unreadable]
+de = "Zugangsdaten nicht lesbar"
+en = "Credentials not readable"
+note = "Keychain error, after „Lokaler Speicher: “."
+
+[credentials_unsavable]
+de = "Zugangsdaten nicht speicherbar"
+en = "Credentials cannot be saved"
+
+[credentials_undeletable]
+de = "Zugangsdaten nicht löschbar"
+en = "Credentials cannot be deleted"
+
+[keychain_status]
+de = "Status {status:n}"
+en = "Status {status:n}"
+note = "A keychain error the system has no text for."
+
+# ---------------------------------------------------------------- Assistant
+
+[claude_subscription_name]
+de = "Claude (Abo)"
+en = "Claude (subscription)"
+note = "Who summarizes: {who} in summarizing. Before I4 the app cut „von “ off origin_claude_subscription."
+
+[nothing_was_sent]
+de = "Es wurde nichts verschickt."
+en = "Nothing was sent."
+note = "After the core's sentence that the account has not consented."
+
+[api_key_placeholder]
+de = "API-Schlüssel (sk-ant-…)"
+en = "API key (sk-ant-…)"
+
+[key_in_keychain]
+de = "Der Schlüssel liegt im Schlüsselbund dieses iPhones, nie in der Datenbank. Die App zeigt ihn nicht wieder an."
+en = "The key is kept in this iPhone's keychain, never in the database. The app does not show it again."
+
+[no_ollama_on_iphone]
+de = "Auf dem iPhone läuft kein Ollama: Die Adresse zeigt auf einen Rechner, den das iPhone erreicht."
+en = "Ollama does not run on the iPhone: the address points to a computer the iPhone can reach."
+
+[consent_since]
+de = "{target} Eingeschaltet am {date}."
+en = "{target} Switched on on {date}."
+note = "{target} is a target_… sentence, {date} day, month, year and time."
+
+[consent_explained]
+de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
+en = "Which accounts the assistant may read mails of. It reads only when you press “Summarize” in a conversation."
+
+[ollama_has_no_model]
+de = "Dieses Ollama kennt noch kein Modell."
+en = "This Ollama has no model yet."
+
+[unexpected_app_error]
+de = "Unerwarteter Fehler in der App: {kind}"
+en = "Unexpected error in the app: {kind}"
+note = "An error that is neither the core's nor the assistant's; {kind} is the Swift type."
+
+[more_about_message]
+de = "Mehr zu dieser Nachricht"
+en = "More about this message"
+note = "VoiceOver label of the menu button on a message."
