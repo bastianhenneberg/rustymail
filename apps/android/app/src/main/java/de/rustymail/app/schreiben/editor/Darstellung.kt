@@ -44,6 +44,7 @@ internal fun darstellen(
     puffer: TextFieldBuffer,
     formtext: Formtext,
     stil: Feldstil,
+    gaps: List<IntRange> = emptyList(),
 ): Ausgabe {
     val anfaenge = formtext.zeilenanfaenge()
     val nummern = formtext.nummern()
@@ -73,6 +74,12 @@ internal fun darstellen(
             puffer.addStyle(SpanStyle(color = stil.markenfarbe), ort.ausAnfang, ort.ausAnfang + ort.markenlaenge)
         }
         laeufeDarstellen(puffer, formtext, ort, stil, bilder)
+    }
+    for (gap in gaps) {
+        val shift = orte.lastOrNull { it.anfang <= gap.first }?.nachher ?: 0
+        if (gap.last < formtext.text.length) {
+            puffer.addStyle(SpanStyle(background = stil.gapColor), gap.first + shift, gap.last + 1 + shift)
+        }
     }
     return Ausgabe(
         IntArray(zeilen) { orte[it].ausAnfang },

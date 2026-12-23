@@ -29,6 +29,8 @@ import de.rustymail.app.kern.RustKern
 import de.rustymail.app.kern.RustLauscher
 import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
+import de.rustymail.app.lesen.ReplyHandover
+import de.rustymail.app.lesen.Suggestions
 import de.rustymail.app.ui.ResourceTexts
 import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
@@ -96,6 +98,10 @@ class AppGraph(
     val quittungen = Quittungen()
 
     val bereich = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Suggested replies and folders; they outlive the conversation's screen. */
+    val suggestions = Suggestions(kern, bereich, texts)
+    val replyHandover = ReplyHandover()
 
     /** Die laufende Fassung: die Nummer des Releases, sonst der kurze Commit. */
     val version: String =

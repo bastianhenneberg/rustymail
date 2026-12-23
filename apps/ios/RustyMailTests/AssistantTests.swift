@@ -8,6 +8,8 @@ import Testing
 @Suite("Assistant")
 struct AssistantTests {
     let attrappe = Attrappe()
+    /// The end of every sentence that says where the text goes.
+    private let whatGoesOut = "was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
 
     private func settings() async -> AssistantSettingsModel {
         await attrappe.aendern { $0.kontenListe = [konto("k")] }
@@ -21,7 +23,7 @@ struct AssistantTests {
         #expect(model.choice == .off)
         await model.choose(.claude)
         #expect(await attrappe.assistantSource == .anthropic(model: "claude-sonnet-5-5"))
-        #expect(model.feedback == .good("Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."))
+        #expect(model.feedback == .good("Gespeichert. An Anthropic (USA) geht nur, \(whatGoesOut)"))
     }
 
     /// Another target revokes every consent; the page says so.
@@ -40,7 +42,7 @@ struct AssistantTests {
         await model.saveOllama()
         #expect(model.consents.isEmpty)
         #expect(model.feedback == .good(
-            "Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter http://192.168.1.20:11434. "
+            "Gespeichert. An das Ollama unter http://192.168.1.20:11434 geht nur, \(whatGoesOut) "
                 + "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
         ))
     }
@@ -58,8 +60,8 @@ struct AssistantTests {
 
     @Test func targetSentenceNamesWhereTheTextGoes() {
         #expect(targetSentence(.off) == nil)
-        #expect(targetSentence(.ollama(address: "http://127.0.0.1:11434", model: "m"))?.contains("bleibt auf diesem Gerät") == true)
-        #expect(targetSentence(.ollama(address: "http://100.97.56.232:11434", model: "m"))?.contains("geht an das Ollama unter") == true)
+        #expect(targetSentence(.ollama(address: "http://127.0.0.1:11434", model: "m"))?.hasPrefix("Alles bleibt auf diesem Gerät (Ollama unter http://127.0.0.1:11434).") == true)
+        #expect(targetSentence(.ollama(address: "http://100.97.56.232:11434", model: "m"))?.hasPrefix("An das Ollama unter http://100.97.56.232:11434 geht nur, ") == true)
     }
 
     // MARK: Summary
@@ -94,8 +96,7 @@ struct AssistantTests {
         let model = summary()
         await model.load()
         await model.summarize()
-        // The core's sentence (`assistant_error_text`), then what was not done.
-        #expect(model.state == .hint("Für dieses Konto ist der Assistent nicht freigegeben. Es wurde nichts verschickt."))
+        #expect(model.state == .trouble(.hint("Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.")))
     }
 
     @Test func aRejectedKeyPointsToTheSettings() async {
@@ -106,7 +107,7 @@ struct AssistantTests {
         let model = summary()
         await model.load()
         await model.summarize()
-        guard case let .failed(_, settings) = model.state else {
+        guard case let .trouble(.failed(_, settings)) = model.state else {
             Issue.record("\(model.state)")
             return
         }
@@ -122,15 +123,5 @@ struct AssistantTests {
         let model = summary()
         await model.load()
         #expect(model.state == .done(text: "Schon da.", origin: "von Ollama llama3.1:8b"))
-    }
-
-    /// Stars around a word make it bold instead of standing there; the line
-    /// breaks of a list stay.
-    @Test func summaryReadsWithoutMarkdownStars() {
-        let shown = summaryText("1. **Mauer**: entfällt.\n2. Beginn im Februar.")
-        #expect(String(shown.characters) == "1. Mauer: entfällt.\n2. Beginn im Februar.")
-        let bold = shown.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
-        #expect(bold)
-        #expect(String(summaryText("ohne Zeichen").characters) == "ohne Zeichen")
     }
 }

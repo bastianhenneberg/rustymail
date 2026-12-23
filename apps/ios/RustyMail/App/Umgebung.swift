@@ -14,6 +14,8 @@ final class Umgebung {
     let leiste: Leiste
     let wache: Wache
     let gesendet: Gesendetabruf
+    /// Suggested replies and folders outlive the conversation's screen.
+    let suggestions: Suggestions
 
     init(quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung, reading: ReadingPreferences) {
         self.quelle = quelle
@@ -23,6 +25,7 @@ final class Umgebung {
         leiste = Leiste(quelle: quelle)
         wache = Wache(quelle: quelle)
         gesendet = Gesendetabruf(quelle: quelle)
+        suggestions = Suggestions(quelle: quelle)
     }
 
     /// Die echte Umgebung: Daten unter „Application Support“, ausgenommen von

@@ -428,19 +428,19 @@
         }
       }
     },
-    "assistant_explained" : {
+    "assistant_accounts_hint" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fasst ein Gespräch auf Knopfdruck zusammen. Ein Vorschlag, nie mehr: Er sendet und verschiebt nichts."
+            "value" : "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Summarizes a conversation at the press of a button. A suggestion, never more: it sends and moves nothing."
+            "value" : "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”."
           }
         }
       }
@@ -458,6 +458,110 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The assistant is off."
+          }
+        }
+      }
+    },
+    "assistant_not_enabled_nothing_sent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The assistant is not switched on for this account. Nothing was sent."
+          }
+        }
+      }
+    },
+    "assistant_page_hint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
+          }
+        }
+      }
+    },
+    "assistant_settings_hint" : {
+      "comment" : "Under the entry in the settings.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zusammenfassen, Antworten und Ordner vorschlagen, Texte überarbeiten – mit Claude oder Ollama"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Summarize, suggest replies and folders, revise texts – with Claude or Ollama"
+          }
+        }
+      }
+    },
+    "assistant_target_anthropic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+          }
+        }
+      }
+    },
+    "assistant_target_ollama_remote" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An das Ollama unter %1$@ geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Ollama at %1$@ receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+          }
+        }
+      }
+    },
+    "assistant_target_ollama_this_device" : {
+      "comment" : "On the desktop: assistant_target_ollama_here (computer instead of device).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles bleibt auf diesem Gerät (Ollama unter %1$@). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything stays on this device (Ollama at %1$@). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
           }
         }
       }
@@ -990,23 +1094,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connection unstable: %1$@"
-          }
-        }
-      }
-    },
-    "consent_explained" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Which accounts the assistant may read mails of. It reads only when you press “Summarize” in a conversation."
           }
         }
       }
@@ -1663,6 +1750,23 @@
         }
       }
     },
+    "folder_suggestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordnervorschlag"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folder suggestion"
+          }
+        }
+      }
+    },
     "folders" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1745,6 +1849,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Formatted"
+          }
+        }
+      }
+    },
+    "formatting_lost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "An %1$lld Stelle geht Formatierung verloren."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "An %1$lld Stellen geht Formatierung verloren."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Formatting is lost in %1$lld place."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Formatting is lost in %1$lld places."
+                }
+              }
+            }
           }
         }
       }
@@ -1901,6 +2046,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "From Photos"
+          }
+        }
+      }
+    },
+    "gaps_to_fill" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld Lücke ausfüllen: %2$@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld Lücken ausfüllen: %2$@"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld gap to fill in: %2$@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%1$lld gaps to fill in: %2$@"
+                }
+              }
+            }
           }
         }
       }
@@ -2705,6 +2891,24 @@
         }
       }
     },
+    "move_to_folder_named" : {
+      "comment" : "Button. {name} is the folder's whole path, e.g. Kunden / Müller.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verschieben nach %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move to %1$@"
+          }
+        }
+      }
+    },
     "moved_to" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2999,6 +3203,23 @@
         }
       }
     },
+    "no_fitting_folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein passender Ordner"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No fitting folder"
+          }
+        }
+      }
+    },
     "no_flagged_in" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3012,6 +3233,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No flagged mails in %1$@"
+          }
+        }
+      }
+    },
+    "no_message_to_answer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Gespräch gibt es keine Nachricht von jemand anderem."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no message from someone else in this conversation."
+          }
+        }
+      }
+    },
+    "no_mistakes_found" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Fehler gefunden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No mistakes found."
           }
         }
       }
@@ -3046,6 +3301,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ollama does not run on the iPhone: the address points to a computer the iPhone can reach."
+          }
+        }
+      }
+    },
+    "no_own_text_yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es gibt noch keinen eigenen Text."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no text of your own yet."
           }
         }
       }
@@ -3154,20 +3426,19 @@
         }
       }
     },
-    "nothing_was_sent" : {
-      "comment" : "After the core's sentence that the account has not consented.",
+    "nothing_rephrased" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es wurde nichts verschickt."
+            "value" : "Der Text ist gleich geblieben."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nothing was sent."
+            "value" : "The text stayed the same."
           }
         }
       }
@@ -3317,6 +3588,24 @@
         }
       }
     },
+    "ollama_may_load_model" : {
+      "comment" : "Second sentence after suggesting_reply, proofreading and rephrasing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If the model is not loaded yet, Ollama loads it first; that can take a while."
+          }
+        }
+      }
+    },
     "on_a11y" : {
       "comment" : "VoiceOver value of a toolbar button whose format is active.",
       "extractionState" : "manual",
@@ -3365,6 +3654,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Only mails on this device."
+          }
+        }
+      }
+    },
+    "open_as_reply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als Antwort öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open as reply"
           }
         }
       }
@@ -3557,6 +3863,23 @@
         }
       }
     },
+    "own_text_too_long" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Text ist zu lang für den Assistenten (Zeichen: %1$lld, höchstens %2$lld)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The text is too long for the assistant (characters: %1$lld, at most %2$lld)."
+          }
+        }
+      }
+    },
     "paragraph_style" : {
       "comment" : "Toolbar menu: text, heading 1–3.",
       "extractionState" : "manual",
@@ -3727,6 +4050,42 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The port for the %1$@ is not a number between 1 and 65535."
+          }
+        }
+      }
+    },
+    "proofread" : {
+      "comment" : "Button in the compose window.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechtschreibung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proofread"
+          }
+        }
+      }
+    },
+    "proofreading" : {
+      "comment" : "{who} as in summarizing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ prüft die Rechtschreibung …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is proofreading …"
           }
         }
       }
@@ -4036,6 +4395,60 @@
         }
       }
     },
+    "rephrase" : {
+      "comment" : "Button in the compose window.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umformulieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rephrase"
+          }
+        }
+      }
+    },
+    "rephrase_how" : {
+      "comment" : "Before the five directions.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umformulieren:"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rephrase:"
+          }
+        }
+      }
+    },
+    "rephrasing" : {
+      "comment" : "{who} as in summarizing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ formuliert um …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is rephrasing …"
+          }
+        }
+      }
+    },
     "reply" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4070,6 +4483,57 @@
         }
       }
     },
+    "reply_suggestion" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antwortvorschlag"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reply suggestion"
+          }
+        }
+      }
+    },
+    "reply_suggestion_outdated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A new message has arrived in the conversation. Please ask for a suggestion again."
+          }
+        }
+      }
+    },
+    "reply_suggestion_ready" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The suggestion is ready. It becomes a draft; it is sent only when you press “Send”."
+          }
+        }
+      }
+    },
     "retry" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4083,6 +4547,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try again"
+          }
+        }
+      }
+    },
+    "revision_applied" : {
+      "comment" : "Shown for a moment after a revision, with the button Undo.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übernommen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Applied"
           }
         }
       }
@@ -4349,6 +4831,23 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "selection_not_own_text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only quote or signature is selected. The assistant changes only your own text."
           }
         }
       }
@@ -4978,13 +5477,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
+            "value" : "Welches Modell der Assistent benutzt. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Which model reads the mails. Without a source RustyMail is a mail client without an assistant."
+            "value" : "Which model the assistant uses. Without a source RustyMail is a mail client without an assistant."
           }
         }
       }
@@ -5071,6 +5570,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "(no subject)"
+          }
+        }
+      }
+    },
+    "suggest_folder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordner vorschlagen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggest folder"
+          }
+        }
+      }
+    },
+    "suggest_reply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antwort vorschlagen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggest reply"
+          }
+        }
+      }
+    },
+    "suggesting_folder" : {
+      "comment" : "{who} as in summarizing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ sucht einen passenden Ordner …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is looking for a fitting folder …"
+          }
+        }
+      }
+    },
+    "suggesting_reply" : {
+      "comment" : "{who} as in summarizing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ schreibt einen Antwortvorschlag …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is writing a reply suggestion …"
           }
         }
       }
@@ -5238,75 +5807,6 @@
         }
       }
     },
-    "target_anthropic" : {
-      "comment" : "The apps glued this from a START constant; it is one sentence now.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The text of the mails you have summarized goes to Anthropic (USA)."
-          }
-        }
-      }
-    },
-    "target_ollama_remote" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter %1$@."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The text of the mails you have summarized goes to the Ollama at %1$@."
-          }
-        }
-      }
-    },
-    "target_ollama_this_device" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät (Ollama unter %1$@)."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The text of the mails you have summarized stays on this device (Ollama at %1$@)."
-          }
-        }
-      }
-    },
-    "target_subscription" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The text of the mails you have summarized goes through your installed claude to Anthropic (USA), billed through your subscription."
-          }
-        }
-      }
-    },
     "tests_running" : {
       "comment" : "Shown only while the unit tests host the app.",
       "extractionState" : "manual",
@@ -5338,6 +5838,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Text"
+          }
+        }
+      }
+    },
+    "text_after" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After"
+          }
+        }
+      }
+    },
+    "text_before" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bisher"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Before"
+          }
+        }
+      }
+    },
+    "text_changed_since" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The text has changed since the request. Nothing was put in."
           }
         }
       }
@@ -5642,6 +6193,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tomorrow morning"
+          }
+        }
+      }
+    },
+    "tone_clearer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "klarer"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "clearer"
+          }
+        }
+      }
+    },
+    "tone_friendlier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "freundlicher"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "friendlier"
+          }
+        }
+      }
+    },
+    "tone_more_casual" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "lockerer"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "more casual"
+          }
+        }
+      }
+    },
+    "tone_more_formal" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "förmlicher"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "more formal"
+          }
+        }
+      }
+    },
+    "tone_shorter" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "kürzer"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "shorter"
           }
         }
       }

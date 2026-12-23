@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
+import de.rustymail.app.lesen.SuggestedReply
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
@@ -57,6 +58,17 @@ data class SchreibenZustand(
     val nurTextFragen: Boolean = false,
     /** What goes with the mail, as the core holds it for the draft. */
     val attachments: List<AttachmentInfo> = emptyList(),
+    /** The text is a suggested reply by this source, until closed. */
+    val suggestedBy: String? = null,
+    /** Gaps in the plain text; the formatted editor knows its own. */
+    val plainGaps: List<IntRange> = emptyList(),
+    /** A revision was just adopted and nothing has changed since: it can be taken back at once. */
+    val revision: Revision? = null,
+)
+
+/** An adopted revision. [plainBefore]: the text before, in „Nur Text“; the editor has its own undo. */
+data class Revision(
+    val plainBefore: String?,
 )
 
 /**
@@ -77,9 +89,34 @@ class SchreibenViewModel(
     private val nachher: CoroutineScope,
     private val texts: Texts,
     private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
+    /** The form opens with this suggestion above signature and quote. */
+    suggested: SuggestedReply? = null,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(SchreibenZustand())
     val zustand: StateFlow<SchreibenZustand> = zustandFluss.asStateFlow()
+
+    /** The draft for the assistant. It reads and replaces text, nothing else. */
+    internal val draft =
+        object : WritingDraft {
+            override val accountId get() = zustandFluss.value.inhalt?.accountId
+
+            override fun document() =
+                zustandFluss.value.let { it.editor?.dokument() ?: hilfe.ausText(it.inhalt?.text.orEmpty()) }
+
+            // The plain field does not tell its selection: always the whole own text.
+            override fun selection() = zustandFluss.value.editor?.selection()
+
+            override fun replace(document: ComposeDocument) {
+                val editor = zustandFluss.value.editor
+                val before =
+                    zustandFluss.value.inhalt
+                        ?.text
+                        .orEmpty()
+                if (editor != null) editor.revise(document) else plainText(revisedPlainText(before, document, hilfe))
+                zustandFluss.update { it.copy(revision = Revision(before.takeIf { editor == null })) }
+            }
+        }
+    val writing = WritingAssistant(quelle, viewModelScope, texts, hilfe, draft)
 
     private var entwurfId: String? = null
     private var stand = 0L
@@ -128,6 +165,7 @@ class SchreibenViewModel(
                                 editor = dokument?.let { d -> neuerEditor(d, emptyList()) },
                             )
                         }
+                        suggested?.let(::adoptSuggestion)
                         if (vorlage.htmlSignature) signaturLaden(kern, vorlage.accountId)
                     }
 
@@ -143,6 +181,7 @@ class SchreibenViewModel(
                                 fortgesetzt = true,
                                 attachments = entwurf.attachments,
                                 editor = entwurf.content.document?.let { d -> neuerEditor(d, entwurf.images) },
+                                plainGaps = plainGaps(entwurf.content.text, hilfe),
                             )
                         }
                         signaturLaden(kern, entwurf.content.accountId)
@@ -173,12 +212,61 @@ class SchreibenViewModel(
     private fun neuerEditor(
         dokument: ComposeDocument,
         bilder: List<ComposeImage>,
-    ) = Schreibeditor(dokument, bilder, beiAenderung = ::spaeterSichern, verweisPruefen = hilfe::verweis)
+    ) = Schreibeditor(
+        dokument,
+        bilder,
+        beiAenderung = {
+            revisionShown()
+            spaeterSichern()
+        },
+        verweisPruefen = hilfe::verweis,
+        gapsOf = hilfe::documentGaps,
+    )
+
+    /** An ordinary change: it is saved with the draft and can be undone. */
+    private fun adoptSuggestion(reply: SuggestedReply) {
+        val editor = zustandFluss.value.editor
+        if (editor != null) {
+            editor.insertAtTop(hilfe.ausText(reply.text))
+        } else {
+            plainText(
+                reply.text +
+                    zustandFluss.value.inhalt
+                        ?.text
+                        .orEmpty(),
+            )
+        }
+        zustandFluss.update { it.copy(suggestedBy = reply.origin) }
+    }
+
+    private fun plainText(text: String) = aendern { it.copy(text = text) }
+
+    fun closeSuggestionLabel() = zustandFluss.update { it.copy(suggestedBy = null) }
+
+    /** „Rückgängig“ right after „Übernehmen“. */
+    fun undoRevision() {
+        val revision = zustandFluss.value.revision ?: return
+        if (revision.plainBefore == null) {
+            zustandFluss.value.editor?.rueckgaengig()
+        } else {
+            plainText(revision.plainBefore)
+        }
+        revisionShown()
+    }
+
+    fun revisionShown() = zustandFluss.update { it.copy(revision = null) }
 
     /** Kopffelder und, bei „Nur Text“, der Text. Der formatierte Text steht im Editor. */
     fun aendern(aenderung: (DraftContent) -> DraftContent) {
         val inhalt = zustandFluss.value.inhalt ?: return
-        zustandFluss.update { it.copy(inhalt = aenderung(inhalt), meldung = null) }
+        val neu = aenderung(inhalt)
+        zustandFluss.update {
+            if (neu.text == inhalt.text) {
+                it.copy(inhalt = neu, meldung = null)
+            } else {
+                it.copy(inhalt = neu, meldung = null, plainGaps = plainGaps(neu.text, hilfe), revision = null)
+            }
+        }
         spaeterSichern()
     }
 
@@ -217,7 +305,14 @@ class SchreibenViewModel(
 
     private fun nurTextWerden(editor: Schreibeditor) {
         val text = hilfe.alsText(editor.dokument())
-        zustandFluss.update { it.copy(inhalt = it.inhalt?.copy(text = text), editor = null) }
+        zustandFluss.update {
+            it.copy(
+                inhalt = it.inhalt?.copy(text = text),
+                editor = null,
+                plainGaps = plainGaps(text, hilfe),
+                revision = null,
+            )
+        }
         spaeterSichern()
     }
 

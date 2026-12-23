@@ -81,7 +81,10 @@ class AssistantViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(AssistantSource.Anthropic("claude-sonnet-5-5"), stored)
             assertEquals(
-                "Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
+                "Gespeichert. An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim " +
+                    "Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim " +
+                    "Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein " +
+                    "eigener Entwurfstext.",
                 page.state.value.feedback
                     ?.text,
             )

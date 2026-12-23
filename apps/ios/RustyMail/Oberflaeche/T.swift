@@ -56,10 +56,26 @@ enum T {
     static var archive: String { NSLocalizedString("archive", comment: "") }
     /// Assistent
     static var assistant: String { NSLocalizedString("assistant", comment: "") }
-    /// Fasst ein Gespräch auf Knopfdruck zusammen. Ein Vorschlag, nie mehr: Er sendet und verschiebt nichts.
-    static var assistantExplained: String { NSLocalizedString("assistant_explained", comment: "") }
+    /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+    static var assistantAccountsHint: String { NSLocalizedString("assistant_accounts_hint", comment: "") }
     /// Der Assistent ist aus.
     static var assistantIsOff: String { NSLocalizedString("assistant_is_off", comment: "") }
+    /// Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.
+    static var assistantNotEnabledNothingSent: String { NSLocalizedString("assistant_not_enabled_nothing_sent", comment: "") }
+    /// Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
+    static var assistantPageHint: String { NSLocalizedString("assistant_page_hint", comment: "") }
+    /// Zusammenfassen, Antworten und Ordner vorschlagen, Texte überarbeiten – mit Claude oder Ollama
+    static var assistantSettingsHint: String { NSLocalizedString("assistant_settings_hint", comment: "") }
+    /// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    static var assistantTargetAnthropic: String { NSLocalizedString("assistant_target_anthropic", comment: "") }
+    /// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    static func assistantTargetOllamaRemote(_ address: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("assistant_target_ollama_remote", comment: ""), address)
+    }
+    /// Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    static func assistantTargetOllamaThisDevice(_ address: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("assistant_target_ollama_this_device", comment: ""), address)
+    }
     /// Anhängen
     static var attach: String { NSLocalizedString("attach", comment: "") }
     /// Signatur anhängen
@@ -124,8 +140,6 @@ enum T {
     static func connectionShaky(_ reason: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("connection_shaky", comment: ""), reason)
     }
-    /// Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.
-    static var consentExplained: String { NSLocalizedString("consent_explained", comment: "") }
     /// {target} Eingeschaltet am {date}.
     static func consentSince(_ target: String, _ date: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("consent_since", comment: ""), target, date)
@@ -204,6 +218,8 @@ enum T {
     static var flag: String { NSLocalizedString("flag", comment: "") }
     /// markiert
     static var flaggedA11y: String { NSLocalizedString("flagged_a11y", comment: "") }
+    /// Ordnervorschlag
+    static var folderSuggestion: String { NSLocalizedString("folder_suggestion", comment: "") }
     /// Ordner
     static var folders: String { NSLocalizedString("folders", comment: "") }
     /// Serifenlos
@@ -214,6 +230,10 @@ enum T {
     static var fontSize: String { NSLocalizedString("font_size", comment: "") }
     /// Formatiert
     static var formatted: String { NSLocalizedString("formatted", comment: "") }
+    /// An {count} Stelle geht Formatierung verloren. / An {count} Stellen geht Formatierung verloren.
+    static func formattingLost(_ count: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("formatting_lost", comment: ""), count)
+    }
     /// Weiterleiten
     static var forward: String { NSLocalizedString("forward", comment: "") }
     /// Kopie: {cc}
@@ -242,6 +262,10 @@ enum T {
     static var fromFiles: String { NSLocalizedString("from_files", comment: "") }
     /// Aus Fotos
     static var fromPhotos: String { NSLocalizedString("from_photos", comment: "") }
+    /// {count} Lücke ausfüllen: {gaps} / {count} Lücken ausfüllen: {gaps}
+    static func gapsToFill(_ count: Int, _ gaps: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("gaps_to_fill", comment: ""), count, gaps)
+    }
     /// Überschrift 1
     static var heading1: String { NSLocalizedString("heading_1", comment: "") }
     /// Überschrift 2
@@ -342,6 +366,10 @@ enum T {
     static var move: String { NSLocalizedString("move", comment: "") }
     /// Verschieben nach
     static var moveTo: String { NSLocalizedString("move_to", comment: "") }
+    /// Verschieben nach {name}
+    static func moveToFolderNamed(_ name: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("move_to_folder_named", comment: ""), name)
+    }
     /// verschoben nach {folder}
     static func movedTo(_ folder: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("moved_to", comment: ""), folder)
@@ -382,14 +410,22 @@ enum T {
     }
     /// Keine Gespräche
     static var noConversations: String { NSLocalizedString("no_conversations", comment: "") }
+    /// Kein passender Ordner
+    static var noFittingFolder: String { NSLocalizedString("no_fitting_folder", comment: "") }
     /// Keine markierten Mails in {folder}
     static func noFlaggedIn(_ folder: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("no_flagged_in", comment: ""), folder)
     }
+    /// Im Gespräch gibt es keine Nachricht von jemand anderem.
+    static var noMessageToAnswer: String { NSLocalizedString("no_message_to_answer", comment: "") }
+    /// Keine Fehler gefunden.
+    static var noMistakesFound: String { NSLocalizedString("no_mistakes_found", comment: "") }
     /// Keine älteren Mails in diesem Ordner.
     static var noOlderMails: String { NSLocalizedString("no_older_mails", comment: "") }
     /// Auf dem iPhone läuft kein Ollama: Die Adresse zeigt auf einen Rechner, den das iPhone erreicht.
     static var noOllamaOnIphone: String { NSLocalizedString("no_ollama_on_iphone", comment: "") }
+    /// Es gibt noch keinen eigenen Text.
+    static var noOwnTextYet: String { NSLocalizedString("no_own_text_yet", comment: "") }
     /// Nein, noch einmal senden
     static var noSendAgain: String { NSLocalizedString("no_send_again", comment: "") }
     /// Keine ungelesenen Mails in {folder}
@@ -412,8 +448,8 @@ enum T {
     static func notSearched(_ folders: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("not_searched", comment: ""), folders)
     }
-    /// Es wurde nichts verschickt.
-    static var nothingWasSent: String { NSLocalizedString("nothing_was_sent", comment: "") }
+    /// Der Text ist gleich geblieben.
+    static var nothingRephrased: String { NSLocalizedString("nothing_rephrased", comment: "") }
     /// Nummerierte Liste
     static var numberedList: String { NSLocalizedString("numbered_list", comment: "") }
     /// Aus
@@ -430,12 +466,16 @@ enum T {
     }
     /// Dieses Ollama kennt noch kein Modell.
     static var ollamaHasNoModel: String { NSLocalizedString("ollama_has_no_model", comment: "") }
+    /// Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern.
+    static var ollamaMayLoadModel: String { NSLocalizedString("ollama_may_load_model", comment: "") }
     /// an
     static var onA11y: String { NSLocalizedString("on_a11y", comment: "") }
     /// Noch einmal
     static var onceMore: String { NSLocalizedString("once_more", comment: "") }
     /// Nur Mails auf diesem Gerät.
     static var onlyMailsOnDevice: String { NSLocalizedString("only_mails_on_device", comment: "") }
+    /// Als Antwort öffnen
+    static var openAsReply: String { NSLocalizedString("open_as_reply", comment: "") }
     /// Im Browser öffnen
     static var openInBrowser: String { NSLocalizedString("open_in_browser", comment: "") }
     /// Verweis öffnen?
@@ -460,6 +500,10 @@ enum T {
     static var outgoing: String { NSLocalizedString("outgoing", comment: "") }
     /// Postausgang (SMTP)
     static var outgoingSmtp: String { NSLocalizedString("outgoing_smtp", comment: "") }
+    /// Der Text ist zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}).
+    static func ownTextTooLong(_ chars: Int, _ limit: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("own_text_too_long", comment: ""), chars, limit)
+    }
     /// Absatzform
     static var paragraphStyle: String { NSLocalizedString("paragraph_style", comment: "") }
     /// Passwort
@@ -483,6 +527,12 @@ enum T {
     /// Der Port für den {which} ist keine Zahl zwischen 1 und 65535.
     static func portNotANumber(_ which: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("port_not_a_number", comment: ""), which)
+    }
+    /// Rechtschreibung
+    static var proofread: String { NSLocalizedString("proofread", comment: "") }
+    /// {who} prüft die Rechtschreibung …
+    static func proofreading(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("proofreading", comment: ""), who)
     }
     /// Protokoll
     static var `protocol`: String { NSLocalizedString("protocol", comment: "") }
@@ -526,12 +576,28 @@ enum T {
     }
     /// Link entfernen
     static var removeLink: String { NSLocalizedString("remove_link", comment: "") }
+    /// Umformulieren
+    static var rephrase: String { NSLocalizedString("rephrase", comment: "") }
+    /// Umformulieren:
+    static var rephraseHow: String { NSLocalizedString("rephrase_how", comment: "") }
+    /// {who} formuliert um …
+    static func rephrasing(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("rephrasing", comment: ""), who)
+    }
     /// Antworten
     static var reply: String { NSLocalizedString("reply", comment: "") }
     /// Allen antworten
     static var replyAll: String { NSLocalizedString("reply_all", comment: "") }
+    /// Antwortvorschlag
+    static var replySuggestion: String { NSLocalizedString("reply_suggestion", comment: "") }
+    /// Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.
+    static var replySuggestionOutdated: String { NSLocalizedString("reply_suggestion_outdated", comment: "") }
+    /// Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.
+    static var replySuggestionReady: String { NSLocalizedString("reply_suggestion_ready", comment: "") }
     /// Erneut versuchen
     static var retry: String { NSLocalizedString("retry", comment: "") }
+    /// Übernommen
+    static var revisionApplied: String { NSLocalizedString("revision_applied", comment: "") }
     /// Speichern
     static var save: String { NSLocalizedString("save", comment: "") }
     /// Sichern
@@ -564,6 +630,8 @@ enum T {
     static func selectedCount(_ count: Int) -> String {
         String.localizedStringWithFormat(NSLocalizedString("selected_count", comment: ""), count)
     }
+    /// Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text.
+    static var selectionNotOwnText: String { NSLocalizedString("selection_not_own_text", comment: "") }
     /// Senden
     static var send: String { NSLocalizedString("send", comment: "") }
     /// Absendername
@@ -646,7 +714,7 @@ enum T {
     static var sortThisFolder: String { NSLocalizedString("sort_this_folder", comment: "") }
     /// Quelle
     static var source: String { NSLocalizedString("source", comment: "") }
-    /// Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.
+    /// Welches Modell der Assistent benutzt. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.
     static var sourceExplained: String { NSLocalizedString("source_explained", comment: "") }
     /// STARTTLS statt TLS
     static var starttlsInsteadOfTls: String { NSLocalizedString("starttls_instead_of_tls", comment: "") }
@@ -658,6 +726,18 @@ enum T {
     static var subject: String { NSLocalizedString("subject", comment: "") }
     /// (ohne Betreff)
     static var subjectMissing: String { NSLocalizedString("subject_missing", comment: "") }
+    /// Ordner vorschlagen
+    static var suggestFolder: String { NSLocalizedString("suggest_folder", comment: "") }
+    /// Antwort vorschlagen
+    static var suggestReply: String { NSLocalizedString("suggest_reply", comment: "") }
+    /// {who} sucht einen passenden Ordner …
+    static func suggestingFolder(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("suggesting_folder", comment: ""), who)
+    }
+    /// {who} schreibt einen Antwortvorschlag …
+    static func suggestingReply(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("suggesting_reply", comment: ""), who)
+    }
     /// Vorschlag {origin} · bitte prüfen
     static func suggestionCheck(_ origin: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("suggestion_check", comment: ""), origin)
@@ -682,22 +762,16 @@ enum T {
     static func takeOverForeignImages(_ count: Int) -> String {
         String.localizedStringWithFormat(NSLocalizedString("take_over_foreign_images", comment: ""), count)
     }
-    /// Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).
-    static var targetAnthropic: String { NSLocalizedString("target_anthropic", comment: "") }
-    /// Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter {address}.
-    static func targetOllamaRemote(_ address: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("target_ollama_remote", comment: ""), address)
-    }
-    /// Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät (Ollama unter {address}).
-    static func targetOllamaThisDevice(_ address: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("target_ollama_this_device", comment: ""), address)
-    }
-    /// Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo.
-    static var targetSubscription: String { NSLocalizedString("target_subscription", comment: "") }
     /// Tests laufen.
     static var testsRunning: String { NSLocalizedString("tests_running", comment: "") }
     /// Text
     static var text: String { NSLocalizedString("text", comment: "") }
+    /// Neu
+    static var textAfter: String { NSLocalizedString("text_after", comment: "") }
+    /// Bisher
+    static var textBefore: String { NSLocalizedString("text_before", comment: "") }
+    /// Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt.
+    static var textChangedSince: String { NSLocalizedString("text_changed_since", comment: "") }
     /// Textfarbe
     static var textColor: String { NSLocalizedString("text_color", comment: "") }
     /// Heute Abend
@@ -734,6 +808,16 @@ enum T {
     }
     /// Morgen früh
     static var tomorrowMorning: String { NSLocalizedString("tomorrow_morning", comment: "") }
+    /// klarer
+    static var toneClearer: String { NSLocalizedString("tone_clearer", comment: "") }
+    /// freundlicher
+    static var toneFriendlier: String { NSLocalizedString("tone_friendlier", comment: "") }
+    /// lockerer
+    static var toneMoreCasual: String { NSLocalizedString("tone_more_casual", comment: "") }
+    /// förmlicher
+    static var toneMoreFormal: String { NSLocalizedString("tone_more_formal", comment: "") }
+    /// kürzer
+    static var toneShorter: String { NSLocalizedString("tone_shorter", comment: "") }
     /// Als gesendet behandelt.
     static var treatedAsSent: String { NSLocalizedString("treated_as_sent", comment: "") }
     /// Unterstrichen

@@ -1157,11 +1157,6 @@ de = "Assistent"
 en = "Assistant"
 on = ["desktop", "android", "ios"]
 
-[settings_assistant]
-de = "Einstellungen → Assistent"
-en = "Settings → Assistant"
-on = ["desktop", "ios"]
-
 [summarize]
 de = "Zusammenfassen"
 en = "Summarize"
@@ -1237,32 +1232,6 @@ de = "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Ko
 en = "If you switch to another target, you have to switch the assistant on again for each account."
 on = ["desktop", "ios"]
 
-[source_explained]
-de = "Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
-en = "Which model reads the mails. Without a source RustyMail is a mail client without an assistant."
-on = ["desktop", "ios"]
-
-[target_anthropic]
-de = "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."
-en = "The text of the mails you have summarized goes to Anthropic (USA)."
-on = ["desktop", "android", "ios"]
-note = "The apps glued this from a START constant; it is one sentence now."
-
-[target_subscription]
-de = "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo."
-en = "The text of the mails you have summarized goes through your installed claude to Anthropic (USA), billed through your subscription."
-on = ["desktop", "ios"]
-
-[target_ollama_remote]
-de = "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter {address}."
-en = "The text of the mails you have summarized goes to the Ollama at {address}."
-on = ["desktop", "android", "ios"]
-
-[target_ollama_this_device]
-de = "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät (Ollama unter {address})."
-en = "The text of the mails you have summarized stays on this device (Ollama at {address})."
-on = ["android", "ios"]
-
 [origin_claude]
 de = "von Claude"
 en = "by Claude"
@@ -1288,11 +1257,6 @@ note = "{who} is Claude, Claude (Abo) or Ollama <model> — the apps stripped �
 de = "{who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
 en = "{who} is summarizing … If the model is not loaded yet, Ollama loads it first; that can take a while."
 on = ["desktop", "android", "ios"]
-
-[suggestion_check]
-de = "Vorschlag {origin} · bitte prüfen"
-en = "Suggestion {origin} · please check"
-on = ["desktop", "ios"]
 
 [claude_no_api_key]
 de = "Für Claude ist noch kein API-Schlüssel hinterlegt."
@@ -1365,3 +1329,241 @@ en.one = "{sentence} — {count:n} of them has no Message-ID and stays"
 en.other = "{sentence} — {count:n} of them have no Message-ID and stay"
 on = ["android", "ios"]
 note = "{sentence} is e.g. „2 Gespräche gelöscht“. Undo would bring back all but these."
+
+# ---------------------------------------------------------------- Assistant on all three (A3)
+
+[assistant_not_enabled_nothing_sent]
+de = "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+en = "The assistant is not switched on for this account. Nothing was sent."
+on = ["desktop", "android", "ios"]
+
+[suggest_reply]
+de = "Antwort vorschlagen"
+en = "Suggest reply"
+on = ["desktop", "android", "ios"]
+
+[no_message_to_answer]
+de = "Im Gespräch gibt es keine Nachricht von jemand anderem."
+en = "There is no message from someone else in this conversation."
+on = ["desktop", "android", "ios"]
+
+[suggesting_reply]
+de = "{who} schreibt einen Antwortvorschlag …"
+en = "{who} is writing a reply suggestion …"
+on = ["desktop", "android", "ios"]
+note = "{who} as in summarizing."
+
+[ollama_may_load_model]
+de = "Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
+en = "If the model is not loaded yet, Ollama loads it first; that can take a while."
+on = ["desktop", "android", "ios"]
+note = "Second sentence after suggesting_reply, proofreading and rephrasing."
+
+[reply_suggestion]
+de = "Antwortvorschlag"
+en = "Reply suggestion"
+on = ["desktop", "android", "ios"]
+
+[reply_suggestion_ready]
+de = "Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst."
+en = "The suggestion is ready. It becomes a draft; it is sent only when you press “Send”."
+on = ["desktop", "android", "ios"]
+
+[open_as_reply]
+de = "Als Antwort öffnen"
+en = "Open as reply"
+on = ["desktop", "android", "ios"]
+
+[reply_suggestion_outdated]
+de = "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen."
+en = "A new message has arrived in the conversation. Please ask for a suggestion again."
+on = ["desktop", "android", "ios"]
+
+[suggest_folder]
+de = "Ordner vorschlagen"
+en = "Suggest folder"
+on = ["desktop", "android", "ios"]
+
+[suggesting_folder]
+de = "{who} sucht einen passenden Ordner …"
+en = "{who} is looking for a fitting folder …"
+on = ["desktop", "android", "ios"]
+note = "{who} as in summarizing."
+
+[folder_suggestion]
+de = "Ordnervorschlag"
+en = "Folder suggestion"
+on = ["desktop", "android", "ios"]
+
+[no_fitting_folder]
+de = "Kein passender Ordner"
+en = "No fitting folder"
+on = ["desktop", "android", "ios"]
+
+[move_to_folder_named]
+de = "Verschieben nach {name}"
+en = "Move to {name}"
+on = ["desktop", "android", "ios"]
+note = "Button. {name} is the folder's whole path, e.g. Kunden / Müller."
+
+[gaps_to_fill]
+de.one = "{count:n} Lücke ausfüllen: {gaps}"
+de.other = "{count:n} Lücken ausfüllen: {gaps}"
+en.one = "{count:n} gap to fill in: {gaps}"
+en.other = "{count:n} gaps to fill in: {gaps}"
+on = ["desktop", "android", "ios"]
+
+[proofread]
+de = "Rechtschreibung"
+en = "Proofread"
+on = ["desktop", "android", "ios"]
+note = "Button in the compose window."
+
+[rephrase]
+de = "Umformulieren"
+en = "Rephrase"
+on = ["desktop", "android", "ios"]
+note = "Button in the compose window."
+
+[rephrase_how]
+de = "Umformulieren:"
+en = "Rephrase:"
+on = ["desktop", "android", "ios"]
+note = "Before the five directions."
+
+[tone_shorter]
+de = "kürzer"
+en = "shorter"
+on = ["desktop", "android", "ios"]
+
+[tone_friendlier]
+de = "freundlicher"
+en = "friendlier"
+on = ["desktop", "android", "ios"]
+
+[tone_more_formal]
+de = "förmlicher"
+en = "more formal"
+on = ["desktop", "android", "ios"]
+
+[tone_more_casual]
+de = "lockerer"
+en = "more casual"
+on = ["desktop", "android", "ios"]
+
+[tone_clearer]
+de = "klarer"
+en = "clearer"
+on = ["desktop", "android", "ios"]
+
+[proofreading]
+de = "{who} prüft die Rechtschreibung …"
+en = "{who} is proofreading …"
+on = ["desktop", "android", "ios"]
+note = "{who} as in summarizing."
+
+[rephrasing]
+de = "{who} formuliert um …"
+en = "{who} is rephrasing …"
+on = ["desktop", "android", "ios"]
+note = "{who} as in summarizing."
+
+[no_mistakes_found]
+de = "Keine Fehler gefunden."
+en = "No mistakes found."
+on = ["desktop", "android", "ios"]
+
+[nothing_rephrased]
+de = "Der Text ist gleich geblieben."
+en = "The text stayed the same."
+on = ["desktop", "android", "ios"]
+
+[text_before]
+de = "Bisher"
+en = "Before"
+on = ["desktop", "android", "ios"]
+
+[text_after]
+de = "Neu"
+en = "After"
+on = ["desktop", "android", "ios"]
+
+[formatting_lost]
+de.one = "An {count:n} Stelle geht Formatierung verloren."
+de.other = "An {count:n} Stellen geht Formatierung verloren."
+en.one = "Formatting is lost in {count:n} place."
+en.other = "Formatting is lost in {count:n} places."
+on = ["desktop", "android", "ios"]
+
+[text_changed_since]
+de = "Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt."
+en = "The text has changed since the request. Nothing was put in."
+on = ["desktop", "android", "ios"]
+
+[no_own_text_yet]
+de = "Es gibt noch keinen eigenen Text."
+en = "There is no text of your own yet."
+on = ["desktop", "android", "ios"]
+
+[selection_not_own_text]
+de = "Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text."
+en = "Only quote or signature is selected. The assistant changes only your own text."
+on = ["desktop", "android", "ios"]
+
+[own_text_too_long]
+de = "Der Text ist zu lang für den Assistenten (Zeichen: {chars:n}, höchstens {limit:n})."
+en = "The text is too long for the assistant (characters: {chars:n}, at most {limit:n})."
+on = ["desktop", "android", "ios"]
+
+[assistant_page_hint]
+de = "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
+on = ["desktop", "android", "ios"]
+
+[assistant_accounts_hint]
+de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
+en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”."
+on = ["desktop", "android", "ios"]
+
+[assistant_target_anthropic]
+de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+on = ["desktop", "android", "ios"]
+
+[assistant_target_ollama_remote]
+de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+on = ["desktop", "android", "ios"]
+
+[assistant_target_ollama_this_device]
+de = "Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Everything stays on this device (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+on = ["android", "ios"]
+note = "On the desktop: assistant_target_ollama_here (computer instead of device)."
+
+[settings_assistant]
+de = "Einstellungen → Assistent"
+en = "Settings → Assistant"
+on = ["desktop", "ios"]
+
+[suggestion_check]
+de = "Vorschlag {origin} · bitte prüfen"
+en = "Suggestion {origin} · please check"
+on = ["desktop", "android", "ios"]
+
+[source_explained]
+de = "Welches Modell der Assistent benutzt. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
+en = "Which model the assistant uses. Without a source RustyMail is a mail client without an assistant."
+on = ["desktop", "android", "ios"]
+
+[assistant_settings_hint]
+de = "Zusammenfassen, Antworten und Ordner vorschlagen, Texte überarbeiten – mit Claude oder Ollama"
+en = "Summarize, suggest replies and folders, revise texts – with Claude or Ollama"
+on = ["android", "ios"]
+note = "Under the entry in the settings."
+
+[revision_applied]
+de = "Übernommen"
+en = "Applied"
+on = ["android", "ios"]
+note = "Shown for a moment after a revision, with the button Undo."

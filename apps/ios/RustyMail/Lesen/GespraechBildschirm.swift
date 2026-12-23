@@ -51,6 +51,7 @@ struct GespraechBildschirm: View {
                     .accessibilityIdentifier("betreff")
                 SummaryCard(model: summary) { app.oeffnen(.assistant) }
                     .id("summary")
+                suggestionCards
                 ForEach(entries) { entry in
                     let above = entry.id != entries.first?.id
                     let below = entry.id != entries.last?.id
@@ -79,6 +80,8 @@ struct GespraechBildschirm: View {
             let shown = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
             guard !laedt, !jumped, let target = scrollTarget(modell.nachrichten, shown) else { return }
             jumped = true
+            // A suggestion that waits here stands at the top and is not rolled past.
+            guard umgebung.suggestions.shown[place] == nil else { return }
             jumpTarget = target
             position.scrollTo(id: target, anchor: .top)
         }
@@ -112,13 +115,7 @@ struct GespraechBildschirm: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if summary.available {
-                    Button(T.summarize, systemImage: "sparkles") {
-                        jumpTarget = nil
-                        withAnimation { position.scrollTo(edge: .top) }
-                        Task { await summary.summarize() }
-                    }
-                    .disabled(summary.running || modell.nachrichten.isEmpty)
-                    .accessibilityIdentifier("zusammenfassen")
+                    assistantMenu
                 }
                 Button(modell.markiert ? T.unflag : T.flag, systemImage: modell.markiert ? "star.fill" : "star") {
                     Task { await modell.markieren() }
@@ -173,6 +170,8 @@ struct GespraechBildschirm: View {
                 Task { await modell.schlummern(bis: bis) }
             }
         }
+        .onAppear { inFront(app.schreiben == nil) }
+        .onDisappear { inFront(false) }
         .task { await modell.laden() }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
         // Again on every return, e.g. from the assistant's settings.
@@ -182,6 +181,7 @@ struct GespraechBildschirm: View {
         .onChange(of: app.schreiben) { _, neu in
             // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
             // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
+            inFront(neu == nil)
             if neu == nil { Task { await umgebung.gesendet.holen(modell.kontoId) } }
         }
         .task { sperre = await Sperrliste.holen().map(Sperre.da) ?? .fehlt }
@@ -194,6 +194,85 @@ struct GespraechBildschirm: View {
                 modell.meldung = nil
             }
         }
+    }
+
+    private var place: ConversationPlace {
+        ConversationPlace(folderId: modell.ordnerId, threadId: modell.threadId)
+    }
+
+    @ViewBuilder
+    private var suggestionCards: some View {
+        let shown = umgebung.suggestions.shown[place]
+        if let reply = shown?.reply {
+            ReplyCard(
+                reply: reply,
+                open: { umgebung.suggestions.openReply(place, toAnswer: messageToAnswer(modell.nachrichten)?.id, open: openSuggested) },
+                openSettings: { app.oeffnen(.assistant) },
+                close: { umgebung.suggestions.closeReply(place) }
+            )
+        }
+        if let folder = shown?.folder {
+            FolderCard(
+                folder: folder,
+                move: moveToSuggested,
+                openSettings: { app.oeffnen(.assistant) },
+                close: { umgebung.suggestions.closeFolder(place) }
+            )
+        }
+    }
+
+    /// Asked the assistant: up to where the answer appears.
+    private func toTop() {
+        jumpTarget = nil
+        withAnimation { position.scrollTo(edge: .top) }
+    }
+
+    private var assistantMenu: some View {
+        Menu(T.assistant, systemImage: "sparkles") {
+            Button(T.summarize, systemImage: "text.alignleft") {
+                toTop()
+                Task { await summary.summarize() }
+            }
+            .disabled(summary.running || modell.nachrichten.isEmpty)
+            .accessibilityIdentifier("zusammenfassen")
+            let answered = messageToAnswer(modell.nachrichten)?.id
+            Button {
+                guard let answered else { return }
+                toTop()
+                umgebung.suggestions.suggestReply(place, answered: answered, open: openSuggested)
+            } label: {
+                Label(T.suggestReply, systemImage: "arrowshape.turn.up.left")
+                if answered == nil, !modell.nachrichten.isEmpty { Text(T.noMessageToAnswer) }
+            }
+            .disabled(answered == nil)
+            .accessibilityIdentifier("antwortVorschlagen")
+            Button(T.suggestFolder, systemImage: "folder") {
+                toTop()
+                umgebung.suggestions.suggestFolder(place)
+            }
+            .disabled(modell.nachrichten.isEmpty)
+            .accessibilityIdentifier("ordnerVorschlagen")
+        }
+        .accessibilityIdentifier("assistentMenue")
+    }
+
+    /// Always „Antworten“; it opens as a draft and is sent only by the person.
+    private func openSuggested(_ reply: SuggestedReply) {
+        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .reply, bezugNachrichtId: reply.answered, suggested: reply)
+    }
+
+    /// The tap on „Verschieben nach …“, the only way from a suggestion to a move.
+    private func moveToSuggested(_ folderId: String, _ name: String) {
+        Task {
+            await modell.verschieben(nachOrdnerId: folderId, name: name)
+            if modell.weg { umgebung.suggestions.closeFolder(place) }
+        }
+    }
+
+    /// In front only while no compose form lies above it.
+    private func inFront(_ yes: Bool) {
+        guard yes else { return umgebung.suggestions.leave(place) }
+        umgebung.suggestions.enter(place) { [modell = modell] in messageToAnswer(modell.nachrichten)?.id }
     }
 
     private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool) -> some View {

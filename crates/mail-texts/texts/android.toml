@@ -74,7 +74,6 @@ de = "anderswo"
 en = "elsewhere"
 note = "Stands for {folder} in „verschoben nach {folder}“ when the folder's name is unknown."
 
-
 [clear_selection]
 de = "Auswahl aufheben"
 en = "Clear selection"
@@ -100,7 +99,6 @@ note = "For one draft the app says draft_discard_question; the singular here is 
 de = "Verworfene Entwürfe sind weg, auch beim Server."
 en = "Discarded drafts are gone, on the server too."
 
-
 [no_drafts]
 de = "Keine Entwürfe."
 en = "No drafts."
@@ -115,7 +113,6 @@ note = "Screen reader: a row that is part of the selection."
 de = "(unbekannt)"
 en = "(unknown)"
 note = "A row whose conversation names nobody."
-
 
 [search_in_mail]
 de = "In der Post suchen"
@@ -135,11 +132,9 @@ de = "Auch auf dem Server gesucht — nicht in {folders}."
 en = "Also searched on the server — not in {folders}."
 note = "{folders}: the folders the server search could not cover, comma-separated."
 
-
 [no_browser_for_login]
 de = "Auf diesem Gerät ist kein Browser, der die Anmeldeseite öffnet."
 en = "There is no browser on this device that opens the sign-in page."
-
 
 [photo_file_name]
 de = "Foto"
@@ -197,10 +192,6 @@ note = "A bundle of older read messages in a conversation. The singular is new: 
 de = "Du"
 en = "You"
 note = "Small mark beside the sender of one's own messages."
-
-[assistant_not_on_for_account]
-de = "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
-en = "The assistant is not switched on for this account. Nothing was sent."
 
 [api_key_rejected_check_settings]
 de = "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen."
@@ -318,7 +309,6 @@ en = "Signing in through the browser"
 de = "Nach der Zustimmung geht es in RustyMail weiter."
 en = "Once you agree, RustyMail carries on."
 
-
 [keyring_unreadable]
 de = "Zugangsdaten nicht lesbar: {detail}"
 en = "Credentials not readable: {detail}"
@@ -341,7 +331,6 @@ en = "{file} could not be deleted"
 [file_not_replaceable]
 de = "{file} nicht ersetzbar"
 en = "{file} could not be replaced"
-
 
 [new_version]
 de = "Neue Version {version}"
@@ -428,7 +417,6 @@ en = "This device blocked the installation."
 de = "Android hat die neue Version abgelehnt."
 en = "Android rejected the new version."
 
-
 [with_server_and_password]
 de = "Mit Server und Passwort"
 en = "With server and password"
@@ -469,11 +457,6 @@ en = "Name as sender (optional)"
 [username_empty_address]
 de = "Benutzername (leer: die Adresse)"
 en = "Username (empty: the address)"
-
-
-[assistant_settings_hint]
-de = "Gespräche zusammenfassen mit Claude oder Ollama"
-en = "Summarize conversations with Claude or Ollama"
 
 [about_rustymail]
 de = "Über RustyMail"
@@ -539,12 +522,6 @@ de = "Anmeldung klappt: Posteingang und Postausgang."
 en = "Sign-in works: incoming and outgoing."
 note = "After „Verbindung prüfen“ for an IMAP account. Before: „Anmeldung klappt“ + „: Posteingang und Postausgang.“."
 
-
-[assistant_page_explained]
-de = "Fasst ein Gespräch auf Knopfdruck zusammen. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
-en = "Summarizes a conversation at the press of a button. Without a source RustyMail is a mail client without an assistant."
-note = "Before: two literals joined with +."
-
 [api_key_stored]
 de = "Ein API-Schlüssel ist hinterlegt."
 en = "An API key is stored."
@@ -557,11 +534,6 @@ en = "It is in the device's key store and is not shown."
 de = "Dieses Ollama hat keine Modelle."
 en = "This Ollama has no models."
 
-[assistant_accounts_explained]
-de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
-en = "Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation."
-note = "Before: two literals joined with +."
-
 [assistant_consent_since]
 de = "Eingeschaltet am {date}."
 en = "Switched on since {date}."
@@ -569,7 +541,6 @@ en = "Switched on since {date}."
 [choose_model]
 de = "Modell wählen"
 en = "Choose a model"
-
 
 [write_formatted_explained]
 de = "Neue Mails beginnen mit Fett, Listen, Links und Bildern — sonst als reiner Text."

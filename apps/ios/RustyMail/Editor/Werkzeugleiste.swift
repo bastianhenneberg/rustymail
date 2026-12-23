@@ -23,6 +23,8 @@ final class Werkzeugleiste: UIInputView {
 
     private unowned let steuerung: EditorSteuerung
     private var knoepfe: [String: UIButton] = [:]
+    /// The assistant and its line; hidden without a source.
+    private var assistantParts: [UIView] = []
 
     @MainActor
     init(steuerung: EditorSteuerung) {
@@ -53,6 +55,12 @@ final class Werkzeugleiste: UIInputView {
         markieren("verweis", zustand.verweis)
         knoepfe["rueckgaengig"]?.isEnabled = zustand.kannZurueck
         knoepfe["wiederholen"]?.isEnabled = zustand.kannVor
+    }
+
+    /// The assistant's entries, or `nil`: then there is no button.
+    func assistant(_ menu: UIMenu?) {
+        knoepfe["assistent"]?.menu = menu
+        for part in assistantParts { part.isHidden = menu == nil }
     }
 
     private func markieren(_ kennung: String, _ an: Bool) {
@@ -86,6 +94,11 @@ final class Werkzeugleiste: UIInputView {
             reihe.bottomAnchor.constraint(equalTo: rolle.contentLayoutGuide.bottomAnchor),
             reihe.heightAnchor.constraint(equalTo: rolle.frameLayoutGuide.heightAnchor),
         ])
+        assistantParts = [menueknopf("assistent", "sparkles", T.assistant, UIMenu()), trenner()]
+        for part in assistantParts {
+            part.isHidden = true
+            reihe.addArrangedSubview(part)
+        }
         let s = steuerung
         for teil in [
             knopf("rueckgaengig", "arrow.uturn.backward", T.undo) { s.zurueck() },

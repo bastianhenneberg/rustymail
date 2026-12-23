@@ -401,10 +401,6 @@ note = "Picker in the reading settings. Desktop and Android say mail_font (Schri
 de = "Gilt für alle Konten auf diesem Gerät. Die Mailschrift gilt für Mails, die selbst keine Schrift festlegen."
 en = "Applies to all accounts on this device. The mail font applies to mails that set no font of their own."
 
-[assistant_explained]
-de = "Fasst ein Gespräch auf Knopfdruck zusammen. Ein Vorschlag, nie mehr: Er sendet und verschiebt nichts."
-en = "Summarizes a conversation at the press of a button. A suggestion, never more: it sends and moves nothing."
-
 [font_sans_ios]
 de = "Serifenlos"
 en = "Sans serif"
@@ -513,11 +509,6 @@ de = "Claude (Abo)"
 en = "Claude (subscription)"
 note = "Who summarizes: {who} in summarizing. Before I4 the app cut „von “ off origin_claude_subscription."
 
-[nothing_was_sent]
-de = "Es wurde nichts verschickt."
-en = "Nothing was sent."
-note = "After the core's sentence that the account has not consented."
-
 [api_key_placeholder]
 de = "API-Schlüssel (sk-ant-…)"
 en = "API key (sk-ant-…)"
@@ -534,10 +525,6 @@ en = "Ollama does not run on the iPhone: the address points to a computer the iP
 de = "{target} Eingeschaltet am {date}."
 en = "{target} Switched on on {date}."
 note = "{target} is a target_… sentence, {date} day, month, year and time."
-
-[consent_explained]
-de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
-en = "Which accounts the assistant may read mails of. It reads only when you press “Summarize” in a conversation."
 
 [ollama_has_no_model]
 de = "Dieses Ollama kennt noch kein Modell."

@@ -23,15 +23,16 @@ import androidx.compose.ui.text.TextRange
  */
 @Stable
 class Formatfeld(
-    formtext: Formtext,
+    // Not named like the property: the lambdas below would keep this one for good.
+    initial: Formtext,
     private val vorAenderung: (Formatfeld, getippt: Boolean) -> Unit = { _, _ -> },
     private val beiAenderung: () -> Unit = {},
 ) {
-    var formtext: Formtext = formtext
+    var formtext: Formtext = initial
         private set
 
     /** Die Schreibmarke beginnt oben: Dort schreibt man, über Signatur und Zitat. */
-    val zustand = TextFieldState(formtext.text, TextRange(0))
+    val zustand = TextFieldState(initial.text, TextRange(0))
 
     /** Zählt Änderungen, die nur die Form betreffen — die Darstellung liest sie und zeichnet neu. */
     var fassung by mutableIntStateOf(0)
@@ -49,6 +50,9 @@ class Formatfeld(
 
     /** Setzt die Oberfläche: Schriftgröße, Farben, Breite. Ändert er sich, wird neu dargestellt. */
     internal var stil: Feldstil? by mutableStateOf(null)
+
+    /** Where a suggestion left gaps (`[Datum]`), in [formtext]; drawn, never stored. */
+    internal var gaps: List<IntRange> by mutableStateOf(emptyList())
 
     val eingabe =
         InputTransformation {
@@ -81,7 +85,7 @@ class Formatfeld(
             gezeichnet = fassung
             val stil = stil ?: return@OutputTransformation
             if (!formtext.text.contentEquals(asCharSequence())) return@OutputTransformation
-            ausgabe = darstellen(this, formtext, stil).copy(sichtbar = asCharSequence().toString())
+            ausgabe = darstellen(this, formtext, stil, gaps).copy(sichtbar = asCharSequence().toString())
         }
 
     /**

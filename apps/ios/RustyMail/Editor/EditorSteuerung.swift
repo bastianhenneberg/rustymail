@@ -38,6 +38,14 @@ final class EditorSteuerung {
     /// Die Form eines leeren letzten Absatzes (`Abbildung.endform`).
     @ObservationIgnored var endform: Blockform?
 
+    /// The gaps `[…]` still to fill in, as they stand in the text.
+    private(set) var gaps: [String] = []
+    @ObservationIgnored private var gapsLater: Task<Void, Never>?
+    /// The assistant's entries, first in the toolbar; `nil` without a source.
+    @ObservationIgnored var assistantMenu: UIMenu? {
+        didSet { leiste?.assistant(assistantMenu) }
+    }
+
     @ObservationIgnored private(set) weak var flaeche: Schreibflaeche?
     @ObservationIgnored private var vorrat = NSMutableAttributedString()
     @ObservationIgnored private var vorratAuswahl = NSRange(location: 0, length: 0)
@@ -92,6 +100,7 @@ final class EditorSteuerung {
             vorratAuswahl = NSRange(location: 0, length: 0)
         }
         eigenesRueckgaengig.removeAllActions()
+        markGaps()
     }
 
     /// Der Stand als Dokument — die Wahrheit, die gespeichert wird.
@@ -131,6 +140,7 @@ final class EditorSteuerung {
         if mitLeiste {
             let leiste = Werkzeugleiste(steuerung: self)
             self.leiste = leiste
+            leiste.assistant(assistantMenu)
             flaeche.inputAccessoryView = leiste
         }
         flaeche.textStorage.setAttributedString(vorrat)
@@ -180,17 +190,77 @@ final class EditorSteuerung {
         flaeche.steuerung = nil
     }
 
+    // MARK: Assistant
+
+    /// The selection as the core counts it: blocks and UTF-16 units. `nil` without one.
+    func selection() -> DocumentRange? {
+        let auswahl = auswahl
+        guard auswahl.length > 0 else { return nil }
+        let blocks = Abbildung.blockRanges(text)
+        func position(_ location: Int) -> (block: UInt32, offset: UInt32) {
+            let block = blocks.lastIndex { $0.location <= location } ?? 0
+            return (UInt32(block), UInt32(min(location - blocks[block].location, blocks[block].length)))
+        }
+        let from = position(auswahl.location)
+        let until = position(NSMaxRange(auswahl))
+        return DocumentRange(fromBlock: from.block, from: from.offset, untilBlock: until.block, until: until.offset)
+    }
+
+    /// Puts another version of the whole text in, as one step.
+    func revise(_ document: ComposeDocument) {
+        let neu = Abbildung.aufbauen(document, bilder: bilder)
+        let marke = NSRange(location: min(NSMaxRange(auswahl), neu.length), length: 0)
+        ersetzen(NSRange(location: 0, length: text.length), durch: neu, auswahl: marke, endform: Abbildung.endform(document))
+    }
+
+    /// A suggested reply at the very top, above signature and quote, as one step.
+    func insertAtTop(_ document: ComposeDocument) {
+        let neu = Abbildung.aufbauen(document, bilder: bilder)
+        ersetzen(NSRange(location: 0, length: 0), durch: neu, auswahl: NSRange(location: 0, length: 0), endform: endform)
+    }
+
+    /// Marks the gaps in the text and lists them. Only a background: what is
+    /// saved and sent does not know it.
+    func markGaps() {
+        gapsLater?.cancel()
+        guard flaeche?.markedTextRange == nil else { return }
+        let speicher = text
+        let found = (speicher.string as NSString).range(of: "[").location == NSNotFound ? [] : documentGaps(document: dokument())
+        guard !(found.isEmpty && gaps.isEmpty) else { return }
+        let blocks = Abbildung.blockRanges(speicher)
+        speicher.beginEditing()
+        speicher.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: speicher.length))
+        for gap in found where Int(gap.block) < blocks.count {
+            let range = NSRange(location: blocks[Int(gap.block)].location + Int(gap.from), length: Int(gap.until - gap.from))
+            guard NSMaxRange(range) <= speicher.length else { continue }
+            speicher.addAttribute(.backgroundColor, value: UIColor.systemOrange.withAlphaComponent(0.3), range: range)
+        }
+        speicher.endEditing()
+        gaps = found.map(\.text)
+    }
+
+    /// After a pause: reading the whole document at every key would be felt in long mails.
+    private func markGapsLater() {
+        gapsLater?.cancel()
+        gapsLater = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { self?.markGaps() }
+        }
+    }
+
     // MARK: Leiste
 
     func zurueck() {
         rueckgaengig.undo()
         nachAuswahl()
+        markGaps()
         geaendert?()
     }
 
     func vor() {
         rueckgaengig.redo()
         nachAuswahl()
+        markGaps()
         geaendert?()
     }
 
@@ -421,6 +491,7 @@ final class EditorSteuerung {
         listenNeuZeichnen(ab: bereich.location)
         nachAuswahl()
         if (neu.string as NSString).range(of: "\u{FFFC}").location != NSNotFound { bewahrtAufnehmen() }
+        markGaps()
         geaendert?()
     }
 
@@ -479,6 +550,7 @@ final class EditorSteuerung {
     /// Nach jeder Änderung durch Tippen, Einfügen oder Löschen.
     func textGeaendert() {
         geaendert?()
+        markGapsLater()
         leisteAuffrischen()
     }
 

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.TextAutoSize
@@ -21,6 +23,7 @@ import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -80,16 +83,11 @@ fun GespraechScreen(
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
         val entries = inOrder(eintraege(zustand.nachrichten, zustand.stapel), look.newestFirst)
         val target = scrollTarget(entries)
-        val shown = look.summary.shown
-        // Once, when the messages are there: to the first unread, otherwise the newest (after subject and summary).
-        LaunchedEffect(target != null) { target?.let { liste.scrollToItem(it + if (shown == null) 1 else 2) } }
-        // Asked for a summary: up to where it appears.
-        LaunchedEffect(shown is Summary.Running) { if (shown is Summary.Running) liste.animateScrollToItem(0) }
+        ToStart(target, look, liste)
+        UpWhenAsked(look, liste)
         LazyColumn(Modifier.padding(innen).fillMaxSize(), state = liste) {
             item(key = "betreff") { Betreff(betreff) }
-            shown?.let {
-                item(key = "summary") { SummaryCard(it, aktionen::closeSummary, aktionen::assistantSettings) }
-            }
+            assistantCards(look, aktionen)
             itemsIndexed(entries, key = { _, es -> es.kennung }) { stelle, es ->
                 val place = { nachricht: MessageInfo? ->
                     RailPlace(
@@ -128,6 +126,47 @@ fun GespraechScreen(
     verweis?.let { LinkRueckfrage(it) { verweis = null } }
 }
 
+/**
+ * Once, when the messages are there: to the first unread, otherwise the newest (after subject and summary).
+ * A suggestion that waits here stands at the top and is not rolled past.
+ */
+@Composable
+private fun ToStart(
+    target: Int?,
+    look: ReadingLook,
+    list: LazyListState,
+) {
+    val waiting = look.suggestions != ConversationSuggestions()
+    val above = if (look.summary.shown == null) 1 else 2
+    LaunchedEffect(target != null) { if (!waiting) target?.let { list.scrollToItem(it + above) } }
+}
+
+/** Asked the assistant: up to where the answer appears. */
+@Composable
+private fun UpWhenAsked(
+    look: ReadingLook,
+    list: LazyListState,
+) {
+    val (reply, folder) = look.suggestions
+    for (asked in listOf(
+        look.summary.shown is Summary.Running,
+        reply is Suggestion.Running,
+        folder is Suggestion.Running,
+    )) {
+        LaunchedEffect(asked) { if (asked) list.animateScrollToItem(0) }
+    }
+}
+
+private fun LazyListScope.assistantCards(
+    look: ReadingLook,
+    actions: GespraechAktionen,
+) {
+    val settings = actions::assistantSettings
+    look.summary.shown?.let { item(key = "summary") { SummaryCard(it, actions::closeSummary, settings) } }
+    look.suggestions.reply?.let { item(key = "reply") { ReplyCard(it, actions, settings) } }
+    look.suggestions.folder?.let { item(key = "folder") { FolderCard(it, actions, settings) } }
+}
+
 @Composable
 private fun Betreff(text: String) {
     Text(
@@ -142,7 +181,7 @@ private fun Betreff(text: String) {
 private fun Kopfleiste(
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
-    summarize: Boolean,
+    assistant: Boolean,
 ) {
     val markiert = zustand.markiert
     var menue by remember { mutableStateOf(false) }
@@ -180,11 +219,9 @@ private fun Kopfleiste(
                 Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
             }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
-                if (summarize) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.summarize)) }, onClick = {
-                        menue = false
-                        aktionen.summarize()
-                    })
+                if (assistant) {
+                    AssistantItems(messageToAnswer(zustand.nachrichten) != null, aktionen) { menue = false }
+                    HorizontalDivider()
                 }
                 DropdownMenuItem(text = { Text(stringResource(R.string.move_ellipsis)) }, onClick = {
                     menue = false
@@ -204,6 +241,43 @@ private fun Kopfleiste(
             aktionen.verschieben(it)
         }
     }
+}
+
+/** What the assistant can do with this conversation; only with a source. */
+@Composable
+private fun AssistantItems(
+    answerable: Boolean,
+    actions: GespraechAktionen,
+    chosen: () -> Unit,
+) {
+    @Composable
+    fun entry(
+        name: String,
+        enabled: Boolean = true,
+        why: String? = null,
+        act: () -> Unit,
+    ) = DropdownMenuItem(
+        text = {
+            Column {
+                Text(name)
+                why?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        leadingIcon = { Icon(Symbole.Sparkles, contentDescription = null) },
+        enabled = enabled,
+        onClick = {
+            chosen()
+            act()
+        },
+    )
+    entry(stringResource(R.string.summarize), act = actions::summarize)
+    entry(
+        stringResource(R.string.suggest_reply),
+        enabled = answerable,
+        why = if (answerable) null else stringResource(R.string.no_message_to_answer),
+        act = actions::suggestReply,
+    )
+    entry(stringResource(R.string.suggest_folder), act = actions::suggestFolder)
 }
 
 /** Antworten, allen antworten, weiterleiten — auf die letzte offene Nachricht ([antwortziel]). */

@@ -20,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -28,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +62,7 @@ import de.rustymail.core.Signature
 fun SchreibenScreen(
     zustand: SchreibenZustand,
     aktionen: SchreibenAktionen,
+    writing: WritingState = WritingState(),
 ) {
     val leiste = remember { SnackbarHostState() }
     zustand.meldung?.let { meldung ->
@@ -68,16 +71,18 @@ fun SchreibenScreen(
             aktionen.meldungGezeigt()
         }
     }
+    zustand.revision?.let { revision ->
+        val applied = stringResource(R.string.revision_applied)
+        val undo = stringResource(R.string.undo)
+        LaunchedEffect(revision) {
+            val answer = leiste.melden(applied, undo)
+            if (answer == SnackbarResult.ActionPerformed) aktionen.undoRevision() else aktionen.revisionShown()
+        }
+    }
     val inhalt = zustand.inhalt
     Scaffold(
         topBar = {
-            Kopfleiste(
-                titel(texts(), inhalt?.kind, zustand.fortgesetzt, inhalt?.subject),
-                bereit = inhalt != null,
-                laeuft = zustand.laeuft,
-                formatiert = zustand.editor != null,
-                aktionen,
-            )
+            Kopfleiste(zustand, writing.available, aktionen)
         },
         snackbarHost = {
             // Über der Tastatur, sonst läge die Meldung unsichtbar dahinter. Die
@@ -94,26 +99,36 @@ fun SchreibenScreen(
                 zustand,
                 inhalt,
                 aktionen,
+                writing.available,
                 Modifier.padding(innen).consumeWindowInsets(innen),
             )
         }
     }
     zustand.versandUnklarSeit?.let { VersandUnklar(it, aktionen) }
     if (zustand.nurTextFragen) NurTextFragen(aktionen)
+    writing.panel?.let { WritingSheet(it, aktionen) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Kopfleiste(
-    titel: String,
-    bereit: Boolean,
-    laeuft: Boolean,
-    formatiert: Boolean,
+    zustand: SchreibenZustand,
+    assistant: Boolean,
     aktionen: SchreibenAktionen,
 ) {
+    val inhalt = zustand.inhalt
+    val bereit = inhalt != null
+    val laeuft = zustand.laeuft
+    val formatiert = zustand.editor != null
     var menue by remember { mutableStateOf(false) }
     TopAppBar(
-        title = { Text(titel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        title = {
+            Text(
+                titel(texts(), inhalt?.kind, zustand.fortgesetzt, inhalt?.subject),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         navigationIcon = {
             IconButton(onClick = aktionen::schliessen) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close_compose))
@@ -145,6 +160,11 @@ private fun Kopfleiste(
                         aktionen.schreibweiseWaehlen(false)
                     },
                 )
+                // Also here: „Nur Text“ has no toolbar.
+                if (assistant) {
+                    HorizontalDivider()
+                    WritingItems(aktionen) { menue = false }
+                }
             }
         },
     )
@@ -155,13 +175,20 @@ private fun Maske(
     zustand: SchreibenZustand,
     inhalt: DraftContent,
     aktionen: SchreibenAktionen,
+    assistant: Boolean,
     modifier: Modifier,
 ) {
     val editor = zustand.editor
     Column(modifier.fillMaxSize().imePadding()) {
         Felder(zustand, inhalt, aktionen, Modifier.weight(1f))
         // Über der Tastatur, wie bei den Mail-Apps der Plattform.
-        if (editor != null) Werkzeugleiste(editor, aktionen::bildEinfuegen)
+        if (editor != null) {
+            Werkzeugleiste(
+                editor,
+                aktionen::bildEinfuegen,
+                assistant = if (assistant) ({ WritingButton(aktionen) }) else null,
+            )
+        }
     }
 }
 
@@ -182,6 +209,10 @@ private fun Felder(
         oben = {
             Kopffelder(inhalt, aktionen)
             if (zustand.attachments.isNotEmpty()) AttachmentChips(zustand.attachments, aktionen::removeAttachment)
+            zustand.suggestedBy?.let { origin ->
+                val gaps = editor?.gapNames ?: zustand.plainGaps.map { inhalt.text.substring(it) }
+                SuggestionLabel(origin, gaps, aktionen::closeSuggestionLabel)
+            }
         },
         nachricht = {
             if (editor != null) {
@@ -191,6 +222,7 @@ private fun Felder(
                     value = inhalt.text,
                     onValueChange = { wert -> aktionen.aendern { it.copy(text = wert) } },
                     label = { Text(stringResource(R.string.message)) },
+                    visualTransformation = GapMarks(zustand.plainGaps, MaterialTheme.colorScheme.tertiaryContainer),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

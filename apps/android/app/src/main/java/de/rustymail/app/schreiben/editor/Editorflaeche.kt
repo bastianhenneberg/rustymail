@@ -176,6 +176,7 @@ private fun Textteil(
                 markenfarbe = farben.onSurfaceVariant,
                 textfarbe = farben.onSurface,
                 dunkel = dunkel,
+                gapColor = farben.tertiaryContainer,
                 breiteDp = breite,
                 bildmasse = editor::bildmasse,
             )

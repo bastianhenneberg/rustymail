@@ -10,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,13 +49,16 @@ import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.app.kern.Ziel
+import de.rustymail.app.lesen.ConversationSuggestions
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
 import de.rustymail.app.lesen.Gespraechsort
 import de.rustymail.app.lesen.ReadingLook
 import de.rustymail.app.lesen.Stapel
+import de.rustymail.app.lesen.Suggestion
 import de.rustymail.app.lesen.SummaryViewModel
+import de.rustymail.app.lesen.messageToAnswer
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -79,6 +83,7 @@ import de.rustymail.core.SearchHit
 import de.rustymail.core.SignatureKind
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadSummary
+import de.rustymail.core.Tone
 import de.rustymail.core.folderForRole
 import de.rustymail.core.senderAvatar
 
@@ -326,6 +331,12 @@ private fun Gespraech(
     val summary =
         viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId), texts = graph.texts) }
     val attachments = attachments(graph)
+    val ort = Gespraechsort(route.ordnerId, route.threadId)
+    val toAnswer = { messageToAnswer(gespraech.zustand.value.nachrichten)?.id }
+    DisposableEffect(ort) {
+        graph.suggestions.enter(ort, toAnswer)
+        onDispose { graph.suggestions.leave(ort) }
+    }
     // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
     var verdeckt by rememberSaveable { mutableStateOf(false) }
@@ -381,6 +392,32 @@ private fun Gespraech(
 
                 override fun assistantSettings() = navigation.oeffnen(Route.Assistant)
 
+                /** Into the compose form; from there on it is a draft like any other. */
+                private fun open(reply: Suggestion.Reply) {
+                    graph.replyHandover.put(reply)
+                    graph.suggestions.closeReply(ort)
+                    navigation.oeffnen(
+                        Route.Schreiben(Schreibauftrag.Vorlage(kontoId, ComposeKind.REPLY, reply.answered)),
+                    )
+                }
+
+                override fun suggestReply() {
+                    toAnswer()?.let { graph.suggestions.suggestReply(ort, it, ::open) }
+                }
+
+                override fun openReply() = graph.suggestions.openReply(ort, toAnswer(), ::open)
+
+                override fun closeReply() = graph.suggestions.closeReply(ort)
+
+                override fun suggestFolder() = graph.suggestions.suggestFolder(ort)
+
+                override fun moveToSuggested(folder: Suggestion.Folder) {
+                    graph.suggestions.closeFolder(ort)
+                    gespraech.verschieben(folder.folderId, folder.name)
+                }
+
+                override fun closeFolder() = graph.suggestions.closeFolder(ort)
+
                 override fun openAttachment(anhang: AttachmentInfo) = attachments.open(anhang)
 
                 override fun shareAttachment(anhang: AttachmentInfo) = attachments.share(anhang)
@@ -388,6 +425,7 @@ private fun Gespraech(
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
     val summaryState by summary.state.collectAsStateWithLifecycle()
+    val suggestions by graph.suggestions.state.collectAsStateWithLifecycle()
     val attachmentBusy by attachments.busy.collectAsStateWithLifecycle()
     val attachmentMessage by attachments.message.collectAsStateWithLifecycle()
     GespraechScreen(
@@ -400,6 +438,7 @@ private fun Gespraech(
             newestFirst = order == ReadingOrder.NEWEST_FIRST,
             avatar = ::senderAvatar,
             summary = summaryState,
+            suggestions = suggestions[ort] ?: ConversationSuggestions(),
             attachmentBusy = attachmentBusy,
         ),
     )
@@ -411,7 +450,20 @@ private fun Schreiben(
     navigation: AppViewModel,
     route: Route.Schreiben,
 ) {
-    val schreiben = viewModel { SchreibenViewModel(graph.kern, route.auftrag, graph.bereich, texts = graph.texts) }
+    val schreiben =
+        viewModel {
+            val answered = (route.auftrag as? Schreibauftrag.Vorlage)?.bezugNachrichtId
+            SchreibenViewModel(
+                graph.kern,
+                route.auftrag,
+                graph.bereich,
+                texts = graph.texts,
+                suggested = graph.replyHandover.take(answered),
+            )
+        }
+    val writing by schreiben.writing.state.collectAsStateWithLifecycle()
+    // Also on coming back from the assistant's settings.
+    LaunchedEffect(schreiben) { schreiben.writing.refresh() }
     val zustand by schreiben.zustand.collectAsStateWithLifecycle()
     if (zustand.fertig) LaunchedEffect(Unit) { navigation.zurueck() }
     val aktionen =
@@ -440,9 +492,28 @@ private fun Schreiben(
                 override fun attach(dateien: List<DraftFile>) = schreiben.attach(dateien)
 
                 override fun removeAttachment(anhangId: String) = schreiben.removeAttachment(anhangId)
+
+                override fun proofread() = schreiben.writing.proofread()
+
+                override fun rephrase(tone: Tone) = schreiben.writing.rephrase(tone)
+
+                override fun adoptRevision() = schreiben.writing.adopt()
+
+                override fun closeWriting() = schreiben.writing.close()
+
+                override fun undoRevision() = schreiben.undoRevision()
+
+                override fun revisionShown() = schreiben.revisionShown()
+
+                override fun closeSuggestionLabel() = schreiben.closeSuggestionLabel()
+
+                override fun assistantSettings() {
+                    schreiben.writing.close()
+                    navigation.oeffnen(Route.Assistant)
+                }
             }
         }
-    SchreibenScreen(zustand, aktionen)
+    SchreibenScreen(zustand, aktionen, writing)
 }
 
 @Composable

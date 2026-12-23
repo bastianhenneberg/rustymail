@@ -27,9 +27,13 @@
 
 mod edit;
 mod html;
+mod own_text;
 mod revision;
 
 pub use edit::*;
+pub use own_text::{
+    DocumentGap, DocumentRange, OwnText, RevisedDocument, document_gaps, own_text, revise_document,
+};
 pub use revision::{
     DiffKind, DiffPiece, RevisionLine, RevisionPlan, apply_revision, gaps, own_text_end,
     plan_revision, revision_lines, text_diff,

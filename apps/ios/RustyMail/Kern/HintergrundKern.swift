@@ -283,6 +283,22 @@ final class HintergrundKern: KernDienst {
         try await kern.assistantSummarize(folderId: ordnerId, threadId: threadId)
     }
 
+    @concurrent func assistentAntwortVorschlagen(ordnerId: String, threadId: String) async throws -> String {
+        try await kern.assistantSuggestReply(folderId: ordnerId, threadId: threadId, hint: nil)
+    }
+
+    @concurrent func assistentOrdnerVorschlagen(ordnerId: String, threadId: String) async throws -> FolderSuggestion? {
+        try await kern.assistantSuggestFolder(folderId: ordnerId, threadId: threadId)
+    }
+
+    @concurrent func assistentRechtschreibung(kontoId: String, text: String) async throws -> String {
+        try await kern.assistantProofread(accountId: kontoId, text: text)
+    }
+
+    @concurrent func assistentUmformulieren(kontoId: String, text: String, ton: Tone) async throws -> String {
+        try await kern.assistantRephrase(accountId: kontoId, text: text, tone: ton)
+    }
+
     @concurrent func assistentLage(ordnerId: String, threadId: String) async throws -> AssistantState {
         try kern.assistantState(folderId: ordnerId, threadId: threadId)
     }

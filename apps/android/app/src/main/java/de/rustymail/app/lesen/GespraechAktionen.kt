@@ -7,6 +7,7 @@ import de.rustymail.core.MessageInfo
 /** Was die Leseansicht tun kann. */
 interface GespraechAktionen :
     SummaryActions,
+    SuggestionActions,
     AttachmentActions {
     fun zurueck()
 
@@ -44,6 +45,23 @@ interface SummaryActions {
 
     /** The page „Assistent“, from a summary that the settings can fix. */
     fun assistantSettings()
+}
+
+/** Suggested reply and folder. Asking changes nothing in the mailbox. */
+interface SuggestionActions {
+    fun suggestReply()
+
+    /** „Als Antwort öffnen“: the compose form, not sending. */
+    fun openReply()
+
+    fun closeReply()
+
+    fun suggestFolder()
+
+    /** The tap on „Verschieben nach …“. */
+    fun moveToSuggested(folder: Suggestion.Folder)
+
+    fun closeFolder()
 }
 
 /** What the attachments of an open message can do. */

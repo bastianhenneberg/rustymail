@@ -51,6 +51,7 @@ class GespraechScreenTest {
 
     private var gezeigt = 0
     private var summarized = 0
+    private val asked = mutableListOf<String>()
     private val opened = mutableListOf<String>()
     private val geschrieben = mutableListOf<Pair<ComposeKind, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
@@ -84,6 +85,26 @@ class GespraechScreenTest {
             override fun summarize() {
                 summarized++
             }
+
+            override fun suggestReply() {
+                asked += "reply"
+            }
+
+            override fun openReply() {
+                asked += "open"
+            }
+
+            override fun closeReply() = Unit
+
+            override fun suggestFolder() {
+                asked += "folder"
+            }
+
+            override fun moveToSuggested(folder: Suggestion.Folder) {
+                asked += "move ${folder.folderId}"
+            }
+
+            override fun closeFolder() = Unit
 
             override fun closeSummary() = Unit
 
@@ -179,6 +200,44 @@ class GespraechScreenTest {
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Zusammenfassen").performClick()
         assertEquals(1, summarized)
+    }
+
+    /** Asking and moving are two taps; the folder card alone moves nothing. */
+    @Test
+    fun suggestions_wait_for_a_tap() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
+        val suggestions =
+            ConversationSuggestions(
+                reply = Suggestion.Reply("Gern.", "von Claude", "n1"),
+                folder = Suggestion.Folder("k1/Kunden", "Kunden / Müller", "von Claude"),
+            )
+        val look = ReadingLook(summary = SummaryState(available = true), suggestions = suggestions)
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder, look) }
+        assertEquals(emptyList<String>(), asked)
+        compose.onNodeWithText("Als Antwort öffnen").performClick()
+        compose.onNodeWithText("Verschieben nach Kunden / Müller").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Ordner vorschlagen").performClick()
+        assertEquals(listOf("open", "move k1/Kunden", "folder"), asked)
+        assertEquals(emptyList<Pair<ComposeKind, String>>(), geschrieben)
+    }
+
+    @Test
+    fun no_fitting_folder_and_nobody_to_answer_are_said() {
+        val mine = nachricht("n1", Body.Text("Guten Tag")).copy(fromMe = true)
+        val look =
+            ReadingLook(
+                summary = SummaryState(available = true),
+                suggestions = ConversationSuggestions(folder = Suggestion.NoFolder("von Claude")),
+            )
+        compose.setContent {
+            GespraechScreen("Betreff", GespraechZustand(listOf(mine), laedt = false), aktionen, bilder, look)
+        }
+        compose.onNodeWithText("Kein passender Ordner").assertExists()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Im Gespräch gibt es keine Nachricht von jemand anderem.").assertExists()
+        compose.onNodeWithText("Antwort vorschlagen").performClick()
+        assertEquals(emptyList<String>(), asked)
     }
 
     /** Counter-check: with the assistant off the menu does not offer it. */

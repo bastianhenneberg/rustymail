@@ -5,11 +5,17 @@ import de.rustymail.core.BlockKind
 import de.rustymail.core.ComposeBlock
 import de.rustymail.core.ComposeDocument
 import de.rustymail.core.ComposeImage
+import de.rustymail.core.DiffKind
+import de.rustymail.core.DiffPiece
+import de.rustymail.core.DocumentGap
+import de.rustymail.core.DocumentRange
 import de.rustymail.core.DraftFile
 import de.rustymail.core.EmbeddedImage
 import de.rustymail.core.FontSize
 import de.rustymail.core.InlineImage
 import de.rustymail.core.Insertion
+import de.rustymail.core.OwnText
+import de.rustymail.core.RevisedDocument
 import de.rustymail.core.Run
 
 /**
@@ -108,6 +114,45 @@ class SchreibhilfeAttrappe : Schreibhilfe {
             eingabe.contains('.') -> "https://$eingabe"
             else -> null
         }
+
+    /** Own text here: every unquoted block with text; the selection is the core's matter. */
+    override fun ownText(
+        document: ComposeDocument,
+        selection: DocumentRange?,
+    ): OwnText {
+        val lines = document.blocks.filter(::isOwn).map(::textOf)
+        return if (lines.isEmpty()) OwnText.Nothing else OwnText.Found(lines.joinToString("\n"))
+    }
+
+    override fun reviseDocument(
+        document: ComposeDocument,
+        selection: DocumentRange?,
+        old: String,
+        new: String,
+    ): RevisedDocument? {
+        if (ownText(document, selection) != OwnText.Found(old)) return null
+        val lines = new.lines().iterator()
+        return RevisedDocument(ComposeDocument(document.blocks.map { if (isOwn(it)) absatz(lines.next()) else it }), 0u)
+    }
+
+    override fun documentGaps(document: ComposeDocument) =
+        document.blocks.flatMapIndexed { index, block ->
+            if (block.quote > 0u) return@flatMapIndexed emptyList()
+            Regex("""\[\p{L}[^\]]*\]""")
+                .findAll(textOf(block))
+                .map {
+                    DocumentGap(index.toUInt(), it.range.first.toUInt(), it.range.last.toUInt() + 1u, it.value)
+                }.toList()
+        }
+
+    override fun textDiff(
+        old: String,
+        new: String,
+    ) = listOf(DiffPiece(DiffKind.REMOVED, old), DiffPiece(DiffKind.ADDED, new))
+
+    private fun textOf(block: ComposeBlock) = block.runs.joinToString("") { it.text }
+
+    private fun isOwn(block: ComposeBlock) = block.quote == 0u && textOf(block).isNotBlank()
 }
 
 fun lauf(text: String) = Run(text, false, false, false, false, null, null, null)
