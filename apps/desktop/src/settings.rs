@@ -639,7 +639,7 @@ impl Mailbox {
                     .text_color(theme.success)
                     .child(Icon::new(Symbol::CircleCheck).small())
                     .child(if jmap {
-                        mail_texts::login_works()
+                        mail_texts::login_works_desktop()
                     } else {
                         mail_texts::login_works_both()
                     })

@@ -566,7 +566,7 @@ impl Keyring for SystemKeyring {
             // "Not there" is not an error: at the first start nothing is there.
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(mail_core::CoreError::Store {
-                reason: mail_texts::keyring_unreadable(error),
+                reason: mail_texts::keyring_unreadable_desktop(error),
             }),
         }
     }
@@ -4425,7 +4425,7 @@ impl Mailbox {
                         })
                 })
                 .collect();
-            mail_texts::searched_on_server_except(names.join(", "))
+            mail_texts::searched_on_server_except_desktop(names.join(", "))
         };
         sidebar.child(quiet(text, cx)).into_any_element()
     }
@@ -5733,7 +5733,7 @@ impl Mailbox {
                     .child(div().text_sm().child(sender)),
             )
             .child(
-                drafts::header_row(mail_texts::to_label(), cx)
+                drafts::header_row(mail_texts::to_label_desktop(), cx)
                     .child(div().flex_1().child(drafts::header_field(&compose_form.to)))
                     .when(!compose_form.show_cc, |row| {
                         row.child(

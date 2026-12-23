@@ -239,7 +239,7 @@ impl mail_core::Keyring for crate::SystemKeyring {
         windows()
             .read(&id)
             .map_err(|reason| mail_core::CoreError::Store {
-                reason: mail_texts::keyring_unreadable(reason),
+                reason: mail_texts::keyring_unreadable_desktop(reason),
             })
     }
 

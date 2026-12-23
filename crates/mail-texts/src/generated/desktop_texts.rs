@@ -199,12 +199,12 @@ pub fn applies_this_device_in(language: Language) -> &'static str {
 }
 
 /// Archiviert / {count} archiviert
-pub fn archived(count: u64) -> String {
-    archived_in(crate::language(), count)
+pub fn archived_desktop(count: u64) -> String {
+    archived_desktop_in(crate::language(), count)
 }
 
-/// [`archived`] in a given language.
-pub fn archived_in(language: Language, count: u64) -> String {
+/// [`archived_desktop`] in a given language.
+pub fn archived_desktop_in(language: Language, count: u64) -> String {
     match (language, count == 1) {
         (Language::German, true) => "Archiviert".to_owned(),
         (Language::German, false) => format!("{count} archiviert", count = count),
@@ -1853,12 +1853,12 @@ pub fn keyring_unreachable_in(language: Language, error: impl std::fmt::Display)
 }
 
 /// Tresor nicht lesbar: {reason}
-pub fn keyring_unreadable(reason: impl std::fmt::Display) -> String {
-    keyring_unreadable_in(crate::language(), reason)
+pub fn keyring_unreadable_desktop(reason: impl std::fmt::Display) -> String {
+    keyring_unreadable_desktop_in(crate::language(), reason)
 }
 
-/// [`keyring_unreadable`] in a given language.
-pub fn keyring_unreadable_in(language: Language, reason: impl std::fmt::Display) -> String {
+/// [`keyring_unreadable_desktop`] in a given language.
+pub fn keyring_unreadable_desktop_in(language: Language, reason: impl std::fmt::Display) -> String {
     match language {
         Language::German => format!("Tresor nicht lesbar: {reason}", reason = reason),
         Language::English => format!("keyring not readable: {reason}", reason = reason),
@@ -2231,19 +2231,6 @@ pub fn logged_in_via_in(language: Language, provider: impl std::fmt::Display) ->
     }
 }
 
-/// Anmeldung klappt.
-pub fn login_works() -> &'static str {
-    login_works_in(crate::language())
-}
-
-/// [`login_works`] in a given language.
-pub fn login_works_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Anmeldung klappt.",
-        Language::English => "Login works.",
-    }
-}
-
 /// Anmeldung klappt — Posteingang und Postausgang.
 pub fn login_works_both() -> &'static str {
     login_works_both_in(crate::language())
@@ -2254,6 +2241,19 @@ pub fn login_works_both_in(language: Language) -> &'static str {
     match language {
         Language::German => "Anmeldung klappt — Posteingang und Postausgang.",
         Language::English => "Login works — incoming and outgoing.",
+    }
+}
+
+/// Anmeldung klappt.
+pub fn login_works_desktop() -> &'static str {
+    login_works_desktop_in(crate::language())
+}
+
+/// [`login_works_desktop`] in a given language.
+pub fn login_works_desktop_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anmeldung klappt.",
+        Language::English => "Login works.",
     }
 }
 
@@ -2565,12 +2565,12 @@ pub fn new_mail_notification_hint_in(language: Language) -> &'static str {
 /// {count} neue Nachrichten
 ///
 /// Heading of a notification for several messages; never 1.
-pub fn new_messages_count(count: u64) -> String {
-    new_messages_count_in(crate::language(), count)
+pub fn new_messages_count_desktop(count: u64) -> String {
+    new_messages_count_desktop_in(crate::language(), count)
 }
 
-/// [`new_messages_count`] in a given language.
-pub fn new_messages_count_in(language: Language, count: u64) -> String {
+/// [`new_messages_count_desktop`] in a given language.
+pub fn new_messages_count_desktop_in(language: Language, count: u64) -> String {
     match language {
         Language::German => format!("{count} neue Nachrichten", count = count),
         Language::English => format!("{count} new messages", count = count),
@@ -2892,12 +2892,12 @@ pub fn offline_older_missing_in(language: Language) -> &'static str {
 }
 
 /// Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit „ollama pull“ auf dem Rechner, auf dem Ollama läuft.
-pub fn ollama_has_no_models() -> &'static str {
-    ollama_has_no_models_in(crate::language())
+pub fn ollama_has_no_models_desktop() -> &'static str {
+    ollama_has_no_models_desktop_in(crate::language())
 }
 
-/// [`ollama_has_no_models`] in a given language.
-pub fn ollama_has_no_models_in(language: Language) -> &'static str {
+/// [`ollama_has_no_models_desktop`] in a given language.
+pub fn ollama_has_no_models_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit „ollama pull“ auf dem Rechner, auf dem Ollama läuft.",
         Language::English => "This Ollama has no models. RustyMail downloads none; that works with “ollama pull” on the computer Ollama runs on.",
@@ -3409,12 +3409,12 @@ pub fn search_placeholder_in(language: Language, shortcut: impl std::fmt::Displa
 }
 
 /// Auch auf dem Server gesucht — nicht in {folders}.
-pub fn searched_on_server_except(folders: impl std::fmt::Display) -> String {
-    searched_on_server_except_in(crate::language(), folders)
+pub fn searched_on_server_except_desktop(folders: impl std::fmt::Display) -> String {
+    searched_on_server_except_desktop_in(crate::language(), folders)
 }
 
-/// [`searched_on_server_except`] in a given language.
-pub fn searched_on_server_except_in(language: Language, folders: impl std::fmt::Display) -> String {
+/// [`searched_on_server_except_desktop`] in a given language.
+pub fn searched_on_server_except_desktop_in(language: Language, folders: impl std::fmt::Display) -> String {
     match language {
         Language::German => format!("Auch auf dem Server gesucht — nicht in {folders}.", folders = folders),
         Language::English => format!("Searched on the server too — not in {folders}.", folders = folders),
@@ -3937,12 +3937,14 @@ pub fn time_order_not_saved_in(language: Language, error: impl std::fmt::Display
 }
 
 /// An
-pub fn to_label() -> &'static str {
-    to_label_in(crate::language())
+///
+/// Same as android.toml to_label; I6: merge into shared.
+pub fn to_label_desktop() -> &'static str {
+    to_label_desktop_in(crate::language())
 }
 
-/// [`to_label`] in a given language.
-pub fn to_label_in(language: Language) -> &'static str {
+/// [`to_label_desktop`] in a given language.
+pub fn to_label_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "An",
         Language::English => "To",
@@ -4067,12 +4069,14 @@ pub fn weekday_saturday_in(language: Language) -> &'static str {
 }
 
 /// Fr
-pub fn weekday_short_friday() -> &'static str {
-    weekday_short_friday_in(crate::language())
+///
+/// Same as android.toml weekday_short_friday; I6: merge into shared.
+pub fn weekday_short_friday_desktop() -> &'static str {
+    weekday_short_friday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_friday`] in a given language.
-pub fn weekday_short_friday_in(language: Language) -> &'static str {
+/// [`weekday_short_friday_desktop`] in a given language.
+pub fn weekday_short_friday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Fr",
         Language::English => "Fri",
@@ -4080,12 +4084,14 @@ pub fn weekday_short_friday_in(language: Language) -> &'static str {
 }
 
 /// Mo
-pub fn weekday_short_monday() -> &'static str {
-    weekday_short_monday_in(crate::language())
+///
+/// Same as android.toml weekday_short_monday; I6: merge into shared.
+pub fn weekday_short_monday_desktop() -> &'static str {
+    weekday_short_monday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_monday`] in a given language.
-pub fn weekday_short_monday_in(language: Language) -> &'static str {
+/// [`weekday_short_monday_desktop`] in a given language.
+pub fn weekday_short_monday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Mo",
         Language::English => "Mon",
@@ -4093,12 +4099,14 @@ pub fn weekday_short_monday_in(language: Language) -> &'static str {
 }
 
 /// Sa
-pub fn weekday_short_saturday() -> &'static str {
-    weekday_short_saturday_in(crate::language())
+///
+/// Same as android.toml weekday_short_saturday; I6: merge into shared.
+pub fn weekday_short_saturday_desktop() -> &'static str {
+    weekday_short_saturday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_saturday`] in a given language.
-pub fn weekday_short_saturday_in(language: Language) -> &'static str {
+/// [`weekday_short_saturday_desktop`] in a given language.
+pub fn weekday_short_saturday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Sa",
         Language::English => "Sat",
@@ -4106,12 +4114,14 @@ pub fn weekday_short_saturday_in(language: Language) -> &'static str {
 }
 
 /// So
-pub fn weekday_short_sunday() -> &'static str {
-    weekday_short_sunday_in(crate::language())
+///
+/// Same as android.toml weekday_short_sunday; I6: merge into shared.
+pub fn weekday_short_sunday_desktop() -> &'static str {
+    weekday_short_sunday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_sunday`] in a given language.
-pub fn weekday_short_sunday_in(language: Language) -> &'static str {
+/// [`weekday_short_sunday_desktop`] in a given language.
+pub fn weekday_short_sunday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "So",
         Language::English => "Sun",
@@ -4119,12 +4129,14 @@ pub fn weekday_short_sunday_in(language: Language) -> &'static str {
 }
 
 /// Do
-pub fn weekday_short_thursday() -> &'static str {
-    weekday_short_thursday_in(crate::language())
+///
+/// Same as android.toml weekday_short_thursday; I6: merge into shared.
+pub fn weekday_short_thursday_desktop() -> &'static str {
+    weekday_short_thursday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_thursday`] in a given language.
-pub fn weekday_short_thursday_in(language: Language) -> &'static str {
+/// [`weekday_short_thursday_desktop`] in a given language.
+pub fn weekday_short_thursday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Do",
         Language::English => "Thu",
@@ -4132,12 +4144,14 @@ pub fn weekday_short_thursday_in(language: Language) -> &'static str {
 }
 
 /// Di
-pub fn weekday_short_tuesday() -> &'static str {
-    weekday_short_tuesday_in(crate::language())
+///
+/// Same as android.toml weekday_short_tuesday; I6: merge into shared.
+pub fn weekday_short_tuesday_desktop() -> &'static str {
+    weekday_short_tuesday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_tuesday`] in a given language.
-pub fn weekday_short_tuesday_in(language: Language) -> &'static str {
+/// [`weekday_short_tuesday_desktop`] in a given language.
+pub fn weekday_short_tuesday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Di",
         Language::English => "Tue",
@@ -4145,12 +4159,14 @@ pub fn weekday_short_tuesday_in(language: Language) -> &'static str {
 }
 
 /// Mi
-pub fn weekday_short_wednesday() -> &'static str {
-    weekday_short_wednesday_in(crate::language())
+///
+/// Same as android.toml weekday_short_wednesday; I6: merge into shared.
+pub fn weekday_short_wednesday_desktop() -> &'static str {
+    weekday_short_wednesday_desktop_in(crate::language())
 }
 
-/// [`weekday_short_wednesday`] in a given language.
-pub fn weekday_short_wednesday_in(language: Language) -> &'static str {
+/// [`weekday_short_wednesday_desktop`] in a given language.
+pub fn weekday_short_wednesday_desktop_in(language: Language) -> &'static str {
     match language {
         Language::German => "Mi",
         Language::English => "Wed",

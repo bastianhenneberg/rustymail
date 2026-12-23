@@ -1033,7 +1033,7 @@ impl Mailbox {
                 .child(error.clone())
                 .into_any_element(),
             Some(Ok(list)) if list.is_empty() => {
-                quiet(mail_texts::ollama_has_no_models(), cx).into_any_element()
+                quiet(mail_texts::ollama_has_no_models_desktop(), cx).into_any_element()
             }
             Some(Ok(list)) => self
                 .assistant_button_row(

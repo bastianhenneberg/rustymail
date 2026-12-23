@@ -320,7 +320,7 @@ impl Mailbox {
         let rows = self.take_out_rows(&folder_id, &thread_ids);
         let count = thread_ids.len() as u64;
         let text = match target {
-            FolderRole::Archive => mail_texts::archived(count),
+            FolderRole::Archive => mail_texts::archived_desktop(count),
             _ => mail_texts::put_in_trash(count),
         };
         self.hint = None;

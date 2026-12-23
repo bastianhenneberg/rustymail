@@ -130,7 +130,7 @@ en = "No tokio runtime: {error}"
 de = "kein Tresor erreichbar: {error}"
 en = "no keyring reachable: {error}"
 
-[keyring_unreadable]
+[keyring_unreadable_desktop]
 de = "Tresor nicht lesbar: {reason}"
 en = "keyring not readable: {reason}"
 
@@ -215,33 +215,40 @@ en = "Saturday"
 de = "Sonntag"
 en = "Sunday"
 
-[weekday_short_monday]
+[weekday_short_monday_desktop]
 de = "Mo"
 en = "Mon"
+note = "Same as android.toml weekday_short_monday; I6: merge into shared."
 
-[weekday_short_tuesday]
+[weekday_short_tuesday_desktop]
 de = "Di"
 en = "Tue"
+note = "Same as android.toml weekday_short_tuesday; I6: merge into shared."
 
-[weekday_short_wednesday]
+[weekday_short_wednesday_desktop]
 de = "Mi"
 en = "Wed"
+note = "Same as android.toml weekday_short_wednesday; I6: merge into shared."
 
-[weekday_short_thursday]
+[weekday_short_thursday_desktop]
 de = "Do"
 en = "Thu"
+note = "Same as android.toml weekday_short_thursday; I6: merge into shared."
 
-[weekday_short_friday]
+[weekday_short_friday_desktop]
 de = "Fr"
 en = "Fri"
+note = "Same as android.toml weekday_short_friday; I6: merge into shared."
 
-[weekday_short_saturday]
+[weekday_short_saturday_desktop]
 de = "Sa"
 en = "Sat"
+note = "Same as android.toml weekday_short_saturday; I6: merge into shared."
 
-[weekday_short_sunday]
+[weekday_short_sunday_desktop]
 de = "So"
 en = "Sun"
+note = "Same as android.toml weekday_short_sunday; I6: merge into shared."
 
 [month_january]
 de = "Januar"
@@ -347,7 +354,7 @@ de.other = "{count:n} verschoben nach „{name}“"
 en.one = "Moved to “{name}”"
 en.other = "{count:n} moved to “{name}”"
 
-[archived]
+[archived_desktop]
 de.one = "Archiviert"
 de.other = "{count:n} archiviert"
 en.one = "Archived"
@@ -666,7 +673,7 @@ en = "loading…"
 de = "oder Enter"
 en = "or Enter"
 
-[searched_on_server_except]
+[searched_on_server_except_desktop]
 de = "Auch auf dem Server gesucht — nicht in {folders}."
 en = "Searched on the server too — not in {folders}."
 
@@ -731,9 +738,10 @@ en = "Send ({shortcut})"
 de = "Von"
 en = "From"
 
-[to_label]
+[to_label_desktop]
 de = "An"
 en = "To"
+note = "Same as android.toml to_label; I6: merge into shared."
 
 [cc_label]
 de = "Cc"
@@ -805,7 +813,7 @@ de = "Bild.{extension}"
 en = "Image.{extension}"
 note = "File name of an image pasted into a mail."
 
-[new_messages_count]
+[new_messages_count_desktop]
 de = "{count:n} neue Nachrichten"
 en = "{count:n} new messages"
 note = "Heading of a notification for several messages; never 1."
@@ -1202,7 +1210,7 @@ en = "Yes, remove"
 de = "Konto entfernen …"
 en = "Remove account …"
 
-[login_works]
+[login_works_desktop]
 de = "Anmeldung klappt."
 en = "Login works."
 
@@ -1340,7 +1348,7 @@ en = "Asking Ollama for its models …"
 de = "Noch keine Modelle abgerufen."
 en = "No models fetched yet."
 
-[ollama_has_no_models]
+[ollama_has_no_models_desktop]
 de = "Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit „ollama pull“ auf dem Rechner, auf dem Ollama läuft."
 en = "This Ollama has no models. RustyMail downloads none; that works with “ollama pull” on the computer Ollama runs on."
 
