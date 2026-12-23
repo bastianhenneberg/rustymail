@@ -61,6 +61,7 @@ mod editor;
 mod einstellungen;
 mod entwuerfe;
 mod farbschema;
+mod folder_tree;
 mod klappen;
 mod konto_einrichten;
 mod konto_passwort;
@@ -4048,7 +4049,9 @@ impl Postfach {
                                 .cmp(&b.beschriftung.to_lowercase())
                         })
                 });
-                for ordner in reihe {
+                // Under the account one small step to the right, and one
+                // more per level of subfolders (#11775, `folder_tree.rs`).
+                for (ordner, level) in folder_tree::tree(&reihe) {
                     let ordner_offen = !ohne_ordner
                         && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
                     // Entwürfe zählt man, gelesen oder nicht; überall sonst
@@ -4066,7 +4069,11 @@ impl Postfach {
                         zahl,
                         ordner_offen,
                         cx,
-                    );
+                    )
+                    // `seitenzeile` pads 8 px on the left; the indent goes
+                    // inside the row, so hover and selection keep the full
+                    // width.
+                    .pl(px(8.0 + folder_tree::INDENT_STEP * (level + 1) as f32));
                     gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
                         move |dies, _, window, cx| {
                             dies.ordner_angeklickt(konto_id.clone(), id.clone(), window, cx)
