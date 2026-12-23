@@ -515,6 +515,53 @@ actor Attrappe: KernDienst {
         return summary
     }
 
+    /// What the other four answer, or how they fail.
+    var suggestedReply = "Gern am [Datum]."
+    var suggestedFolder: FolderSuggestion?
+    var assistantFailure: AssistantError?
+    var revise: @Sendable (String) -> String = { $0 }
+    /// Holds the next answer back until `answer()`.
+    var holdAnswer = false
+    private var held: CheckedContinuation<Void, Never>?
+    /// The own text that went out, with the account and the direction.
+    private(set) var sentTexts: [String] = []
+
+    func answer() {
+        held?.resume()
+        held = nil
+    }
+
+    private func answering(_ name: String) async throws {
+        try ruf(name)
+        if holdAnswer {
+            holdAnswer = false
+            await withCheckedContinuation { held = $0 }
+        }
+        if let assistantFailure { throw assistantFailure }
+    }
+
+    func assistentAntwortVorschlagen(ordnerId: String, threadId: String) async throws -> String {
+        try await answering("assistentAntwortVorschlagen")
+        return suggestedReply
+    }
+
+    func assistentOrdnerVorschlagen(ordnerId: String, threadId: String) async throws -> FolderSuggestion? {
+        try await answering("assistentOrdnerVorschlagen")
+        return suggestedFolder
+    }
+
+    func assistentRechtschreibung(kontoId: String, text: String) async throws -> String {
+        sentTexts.append("\(kontoId): \(text)")
+        try await answering("assistentRechtschreibung")
+        return revise(text)
+    }
+
+    func assistentUmformulieren(kontoId: String, text: String, ton: Tone) async throws -> String {
+        sentTexts.append("\(kontoId) \(ton): \(text)")
+        try await answering("assistentUmformulieren")
+        return revise(text)
+    }
+
     func assistentLage(ordnerId: String, threadId: String) async throws -> AssistantState {
         try ruf("assistentLage")
         return situation

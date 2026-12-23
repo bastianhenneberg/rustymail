@@ -209,6 +209,25 @@ enum Abbildung {
         NSRange(location: absatz.location, length: min(absatz.length + 1, laenge - absatz.location))
     }
 
+    /// Where every block of `lesen` stands: usually a paragraph; next to a kept
+    /// block the text is a block of its own (as in `lesenAbsatz`).
+    static func blockRanges(_ text: NSAttributedString) -> [NSRange] {
+        alleAbsaetze(text.string as NSString).flatMap { absatz -> [NSRange] in
+            var ranges: [NSRange] = []
+            var start = absatz.location
+            text.enumerateAttribute(.attachment, in: absatz) { value, range, _ in
+                guard value is BewahrtAnhang else { return }
+                if range.location > start { ranges.append(NSRange(location: start, length: range.location - start)) }
+                ranges.append(range)
+                start = NSMaxRange(range)
+            }
+            if ranges.isEmpty || start < NSMaxRange(absatz) {
+                ranges.append(NSRange(location: start, length: NSMaxRange(absatz) - start))
+            }
+            return ranges
+        }
+    }
+
     // MARK: Darstellung
 
     /// Leitet Schrift, Farbe, Einzug und Verweis-Darstellung aus den eigenen

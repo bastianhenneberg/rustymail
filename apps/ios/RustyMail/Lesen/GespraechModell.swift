@@ -161,8 +161,9 @@ final class GespraechModell {
         }
     }
 
-    func verschieben(nachOrdnerId: String) async {
-        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? T.somewhereElse
+    /// `name`: how to call the folder, if the caller knows it.
+    func verschieben(nachOrdnerId: String, name bekannt: String? = nil) async {
+        let name = bekannt ?? ordner.first { $0.id == nachOrdnerId }?.label ?? T.somewhereElse
         await umziehen { kern, ordnerId, threadId in
             quittung(
                 try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: [threadId], nachOrdnerId: nachOrdnerId),

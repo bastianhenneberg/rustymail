@@ -14,9 +14,7 @@ final class SummaryModel {
         case idle
         case running(who: String, ollama: Bool)
         case done(text: String, origin: String)
-        /// Not an error but a setting: the account has not consented.
-        case hint(String)
-        case failed(String, settings: Bool)
+        case trouble(AssistantNotice)
     }
 
     private let quelle: any KernQuelle
@@ -51,7 +49,7 @@ final class SummaryModel {
                 case let .summary(text)?:
                     state = .done(text: text, origin: origin(source) ?? "")
                 case let .coreError(meldung)?:
-                    state = .failed(meldung, settings: false)
+                    state = .trouble(.failed(meldung, settings: false))
                 case .running?:
                     state = runningState
                     try await Task.sleep(for: .seconds(1))
@@ -79,15 +77,8 @@ final class SummaryModel {
         do {
             let text = try await quelle.kern().assistentZusammenfassen(ordnerId: ordnerId, threadId: threadId)
             state = .done(text: text, origin: origin(source) ?? "")
-        } catch let error as AssistantError {
-            if case .NoConsent = error {
-                // The core's sentence, and what the person wants to know next.
-                state = .hint(T.assistantNotEnabledNothingSent)
-            } else {
-                state = .failed(assistantMessage(error), settings: settingsHelp(error))
-            }
         } catch {
-            state = .failed(errorText(error), settings: false)
+            state = .trouble(AssistantNotice(error))
         }
     }
 
@@ -109,99 +100,26 @@ struct SummaryCard: View {
         case .unavailable, .idle:
             EmptyView()
         case let .running(who, ollama):
-            card(border: farben.linie) {
-                HStack(alignment: .top, spacing: 10) {
-                    ProgressView()
-                    Text(runningSentence(who: who, ollama: ollama))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityIdentifier("zusammenfassungLaeuft")
+            AssistantCard { AssistantRunning(sentence: runningSentence(who: who, ollama: ollama)) }
+                .accessibilityIdentifier("zusammenfassungLaeuft")
         case let .done(text, origin):
-            card(border: farben.linie) {
+            AssistantCard {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "sparkles").foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(T.summary).font(.subheadline.weight(.semibold))
-                            Text(T.suggestionCheck(origin))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        closeButton
-                    }
-                    Text(summaryText(text))
+                    AssistantCardHead(name: T.summary, origin: origin, close: close)
+                    Text(text)
                         .foregroundStyle(farben.text)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("zusammenfassung")
-        case let .hint(text):
-            message(text, symbol: "info.circle", tint: .secondary, border: farben.linie, settings: true)
-        case let .failed(text, settings):
-            message(text, symbol: "xmark.circle", tint: farben.fehler, border: farben.fehler.opacity(0.5), settings: settings)
+        case let .trouble(notice):
+            AssistantNoticeCard(notice: notice, openSettings: openSettings, close: close)
         }
     }
 
-    private var closeButton: some View {
-        Button(T.close, systemImage: "xmark") { Task { await model.close() } }
-            .labelStyle(.iconOnly)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("zusammenfassungSchliessen")
+    private func close() {
+        Task { await model.close() }
     }
-
-    private func message(_ text: String, symbol: String, tint: Color, border: Color?, settings: Bool) -> some View {
-        card(border: border) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(tint)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(text)
-                        .font(.subheadline)
-                        .foregroundStyle(farben.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if settings {
-                        Button(T.settingsAssistant, action: openSettings)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .accessibilityIdentifier("zuAssistent")
-                    }
-                }
-                Spacer(minLength: 8)
-                closeButton
-            }
-        }
-        // A container of its own, so the button inside keeps its identifier.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("zusammenfassungHinweis")
-    }
-
-    private func card<Content: View>(border: Color?, @ViewBuilder content: () -> Content) -> some View {
-        content()
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(farben.flaeche, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(border ?? Color(uiColor: .separator)))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-    }
-}
-
-/// The model's answer as it reads: models write inline Markdown (`**bold**`),
-/// which would otherwise stand there as stars. Only inline marks, line breaks
-/// kept; links stay plain text (they are not tappable here); anything that does
-/// not parse is shown as it came.
-func summaryText(_ text: String) -> AttributedString {
-    var shown = (try? AttributedString(
-        markdown: text,
-        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    )) ?? AttributedString(text)
-    for run in shown.runs where run.link != nil {
-        shown[run.range].link = nil
-    }
-    return shown
 }

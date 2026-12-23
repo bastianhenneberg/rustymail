@@ -1,0 +1,126 @@
+import Foundation
+import Testing
+@preconcurrency import RustyMailKern
+@testable import RustyMail
+
+/// Suggested replies and folders: when they open, when they wait, and that
+/// neither sends or moves.
+@MainActor
+@Suite("Assistant: suggestions")
+struct SuggestionsTests {
+    let attrappe = Attrappe()
+    private let place = ConversationPlace(folderId: "k/INBOX", threadId: "t")
+    private let opened = Opened()
+
+    private final class Opened {
+        var replies: [SuggestedReply] = []
+    }
+
+    private func suggestions(_ source: AssistantSource = .ollama(address: "http://100.97.10.160:11434", model: "qwen3:8b")) async -> Suggestions {
+        await attrappe.aendern { $0.assistantSource = source }
+        return Suggestions(quelle: FesteQuelle(attrappe: attrappe))
+    }
+
+    private func ask(_ suggestions: Suggestions) -> Task<Void, Never> {
+        suggestions.suggestReply(place, answered: "n1") { [opened] in opened.replies.append($0) }
+    }
+
+    private func nothingSentOrMoved() async {
+        let calls = await attrappe.aufrufe
+        #expect(calls.filter { $0.hasPrefix("entwurfSenden") || $0.hasPrefix("umziehen") || $0.hasPrefix("schlummern") || $0.hasPrefix("verschieben") }.isEmpty)
+    }
+
+    @Test func aReplyOpensWhenThePersonIsStillThere() async {
+        let suggestions = await suggestions()
+        await attrappe.aendern { $0.holdAnswer = true }
+        suggestions.enter(place) { "n1" }
+        let task = ask(suggestions)
+        await bisRuhig()
+        #expect(suggestions.shown[place]?.reply == .running(
+            "Ollama qwen3:8b schreibt einen Antwortvorschlag … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
+        ))
+        await attrappe.answer()
+        await task.value
+        #expect(opened.replies == [SuggestedReply(text: "Gern am [Datum].", origin: "von Ollama qwen3:8b", answered: "n1")])
+        #expect(suggestions.shown.isEmpty)
+        await nothingSentOrMoved()
+    }
+
+    /// Whoever has gone elsewhere is not interrupted: the card waits.
+    @Test func elsewhereTheCardWaits() async {
+        let suggestions = await suggestions()
+        await attrappe.aendern { $0.holdAnswer = true }
+        suggestions.enter(place) { "n1" }
+        let task = ask(suggestions)
+        await bisRuhig()
+        suggestions.leave(place)
+        await attrappe.answer()
+        await task.value
+        #expect(opened.replies.isEmpty)
+        let reply = SuggestedReply(text: "Gern am [Datum].", origin: "von Ollama qwen3:8b", answered: "n1")
+        #expect(suggestions.shown[place]?.reply == .reply(reply))
+        suggestions.openReply(place, toAnswer: "n1") { [opened] in opened.replies.append($0) }
+        #expect(opened.replies == [reply])
+    }
+
+    /// A newer message came: the suggestion may answer the wrong one.
+    @Test func aNewerMessageMakesItOutdated() async {
+        let outdated = Suggestion.trouble(.failed(
+            "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.", settings: false
+        ))
+        let suggestions = await suggestions()
+        suggestions.enter(place) { "n2" }
+        await ask(suggestions).value
+        #expect(suggestions.shown[place]?.reply == outdated)
+        suggestions.leave(place)
+        await ask(suggestions).value
+        suggestions.openReply(place, toAnswer: "n2") { [opened] in opened.replies.append($0) }
+        #expect(suggestions.shown[place]?.reply == outdated)
+        #expect(opened.replies.isEmpty)
+    }
+
+    @Test func closedWhileRunningStaysClosed() async {
+        let suggestions = await suggestions()
+        await attrappe.aendern { $0.holdAnswer = true }
+        suggestions.enter(place) { "n1" }
+        let task = ask(suggestions)
+        await bisRuhig()
+        suggestions.closeReply(place)
+        await attrappe.answer()
+        await task.value
+        #expect(suggestions.shown.isEmpty)
+        #expect(opened.replies.isEmpty)
+    }
+
+    @Test func aFolderOrNoneIsOnlyShown() async {
+        let suggestions = await suggestions()
+        await attrappe.aendern { $0.suggestedFolder = FolderSuggestion(folderId: "k/Kunden/Müller", name: "Kunden / Müller") }
+        await suggestions.suggestFolder(place).value
+        #expect(suggestions.shown[place]?.folder == .folder(id: "k/Kunden/Müller", name: "Kunden / Müller", origin: "von Ollama qwen3:8b"))
+        await attrappe.aendern { $0.suggestedFolder = nil }
+        await suggestions.suggestFolder(place).value
+        #expect(suggestions.shown[place]?.folder == .noFolder(origin: "von Ollama qwen3:8b"))
+        await nothingSentOrMoved()
+        suggestions.closeFolder(place)
+        #expect(suggestions.shown.isEmpty)
+    }
+
+    @Test func withoutConsentAHintAndWithoutASourceNothing() async {
+        let suggestions = await suggestions()
+        await attrappe.aendern { $0.assistantFailure = .NoConsent(accountId: "k") }
+        await suggestions.suggestFolder(place).value
+        #expect(suggestions.shown[place]?.folder == .trouble(.hint(
+            "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+        )))
+        await attrappe.aendern { $0.assistantSource = .off }
+        await suggestions.suggestFolder(place).value
+        #expect(suggestions.shown.isEmpty)
+    }
+
+    @Test func theLastMessageFromSomebodyElseIsAnswered() {
+        var mine = nachricht("n2")
+        mine.fromMe = true
+        #expect(messageToAnswer([nachricht("n1"), mine])?.id == "n1")
+        #expect(messageToAnswer([mine]) == nil)
+    }
+}

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct SchreibenBildschirm: View {
     let umgebung: Umgebung
     @State private var modell: SchreibenModell
+    @State private var writing: WritingAssistant
     @State private var verwerfenFragen = false
     @State private var nurTextFragen = false
     @State private var kopienOffen = false
@@ -19,7 +20,9 @@ struct SchreibenBildschirm: View {
 
     init(umgebung: Umgebung, auftrag: Schreibauftrag) {
         self.umgebung = umgebung
-        _modell = State(initialValue: SchreibenModell(quelle: umgebung.quelle, auftrag: auftrag))
+        let modell = SchreibenModell(quelle: umgebung.quelle, auftrag: auftrag)
+        _modell = State(initialValue: modell)
+        _writing = State(initialValue: WritingAssistant(quelle: umgebung.quelle, draft: modell))
     }
 
     var body: some View {
@@ -29,6 +32,9 @@ struct SchreibenBildschirm: View {
                     VStack(spacing: 0) {
                         kopf(inhalt)
                         Divider()
+                        if let origin = modell.suggestedBy {
+                            SuggestionLabel(origin: origin, gaps: modell.gaps) { modell.closeSuggestionLabel() }
+                        }
                         if modell.formatiert {
                             EditorFeld(steuerung: modell.editor, kennung: "text")
                         } else {
@@ -63,6 +69,11 @@ struct SchreibenBildschirm: View {
                     .presentationDetents([.medium])
                 }
             }
+            .sheet(isPresented: Binding(get: { writing.panel != nil }, set: { if !$0 { writing.close() } })) {
+                if let panel = writing.panel {
+                    WritingSheet(panel: panel, writing: writing, umgebung: umgebung)
+                }
+            }
             .navigationTitle(titel)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -77,6 +88,7 @@ struct SchreibenBildschirm: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu(T.more, systemImage: "ellipsis.circle") {
+                        if writing.available, modell.inhalt != nil { WritingItems(writing: writing) }
                         Picker(T.writingMode, selection: Binding(
                             get: { modell.formatiert },
                             set: { neu in
@@ -102,6 +114,9 @@ struct SchreibenBildschirm: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
+                if modell.revision != nil {
+                    RevisionApplied(undo: { modell.undoRevision() }, gone: { modell.revisionShown() })
+                }
                 if let hinweis = modell.editor.hinweis {
                     Text(hinweis)
                         .font(.footnote)
@@ -149,6 +164,10 @@ struct SchreibenBildschirm: View {
         }
         .interactiveDismissDisabled(modell.laeuft)
         .task { await modell.laden() }
+        .task { await writing.refresh() }
+        .onChange(of: writing.available) { _, available in
+            modell.editor.assistantMenu = available ? writingMenu(writing) : nil
+        }
         .onChange(of: modell.fertig) { _, fertig in
             if fertig {
                 if let ergebnis = modell.ergebnis { umgebung.leiste.zeigen(ergebnis) }

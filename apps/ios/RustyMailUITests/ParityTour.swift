@@ -199,8 +199,8 @@ final class ParityTour: XCTestCase {
         picture("109-assistent-claude", app)
         back(app)
         row(Self.conversation, app).tap()
-        warten(app.buttons["zusammenfassen"], 20, "„Zusammenfassen“")
-        app.buttons["zusammenfassen"].tap()
+        warten(app.buttons["assistentMenue"], 20, "„Zusammenfassen“")
+        summarize(app)
         warten(app.descendants(matching: .any)["zusammenfassungHinweis"].firstMatch, 20, "Der Hinweis ohne Einwilligung")
         sleep(1)
         picture("110-zusammenfassen-ohne-einwilligung", app)
@@ -211,8 +211,8 @@ final class ParityTour: XCTestCase {
         sleep(1)
         picture("111-assistent-konto-eingeschaltet", app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        warten(app.buttons["zusammenfassen"], 20, "Zurück im Gespräch")
-        app.buttons["zusammenfassen"].tap()
+        warten(app.buttons["assistentMenue"], 20, "Zurück im Gespräch")
+        summarize(app)
         warten(app.buttons["zuAssistent"], 20, "Der Fehler ohne Schlüssel")
         sleep(1)
         picture("112-zusammenfassen-ohne-schluessel", app)
@@ -244,8 +244,8 @@ final class ParityTour: XCTestCase {
         }
         picture("115-assistent-ollama", app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        warten(app.buttons["zusammenfassen"], 20, "Zurück im Gespräch")
-        app.buttons["zusammenfassen"].tap()
+        warten(app.buttons["assistentMenue"], 20, "Zurück im Gespräch")
+        summarize(app)
         // A small model on a home server: give it time.
         warten(app.descendants(matching: .any)["zusammenfassung"].firstMatch, 300, "Die Zusammenfassung von Ollama")
         sleep(1)
@@ -258,6 +258,15 @@ final class ParityTour: XCTestCase {
     /// kiserver's Ollama over NetBird, and its model (keeper, 23.12.2026).
     static let ollama = "http://100.97.10.160:11434"
     static let ollamaModel = "qwen3:8b"
+
+    /// The first entry of the assistant's menu.
+    @MainActor
+    private func summarize(_ app: XCUIApplication) {
+        app.buttons["assistentMenue"].tap()
+        let entry = app.buttons["Zusammenfassen"].firstMatch
+        warten(entry, 5, "„Zusammenfassen“")
+        entry.tap()
+    }
 
     @MainActor
     private func setUpAccount() throws -> XCUIApplication {

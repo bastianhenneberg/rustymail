@@ -42,6 +42,21 @@ final class SchreibenModell {
         inhalt?.document != nil
     }
 
+    /// An adopted revision that nothing has changed since: it can be taken back at once.
+    struct Revision: Equatable {
+        /// „Nur Text“: the text before. The editor has its own undo.
+        let plainBefore: String?
+    }
+
+    /// The text is a suggested reply by this source, until closed.
+    private(set) var suggestedBy: String?
+    private(set) var revision: Revision?
+    private var plainGapNames: [String] = []
+    /// What is still to fill in, `[…]`.
+    var gaps: [String] {
+        formatiert ? editor.gaps : plainGapNames
+    }
+
     private let quelle: any KernQuelle
     private let auftrag: Schreibauftrag
     private let pause: Duration
@@ -64,7 +79,7 @@ final class SchreibenModell {
         do {
             let kern = try await quelle.kern()
             switch auftrag {
-            case let .vorlage(kontoId, art, bezug):
+            case let .vorlage(kontoId, art, bezug, suggested):
                 let vorlage = try await kern.schreibvorlage(kontoId: kontoId, art: art, bezugNachrichtId: bezug)
                 entwurfId = vorlage.draftId
                 // Formatiert: das Zitat als Dokument (Tabellen bewahrt), die
@@ -98,6 +113,7 @@ final class SchreibenModell {
                 )
                 attachments = vorlage.attachments.filter { !$0.inline }
                 if let dokument { editor.laden(dokument, bilder: [:]) }
+                if let suggested { adoptSuggestion(suggested) }
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
                 entwurfId = entwurf.id
@@ -112,6 +128,7 @@ final class SchreibenModell {
                 }
                 gesichert = geoeffnet
                 inhalt = geoeffnet
+                if geoeffnet.document == nil { plainGapNames = plainGaps(geoeffnet.text) }
                 versandUnklarSeit = entwurf.sendingUnclearSince
                 attachments = entwurf.attachments.filter { !$0.inline }
                 fortgesetzt = true
@@ -132,6 +149,10 @@ final class SchreibenModell {
         aenderung(&neu)
         inhalt = neu
         meldung = nil
+        if neu.text != alt.text {
+            plainGapNames = plainGaps(neu.text)
+            revision = nil
+        }
         sichernSpaeter()
     }
 
@@ -141,6 +162,7 @@ final class SchreibenModell {
     func editorGeaendert() {
         guard formatiert else { return }
         meldung = nil
+        revision = nil
         sichernSpaeter()
     }
 
@@ -158,14 +180,47 @@ final class SchreibenModell {
             let dokument = editor.dokument()
             stand.text = composeDocumentToText(document: dokument)
             stand.document = nil
+            plainGapNames = plainGaps(stand.text)
         }
         inhalt = stand
+        revision = nil
         sichernSpaeter()
     }
 
     /// Die HTML-Signatur für diese Mail an oder aus.
     func signaturMitsenden(_ an: Bool) {
         aendern { $0.withSignature = an }
+    }
+
+    // MARK: Assistant
+
+    /// An ordinary change: it is saved with the draft and can be undone.
+    private func adoptSuggestion(_ reply: SuggestedReply) {
+        if formatiert {
+            editor.insertAtTop(composeDocumentFromText(text: reply.text))
+        } else {
+            aendern { $0.text = reply.text + $0.text }
+        }
+        suggestedBy = reply.origin
+    }
+
+    func closeSuggestionLabel() {
+        suggestedBy = nil
+    }
+
+    /// „Rückgängig“ right after „Übernehmen“.
+    func undoRevision() {
+        guard let revision else { return }
+        if let before = revision.plainBefore {
+            aendern { $0.text = before }
+        } else {
+            editor.zurueck()
+        }
+        revisionShown()
+    }
+
+    func revisionShown() {
+        revision = nil
     }
 
     /// Holt den Stand des Editors ins Formular: Dokument und Textfassung.
@@ -343,5 +398,32 @@ final class SchreibenModell {
     private func lohnt(_ inhalt: DraftContent, auchLeer: Bool) -> Bool {
         let unberuehrt = gesichert == nil && ohneInhalt(inhalt)
         return inhalt != gesichert && (auchLeer || !unberuehrt)
+    }
+}
+
+/// The assistant reads and replaces text, nothing else.
+extension SchreibenModell: WritingDraft {
+    var accountId: String? {
+        inhalt?.accountId
+    }
+
+    func document() -> ComposeDocument {
+        formatiert ? editor.dokument() : composeDocumentFromText(text: inhalt?.text ?? "")
+    }
+
+    /// The plain field does not tell its selection: always the whole own text.
+    func selection() -> DocumentRange? {
+        formatiert ? editor.selection() : nil
+    }
+
+    func replace(_ document: ComposeDocument) {
+        if formatiert {
+            editor.revise(document)
+            revision = Revision(plainBefore: nil)
+        } else {
+            let before = inhalt?.text ?? ""
+            aendern { $0.text = revisedPlainText(before, document) }
+            revision = Revision(plainBefore: before)
+        }
     }
 }
