@@ -266,6 +266,14 @@ pub enum Assistentfehler {
     Einrichtung { grund: String },
 }
 
+/// The sentence for an assistant error, as the desktop shows it. UniFFI's
+/// Kotlin and Swift exceptions carry only the fields, not the core's text,
+/// so the apps ask for it here instead of keeping their own copy.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn assistant_error_text(error: Assistentfehler) -> String {
+    error.to_string()
+}
+
 impl From<mail_ai::AssistantError> for Assistentfehler {
     fn from(fehler: mail_ai::AssistantError) -> Self {
         use mail_ai::AssistantError as Ki;

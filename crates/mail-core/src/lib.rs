@@ -53,7 +53,7 @@ pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;
 pub use assistent::{
     Aboerkennung, Abomeldung, Assistentauftrag, Assistentfehler, Assistentlage, Assistentquelle,
-    Assistentstand, Ollamaangabe, Ordnervorschlag,
+    Assistentstand, Ollamaangabe, Ordnervorschlag, assistant_error_text,
 };
 #[cfg(feature = "test-support")]
 pub use assistent::{TESTBAU_CLAUDE, TESTBAU_SUCHPFAD};
