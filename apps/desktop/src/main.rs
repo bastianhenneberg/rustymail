@@ -1087,7 +1087,7 @@ fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
                 media_type: None,
                 content,
             }),
-            Err(reason) => error.push(mail_texts::file_unreadable(&name, reason)),
+            Err(reason) => error.push(mail_texts::attach_file_unreadable(&name, reason)),
         }
     }
     (files, error)

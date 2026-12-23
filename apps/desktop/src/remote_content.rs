@@ -169,7 +169,7 @@ impl Mailbox {
         let text = match (loaded, permission) {
             (true, _) => mail_texts::images_load_automatically_from(&sender),
             (false, RemoteContentPermission::Unverified) => {
-                mail_texts::sender_unverified_images_off(&sender)
+                mail_texts::sender_unconfirmed_images_off(&sender)
             }
             (false, _) => mail_texts::external_images_not_loaded(foreign as u64),
         };

@@ -265,6 +265,19 @@ pub fn assistant_page_hint_in(language: Language) -> &'static str {
     }
 }
 
+/// „{name}“ ließ sich nicht lesen: {reason}
+pub fn attach_file_unreadable(name: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    attach_file_unreadable_in(crate::language(), name, reason)
+}
+
+/// [`attach_file_unreadable`] in a given language.
+pub fn attach_file_unreadable_in(language: Language, name: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("„{name}“ ließ sich nicht lesen: {reason}", name = name, reason = reason),
+        Language::English => format!("“{name}” could not be read: {reason}", name = name, reason = reason),
+    }
+}
+
 /// Dateien anhängen
 pub fn attach_files() -> &'static str {
     attach_files_in(crate::language())
@@ -1397,19 +1410,6 @@ pub fn file_reason_in(language: Language, name: impl std::fmt::Display, reason: 
     match language {
         Language::German => format!("„{name}“: {reason}", name = name, reason = reason),
         Language::English => format!("“{name}”: {reason}", name = name, reason = reason),
-    }
-}
-
-/// „{name}“ ließ sich nicht lesen: {reason}
-pub fn file_unreadable(name: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
-    file_unreadable_in(crate::language(), name, reason)
-}
-
-/// [`file_unreadable`] in a given language.
-pub fn file_unreadable_in(language: Language, name: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
-    match language {
-        Language::German => format!("„{name}“ ließ sich nicht lesen: {reason}", name = name, reason = reason),
-        Language::English => format!("“{name}” could not be read: {reason}", name = name, reason = reason),
     }
 }
 
@@ -3513,12 +3513,12 @@ pub fn sender_name_field_in(language: Language) -> &'static str {
 }
 
 /// Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen.
-pub fn sender_unverified_images_off(sender: impl std::fmt::Display) -> String {
-    sender_unverified_images_off_in(crate::language(), sender)
+pub fn sender_unconfirmed_images_off(sender: impl std::fmt::Display) -> String {
+    sender_unconfirmed_images_off_in(crate::language(), sender)
 }
 
-/// [`sender_unverified_images_off`] in a given language.
-pub fn sender_unverified_images_off_in(language: Language, sender: impl std::fmt::Display) -> String {
+/// [`sender_unconfirmed_images_off`] in a given language.
+pub fn sender_unconfirmed_images_off_in(language: Language, sender: impl std::fmt::Display) -> String {
     match language {
         Language::German => format!("Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen.", sender = sender),
         Language::English => format!("Sender not confirmed, images stay off — the mail names {sender}, but your mail server could not confirm that.", sender = sender),

@@ -533,7 +533,7 @@ en = "nobody else sees them"
 de = "„{name}“ ist {size} groß — mehr als {max:n} MB nimmt der Versand nicht an."
 en = "“{name}” is {size} — sending takes no more than {max:n} MB."
 
-[file_unreadable]
+[attach_file_unreadable]
 de = "„{name}“ ließ sich nicht lesen: {reason}"
 en = "“{name}” could not be read: {reason}"
 
@@ -847,7 +847,7 @@ en = "Offline. Older mails are still missing."
 de = "Ältere werden geholt …"
 en = "Fetching older …"
 
-[sender_unverified_images_off]
+[sender_unconfirmed_images_off]
 de = "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
 en = "Sender not confirmed, images stay off — the mail names {sender}, but your mail server could not confirm that."
 
