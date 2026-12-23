@@ -596,6 +596,9 @@ German; see "What is NOT renamed".
 | `Quellwahl` | `SourceChoice` | where the assistant gets its answers |
 | `Kanalhörer` | `ChannelListener` | |
 | `Symbole` (`EditorSymbole`, `MailSymbole`) | `Icons` (`EditorIcons`, `MailIcons`) | |
+| `Ziehen` | `Drag` | selection, dragging, undo and snooze of the list |
+| `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
+| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` keeps its name until the core is renamed |
 
 ### Words used throughout the desktop code
 
@@ -610,7 +613,9 @@ German; see "What is NOT renamed".
 | Stelle | position | |
 | Knopf | button | |
 | Fläche | surface | |
-| Ablage | clipboard | |
+| Ablage | clipboard (editor); `filing` (the main view's `Drag` state); `attachment_row` (attachments) | |
+| Verlauf (quoted earlier mails) | history | not the timeline, that is `timeline.rs` |
+| Tag | day | |
 | Ziel | target | |
 | Vorgabe | default | |
 | Verweis | link | |
