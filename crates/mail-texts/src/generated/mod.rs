@@ -3,5 +3,8 @@
 mod core_texts;
 pub use core_texts::*;
 
+mod details_texts;
+pub use details_texts::*;
+
 mod shared_texts;
 pub use shared_texts::*;
