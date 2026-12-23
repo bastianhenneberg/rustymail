@@ -1,5 +1,6 @@
 package de.rustymail.app.postfach
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.Symbole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.SortOrder
@@ -48,22 +51,22 @@ internal fun Listenmenue(
         IconButton(onClick = { offen = true }) {
             Icon(
                 Symbole.Filtern,
-                contentDescription = "Filtern und sortieren",
+                contentDescription = stringResource(R.string.filter_and_sort),
                 tint = if (zustand.listeInVorgabe) LocalContentColor.current else MaterialTheme.colorScheme.primary,
             )
         }
         DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
-            Abschnitt("Anzeigen")
+            Abschnitt(stringResource(R.string.show))
             ListFilter.entries.forEach { filter ->
-                Wahl(filterName(filter), filter == zustand.filter) {
+                Wahl(stringResource(filterName(filter)), filter == zustand.filter) {
                     offen = false
                     if (filter != zustand.filter) aktionen.filtern(filter)
                 }
             }
             HorizontalDivider()
-            Abschnitt("Sortieren (dieser Ordner)")
+            Abschnitt(stringResource(R.string.sort_this_folder))
             SortOrder.entries.forEach { sortierung ->
-                Wahl(sortierungName(sortierung), sortierung == zustand.sortierung) {
+                Wahl(stringResource(sortierungName(sortierung)), sortierung == zustand.sortierung) {
                     offen = false
                     if (sortierung != zustand.sortierung) aktionen.sortieren(sortierung)
                 }
@@ -110,10 +113,15 @@ internal fun Filterleiste(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (zustand.filter != ListFilter.ALL) {
-                Chip(filterName(zustand.filter), "Filter aufheben") { aktionen.filtern(ListFilter.ALL) }
+                Chip(stringResource(filterName(zustand.filter)), stringResource(R.string.clear_filter)) {
+                    aktionen.filtern(ListFilter.ALL)
+                }
             }
             if (zustand.sortierung != SortOrder.NEWEST_FIRST) {
-                Chip(sortierungName(zustand.sortierung), "Wieder neueste zuerst") {
+                Chip(
+                    stringResource(sortierungName(zustand.sortierung)),
+                    stringResource(R.string.back_to_newest_first),
+                ) {
                     aktionen.sortieren(SortOrder.NEWEST_FIRST)
                 }
             }
@@ -143,29 +151,35 @@ private fun Chip(
     )
 }
 
-/** Was dasteht, wenn die Liste leer ist. */
+/**
+ * Was dasteht, wenn die Liste leer ist. The three sentences with a folder end
+ * with a period on Android; the shared entries leave it to each app.
+ */
+@Composable
 internal fun leerHinweis(zustand: PostfachZustand): String {
-    val ordner = zustand.gewaehlterOrdner?.label ?: "diesem Ordner"
+    val ordner = zustand.gewaehlterOrdner?.label ?: stringResource(R.string.this_folder)
     return when {
-        zustand.istEntwuerfe -> "Keine Entwürfe."
-        zustand.filter == ListFilter.UNREAD -> "Keine ungelesenen Mails in $ordner."
-        zustand.filter == ListFilter.FLAGGED -> "Keine markierten Mails in $ordner."
-        zustand.filter == ListFilter.WITH_ATTACHMENT -> "Keine Mails mit Anhang in $ordner."
-        else -> "Keine Nachrichten in diesem Ordner."
+        zustand.istEntwuerfe -> stringResource(R.string.no_drafts)
+        zustand.filter == ListFilter.UNREAD -> stringResource(R.string.no_unread_in, ordner) + "."
+        zustand.filter == ListFilter.FLAGGED -> stringResource(R.string.no_flagged_in, ordner) + "."
+        zustand.filter == ListFilter.WITH_ATTACHMENT -> stringResource(R.string.no_attachments_in, ordner) + "."
+        else -> stringResource(R.string.no_messages_in_folder)
     }
 }
 
-private fun filterName(filter: ListFilter): String =
+@StringRes
+private fun filterName(filter: ListFilter): Int =
     when (filter) {
-        ListFilter.ALL -> "Alle"
-        ListFilter.UNREAD -> "Ungelesen"
-        ListFilter.FLAGGED -> "Markiert"
-        ListFilter.WITH_ATTACHMENT -> "Mit Anhang"
+        ListFilter.ALL -> R.string.filter_all
+        ListFilter.UNREAD -> R.string.filter_unread
+        ListFilter.FLAGGED -> R.string.filter_flagged
+        ListFilter.WITH_ATTACHMENT -> R.string.filter_with_attachment
     }
 
-private fun sortierungName(sortierung: SortOrder): String =
+@StringRes
+private fun sortierungName(sortierung: SortOrder): Int =
     when (sortierung) {
-        SortOrder.NEWEST_FIRST -> "Neueste zuerst"
-        SortOrder.OLDEST_FIRST -> "Älteste zuerst"
-        SortOrder.SENDER -> "Absender A–Z"
+        SortOrder.NEWEST_FIRST -> R.string.sort_newest_first
+        SortOrder.OLDEST_FIRST -> R.string.sort_oldest_first
+        SortOrder.SENDER -> R.string.sort_sender
     }

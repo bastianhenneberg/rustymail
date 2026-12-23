@@ -15,12 +15,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 
-private const val HOLEN = "Ältere vom Server holen"
-private const val NOCHMAL = "Erneut versuchen"
-private const val OFFLINE = "Offline. Ältere Mails liegen auf dem Server."
+private val HOLEN = R.string.fetch_older
+private val NOCHMAL = R.string.retry
+private val OFFLINE = R.string.offline_older_on_server
 
 /**
  * Ruft [mehr], sobald [amEnde] gilt, und nach jeder Änderung der Liste wieder.
@@ -58,21 +60,21 @@ internal fun Endzeile(
             }
 
             Listenende.ALLES -> {
-                Leise("Keine älteren Mails in diesem Ordner.")
+                Leise(stringResource(R.string.no_older_mails))
             }
 
             Listenende.KNOPF -> {
-                TextButton(onClick = holen) { Text(HOLEN) }
+                TextButton(onClick = holen) { Text(stringResource(HOLEN)) }
             }
 
             Listenende.OFFLINE -> {
-                Leise(OFFLINE)
-                TextButton(onClick = holen) { Text(NOCHMAL) }
+                Leise(stringResource(OFFLINE))
+                TextButton(onClick = holen) { Text(stringResource(NOCHMAL)) }
             }
 
             Listenende.FEHLER -> {
                 Grund(nachschub)
-                TextButton(onClick = holen) { Text(NOCHMAL) }
+                TextButton(onClick = holen) { Text(stringResource(NOCHMAL)) }
             }
         }
     }
@@ -90,18 +92,18 @@ internal fun Nachholhinweis(
         }
 
         Nachschub.Offline -> {
-            Leise(OFFLINE)
-            TextButton(onClick = holen) { Text(NOCHMAL) }
+            Leise(stringResource(OFFLINE))
+            TextButton(onClick = holen) { Text(stringResource(NOCHMAL)) }
         }
 
         is Nachschub.Gescheitert -> {
             Grund(nachschub)
-            TextButton(onClick = holen) { Text(NOCHMAL) }
+            TextButton(onClick = holen) { Text(stringResource(NOCHMAL)) }
         }
 
         Nachschub.Wartet, Nachschub.Bereit, Nachschub.AufKnopfdruck -> {
-            Leise("Nur Mails auf diesem Gerät.")
-            TextButton(onClick = holen) { Text(HOLEN) }
+            Leise(stringResource(R.string.only_mails_on_device))
+            TextButton(onClick = holen) { Text(stringResource(HOLEN)) }
         }
     }
 }
@@ -114,7 +116,7 @@ private fun Laedt(modifier: Modifier = Modifier) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        Leise("Ältere Mails werden geholt …")
+        Leise(stringResource(R.string.fetching_older))
     }
 }
 
@@ -122,7 +124,7 @@ private fun Laedt(modifier: Modifier = Modifier) {
 private fun Grund(nachschub: Nachschub) {
     if (nachschub !is Nachschub.Gescheitert) return
     Text(
-        "Nicht geholt: ${nachschub.grund}",
+        stringResource(R.string.not_fetched, nachschub.grund),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.error,
         textAlign = TextAlign.Center,

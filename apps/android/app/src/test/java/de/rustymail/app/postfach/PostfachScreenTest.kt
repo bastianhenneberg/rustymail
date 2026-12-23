@@ -31,6 +31,7 @@ import de.rustymail.app.aktualisierung.Installationsstand
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
+import de.rustymail.app.materialDismiss
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
 import de.rustymail.core.FolderRole
@@ -45,6 +46,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class PostfachScreenTest {
@@ -264,6 +266,17 @@ class PostfachScreenTest {
         assertEquals(listOf("seen=false b"), marked)
     }
 
+    /** values-en: the selection bar and its menu speak English. */
+    @Test
+    @Config(qualifiers = "en")
+    fun the_selection_in_english() {
+        compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a", "b")), aktionen) }
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Snooze …").assertIsDisplayed()
+        compose.onNodeWithText("Move …").assertIsDisplayed()
+    }
+
     @Test
     fun in_einer_auswahl_waehlt_antippen_statt_zu_oeffnen_und_archiviert_alle() {
         compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a")), aktionen) }
@@ -321,7 +334,7 @@ class PostfachScreenTest {
     @Test
     fun das_x_schliesst_die_rueckgaengig_leiste() {
         umzugsleiste()
-        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.onNodeWithContentDescription(materialDismiss()).performClick()
         leisteIstWegUndEinmalQuittiert()
     }
 

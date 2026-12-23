@@ -3,10 +3,12 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.quelle
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.core.CoreException
@@ -177,8 +179,8 @@ class PostfachViewModelTest {
                     quelle(kern),
                     ereignisse,
                     zeigen = { _, _ -> },
-                    anzeigename = { it.label },
                     spamFolder = { alle -> alle.firstOrNull { it.path == "Archive" } },
+                    texts = XmlTexts.GERMAN,
                 )
             testScheduler.advanceUntilIdle()
             assertEquals(
@@ -191,12 +193,16 @@ class PostfachViewModelTest {
     private val umzuege = mutableListOf<Triple<String, List<String>, String>>()
     private val zurueck = mutableListOf<MoveReceipt>()
 
-    private fun postfach() =
+    private fun postfach(texts: Texts = XmlTexts.GERMAN) =
         PostfachViewModel(
             quelle(kern),
             ereignisse,
             zeigen = { konto, ordner -> gezeigt += konto to ordner },
-            anzeigename = { if (it.role == FolderRole.INBOX) "Posteingang" else it.label },
+            texts =
+                object : Texts by texts {
+                    override fun folderName(folder: FolderInfo) =
+                        if (folder.role == FolderRole.INBOX) "Posteingang" else folder.label
+                },
         )
 
     /** Das Absenderbild von Gesendetem zeigt den Empfänger, und der steht erst im geholten Text. */
@@ -369,6 +375,16 @@ class PostfachViewModelTest {
             val quittung = requireNotNull(postfach.zustand.value.quittung)
             assertEquals("2 Gespräche gelöscht — nicht zurücknehmbar (ohne Message-ID)", quittung.text)
             assertNull(quittung.verschiebung)
+        }
+
+    @Test
+    fun receipts_in_english() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach(XmlTexts.ENGLISH)
+            testScheduler.advanceUntilIdle()
+            postfach.umzug.wegraeumen(listOf("a"), Ziel.ARCHIV)
+            testScheduler.advanceUntilIdle()
+            assertEquals("1 conversation archived", requireNotNull(postfach.zustand.value.quittung).text)
         }
 
     @Test

@@ -1,7 +1,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +64,7 @@ class Blaettern(
     private val zustandFluss: MutableStateFlow<PostfachZustand>,
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val texts: Texts,
     private val lesen: suspend (dazu: UInt) -> Unit,
 ) {
     /**
@@ -105,7 +106,7 @@ class Blaettern(
                     )
                 }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
             if (unterwegs == diese) unterwegs = null
         }
@@ -128,7 +129,7 @@ class Blaettern(
                 } catch (_: CoreException.Unreachable) {
                     Nachschub.Offline
                 } catch (fehler: CoreException) {
-                    Nachschub.Gescheitert(fehler.alsMeldung())
+                    Nachschub.Gescheitert(texts.coreError(fehler))
                 }
             zustandFluss.update {
                 if (it.listenstand == stand.listenstand) it.copy(nachschub = danach, geblaettert = true) else it

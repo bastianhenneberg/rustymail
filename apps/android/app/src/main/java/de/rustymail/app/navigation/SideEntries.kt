@@ -23,7 +23,7 @@ internal fun Assistant(
     graph: AppGraph,
     navigation: AppViewModel,
 ) {
-    val assistant = viewModel { AssistantViewModel(graph.kern) }
+    val assistant = viewModel { AssistantViewModel(graph.kern, texts = graph.texts) }
     val state by assistant.state.collectAsStateWithLifecycle()
     val actions =
         remember(assistant) {
@@ -57,7 +57,14 @@ internal fun Assistant(
 @Composable
 internal fun attachments(graph: AppGraph): AttachmentViewModel {
     val context = LocalContext.current
-    val attachments = viewModel { AttachmentViewModel(graph.kern, File(context.cacheDir, "attachments")) }
+    val attachments =
+        viewModel {
+            AttachmentViewModel(
+                graph.kern,
+                File(context.cacheDir, "attachments"),
+                texts = graph.texts,
+            )
+        }
     LaunchedEffect(attachments) {
         attachments.handover.collect { handover ->
             if (!startHandover(context, handover)) attachments.noApp(handover.file.name)

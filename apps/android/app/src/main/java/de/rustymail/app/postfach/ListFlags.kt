@@ -1,7 +1,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.ThreadSummary
@@ -32,6 +32,7 @@ class ListFlags(
     private val zustandFluss: MutableStateFlow<PostfachZustand>,
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val texts: Texts,
     private val neuLesen: suspend () -> Unit,
 ) {
     fun setSeen(
@@ -67,12 +68,12 @@ class ListFlags(
                 val kern = quelle.kern()
                 threadIds.forEach { call(kern, ordnerId, it) }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
             try {
                 neuLesen()
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }

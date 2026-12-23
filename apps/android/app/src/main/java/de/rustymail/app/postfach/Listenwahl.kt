@@ -1,7 +1,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import de.rustymail.core.ListFilter
 import de.rustymail.core.SortOrder
@@ -18,6 +18,7 @@ class Listenwahl(
     private val zustandFluss: MutableStateFlow<PostfachZustand>,
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val texts: Texts,
     private val lesen: suspend () -> Unit,
 ) {
     fun filtern(filter: ListFilter) {
@@ -32,7 +33,7 @@ class Listenwahl(
             try {
                 quelle.kern().setSortOrder(ordnerId, sortierung)
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
             // Auch wenn das Merken scheiterte: Dann zeigt sie wieder, was gilt.
             lesen()

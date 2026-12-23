@@ -3,6 +3,7 @@
 package de.rustymail.app.navigation
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.kern.Postziel
 import de.rustymail.app.konto
 import de.rustymail.app.quelle
@@ -34,7 +35,7 @@ class AppViewModelTest {
     fun eine_nachricht_oeffnet_ihr_gespraech_ueber_dem_postfach() =
         runTest(haupt.dispatcher) {
             konten.complete(Unit)
-            val app = AppViewModel(quelle(kern))
+            val app = AppViewModel(quelle(kern), texts = XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             app.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage("k1", ComposeKind.NEW)))
             app.oeffnen(Route.Einstellungen)
@@ -50,7 +51,7 @@ class AppViewModelTest {
     fun mehrere_nachrichten_zeigen_den_eingang() =
         runTest(haupt.dispatcher) {
             konten.complete(Unit)
-            val app = AppViewModel(quelle(kern))
+            val app = AppViewModel(quelle(kern), texts = XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             app.oeffnen(Route.Suche("k1"))
 
@@ -62,7 +63,7 @@ class AppViewModelTest {
     @Test
     fun ein_ziel_vor_dem_ende_des_starts_wartet() =
         runTest(haupt.dispatcher) {
-            val app = AppViewModel(quelle(kern))
+            val app = AppViewModel(quelle(kern), texts = XmlTexts.GERMAN)
             app.postOeffnen(eine)
             assertEquals(listOf<Route>(Route.Start), app.stapel.toList())
             assertNull(app.eingangWunsch)

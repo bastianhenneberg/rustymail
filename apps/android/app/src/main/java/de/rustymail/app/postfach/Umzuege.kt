@@ -1,11 +1,12 @@
 package de.rustymail.app.postfach
 
+import de.rustymail.app.R
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.umziehen
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
@@ -25,6 +26,7 @@ class Umzuege(
     private val zustandFluss: MutableStateFlow<PostfachZustand>,
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val texts: Texts,
     private val neuLesen: suspend () -> Unit,
 ) {
     /** Langer Druck oder Antippen während einer Auswahl. */
@@ -39,7 +41,7 @@ class Umzuege(
     fun wegraeumen(
         threadIds: List<String>,
         ziel: Ziel,
-    ) = umziehenMit(threadIds) { kern, ordnerId -> kern.umziehen(ordnerId, threadIds, ziel) }
+    ) = umziehenMit(threadIds) { kern, ordnerId -> kern.umziehen(texts, ordnerId, threadIds, ziel) }
 
     fun verschieben(
         threadIds: List<String>,
@@ -48,9 +50,9 @@ class Umzuege(
         val name =
             zustandFluss.value.ordner
                 .firstOrNull { it.id == nachOrdnerId }
-                ?.label ?: "anderswo"
+                ?.label ?: texts.get(R.string.folder_elsewhere)
         umziehenMit(threadIds) { kern, ordnerId ->
-            quittung(kern.moveThreads(ordnerId, threadIds, nachOrdnerId), "verschoben nach $name")
+            quittung(texts, kern.moveThreads(ordnerId, threadIds, nachOrdnerId), texts.get(R.string.moved_to, name))
         }
     }
 
@@ -59,8 +61,8 @@ class Umzuege(
         bis: Long,
     ) = umziehenMit(threadIds) { kern, ordnerId ->
         val jetzt = ZonedDateTime.now()
-        val wann = wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
-        quittung(kern.snooze(ordnerId, threadIds, bis), "schlummern bis $wann")
+        val wann = wannLesbar(texts, Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
+        quittung(texts, kern.snooze(ordnerId, threadIds, bis), texts.get(R.string.snoozing_until, wann))
     }
 
     /** „Rückgängig" in der Leiste: der Kern schiebt zurück, die Liste liest neu. */
@@ -85,7 +87,12 @@ class Umzuege(
             versuchen {
                 val kern = quelle.kern()
                 schluessel.forEach { kern.discardDraft(kern.openDraft(ordnerId, it).id) }
-                val text = if (schluessel.size == 1) "Entwurf verworfen." else "${schluessel.size} Entwürfe verworfen."
+                val text =
+                    if (schluessel.size == 1) {
+                        texts.get(R.string.draft_discarded)
+                    } else {
+                        texts.plural(R.plurals.drafts_discarded, schluessel.size, schluessel.size)
+                    }
                 zustandFluss.update { it.copy(meldung = text) }
             }
             versuchen { neuLesen() }
@@ -123,7 +130,7 @@ class Umzuege(
         try {
             arbeit()
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+            zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
         }
     }
 }
