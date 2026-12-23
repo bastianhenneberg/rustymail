@@ -1,14 +1,14 @@
-//! Die Quelle `Ollama` gegen ein echtes, schon laufendes Ollama — nicht in
-//! `cargo test`, nur von Hand:
+//! The `Ollama` source against a real, already running Ollama — not in
+//! `cargo test`, only by hand:
 //!
 //! ```sh
-//! cargo run -p mail-ki --example ollama_live -- http://127.0.0.1:11434 llama3.1:8b
+//! cargo run -p mail-ai --example ollama_live -- http://127.0.0.1:11434 llama3.1:8b
 //! ```
 //!
-//! Das Beispiel lädt kein Modell: Es fragt zuerst `/api/ps`, welche Modelle
-//! gerade im Speicher sind, und hört auf, wenn das gewünschte nicht dabei
-//! ist (ein `/api/chat` würde es sonst laden, und die Grafikkarte kann
-//! geteilt sein). Die Mails sind erfunden.
+//! The example loads no model: it first asks `/api/ps` which models are
+//! currently in memory, and stops if the requested one is not among them (a
+//! `/api/chat` would otherwise load it, and the GPU may be shared). The mails
+//! are made up.
 
 use std::time::Instant;
 
@@ -37,9 +37,9 @@ async fn main() {
         .unwrap_or_else(|| "http://127.0.0.1:11434".into());
     let model = arguments.next().unwrap_or_else(|| "llama3.1:8b".into());
 
-    // Zuerst die Quelle: Sie richtet TLS ein (ring, `mail_proto::tls`), das
-    // auch der einfache Klient für `/api/ps` braucht.
-    let source = Ollama::new(&address, &model).expect("Adresse");
+    // The source first: it sets up TLS (ring, `mail_proto::tls`), which the
+    // plain client for `/api/ps` needs too.
+    let source = Ollama::new(&address, &model).expect("address");
     let loaded: Vec<String> = match reqwest::get(format!("{address}/api/ps")).await {
         Ok(response) => response
             .json::<serde_json::Value>()
@@ -51,14 +51,14 @@ async fn main() {
             .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
             .collect(),
         Err(_) => {
-            eprintln!("Ollama läuft nicht unter {address}.");
+            eprintln!("Ollama is not running at {address}.");
             std::process::exit(2);
         }
     };
-    println!("Bekannt (/api/tags): {:?}", source.models().await);
-    println!("Geladen (/api/ps):   {loaded:?}");
+    println!("Known (/api/tags):  {:?}", source.models().await);
+    println!("Loaded (/api/ps):   {loaded:?}");
     if !loaded.contains(&model) {
-        eprintln!("{model} ist nicht geladen. Das Beispiel lädt nichts und hört hier auf.");
+        eprintln!("{model} is not loaded. The example loads nothing and stops here.");
         std::process::exit(3);
     }
 

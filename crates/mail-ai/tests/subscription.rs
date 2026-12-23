@@ -1,7 +1,7 @@
-//! `ClaudeAbo` gegen eine Attrappe: ein kleines Shell-Skript, das statt
-//! `claude` aufgerufen wird. Es schreibt seine Schalter, seine Umgebung,
-//! seinen Arbeitsordner und was über stdin kam in einen Ordner des Tests
-//! und gibt eine feste Antwort. Kein echtes `claude` nötig.
+//! `ClaudeSubscription` against a fake: a small shell script that is called
+//! instead of `claude`. It writes its flags, its environment, its working
+//! directory and whatever came via stdin into a folder of the test, and
+//! gives a fixed response. No real `claude` needed.
 
 #![cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 
@@ -17,17 +17,17 @@ use mail_ai::{
 };
 use mail_assistant::Action;
 
-/// Erkennbarer Text in der Mail: Er darf nur über stdin ankommen.
+/// Recognizable text in the mail: it may only arrive via stdin.
 const MAIL_MARKER: &str = "MAILTEXT-7c1e-nur-stdin";
 
-/// Ein eigener Ordner je Test, unter dem temporären Ordner.
+/// A dedicated folder per test, under the temporary folder.
 struct Folder(PathBuf);
 
 impl Folder {
     fn new() -> Self {
         let target_path =
             std::env::temp_dir().join(format!("rustymail-abo-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&target_path).expect("Testordner");
+        std::fs::create_dir_all(&target_path).expect("test folder");
         Self(target_path)
     }
 
@@ -46,8 +46,8 @@ impl Drop for Folder {
     }
 }
 
-/// Schreibt die Attrappe. `antwort` ist Shell-Code, der nach dem
-/// Mitschreiben läuft (Ausgabe, Ende).
+/// Writes the fake. `reply` is shell code that runs after the recording
+/// (output, exit).
 fn fake(folder: &Folder, reply: &str) -> PathBuf {
     let logging = folder.0.display();
     let script = format!(
@@ -60,8 +60,9 @@ cat > {logging}/stdin
 "#
     );
     let target_path = folder.target_path("claude");
-    std::fs::write(&target_path, script).expect("Attrappe");
-    std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o755)).expect("Rechte");
+    std::fs::write(&target_path, script).expect("fake");
+    std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o755))
+        .expect("permissions");
     target_path
 }
 
@@ -90,15 +91,15 @@ async fn summary_via_fake() {
     let suggestion = source(&folder, claude, None)
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert_eq!(
         suggestion.summary.as_deref(),
         Some("Herr Beispiel fragt nach dem Angebot.")
     );
 }
 
-/// Die Schalter, die die Werkzeuge abschalten, stehen alle da; keiner, der
-/// sie wieder einschaltet.
+/// The flags that turn the tools off are all there; none that turns them
+/// back on.
 #[tokio::test]
 async fn flags_without_tools() {
     let folder = Folder::new();
@@ -106,7 +107,7 @@ async fn flags_without_tools() {
     source(&folder, claude, None)
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     let argv: Vec<String> = folder
         .read_file("argv")
         .lines()
@@ -126,7 +127,7 @@ async fn flags_without_tools() {
         "--disable-slash-commands",
         "--no-session-persistence",
     ] {
-        assert!(argv.iter().any(|a| a == flags), "{flags} fehlt");
+        assert!(argv.iter().any(|a| a == flags), "{flags} is missing");
     }
     assert_eq!(after("--permission-mode").as_deref(), Some("dontAsk"));
     assert_eq!(after("--permission-prompts").as_deref(), Some("none"));
@@ -144,11 +145,14 @@ async fn flags_without_tools() {
         "--agents",
         "--model",
     ] {
-        assert!(!argv.iter().any(|a| a == forbidden), "{forbidden} steht da");
+        assert!(
+            !argv.iter().any(|a| a == forbidden),
+            "{forbidden} is present"
+        );
     }
 }
 
-/// Der Mailtext kommt nur über stdin, nie in der Kommandozeile.
+/// The mail text comes only via stdin, never on the command line.
 #[tokio::test]
 async fn mail_text_only_via_stdin() {
     let folder = Folder::new();
@@ -156,14 +160,14 @@ async fn mail_text_only_via_stdin() {
     source(&folder, claude, None)
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert!(folder.read_file("stdin").contains(MAIL_MARKER));
     assert!(!folder.read_file("argv").contains(MAIL_MARKER));
     assert!(!folder.read_file("env").contains(MAIL_MARKER));
 }
 
-/// Nur die durchgelassenen Namen kommen an, dazu `PATH` (und was die Shell
-/// selbst setzt).
+/// Only the passed-through names arrive, plus `PATH` (and what the shell
+/// sets itself).
 #[tokio::test]
 async fn environment_is_cleared() {
     let folder = Folder::new();
@@ -171,7 +175,7 @@ async fn environment_is_cleared() {
     source(&folder, claude, None)
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     let from_the_shell = ["PWD", "SHLVL", "_", "OLDPWD"];
     for line in folder.read_file("env").lines() {
         let name = line.split('=').next().unwrap_or_default();
@@ -180,10 +184,10 @@ async fn environment_is_cleared() {
                 || PASSED_THROUGH.contains(&name)
                 || FIXED_ENV.iter().any(|(fixed, _)| *fixed == name)
                 || from_the_shell.contains(&name),
-            "{name} kam durch"
+            "{name} got through"
         );
     }
-    // Keine eigenen Wiederholungen, kein Ersatzmodell.
+    // No retries of its own, no substitute model.
     let env = folder.read_file("env");
     assert!(env.contains("CLAUDE_CODE_MAX_RETRIES=0\n"), "{env}");
     assert!(env.contains("CLAUDE_CODE_NO_MODEL_FALLBACK=1\n"), "{env}");
@@ -192,7 +196,7 @@ async fn environment_is_cleared() {
     }
 }
 
-/// Arbeitsordner ist der eigene, leere Ordner — er wird angelegt.
+/// The working directory is the dedicated, empty folder — it gets created.
 #[tokio::test]
 async fn working_dir_is_its_own() {
     let folder = Folder::new();
@@ -200,7 +204,7 @@ async fn working_dir_is_its_own() {
     source(&folder, claude, None)
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     let pwd = folder.read_file("pwd");
     assert_eq!(
         Path::new(pwd.trim()).canonicalize().unwrap(),
@@ -208,7 +212,7 @@ async fn working_dir_is_its_own() {
     );
 }
 
-/// Liegt etwas im Arbeitsordner, läuft nichts.
+/// If there is anything in the working directory, nothing runs.
 #[tokio::test]
 async fn nonempty_working_dir_does_not_run() {
     let folder = Folder::new();
@@ -220,7 +224,7 @@ async fn nonempty_working_dir_does_not_run() {
         .await
         .unwrap_err();
     assert!(matches!(error, AssistantError::Setup { .. }), "{error:?}");
-    assert!(!folder.target_path("argv").exists(), "die Attrappe lief");
+    assert!(!folder.target_path("argv").exists(), "the fake ran");
 }
 
 #[tokio::test]
@@ -230,12 +234,12 @@ async fn custom_model_is_passed() {
     source(&folder, claude, Some("opus"))
         .run(&Action::Summarize, &mail())
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     let argv = folder.read_file("argv");
     assert!(argv.contains("--model\nopus\n"), "{argv}");
 }
 
-/// Eine Antwort außerhalb der Form ist ein Fehler, kein halber Vorschlag.
+/// A response outside the shape is an error, not half a suggestion.
 #[tokio::test]
 async fn invalid_response_is_error() {
     let folder = Folder::new();
@@ -306,7 +310,7 @@ async fn subscription_limit() {
     assert_eq!(error, AssistantError::SubscriptionLimit);
 }
 
-/// Ein stderr, das die Mail zitiert, taucht in keinem Fehlertext auf.
+/// A stderr that quotes the mail shows up in no error text.
 #[tokio::test]
 async fn stderr_never_in_error_text() {
     let folder = Folder::new();
@@ -322,8 +326,8 @@ async fn stderr_never_in_error_text() {
     assert!(!format!("{error:?}").contains(MAIL_MARKER));
 }
 
-/// Zeitgrenze: Der Fehler kommt rechtzeitig, und auch ein Kind des
-/// Programms ist danach beendet (die ganze Prozessgruppe).
+/// Time limit: the error comes in time, and a child of the program is dead
+/// afterwards too (the whole process group).
 #[tokio::test]
 async fn timeout_kills_the_group() {
     let folder = Folder::new();
@@ -340,24 +344,24 @@ async fn timeout_kills_the_group() {
         .unwrap_err();
     assert_eq!(error, AssistantError::Timeout { seconds: 1 });
     assert!(started_at.elapsed() < Duration::from_secs(10));
-    let pid = std::fs::read_to_string(&child_pid).expect("Kind lief");
+    let pid = std::fs::read_to_string(&child_pid).expect("child ran");
     let pid = pid.trim();
-    // Kurz warten, bis das Signal angekommen ist.
+    // Wait briefly until the signal has arrived.
     let mut alive = true;
     for _ in 0..50 {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-        // Weg, oder ein Zombie ohne Elternteil, der gleich abgeräumt wird.
+        // Gone, or an orphaned zombie that is about to be reaped.
         if stat.is_empty() || stat.split_whitespace().nth(2) == Some("Z") {
             alive = false;
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!alive, "Kind {pid} lebt noch");
+    assert!(!alive, "child {pid} is still alive");
 }
 
-/// Abbruch: Wird der Auftrag verworfen (die Oberfläche lässt ihn fallen),
-/// stirbt die Gruppe ebenso.
+/// Cancellation: if the action is discarded (the UI drops it), the group
+/// dies as well.
 #[tokio::test]
 async fn cancel_kills_the_group() {
     let folder = Folder::new();
@@ -370,7 +374,7 @@ async fn cancel_kills_the_group() {
     let mail = mail();
     let action = source.run(&Action::Summarize, &mail);
     let _ = tokio::time::timeout(Duration::from_millis(800), action).await;
-    let pid = std::fs::read_to_string(&child_pid).expect("Kind lief");
+    let pid = std::fs::read_to_string(&child_pid).expect("child ran");
     let pid = pid.trim();
     let mut alive = true;
     for _ in 0..50 {
@@ -381,7 +385,7 @@ async fn cancel_kills_the_group() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!alive, "Kind {pid} lebt noch");
+    assert!(!alive, "child {pid} is still alive");
 }
 
 #[tokio::test]
@@ -400,7 +404,7 @@ fn search_custom_path_path_and_usual_locations() {
     let claude = fake(&folder, "");
     let own = claude.to_str().unwrap();
 
-    // Eigener Pfad gilt allein.
+    // A custom path stands alone.
     assert_eq!(
         search_program(SubscriptionCli::Claude, Some(own), None, None),
         Some(claude.clone())
@@ -414,8 +418,8 @@ fn search_custom_path_path_and_usual_locations() {
         ),
         None
     );
-    // Über PATH. Ohne feste Orte: `/usr/bin/claude` des Rechners soll den
-    // Test nicht entscheiden.
+    // Via PATH. Without fixed locations: the machine's `/usr/bin/claude`
+    // must not decide the test.
     assert_eq!(
         search_program_in(
             SubscriptionCli::Claude,
@@ -425,8 +429,8 @@ fn search_custom_path_path_and_usual_locations() {
         ),
         Some(claude.clone())
     );
-    // Über ~/.local/bin, ohne PATH. Die festen Orte im Heimordner, ohne die
-    // des Systems (aus demselben Grund).
+    // Via ~/.local/bin, without PATH. The fixed locations in the home
+    // directory, without the system's (for the same reason).
     let home = Folder::new();
     std::fs::create_dir_all(home.target_path(".local/bin")).unwrap();
     std::fs::copy(&claude, home.target_path(".local/bin/claude")).unwrap();
@@ -435,7 +439,7 @@ fn search_custom_path_path_and_usual_locations() {
         search_program_in(SubscriptionCli::Claude, None, &in_home, Some("".into())),
         Some(home.target_path(".local/bin/claude"))
     );
-    // Eine Datei ohne Ausführrecht zählt nicht.
+    // A file without execute permission does not count.
     std::fs::set_permissions(
         home.target_path(".local/bin/claude"),
         std::fs::Permissions::from_mode(0o644),
@@ -445,9 +449,9 @@ fn search_custom_path_path_and_usual_locations() {
     assert_ne!(found, Some(home.target_path(".local/bin/claude")));
 }
 
-/// Die festen Orte für `home`, ohne die des Systems (`/usr/bin`,
-/// `/usr/local/bin`): Was dort auf dem Testrechner liegt, soll keinen Test
-/// entscheiden.
+/// The fixed locations for `home`, without the system's (`/usr/bin`,
+/// `/usr/local/bin`): whatever is there on the test machine must not decide
+/// any test.
 fn home_locations(home: &Folder) -> Vec<PathBuf> {
     SubscriptionCli::Claude
         .fixed_locations(Some(&home.0))
@@ -456,15 +460,15 @@ fn home_locations(home: &Folder) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Legt ein ausführbares Skript an.
+/// Creates an executable script.
 fn script(file: &Path, contents: &str) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, contents).unwrap();
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// Das Startskript des Kontenwechslers, wie es auf laptop und desktop im
-/// PATH der laufenden App vorn liegt (gemessen 22.12.2026).
+/// The account switcher's launcher script, as it sits first in the running
+/// app's PATH on laptop and desktop (measured 22.12.2026).
 const LAUNCHER: &str = "#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n";
 
 #[test]
@@ -482,8 +486,8 @@ fn fixed_locations_in_required_order() {
     );
 }
 
-/// Der gemessene Fall: Der Wechsler steht im PATH vorn, ein echtes
-/// `claude` liegt an einem festen Ort. Gefunden wird das echte.
+/// The measured case: the launcher comes first in PATH, a real `claude` is
+/// at a fixed location. The real one is found.
 #[test]
 fn search_finds_real_claude_before_launcher_in_path() {
     let launcher = Folder::new();
@@ -504,9 +508,9 @@ fn search_finds_real_claude_before_launcher_in_path() {
     );
 }
 
-/// Ohne `claude` an einem festen Ort: Der Wechsler im PATH wird
-/// übersprungen, ein späterer Treffer im PATH gilt. Ist der Wechsler der
-/// einzige, ist `claude` nicht gefunden.
+/// Without `claude` at a fixed location: the launcher in PATH is skipped, a
+/// later hit in PATH counts. If the launcher is the only one, `claude` is
+/// not found.
 #[test]
 fn search_skips_launcher_in_path() {
     let launcher = Folder::new();
@@ -530,8 +534,8 @@ fn search_skips_launcher_in_path() {
         ),
         None
     );
-    // Der eigene Pfad gilt allein, auch wenn er auf den Wechsler zeigt: Das
-    // hat ein Mensch so eingetragen.
+    // The custom path stands alone, even if it points to the launcher: a
+    // person entered it that way.
     let own = launcher.target_path("claude");
     assert_eq!(
         search_program_in(SubscriptionCli::Claude, own.to_str(), &[], None),
@@ -539,8 +543,8 @@ fn search_skips_launcher_in_path() {
     );
 }
 
-/// Das Startskript eines Pakets (wie `/usr/bin/claude` von claude-code)
-/// geht weiter, am festen Ort wie im PATH.
+/// A package's launcher script (like `/usr/bin/claude` from claude-code) is
+/// still accepted, at a fixed location as well as in PATH.
 #[test]
 fn search_accepts_package_launcher_script() {
     let package = Folder::new();

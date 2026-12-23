@@ -1,19 +1,20 @@
-//! Ein schon laufendes Ollama, auf diesem Rechner, im VPN, im Netz oder im
-//! Internet — die Adresse gibt der Mensch ein, gesperrt wird keine
-//! (Bastian, 22.12.2026: „Wir sperren nichts für die Nutzer.“).
+//! An already running Ollama, on this machine, in the VPN, on the local
+//! network or on the internet — the person enters the address, none is
+//! blocked (Bastian, 22.12.2026: "Wir sperren nichts für die Nutzer." — we
+//! block nothing for users).
 //!
-//! Die App startet Ollama nicht, installiert nichts und lädt kein Modell
-//! herunter (`/api/pull` gibt es hier nicht). Gefragt wird über
-//! `POST /api/chat` mit dem Schema im Feld `format` — Ollama erzwingt damit
-//! die Form beim Erzeugen. Die Modelle für die Einstellungen kommen aus
-//! `GET /api/tags` (API-Beschreibung: docs/api.md im Ollama-Repo).
+//! The app does not start Ollama, installs nothing and downloads no model
+//! (there is no `/api/pull` here). Requests go to `POST /api/chat` with the
+//! schema in the `format` field — Ollama uses it to enforce the shape while
+//! generating. The models for the settings come from `GET /api/tags` (API
+//! description: docs/api.md in the Ollama repo).
 //!
-//! **Verschlüsselung.** Ollama selbst spricht kein TLS. `https://` wird voll
-//! unterstützt (rustls mit ring, Zertifikat geprüft, ohne Schalter zum
-//! Abschalten) — für ein Ollama hinter einem Reverse-Proxy. Bei `http://`
-//! außerhalb dieses Rechners zeigt die Einstellung einen sachlichen
-//! [`Adresshinweis`], keine Sperre. Ein eigenes Verschlüsseln oberhalb von
-//! HTTP gibt es nicht: Der Weg ist https über einen Proxy oder ein VPN.
+//! **Encryption.** Ollama itself speaks no TLS. `https://` is fully
+//! supported (rustls with ring, certificate verified, no switch to turn that
+//! off) — for an Ollama behind a reverse proxy. For `http://` outside this
+//! machine the settings show a factual [`AddressHint`], not a block. There is
+//! no custom encryption on top of HTTP: the way is https via a proxy or a
+//! VPN.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -27,18 +28,17 @@ use serde_json::json;
 
 use crate::{AssistantError, Source, client, prepare};
 
-/// Ein lokales Modell auf einer geteilten Grafikkarte ist langsam, und beim
-/// ersten Aufruf nach einer Pause lädt Ollama es erst in den Speicher.
+/// A local model on a shared GPU is slow, and on the first call after a
+/// pause Ollama first loads it into memory.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Was die Einstellung zu einer Ollama-Adresse sagt. Ein Hinweis, keine
-/// Sperre.
+/// What the settings say about an Ollama address. A hint, not a block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddressHint {
-    /// `http://` zu einem anderen Rechner.
+    /// `http://` to another machine.
     Unencrypted,
-    /// `http://` zu einer Adresse aus 100.64.0.0/10, wie sie NetBird und
-    /// Tailscale vergeben: vermutlich über ein VPN, das den Weg verschlüsselt.
+    /// `http://` to an address from 100.64.0.0/10, as NetBird and Tailscale
+    /// assign them: probably over a VPN that encrypts the path.
     UnencryptedProbablyVpn,
 }
 
@@ -55,17 +55,17 @@ impl std::fmt::Display for AddressHint {
     }
 }
 
-/// Eine geprüfte Ollama-Adresse, so wie sie gespeichert wird, mit dem
-/// Hinweis für die Einstellung.
+/// A validated Ollama address, as it is stored, with the hint for the
+/// settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OllamaAddress {
-    /// Ohne `/` am Ende, z. B. `http://127.0.0.1:11434`.
+    /// Without a trailing `/`, e.g. `http://127.0.0.1:11434`.
     pub address: String,
     pub hint: Option<AddressHint>,
 }
 
-/// Prüft eine Adresse für Ollama: `http` oder `https`, ein Rechner, ohne
-/// Anmeldedaten, Pfad, Abfrage oder Anker. Jeder Rechner ist erlaubt.
+/// Validates an address for Ollama: `http` or `https`, a host, without
+/// credentials, path, query or fragment. Any host is allowed.
 pub fn validate_ollama_address(address: &str) -> Result<OllamaAddress, AssistantError> {
     let (url, _) = validate(address)?;
     let hint = hint(&url);
@@ -94,7 +94,7 @@ fn localhost(url: &Url) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("localhost"))
 }
 
-/// Die IP-Adresse, wenn der Rechner als IP angegeben ist (IPv6 in `[…]`).
+/// The IP address, if the host is given as an IP (IPv6 in `[…]`).
 fn ip(url: &Url) -> Option<IpAddr> {
     let host = url.host_str()?;
     host.trim_start_matches('[')
@@ -103,13 +103,13 @@ fn ip(url: &Url) -> Option<IpAddr> {
         .ok()
 }
 
-/// 100.64.0.0/10 (RFC 6598), von NetBird und Tailscale genutzt.
+/// 100.64.0.0/10 (RFC 6598), used by NetBird and Tailscale.
 fn vpn(ip: Ipv4Addr) -> bool {
     let [a, b, ..] = ip.octets();
     a == 100 && (64..128).contains(&b)
 }
 
-/// Gibt die Adresse zurück und, für `localhost`, das feste Ziel 127.0.0.1.
+/// Returns the address and, for `localhost`, the fixed target 127.0.0.1.
 fn validate(address: &str) -> Result<(Url, Option<SocketAddr>), AssistantError> {
     let invalid = || AssistantError::InvalidAddress {
         address: address.trim().to_owned(),
@@ -126,13 +126,13 @@ fn validate(address: &str) -> Result<(Url, Option<SocketAddr>), AssistantError> 
         return Err(invalid());
     }
     let port = url.port_or_known_default().ok_or_else(invalid)?;
-    // `localhost` wird nicht nachgeschlagen, sondern fest auf 127.0.0.1
-    // gelegt: Ein Eintrag in /etc/hosts lenkt ihn sonst um.
+    // `localhost` is not looked up but pinned to 127.0.0.1: otherwise an
+    // entry in /etc/hosts could redirect it.
     let fixed = localhost(&url).then(|| SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
     Ok((url, fixed))
 }
 
-/// Eine Quelle, die ein laufendes Ollama fragt.
+/// A source that asks a running Ollama.
 pub struct Ollama {
     client: reqwest::Client,
     address: Url,
@@ -174,11 +174,11 @@ impl Ollama {
         let mut client_builder = reqwest::Client::builder()
             .connect_timeout(client::CONNECT_TIMEOUT)
             .timeout(TIMEOUT)
-            // Eine Weiterleitung könnte von https auf http führen und den
-            // Mailtext offen weiterschicken. Ollama leitet nicht weiter.
+            // A redirect could lead from https to http and send the mail text
+            // on in the clear. Ollama does not redirect.
             .redirect(reqwest::redirect::Policy::none());
         if let (Some(name), Some(destination)) = (url.host_str(), fixed) {
-            // Zu diesem Rechner nie über einen Proxy aus der Umgebung.
+            // Never go to this machine through a proxy from the environment.
             client_builder = client_builder.resolve(name, destination).no_proxy();
         }
         Ok(Self {
@@ -188,8 +188,8 @@ impl Ollama {
         })
     }
 
-    /// Die Modelle, die dieses Ollama kennt (`/api/tags`), nach Namen. Für
-    /// die Auswahl in den Einstellungen.
+    /// The models this Ollama knows (`/api/tags`), by name. For the choice
+    /// in the settings.
     pub async fn models(&self) -> Result<Vec<String>, AssistantError> {
         let response = self
             .client
@@ -215,7 +215,7 @@ impl Ollama {
     }
 
     fn target_path(&self, target_path: &str) -> Url {
-        // `join` ersetzt nur den (leeren) Pfad der geprüften Adresse.
+        // `join` only replaces the (empty) path of the validated address.
         self.address
             .join(target_path)
             .unwrap_or_else(|_| self.address.clone())
@@ -255,7 +255,7 @@ impl Source for Ollama {
             "format": request.schema,
             "stream": false,
         });
-        tracing::debug!(model = %self.model, kind = ?action.kind(), "Anfrage an Ollama");
+        tracing::debug!(model = %self.model, kind = ?action.kind(), "Request to Ollama");
         let response = self
             .client
             .post(self.target_path("api/chat"))
@@ -267,8 +267,8 @@ impl Source for Ollama {
 
         let status = response.status();
         if status == reqwest::StatusCode::NOT_FOUND {
-            // Ollama sagt `{"error":"model 'x' not found"}` (gemessen mit
-            // 0.20.6). Ein anderer 404 ist ein anderer Dienst auf dem Port.
+            // Ollama says `{"error":"model 'x' not found"}` (measured with
+            // 0.20.6). Any other 404 is a different service on the port.
             let text = response
                 .json::<ErrorResponse>()
                 .await
@@ -351,7 +351,7 @@ mod tests {
                 "{address}"
             );
         }
-        // Knapp außerhalb von 100.64.0.0/10.
+        // Just outside 100.64.0.0/10.
         for address in ["http://100.63.255.255:11434", "http://100.128.0.1:11434"] {
             assert_eq!(
                 hint_for(address),

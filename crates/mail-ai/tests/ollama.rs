@@ -1,4 +1,4 @@
-//! Die Quelle `Ollama` gegen eine Attrappe von `/api/chat` und `/api/tags`.
+//! The `Ollama` source against a fake of `/api/chat` and `/api/tags`.
 
 mod support;
 
@@ -23,14 +23,14 @@ fn chat(contents: &str, reason: &str) -> serde_json::Value {
 async fn folder_suggestion_with_enforced_schema() {
     let fake =
         Fake::start(|_| Response::json(200, chat(r#"{"ordner":"Rechnungen"}"#, "stop"))).await;
-    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     let action = Action::Folder {
         folder: vec!["Rechnungen".into(), "Privat".into()],
     };
     let suggestion = source
         .run(&action, &test_mail(MAIL))
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert_eq!(suggestion.folder.as_deref(), Some("Rechnungen"));
 
     let request = fake.last_request();
@@ -46,7 +46,7 @@ async fn folder_suggestion_with_enforced_schema() {
     );
     assert_eq!(payload["messages"][0]["role"], "system");
     assert_eq!(payload["messages"][1]["role"], "user");
-    let user = payload["messages"][1]["content"].as_str().expect("Text");
+    let user = payload["messages"][1]["content"].as_str().expect("text");
     let marker_id = marker_id(user);
     assert!(user.contains("Rechnung Nr. 17"));
     assert!(user.ends_with(&format!("<<<ENDE-MAIL-{marker_id}>>>")));
@@ -56,15 +56,15 @@ async fn folder_suggestion_with_enforced_schema() {
             .expect("system")
             .contains(&marker_id)
     );
-    // Nichts, was Ollama ein Modell laden oder behalten ließe, außer der
-    // Anfrage selbst.
+    // Nothing that would make Ollama load or keep a model, apart from the
+    // request itself.
     assert!(payload.get("keep_alive").is_none());
 }
 
 #[tokio::test]
 async fn injected_folder_is_unusable() {
     let fake = Fake::start(|_| Response::json(200, chat(r#"{"ordner":"Bank"}"#, "stop"))).await;
-    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     let action = Action::Folder {
         folder: vec!["Rechnungen".into()],
     };
@@ -83,18 +83,18 @@ async fn truncated_and_unknown_model() {
     let fake =
         Fake::start(|_| Response::json(200, chat(r#"{"zusammenfassung":"Eva sch"#, "length")))
             .await;
-    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     assert_eq!(
         source.run(&Action::Summarize, &test_mail(MAIL)).await,
         Err(AssistantError::Truncated)
     );
 
-    // So antwortet Ollama 0.20.6 auf ein Modell, das es nicht kennt
-    // (gemessen am 22.12.2026, ohne etwas zu laden).
+    // This is how Ollama 0.20.6 answers for a model it does not know
+    // (measured on 22.12.2026, without loading anything).
     let fake =
         Fake::start(|_| Response::json(404, json!({"error": "model 'gibt-es-nicht' not found"})))
             .await;
-    let source = Ollama::new(&fake.address, "gibt-es-nicht").expect("Quelle");
+    let source = Ollama::new(&fake.address, "gibt-es-nicht").expect("source");
     let error = source
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
@@ -108,24 +108,24 @@ async fn truncated_and_unknown_model() {
     assert_eq!(error.to_string(), "Modell gibt-es-nicht ist nicht geladen.");
 
     let fake = Fake::start(|_| Response::json(500, json!({"error": "kaputt"}))).await;
-    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     assert_eq!(
         source.run(&Action::Summarize, &test_mail(MAIL)).await,
         Err(AssistantError::Service { status: 500 })
     );
-    assert_eq!(fake.count(), 1, "kein Wiederholen");
+    assert_eq!(fake.count(), 1, "no retrying");
 }
 
 #[tokio::test]
 async fn ollama_not_running() {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("Port");
-    let address = format!("http://{}", free.local_addr().expect("Adresse"));
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+    let address = format!("http://{}", free.local_addr().expect("address"));
     drop(free);
-    let source = Ollama::new(&address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&address, "llama3.1:8b").expect("source");
     let error = source
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect_err("niemand da");
+        .expect_err("nobody there");
     assert_eq!(
         error,
         AssistantError::OllamaUnreachable {
@@ -152,32 +152,32 @@ async fn model_list_for_settings() {
         )
     })
     .await;
-    let source = Ollama::new(&fake.address, "").expect("Quelle");
+    let source = Ollama::new(&fake.address, "").expect("source");
     assert_eq!(
-        source.models().await.expect("Liste"),
+        source.models().await.expect("list"),
         ["gemma2:2b", "qwen2.5:14b"]
     );
 }
 
-/// `localhost` wird nicht nachgeschlagen, sondern geht fest auf 127.0.0.1.
+/// `localhost` is not looked up but goes straight to 127.0.0.1.
 #[tokio::test]
 async fn localhost_goes_to_this_machine() {
     let fake = Fake::start(|_| Response::json(200, json!({"models": []}))).await;
     let address = fake.address.replace("127.0.0.1", "localhost");
-    let source = Ollama::new(&address, "x").expect("Quelle");
-    assert_eq!(source.models().await.expect("Liste"), Vec::<String>::new());
+    let source = Ollama::new(&address, "x").expect("source");
+    assert_eq!(source.models().await.expect("list"), Vec::<String>::new());
     assert_eq!(fake.count(), 1);
 }
 
 #[tokio::test]
 async fn too_long_never_leaves() {
     let fake = Fake::start(|_| Response::json(500, json!({}))).await;
-    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("Quelle");
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     let text = "x".repeat(mail_assistant::MAX_MAIL_TEXT_CHARS + 1);
     let error = source
         .run(&Action::Summarize, &test_mail(&text))
         .await
-        .expect_err("zu lang");
+        .expect_err("too long");
     assert!(matches!(error, AssistantError::TooLong { .. }));
     assert_eq!(fake.count(), 0);
 }

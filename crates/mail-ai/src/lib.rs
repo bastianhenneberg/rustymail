@@ -1,24 +1,24 @@
-//! Der Postfachassistent auf diesem Gerät.
+//! The mailbox assistant on this device.
 //!
-//! [`Quelle`] ist die Schnittstelle: Ein Auftrag und ein Gespräch gehen
-//! hinein, ein geprüfter [`Vorschlag`] kommt heraus. Dahinter stehen hier
-//! zwei Umsetzungen, die beide das Modell selbst fragen:
+//! [`Source`] is the interface: an action and a thread go in, a validated
+//! [`Suggestion`] comes out. Behind it there are two implementations here,
+//! both of which ask the model themselves:
 //!
-//! - [`Anthropic`]: die Messages-API mit dem eigenen API-Schlüssel, direkt
-//!   über reqwest. Vorgabemodell [`Anthropic::VORGABEMODELL`].
-//! - [`Ollama`]: ein **schon laufendes** Ollama unter einer Adresse, die der
-//!   Mensch eingibt. Die App startet nichts, installiert nichts und lädt
-//!   kein Modell herunter.
+//! - [`Anthropic`]: the Messages API with the user's own API key, directly
+//!   over reqwest. Default model [`Anthropic::DEFAULT_MODEL`].
+//! - [`Ollama`]: an **already running** Ollama at an address the person
+//!   enters. The app starts nothing, installs nothing and downloads no
+//!   model.
 //!
-//! - [`ClaudeAbo`] (nur am Rechner): das installierte `claude` mit dem Abo
-//!   des Menschen, ohne jedes Werkzeug (`abo.rs`).
+//! - [`ClaudeSubscription`] (desktop only): the installed `claude` with the
+//!   person's subscription, without any tools (`subscription.rs`).
 //!
-//! Eine Server-Quelle (nanohive über Hive Mind) kommt später und muss nur
-//! dasselbe Merkmal erfüllen. Form, Anweisungen und Prüfung kommen für alle
-//! aus `mail-assistent`; keine Quelle darf an der Prüfung vorbei.
+//! A server source (nanohive via Hive Mind) comes later and only has to
+//! implement the same trait. Shape, instructions and validation come from
+//! `mail-assistant` for all of them; no source may bypass validation.
 //!
-//! Wiederholt wird nicht: Ein Fehler geht mit seinem Grund (bei 429 mit der
-//! Wartezeit) zur Oberfläche, und der Mensch drückt erneut.
+//! Nothing is retried: an error goes to the UI with its reason (for 429 with
+//! the wait time), and the person presses again.
 
 mod anthropic;
 mod client;
@@ -39,15 +39,15 @@ pub use subscription::{
     find_program, foreign_launcher_script, search_program, search_program_in,
 };
 
-/// Wo der Assistent denkt. Jede Umsetzung bekommt dieselbe Eingabe und
-/// muss einen nach `mail_assistent::pruefen` geprüften Vorschlag liefern.
+/// Where the assistant thinks. Every implementation gets the same input and
+/// must return a suggestion validated by `mail_assistant::validate`.
 #[async_trait]
 pub trait Source: Send + Sync {
     async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError>;
 }
 
-/// Die Anfrage mit einer frischen, zufälligen Kennung für die Marken.
-/// Prüft auch, ob das Gespräch zu lang ist — vor jedem Netzzugriff.
+/// The request with a fresh, random id for the markers.
+/// Also checks whether the thread is too long — before any network access.
 pub(crate) fn prepare(action: &Action, mail: &MailContent) -> Result<Request, AssistantError> {
     let marker_id = uuid::Uuid::new_v4().simple().to_string();
     Ok(mail_assistant::request(action, mail, &marker_id)?)

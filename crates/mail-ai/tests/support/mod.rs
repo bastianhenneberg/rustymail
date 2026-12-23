@@ -1,6 +1,6 @@
-//! Ein kleiner HTTP-Server auf 127.0.0.1:0, der Anthropic oder Ollama
-//! spielt. Er merkt sich jede Anfrage und antwortet, was der Test ihm sagt.
-//! Nur HTTP/1.1, eine Anfrage je Verbindung.
+//! A small HTTP server on 127.0.0.1:0 that plays Anthropic or Ollama. It
+//! records every request and replies with whatever the test tells it.
+//! HTTP/1.1 only, one request per connection.
 
 #![allow(dead_code)]
 
@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 pub struct Request {
     pub method: String,
     pub target_path: String,
-    /// Namen klein geschrieben.
+    /// Names in lower case.
     pub header_fields: Vec<(String, String)>,
     pub payload: String,
 }
@@ -30,7 +30,7 @@ impl Request {
     }
 
     pub fn json(&self) -> Value {
-        serde_json::from_str(&self.payload).expect("Körper ist JSON")
+        serde_json::from_str(&self.payload).expect("body is JSON")
     }
 }
 
@@ -38,7 +38,7 @@ pub struct Response {
     pub status: u16,
     pub header_fields: Vec<(String, String)>,
     pub payload: String,
-    /// So lange wartet die Attrappe, bevor sie antwortet.
+    /// How long the fake waits before it replies.
     pub delay: Duration,
 }
 
@@ -72,8 +72,8 @@ pub struct Fake {
 
 impl Fake {
     pub async fn start(behavior: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-        let address = format!("http://{}", listener.local_addr().expect("Adresse"));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+        let address = format!("http://{}", listener.local_addr().expect("address"));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let behavior: Arc<Behavior> = Arc::new(behavior);
         let recorded = requests.clone();
@@ -116,7 +116,7 @@ impl Fake {
             .unwrap()
             .last()
             .cloned()
-            .expect("eine Anfrage")
+            .expect("a request")
     }
 }
 
@@ -163,7 +163,7 @@ async fn read_request(connection: &mut tokio::net::TcpStream) -> Option<Request>
     })
 }
 
-/// Eine erfundene Mail. Nie ein echtes Postfach.
+/// A made-up mail. Never a real mailbox.
 pub fn test_mail(text: &str) -> MailContent {
     MailContent {
         messages: vec![Message {
@@ -178,9 +178,9 @@ pub fn test_mail(text: &str) -> MailContent {
     }
 }
 
-/// Die Kennung zwischen den Marken, aus der Nachricht des Nutzers gelesen.
+/// The id between the markers, read from the user message.
 pub fn marker_id(user: &str) -> String {
-    let begin = user.find("<<<MAIL-").expect("Anfangsmarke") + "<<<MAIL-".len();
-    let end = user[begin..].find(">>>").expect("Ende der Marke") + begin;
+    let begin = user.find("<<<MAIL-").expect("start marker") + "<<<MAIL-".len();
+    let end = user[begin..].find(">>>").expect("end of marker") + begin;
     user[begin..end].to_owned()
 }

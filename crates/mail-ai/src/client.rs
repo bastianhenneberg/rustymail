@@ -1,6 +1,6 @@
-//! Der HTTP-Klient: dieselbe TLS-Einrichtung wie beim Mailabruf
-//! (`mail_proto::tls`), damit es auf jeder Plattform nur einen
-//! Krypto-Anbieter (ring) und einen Zertifikatsprüfer gibt (#1858).
+//! The HTTP client: the same TLS config as for fetching mail
+//! (`mail_proto::tls`), so that every platform has only one crypto
+//! provider (ring) and one certificate verifier (#1858).
 
 use std::time::Duration;
 
@@ -14,5 +14,5 @@ pub(crate) fn client(
     http_client(Trust::Platform, client_builder).map_err(|reason| AssistantError::Setup { reason })
 }
 
-/// Bis die Verbindung steht. Länger heißt: nicht erreichbar.
+/// Until the connection is up. Longer means: not reachable.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

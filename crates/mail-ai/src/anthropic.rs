@@ -1,27 +1,27 @@
-//! Die Messages-API von Anthropic, direkt über reqwest (kein SDK, Bastian,
-//! 22.12.2026). Gebaut nach der Doku zur API-Version `2026-10-21`:
-//! `POST /v1/messages` mit `x-api-key`, `anthropic-version`, Antwortform
-//! über `output_config.format` (`json_schema`) und Denktiefe über
-//! `output_config.effort`. Kein `temperature` (ab 2026-10-21 ein 400), kein
-//! `thinking` (bei Sonnet 5.5 schaltet `disabled` nichts ab, sondern ist ein
-//! 400; weggelassen denkt es adaptiv).
+//! Anthropic's Messages API, directly over reqwest (no SDK, Bastian,
+//! 22.12.2026). Built from the docs for API version `2026-10-21`:
+//! `POST /v1/messages` with `x-api-key`, `anthropic-version`, response shape
+//! via `output_config.format` (`json_schema`) and thinking depth via
+//! `output_config.effort`. No `temperature` (a 400 since 2026-10-21), no
+//! `thinking` (on Sonnet 5.5 `disabled` turns nothing off but is a 400;
+//! left out, it thinks adaptively).
 //!
-//! Die Typen der Anfrage und Antwort bleiben in dieser Datei.
+//! The request and response types stay in this file.
 //!
-//! **Der Schlüssel** steht nur im Kopf `x-api-key`, als vertraulich markiert
-//! (`HeaderValue::set_sensitive`). [`Anthropic`] hat eine eigene
-//! Debug-Ausgabe ohne ihn, und kein Fehlertext und kein Protokoll nennt ihn;
-//! `tests/anthropic.rs` hält das fest.
+//! **The key** is only in the `x-api-key` header, marked as sensitive
+//! (`HeaderValue::set_sensitive`). [`Anthropic`] has its own Debug output
+//! without it, and no error text and no log names it; `tests/anthropic.rs`
+//! pins that down.
 //!
-//! **Kein Wiederholen.** Ein 429 kommt mit der Wartezeit aus `retry-after`
-//! als Fehler zur Oberfläche; der Mensch drückt erneut.
+//! **No retrying.** A 429 reaches the UI as an error with the wait time from
+//! `retry-after`; the person presses again.
 //!
-//! **Fallbacks bei Ablehnung** (Beta `server-side-fallback-2026-07-01`)
-//! bleiben aus: Sie wiederholen bei `claude-sonnet-5-5` nur die Kategorien
-//! `cyber` und `frontier_llm` — beim Zusammenfassen von Mails die
-//! unwahrscheinlichsten — auf einem anderen Modell, kosten einen Beta-Kopf,
-//! und für Haiku 5.5 gibt es sie gar nicht. Eine Ablehnung wird stattdessen
-//! der klare Fehler „Das Modell hat abgelehnt“, und der Mensch sieht ihn.
+//! **Fallbacks on refusal** (beta `server-side-fallback-2026-07-01`) stay
+//! off: for `claude-sonnet-5-5` they only retry the categories `cyber` and
+//! `frontier_llm` — the least likely ones when summarizing mail — on another
+//! model, cost a beta header, and for Haiku 5.5 they do not exist at all. A
+//! refusal instead becomes the clear error "Das Modell hat abgelehnt" (the
+//! model refused), and the person sees it.
 
 use std::fmt;
 use std::time::Duration;
@@ -34,30 +34,30 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AssistantError, Source, client, prepare};
 
-/// Die Adresse der API.
+/// The API address.
 const API: &str = "https://api.anthropic.com";
 
-/// Die API-Version, nach deren Doku die Anfrage gebaut ist.
+/// The API version whose docs the request is built from.
 const API_VERSION: &str = "2026-10-21";
 
-/// Bis die ganze Antwort da ist. Ohne Streaming muss die Frist eine volle
-/// Antwort abdecken; [`HOECHSTENS_TOKEN`] bei grob 100 Token je Sekunde
-/// sind rund 160 Sekunden. Länger wartet niemand vor einem Knopf.
+/// Until the whole response is there. Without streaming the timeout has to
+/// cover a full response; [`MAX_TOKENS`] at roughly 100 tokens per second is
+/// about 160 seconds. Nobody waits longer in front of a button.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
-/// `max_tokens` — eine Obergrenze, keine Vorgabe: Bezahlt wird, was das
-/// Modell schreibt. Denken zählt mit; zu knapp schnitte es die Antwort ab.
-/// 16.000 ist die Empfehlung ohne Streaming.
+/// `max_tokens` — an upper bound, not a target: you pay for what the model
+/// writes. Thinking counts too; too tight a limit would cut the response off.
+/// 16,000 is the recommendation without streaming.
 const MAX_TOKENS: u32 = 16_000;
 
-/// Eine Quelle, die Claude über die Messages-API fragt.
+/// A source that asks Claude via the Messages API.
 pub struct Anthropic {
     client: reqwest::Client,
     address: Url,
     model: String,
 }
 
-/// Ohne Schlüssel: Der steckt nur in den Kopfzeilen des Klienten.
+/// Without the key: it lives only in the client's headers.
 impl fmt::Debug for Anthropic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Anthropic")
@@ -67,7 +67,7 @@ impl fmt::Debug for Anthropic {
     }
 }
 
-// --- Die Anfrage, wie die API sie erwartet --------------------------------
+// --- The request, as the API expects it -----------------------------------
 
 #[derive(Serialize)]
 struct Request<'a> {
@@ -98,7 +98,7 @@ struct Format {
     schema: serde_json::Value,
 }
 
-// --- Die Antwort ----------------------------------------------------------
+// --- The response ---------------------------------------------------------
 
 #[derive(Deserialize)]
 struct Response {
@@ -136,16 +136,16 @@ struct ErrorDetails {
 }
 
 impl Anthropic {
-    /// Bastians Wahl vom 22.12.2026, in den Einstellungen änderbar.
+    /// Bastian's choice of 22.12.2026, changeable in the settings.
     pub const DEFAULT_MODEL: &'static str = "claude-sonnet-5-5";
 
     pub fn new(key: &str, model: &str) -> Result<Self, AssistantError> {
         Self::build(key, model, API)
     }
 
-    /// Wie [`neu`](Self::neu), gegen eine andere Adresse — für Attrappen in
-    /// Tests. `http` nur auf diesem Rechner, sonst ginge der Schlüssel
-    /// unverschlüsselt hinaus.
+    /// Like [`new`](Self::new), against another address — for fakes in
+    /// tests. `http` only on this machine, otherwise the key would go out
+    /// unencrypted.
     pub fn with_address(key: &str, model: &str, address: &str) -> Result<Self, AssistantError> {
         let allowed = address.starts_with("https://")
             || ["http://127.0.0.1:", "http://[::1]:", "http://localhost:"]
@@ -164,8 +164,8 @@ impl Anthropic {
         if key.is_empty() {
             return Err(AssistantError::MissingKey);
         }
-        // Der Fehler von `from_str` nennt den Wert nicht, aber sicher ist
-        // sicher: eigener Text.
+        // The error from `from_str` does not name the value, but better safe
+        // than sorry: our own text.
         let mut value = HeaderValue::from_str(key).map_err(|_| AssistantError::Setup {
             reason: "der API-Schlüssel enthält Zeichen, die in keine Kopfzeile passen".into(),
         })?;
@@ -180,8 +180,8 @@ impl Anthropic {
             .default_headers(header_fields)
             .connect_timeout(client::CONNECT_TIMEOUT)
             .timeout(TIMEOUT)
-            // Eine Weiterleitung nähme den Schlüssel mit zu einer anderen
-            // Adresse. Die API leitet nicht weiter.
+            // A redirect would take the key along to another address. The
+            // API does not redirect.
             .redirect(reqwest::redirect::Policy::none());
         Ok(Self {
             client: client::client(client_builder)?,
@@ -196,8 +196,8 @@ impl Anthropic {
         header_fields: &HeaderMap,
         payload: &[u8],
     ) -> AssistantError {
-        // Nur Art und Code werden gelesen, nie die Meldung: Sie ist für
-        // Menschen und könnte sich ändern (und Teile der Anfrage zitieren).
+        // Only type and code are read, never the message: it is meant for
+        // humans and could change (and quote parts of the request).
         let contents = serde_json::from_slice::<ErrorEnvelope>(payload)
             .ok()
             .map(|h| h.error);
@@ -228,8 +228,8 @@ impl Anthropic {
     }
 
     fn network_error(error: &reqwest::Error) -> AssistantError {
-        // Der Text eines reqwest-Fehlers nennt die Adresse, nie Kopfzeilen;
-        // wir nehmen ihn trotzdem nicht, damit nichts Fremdes durchrutscht.
+        // The text of a reqwest error names the address, never headers; we
+        // still do not use it, so that nothing foreign slips through.
         if error.is_timeout() {
             AssistantError::Timeout {
                 seconds: TIMEOUT.as_secs(),
@@ -246,10 +246,10 @@ impl Anthropic {
 impl Source for Anthropic {
     async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError> {
         let request = prepare(action, mail)?;
-        // Zusammenfassen und Einsortieren sind kurz und klar umrissen: `low`
-        // überspringt das Denken bei einfachen Fällen und hält die Wartezeit
-        // nach dem Knopfdruck klein. Eine Antwort schreibt sich für einen
-        // Menschen, da gilt die Vorgabe des Modells (Sonnet 5.5: `high`).
+        // Summarizing and filing are short and clearly scoped: `low` skips
+        // thinking in simple cases and keeps the wait after the button press
+        // short. A reply is written for a human, so the model's default
+        // applies (Sonnet 5.5: `high`).
         let effort = match request.kind {
             ActionKind::Summarize | ActionKind::Folder => Some("low"),
             ActionKind::Reply => None,
@@ -274,7 +274,7 @@ impl Source for Anthropic {
             reason: "die Anfrage ließ sich nicht schreiben".into(),
         })?;
 
-        tracing::debug!(model = %self.model, kind = ?action.kind(), "Anfrage an Anthropic");
+        tracing::debug!(model = %self.model, kind = ?action.kind(), "Request to Anthropic");
         let destination = self
             .address
             .join("v1/messages")
@@ -297,7 +297,7 @@ impl Source for Anthropic {
             .map_err(|error| Self::network_error(&error))?;
         if !status.is_success() {
             let error = self.error_from_status(status, &header_fields, &contents);
-            tracing::debug!(status = status.as_u16(), "Anthropic hat abgewiesen");
+            tracing::debug!(status = status.as_u16(), "Anthropic rejected the request");
             return Err(error);
         }
 
@@ -315,7 +315,7 @@ impl Source for Anthropic {
                 });
             }
         }
-        // Denkblöcke (bei Sonnet 5.5 standardmäßig leer) zählen nicht.
+        // Thinking blocks (empty by default on Sonnet 5.5) do not count.
         let text: String = response
             .content
             .iter()

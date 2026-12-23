@@ -1,9 +1,8 @@
-//! Was beim Fragen eines Modells schiefgehen kann, mit deutschem Text für
-//! die Oberfläche.
+//! What can go wrong when asking a model, with German text for the UI.
 //!
-//! Kein Text hier enthält je den API-Schlüssel, die Mail oder die Antwort
-//! des Modells. Die Varianten tragen nur, was die Oberfläche braucht
-//! (Status, Wartezeit, Modellname, Adresse).
+//! No text here ever contains the API key, the mail or the model's
+//! response. The variants carry only what the UI needs (status, wait time,
+//! model name, address).
 
 use mail_assistant::ShapeError;
 
@@ -15,7 +14,7 @@ pub enum AssistantError {
     KeyRejected,
     #[error("Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht.")]
     NoCredit,
-    /// 429. `erneut_in_s` aus `retry-after`, falls der Dienst es sagt.
+    /// 429. `retry_after_s` from `retry-after`, if the service says so.
     #[error("Zu viele Anfragen an das Modell. Bitte etwas später noch einmal.")]
     TooManyRequests { retry_after_s: Option<u64> },
     #[error("Das Modell „{model}“ gibt es bei Anthropic nicht (oder nicht für dieses Konto).")]
@@ -23,8 +22,8 @@ pub enum AssistantError {
     /// `stop_reason: "refusal"`.
     #[error("Das Modell hat abgelehnt.")]
     Refused,
-    /// `max_tokens` bei Anthropic, `length` bei Ollama: Die Antwort ist
-    /// nicht zu Ende geschrieben. Ein Abbruch, kein Ergebnis.
+    /// `max_tokens` at Anthropic, `length` at Ollama: the response was not
+    /// written to the end. An abort, not a result.
     #[error("Das Modell hat seine Antwort nicht zu Ende geschrieben.")]
     Truncated,
     #[error("Die Antwort des Modells ist unbrauchbar: {reason}")]
@@ -37,28 +36,28 @@ pub enum AssistantError {
     OllamaUnreachable { address: String },
     #[error("Modell {model} ist nicht geladen.")]
     ModelNotLoaded { model: String },
-    /// Keine Adresse, unter der Ollama stehen kann (kein http/https, mit
-    /// Pfad, Anmeldedaten …). Jeder Rechner ist erlaubt.
+    /// Not an address Ollama can be at (no http/https, with a path,
+    /// credentials …). Any host is allowed.
     #[error("„{address}“ ist keine Adresse für Ollama (etwa http://127.0.0.1:11434).")]
     InvalidAddress { address: String },
     #[error("Keine Verbindung zum Modell: {reason}")]
     Network { reason: String },
     #[error("Das Modell hat nicht innerhalb von {seconds} Sekunden geantwortet.")]
     Timeout { seconds: u64 },
-    /// Ein anderer Fehlerstatus des Dienstes (500, 529 …).
+    /// Any other error status of the service (500, 529 …).
     #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
     Service { status: u16 },
-    /// Das installierte Programm (Abo-Quelle) liegt nicht dort, wo es
-    /// gesucht wurde.
+    /// The installed program (subscription source) is not where it was
+    /// looked for.
     #[error("{program} nicht gefunden.")]
     ProgramNotFound { program: String },
     #[error("{program} ist nicht angemeldet – bitte im Terminal `{program}` starten und anmelden.")]
     NotLoggedIn { program: String },
     #[error("Abo-Grenze erreicht. Bitte später noch einmal.")]
     SubscriptionLimit,
-    /// Das Programm ist mit einem Fehler beendet, den es nicht näher nennt.
-    /// Was es dazu schreibt, kann Mailtext zitieren und steht deshalb nicht
-    /// hier.
+    /// The program exited with an error it does not name further.
+    /// What it writes about it may quote mail text and is therefore not
+    /// included here.
     #[error("{program} ist mit einem Fehler beendet.")]
     ProgramFailed { program: String },
     #[error("Der Assistent ist nicht einrichtbar: {reason}")]

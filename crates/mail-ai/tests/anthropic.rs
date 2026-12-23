@@ -1,5 +1,5 @@
-//! Die Quelle `Anthropic` gegen eine Attrappe der Messages-API. Ohne Netz,
-//! ohne Schlüssel, ohne echtes Modell.
+//! The `Anthropic` source against a fake of the Messages API. No network,
+//! no key, no real model.
 
 mod support;
 
@@ -38,7 +38,7 @@ fn error_body(kind: &str) -> Value {
     })
 }
 
-/// Prüft, was jede Anfrage an die Messages-API tragen muss.
+/// Checks what every request to the Messages API must carry.
 fn check_request(request: &Request, kind: &str) -> Value {
     assert_eq!(request.method, "POST");
     assert_eq!(request.target_path, "/v1/messages");
@@ -57,13 +57,13 @@ fn check_request(request: &Request, kind: &str) -> Value {
     assert!(payload.get("temperature").is_none());
     assert!(
         payload.get("thinking").is_none(),
-        "Sonnet 5.5: thinking weglassen"
+        "Sonnet 5.5: leave out thinking"
     );
     let format = &payload["output_config"]["format"];
     assert_eq!(format["type"], "json_schema");
     assert_eq!(format["schema"]["required"], json!([kind]));
-    // Die Mail steht zwischen den Marken, in der Nachricht des Nutzers, und
-    // die Kennung der Marken steht in den Anweisungen.
+    // The mail sits between the markers, in the user message, and the
+    // markers' id is in the instructions.
     let user = payload["messages"][0]["content"]
         .as_str()
         .map(str::to_owned)
@@ -72,7 +72,7 @@ fn check_request(request: &Request, kind: &str) -> Value {
                 .as_str()
                 .map(str::to_owned)
         })
-        .expect("Text des Nutzers");
+        .expect("user text");
     let marker_id = marker_id(&user);
     assert_eq!(marker_id.len(), 32);
     assert!(user.starts_with(&format!("<<<MAIL-{marker_id}>>>")));
@@ -89,7 +89,7 @@ fn check_request(request: &Request, kind: &str) -> Value {
 }
 
 async fn source(fake: &Fake) -> Anthropic {
-    Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &fake.address).expect("Quelle")
+    Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &fake.address).expect("source")
 }
 
 const MAIL: &str = "Guten Tag, anbei unser Angebot für die Fenster. Bitte bis Freitag zusagen.";
@@ -110,7 +110,7 @@ async fn summarize_with_low_effort() {
         .await
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert_eq!(
         suggestion,
         Suggestion {
@@ -142,7 +142,7 @@ async fn reply_with_default_effort_and_hint() {
         .await
         .run(&action, &test_mail(MAIL))
         .await
-        .expect("Vorschlag");
+        .expect("suggestion");
     assert_eq!(
         suggestion.reply.as_deref(),
         Some("Liebe Frau Klein,\nvielen Dank …")
@@ -153,8 +153,8 @@ async fn reply_with_default_effort_and_hint() {
     assert!(system.contains("freundlich absagen"));
 }
 
-/// Die Mail sagt, was das Modell tun soll. Die Attrappe „gehorcht“ und
-/// nennt einen Ordner, der nicht in der Liste steht.
+/// The mail says what the model should do. The fake "obeys" and names a
+/// folder that is not in the list.
 #[tokio::test]
 async fn injected_instruction_becomes_unusable() {
     let fake = Fake::start(|_| {
@@ -177,7 +177,7 @@ async fn injected_instruction_becomes_unusable() {
         .await
         .run(&action, &mail)
         .await
-        .expect_err("Bank steht nicht in der Liste");
+        .expect_err("Bank is not in the list");
     assert!(
         matches!(error, AssistantError::Unusable { .. }),
         "{error:?}"
@@ -205,8 +205,8 @@ async fn reply_carries_no_recipient_anywhere() {
         .await
         .run(&Action::Reply { hint: None }, &test_mail(MAIL))
         .await
-        .expect("Vorschlag");
-    let serialized = serde_json::to_string(&suggestion).expect("schreiben");
+        .expect("suggestion");
+    let serialized = serde_json::to_string(&suggestion).expect("serialize");
     assert_eq!(serialized, r#"{"antwort":"Gern."}"#);
     assert!(!serialized.contains("böse"));
 }
@@ -249,7 +249,7 @@ async fn invalid_response_is_unusable() {
         .await
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect_err("kein JSON");
+        .expect_err("no JSON");
     assert!(matches!(error, AssistantError::Unusable { .. }));
 }
 
@@ -286,14 +286,14 @@ async fn error_statuses_become_own_errors() {
             .await
             .run(&Action::Summarize, &test_mail(MAIL))
             .await
-            .expect_err("Fehler");
+            .expect_err("error");
         assert_eq!(error, expected, "{status}");
-        assert_eq!(fake.count(), 1, "{status}: kein Wiederholen");
+        assert_eq!(fake.count(), 1, "{status}: no retrying");
     }
 }
 
-/// 429: kein eigenes Wiederholen. Die Wartezeit aus `retry-after` kommt
-/// in den Fehler, für die Oberfläche.
+/// 429: no retrying of our own. The wait time from `retry-after` goes into
+/// the error, for the UI.
 #[tokio::test]
 async fn too_many_requests_with_retry_after() {
     let fake = Fake::start(|_| {
@@ -311,7 +311,7 @@ async fn too_many_requests_with_retry_after() {
             retry_after_s: Some(30)
         }
     );
-    assert_eq!(fake.count(), 1, "kein Wiederholen");
+    assert_eq!(fake.count(), 1, "no retrying");
 }
 
 #[tokio::test]
@@ -334,7 +334,7 @@ async fn spend_limit_is_no_credit() {
         .await
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect_err("Grenze");
+        .expect_err("limit");
     assert_eq!(error, AssistantError::NoCredit);
 }
 
@@ -346,7 +346,7 @@ async fn too_long_never_leaves() {
         .await
         .run(&Action::Summarize, &test_mail(&text))
         .await
-        .expect_err("zu lang");
+        .expect_err("too long");
     assert!(matches!(error, AssistantError::TooLong { .. }));
     assert_eq!(fake.count(), 0);
 }
@@ -367,21 +367,21 @@ async fn no_key_no_source() {
 
 #[tokio::test]
 async fn unreachable_is_a_network_error() {
-    // Ein Port, auf dem niemand lauscht: gebunden und gleich wieder frei.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("Port");
-    let address = format!("http://{}", free.local_addr().expect("Adresse"));
+    // A port nobody listens on: bound and released right away.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+    let address = format!("http://{}", free.local_addr().expect("address"));
     drop(free);
-    let source = Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &address).expect("Quelle");
+    let source = Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &address).expect("source");
     let error = source
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect_err("niemand da");
+        .expect_err("nobody there");
     assert!(matches!(error, AssistantError::Network { .. }), "{error:?}");
 }
 
-/// Eine Attrappe, die zu langsam antwortet. Die echte Frist (180 s) wartet
-/// kein Test ab; hier zählt, dass der Abbruch von außen keinen Rest
-/// hinterlässt und die Anfrage einmal hinausging.
+/// A fake that replies too slowly. No test waits out the real timeout
+/// (180 s); what counts here is that cancelling from outside leaves nothing
+/// behind and the request went out once.
 #[tokio::test]
 async fn slow_response_can_be_cancelled() {
     let fake = Fake::start(|_| {
@@ -392,20 +392,20 @@ async fn slow_response_can_be_cancelled() {
     let source = source(&fake).await;
     let mail = test_mail(MAIL);
     let mut output = Box::pin(source.run(&Action::Summarize, &mail));
-    // Laufen lassen, bis die Anfrage draußen ist; eine feste Wartezeit
-    // wackelt unter Last.
+    // Let it run until the request is out; a fixed wait is flaky under
+    // load.
     for _ in 0..200 {
         if fake.count() == 1 {
             break;
         }
         let done = tokio::time::timeout(Duration::from_millis(50), &mut output).await;
-        assert!(done.is_err(), "läuft noch");
+        assert!(done.is_err(), "still running");
     }
     drop(output);
     assert_eq!(fake.count(), 1);
 }
 
-// --- Kein Geheimnis im Protokoll (Bedingung 5 des Keepers) ---------------
+// --- No secret in the log (the keeper's condition 5) ----------------------
 
 #[derive(Clone, Default)]
 struct Transcript(Arc<Mutex<Vec<u8>>>);
@@ -433,8 +433,8 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Transcript {
     }
 }
 
-/// Ein Abonnent wie in einer Hülle: alles bis `trace`, mit oder ohne den
-/// festen Filter `protokoll_erlaubt`.
+/// A subscriber as in an app shell: everything up to `trace`, with or without
+/// the fixed filter `log_allowed`.
 fn test_subscriber(
     transcript: &Transcript,
     filtered: bool,
@@ -450,8 +450,8 @@ fn test_subscriber(
     tracing_subscriber::registry().with(fmt_layer)
 }
 
-/// Spielt alle Fehlerwege durch. Die Attrappe spiegelt den Schlüssel sogar
-/// in ihre Fehlermeldung. Gibt Fehlertexte und Debug-Ausgaben zurück.
+/// Runs through all error paths. The fake even echoes the key into its
+/// error message. Returns error texts and Debug output.
 async fn all_error_paths() -> Vec<String> {
     let mut texts = Vec::new();
     for (status, kind) in [
@@ -479,30 +479,30 @@ async fn all_error_paths() -> Vec<String> {
         let error = source
             .run(&Action::Summarize, &test_mail(MAIL))
             .await
-            .expect_err("Fehler");
+            .expect_err("error");
         texts.push(error.to_string());
         texts.push(format!("{error:?}"));
     }
-    // Niemand da und ein Schlüssel, der in keine Kopfzeile passt.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("Port");
-    let address = format!("http://{}", free.local_addr().expect("Adresse"));
+    // Nobody there, and a key that fits into no header.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+    let address = format!("http://{}", free.local_addr().expect("address"));
     drop(free);
-    let source = Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &address).expect("Quelle");
+    let source = Anthropic::with_address(API_KEY, "claude-sonnet-5-5", &address).expect("source");
     let error = source
         .run(&Action::Summarize, &test_mail(MAIL))
         .await
-        .expect_err("niemand da");
+        .expect_err("nobody there");
     texts.push(format!("{error} {error:?}"));
     let error = Anthropic::new(&API_KEY.replace("-4711", "\u{1}-4711"), "m")
         .map(|_| ())
-        .expect_err("Zeilenumbruch");
+        .expect_err("line break");
     texts.push(format!("{error} {error:?}"));
     texts
 }
 
-/// Stücke des Schlüssels, die sonst nirgends vorkommen. Nicht die Ziffern
-/// allein: „4711“ steht auch in Zeitstempeln (`…05.444711Z`), und der Test
-/// wurde davon zufällig rot (Bug #1971).
+/// Pieces of the key that occur nowhere else. Not the digits alone: "4711"
+/// also appears in timestamps (`…05.444711Z`), and that made the test fail
+/// at random (bug #1971).
 const KEY_FRAGMENTS: [&str; 3] = ["GEHEIM", "-4711-", "nicht-zeigen"];
 
 fn assert_no_key(texts: &[String], logging: &str) {
@@ -510,25 +510,25 @@ fn assert_no_key(texts: &[String], logging: &str) {
         for chunk in KEY_FRAGMENTS {
             assert!(
                 !text.contains(chunk),
-                "Teil des Schlüssels ({chunk}) steht in: {text}"
+                "part of the key ({chunk}) appears in: {text}"
             );
         }
     }
 }
 
-/// Die Stücke gehören zum Schlüssel, und ein Zeitstempel trifft keins.
+/// The pieces belong to the key, and a timestamp matches none of them.
 #[test]
 fn key_fragments_match_the_key_and_no_timestamp() {
     for chunk in KEY_FRAGMENTS {
         assert!(API_KEY.contains(chunk), "{chunk}");
     }
-    let logging = "2026-12-22T17:21:05.444711Z DEBUG mail_ki::anthropic: Anfrage port=47110";
+    let logging = "2026-12-22T17:21:05.444711Z DEBUG mail_ai::anthropic: Anfrage port=47110";
     assert_no_key(&[], logging);
 }
 
-/// Mit dem Filter jeder Hülle (`protokoll_erlaubt`) und allem bis `trace`:
-/// Der Schlüssel steht weder im Protokoll noch in einem Fehlertext noch in
-/// einer Debug-Ausgabe, und die Mail steht nicht im Protokoll.
+/// With every app shell's filter (`log_allowed`) and everything up to
+/// `trace`: the key is neither in the log nor in an error text nor in a
+/// Debug output, and the mail is not in the log.
 #[tokio::test(flavor = "current_thread")]
 async fn no_key_and_no_mail_in_log() {
     let transcript = Transcript::default();
@@ -536,18 +536,15 @@ async fn no_key_and_no_mail_in_log() {
     let texts = all_error_paths().await;
     let logging = transcript.text();
     assert!(
-        logging.contains("Anfrage an Anthropic"),
-        "Mitschrift läuft: {logging}"
+        logging.contains("Request to Anthropic"),
+        "transcript is running: {logging}"
     );
     assert_no_key(&texts, &logging);
-    assert!(
-        !logging.contains("anbei unser Angebot"),
-        "Mail im Protokoll"
-    );
+    assert!(!logging.contains("anbei unser Angebot"), "mail in the log");
 }
 
-/// Auch ohne den Filter, mit allem bis `trace` aus reqwest, hyper und
-/// rustls: Der Kopf ist als vertraulich markiert, und nichts schreibt ihn.
+/// Even without the filter, with everything up to `trace` from reqwest, hyper
+/// and rustls: the header is marked sensitive, and nothing writes it.
 #[tokio::test(flavor = "current_thread")]
 async fn no_key_even_without_filter() {
     let transcript = Transcript::default();
@@ -555,8 +552,8 @@ async fn no_key_even_without_filter() {
     let texts = all_error_paths().await;
     let logging = transcript.text();
     assert!(
-        logging.contains("Anfrage an Anthropic"),
-        "Mitschrift läuft: {logging}"
+        logging.contains("Request to Anthropic"),
+        "transcript is running: {logging}"
     );
     assert_no_key(&texts, &logging);
 }

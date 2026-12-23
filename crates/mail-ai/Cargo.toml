@@ -1,6 +1,6 @@
 [package]
 name = "mail-ai"
-description = "Der Postfachassistent auf diesem Gerät: Anthropic-API, ein schon laufendes Ollama oder (am Rechner) das installierte claude, hinter dem Merkmal `Quelle`."
+description = "The mailbox assistant on this device: the Anthropic API, an already running Ollama or (on desktop) the installed claude, behind the `Source` trait."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 mail-assistant.workspace = true
-# Für die TLS-Einrichtung (`mail_proto::tls::http_klient`), dieselbe wie
-# beim Mailabruf.
+# For the TLS config (`mail_proto::tls::http_client`), the same as for
+# fetching mail.
 mail-proto.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -19,15 +19,15 @@ thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
-# Nur am Rechner: das installierte `claude` aufrufen (`abo.rs`).
+# Desktop only: call the installed `claude` (`subscription.rs`).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tokio = { workspace = true, features = ["process", "io-util", "time", "macros"] }
 
-# Die Prozessgruppe des Programms beenden (`killpg`).
+# Kill the program's process group (`killpg`).
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-# Attrappen für Anthropic und Ollama auf 127.0.0.1:0.
+# Fakes for Anthropic and Ollama on 127.0.0.1:0.
 tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }
 tracing-subscriber = "0.3"
