@@ -297,6 +297,13 @@ final class PostfachModell {
         }
     }
 
+    /// The account's spam folder, which the core finds by role or name
+    /// (`folder_for_role`); `nil` there and when the list already shows it.
+    var spamFolder: OrdnerAnsicht? {
+        guard let spam = folderForRole(folders: ordner, role: .spam), spam.id != ordnerId else { return nil }
+        return spam
+    }
+
     func verschieben(_ threadIds: [String], nachOrdnerId: String) async {
         let name = ordner.first { $0.id == nachOrdnerId }?.beschriftung ?? "anderswo"
         await umziehen(threadIds) { kern, ordnerId in

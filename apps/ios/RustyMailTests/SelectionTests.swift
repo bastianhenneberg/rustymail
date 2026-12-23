@@ -41,6 +41,22 @@ struct SelectionTests {
         #expect(await modell.replyTarget("2") == "neu")
     }
 
+    /// “Als Spam” goes to the folder the core finds, also by name; in the
+    /// spam folder itself there is none.
+    @Test func spamFolderComesFromTheCore() async {
+        await attrappe.aendern {
+            $0.kontenListe = [konto("k")]
+            $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .eingang, "INBOX"), ordner("k/INBOX/Junk", .sonstiger, "INBOX/Junk")]
+        }
+        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        await modell.laden()
+        #expect(modell.spamFolder?.id == "k/INBOX/Junk")
+        await attrappe.aendern { $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .eingang, "INBOX")] }
+        let ohne = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        await ohne.laden()
+        #expect(ohne.spamFolder == nil)
+    }
+
     @Test func titleSaysHowManyAreChosen() {
         #expect(selectionTitle(0) == "Auswählen")
         #expect(selectionTitle(3) == "3 ausgewählt")

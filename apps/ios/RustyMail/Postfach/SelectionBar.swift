@@ -21,6 +21,8 @@ func selectionTitle(_ count: Int) -> String {
 struct SelectionBar: View {
     let count: Int
     let targets: [OrdnerAnsicht]
+    /// “Als Spam” only when the account has such a folder.
+    let spam: OrdnerAnsicht?
     /// Decides between “gelesen” and “ungelesen”, “Markieren” and “Markierung entfernen”.
     let anyUnread: Bool
     let anyUnflagged: Bool
@@ -50,6 +52,9 @@ struct SelectionBar: View {
                 }
                 Menu("Schlummern", systemImage: "alarm") {
                     SchlummerKnoepfe { until in act(.snooze(until)) } datumWaehlen: { pickDay() }
+                }
+                if let spam {
+                    Button("Als Spam", systemImage: "xmark.bin") { act(.move(spam.id)) }
                 }
             }
             .accessibilityIdentifier("auswahlMehr")

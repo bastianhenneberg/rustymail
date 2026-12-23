@@ -60,9 +60,8 @@ struct TimelineCircle: View {
     @Environment(\.farben) private var farben
 
     var body: some View {
-        // Initials and colour come from the core, as in the list; until it
-        // sends them per message (#11776, core export) the circle stays plain.
-        Absenderkreis(bild: nil, diameter: TimelineMetrics.circle)
+        // Initials and colour come from the core, as in the list.
+        Absenderkreis(bild: senderAvatar(person: message.von), diameter: TimelineMetrics.circle)
             // Opaque behind the circle: the line ends at its edge, not inside a light colour.
             .background(Circle().fill(farben.grund ?? Color(uiColor: .systemBackground)))
             .overlay {

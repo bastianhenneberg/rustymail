@@ -95,6 +95,11 @@ struct PostfachBildschirm: View {
                         Button("Archivieren", systemImage: "archivebox") {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
+                        if let spam = modell.spamFolder {
+                            Button("Als Spam", systemImage: "xmark.bin") {
+                                Task { await modell.verschieben([zeile.threadId], nachOrdnerId: spam.id) }
+                            }
+                        }
                     }
                 }
             }
@@ -165,6 +170,7 @@ struct PostfachBildschirm: View {
                     SelectionBar(
                         count: selection.count,
                         targets: verschiebeziele,
+                        spam: modell.spamFolder,
                         anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.ungelesen },
                         anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.markiert },
                         act: actOnSelection,
