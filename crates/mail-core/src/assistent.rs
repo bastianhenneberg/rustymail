@@ -472,7 +472,7 @@ fn abo_programm_finden(eigener_pfad: Option<&str>) -> Option<std::path::PathBuf>
         )
     }
     #[cfg(not(feature = "test-support"))]
-    mail_ki::programm_finden(mail_ki::Aboprogramm::Claude, eigener_pfad)
+    mail_ai::find_program(mail_ai::SubscriptionCli::Claude, eigener_pfad)
 }
 
 /// Die Suche des Test-Baus, mit den Werten der beiden Variablen als
@@ -832,7 +832,7 @@ impl Kern {
                     )?));
                 }
                 #[cfg(not(feature = "test-support"))]
-                Arc::new(Anthropic::neu(&schluessel, modell)?)
+                Arc::new(Anthropic::new(&schluessel, modell)?)
             }
             Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::new(adresse, modell)?),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]

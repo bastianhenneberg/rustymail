@@ -2243,7 +2243,7 @@ fn backend_bauen(
             #[cfg(feature = "test-support")]
             let backend = mail_proto::imap::ImapBackend::new_unverified(zugang);
             #[cfg(not(feature = "test-support"))]
-            let backend = mail_proto::imap::ImapBackend::neu(zugang);
+            let backend = mail_proto::imap::ImapBackend::new(zugang);
             Box::new(match quelle {
                 Some(quelle) => backend.with_token_source(quelle),
                 None => backend,
