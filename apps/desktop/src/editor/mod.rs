@@ -1866,7 +1866,7 @@ impl ComposeField {
         sum.saturating_sub(1)
     }
 
-    fn from_linear(&self, mut position: usize) -> Position {
+    fn position_from_linear(&self, mut position: usize) -> Position {
         for (index, block) in self.document.blocks.iter().enumerate() {
             let block_len = self.block_utf16(block);
             if position <= block_len {
@@ -1889,7 +1889,10 @@ impl ComposeField {
     }
 
     fn range_from_utf16(&self, range: &Range<usize>) -> (Position, Position) {
-        (self.from_linear(range.start), self.from_linear(range.end))
+        (
+            self.position_from_linear(range.start),
+            self.position_from_linear(range.end),
+        )
     }
 }
 
@@ -1990,8 +1993,8 @@ impl EntityInputHandler for ComposeField {
         }
         self.flagged = Some((start, self.header));
         if let Some(selection) = new_selection {
-            let from = self.from_linear(start_linear + selection.start);
-            let until = self.from_linear(start_linear + selection.end);
+            let from = self.position_from_linear(start_linear + selection.start);
+            let until = self.position_from_linear(start_linear + selection.end);
             self.anchor = from;
             self.header = until;
         }
@@ -2004,7 +2007,7 @@ impl EntityInputHandler for ComposeField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let position = self.from_linear(range.start);
+        let position = self.position_from_linear(range.start);
         let (place, height) = self.mark_place(position)?;
         Some(Bounds::new(place, size(px(2.0), height)))
     }

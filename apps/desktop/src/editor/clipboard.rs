@@ -27,18 +27,18 @@ static MISSING_REPORTED: AtomicBool = AtomicBool::new(false);
 
 impl ComposeField {
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        self.to_clipboard(cx);
+        self.copy_to_clipboard(cx);
     }
 
     pub(super) fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if !self.has_selection() {
             return;
         }
-        self.to_clipboard(cx);
+        self.copy_to_clipboard(cx);
         self.change(Group::Other, cx, delete);
     }
 
-    fn to_clipboard(&mut self, cx: &mut Context<Self>) {
+    fn copy_to_clipboard(&mut self, cx: &mut Context<Self>) {
         if !self.has_selection() {
             return;
         }
@@ -53,7 +53,7 @@ impl ComposeField {
     }
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.from_clipboard(false, window, cx);
+        self.paste_from_clipboard(false, window, cx);
     }
 
     pub(super) fn paste_as_text(
@@ -62,10 +62,15 @@ impl ComposeField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.from_clipboard(true, window, cx);
+        self.paste_from_clipboard(true, window, cx);
     }
 
-    fn from_clipboard(&mut self, plain_text: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste_from_clipboard(
+        &mut self,
+        plain_text: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(entry) = cx.read_from_clipboard() else {
             return;
         };
