@@ -369,7 +369,7 @@ async fn run_process(
             }
         } else {
             AssistantError::Setup {
-                reason: format!("{} ließ sich nicht starten", program.command()),
+                reason: mail_texts::ai_program_not_started(program.command()),
             }
         }
     })?;
@@ -410,7 +410,7 @@ async fn run_process(
             stderr,
         }),
         Ok((Err(_), _, _)) => Err(AssistantError::Setup {
-            reason: format!("{} ließ sich nicht abwarten", program.command()),
+            reason: mail_texts::ai_program_not_awaited(program.command()),
         }),
         Err(_) => Err(AssistantError::Timeout {
             seconds: time_limit.as_secs(),
@@ -535,17 +535,14 @@ impl ClaudeSubscription {
     /// runs: the program must find nothing there that it could read along.
     fn prepare_working_dir(&self) -> Result<(), AssistantError> {
         std::fs::create_dir_all(&self.working_dir).map_err(|_| AssistantError::Setup {
-            reason: "der Arbeitsordner für claude ist nicht anlegbar".into(),
+            reason: mail_texts::ai_working_dir_not_creatable().into(),
         })?;
         let empty = std::fs::read_dir(&self.working_dir)
             .map(|mut entries| entries.next().is_none())
             .unwrap_or(false);
         if !empty {
             return Err(AssistantError::Setup {
-                reason: format!(
-                    "der Arbeitsordner {} ist nicht leer",
-                    self.working_dir.display()
-                ),
+                reason: mail_texts::ai_working_dir_not_empty(self.working_dir.display()),
             });
         }
         Ok(())
@@ -605,7 +602,7 @@ impl Source for ClaudeSubscription {
         }
         self.prepare_working_dir()?;
         let schema = serde_json::to_string(&request.schema).map_err(|_| AssistantError::Setup {
-            reason: "die Anfrage ließ sich nicht schreiben".into(),
+            reason: mail_texts::ai_request_not_written().into(),
         })?;
         let mut command = command(&self.target_path, &self.working_dir);
         command.args(self.flags(&request.system, &schema));
@@ -630,7 +627,7 @@ impl Source for ClaudeSubscription {
                 // claude ended without an error but delivered no response in
                 // the shape (e.g. too many attempts at the shape).
                 Some(e) if !e.is_error => AssistantError::Unusable {
-                    reason: "claude hat keine Antwort in der verlangten Form geliefert".into(),
+                    reason: mail_texts::ai_no_answer_in_form().into(),
                 },
                 _ => classify_error(
                     SubscriptionCli::Claude,

@@ -12,6 +12,9 @@ mail-assistant.workspace = true
 # For the TLS config (`mail_proto::tls::http_client`), the same as for
 # fetching mail.
 mail-proto.workspace = true
+# The reasons a person reads, German and English (mail-texts has no
+# dependencies of its own).
+mail-texts.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
