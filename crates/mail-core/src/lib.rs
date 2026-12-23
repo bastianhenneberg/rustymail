@@ -47,7 +47,7 @@ pub mod tresor;
 mod versand;
 pub mod ziehen;
 
-pub use absenderbild::Absenderbild;
+pub use absenderbild::{Absenderbild, sender_avatar};
 pub use anhang::Anhanginhalt;
 pub use anmeldung::{Angemeldet, Browseranmeldung};
 pub use ansicht::*;

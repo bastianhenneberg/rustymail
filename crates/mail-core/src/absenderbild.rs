@@ -60,6 +60,13 @@ impl Absenderbild {
     }
 }
 
+/// The circle for one person, as the list draws it: for the apps' reading
+/// view, where each message shows its own sender.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sender_avatar(person: Adresse) -> Option<Absenderbild> {
+    Absenderbild::von(&person)
+}
+
 pub(crate) fn gleiche_adresse(eine: &str, andere: &str) -> bool {
     eine.trim().to_lowercase() == andere.trim().to_lowercase()
 }
@@ -668,5 +675,13 @@ mod tests {
             mail(&kern, "INBOX", "t", 1, LENA, None);
             assert_eq!(bild(&kern, "Sent").await.expect("Bild").initialen, "LS");
         }
+    }
+
+    /// The exported form gives the same circle as the list.
+    #[test]
+    fn sender_avatar_matches_the_list() {
+        let jana = person(Some("Jana Albrecht"), "jana@beispiel.de");
+        assert_eq!(sender_avatar(jana.clone()), Absenderbild::von(&jana));
+        assert_eq!(sender_avatar(jana).map(|bild| bild.initialen).as_deref(), Some("JA"));
     }
 }
