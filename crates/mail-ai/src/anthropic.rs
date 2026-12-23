@@ -246,12 +246,15 @@ impl Anthropic {
 impl Source for Anthropic {
     async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError> {
         let request = prepare(action, mail)?;
-        // Summarizing and filing are short and clearly scoped: `low` skips
+        // Everything but a reply is short and clearly scoped: `low` skips
         // thinking in simple cases and keeps the wait after the button press
         // short. A reply is written for a human, so the model's default
         // applies (Sonnet 5.5: `high`).
         let effort = match request.kind {
-            ActionKind::Summarize | ActionKind::Folder => Some("low"),
+            ActionKind::Summarize
+            | ActionKind::Folder
+            | ActionKind::Proofread
+            | ActionKind::Rephrase => Some("low"),
             ActionKind::Reply => None,
         };
         let payload = Request {

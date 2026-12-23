@@ -22,6 +22,28 @@ pub enum Action {
         #[serde(rename = "ordner")]
         folder: Vec<String>,
     },
+    /// Correct spelling, grammar and punctuation of the human's own text.
+    /// No mail goes along.
+    #[serde(rename = "rechtschreibung")]
+    Proofread { text: String },
+    /// Put the human's own text into other words. No mail goes along.
+    #[serde(rename = "umformulieren")]
+    Rephrase {
+        text: String,
+        #[serde(rename = "richtung")]
+        tone: Tone,
+    },
+}
+
+/// The direction of a rephrasing. A fixed list, no free field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Shorter,
+    Friendlier,
+    MoreFormal,
+    MoreCasual,
+    Clearer,
 }
 
 impl Action {
@@ -30,6 +52,8 @@ impl Action {
             Self::Summarize => ActionKind::Summarize,
             Self::Reply { .. } => ActionKind::Reply,
             Self::Folder { .. } => ActionKind::Folder,
+            Self::Proofread { .. } => ActionKind::Proofread,
+            Self::Rephrase { .. } => ActionKind::Rephrase,
         }
     }
 }
@@ -45,6 +69,10 @@ pub enum ActionKind {
     Reply,
     #[serde(rename = "ordner")]
     Folder,
+    #[serde(rename = "rechtschreibung")]
+    Proofread,
+    #[serde(rename = "umformulieren")]
+    Rephrase,
 }
 
 impl ActionKind {
@@ -55,6 +83,7 @@ impl ActionKind {
             Self::Summarize => "zusammenfassung",
             Self::Reply => "antwort",
             Self::Folder => "ordner",
+            Self::Proofread | Self::Rephrase => "zeilen",
         }
     }
 }
@@ -112,6 +141,10 @@ pub struct Suggestion {
     pub reply: Option<String>,
     #[serde(rename = "ordner", default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The human's own text after proofreading or rephrasing: every line of
+    /// the text that went in, blank ones included, in the same order.
+    #[serde(rename = "zeilen", default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
     #[serde(rename = "aufgabe", default, skip_serializing_if = "Option::is_none")]
     pub task: Option<Task>,
     #[serde(rename = "termin", default, skip_serializing_if = "Option::is_none")]

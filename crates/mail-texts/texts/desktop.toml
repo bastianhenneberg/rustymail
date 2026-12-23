@@ -842,6 +842,30 @@ en = "Have the conversation summarized"
 de = "Für dieses Konto nicht eingeschaltet"
 en = "Not switched on for this account"
 
+# ---------------------------------------------------------------- Assistant: reply, proofread, rephrase
+# The `shape_…` entries are reasons of mail-assistant and move to details.toml
+# after I6 (#11774).
+
+[shape_line_count]
+de = "die Antwort hat {lines:n} Zeilen statt {expected:n}"
+en = "the answer has {lines:n} lines instead of {expected:n}"
+
+[shape_line_empty]
+de = "eine Zeile der Antwort ist leer"
+en = "a line of the answer is empty"
+
+[shape_marker_lost]
+de = "ein Bild fehlt in der Antwort oder steht an anderer Stelle"
+en = "an image is missing from the answer or is in another place"
+
+[shape_own_text_too_long]
+de = "der neue Text hat {chars:n} Zeichen, höchstens {limit:n}"
+en = "the new text has {chars:n} characters, at most {limit:n}"
+
+[shape_preamble]
+de = "die Antwort kündigt den Text nur an"
+en = "the answer only announces the text"
+
 # ---------------------------------------------------------------- List, selection, menu
 
 [no_unread_mails_in]

@@ -5,9 +5,13 @@
 //! what the model can write; every response is validated anyway
 //! ([`crate::validate`]), because not every source enforces it.
 //!
-//! Only what both providers understand: `object`, `string`, `enum`,
+//! Only what both providers understand: `object`, `array`, `string`, `enum`,
 //! `required`, `additionalProperties: false`. No length limits — Anthropic's
 //! schema does not know them; [`crate::validate`] checks them.
+//!
+//! A text of several paragraphs is a list, not one string: qwen3:8b drops
+//! the line breaks inside a string (measured 23.12.2026), but keeps the
+//! entries of a list one to one.
 
 use serde_json::{Value, json};
 
@@ -25,13 +29,19 @@ pub fn schema(action: &Action) -> Value {
             "description": "Die Zusammenfassung des Gesprächs, reiner Text.",
         }),
         Action::Reply { .. } => json!({
-            "type": "string",
-            "description": "Nur der Text der Antwort, ohne Betreff und ohne Empfänger.",
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Nur der Text der Antwort, ohne Betreff und ohne Empfänger, ein Eintrag je Absatz.",
         }),
         Action::Folder { folder } => json!({
             "type": "string",
             "enum": folder,
             "description": "Genau einer der vorhandenen Ordner.",
+        }),
+        Action::Proofread { .. } | Action::Rephrase { .. } => json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Der bearbeitete Text, genau ein Eintrag je Zeile.",
         }),
     };
     // i18n: keep-end
@@ -48,12 +58,17 @@ mod tests {
     use super::*;
     use crate::{ActionKind, Suggestion};
 
-    fn actions() -> [Action; 3] {
+    fn actions() -> [Action; 5] {
         [
             Action::Summarize,
             Action::Reply { hint: None },
             Action::Folder {
                 folder: vec!["Rechnungen".into(), "Privat".into()],
+            },
+            Action::Proofread { text: "x".into() },
+            Action::Rephrase {
+                text: "x".into(),
+                tone: crate::Tone::Shorter,
             },
         ]
     }
@@ -70,6 +85,9 @@ mod tests {
                 ActionKind::Summarize => suggestion.summary = value,
                 ActionKind::Reply => suggestion.reply = value,
                 ActionKind::Folder => suggestion.folder = value,
+                ActionKind::Proofread | ActionKind::Rephrase => {
+                    suggestion.lines = value.map(|line| vec![line]);
+                }
             }
             let serialized = serde_json::to_value(&suggestion).expect("serialize");
             let key_names: Vec<&String> = serialized.as_object().expect("object").keys().collect();

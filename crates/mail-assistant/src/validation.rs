@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use crate::markdown::{plain_text, plain_text_like};
 use crate::shape::{Action, Suggestion};
 
 /// A summary has at most this many characters. A longer one does not
@@ -50,6 +51,9 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
 /// - Summary at most [`MAX_SUMMARY_CHARS`] characters, reply at most
 ///   [`MAX_REPLY_BYTES`] bytes.
 /// - A folder must be **verbatim** one of those passed in.
+/// - Own text (proofread, rephrase) comes back with exactly as many lines
+///   and the same image markers.
+/// - Markdown is taken out ([`plain_text`]): every app shows plain text.
 pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> {
     let value: Value =
         serde_json::from_str(reply.trim()).map_err(|_| unusable(mail_texts::shape_no_json()))?;
@@ -60,11 +64,23 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
     let Some(content) = fields.remove(field) else {
         return Err(unusable(mail_texts::shape_field_missing(field)));
     };
-    let Value::String(raw) = content else {
-        return Err(unusable(mail_texts::shape_field_not_text(field)));
+    let mut suggestion = Suggestion::default();
+    if let Action::Proofread { text } | Action::Rephrase { text, .. } = action {
+        suggestion.lines = Some(own_lines(text, &texts(content, field)?)?);
+        return Ok(suggestion);
+    }
+    let raw = match (action, content) {
+        // One entry per paragraph; a source that sends one string is fine too.
+        (Action::Reply { .. }, content @ Value::Array(_)) => texts(content, field)?
+            .iter()
+            .map(|paragraph| paragraph.trim())
+            .filter(|paragraph| !paragraph.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        (_, Value::String(raw)) => raw,
+        _ => return Err(unusable(mail_texts::shape_field_not_text(field))),
     };
 
-    let mut suggestion = Suggestion::default();
     match action {
         Action::Summarize => {
             let text = clean_text(&raw, field)?;
@@ -85,6 +101,9 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
                     MAX_REPLY_BYTES as u64,
                 )));
             }
+            if is_preamble(text.lines().next().unwrap_or_default()) {
+                return Err(unusable(mail_texts::shape_preamble()));
+            }
             suggestion.reply = Some(text);
         }
         Action::Folder { folder } => {
@@ -95,16 +114,132 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             };
             suggestion.folder = Some(found.clone());
         }
+        Action::Proofread { .. } | Action::Rephrase { .. } => unreachable!("returned above"),
     }
     Ok(suggestion)
 }
 
 fn clean_text(raw: &str, field: &str) -> Result<String, ShapeError> {
-    let text = sanitize(raw).trim().to_owned();
+    let text = plain_text(&sanitize(raw)).trim().to_owned();
     if text.is_empty() {
         return Err(unusable(mail_texts::shape_field_empty(field)));
     }
     Ok(text)
+}
+
+fn texts(content: Value, field: &str) -> Result<Vec<String>, ShapeError> {
+    serde_json::from_value(content).map_err(|_| unusable(mail_texts::shape_field_not_text(field)))
+}
+
+/// The human's own text with the model's lines in place of its own: exactly
+/// one per line with text, blank lines stay where they are.
+fn own_lines(original: &str, answer: &[String]) -> Result<Vec<String>, ShapeError> {
+    let expected = original
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    if answer.len() != expected {
+        return Err(unusable(mail_texts::shape_line_count(
+            answer.len() as u64,
+            expected as u64,
+        )));
+    }
+    let limit = original.chars().count() * 2 + 200;
+    let char_count: usize = answer.iter().map(|line| line.chars().count()).sum();
+    if char_count > limit {
+        return Err(unusable(mail_texts::shape_own_text_too_long(
+            char_count as u64,
+            limit as u64,
+        )));
+    }
+    let mut answer = answer.iter();
+    let mut lines = Vec::new();
+    for (position, own) in original.lines().enumerate() {
+        if own.trim().is_empty() {
+            lines.push(own.to_owned());
+            continue;
+        }
+        let raw = answer.next().map(String::as_str).unwrap_or_default();
+        let line = own_line(own, raw)?;
+        if position == 0 && is_preamble(&line) && !is_preamble(own) {
+            return Err(unusable(mail_texts::shape_preamble()));
+        }
+        lines.push(line);
+    }
+    Ok(lines)
+}
+
+/// One line of the answer for one own line. It goes into the human's mail,
+/// so invisible characters are dropped instead of spelled out — except
+/// those the human's line has itself (an emoji's variation selector).
+fn own_line(own: &str, raw: &str) -> Result<String, ShapeError> {
+    let kept: String = raw
+        .chars()
+        .filter(|char| own.contains(*char) || !(char.is_control() || in_list(&INVISIBLE, *char)))
+        .collect();
+    let line = plain_text_like(&kept, own);
+    let line = line.trim();
+    if line.is_empty() {
+        return Err(unusable(mail_texts::shape_line_empty()));
+    }
+    if image_markers(own) != image_markers(line) {
+        return Err(unusable(mail_texts::shape_marker_lost()));
+    }
+    // Indentation is the human's, not the model's.
+    let start = own.len() - own.trim_start().len();
+    let end = own.trim_end().len();
+    Ok(format!("{}{line}{}", &own[..start], &own[end..]))
+}
+
+/// The markers that stand for images, `[[1]]`, in order.
+fn image_markers(line: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("[[") {
+        let after = &rest[start + 2..];
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 && after[digits..].starts_with("]]") {
+            found.push(&after[..digits]);
+            rest = &after[digits + 2..];
+        } else {
+            rest = after;
+        }
+    }
+    found
+}
+
+/// Whether a line announces the text instead of being it: "Hier ist dein
+/// Text:", "Here is the corrected version:".
+fn is_preamble(line: &str) -> bool {
+    // i18n: keep-start — how models announce their answer, in both languages
+    const START: [&str; 8] = [
+        "hier ist",
+        "hier kommt",
+        "gerne",
+        "gern,",
+        "here is",
+        "here's",
+        "sure",
+        "korrigierte",
+    ];
+    const WHAT: [&str; 11] = [
+        "text",
+        "antwort",
+        "vorschlag",
+        "entwurf",
+        "fassung",
+        "version",
+        "reply",
+        "answer",
+        "draft",
+        "suggestion",
+        "zusammenfassung",
+    ];
+    // i18n: keep-end
+    let line = line.trim().to_lowercase();
+    line.ends_with(':')
+        && START.iter().any(|start| line.starts_with(start))
+        && WHAT.iter().any(|what| line.contains(what))
 }
 
 /// Characters that flip the writing direction: they make a text look
@@ -294,5 +429,88 @@ mod tests {
         let err = validate(&folder(), r#"{"ordner":"GEHEIMER-ORDNERNAME"}"#)
             .expect_err("not in the list");
         assert!(!err.to_string().contains("GEHEIMER"));
+    }
+
+    fn revise(text: &str, answer: &[&str]) -> Result<Vec<String>, ShapeError> {
+        let reply = serde_json::json!({ "zeilen": answer }).to_string();
+        validate(&Action::Proofread { text: text.into() }, &reply)
+            .map(|suggestion| suggestion.lines.expect("lines"))
+    }
+
+    #[test]
+    fn own_lines_go_back_to_their_places() {
+        assert_eq!(
+            revise(
+                "Hallo,\n\n  - vielen dank\nGruß",
+                &["Hallo,", "- vielen Dank", "Gruß"]
+            ),
+            Ok(vec![
+                "Hallo,".into(),
+                String::new(),
+                "  - vielen Dank".into(),
+                "Gruß".into()
+            ])
+        );
+    }
+
+    /// Nothing half: a missing line, a lost image, an empty line, an
+    /// announcement or a text that has grown out of proportion is no answer.
+    #[test]
+    fn a_wrong_answer_to_own_text_is_unusable() {
+        for (own, answer) in [
+            ("a\nb", vec!["a"]),
+            ("a", vec!["a", "b"]),
+            ("a", vec![" "]),
+            ("Bild [[1]] hier", vec!["Bild hier"]),
+            ("[[1]] und [[2]]", vec!["[[2]] und [[1]]"]),
+            ("Text", vec!["Bild [[1]]"]),
+            ("vielen dank", vec!["Hier ist dein korrigierter Text:"]),
+            ("thanks", vec!["Here is the corrected version:"]),
+        ] {
+            assert!(
+                matches!(revise(own, &answer), Err(ShapeError::Unusable { .. })),
+                "{own:?} {answer:?}"
+            );
+        }
+        let long = "x".repeat(300);
+        assert!(revise("kurz", &[&long]).is_err());
+        assert!(validate(&Action::Proofread { text: "a".into() }, r#"{"zeilen":"a"}"#).is_err());
+        // The human wrote it like that: it is the text.
+        let own = "Hier ist der Text:";
+        assert_eq!(revise(own, &[own]), Ok(vec![own.into()]));
+    }
+
+    #[test]
+    fn own_invisible_characters_and_marks_stay_new_ones_do_not() {
+        assert_eq!(
+            revise(
+                "Danke ❤\u{FE0F} für 2 ** 3",
+                &["Danke ❤\u{FE0F}\u{200B} für 2 ** 3"]
+            ),
+            Ok(vec!["Danke ❤\u{FE0F} für 2 ** 3".into()])
+        );
+        assert_eq!(
+            revise("wichtig", &["**wichtig**"]),
+            Ok(vec!["wichtig".into()])
+        );
+    }
+
+    #[test]
+    fn a_reply_as_paragraphs_or_as_one_string() {
+        let action = Action::Reply { hint: None };
+        let reply = |json: &str| validate(&action, json).map(|s| s.reply.expect("reply"));
+        assert_eq!(
+            reply(r#"{"antwort":["Hallo,",""," **Gern.** ","Gruß"]}"#),
+            Ok("Hallo,\n\nGern.\n\nGruß".into())
+        );
+        assert_eq!(
+            reply(r#"{"antwort":"Hallo,\n\nGern."}"#),
+            Ok("Hallo,\n\nGern.".into())
+        );
+        assert!(reply(r#"{"antwort":["Hier ist mein Vorschlag:","Hallo"]}"#).is_err());
+        assert!(reply(r#"{"antwort":[]}"#).is_err());
+        assert!(reply(r#"{"antwort":[1]}"#).is_err());
+        // An ordinary sentence that starts the same way is a reply.
+        assert!(reply(r#"{"antwort":["Hier ist die Adresse:","Weg 1"]}"#).is_ok());
     }
 }

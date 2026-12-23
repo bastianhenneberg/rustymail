@@ -1,0 +1,5 @@
+Auftrag: Formuliere den Text um. {RICHTUNG}
+
+- Der Inhalt bleibt derselbe, nur die Formulierung ändert sich. Sage nichts zu und entschuldige dich für nichts, was nicht im Text steht.
+- Schreibe keine Anrede und keinen Gruß dazu, wenn keiner da ist.
+- Schreibe wie ein Mensch, der diese Mail selbst verschickt, nicht wie eine Werbung.
