@@ -125,6 +125,7 @@ impl Core {
             without_id: 0,
             keyword: Some(word.clone()).filter(|word| !word.is_empty()),
             snoozed: true,
+            failure: None,
         };
 
         {

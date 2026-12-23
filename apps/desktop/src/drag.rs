@@ -414,6 +414,13 @@ impl Mailbox {
         let current = self.filing.last_state == state;
         match result {
             Ok(receipt) => {
+                // Stopped halfway: the notice counts what moved and undoes it,
+                // the reason stands beside it, and what stayed comes back.
+                if let Some(reason) = receipt.failure.clone() {
+                    self.hint = Some(reason);
+                    self.reload_list(window, cx);
+                    cx.notify();
+                }
                 if !current {
                     return;
                 }

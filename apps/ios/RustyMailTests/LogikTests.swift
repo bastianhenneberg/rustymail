@@ -28,6 +28,15 @@ struct QuittungTests {
         #expect(ergebnis.text == "3 Gespräche archiviert — 1 davon ohne Message-ID, die bleiben")
     }
 
+    /// The core stopped halfway: undo stays, and the sentence says why.
+    @Test func stoppedHalfway() {
+        var stopped = verschiebung(2)
+        stopped.failure = "Speicher voll"
+        let receipt = quittung(stopped, T.threadsArchived)
+        #expect(receipt.verschiebung == stopped)
+        #expect(receipt.text == "2 Gespräche archiviert — der Rest nicht: Speicher voll")
+    }
+
     @Test func kontoAusOrdner() {
         #expect(kontoKennung(ausOrdner: "abc/INBOX/Rechnungen") == "abc")
     }

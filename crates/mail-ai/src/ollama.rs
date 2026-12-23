@@ -15,6 +15,14 @@
 //! machine the settings show a factual [`AddressHint`], not a block. There is
 //! no custom encryption on top of HTTP: the way is https via a proxy or a
 //! VPN.
+//!
+//! **Context size.** Without `num_ctx` Ollama takes its own default (4096
+//! tokens), cuts whatever does not fit out of the prompt and still answers
+//! with `done_reason: "stop"` (0.40.24 with qwen3:8b, 23.12.2026: 7,143
+//! tokens in, `prompt_eval_count` 2,050, the beginning gone). So every
+//! request says how much it needs ([`context_for`]) and forbids cutting
+//! (`truncate`, and `shift` for the time while the answer is written). What
+//! does not fit is refused by Ollama and becomes [`AssistantError::TooLong`].
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -31,6 +39,75 @@ use crate::{AssistantError, Source, client, prepare};
 /// A local model on a shared GPU is slow, and on the first call after a
 /// pause Ollama first loads it into memory.
 const TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The smallest context asked for. Every other size makes Ollama load the
+/// model again, so sizes go in steps, and most mails need only this one.
+const MIN_CONTEXT: u32 = 8_192;
+
+/// The largest context asked for. Holds a thread of
+/// [`mail_assistant::MAX_MAIL_TEXT_CHARS`] German characters (42,000 tokens
+/// with qwen3:8b) and the answer. Costs memory, therefore not simply the
+/// maximum of the model. If the model itself holds less, Ollama lowers it.
+///
+/// Do not lower it without a reason: slow but complete beats silently cut.
+/// Measured on a shared GPU with about 7 GB free (23.12.2026), 8,192 against
+/// this size: qwen3:8b loads in 3.1 s against 4.0 s and writes 100 against 22
+/// tokens per second (Ollama lowers it to the model's 40,960); gemma3:12b
+/// loads in 4.4 s against 4.6 s and writes 19 against 13. Only threads above
+/// roughly 85,000 characters pay that; ordinary mails stay at 8,192.
+const MAX_CONTEXT: u32 = 49_152;
+
+/// Room for the answer, including what the model thinks before it.
+const ANSWER_TOKENS: usize = 4_096;
+
+/// German mail text has 3.6 characters per token (qwen3:8b). An estimate:
+/// if it is too low, Ollama refuses and names the exact number.
+const CHARS_PER_TOKEN: usize = 3;
+
+/// The smallest step that holds `tokens`, at most [`MAX_CONTEXT`].
+fn context_for(tokens: usize) -> u32 {
+    let mut context = MIN_CONTEXT;
+    while context < MAX_CONTEXT && (context as usize) < tokens {
+        context = (context * 2).min(MAX_CONTEXT);
+    }
+    context
+}
+
+/// Ollama's refusal of a prompt that does not fit, with the numbers if it
+/// names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Refusal {
+    /// (tokens of the prompt, tokens available)
+    tokens: Option<(usize, usize)>,
+}
+
+/// Reads `request (7143 tokens) exceeds the available context size (4096
+/// tokens), try increasing it` (0.40.24, both runners) and the wording
+/// without numbers, `the prompt is longer than the context length …`.
+fn refusal(error: &str) -> Option<Refusal> {
+    if !error.contains("context") || !(error.contains("exceed") || error.contains("longer than")) {
+        return None;
+    }
+    let mut numbers = error
+        .split('(')
+        .skip(1)
+        .filter_map(|part| part.split_once(" tokens)")?.0.parse().ok());
+    let tokens = numbers.next().zip(numbers.next());
+    Some(Refusal { tokens })
+}
+
+/// "Too long", in characters, as for every other source. Ollama counts
+/// tokens; the limit is converted with the density of this very text.
+fn too_long(char_count: usize, refusal: Refusal) -> AssistantError {
+    let limit = match refusal.tokens {
+        Some((needed, available)) if needed > 0 => char_count * available / needed,
+        _ => MAX_CONTEXT as usize * CHARS_PER_TOKEN,
+    };
+    AssistantError::TooLong {
+        char_count,
+        limit: limit.min(char_count.saturating_sub(1)),
+    }
+}
 
 /// What the settings say about an Ollama address. A hint, not a block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +327,8 @@ impl Source for Ollama {
             ],
             "format": request.schema,
             "stream": false,
+            "truncate": false,
+            "shift": false,
         });
         // Own text comes back line by line; thinking first makes one wait ten
         // times as long for the same corrections (qwen3:8b, 23.12.2026).
@@ -262,15 +341,49 @@ impl Source for Ollama {
         ) {
             payload["think"] = json!(false);
         }
-        tracing::debug!(model = %self.model, kind = ?action.kind(), "Request to Ollama");
-        let response = self
-            .client
-            .post(self.target_path("api/chat"))
-            .header(CONTENT_TYPE, "application/json")
-            .body(payload.to_string())
-            .send()
-            .await
-            .map_err(|error| self.network_error(&error))?;
+        let char_count = request.system.chars().count() + request.user.chars().count();
+        let prompt_tokens = char_count / CHARS_PER_TOKEN;
+        let answer_tokens = match action.kind() {
+            // Own text comes back about as long as it went in.
+            ActionKind::Proofread | ActionKind::Rephrase => ANSWER_TOKENS.max(prompt_tokens),
+            _ => ANSWER_TOKENS,
+        };
+        let mut context = context_for(prompt_tokens + answer_tokens);
+        let response = loop {
+            payload["options"] = json!({ "num_ctx": context });
+            tracing::debug!(model = %self.model, kind = ?action.kind(), context, "Request to Ollama");
+            let response = self
+                .client
+                .post(self.target_path("api/chat"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(payload.to_string())
+                .send()
+                .await
+                .map_err(|error| self.network_error(&error))?;
+            if response.status() != reqwest::StatusCode::BAD_REQUEST {
+                break response;
+            }
+            let text = response
+                .json::<ErrorResponse>()
+                .await
+                .map(|f| f.error)
+                .unwrap_or_default();
+            let Some(refusal) = refusal(&text) else {
+                return Err(AssistantError::Service { status: 400 });
+            };
+            // Denser text than estimated: once more, with the number Ollama
+            // named. Not a retry of a failure — nothing was computed yet. If
+            // less is available than asked for, that is all the model holds.
+            let larger = match refusal.tokens {
+                Some((_, available)) if available < context as usize => context,
+                Some((needed, _)) => context_for(needed + answer_tokens),
+                None => MAX_CONTEXT,
+            };
+            if larger <= context {
+                return Err(too_long(char_count, refusal));
+            }
+            context = larger;
+        };
 
         let status = response.status();
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -319,6 +432,20 @@ impl Source for Ollama {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_grows_in_steps_up_to_the_limit() {
+        for (tokens, context) in [
+            (0, 8_192),
+            (8_192, 8_192),
+            (8_193, 16_384),
+            (20_000, 32_768),
+            (32_769, 49_152),
+            (1_000_000, 49_152),
+        ] {
+            assert_eq!(context_for(tokens), context, "{tokens}");
+        }
+    }
 
     fn hint_for(address: &str) -> Option<AddressHint> {
         validate_ollama_address(address).expect(address).hint

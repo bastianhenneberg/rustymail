@@ -62,7 +62,17 @@ async fn main() {
         std::process::exit(3);
     }
 
+    // Longer than Ollama's default context (4096 tokens): the date stands only
+    // at the very beginning and is missing if anything is cut.
+    let long = format!(
+        "Wichtig: Der Notartermin ist am 14. Februar um 9 Uhr in Kiel.\n{}",
+        (0..200)
+            .map(|n| format!("Position {n} der Liste ist geprüft, dazu ist nichts mehr zu tun.\n"))
+            .collect::<String>()
+    );
+
     let cases = [
+        (Action::Summarize, long.as_str()),
         (
             Action::Summarize,
             "Guten Tag, anbei unser Angebot für die neuen Fenster im Erdgeschoss, 4.380 € \

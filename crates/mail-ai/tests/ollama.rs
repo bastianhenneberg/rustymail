@@ -183,3 +183,84 @@ async fn too_long_never_leaves() {
     assert!(matches!(error, AssistantError::TooLong { .. }));
     assert_eq!(fake.count(), 0);
 }
+
+/// Plays Ollama 0.40.24: a model that holds `model_context` tokens, one token
+/// per `density` characters. It cuts silently unless forbidden, as measured.
+fn with_context(model_context: usize, density: usize) -> impl Fn(&support::Request) -> Response {
+    move |request| {
+        let payload = request.json();
+        let characters: usize = [0, 1]
+            .iter()
+            .map(|n| payload["messages"][n]["content"].as_str().expect("text"))
+            .map(|text| text.chars().count())
+            .sum();
+        let needed = characters / density;
+        let asked = payload["options"]["num_ctx"].as_u64().unwrap_or(4096) as usize;
+        let available = asked.min(model_context);
+        if needed > available && payload["truncate"] == json!(false) {
+            return Response::json(
+                400,
+                json!({"error": format!("request ({needed} tokens) exceeds the available context size ({available} tokens), try increasing it")}),
+            );
+        }
+        let summary = if needed > available {
+            "Nur der Rest."
+        } else {
+            "Alles."
+        };
+        Response::json(
+            200,
+            chat(&json!({ "zusammenfassung": summary }).to_string(), "stop"),
+        )
+    }
+}
+
+/// Without `num_ctx` Ollama reads only the end of a long thread.
+#[tokio::test]
+async fn a_long_thread_gets_the_context_it_needs() {
+    let fake = Fake::start(with_context(131_072, 4)).await;
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
+    let suggestion = source
+        .run(&Action::Summarize, &test_mail(&"x".repeat(60_000)))
+        .await
+        .expect("suggestion");
+    assert_eq!(suggestion.summary.as_deref(), Some("Alles."));
+    let payload = fake.last_request().json();
+    assert_eq!(payload["options"]["num_ctx"], 32_768);
+    // Nothing may be cut while the answer is written either.
+    assert_eq!(payload["shift"], false);
+    assert_eq!(fake.count(), 1);
+}
+
+/// Digits and code need a token per character. Ollama names the number, and
+/// the second request fits.
+#[tokio::test]
+async fn denser_text_than_estimated_gets_a_larger_context() {
+    let fake = Fake::start(with_context(131_072, 1)).await;
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
+    let suggestion = source
+        .run(&Action::Summarize, &test_mail(&"7".repeat(20_000)))
+        .await
+        .expect("suggestion");
+    assert_eq!(suggestion.summary.as_deref(), Some("Alles."));
+    assert_eq!(fake.count(), 2);
+}
+
+/// More than the model holds, or more than the app asks for: said, not cut.
+#[tokio::test]
+async fn more_than_the_context_holds_is_too_long() {
+    for (model_context, density, length) in [(8_192, 4, 60_000), (131_072, 1, 100_000)] {
+        let fake = Fake::start(with_context(model_context, density)).await;
+        let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
+        let error = source
+            .run(&Action::Summarize, &test_mail(&"7".repeat(length)))
+            .await
+            .expect_err("too long");
+        let AssistantError::TooLong { char_count, limit } = error else {
+            panic!("{error:?}");
+        };
+        assert!(limit < char_count, "{limit} < {char_count}");
+        assert!(limit >= model_context.min(49_152), "{limit}");
+        assert!(fake.count() <= 2);
+    }
+}

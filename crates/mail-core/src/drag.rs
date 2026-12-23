@@ -37,6 +37,12 @@ pub struct MoveReceipt {
     /// Whether it was a snooze. Not readable from `keyword`: without a
     /// keyword at the server the thread still sleeps, just locally.
     pub snoozed: bool,
+    /// Why the move stopped halfway, as a sentence for the person; `None`
+    /// when it went through. The receipt then covers what had moved until
+    /// then: `threads` counts the complete threads, `message_ids` also
+    /// carries the messages of the one it stopped in. Undoing works for them.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub failure: Option<String>,
 }
 
 pub(crate) fn store_error(error: impl std::fmt::Display) -> CoreError {
@@ -114,6 +120,9 @@ impl Core {
     /// Locally they are gone at once, the server gets it through the
     /// queue. The result is the receipt for
     /// `undo_move`.
+    ///
+    /// If the store fails halfway, the receipt covers what has moved and
+    /// says why the rest stayed (`failure`). An error means: nothing moved.
     pub async fn move_threads(
         &self,
         folder_id: String,
@@ -141,38 +150,25 @@ impl Core {
             without_id: 0,
             keyword: None,
             snoozed: false,
+            failure: None,
         };
 
         {
             let store = self.store()?;
             for thread_id in &thread_ids {
-                let messages = store
-                    .messages_in_thread(&folder_id, thread_id)
-                    .map_err(store_error)?;
-                if messages.is_empty() {
-                    continue;
-                }
-                receipt.threads += 1;
-                for message in messages {
-                    let action = mail_sync::PendingOperation::Move {
-                        local_id: message.id.clone(),
-                        to_folder_id: to_folder_id.clone(),
-                    };
-                    store
-                        .create_job(&account_id, "verschieben", &job_text(&action)?)
-                        .map_err(store_error)?;
-                    store.forget_message(&message.id).map_err(store_error)?;
-                    match message.message_id {
-                        Some(message_id) if !message_id.is_empty() => {
-                            receipt.message_ids.push(message_id)
-                        }
-                        _ => receipt.without_id += 1,
+                if let Err(error) = queue_thread_move(&store, &account_id, thread_id, &mut receipt)
+                {
+                    if receipt.message_ids.is_empty() && receipt.without_id == 0 {
+                        return Err(error);
                     }
+                    tracing::warn!(%error, moved = receipt.threads, "move stopped halfway");
+                    receipt.failure = Some(error.to_string());
+                    break;
                 }
             }
         }
 
-        if receipt.threads == 0 {
+        if receipt.threads == 0 && receipt.failure.is_none() {
             return Err(CoreError::NotFound {
                 what: mail_texts::what_threads_to_move().to_owned(),
             });
@@ -273,6 +269,39 @@ impl Core {
     }
 }
 
+/// Puts the moves of one thread into the queue and takes its messages out of
+/// the folder. Each message is on the receipt as soon as its job exists: from
+/// then on the server moves it, even if the next step fails.
+fn queue_thread_move(
+    store: &mail_store::Store,
+    account_id: &str,
+    thread_id: &str,
+    receipt: &mut MoveReceipt,
+) -> Result<()> {
+    let messages = store
+        .messages_in_thread(&receipt.from_folder_id, thread_id)
+        .map_err(store_error)?;
+    if messages.is_empty() {
+        return Ok(());
+    }
+    for message in messages {
+        let action = mail_sync::PendingOperation::Move {
+            local_id: message.id.clone(),
+            to_folder_id: receipt.to_folder_id.clone(),
+        };
+        store
+            .create_job(account_id, "verschieben", &job_text(&action)?)
+            .map_err(store_error)?;
+        match message.message_id {
+            Some(message_id) if !message_id.is_empty() => receipt.message_ids.push(message_id),
+            _ => receipt.without_id += 1,
+        }
+        store.forget_message(&message.id).map_err(store_error)?;
+    }
+    receipt.threads += 1;
+    Ok(())
+}
+
 /// Runs a `MoveBack` job. If nothing is found, that is a
 /// success: already back, or another device was faster.
 pub(crate) async fn move_back(
@@ -349,6 +378,8 @@ mod tests {
     #[derive(Default)]
     struct NameOnlyServer {
         moved: Mutex<Vec<(String, String, String)>>,
+        /// The Message-IDs it was asked to find (the way back).
+        looked_for: Mutex<Vec<String>>,
     }
 
     fn folder(path: &str) -> mail_proto::Folder {
@@ -412,8 +443,9 @@ mod tests {
         async fn find_by_message_id(
             &self,
             _: &str,
-            _: &str,
+            message_id: &str,
         ) -> mail_proto::Result<mail_proto::Lookup> {
+            self.looked_for.lock().unwrap().push(message_id.into());
             Ok(mail_proto::Lookup::Absent)
         }
         async fn delete_permanently(
@@ -428,8 +460,17 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn file_away_finds_archive_and_trash_by_name_and_returns_a_receipt() {
+    struct Setup {
+        core: Arc<Core>,
+        server: Arc<NameOnlyServer>,
+        account: String,
+        inbox: String,
+        _dir: tempfile::TempDir,
+    }
+
+    /// A core with one account at [`NameOnlyServer`] and these messages in the
+    /// inbox: (name, thread). The local ids count from 1.
+    async fn setup(messages: &[(&str, &str)]) -> Setup {
         let dir = tempfile::tempdir().expect("directory");
         let core = Core::new(
             CoreConfig {
@@ -466,21 +507,21 @@ mod tests {
             store
                 .save_folder(&inbox, &account, "INBOX", '/')
                 .expect("folder");
-            let rows: Vec<_> = ["a", "b"]
+            let rows: Vec<_> = messages
                 .iter()
                 .enumerate()
-                .map(|(number, thread)| mail_store::MessageRow {
+                .map(|(number, (message, thread))| mail_store::MessageRow {
                     id: format!("{inbox}/{}", number + 1),
                     account_id: account.clone(),
                     folder_id: inbox.clone(),
                     server_id: (number + 1).to_string(),
-                    message_id: Some(format!("{thread}@beispiel.de")),
+                    message_id: Some(format!("{message}@beispiel.de")),
                     thread_key: (*thread).into(),
                     subject: (*thread).into(),
                     subject_normalized: (*thread).into(),
                     from_name: None,
                     from_address: "kunde@beispiel.de".into(),
-                    sent_at: 1,
+                    sent_at: number as i64 + 1,
                     size: 1,
                     flags: String::new(),
                     seen: false,
@@ -495,6 +536,91 @@ mod tests {
         core.saved_backends()
             .expect("connections")
             .insert(account.clone(), server.clone());
+        Setup {
+            core,
+            server,
+            account,
+            inbox,
+            _dir: dir,
+        }
+    }
+
+    /// Makes the store fail on the job for the message with this local id, as
+    /// a full disk would.
+    fn break_at(setup: &Setup, number: u32) {
+        let store = setup.core.store().expect("store");
+        store
+            .connection()
+            .execute_batch(&format!(
+                "CREATE TEMP TRIGGER broken BEFORE INSERT ON queue
+                 WHEN NEW.payload_json LIKE '%/INBOX/{number}\"%'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ))
+            .expect("trigger");
+    }
+
+    /// #11816: what had moved before the store failed can be undone.
+    #[tokio::test]
+    async fn a_move_that_stops_halfway_returns_a_receipt_for_what_moved() {
+        let setup = setup(&[("a", "a"), ("b", "b"), ("c", "c")]).await;
+        break_at(&setup, 3);
+        let threads = vec!["a".into(), "b".into(), "c".into()];
+        let receipt = setup
+            .core
+            .put_threads_away(setup.inbox.clone(), threads, FolderRole::Archive)
+            .await
+            .expect("receipt despite the failure");
+        assert_eq!(receipt.threads, 2);
+        assert_eq!(receipt.message_ids, ["a@beispiel.de", "b@beispiel.de"]);
+        let failure = receipt.failure.clone().expect("the reason");
+        assert!(failure.contains("disk full"), "{failure}");
+        assert_eq!(setup.server.moved.lock().unwrap().len(), 2);
+
+        // The third is still in the inbox, and the way back exists.
+        let left = {
+            let store = setup.core.store().expect("store");
+            store.messages_in_thread(&setup.inbox, "c").expect("read")
+        };
+        assert_eq!(left.len(), 1);
+        setup.core.undo_move(receipt).await.expect("undo");
+        assert_eq!(
+            *setup.server.looked_for.lock().unwrap(),
+            ["a@beispiel.de", "b@beispiel.de"]
+        );
+    }
+
+    /// Stopped inside a thread: its moved message is on the receipt, but the
+    /// thread does not count. If nothing moved at all, it stays an error.
+    #[tokio::test]
+    async fn a_thread_that_moved_in_part_is_undoable_but_not_counted() {
+        let setup = setup(&[("a1", "a"), ("a2", "a")]).await;
+        break_at(&setup, 2);
+        let target = format!("{}/Archive", setup.account);
+        let receipt = setup
+            .core
+            .move_threads(setup.inbox.clone(), vec!["a".into()], target.clone())
+            .await
+            .expect("receipt");
+        assert_eq!(receipt.threads, 0);
+        assert_eq!(receipt.message_ids, ["a1@beispiel.de"]);
+        assert!(receipt.failure.is_some());
+
+        let again = setup
+            .core
+            .move_threads(setup.inbox.clone(), vec!["a".into()], target)
+            .await;
+        assert!(matches!(again, Err(CoreError::Store { .. })), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn file_away_finds_archive_and_trash_by_name_and_returns_a_receipt() {
+        let Setup {
+            core,
+            server,
+            account,
+            inbox,
+            _dir,
+        } = setup(&[("a", "a"), ("b", "b")]).await;
 
         let receipt = core
             .put_threads_away(inbox.clone(), vec!["a".into()], FolderRole::Archive)
