@@ -125,6 +125,8 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | gesamt | total | |
 | Kennung, Kennungen | id, ids | server-side id of a message (UID or `Email/id`); where a struct already has a local `id`: `server_id` |
 | Kennungsliste | IdList | |
+| nachricht_id (local message id, "folder/uid") | local_id | beside `message_id` (the Message-ID header) |
+| Kennung (server copy of a draft, mail-store) | remote_id | |
 | Message-ID | message_id | unchanged |
 | Seite | Page | |
 | Marke (Seiten-/Abfragemarke) | cursor | `weiter_ab` → `next_cursor` |
@@ -197,6 +199,8 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Verschlüsselung (Tls / Starttls) | TlsMode (Tls / Starttls) | Thunderbird: "connection security"; `TlsMode` says what it is in code |
 | Verbindung, verbinden | Connection, connect | |
 | Sitzung | Session | |
+| Sitzung (JMAP session document, mail-proto) | ServerSession | `Session` is the IMAP connection |
+| Antwort (OAuth redirect) | AuthorizationResponse | |
 | Befehl | Command | |
 | Antwort (Server, Modell) | Response | |
 | Antwort (Mail) | Reply | |
@@ -230,6 +234,12 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 
 | German | English | Note |
 |---|---|---|
+| Einrichtung (assistant cannot be set up) | Setup | error variant; TLS/HTTP `Einrichtung` stays `config` |
+| Abgebrochen (output cut at the token limit) | Truncated | |
+| Dienst (Anthropic/Ollama service) | Service | |
+| KeinSchluessel / KeinGuthaben | MissingKey / NoCredit | |
+| Ergebnis (claude CLI JSON result) | CliResult | not `Result`, which std uses |
+| programm_finden | find_program | |
 | Assistent | Assistant | |
 | Assistentfehler | AssistantError | |
 | KI | AI | |
@@ -265,6 +275,9 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 
 | German | English | Note |
 |---|---|---|
+| Abstand (page margins) | Margins | |
+| Empfang (image still loading) | Pending | |
+| Abbild (example) | snapshot | env var `BILD` and cache key `abbild` stay |
 | Darstellung, darstellen | Rendering, render | |
 | Zeichner, zeichnen | Renderer, paint | |
 | Auftrag (Zeichnen) | RenderRequest | |
