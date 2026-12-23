@@ -50,8 +50,6 @@ import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Absenderbild
-import de.rustymail.kern.Adresse
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 
@@ -61,8 +59,7 @@ fun GespraechScreen(
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
     bilder: Bilderquelle,
-    /** The sender's circle; the core's `senderAvatar`, nothing in tests without the core. */
-    avatar: (Adresse) -> Absenderbild? = { null },
+    look: ReadingLook = ReadingLook(),
 ) {
     val leiste = remember { SnackbarHostState() }
     val liste = rememberLazyListState()
@@ -79,7 +76,7 @@ fun GespraechScreen(
         snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
-        val entries = eintraege(zustand.nachrichten, zustand.stapel)
+        val entries = inOrder(eintraege(zustand.nachrichten, zustand.stapel), look.newestFirst)
         // Once, when the messages are there: to the first unread, otherwise the newest (+1: the subject).
         val target = scrollTarget(entries)
         LaunchedEffect(target != null) { target?.let { liste.scrollToItem(it + 1) } }
@@ -90,7 +87,7 @@ fun GespraechScreen(
                     RailPlace(
                         first = stelle == 0,
                         last = stelle == entries.lastIndex,
-                        avatar = nachricht?.let { avatar(it.von) },
+                        avatar = nachricht?.let { look.avatar(it.von) },
                     )
                 }
                 when (es) {

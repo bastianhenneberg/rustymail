@@ -42,11 +42,13 @@ import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
+import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.lesen.GespraechAktionen
 import de.rustymail.app.lesen.GespraechScreen
 import de.rustymail.app.lesen.GespraechViewModel
 import de.rustymail.app.lesen.Gespraechsort
+import de.rustymail.app.lesen.ReadingLook
 import de.rustymail.app.lesen.Stapel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
@@ -322,7 +324,14 @@ private fun Gespraech(
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
             }
         }
-    GespraechScreen(route.betreff, zustand, aktionen, gespraech.bilder, ::senderAvatar)
+    val order by graph.readingOrder.order.collectAsStateWithLifecycle()
+    GespraechScreen(
+        route.betreff,
+        zustand,
+        aktionen,
+        gespraech.bilder,
+        ReadingLook(newestFirst = order == ReadingOrder.NEWEST_FIRST, avatar = ::senderAvatar),
+    )
 }
 
 @Composable
@@ -396,6 +405,7 @@ private fun Einstellungen(
     val stand by einstellungen.stand.collectAsStateWithLifecycle()
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
     val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
+    val readingOrder by graph.readingOrder.order.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
@@ -411,6 +421,8 @@ private fun Einstellungen(
 
                 override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
 
+                override fun readingOrder(order: ReadingOrder) = graph.readingOrder.set(order)
+
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
                     if (an) erlaubnis.fragen()
@@ -425,7 +437,7 @@ private fun Einstellungen(
         }
     EinstellungenScreen(
         stand,
-        Aussehen(modus, farbschema),
+        Aussehen(modus, farbschema, readingOrder),
         Meldestand(benachrichtigungen, erlaubnis.erteilt),
         graph.version,
         aktionen,

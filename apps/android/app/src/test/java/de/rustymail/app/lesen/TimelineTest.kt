@@ -79,4 +79,22 @@ class TimelineTest {
         assertEquals("Montag, 21. Dezember", dayName(today.minusDays(2), today))
         assertEquals("Mittwoch, 24. Dezember 2025", dayName(LocalDate.of(2025, 12, 24), today))
     }
+
+    /** Newest first: the days turn around, each keeps its row on top, its messages newest first. */
+    @Test
+    fun newest_first_turns_days_and_messages_around() {
+        val messages = listOf(at("1", 20), at("2", 20, 15), at("3", 21), at("4", 23))
+        val entries = eintraege(messages, Stapel(setOf("1", "2", "3", "4")), utc)
+        assertEquals(listOf("23.", "4", "21.", "3", "20.", "2", "1"), rows(inOrder(entries, newestFirst = true)))
+        assertEquals(rows(entries), rows(inOrder(entries, newestFirst = false)))
+    }
+
+    /** With the newest on top, the view still opens at the first unread, below its day row. */
+    @Test
+    fun newest_first_opens_at_the_first_unread() {
+        val messages = listOf(at("1", 20), at("2", 21, unread = true), at("3", 21, 12))
+        val entries = inOrder(eintraege(messages, Stapel.anfangs(messages), utc), newestFirst = true)
+        // 21., 3, 2, 20., 1 → „2“ has no day row directly above it
+        assertEquals(2, scrollTarget(entries))
+    }
 }

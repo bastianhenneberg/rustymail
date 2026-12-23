@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.kern.Absenderbild
+import de.rustymail.kern.Adresse
 import de.rustymail.kern.NachrichtAnsicht
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -137,6 +138,32 @@ internal data class MessageTools(
     val bilder: Bilderquelle,
     val verweis: (String) -> Unit,
 )
+
+/** How the conversation is shown: the order (per device) and the senders' circles. */
+data class ReadingLook(
+    val newestFirst: Boolean = false,
+    /** The core's `senderAvatar`; nothing in tests without the core. */
+    val avatar: (Adresse) -> Absenderbild? = { null },
+)
+
+/**
+ * The timeline in the chosen order. Newest first turns the days around and,
+ * within each day, its messages; the day row stays above its day.
+ */
+internal fun inOrder(
+    entries: List<Eintrag>,
+    newestFirst: Boolean,
+): List<Eintrag> {
+    if (!newestFirst) return entries
+    val days = mutableListOf<MutableList<Eintrag>>()
+    for (entry in entries) {
+        if (entry is Eintrag.Day || days.isEmpty()) days += mutableListOf<Eintrag>()
+        days.last() += entry
+    }
+    return days.asReversed().flatMap { day ->
+        day.filterIsInstance<Eintrag.Day>() + day.filterNot { it is Eintrag.Day }.asReversed()
+    }
+}
 
 /** Where an entry sits on the line, and the circle of its sender. */
 internal data class RailPlace(

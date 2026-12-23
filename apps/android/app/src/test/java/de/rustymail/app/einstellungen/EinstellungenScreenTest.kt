@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
+import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.app.konto
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,6 +45,10 @@ class EinstellungenScreenTest {
 
             override fun farbschema(schema: Farbschema) {
                 aussehen = aussehen.copy(farbschema = schema)
+            }
+
+            override fun readingOrder(order: ReadingOrder) {
+                aussehen = aussehen.copy(readingOrder = order)
             }
 
             override fun benachrichtigungen(an: Boolean) {
@@ -91,6 +96,16 @@ class EinstellungenScreenTest {
         compose.onNodeWithText("Bienenstock").assertIsSelected()
         compose.onNodeWithText("Standard").assertIsNotSelected()
         assertEquals(Aussehen(Modus.DUNKEL, Farbschema.BIENENSTOCK), aussehen)
+    }
+
+    @Test
+    fun the_order_in_a_conversation_can_be_chosen() {
+        zeigen()
+        compose.onNodeWithText("Älteste Nachricht oben").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Neueste Nachricht oben").performScrollTo().performClick()
+        assertEquals(ReadingOrder.NEWEST_FIRST, aussehen.readingOrder)
+        compose.onNodeWithText("Neueste Nachricht oben").assertIsSelected()
+        compose.onNodeWithText("Älteste Nachricht oben").assertIsNotSelected()
     }
 
     @Test

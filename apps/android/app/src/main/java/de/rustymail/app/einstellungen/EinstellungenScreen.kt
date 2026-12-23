@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
+import de.rustymail.app.kern.ReadingOrder
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,18 +72,7 @@ fun EinstellungenScreen(
                         .selectable(selected = false, role = Role.Button, onClick = aktionen::kontoHinzufuegen),
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Ueberschrift("Darstellung")
-            Auswahl(
-                listOf(Modus.SYSTEM to "Wie das System", Modus.HELL to "Hell", Modus.DUNKEL to "Dunkel"),
-                aussehen.modus,
-                aktionen::darstellung,
-            )
-            Ueberschrift("Farbschema")
-            Auswahl(
-                listOf(Farbschema.STANDARD to "Standard", Farbschema.BIENENSTOCK to "Bienenstock"),
-                aussehen.farbschema,
-                aktionen::farbschema,
-            )
+            Aussehenwahl(aussehen, aktionen)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Benachrichtigungen(meldestand, aktionen)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -92,6 +82,36 @@ fun EinstellungenScreen(
             ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(version) })
         }
     }
+}
+
+/** How the app looks and reads: light/dark, colours, the order in a conversation. Each choice applies at once. */
+@Composable
+private fun Aussehenwahl(
+    aussehen: Aussehen,
+    aktionen: EinstellungenAktionen,
+) {
+    Ueberschrift("Darstellung")
+    Auswahl(
+        listOf(Modus.SYSTEM to "Wie das System", Modus.HELL to "Hell", Modus.DUNKEL to "Dunkel"),
+        aussehen.modus,
+        aktionen::darstellung,
+    )
+    Ueberschrift("Farbschema")
+    Auswahl(
+        listOf(Farbschema.STANDARD to "Standard", Farbschema.BIENENSTOCK to "Bienenstock"),
+        aussehen.farbschema,
+        aktionen::farbschema,
+    )
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    Ueberschrift("Gespräche")
+    Auswahl(
+        listOf(
+            ReadingOrder.OLDEST_FIRST to "Älteste Nachricht oben",
+            ReadingOrder.NEWEST_FIRST to "Neueste Nachricht oben",
+        ),
+        aussehen.readingOrder,
+        aktionen::readingOrder,
+    )
 }
 
 /** Eines von mehreren; die Wahl gilt sofort. */
