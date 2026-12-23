@@ -111,9 +111,11 @@ final class ParityTour: XCTestCase {
         // 4 — Approve a sender: the images load at once, the bar offers the way back.
         row("Stauden im Winter", app).tap()
         warten(app.buttons["bilderImmer"], 30, "„Immer von … laden“")
+        waitForOriginal(app)
         picture("100-bilder-gesperrt", app)
         app.buttons["bilderImmer"].tap()
-        sleep(3)
+        sleep(2)
+        waitForOriginal(app)
         picture("101-bilder-freigegeben", app)
         back(app)
         app.buttons["einstellungen"].tap()
@@ -123,7 +125,8 @@ final class ParityTour: XCTestCase {
         warten(approved, 10, "Der freigegebene Absender")
         XCTAssertEqual(approved.label, "post@stauden.example")
         picture("102-bilderfreigaben", app)
-        back(app)
+        // One step back: to the settings, where the mail font is.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // 7 — The mail font, seen on a mail without one of its own.
         reveal(app.buttons["mailschrift"], app)
@@ -216,6 +219,15 @@ final class ParityTour: XCTestCase {
     @MainActor
     private func row(_ part: String, _ app: XCUIApplication) -> XCUIElement {
         app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    /// The original is there and has its height (WebKit takes a few seconds under XCUITest).
+    @MainActor
+    private func waitForOriginal(_ app: XCUIApplication) {
+        let sheet = app.webViews.firstMatch
+        warten(sheet, 30, "Das Original")
+        for _ in 0..<40 where !(sheet.exists && sheet.frame.height > 20) { Thread.sleep(forTimeInterval: 0.25) }
+        sleep(1)
     }
 
     @MainActor
