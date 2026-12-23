@@ -118,7 +118,8 @@ class Postmelder(
                 ueberschrift = texts.plural(R.plurals.new_messages_count, nachrichten.size, nachrichten.size)
                 val zeilen = nachrichten.take(ZEILEN).map { "${it.from}: ${betreff(texts, it)}" }
                 val rest = nachrichten.size - ZEILEN
-                text = (if (rest > 0) zeilen + texts.get(R.string.and_more, rest) else zeilen).joinToString("\n")
+                val more = if (rest > 0) listOf(texts.plural(R.plurals.and_more, rest, rest)) else emptyList()
+                text = (zeilen + more).joinToString("\n")
             }
             return (if (konto != null) "$ueberschrift · $konto" else ueberschrift) to text
         }

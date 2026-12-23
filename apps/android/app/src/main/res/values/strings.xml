@@ -4,6 +4,7 @@
     <string name="about_rustymail">Über RustyMail</string>
     <string name="account_name_in_app">Name des Kontos in der App</string>
     <string name="accounts">Konten</string>
+    <string name="accounts_switched_off_again">Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.</string>
     <string name="add_account">Konto hinzufügen</string>
     <string name="address">Adresse</string>
     <string name="address_needs_at">Die Adresse braucht ein @.</string>
@@ -15,7 +16,10 @@
     <string name="allow_installing">Installieren erlauben</string>
     <string name="allow_installing_explained">Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst.</string>
     <string name="always_load_from">Immer von %1$s laden</string>
-    <string name="and_more">… und %1$d weitere</string>
+    <plurals name="and_more">
+        <item quantity="one">… und %1$d weitere</item>
+        <item quantity="other">… und %1$d weitere</item>
+    </plurals>
     <string name="api_key">API-Schlüssel</string>
     <string name="api_key_rejected_check_settings">Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen.</string>
     <string name="api_key_removed">API-Schlüssel entfernt.</string>
@@ -32,7 +36,6 @@
     <string name="archived">archiviert</string>
     <string name="assistant">Assistent</string>
     <string name="assistant_accounts_explained">Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.</string>
-    <string name="assistant_accounts_off_again">Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.</string>
     <string name="assistant_consent_since">Eingeschaltet am %1$s.</string>
     <string name="assistant_is_off">Der Assistent ist aus.</string>
     <string name="assistant_not_on_for_account">Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.</string>
@@ -247,7 +250,7 @@
         <item quantity="other">%1$d zitierte Nachrichten ausgeblendet, alle stehen im Gespräch</item>
     </plurals>
     <string name="receipt_cannot_undo">%1$s — nicht zurücknehmbar (ohne Message-ID)</string>
-    <plurals name="receipt_some_without_id">
+    <plurals name="receipt_some_stay">
         <item quantity="one">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
         <item quantity="other">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
     </plurals>
@@ -308,8 +311,6 @@
     <string name="size_small">Klein</string>
     <string name="snooze">Schlummern</string>
     <string name="snooze_ellipsis">Schlummern …</string>
-    <string name="snoozed_until">schlummert bis %1$s</string>
-    <string name="snoozing_until">schlummern bis %1$s</string>
     <string name="sort_newest_first">Neueste zuerst</string>
     <string name="sort_oldest_first">Älteste zuerst</string>
     <string name="sort_sender">Absender A–Z</string>
@@ -339,15 +340,22 @@
         <item quantity="one">%1$d Gespräch</item>
         <item quantity="other">%1$d Gespräche</item>
     </plurals>
+    <plurals name="threads_snoozed_until">
+        <item quantity="one">%1$d Gespräch schlummert bis %2$s</item>
+        <item quantity="other">%1$d Gespräche schlummern bis %2$s</item>
+    </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_label">An</string>
+    <string name="to_field">An</string>
     <string name="to_recipients">an %1$s</string>
     <string name="to_settings">Zu den Einstellungen</string>
     <string name="to_the_setting">Zur Einstellung</string>
     <string name="today">Heute</string>
     <string name="tomorrow_at">morgen %1$s</string>
     <string name="tomorrow_morning">Morgen früh</string>
-    <string name="too_many_requests_retry_in">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunden noch einmal.</string>
+    <plurals name="too_many_requests_retry_in">
+        <item quantity="one">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunde noch einmal.</item>
+        <item quantity="other">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunden noch einmal.</item>
+    </plurals>
     <string name="treat_as_sent">Als gesendet behandeln</string>
     <string name="treated_as_sent">Als gesendet behandelt.</string>
     <string name="underlined">Unterstrichen</string>

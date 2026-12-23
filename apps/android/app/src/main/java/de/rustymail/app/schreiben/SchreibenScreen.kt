@@ -207,7 +207,7 @@ private fun Kopffelder(
 ) {
     var kopieZeigen by remember { mutableStateOf(false) }
     Column(Modifier.padding(bottom = 8.dp)) {
-        Adressfeld(stringResource(R.string.to_label), inhalt.to) { wert -> aktionen.aendern { it.copy(to = wert) } }
+        Adressfeld(stringResource(R.string.to_field), inhalt.to) { wert -> aktionen.aendern { it.copy(to = wert) } }
         if (kopieZeigen || inhalt.cc.isNotEmpty() || inhalt.bcc.isNotEmpty()) {
             Adressfeld(stringResource(R.string.cc), inhalt.cc) { wert -> aktionen.aendern { it.copy(cc = wert) } }
             Adressfeld(stringResource(R.string.bcc), inhalt.bcc) { wert -> aktionen.aendern { it.copy(bcc = wert) } }

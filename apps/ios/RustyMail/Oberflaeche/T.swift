@@ -41,11 +41,11 @@ enum T {
     /// Darstellung
     static var appearance: String { NSLocalizedString("appearance", comment: "") }
     /// Dunkel
-    static var appearanceDarkIos: String { NSLocalizedString("appearance_dark_ios", comment: "") }
+    static var appearanceDark: String { NSLocalizedString("appearance_dark", comment: "") }
     /// Hell
-    static var appearanceLightIos: String { NSLocalizedString("appearance_light_ios", comment: "") }
+    static var appearanceLight: String { NSLocalizedString("appearance_light", comment: "") }
     /// Wie das System
-    static var appearanceSystemIos: String { NSLocalizedString("appearance_system_ios", comment: "") }
+    static var appearanceSystem: String { NSLocalizedString("appearance_system", comment: "") }
     /// Übernehmen
     static var apply: String { NSLocalizedString("apply", comment: "") }
     /// Diese Absender erfahren, wann du ihre Mails öffnest.
@@ -207,7 +207,7 @@ enum T {
     /// Serifenlos
     static var fontSansIos: String { NSLocalizedString("font_sans_ios", comment: "") }
     /// Mit Serifen
-    static var fontSerifIos: String { NSLocalizedString("font_serif_ios", comment: "") }
+    static var fontSerif: String { NSLocalizedString("font_serif", comment: "") }
     /// Schriftgröße
     static var fontSize: String { NSLocalizedString("font_size", comment: "") }
     /// Formatiert
@@ -628,17 +628,9 @@ enum T {
     static var snooze: String { NSLocalizedString("snooze", comment: "") }
     /// Schlummern bis
     static var snoozeUntil: String { NSLocalizedString("snooze_until", comment: "") }
-    /// schlummert bis {when}
-    static func snoozedUntil(_ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("snoozed_until", comment: ""), when)
-    }
     /// Schlummert bis {when}
     static func snoozedUntilLabel(_ when: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("snoozed_until_label", comment: ""), when)
-    }
-    /// schlummern bis {when}
-    static func snoozingUntil(_ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("snoozing_until", comment: ""), when)
     }
     /// anderswo
     static var somewhereElse: String { NSLocalizedString("somewhere_else", comment: "") }
@@ -726,10 +718,6 @@ enum T {
     static func threadsSnoozedUntil(_ count: Int, _ when: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("threads_snoozed_until", comment: ""), count, when)
     }
-    /// {count} Gespräch schlummern bis {when} / {count} Gespräche schlummern bis {when}
-    static func threadsSnoozingUntil(_ count: Int, _ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("threads_snoozing_until", comment: ""), count, when)
-    }
     /// An
     static var toField: String { NSLocalizedString("to_field", comment: "") }
     /// an {names}
@@ -769,19 +757,19 @@ enum T {
         String.localizedStringWithFormat(NSLocalizedString("weekday_and_date", comment: ""), weekday, date)
     }
     /// Fr
-    static var weekdayFri: String { NSLocalizedString("weekday_fri", comment: "") }
+    static var weekdayShortFriday: String { NSLocalizedString("weekday_short_friday", comment: "") }
     /// Mo
-    static var weekdayMon: String { NSLocalizedString("weekday_mon", comment: "") }
+    static var weekdayShortMonday: String { NSLocalizedString("weekday_short_monday", comment: "") }
     /// Sa
-    static var weekdaySat: String { NSLocalizedString("weekday_sat", comment: "") }
+    static var weekdayShortSaturday: String { NSLocalizedString("weekday_short_saturday", comment: "") }
     /// So
-    static var weekdaySun: String { NSLocalizedString("weekday_sun", comment: "") }
+    static var weekdayShortSunday: String { NSLocalizedString("weekday_short_sunday", comment: "") }
     /// Do
-    static var weekdayThu: String { NSLocalizedString("weekday_thu", comment: "") }
+    static var weekdayShortThursday: String { NSLocalizedString("weekday_short_thursday", comment: "") }
     /// Di
-    static var weekdayTue: String { NSLocalizedString("weekday_tue", comment: "") }
+    static var weekdayShortTuesday: String { NSLocalizedString("weekday_short_tuesday", comment: "") }
     /// Mi
-    static var weekdayWed: String { NSLocalizedString("weekday_wed", comment: "") }
+    static var weekdayShortWednesday: String { NSLocalizedString("weekday_short_wednesday", comment: "") }
     /// Ganze Signatur
     static var wholeSignature: String { NSLocalizedString("whole_signature", comment: "") }
     /// mit Anhang

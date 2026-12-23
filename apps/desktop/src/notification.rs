@@ -172,7 +172,7 @@ pub(crate) fn notice(account: Option<&str>, new_items: &[NewMessage]) -> (String
                 lines.push(mail_texts::and_more((new_items.len() - MAX_NAMED) as u64));
             }
             (
-                mail_texts::new_messages_count_desktop(new_items.len() as u64),
+                mail_texts::new_messages_count(new_items.len() as u64),
                 lines.join("\n"),
             )
         }

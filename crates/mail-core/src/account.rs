@@ -42,7 +42,7 @@ impl MailProtocol {
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum AuthMethod {
     #[default]
-    #[serde(rename = "Passwort")]
+    #[serde(rename = "Passwort")] // i18n: keep — a stored name
     Password,
     /// SASL XOAUTH2 — what Gmail and Outlook require. If a `provider` is set
     /// as well, the keyring holds the refresh token, and the core uses it to

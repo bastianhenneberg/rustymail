@@ -2274,7 +2274,7 @@ const FALLBACK_RULES: [FallbackRule; 3] = {
             &[
                 "Arial",
                 "Helvetica",
-                "Helvetica Neue",
+                "Helvetica Neue", // i18n: keep — a font
                 "Verdana",
                 "Tahoma",
                 "Segoe UI",

@@ -234,13 +234,13 @@ pub(crate) fn weekday_name(day: Weekday) -> &'static str {
 /// "Mo" in the language of the app — chrono only knows English.
 pub(crate) fn weekday_short(day: Weekday) -> &'static str {
     match day {
-        Weekday::Mon => mail_texts::weekday_short_monday_desktop(),
-        Weekday::Tue => mail_texts::weekday_short_tuesday_desktop(),
-        Weekday::Wed => mail_texts::weekday_short_wednesday_desktop(),
-        Weekday::Thu => mail_texts::weekday_short_thursday_desktop(),
-        Weekday::Fri => mail_texts::weekday_short_friday_desktop(),
-        Weekday::Sat => mail_texts::weekday_short_saturday_desktop(),
-        Weekday::Sun => mail_texts::weekday_short_sunday_desktop(),
+        Weekday::Mon => mail_texts::weekday_short_monday(),
+        Weekday::Tue => mail_texts::weekday_short_tuesday(),
+        Weekday::Wed => mail_texts::weekday_short_wednesday(),
+        Weekday::Thu => mail_texts::weekday_short_thursday(),
+        Weekday::Fri => mail_texts::weekday_short_friday(),
+        Weekday::Sat => mail_texts::weekday_short_saturday(),
+        Weekday::Sun => mail_texts::weekday_short_sunday(),
     }
 }
 

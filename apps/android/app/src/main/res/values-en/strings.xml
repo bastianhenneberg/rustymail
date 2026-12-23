@@ -4,6 +4,7 @@
     <string name="about_rustymail">About RustyMail</string>
     <string name="account_name_in_app">Name of the account in the app</string>
     <string name="accounts">Accounts</string>
+    <string name="accounts_switched_off_again">The accounts are switched off again; switch them on below.</string>
     <string name="add_account">Add account</string>
     <string name="address">Address</string>
     <string name="address_needs_at">The address needs an @.</string>
@@ -15,7 +16,10 @@
     <string name="allow_installing">Allow installing</string>
     <string name="allow_installing_explained">For RustyMail to install new versions itself, it needs your permission once. On the next page, turn it on and come back. The update then downloads by itself.</string>
     <string name="always_load_from">Always load from %1$s</string>
-    <string name="and_more">… and %1$d more</string>
+    <plurals name="and_more">
+        <item quantity="one">… and %1$d more</item>
+        <item quantity="other">… and %1$d more</item>
+    </plurals>
     <string name="api_key">API key</string>
     <string name="api_key_rejected_check_settings">Anthropic rejected the API key. Please check it in the settings or enter it again.</string>
     <string name="api_key_removed">API key removed.</string>
@@ -32,7 +36,6 @@
     <string name="archived">archived</string>
     <string name="assistant">Assistant</string>
     <string name="assistant_accounts_explained">Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation.</string>
-    <string name="assistant_accounts_off_again">The accounts are switched off again; switch them on below.</string>
     <string name="assistant_consent_since">Switched on since %1$s.</string>
     <string name="assistant_is_off">The assistant is off.</string>
     <string name="assistant_not_on_for_account">The assistant is not switched on for this account. Nothing was sent.</string>
@@ -247,7 +250,7 @@
         <item quantity="other">%1$d quoted messages hidden, all are in the conversation</item>
     </plurals>
     <string name="receipt_cannot_undo">%1$s — can\'t be undone (no Message-ID)</string>
-    <plurals name="receipt_some_without_id">
+    <plurals name="receipt_some_stay">
         <item quantity="one">%1$s — %2$d of them has no Message-ID and stays</item>
         <item quantity="other">%1$s — %2$d of them have no Message-ID and stay</item>
     </plurals>
@@ -308,8 +311,6 @@
     <string name="size_small">Small</string>
     <string name="snooze">Snooze</string>
     <string name="snooze_ellipsis">Snooze …</string>
-    <string name="snoozed_until">snoozed until %1$s</string>
-    <string name="snoozing_until">snooze until %1$s</string>
     <string name="sort_newest_first">Newest first</string>
     <string name="sort_oldest_first">Oldest first</string>
     <string name="sort_sender">Sender A–Z</string>
@@ -339,15 +340,22 @@
         <item quantity="one">%1$d conversation</item>
         <item quantity="other">%1$d conversations</item>
     </plurals>
+    <plurals name="threads_snoozed_until">
+        <item quantity="one">%1$d conversation snoozed until %2$s</item>
+        <item quantity="other">%1$d conversations snoozed until %2$s</item>
+    </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_label">To</string>
+    <string name="to_field">To</string>
     <string name="to_recipients">to %1$s</string>
     <string name="to_settings">Go to settings</string>
     <string name="to_the_setting">Go to setting</string>
     <string name="today">Today</string>
     <string name="tomorrow_at">tomorrow %1$s</string>
     <string name="tomorrow_morning">Tomorrow morning</string>
-    <string name="too_many_requests_retry_in">Too many requests to the model. Please try again in about %1$d seconds.</string>
+    <plurals name="too_many_requests_retry_in">
+        <item quantity="one">Too many requests to the model. Please try again in about %1$d second.</item>
+        <item quantity="other">Too many requests to the model. Please try again in about %1$d seconds.</item>
+    </plurals>
     <string name="treat_as_sent">Treat as sent</string>
     <string name="treated_as_sent">Treated as sent.</string>
     <string name="underlined">Underlined</string>

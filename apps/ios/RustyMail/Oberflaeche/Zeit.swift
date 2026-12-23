@@ -56,7 +56,10 @@ func wannLesbar(bis: Date, jetzt: Date, zone: TimeZone = .current) -> String {
         return T.tomorrowAt(uhr)
     }
     // Der Wochentag in zwei Buchstaben ohne Punkt, wie auf dem Desktop („Mo 21.12.").
-    let wochentage = [T.weekdaySun, T.weekdayMon, T.weekdayTue, T.weekdayWed, T.weekdayThu, T.weekdayFri, T.weekdaySat]
+    let wochentage = [
+        T.weekdayShortSunday, T.weekdayShortMonday, T.weekdayShortTuesday, T.weekdayShortWednesday,
+        T.weekdayShortThursday, T.weekdayShortFriday, T.weekdayShortSaturday,
+    ]
     return T.weekdayAndDate(wochentage[kalender.component(.weekday, from: bis) - 1], format(T.dateDayMonthTime, bis, zone))
 }
 

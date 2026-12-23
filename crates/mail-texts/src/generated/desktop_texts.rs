@@ -2562,21 +2562,6 @@ pub fn new_mail_notification_hint_in(language: Language) -> &'static str {
     }
 }
 
-/// {count} neue Nachrichten
-///
-/// Heading of a notification for several messages; never 1.
-pub fn new_messages_count_desktop(count: u64) -> String {
-    new_messages_count_desktop_in(crate::language(), count)
-}
-
-/// [`new_messages_count_desktop`] in a given language.
-pub fn new_messages_count_desktop_in(language: Language, count: u64) -> String {
-    match language {
-        Language::German => format!("{count} neue Nachrichten", count = count),
-        Language::English => format!("{count} new messages", count = count),
-    }
-}
-
 /// Neues Passwort (leer = unverändert)
 pub fn new_password_field() -> &'static str {
     new_password_field_in(crate::language())
@@ -3936,21 +3921,6 @@ pub fn time_order_not_saved_in(language: Language, error: impl std::fmt::Display
     }
 }
 
-/// An
-///
-/// Same as android.toml to_label; I6: merge into shared.
-pub fn to_label_desktop() -> &'static str {
-    to_label_desktop_in(crate::language())
-}
-
-/// [`to_label_desktop`] in a given language.
-pub fn to_label_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "An",
-        Language::English => "To",
-    }
-}
-
 /// „{name}“ ist zu groß für eine Signatur.
 pub fn too_big_for_signature(name: impl std::fmt::Display) -> String {
     too_big_for_signature_in(crate::language(), name)
@@ -4065,111 +4035,6 @@ pub fn weekday_saturday_in(language: Language) -> &'static str {
     match language {
         Language::German => "Samstag",
         Language::English => "Saturday",
-    }
-}
-
-/// Fr
-///
-/// Same as android.toml weekday_short_friday; I6: merge into shared.
-pub fn weekday_short_friday_desktop() -> &'static str {
-    weekday_short_friday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_friday_desktop`] in a given language.
-pub fn weekday_short_friday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Fr",
-        Language::English => "Fri",
-    }
-}
-
-/// Mo
-///
-/// Same as android.toml weekday_short_monday; I6: merge into shared.
-pub fn weekday_short_monday_desktop() -> &'static str {
-    weekday_short_monday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_monday_desktop`] in a given language.
-pub fn weekday_short_monday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Mo",
-        Language::English => "Mon",
-    }
-}
-
-/// Sa
-///
-/// Same as android.toml weekday_short_saturday; I6: merge into shared.
-pub fn weekday_short_saturday_desktop() -> &'static str {
-    weekday_short_saturday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_saturday_desktop`] in a given language.
-pub fn weekday_short_saturday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Sa",
-        Language::English => "Sat",
-    }
-}
-
-/// So
-///
-/// Same as android.toml weekday_short_sunday; I6: merge into shared.
-pub fn weekday_short_sunday_desktop() -> &'static str {
-    weekday_short_sunday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_sunday_desktop`] in a given language.
-pub fn weekday_short_sunday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "So",
-        Language::English => "Sun",
-    }
-}
-
-/// Do
-///
-/// Same as android.toml weekday_short_thursday; I6: merge into shared.
-pub fn weekday_short_thursday_desktop() -> &'static str {
-    weekday_short_thursday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_thursday_desktop`] in a given language.
-pub fn weekday_short_thursday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Do",
-        Language::English => "Thu",
-    }
-}
-
-/// Di
-///
-/// Same as android.toml weekday_short_tuesday; I6: merge into shared.
-pub fn weekday_short_tuesday_desktop() -> &'static str {
-    weekday_short_tuesday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_tuesday_desktop`] in a given language.
-pub fn weekday_short_tuesday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Di",
-        Language::English => "Tue",
-    }
-}
-
-/// Mi
-///
-/// Same as android.toml weekday_short_wednesday; I6: merge into shared.
-pub fn weekday_short_wednesday_desktop() -> &'static str {
-    weekday_short_wednesday_desktop_in(crate::language())
-}
-
-/// [`weekday_short_wednesday_desktop`] in a given language.
-pub fn weekday_short_wednesday_desktop_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Mi",
-        Language::English => "Wed",
     }
 }
 

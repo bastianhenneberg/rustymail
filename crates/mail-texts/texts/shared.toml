@@ -74,16 +74,13 @@ de = "Schlummern bis"
 en = "Snooze until"
 on = ["desktop", "ios"]
 
-[snoozing_until]
-de = "schlummern bis {when}"
-en = "snooze until {when}"
+[threads_snoozed_until]
+de.one = "{count:n} Gespräch schlummert bis {when}"
+de.other = "{count:n} Gespräche schlummern bis {when}"
+en.one = "{count:n} conversation snoozed until {when}"
+en.other = "{count:n} conversations snoozed until {when}"
 on = ["android", "ios"]
-note = "Undo bar after snoozing."
-
-[snoozed_until]
-de = "schlummert bis {when}"
-en = "snoozed until {when}"
-on = ["android", "ios"]
+note = "Undo bar after snoozing, from the list or in an open conversation."
 
 [until]
 de = "bis {when}"
@@ -1073,17 +1070,17 @@ on = ["desktop", "android", "ios"]
 [appearance_light]
 de = "Hell"
 en = "Light"
-on = ["desktop", "android"]
+on = ["desktop", "android", "ios"]
 
 [appearance_dark]
 de = "Dunkel"
 en = "Dark"
-on = ["desktop", "android"]
+on = ["desktop", "android", "ios"]
 
 [appearance_system]
 de = "Wie das System"
 en = "Like the system"
-on = ["desktop", "android"]
+on = ["desktop", "android", "ios"]
 
 [color_scheme]
 de = "Farbschema"
@@ -1121,8 +1118,10 @@ en = "(no subject)"
 on = ["desktop", "android"]
 
 [and_more]
-de = "… und {count:n} weitere"
-en = "… and {count:n} more"
+de.one = "… und {count:n} weitere"
+de.other = "… und {count:n} weitere"
+en.one = "… and {count:n} more"
+en.other = "… and {count:n} more"
 on = ["desktop", "android"]
 
 [mail_font]
@@ -1143,7 +1142,7 @@ on = ["desktop", "android"]
 [font_serif]
 de = "Mit Serifen"
 en = "Serif"
-on = ["desktop", "android"]
+on = ["desktop", "android", "ios"]
 
 # ---------------------------------------------------------------- Assistant
 
@@ -1225,7 +1224,7 @@ on = ["desktop", "android", "ios"]
 [accounts_switched_off_again]
 de = "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
 en = "The accounts are switched off again; switch them on below."
-on = ["desktop", "ios"]
+on = ["desktop", "android", "ios"]
 
 [switch_target_warning]
 de = "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten."
@@ -1300,6 +1299,68 @@ en = "No API key is stored for Claude yet."
 on = ["desktop", "android"]
 
 [too_many_requests_retry_in]
-de = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunden noch einmal."
-en = "Too many requests to the model. Please try again in about {seconds:n} seconds."
+de.one = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunde noch einmal."
+de.other = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunden noch einmal."
+en.one = "Too many requests to the model. Please try again in about {seconds:n} second."
+en.other = "Too many requests to the model. Please try again in about {seconds:n} seconds."
 on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Merged after I2–I4
+
+[weekday_short_monday]
+de = "Mo"
+en = "Mon"
+on = ["desktop", "android", "ios"]
+note = "Before a snooze time, „Mo 21.12. 08:00“, and over the calendar; two letters without a dot in German."
+
+[weekday_short_tuesday]
+de = "Di"
+en = "Tue"
+on = ["desktop", "android", "ios"]
+
+[weekday_short_wednesday]
+de = "Mi"
+en = "Wed"
+on = ["desktop", "android", "ios"]
+
+[weekday_short_thursday]
+de = "Do"
+en = "Thu"
+on = ["desktop", "android", "ios"]
+
+[weekday_short_friday]
+de = "Fr"
+en = "Fri"
+on = ["desktop", "android", "ios"]
+
+[weekday_short_saturday]
+de = "Sa"
+en = "Sat"
+on = ["desktop", "android", "ios"]
+
+[weekday_short_sunday]
+de = "So"
+en = "Sun"
+on = ["desktop", "android", "ios"]
+
+[to_field]
+de = "An"
+en = "To"
+on = ["desktop", "android", "ios"]
+note = "Label of the recipients field."
+
+[new_messages_count]
+de.one = "{count:n} neue Nachricht"
+de.other = "{count:n} neue Nachrichten"
+en.one = "{count:n} new message"
+en.other = "{count:n} new messages"
+on = ["desktop", "android"]
+note = "Heading of a notification for several new mails; never shown for one."
+
+[receipt_some_stay]
+de.one = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"
+de.other = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"
+en.one = "{sentence} — {count:n} of them has no Message-ID and stays"
+en.other = "{sentence} — {count:n} of them have no Message-ID and stay"
+on = ["android", "ios"]
+note = "{sentence} is e.g. „2 Gespräche gelöscht“. Undo would bring back all but these."

@@ -280,7 +280,7 @@ impl Core {
             .find(|o| role(o) == FolderRole::Inbox)
             .map(|o| format!("{account_id}/{}", o.path))
             .ok_or_else(|| CoreError::NotFound {
-                what: "Eingang".to_owned(),
+                what: mail_texts::what_inbox().to_owned(),
             })?;
         let snooze_id = folder
             .iter()

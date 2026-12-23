@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 const ANDROID_LIVE: bool = true;
 
 /// Whether `Localizable.xcstrings` and `T.swift` are generated into the iOS
-/// app. Off until the iOS step (I4) adds them to the project.
+/// app. On since the iOS step (I4).
 const IOS_LIVE: bool = true;
 
 /// Fewer entries than this means the reader has broken, not that the texts
 /// are gone (an empty source would make every check here pass). Raised with
-/// each step: I1 ≥ 350, at the end ≥ 1,000.
-const AT_LEAST: usize = 380;
+/// the source; there were 1,055 at the end of #11774.
+const AT_LEAST: usize = 1_000;
 
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -106,9 +106,7 @@ fn generated_files_match_the_source() {
     );
 }
 
-/// Until the apps use them, the Android and iOS files are only rendered here.
-/// That keeps the generator honest for I3 and I4: every key in both
-/// languages, in both files.
+/// Every key in both languages, in the Android and in the iOS files.
 #[test]
 fn android_and_ios_output_has_every_key_in_both_languages() {
     let entries = generator::read_all(&crate_dir().join("texts")).unwrap_or_else(|e| panic!("{e}"));

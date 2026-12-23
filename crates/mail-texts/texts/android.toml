@@ -52,35 +52,6 @@ de = "dd.MM. HH:mm"
 en = "dd/MM HH:mm"
 note = "java.time pattern: after the short weekday in a snooze time, „Mo 21.12. 08:00“."
 
-[weekday_short_monday]
-de = "Mo"
-en = "Mon"
-note = "Before a snooze time, „Mo 21.12. 08:00“; two letters without a dot in German, as on the desktop."
-
-[weekday_short_tuesday]
-de = "Di"
-en = "Tue"
-
-[weekday_short_wednesday]
-de = "Mi"
-en = "Wed"
-
-[weekday_short_thursday]
-de = "Do"
-en = "Thu"
-
-[weekday_short_friday]
-de = "Fr"
-en = "Fri"
-
-[weekday_short_saturday]
-de = "Sa"
-en = "Sat"
-
-[weekday_short_sunday]
-de = "So"
-en = "Sun"
-
 # ---------------------------------------------------------------- Mailbox, search, navigation, shared UI, receipts (postfach/, suche/, navigation/, ui/, kern/Umzug.kt)
 
 [archived]
@@ -97,14 +68,6 @@ note = "After a count: „2 Gespräche gelöscht“ (thread_count + this). In th
 de = "{sentence} — nicht zurücknehmbar (ohne Message-ID)"
 en = "{sentence} — can't be undone (no Message-ID)"
 note = "{sentence} is e.g. „2 Gespräche gelöscht“. Before: sentence + suffix joined in code."
-
-[receipt_some_without_id]
-de.one = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
-de.other = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
-en.one = "{sentence} — {without:n} of them has no Message-ID and stays"
-en.other = "{sentence} — {without:n} of them have no Message-ID and stay"
-plural = "without"
-note = "Undo would bring back all but these. Before: sentence + suffix joined in code. German kept as before in both forms."
 
 [folder_elsewhere]
 de = "anderswo"
@@ -269,11 +232,6 @@ de = "Schliessen"
 en = "Close"
 note = "Closes the compose screen (the draft is kept). Spelt with ss as it was; shared [close] has „Schließen“."
 
-[to_label]
-de = "An"
-en = "To"
-note = "Label of the recipients field."
-
 [plain_text_loses_formatting]
 de = "Fett, Listen, Links und Bilder dieser Mail gehen dabei verloren. Der Text bleibt."
 en = "Bold, lists, links and images in this mail are lost. The text stays."
@@ -341,13 +299,6 @@ de = "Das ist keine Adresse, die ein Link sein kann."
 en = "That is not an address a link can point to."
 
 # ---------------------------------------------------------------- Settings, setup, update, notifications, keyring (einstellungen/, einrichten/, aktualisierung/, kern/)
-
-[new_messages_count]
-de.one = "{count:n} neue Nachricht"
-de.other = "{count:n} neue Nachrichten"
-en.one = "{count:n} new message"
-en.other = "{count:n} new messages"
-note = "Title of a notification that collects several new mails. Before: only „{n} neue Nachrichten“ (never shown for one); the singular is new."
 
 [new_mail_channel_description]
 de = "Neue Mails im Eingang, solange die App nicht vorn ist"
@@ -619,11 +570,6 @@ en = "Switched on since {date}."
 de = "Modell wählen"
 en = "Choose a model"
 
-[assistant_accounts_off_again]
-de = "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
-en = "The accounts are switched off again; switch them on below."
-note = "Same text as shared.toml [accounts_switched_off_again], which is not on android; I6 merges them. Follows the saved sentence."
-
 
 [write_formatted_explained]
 de = "Neue Mails beginnen mit Fett, Listen, Links und Bildern — sonst als reiner Text."
@@ -643,7 +589,7 @@ en = "Last saved, as the recipient sees it:"
 [load_html_from_file]
 de = "Aus Datei laden"
 en = "Load from file"
-note = "Button; shared.toml [load_from_file] has „…“ and is not on android."
+note = "Button. Apart from shared [load_from_file] by its „…“, which Android never had."
 
 [insert_html_explained]
 de = "Der Quelltext ersetzt die Signatur im Editor. Skripte, Formulare und fremdes CSS entfernt RustyMail; Tabellen bleiben, wie sie sind."

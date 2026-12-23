@@ -110,7 +110,7 @@ final class Blockform: NSObject, @unchecked Sendable {
     }
 
     override var description: String {
-        "Blockform(\(art), zitat \(zitat), \(groesse), \(ausrichtung))"
+        "Blockform(\(art), zitat \(zitat), \(groesse), \(ausrichtung))" // i18n: keep — debug description
     }
 }
 

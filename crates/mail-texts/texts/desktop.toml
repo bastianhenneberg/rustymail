@@ -215,41 +215,6 @@ en = "Saturday"
 de = "Sonntag"
 en = "Sunday"
 
-[weekday_short_monday_desktop]
-de = "Mo"
-en = "Mon"
-note = "Same as android.toml weekday_short_monday; I6: merge into shared."
-
-[weekday_short_tuesday_desktop]
-de = "Di"
-en = "Tue"
-note = "Same as android.toml weekday_short_tuesday; I6: merge into shared."
-
-[weekday_short_wednesday_desktop]
-de = "Mi"
-en = "Wed"
-note = "Same as android.toml weekday_short_wednesday; I6: merge into shared."
-
-[weekday_short_thursday_desktop]
-de = "Do"
-en = "Thu"
-note = "Same as android.toml weekday_short_thursday; I6: merge into shared."
-
-[weekday_short_friday_desktop]
-de = "Fr"
-en = "Fri"
-note = "Same as android.toml weekday_short_friday; I6: merge into shared."
-
-[weekday_short_saturday_desktop]
-de = "Sa"
-en = "Sat"
-note = "Same as android.toml weekday_short_saturday; I6: merge into shared."
-
-[weekday_short_sunday_desktop]
-de = "So"
-en = "Sun"
-note = "Same as android.toml weekday_short_sunday; I6: merge into shared."
-
 [month_january]
 de = "Januar"
 en = "January"
@@ -738,11 +703,6 @@ en = "Send ({shortcut})"
 de = "Von"
 en = "From"
 
-[to_label_desktop]
-de = "An"
-en = "To"
-note = "Same as android.toml to_label; I6: merge into shared."
-
 [cc_label]
 de = "Cc"
 en = "Cc"
@@ -812,11 +772,6 @@ en = "This image format cannot go into a mail."
 de = "Bild.{extension}"
 en = "Image.{extension}"
 note = "File name of an image pasted into a mail."
-
-[new_messages_count_desktop]
-de = "{count:n} neue Nachrichten"
-en = "{count:n} new messages"
-note = "Heading of a notification for several messages; never 1."
 
 [link_names_other_domain]
 de = "Der Text des Verweises nennt „{named}“, er führt aber zu „{target}“."
