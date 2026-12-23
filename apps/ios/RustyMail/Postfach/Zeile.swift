@@ -21,6 +21,12 @@ struct Zeile: View {
                 .padding(.trailing, 12)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
+                    // In front of the names, as on the desktop and on Android:
+                    // always at the same spot, however long the names are.
+                    if zeile.answered {
+                        Image(systemName: "arrowshape.turn.up.left").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel(T.answered)
+                    }
                     Text(beteiligteLesbar(zeile, entwurf: entwurf))
                         .font(.subheadline.weight(zeile.unread ? .bold : .regular))
                         .lineLimit(1)
