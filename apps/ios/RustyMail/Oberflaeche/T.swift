@@ -556,6 +556,10 @@ enum T {
     static func receiptSomeStay(_ sentence: String, _ count: Int) -> String {
         String.localizedStringWithFormat(NSLocalizedString("receipt_some_stay", comment: ""), sentence, count)
     }
+    /// {sentence} — der Rest nicht: {reason}
+    static func receiptStopped(_ sentence: String, _ reason: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("receipt_stopped", comment: ""), sentence, reason)
+    }
     /// Wiederholen
     static var redo: String { NSLocalizedString("redo", comment: "") }
     /// Neu anmelden: {reason}

@@ -24,4 +24,14 @@ class SnoozeReceiptTest {
         assertEquals("1 conversation snoozed until tomorrow", sentence(XmlTexts.ENGLISH, 1, "tomorrow"))
         assertEquals("3 conversations snoozed until tomorrow", sentence(XmlTexts.ENGLISH, 3, "tomorrow"))
     }
+
+    /** The core stopped halfway: undo stays for what moved, and the sentence says why the rest did not. */
+    @Test
+    fun a_move_that_stopped_halfway_says_why_and_can_be_undone() {
+        val stopped =
+            MoveReceipt("k1/INBOX", "k1/Archive", 2u, listOf("<m@x>"), 0u, null, false, failure = "Speicher voll")
+        val receipt = quittung(XmlTexts.GERMAN, stopped, "archiviert")
+        assertEquals("2 Gespräche archiviert — der Rest nicht: Speicher voll", receipt.text)
+        assertEquals(stopped, receipt.verschiebung)
+    }
 }

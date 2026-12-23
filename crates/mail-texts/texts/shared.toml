@@ -1322,6 +1322,12 @@ en.other = "{count:n} new messages"
 on = ["desktop", "android"]
 note = "Heading of a notification for several new mails; never shown for one."
 
+[receipt_stopped]
+de = "{sentence} — der Rest nicht: {reason}"
+en = "{sentence} — but not the rest: {reason}"
+on = ["android", "ios"]
+note = "{sentence} is e.g. „2 Gespräche gelöscht“, {reason} the core's sentence for the error. Undo brings back what moved."
+
 [receipt_some_stay]
 de.one = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"
 de.other = "{sentence} — {count:n} davon ohne Message-ID, die bleiben"

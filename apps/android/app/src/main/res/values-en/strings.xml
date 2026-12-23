@@ -278,6 +278,7 @@
         <item quantity="one">%1$s — %2$d of them has no Message-ID and stays</item>
         <item quantity="other">%1$s — %2$d of them have no Message-ID and stay</item>
     </plurals>
+    <string name="receipt_stopped">%1$s — but not the rest: %2$s</string>
     <string name="redo">Redo</string>
     <string name="relogin_reason">Log in again: %1$s</string>
     <string name="remove">Remove</string>

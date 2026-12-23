@@ -4259,6 +4259,24 @@
         }
       }
     },
+    "receipt_stopped" : {
+      "comment" : "{sentence} is e.g. „2 Gespräche gelöscht“, {reason} the core's sentence for the error. Undo brings back what moved.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ — der Rest nicht: %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ — but not the rest: %2$@"
+          }
+        }
+      }
+    },
     "redo" : {
       "extractionState" : "manual",
       "localizations" : {

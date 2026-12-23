@@ -39,7 +39,16 @@ extension KernDienst {
 
 /// „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen": `satz`
 /// gets the number of conversations and makes the whole sentence of it.
+///
+/// If the core stopped halfway, undo is there for what moved, and the
+/// sentence says why the rest did not.
 func quittung(_ verschiebung: MoveReceipt, _ satz: (Int) -> String) -> Quittung {
+    let receipt = completeReceipt(verschiebung, satz)
+    guard let reason = verschiebung.failure else { return receipt }
+    return Quittung(text: T.receiptStopped(receipt.text, reason), verschiebung: receipt.verschiebung)
+}
+
+private func completeReceipt(_ verschiebung: MoveReceipt, _ satz: (Int) -> String) -> Quittung {
     let satz = satz(Int(verschiebung.threads))
     let ohne = Int(verschiebung.withoutId)
     if verschiebung.messageIds.isEmpty {

@@ -82,11 +82,15 @@ private fun receipt(
     satz: String,
 ): Quittung {
     val ohne = verschiebung.withoutId.toInt()
-    return when {
-        verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_cannot_undo, satz), null)
-        ohne > 0 -> Quittung(texts.plural(R.plurals.receipt_some_stay, ohne, satz, ohne), verschiebung)
-        else -> Quittung(satz, verschiebung)
-    }
+    val receipt =
+        when {
+            verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_cannot_undo, satz), null)
+            ohne > 0 -> Quittung(texts.plural(R.plurals.receipt_some_stay, ohne, satz, ohne), verschiebung)
+            else -> Quittung(satz, verschiebung)
+        }
+    // Stopped halfway: undo is there for what moved, and the reason for the rest.
+    val reason = verschiebung.failure ?: return receipt
+    return receipt.copy(text = texts.get(R.string.receipt_stopped, receipt.text, reason))
 }
 
 fun anzahl(
