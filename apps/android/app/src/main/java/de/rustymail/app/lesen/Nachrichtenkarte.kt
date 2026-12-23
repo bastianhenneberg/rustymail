@@ -64,6 +64,7 @@ internal fun Nachricht(
                 }
             }
         }
+        if (nachricht.anhaenge.isNotEmpty()) Attachments(nachricht.anhaenge, tools.attachments, tools.busy)
         // Über der Mail: Auf dem Grund der App statt auf dem fremden der Mail,
         // und bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
         Faltleiste(nachricht, zustand.stapel, umklappen)
@@ -83,7 +84,7 @@ internal fun Nachricht(
     }
 }
 
-/** Absender, Empfänger, Datum mit [umschalter] daneben, Anhänge. Antippen klappt zu. */
+/** Absender, Empfänger, Datum mit [umschalter] daneben. Antippen klappt zu. */
 @Composable
 private fun Nachrichtenkopf(
     eintrag: Eintrag.Offen,
@@ -144,13 +145,6 @@ private fun Kopfzeilen(
                 modifier = Modifier.weight(1f),
             )
             umschalter()
-        }
-        nachricht.anhaenge.forEach { anhang ->
-            Text(
-                "📎 ${anhang.dateiname} (${groesse(anhang.groesse)})",
-                style = MaterialTheme.typography.bodyMedium,
-                color = gedaempft,
-            )
         }
     }
 }

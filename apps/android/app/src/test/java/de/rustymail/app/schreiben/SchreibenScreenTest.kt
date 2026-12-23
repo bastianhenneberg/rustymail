@@ -4,6 +4,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import de.rustymail.kern.AnhangAnsicht
+import de.rustymail.kern.Entwurfsinhalt
+import de.rustymail.kern.Schreibart
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,5 +33,31 @@ class SchreibenScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Nicht gesichert").assertDoesNotExist()
         assertEquals(listOf("meldungGezeigt"), gerufen)
+    }
+
+    /** Attached files stand below the subject; the cross removes one. */
+    @Test
+    fun attachments_are_shown_and_can_be_removed() {
+        val inhalt =
+            Entwurfsinhalt(
+                "k1",
+                Schreibart.NEU,
+                null,
+                "",
+                "",
+                "",
+                "Plan",
+                "Anbei",
+                mitSignatur = false,
+                dokument = null,
+            )
+        val anhang = AnhangAnsicht("e1/0", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        compose.setContent {
+            SchreibenScreen(SchreibenZustand(inhalt = inhalt, attachments = listOf(anhang)), aktionen)
+        }
+        compose.onNodeWithText("plan.pdf · 2 KB").assertExists()
+        compose.onNodeWithContentDescription("Anhängen").assertExists()
+        compose.onNodeWithContentDescription("plan.pdf entfernen").performClick()
+        assertEquals(listOf("removeAttachment"), gerufen)
     }
 }

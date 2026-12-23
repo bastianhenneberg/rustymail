@@ -137,6 +137,9 @@ internal data class MessageTools(
     val umklappen: ((Stapel) -> Stapel) -> Unit,
     val bilder: Bilderquelle,
     val verweis: (String) -> Unit,
+    val attachments: AttachmentActions,
+    /** The attachment being fetched for another app. */
+    val busy: String? = null,
 )
 
 /** How the conversation is shown: the order (per device), the senders' circles, the assistant's suggestion. */
@@ -145,6 +148,7 @@ data class ReadingLook(
     /** The core's `senderAvatar`; nothing in tests without the core. */
     val avatar: (Adresse) -> Absenderbild? = { null },
     val summary: SummaryState = SummaryState(),
+    val attachmentBusy: String? = null,
 )
 
 /**

@@ -12,10 +12,23 @@ import de.rustymail.kern.Datei
  */
 private const val LESEGRENZE = 11 * 1024 * 1024
 
+/**
+ * A file to attach: read up to just over the core's limit for all attachments
+ * of a mail (25 MB), so that the core refuses too much with its reason instead
+ * of sending a cut-off file. Blocks: on IO.
+ */
+internal fun attachmentRead(
+    kontext: Context,
+    uri: Uri,
+): Datei? = dateiLesen(kontext, uri, ATTACHMENT_LIMIT)
+
+private const val ATTACHMENT_LIMIT = 25 * 1024 * 1024
+
 /** Eine gewählte Datei: Name, Typ, Inhalt — oder `null`, wenn sie nicht lesbar ist. */
 internal fun dateiLesen(
     kontext: Context,
     uri: Uri,
+    grenze: Int = LESEGRENZE,
 ): Datei? {
     val aufloeser = kontext.contentResolver
     val name =
@@ -26,7 +39,7 @@ internal fun dateiLesen(
         aufloeser.openInputStream(uri)?.use { strom ->
             val puffer = java.io.ByteArrayOutputStream()
             val stueck = ByteArray(STUECK)
-            while (puffer.size() <= LESEGRENZE) {
+            while (puffer.size() <= grenze) {
                 val gelesen = strom.read(stueck)
                 if (gelesen < 0) break
                 puffer.write(stueck, 0, gelesen)

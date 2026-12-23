@@ -115,7 +115,7 @@ fun GespraechScreen(
                         Nachricht(
                             es,
                             zustand,
-                            MessageTools(aktionen::umklappen, bilder) { verweis = it },
+                            MessageTools(aktionen::umklappen, bilder, { verweis = it }, aktionen, look.attachmentBusy),
                             place(es.nachricht),
                         )
                     }

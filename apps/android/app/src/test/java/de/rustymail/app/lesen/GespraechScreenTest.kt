@@ -50,6 +50,7 @@ class GespraechScreenTest {
 
     private var gezeigt = 0
     private var summarized = 0
+    private val opened = mutableListOf<String>()
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
@@ -86,6 +87,12 @@ class GespraechScreenTest {
             override fun closeSummary() = Unit
 
             override fun assistantSettings() = Unit
+
+            override fun openAttachment(anhang: AnhangAnsicht) {
+                opened += anhang.id
+            }
+
+            override fun shareAttachment(anhang: AnhangAnsicht) = Unit
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
@@ -206,8 +213,22 @@ class GespraechScreenTest {
         // Fremde Bilder werden nicht geladen, nur benannt.
         compose.onNodeWithText("Bild: Logo").assertExists()
         compose.onNodeWithText("Termin").assertExists()
-        compose.onNodeWithText("📎 plan.pdf (2 KB)").assertExists()
+        compose.onNodeWithText("plan.pdf").assertExists()
+        compose.onNodeWithText("2 KB").assertExists()
         compose.onNodeWithText("Lena Sommer").assertExists()
+    }
+
+    /** Tapping an attachment opens it; sharing has its own button with the name. */
+    @Test
+    fun an_attachment_opens_on_tap_and_can_be_shared() {
+        val anhang = AnhangAnsicht("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        val brief = nachricht("n1", Koerper.Text("Anbei")).copy(anhaenge = listOf(anhang))
+        compose.setContent {
+            GespraechScreen("Plan", GespraechZustand(nachrichten = listOf(brief), laedt = false), aktionen, bilder)
+        }
+        compose.onNodeWithText("plan.pdf").performClick()
+        assertEquals(listOf("a1"), opened)
+        compose.onNodeWithContentDescription("plan.pdf teilen").assertExists()
     }
 
     @Test

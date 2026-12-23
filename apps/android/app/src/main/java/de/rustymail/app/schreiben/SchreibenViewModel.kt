@@ -7,6 +7,7 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
+import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Bild
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
@@ -53,6 +54,8 @@ data class SchreibenZustand(
     val editor: Schreibeditor? = null,
     /** Beim Wechsel zu „Nur Text“ ginge Formatierung verloren: erst fragen. */
     val nurTextFragen: Boolean = false,
+    /** What goes with the mail, as the core holds it for the draft. */
+    val attachments: List<AnhangAnsicht> = emptyList(),
 )
 
 /**
@@ -136,6 +139,7 @@ class SchreibenViewModel(
                                 inhalt = entwurf.inhalt.copy(dokument = null),
                                 versandUnklarSeit = entwurf.versandUnklarSeit,
                                 fortgesetzt = true,
+                                attachments = entwurf.anhaenge,
                                 editor = entwurf.inhalt.dokument?.let { d -> neuerEditor(d, entwurf.bilder) },
                             )
                         }
@@ -319,6 +323,33 @@ class SchreibenViewModel(
 
     fun meldungGezeigt() = zustandFluss.update { it.copy(meldung = null) }
 
+    /**
+     * Files from the picker go with the mail. The core attaches only to a
+     * saved draft, so the draft is saved first; over its limit (25 MB
+     * together) nothing is attached and its sentence says why.
+     */
+    fun attach(dateien: List<Datei>) {
+        if (dateien.isEmpty()) return
+        attachmentCall { kern, id ->
+            sichern(auchLeer = true)
+            kern.entwurfAnhaengen(id, dateien)
+        }
+    }
+
+    fun removeAttachment(anhangId: String) = attachmentCall { kern, id -> kern.entwurfAnhangEntfernen(id, anhangId) }
+
+    private fun attachmentCall(call: suspend (KernInterface, String) -> List<AnhangAnsicht>) {
+        val id = entwurfId ?: return
+        viewModelScope.launch {
+            try {
+                val attachments = call(quelle.kern(), id)
+                zustandFluss.update { it.copy(attachments = attachments) }
+            } catch (fehler: Fehler) {
+                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+            }
+        }
+    }
+
     /** Die Maske geht zu, ohne Senden oder Verwerfen: das Letzte noch sichern. */
     override fun onCleared() {
         if (!zustandFluss.value.fertig) nachher.launch { sichernOderMelden() }
@@ -343,8 +374,10 @@ class SchreibenViewModel(
             if (inhalt == null || id == null || !lohnt(inhalt, auchLeer)) return
             stand += 1
             val kern = quelle.kern()
-            kern.entwurfSpeichern(id, stand, inhalt)
+            val attachments = kern.entwurfSpeichern(id, stand, inhalt)
             gesichert = inhalt
+            // A forward brings the original's attachments with its first save.
+            zustandFluss.update { it.copy(attachments = attachments) }
             // Wie auf dem Desktop: Die Bilder gehen nach dem Speichern zum
             // Entwurf, den es erst dann sicher gibt; gesendet wird danach.
             val editor = zustandFluss.value.editor

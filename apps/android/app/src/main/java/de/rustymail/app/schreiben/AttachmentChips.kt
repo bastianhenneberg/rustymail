@@ -1,0 +1,92 @@
+package de.rustymail.app.schreiben
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.lesen.groesse
+import de.rustymail.app.ui.Symbole
+import de.rustymail.app.ui.attachmentRead
+import de.rustymail.kern.AnhangAnsicht
+import de.rustymail.kern.Datei
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The paperclip: the system's file picker, several files at once. Reading them runs on IO. */
+@Composable
+internal fun AttachButton(
+    enabled: Boolean,
+    attach: (List<Datei>) -> Unit,
+    io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pick =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) {
+                scope.launch {
+                    attach(withContext(io) { uris.mapNotNull { attachmentRead(context, it) } })
+                }
+            }
+        }
+    IconButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = enabled) {
+        Icon(Symbole.Anhang, contentDescription = "Anhängen")
+    }
+}
+
+/** What goes with the mail, below the subject; the cross takes one away again. */
+@Composable
+internal fun AttachmentChips(
+    attachments: List<AnhangAnsicht>,
+    remove: (String) -> Unit,
+) {
+    FlowRow(
+        Modifier.padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        attachments.forEach { anhang ->
+            InputChip(
+                selected = false,
+                onClick = {},
+                label = {
+                    Text(
+                        "${anhang.dateiname} · ${groesse(anhang.groesse)}",
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        modifier = Modifier.widthIn(max = 240.dp),
+                    )
+                },
+                leadingIcon = {
+                    Icon(Symbole.Anhang, contentDescription = null, Modifier.size(InputChipDefaults.IconSize))
+                },
+                trailingIcon = {
+                    IconButton(onClick = { remove(anhang.id) }, modifier = Modifier.size(24.dp)) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "${anhang.dateiname} entfernen",
+                            modifier = Modifier.size(InputChipDefaults.IconSize),
+                        )
+                    }
+                },
+            )
+        }
+    }
+}

@@ -30,9 +30,6 @@ import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
 import de.rustymail.app.einrichten.Kontoformular
-import de.rustymail.app.einstellungen.AssistantActions
-import de.rustymail.app.einstellungen.AssistantScreen
-import de.rustymail.app.einstellungen.AssistantViewModel
 import de.rustymail.app.einstellungen.Aussehen
 import de.rustymail.app.einstellungen.EinstellungenAktionen
 import de.rustymail.app.einstellungen.EinstellungenScreen
@@ -42,7 +39,6 @@ import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
-import de.rustymail.app.einstellungen.SourceChoice
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
@@ -67,6 +63,7 @@ import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.kern.Anbieter
+import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Listenfilter
@@ -293,6 +290,7 @@ private fun Gespraech(
         }
     val summary =
         viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId)) }
+    val attachments = attachments(graph)
     // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
     var verdeckt by rememberSaveable { mutableStateOf(false) }
@@ -332,26 +330,42 @@ private fun Gespraech(
 
                 override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
 
-                override fun meldungGezeigt() = gespraech.meldungGezeigt()
+                override fun meldungGezeigt() {
+                    if (gespraech.zustand.value.meldung !=
+                        null
+                    ) {
+                        gespraech.meldungGezeigt()
+                    } else {
+                        attachments.messageShown()
+                    }
+                }
 
                 override fun summarize() = summary.summarize()
 
                 override fun closeSummary() = summary.close()
 
                 override fun assistantSettings() = navigation.oeffnen(Route.Assistant)
+
+                override fun openAttachment(anhang: AnhangAnsicht) = attachments.open(anhang)
+
+                override fun shareAttachment(anhang: AnhangAnsicht) = attachments.share(anhang)
             }
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
     val summaryState by summary.state.collectAsStateWithLifecycle()
+    val attachmentBusy by attachments.busy.collectAsStateWithLifecycle()
+    val attachmentMessage by attachments.message.collectAsStateWithLifecycle()
     GespraechScreen(
         route.betreff,
-        zustand,
+        // One bar for both: the conversation's message first.
+        zustand.copy(meldung = zustand.meldung ?: attachmentMessage),
         aktionen,
         gespraech.bilder,
         ReadingLook(
             newestFirst = order == ReadingOrder.NEWEST_FIRST,
             avatar = ::senderAvatar,
             summary = summaryState,
+            attachmentBusy = attachmentBusy,
         ),
     )
 }
@@ -387,6 +401,10 @@ private fun Schreiben(
                 override fun htmlEinfuegen(html: String) = schreiben.htmlEinfuegen(html)
 
                 override fun bildEinfuegen(datei: Datei) = schreiben.bildEinfuegen(datei)
+
+                override fun attach(dateien: List<Datei>) = schreiben.attach(dateien)
+
+                override fun removeAttachment(anhangId: String) = schreiben.removeAttachment(anhangId)
             }
         }
     SchreibenScreen(zustand, aktionen)
@@ -512,39 +530,4 @@ private fun Konto(
             }
         }
     KontoScreen(zustand, aktionen)
-}
-
-@Composable
-private fun Assistant(
-    graph: AppGraph,
-    navigation: AppViewModel,
-) {
-    val assistant = viewModel { AssistantViewModel(graph.kern) }
-    val state by assistant.state.collectAsStateWithLifecycle()
-    val actions =
-        remember(assistant) {
-            object : AssistantActions {
-                override fun back() = navigation.zurueck()
-
-                override fun choose(choice: SourceChoice) = assistant.choose(choice)
-
-                override fun claudeModel(model: String) = assistant.claudeModel(model)
-
-                override fun storeKey(key: String) = assistant.storeKey(key)
-
-                override fun removeKey() = assistant.removeKey()
-
-                override fun ollamaAddress(address: String) = assistant.ollamaAddress(address)
-
-                override fun fetchModels() = assistant.fetchModels()
-
-                override fun ollamaModel(model: String) = assistant.ollamaModel(model)
-
-                override fun consent(
-                    kontoId: String,
-                    on: Boolean,
-                ) = assistant.consent(kontoId, on)
-            }
-        }
-    AssistantScreen(state, actions)
 }

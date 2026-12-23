@@ -1,10 +1,13 @@
 package de.rustymail.app.lesen
 
+import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 
 /** Was die Leseansicht tun kann. */
-interface GespraechAktionen : SummaryActions {
+interface GespraechAktionen :
+    SummaryActions,
+    AttachmentActions {
     fun zurueck()
 
     fun schreiben(
@@ -41,4 +44,11 @@ interface SummaryActions {
 
     /** The page „Assistent“, from a summary that the settings can fix. */
     fun assistantSettings()
+}
+
+/** What the attachments of an open message can do. */
+interface AttachmentActions {
+    fun openAttachment(anhang: AnhangAnsicht)
+
+    fun shareAttachment(anhang: AnhangAnsicht)
 }
