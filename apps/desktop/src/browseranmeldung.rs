@@ -275,17 +275,17 @@ impl Postfach {
 /// `RUSTYMAIL_TEST_OAUTH` gesetzt ist (siehe `docs/oauth_testanbieter.py`).
 /// Im ausgelieferten Programm gibt es diese Funktion nicht.
 #[cfg(feature = "test-support")]
-pub(crate) fn testanbieter(kern: &mail_core::Kern) {
+pub(crate) fn testanbieter(kern: &mail_core::Core) {
     let Ok(dienst) = std::env::var("RUSTYMAIL_TEST_OAUTH") else {
         return;
     };
-    let ersetzt = kern.anbieter_ersetzen(Anbieter::Google, |profil| {
+    let ersetzt = kern.replace_provider(mail_core::Provider::Google, |profil| {
         profil.oauth.id = "test-kennung".to_owned();
         profil.oauth.authorization_endpoint = format!("{dienst}/anmelden");
         profil.oauth.token_endpoint = format!("{dienst}/token");
         profil.imap = ("localhost".to_owned(), 3993);
         profil.smtp = ("localhost".to_owned(), 3465);
-        profil.benutzer = std::env::var("RUSTYMAIL_TEST_OAUTH_BENUTZER").ok();
+        profil.username = std::env::var("RUSTYMAIL_TEST_OAUTH_BENUTZER").ok();
     });
     if let Err(fehler) = ersetzt {
         tracing::error!(%fehler, "Testanbieter nicht eingesetzt");

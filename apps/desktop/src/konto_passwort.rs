@@ -297,23 +297,23 @@ mod tests {
             "erneuert",
             "das alte",
         );
-        entwurf.verbindung.smtp_host = Some("localhost".to_owned());
-        entwurf.verbindung.smtp_port = Some(port("RUSTYMAIL_GREENMAIL_SMTPS"));
+        entwurf.connection.smtp_host = Some("localhost".to_owned());
+        entwurf.connection.smtp_port = Some(port("RUSTYMAIL_GREENMAIL_SMTPS"));
         let id = laufzeit
-            .block_on(kern.konto_anlegen(entwurf))
+            .block_on(kern.create_account(entwurf))
             .expect("anlegen");
         let einstellungen = || {
             let alle = laufzeit
-                .block_on(kern.konto_einstellungen(id.clone()))
+                .block_on(kern.account_settings(id.clone()))
                 .expect("Einstellungen");
             format!("{alle:?}")
         };
         let vorher = einstellungen();
         assert_ne!(
             laufzeit
-                .block_on(kern.verbindung_pruefen(id.clone()))
+                .block_on(kern.check_connection(id.clone()))
                 .expect("prüfbar"),
-            Gesundheit::Gut,
+            mail_core::Health::Good,
             "das alte Passwort darf hier nicht gelten"
         );
 

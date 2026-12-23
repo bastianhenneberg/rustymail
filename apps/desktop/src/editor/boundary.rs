@@ -314,8 +314,8 @@ mod tests {
         use std::sync::Arc;
 
         use mail_core::{
-            Anmeldeart, Entwurfsinhalt, Koerper, Kontoentwurf, Ordnerrolle, Protokoll, Schreibart,
-            Verbindungsdaten, Verschluesselung,
+            AuthMethod, Body, ComposeKind, ConnectionSettings, DraftContent, FolderRole,
+            MailProtocol, NewAccount, TlsMode,
         };
 
         use crate::konto_einrichten::tests::{Taschentresor, Wegwerf, kern};
@@ -329,27 +329,27 @@ mod tests {
 
         let html = laufzeit.block_on(async {
             let konto_id = kern
-                .konto_anlegen(Kontoentwurf {
-                    beschriftung: "GreenMail".into(),
-                    adresse: ADRESSE.into(),
-                    absendername: Some("Test Benutzer".into()),
-                    protokoll: Protokoll::Imap,
-                    verbindung: Verbindungsdaten {
+                .create_account(NewAccount {
+                    label: "GreenMail".into(),
+                    address: ADRESSE.into(),
+                    sender_name: Some("Test Benutzer".into()),
+                    protocol: MailProtocol::Imap,
+                    connection: ConnectionSettings {
                         host: "localhost".into(),
                         port: 3993,
-                        benutzer: ADRESSE.into(),
-                        verschluesselung: Verschluesselung::Tls,
-                        jmap_sitzung: None,
-                        anmeldeart: Anmeldeart::Passwort,
-                        anbieter: None,
+                        username: ADRESSE.into(),
+                        tls_mode: TlsMode::Tls,
+                        jmap_session: None,
+                        auth_method: AuthMethod::Password,
+                        provider: None,
                         smtp_host: Some("localhost".into()),
                         smtp_port: Some(3465),
                     },
-                    geheimnis: ADRESSE.into(),
+                    secret: ADRESSE.into(),
                 })
                 .await
                 .expect("Konto");
-            kern.html_signatur_setzen(konto_id.clone(), format!("<p><b>{SIGNATUR}</b></p>"))
+            kern.set_html_signature(konto_id.clone(), format!("<p><b>{SIGNATUR}</b></p>"))
                 .await
                 .expect("Signatur");
             let zeit = std::time::SystemTime::now()
@@ -358,50 +358,50 @@ mod tests {
                 .as_millis();
             let betreff = format!("Reihenfolge {zeit}");
             let id = format!("reihenfolge-{zeit}");
-            kern.entwurf_speichern(
+            kern.save_draft(
                 id.clone(),
                 1,
-                Entwurfsinhalt {
-                    konto_id: konto_id.clone(),
-                    art: Schreibart::Neu,
-                    bezug_nachricht_id: None,
-                    an: ADRESSE.into(),
-                    kopie: String::new(),
-                    blindkopie: String::new(),
-                    betreff: betreff.clone(),
-                    text: dokument.als_text(),
-                    mit_signatur: true,
-                    dokument: Some(dokument.clone()),
+                DraftContent {
+                    account_id: konto_id.clone(),
+                    kind: ComposeKind::New,
+                    reference_local_id: None,
+                    to: ADRESSE.into(),
+                    cc: String::new(),
+                    bcc: String::new(),
+                    subject: betreff.clone(),
+                    text: dokument.as_text(),
+                    with_signature: true,
+                    document: Some(dokument.clone()),
                 },
             )
             .await
             .expect("Entwurf");
-            kern.entwurf_senden(id).await.expect("senden");
+            kern.send_draft(id).await.expect("senden");
 
             let eingang = kern
                 .folders(konto_id)
                 .await
                 .expect("Ordner")
                 .into_iter()
-                .find(|ordner| ordner.rolle == Ordnerrolle::Eingang)
+                .find(|ordner| ordner.role == FolderRole::Inbox)
                 .expect("Eingang")
                 .id;
             for _ in 0..40 {
-                kern.abgleichen(eingang.clone()).await.expect("abgleichen");
+                kern.sync(eingang.clone()).await.expect("abgleichen");
                 let zeile = kern
                     .threads(eingang.clone(), None, 50)
                     .await
                     .expect("Gespräche")
-                    .zeilen
+                    .rows
                     .into_iter()
-                    .find(|zeile| zeile.betreff == betreff);
+                    .find(|zeile| zeile.subject == betreff);
                 if let Some(zeile) = zeile {
                     let nachrichten = kern
-                        .gespraech(eingang.clone(), zeile.thread_id)
+                        .thread(eingang.clone(), zeile.thread_id)
                         .await
                         .expect("Gespräch");
-                    if let Some(Koerper::Html { html, .. }) =
-                        nachrichten.into_iter().map(|n| n.koerper).next()
+                    if let Some(Body::Html { html, .. }) =
+                        nachrichten.into_iter().map(|n| n.body).next()
                     {
                         return html;
                     }
