@@ -18,57 +18,57 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{AssistantError, AssistantSource};
 
-use crate::assistent_seite::herkunft;
-use crate::einstellungen::Bereich;
-use crate::{Postfach, Symbol, leise, werkzeug};
+use crate::assistant_settings::origin;
+use crate::settings::Section;
+use crate::{Mailbox, Symbol, quiet, tool};
 
 /// Was für ein Gespräch angezeigt wird.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Anzeige {
+pub(crate) enum Display {
     /// Der Auftrag läuft. `ollama`: Das Modell wird vielleicht erst geladen.
-    Laeuft {
-        herkunft: String,
+    Running {
+        origin: String,
         ollama: bool,
     },
-    Fertig {
+    Done {
         text: String,
-        herkunft: String,
+        origin: String,
     },
-    Fehler {
-        meldung: String,
+    Error {
+        notice: String,
         /// Lässt sich in den Einstellungen beheben.
-        zu_einstellungen: bool,
+        to_settings: bool,
     },
     /// Kein Fehler, sondern eine Einstellung: Für dieses Konto ist der
     /// Assistent nicht eingeschaltet. Mit Weg in die Einstellungen.
-    Hinweis {
-        meldung: String,
+    Hint {
+        notice: String,
     },
 }
 
 /// Je Gespräch (Konto, Gespräch) die Anzeige. Nur im Arbeitsspeicher:
 /// Nach dem Beenden ist sie weg, wie im Kern.
 #[derive(Default)]
-pub(crate) struct Zusammenfassungen {
-    je: HashMap<(String, String), Anzeige>,
+pub(crate) struct Summaries {
+    per: HashMap<(String, String), Display>,
 }
 
-/// Das Konto einer Ordnerkennung (`konto/pfad`).
-pub(crate) fn konto_von(ordner_id: &str) -> &str {
-    ordner_id
+/// Das Konto einer Ordnerkennung (`account/path`).
+pub(crate) fn account_of(folder_id: &str) -> &str {
+    folder_id
         .split_once('/')
-        .map_or(ordner_id, |(konto, _)| konto)
+        .map_or(folder_id, |(account, _)| account)
 }
 
 /// Ein Fehler des Kerns als Satz für die Anzeige, und ob die Einstellungen
 /// helfen. Die Sätze des Kerns sind schon deutsch und enthalten weder
 /// Schlüssel noch Mail; hier wird nur ergänzt, was der Mensch tun kann.
-pub(crate) fn fehler_anzeige(fehler: &AssistantError) -> Anzeige {
+pub(crate) fn error_display(error: &AssistantError) -> Display {
     use AssistantError as F;
-    let (meldung, zu_einstellungen) = match fehler {
+    let (notice, to_settings) = match error {
         F::NoConsent { .. } => {
-            return Anzeige::Hinweis {
-                meldung: "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts \
+            return Display::Hint {
+                notice: "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts \
                           verschickt."
                     .to_owned(),
             };
@@ -84,10 +84,10 @@ pub(crate) fn fehler_anzeige(fehler: &AssistantError) -> Anzeige {
             true,
         ),
         F::TooManyRequests {
-            retry_in_s: Some(sekunden),
+            retry_in_s: Some(seconds),
         } => (
             format!(
-                "Zu viele Anfragen an das Modell. Bitte in etwa {sekunden} Sekunden noch einmal."
+                "Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal."
             ),
             false,
         ),
@@ -95,155 +95,152 @@ pub(crate) fn fehler_anzeige(fehler: &AssistantError) -> Anzeige {
         | F::ModelNotFound { .. }
         | F::OllamaUnreachable { .. }
         | F::ModelNotLoaded { .. }
-        | F::InvalidAddress { .. } => (fehler.to_string(), true),
-        anderer => (anderer.to_string(), false),
+        | F::InvalidAddress { .. } => (error.to_string(), true),
+        another => (another.to_string(), false),
     };
-    Anzeige::Fehler {
-        meldung,
-        zu_einstellungen,
+    Display::Error {
+        notice,
+        to_settings,
     }
 }
 
 /// Der Text der Laufanzeige. Bei Ollama ehrlich: Ein vorhandenes, aber
 /// nicht geladenes Modell lädt Ollama beim ersten Aufruf selbst, und ob es
 /// schon geladen ist, fragt RustyMail nicht nach.
-pub(crate) fn laufsatz(herkunft: &str, ollama: bool) -> String {
-    let wer = herkunft.strip_prefix("von ").unwrap_or(herkunft);
+pub(crate) fn running_sentence(origin: &str, ollama: bool) -> String {
+    let who = origin.strip_prefix("von ").unwrap_or(origin);
     if ollama {
         format!(
-            "{wer} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das \
+            "{who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das \
              kann eine Weile dauern."
         )
     } else {
-        format!("{wer} fasst zusammen …")
+        format!("{who} fasst zusammen …")
     }
 }
 
-impl Postfach {
+impl Mailbox {
     /// Das offene Gespräch: Ordner und Gespräch, falls eins offen ist.
-    fn offenes_gespraech(&self) -> Option<(String, String)> {
-        Some((
-            self.gespraech_ordner.clone()?,
-            self.gewaehltes_gespraech.clone()?,
-        ))
+    fn current_thread(&self) -> Option<(String, String)> {
+        Some((self.thread_folder.clone()?, self.selected_thread.clone()?))
     }
 
-    fn zusammenfassung_schluessel(&self) -> Option<(String, String)> {
-        let (ordner, gespraech) = self.offenes_gespraech()?;
-        Some((konto_von(&ordner).to_owned(), gespraech))
+    fn summary_key(&self) -> Option<(String, String)> {
+        let (folder, thread) = self.current_thread()?;
+        Some((account_of(&folder).to_owned(), thread))
     }
 
     /// Der Knopf in der Leiste des Gesprächs. Nur, wenn eine Quelle gewählt
     /// ist; ohne Einwilligung für das Konto sagt der Hinweis, warum er nichts
     /// schickt.
-    pub(crate) fn zusammenfassen_knopf(&self, cx: &mut Context<Self>) -> Option<Button> {
-        if self.assistent.quelle == AssistantSource::Off || self.nachrichten.is_empty() {
+    pub(crate) fn summarize_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        if self.assistant.source == AssistantSource::Off || self.messages.is_empty() {
             return None;
         }
-        let (konto, _) = self.zusammenfassung_schluessel()?;
-        let laeuft = matches!(
-            self.zusammenfassung_schluessel()
-                .and_then(|schluessel| self.zusammenfassungen.je.get(&schluessel)),
-            Some(Anzeige::Laeuft { .. })
+        let (account, _) = self.summary_key()?;
+        let running = matches!(
+            self.summary_key()
+                .and_then(|key| self.summaries.per.get(&key)),
+            Some(Display::Running { .. })
         );
-        let knopf = Button::new("zusammenfassen")
+        let button = Button::new("zusammenfassen")
             .ghost()
             .small()
             .icon(Symbol::Sparkles)
             .label("Zusammenfassen")
-            .tooltip(if self.assistent.eingewilligt(&konto) {
+            .tooltip(if self.assistant.consented(&account) {
                 "Das Gespräch zusammenfassen lassen"
             } else {
                 "Für dieses Konto nicht eingeschaltet"
             })
-            .loading(laeuft)
-            .disabled(laeuft)
-            .on_click(cx.listener(|dies, _, window, cx| dies.zusammenfassen(window, cx)));
-        Some(knopf)
+            .loading(running)
+            .disabled(running)
+            .on_click(cx.listener(|this, _, window, cx| this.summarize(window, cx)));
+        Some(button)
     }
 
-    fn zusammenfassen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some((ordner, gespraech))) = (self.kern.clone(), self.offenes_gespraech())
+    fn summarize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some((folder, thread))) = (self.core.clone(), self.current_thread())
         else {
             return;
         };
-        let schluessel = (konto_von(&ordner).to_owned(), gespraech.clone());
+        let key = (account_of(&folder).to_owned(), thread.clone());
         // Ohne Einwilligung fragt die Oberfläche gar nicht erst; der Kern
         // würde es ebenso ablehnen.
-        if !self.assistent.eingewilligt(&schluessel.0) {
-            self.zusammenfassungen.je.insert(
-                schluessel,
-                fehler_anzeige(&AssistantError::NoConsent {
+        if !self.assistant.consented(&key.0) {
+            self.summaries.per.insert(
+                key,
+                error_display(&AssistantError::NoConsent {
                     account_id: String::new(),
                 }),
             );
             cx.notify();
             return;
         }
-        let quelle = self.assistent.quelle.clone();
-        let herkunft = herkunft(&quelle).unwrap_or_default();
-        let ollama = matches!(quelle, AssistantSource::Ollama { .. });
-        self.zusammenfassungen.je.insert(
-            schluessel.clone(),
-            Anzeige::Laeuft {
-                herkunft: herkunft.clone(),
+        let source = self.assistant.source.clone();
+        let origin = origin(&source).unwrap_or_default();
+        let ollama = matches!(source, AssistantSource::Ollama { .. });
+        self.summaries.per.insert(
+            key.clone(),
+            Display::Running {
+                origin: origin.clone(),
                 ollama,
             },
         );
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.assistant_summarize(ordner, gespraech).await },
-            move |dies, ergebnis, _window, _cx| {
-                let anzeige = match ergebnis {
-                    Ok(text) => Anzeige::Fertig { text, herkunft },
-                    Err(fehler) => fehler_anzeige(&fehler),
+            async move { core.assistant_summarize(folder, thread).await },
+            move |this, result, _window, _cx| {
+                let display = match result {
+                    Ok(text) => Display::Done { text, origin },
+                    Err(error) => error_display(&error),
                 };
                 // Wurde die Anzeige inzwischen geschlossen, bleibt sie zu.
-                if let Some(eintrag) = dies.zusammenfassungen.je.get_mut(&schluessel) {
-                    *eintrag = anzeige;
+                if let Some(entry) = this.summaries.per.get_mut(&key) {
+                    *entry = display;
                 }
             },
         );
     }
 
-    fn zusammenfassung_schliessen(&mut self, cx: &mut Context<Self>) {
-        let Some((ordner, gespraech)) = self.offenes_gespraech() else {
+    fn close_summary(&mut self, cx: &mut Context<Self>) {
+        let Some((folder, thread)) = self.current_thread() else {
             return;
         };
-        self.zusammenfassungen
-            .je
-            .remove(&(konto_von(&ordner).to_owned(), gespraech.clone()));
-        if let Some(kern) = &self.kern
-            && let Err(fehler) = kern.assistant_forget_state(ordner, gespraech)
+        self.summaries
+            .per
+            .remove(&(account_of(&folder).to_owned(), thread.clone()));
+        if let Some(core) = &self.core
+            && let Err(error) = core.assistant_forget_state(folder, thread)
         {
-            tracing::warn!(%fehler, "Assistent: Lage nicht vergessen");
+            tracing::warn!(%error, "Assistent: Lage nicht vergessen");
         }
         cx.notify();
     }
 
     /// Öffnet die Einstellungen auf der Seite „Assistent“.
-    fn assistent_einstellungen_zeigen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let konto = self
-            .zusammenfassung_schluessel()
-            .map(|(konto, _)| konto)
-            .or_else(|| self.gewaehltes_konto.clone());
-        self.einstellungen_oeffnen(konto, window, cx);
-        if let Some(einstellungen) = self.einstellungen.as_mut() {
-            einstellungen.bereich = Bereich::Assistent;
+    fn assistant_show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let account = self
+            .summary_key()
+            .map(|(account, _)| account)
+            .or_else(|| self.selected_account.clone());
+        self.open_settings(account, window, cx);
+        if let Some(settings) = self.settings.as_mut() {
+            settings.section = Section::Assistant;
         }
-        self.assistent_seite_oeffnen(window, cx);
+        self.open_assistant_settings(window, cx);
     }
 
     /// Oben im Gespräch, unter dem Betreff: was gerade läuft oder vorliegt.
-    pub(crate) fn zusammenfassung_karte(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let anzeige = self
-            .zusammenfassung_schluessel()
-            .and_then(|schluessel| self.zusammenfassungen.je.get(&schluessel))?
+    pub(crate) fn summary_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let display = self
+            .summary_key()
+            .and_then(|key| self.summaries.per.get(&key))?
             .clone();
         let theme = cx.theme();
-        let rahmen = |farbe: Hsla| {
+        let frame = |color: Hsla| {
             v_flex()
                 .id("zusammenfassung")
                 .mt_3()
@@ -251,17 +248,17 @@ impl Postfach {
                 .gap_2()
                 .rounded_md()
                 .border_1()
-                .border_color(farbe)
+                .border_color(color)
                 .bg(theme.muted.opacity(0.5))
                 .text_sm()
                 .font_weight(FontWeight::NORMAL)
         };
-        let schliessen = werkzeug("zusammenfassung-schliessen", Symbol::X, "Schließen")
+        let close = tool("zusammenfassung-schliessen", Symbol::X, "Schließen")
             .xsmall()
-            .on_click(cx.listener(|dies, _, _window, cx| dies.zusammenfassung_schliessen(cx)));
+            .on_click(cx.listener(|this, _, _window, cx| this.close_summary(cx)));
 
-        let karte = match anzeige {
-            Anzeige::Laeuft { herkunft, ollama } => rahmen(theme.border).child(
+        let card = match display {
+            Display::Running { origin, ollama } => frame(theme.border).child(
                 h_flex()
                     .gap_2()
                     .items_center()
@@ -272,10 +269,10 @@ impl Postfach {
                             .min_w_0()
                             .whitespace_normal()
                             .text_color(theme.muted_foreground)
-                            .child(laufsatz(&herkunft, ollama)),
+                            .child(running_sentence(&origin, ollama)),
                     ),
             ),
-            Anzeige::Fertig { text, herkunft } => rahmen(theme.border)
+            Display::Done { text, origin } => frame(theme.border)
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -291,15 +288,15 @@ impl Postfach {
                                 .child("Zusammenfassung"),
                         )
                         .child(
-                            leise(format!("Vorschlag {herkunft} · bitte prüfen"), cx)
+                            quiet(format!("Vorschlag {origin} · bitte prüfen"), cx)
                                 .flex_1()
                                 .min_w_0()
                                 .truncate(),
                         )
-                        .child(schliessen),
+                        .child(close),
                 )
                 .child(div().whitespace_normal().child(text)),
-            Anzeige::Hinweis { meldung } => rahmen(theme.border).child(
+            Display::Hint { notice } => frame(theme.border).child(
                 h_flex()
                     .gap_2()
                     .items_start()
@@ -314,23 +311,23 @@ impl Postfach {
                             .min_w_0()
                             .gap_2()
                             .items_start()
-                            .child(div().whitespace_normal().child(meldung))
+                            .child(div().whitespace_normal().child(notice))
                             .child(
                                 Button::new("zusammenfassung-einschalten")
                                     .outline()
                                     .small()
                                     .label("Einstellungen → Assistent")
-                                    .on_click(cx.listener(|dies, _, window, cx| {
-                                        dies.assistent_einstellungen_zeigen(window, cx)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.assistant_show_settings(window, cx)
                                     })),
                             ),
                     )
-                    .child(schliessen),
+                    .child(close),
             ),
-            Anzeige::Fehler {
-                meldung,
-                zu_einstellungen,
-            } => rahmen(theme.danger.opacity(0.5)).child(
+            Display::Error {
+                notice,
+                to_settings,
+            } => frame(theme.danger.opacity(0.5)).child(
                 h_flex()
                     .gap_2()
                     .items_start()
@@ -341,23 +338,23 @@ impl Postfach {
                             .min_w_0()
                             .gap_2()
                             .items_start()
-                            .child(div().whitespace_normal().child(meldung))
-                            .when(zu_einstellungen, |spalte| {
-                                spalte.child(
+                            .child(div().whitespace_normal().child(notice))
+                            .when(to_settings, |column| {
+                                column.child(
                                     Button::new("zusammenfassung-einstellungen")
                                         .outline()
                                         .small()
                                         .label("Einstellungen → Assistent")
-                                        .on_click(cx.listener(|dies, _, window, cx| {
-                                            dies.assistent_einstellungen_zeigen(window, cx)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.assistant_show_settings(window, cx)
                                         })),
                                 )
                             }),
                     )
-                    .child(schliessen),
+                    .child(close),
             ),
         };
-        Some(karte.into_any_element())
+        Some(card.into_any_element())
     }
 }
 
@@ -365,31 +362,31 @@ impl Postfach {
 mod tests {
     // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
     // überdeckt `#[test]` (#7313).
-    use super::{Anzeige, fehler_anzeige, konto_von, laufsatz};
+    use super::{Display, account_of, error_display, running_sentence};
     use mail_core::AssistantError;
 
     #[test]
-    fn konto_aus_der_ordnerkennung() {
-        assert_eq!(konto_von("k1/INBOX"), "k1");
-        assert_eq!(konto_von("k1/Archiv/2026"), "k1");
-        assert_eq!(konto_von("ohne"), "ohne");
+    fn account_from_the_folder_id() {
+        assert_eq!(account_of("k1/INBOX"), "k1");
+        assert_eq!(account_of("k1/Archiv/2026"), "k1");
+        assert_eq!(account_of("ohne"), "ohne");
     }
 
-    fn zerlegt(anzeige: Anzeige) -> (String, bool) {
-        match anzeige {
-            Anzeige::Fehler {
-                meldung,
-                zu_einstellungen,
-            } => (meldung, zu_einstellungen),
-            andere => panic!("kein Fehler: {andere:?}"),
+    fn parsed(display: Display) -> (String, bool) {
+        match display {
+            Display::Error {
+                notice,
+                to_settings,
+            } => (notice, to_settings),
+            other => panic!("kein Fehler: {other:?}"),
         }
     }
 
     /// Was sich in den Einstellungen beheben lässt, bekommt den Weg
     /// dorthin; alles andere nicht.
     #[test]
-    fn fehler_mit_und_ohne_weg_in_die_einstellungen() {
-        let mit = [
+    fn error_with_and_without_a_way_into_settings() {
+        let with = [
             AssistantError::Off,
             AssistantError::MissingKey,
             AssistantError::KeyRejected,
@@ -399,59 +396,59 @@ mod tests {
             },
             AssistantError::ModelNotLoaded { model: "x".into() },
         ];
-        for fehler in mit {
-            assert!(zerlegt(fehler_anzeige(&fehler)).1, "{fehler:?}");
+        for error in with {
+            assert!(parsed(error_display(&error)).1, "{error:?}");
         }
-        let ohne = [
+        let without = [
             AssistantError::Rejected,
             AssistantError::Timeout { seconds: 180 },
             AssistantError::Service { status: 500 },
             AssistantError::TooManyRequests { retry_in_s: None },
         ];
-        for fehler in ohne {
-            assert!(!zerlegt(fehler_anzeige(&fehler)).1, "{fehler:?}");
+        for error in without {
+            assert!(!parsed(error_display(&error)).1, "{error:?}");
         }
     }
 
     /// Jeder Fehler ist ein ganzer deutscher Satz; die Einwilligung sagt
     /// dazu, dass nichts hinausging.
     #[test]
-    fn fehlersaetze() {
-        let (satz, _) = zerlegt(fehler_anzeige(&AssistantError::KeyRejected));
-        assert!(satz.starts_with("Anthropic hat den API-Schlüssel abgelehnt."));
+    fn error_sentences() {
+        let (sentence, _) = parsed(error_display(&AssistantError::KeyRejected));
+        assert!(sentence.starts_with("Anthropic hat den API-Schlüssel abgelehnt."));
         // Keine Einwilligung ist kein Fehler, sondern ein Hinweis, und er
         // sagt, dass nichts hinausging.
-        match fehler_anzeige(&AssistantError::NoConsent {
+        match error_display(&AssistantError::NoConsent {
             account_id: "k1".into(),
         }) {
-            Anzeige::Hinweis { meldung } => {
-                assert!(
-                    meldung.ends_with("Es wurde nichts verschickt."),
-                    "{meldung}"
-                );
-                assert!(!meldung.contains("k1"));
+            Display::Hint { notice } => {
+                assert!(notice.ends_with("Es wurde nichts verschickt."), "{notice}");
+                assert!(!notice.contains("k1"));
             }
-            andere => panic!("kein Hinweis: {andere:?}"),
+            other => panic!("kein Hinweis: {other:?}"),
         }
-        let (satz, _) = zerlegt(fehler_anzeige(&AssistantError::TooManyRequests {
+        let (sentence, _) = parsed(error_display(&AssistantError::TooManyRequests {
             retry_in_s: Some(30),
         }));
-        assert!(satz.contains("30 Sekunden"), "{satz}");
-        for fehler in [
+        assert!(sentence.contains("30 Sekunden"), "{sentence}");
+        for error in [
             AssistantError::Rejected,
             AssistantError::Timeout { seconds: 180 },
         ] {
-            let (satz, _) = zerlegt(fehler_anzeige(&fehler));
-            assert!(satz.ends_with('.'), "{satz}");
+            let (sentence, _) = parsed(error_display(&error));
+            assert!(sentence.ends_with('.'), "{sentence}");
         }
     }
 
     /// Bei Ollama sagt die Anzeige, dass das Laden dauern kann; bei
     /// Claude nicht.
     #[test]
-    fn laufsatz_sagt_bei_ollama_dass_es_dauern_kann() {
-        assert_eq!(laufsatz("von Claude", false), "Claude fasst zusammen …");
-        let ollama = laufsatz("von Ollama llama3.1:8b", true);
+    fn running_sentence_says_for_ollama_that_it_may_take_a_while() {
+        assert_eq!(
+            running_sentence("von Claude", false),
+            "Claude fasst zusammen …"
+        );
+        let ollama = running_sentence("von Ollama llama3.1:8b", true);
         assert!(ollama.starts_with("Ollama llama3.1:8b fasst zusammen …"));
         assert!(ollama.contains("lädt Ollama es zuerst"));
     }

@@ -9,21 +9,21 @@ use gpui_kit::*;
 use mail_core::compose_document::{self as sd, ParagraphFormat, StyleFlag};
 use mail_core::{DraftFile, FontSize, TextAlign};
 
-use super::{Schreibereignis, Schreibfeld};
+use super::{ComposeEvent, ComposeField};
 
 type Symbol = gpui_kit::assets::IconName;
 
 /// Was unter der Leiste aufgeklappt ist.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ausklapp {
-    Verweis,
-    Farbe,
-    Groesse,
-    Absatz,
+pub(crate) enum Dropdown {
+    Link,
+    Color,
+    Size,
+    Paragraph,
 }
 
 /// Eine kleine Palette, die in jedem Mailprogramm gleich aussieht.
-const FARBEN: [(&str, &str); 8] = [
+const COLORS: [(&str, &str); 8] = [
     ("Schwarz", "#000000"),
     ("Grau", "#666666"),
     ("Rot", "#c0392b"),
@@ -34,98 +34,99 @@ const FARBEN: [(&str, &str); 8] = [
     ("Braun", "#8b5a2b"),
 ];
 
-pub(super) fn verweisfeld_ereignis(
-    feld: &mut Schreibfeld,
+pub(super) fn link_field_event(
+    field: &mut ComposeField,
     _: &Entity<InputState>,
-    ereignis: &InputEvent,
+    event: &InputEvent,
     window: &mut Window,
-    cx: &mut Context<Schreibfeld>,
+    cx: &mut Context<ComposeField>,
 ) {
-    if let InputEvent::PressEnter { .. } = ereignis {
-        feld.verweis_uebernehmen(window, cx);
+    if let InputEvent::PressEnter { .. } = event {
+        field.adopt_link(window, cx);
     }
 }
 
-impl Schreibfeld {
-    pub(crate) fn verweis_oeffnen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.nur_text {
+impl ComposeField {
+    pub(crate) fn open_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.plain_text {
             return;
         }
-        let ziel = self.verweis_hier().unwrap_or_default();
-        self.verweisfeld.update(cx, |feld, cx| {
-            feld.set_value(ziel, window, cx);
-            feld.focus(window, cx);
+        let target = self.link_here().unwrap_or_default();
+        self.link_field.update(cx, |field, cx| {
+            field.set_value(target, window, cx);
+            field.focus(window, cx);
         });
-        self.ausklapp = Some(Ausklapp::Verweis);
+        self.dropdown = Some(Dropdown::Link);
         cx.notify();
     }
 
-    fn verweis_uebernehmen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.verweisfeld.read(cx).value().trim().to_owned();
-        let ziel = (!ziel.is_empty()).then_some(ziel);
-        if !self.verweis_setzen(ziel, cx) {
-            cx.emit(Schreibereignis::Hinweis(
+    fn adopt_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.link_field.read(cx).value().trim().to_owned();
+        let target = (!target.is_empty()).then_some(target);
+        if !self.set_link(target, cx) {
+            cx.emit(ComposeEvent::Hint(
                 "Dieses Ziel lässt sich nicht als Verweis setzen. Erlaubt sind Webadressen \
                  (https://…) und Mailadressen."
                     .into(),
             ));
             return;
         }
-        self.ausklapp = None;
-        self.fokussieren(window, cx);
+        self.dropdown = None;
+        self.focus(window, cx);
         cx.notify();
     }
 
-    fn umschalten(&mut self, ausklapp: Ausklapp, cx: &mut Context<Self>) {
-        self.ausklapp = (self.ausklapp != Some(ausklapp)).then_some(ausklapp);
+    fn toggle(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
+        self.dropdown = (self.dropdown != Some(dropdown)).then_some(dropdown);
         cx.notify();
     }
 
     /// Bild aus einer Datei.
-    pub(crate) fn bild_waehlen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let auswahl = cx.prompt_for_paths(PathPromptOptions {
+    pub(crate) fn choose_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: Some("Einfügen".into()),
         });
-        cx.spawn_in(window, async move |feld, cx| {
-            let Ok(Ok(Some(pfade))) = auswahl.await else {
+        cx.spawn_in(window, async move |field, cx| {
+            let Ok(Ok(Some(paths))) = selection.await else {
                 return;
             };
-            let Some(pfad) = pfade.into_iter().next() else {
+            let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let gelesen = cx
+            let seen = cx
                 .background_spawn(async move {
-                    let name = pfad
+                    let name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "bild".into());
-                    let groesse = std::fs::metadata(&pfad).map(|m| m.len()).unwrap_or(0);
-                    if groesse > sd::MAX_IMAGE as u64 {
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    if size > sd::MAX_IMAGE as u64 {
                         return Err(format!(
                             "„{name}“ ist zu groß für ein Bild im Text — als Anhang geht es."
                         ));
                     }
-                    let inhalt =
-                        std::fs::read(&pfad).map_err(|grund| format!("„{name}“: {grund}"))?;
+                    let content =
+                        std::fs::read(&path).map_err(|reason| format!("„{name}“: {reason}"))?;
                     sd::prepare_image(DraftFile {
                         file_name: name,
                         media_type: None,
-                        content: inhalt,
+                        content,
                     })
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
                 })
                 .await;
-            feld.update_in(cx, |feld, window, cx| {
-                match gelesen {
-                    Ok(eingebettet) => feld.bild_einsetzen(eingebettet, cx),
-                    Err(hinweis) => cx.emit(Schreibereignis::Hinweis(hinweis)),
-                }
-                feld.fokussieren(window, cx);
-            })
-            .ok();
+            field
+                .update_in(cx, |field, window, cx| {
+                    match seen {
+                        Ok(embedded) => field.insert_image(embedded, cx),
+                        Err(hint) => cx.emit(ComposeEvent::Hint(hint)),
+                    }
+                    field.focus(window, cx);
+                })
+                .ok();
         })
         .detach();
     }
@@ -136,24 +137,24 @@ impl Schreibfeld {
     /// buttons at once; Gmail, Outlook on the web and Mimestream fold their
     /// formatting away. The free space on the right is kept for the
     /// assistant (#754): its buttons come when they work, not before.
-    pub(super) fn leiste(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let form = self.absatzform();
-        let knopf = |id: &'static str, symbol: Symbol, hinweis: &'static str, an: bool| {
+    pub(super) fn toolbar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let form = self.paragraph_style();
+        let button = |id: &'static str, symbol: Symbol, hint: &'static str, on: bool| {
             Button::new(id)
                 .ghost()
                 .small()
                 .icon(Icon::new(symbol))
-                .selected(an)
-                .tooltip(hinweis)
+                .selected(on)
+                .tooltip(hint)
         };
-        let trenner = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
+        let separator = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
         // "Aa" shows that something from the second row is in effect here,
         // even while the row is closed.
-        let mehr_aktiv = self.more_formats
-            || self.merkmal_an(StyleFlag::Strikethrough)
+        let more_active = self.more_formats
+            || self.feature_on(StyleFlag::Strikethrough)
             || matches!(form, Some(ParagraphFormat::Heading(_)))
-            || self.groesse() != FontSize::Normal
-            || self.ausrichtung() != TextAlign::Left;
+            || self.size() != FontSize::Normal
+            || self.alignment() != TextAlign::Left;
         v_flex()
             .id("schreibleiste")
             .w_full()
@@ -172,79 +173,79 @@ impl Schreibfeld {
                     .px_2()
                     .py_1()
                     .child(
-                        knopf(
+                        button(
                             "fett",
                             Symbol::Bold,
-                            concat!("Fett (", taste!("B"), ")"),
-                            self.merkmal_an(StyleFlag::Bold),
+                            concat!("Fett (", shortcut!("B"), ")"),
+                            self.feature_on(StyleFlag::Bold),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Bold, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Bold, cx))),
                     )
                     .child(
-                        knopf(
+                        button(
                             "kursiv",
                             Symbol::Italic,
-                            concat!("Kursiv (", taste!("I"), ")"),
-                            self.merkmal_an(StyleFlag::Italic),
+                            concat!("Kursiv (", shortcut!("I"), ")"),
+                            self.feature_on(StyleFlag::Italic),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Italic, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Italic, cx))),
                     )
                     .child(
-                        knopf(
+                        button(
                             "unterstrichen",
                             Symbol::Underline,
-                            concat!("Unterstrichen (", taste!("U"), ")"),
-                            self.merkmal_an(StyleFlag::Underline),
+                            concat!("Unterstrichen (", shortcut!("U"), ")"),
+                            self.feature_on(StyleFlag::Underline),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Underline, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Underline, cx))),
                     )
-                    .child(trenner())
+                    .child(separator())
                     .child(
-                        knopf(
+                        button(
                             "aufzaehlung",
                             Symbol::List,
                             "Aufzählung",
                             form == Some(ParagraphFormat::Bullet),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
-                            f.absatzform_setzen(ParagraphFormat::Bullet, cx)
+                            f.set_paragraph_style(ParagraphFormat::Bullet, cx)
                         })),
                     )
                     .child(
-                        knopf(
+                        button(
                             "nummeriert",
                             Symbol::ListOrdered,
                             "Nummerierte Liste",
                             form == Some(ParagraphFormat::Numbered),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
-                            f.absatzform_setzen(ParagraphFormat::Numbered, cx)
+                            f.set_paragraph_style(ParagraphFormat::Numbered, cx)
                         })),
                     )
                     .child(
-                        knopf("zitat", Symbol::TextQuote, "Zitat", self.im_zitat())
-                            .on_click(cx.listener(|f, _, _, cx| f.zitat_umschalten(cx))),
+                        button("zitat", Symbol::TextQuote, "Zitat", self.in_quote())
+                            .on_click(cx.listener(|f, _, _, cx| f.toggle_quote(cx))),
                     )
-                    .child(trenner())
+                    .child(separator())
                     .child(
-                        knopf(
+                        button(
                             "verweis",
                             Symbol::Link,
-                            concat!("Verweis (", taste!("K"), ")"),
-                            self.verweis_hier().is_some(),
+                            concat!("Verweis (", shortcut!("K"), ")"),
+                            self.link_here().is_some(),
                         )
-                        .on_click(cx.listener(|f, _, window, cx| f.verweis_oeffnen(window, cx))),
+                        .on_click(cx.listener(|f, _, window, cx| f.open_link(window, cx))),
                     )
                     .child(
-                        knopf(
+                        button(
                             "bild",
                             Symbol::Image,
-                            concat!("Bild einfügen (auch mit ", taste!("V"), ")"),
+                            concat!("Bild einfügen (auch mit ", shortcut!("V"), ")"),
                             false,
                         )
-                        .on_click(cx.listener(|f, _, window, cx| f.bild_waehlen(window, cx))),
+                        .on_click(cx.listener(|f, _, window, cx| f.choose_image(window, cx))),
                     )
-                    .child(trenner())
+                    .child(separator())
                     .child(
                         Button::new("mehr-formate")
                             .ghost()
@@ -255,7 +256,7 @@ impl Schreibfeld {
                             } else {
                                 Symbol::ChevronDown
                             }))
-                            .selected(mehr_aktiv)
+                            .selected(more_active)
                             .tooltip(if self.more_formats {
                                 "Weniger Formate"
                             } else {
@@ -267,24 +268,24 @@ impl Schreibfeld {
                             })),
                     ),
             )
-            .when(self.more_formats, |leiste| {
-                leiste.child(self.mehr_zeile(cx))
+            .when(self.more_formats, |toolbar| {
+                toolbar.child(self.more_row(cx))
             })
     }
 
     /// The second row behind "Aa".
-    fn mehr_zeile(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let form = self.absatzform();
-        let ausrichtung = self.ausrichtung();
-        let knopf = |id: &'static str, symbol: Symbol, hinweis: &'static str, an: bool| {
+    fn more_row(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let form = self.paragraph_style();
+        let alignment = self.alignment();
+        let button = |id: &'static str, symbol: Symbol, hint: &'static str, on: bool| {
             Button::new(id)
                 .ghost()
                 .small()
                 .icon(Icon::new(symbol))
-                .selected(an)
-                .tooltip(hinweis)
+                .selected(on)
+                .tooltip(hint)
         };
-        let trenner = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
+        let separator = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
         h_flex()
             .id("schreibleiste-mehr")
             .w_full()
@@ -295,127 +296,127 @@ impl Schreibfeld {
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
-                knopf(
+                button(
                     "absatz",
                     Symbol::Heading,
                     "Überschrift oder Absatz",
                     matches!(form, Some(ParagraphFormat::Heading(_))),
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Absatz, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Paragraph, cx))),
             )
             .child(
-                knopf(
+                button(
                     "groesse",
                     Symbol::ALargeSmall,
                     "Schriftgröße",
-                    self.groesse() != FontSize::Normal,
+                    self.size() != FontSize::Normal,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Groesse, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Size, cx))),
             )
             .child(
-                knopf("farbe", Symbol::Palette, "Textfarbe", false)
-                    .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Farbe, cx))),
+                button("farbe", Symbol::Palette, "Textfarbe", false)
+                    .on_click(cx.listener(|f, _, _, cx| f.toggle(Dropdown::Color, cx))),
             )
             .child(
-                knopf(
+                button(
                     "durchgestrichen",
                     Symbol::Strikethrough,
                     "Durchgestrichen",
-                    self.merkmal_an(StyleFlag::Strikethrough),
+                    self.feature_on(StyleFlag::Strikethrough),
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Strikethrough, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.feature(StyleFlag::Strikethrough, cx))),
             )
-            .child(trenner())
+            .child(separator())
             .child(
-                knopf(
+                button(
                     "ausruecken",
                     Symbol::ListIndentDecrease,
                     "Ausrücken (Umschalt+Tab)",
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| {
-                    f.einruecken(-1, cx);
+                    f.indent(-1, cx);
                 })),
             )
             .child(
-                knopf(
+                button(
                     "einruecken",
                     Symbol::ListIndentIncrease,
                     "Einrücken (Tab)",
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| {
-                    f.einruecken(1, cx);
+                    f.indent(1, cx);
                 })),
             )
-            .child(trenner())
+            .child(separator())
             .child(
-                knopf(
+                button(
                     "links",
                     Symbol::TextAlignStart,
                     "Linksbündig",
-                    ausrichtung == TextAlign::Left,
+                    alignment == TextAlign::Left,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Left, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Left, cx))),
             )
             .child(
-                knopf(
+                button(
                     "mitte",
                     Symbol::TextAlignCenter,
                     "Zentriert",
-                    ausrichtung == TextAlign::Center,
+                    alignment == TextAlign::Center,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Center, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Center, cx))),
             )
             .child(
-                knopf(
+                button(
                     "rechts",
                     Symbol::TextAlignEnd,
                     "Rechtsbündig",
-                    ausrichtung == TextAlign::Right,
+                    alignment == TextAlign::Right,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Right, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.set_alignment(TextAlign::Right, cx))),
             )
-            .child(trenner())
+            .child(separator())
             .child(
-                knopf(
+                button(
                     "ohne",
                     Symbol::RemoveFormatting,
                     "Formatierung entfernen",
                     false,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.formatierung_entfernen(cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.remove_formatting(cx))),
             )
-            .child(trenner())
+            .child(separator())
             .child(
-                knopf(
+                button(
                     "zurueck",
                     Symbol::Undo,
-                    concat!("Zurücknehmen (", taste!("Z"), ")"),
+                    concat!("Zurücknehmen (", shortcut!("Z"), ")"),
                     false,
                 )
-                .disabled(!self.kann_zuruecknehmen())
-                .on_click(cx.listener(|f, _, _, cx| f.zuruecknehmen(cx))),
+                .disabled(!self.can_undo())
+                .on_click(cx.listener(|f, _, _, cx| f.undo(cx))),
             )
             .child(
-                knopf(
+                button(
                     "vor",
                     Symbol::Redo,
-                    concat!("Wiederholen (", taste!(umschalt "Z"), ")"),
+                    concat!("Wiederholen (", shortcut!(shift "Z"), ")"),
                     false,
                 )
-                .disabled(!self.kann_wiederholen())
-                .on_click(cx.listener(|f, _, _, cx| f.wiederholen(cx))),
+                .disabled(!self.can_redo())
+                .on_click(cx.listener(|f, _, _, cx| f.redo(cx))),
             )
     }
 
-    pub(super) fn ausklapp_zeile(
+    pub(super) fn dropdown_row(
         &mut self,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let ausklapp = self.ausklapp?;
-        let zeile = h_flex()
+        let dropdown = self.dropdown?;
+        let line = h_flex()
             .id("ausklapp")
             .w_full()
             .gap_1()
@@ -424,39 +425,36 @@ impl Schreibfeld {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().muted);
-        let wahl = |id: SharedString, text: &'static str, an: bool| {
+        let choice = |id: SharedString, text: &'static str, on: bool| {
             Button::new(id)
                 .xsmall()
                 .label(text)
-                .when(an, |k| k.primary())
-                .when(!an, |k| k.ghost())
+                .when(on, |k| k.primary())
+                .when(!on, |k| k.ghost())
         };
-        let zeile =
-            match ausklapp {
-                Ausklapp::Verweis => {
-                    let vorhanden = self.verweis_hier().is_some();
-                    zeile
-                        .child(div().text_sm().child("Verweis auf"))
-                        .child(div().flex_1().child(Input::new(&self.verweisfeld).small()))
+        let line =
+            match dropdown {
+                Dropdown::Link => {
+                    let present = self.link_here().is_some();
+                    line.child(div().text_sm().child("Verweis auf"))
+                        .child(div().flex_1().child(Input::new(&self.link_field).small()))
                         .child(
                             Button::new("verweis-ok")
                                 .primary()
                                 .xsmall()
                                 .label("Übernehmen")
-                                .on_click(cx.listener(|f, _, window, cx| {
-                                    f.verweis_uebernehmen(window, cx)
-                                })),
+                                .on_click(cx.listener(|f, _, window, cx| f.adopt_link(window, cx))),
                         )
-                        .when(vorhanden, |zeile| {
-                            zeile.child(
+                        .when(present, |line| {
+                            line.child(
                                 Button::new("verweis-weg")
                                     .ghost()
                                     .xsmall()
                                     .label("Entfernen")
                                     .on_click(cx.listener(|f, _, window, cx| {
-                                        f.verweis_setzen(None, cx);
-                                        f.ausklapp = None;
-                                        f.fokussieren(window, cx);
+                                        f.set_link(None, cx);
+                                        f.dropdown = None;
+                                        f.focus(window, cx);
                                     })),
                             )
                         })
@@ -466,51 +464,50 @@ impl Schreibfeld {
                                 .xsmall()
                                 .label("Abbrechen")
                                 .on_click(cx.listener(|f, _, window, cx| {
-                                    f.ausklapp = None;
-                                    f.fokussieren(window, cx);
+                                    f.dropdown = None;
+                                    f.focus(window, cx);
                                     cx.notify();
                                 })),
                         )
                 }
-                Ausklapp::Farbe => zeile
-                    .child(div().text_sm().mr_1().child("Textfarbe"))
-                    .children(FARBEN.iter().map(|(name, wert)| {
-                        let wert = (*wert).to_owned();
-                        let farbe = super::farbe_lesen(&wert).unwrap_or_default();
-                        div()
-                            .id(SharedString::from(format!("farbe-{name}")))
-                            .size(px(18.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(farbe)
-                            .cursor_pointer()
-                            .tooltip(move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(*name).build(window, cx)
-                            })
-                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            })
-                            .on_click(cx.listener(move |f, _, window, cx| {
-                                f.farbe_setzen(Some(wert.clone()), cx);
-                                f.ausklapp = None;
-                                f.fokussieren(window, cx);
-                            }))
-                    }))
-                    .child(
-                        wahl("farbe-ohne".into(), "Ohne Farbe", false).on_click(cx.listener(
-                            |f, _, window, cx| {
-                                f.farbe_setzen(None, cx);
-                                f.ausklapp = None;
-                                f.fokussieren(window, cx);
-                            },
-                        )),
-                    ),
-                Ausklapp::Groesse => {
-                    let jetzt = self.groesse();
-                    zeile
-                        .child(div().text_sm().mr_1().child("Größe des Absatzes"))
+                Dropdown::Color => {
+                    line.child(div().text_sm().mr_1().child("Textfarbe"))
+                        .children(COLORS.iter().map(|(name, value)| {
+                            let value = (*value).to_owned();
+                            let color = super::read_color(&value).unwrap_or_default();
+                            div()
+                                .id(SharedString::from(format!("farbe-{name}")))
+                                .size(px(18.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(color)
+                                .cursor_pointer()
+                                .tooltip(move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(*name)
+                                        .build(window, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .on_click(cx.listener(move |f, _, window, cx| {
+                                    f.set_color(Some(value.clone()), cx);
+                                    f.dropdown = None;
+                                    f.focus(window, cx);
+                                }))
+                        }))
+                        .child(choice("farbe-ohne".into(), "Ohne Farbe", false).on_click(
+                            cx.listener(|f, _, window, cx| {
+                                f.set_color(None, cx);
+                                f.dropdown = None;
+                                f.focus(window, cx);
+                            }),
+                        ))
+                }
+                Dropdown::Size => {
+                    let now = self.size();
+                    line.child(div().text_sm().mr_1().child("Größe des Absatzes"))
                         .children(
                             [
                                 (FontSize::Small, "Klein"),
@@ -518,20 +515,19 @@ impl Schreibfeld {
                                 (FontSize::Large, "Groß"),
                             ]
                             .into_iter()
-                            .map(|(groesse, text)| {
-                                wahl(format!("groesse-{text}").into(), text, jetzt == groesse)
+                            .map(|(size, text)| {
+                                choice(format!("groesse-{text}").into(), text, now == size)
                                     .on_click(cx.listener(move |f, _, window, cx| {
-                                        f.groesse_setzen(groesse, cx);
-                                        f.ausklapp = None;
-                                        f.fokussieren(window, cx);
+                                        f.set_size(size, cx);
+                                        f.dropdown = None;
+                                        f.focus(window, cx);
                                     }))
                             }),
                         )
                 }
-                Ausklapp::Absatz => {
-                    let jetzt = self.absatzform();
-                    zeile
-                        .child(div().text_sm().mr_1().child("Absatzart"))
+                Dropdown::Paragraph => {
+                    let now = self.paragraph_style();
+                    line.child(div().text_sm().mr_1().child("Absatzart"))
                         .children(
                             [
                                 (ParagraphFormat::Paragraph, "Absatz"),
@@ -541,16 +537,16 @@ impl Schreibfeld {
                             ]
                             .into_iter()
                             .map(|(form, text)| {
-                                wahl(format!("form-{text}").into(), text, jetzt == Some(form))
+                                choice(format!("form-{text}").into(), text, now == Some(form))
                                     .on_click(cx.listener(move |f, _, window, cx| {
-                                        f.absatzform_setzen(form, cx);
-                                        f.ausklapp = None;
-                                        f.fokussieren(window, cx);
+                                        f.set_paragraph_style(form, cx);
+                                        f.dropdown = None;
+                                        f.focus(window, cx);
                                     }))
                             }),
                         )
                 }
             };
-        Some(zeile.into_any_element())
+        Some(line.into_any_element())
     }
 }

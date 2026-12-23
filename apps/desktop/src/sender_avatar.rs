@@ -8,22 +8,22 @@ use mail_core::SenderAvatar;
 
 /// Ohne Bild — der Empfänger ist noch nicht bekannt — steht eine Person in
 /// einem unbunten Kreis. So fangen die Zeilen trotzdem untereinander an.
-pub(crate) fn absenderkreis(bild: Option<&SenderAvatar>, theme: &Theme) -> Div {
-    let kreis = div()
+pub(crate) fn sender_circle(image: Option<&SenderAvatar>, theme: &Theme) -> Div {
+    let circle = div()
         .size(px(34.0))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
         .rounded_full();
-    match bild {
-        Some(bild) => kreis
-            .bg(rgb(bild.color))
-            .text_color(rgb(bild.font))
+    match image {
+        Some(image) => circle
+            .bg(rgb(image.color))
+            .text_color(rgb(image.font))
             .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
-            .child(bild.initials.clone()),
-        None => kreis
+            .child(image.initials.clone()),
+        None => circle
             .bg(theme.secondary)
             .text_color(theme.muted_foreground)
             .child(Icon::new(crate::Symbol::User).small()),

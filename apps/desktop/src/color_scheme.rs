@@ -1,12 +1,12 @@
 //! Das Farbschema der Oberfläche (#11628): „Standard“, die Farben aus
-//! [`crate::farben_setzen`], oder „Bienenstock“, Honig als Akzent. Jedes gibt
+//! [`crate::set_colors`], oder „Bienenstock“, Honig als Akzent. Jedes gibt
 //! es hell und dunkel; welches von beiden gilt, entscheidet weiter
-//! [`crate::Farbmodus`].
+//! [`crate::ColorMode`].
 //!
-//! Die Farben von „Bienenstock“ stehen nur in `farben/bienenstock.json`, im
+//! Die Farben von „Bienenstock“ stehen nur in `colors/beehive.json`, im
 //! Theme-Format von gpui-component. Der Desktop liest die Datei selbst; die
 //! Werte für iOS und Android erzeugen die Tests
-//! `swift_werte_passen_zur_farbtabelle` und `kotlin_werte_passen_zur_farbtabelle`.
+//! `swift_values_match_the_color_table` und `kotlin_values_match_the_color_table`.
 //!
 //! Wie die Darstellung Sache des Geräts: ein Wort in einer Datei neben der
 //! Datenbank, keine Wanderung.
@@ -17,52 +17,52 @@ use std::rc::Rc;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla};
 
-const FARBTABELLE: &str = include_str!("../../../farben/bienenstock.json");
-const BIENENSTOCK_HELL: &str = "Bienenstock Hell";
-const BIENENSTOCK_DUNKEL: &str = "Bienenstock Dunkel";
+const COLOR_TABLE: &str = include_str!("../../../farben/bienenstock.json");
+const BEEHIVE_LIGHT: &str = "Bienenstock Hell";
+const BEEHIVE_DARK: &str = "Bienenstock Dunkel";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub(crate) enum Farbschema {
+pub(crate) enum ColorScheme {
     /// Vorgabe: Nach einem Update sieht niemand ungefragt andere Farben.
     #[default]
     Standard,
-    Bienenstock,
+    Beehive,
 }
 
-impl Farbschema {
-    pub(crate) const ALLE: [(Farbschema, &'static str); 2] = [
-        (Farbschema::Standard, "Standard"),
-        (Farbschema::Bienenstock, "Bienenstock"),
+impl ColorScheme {
+    pub(crate) const ALL: [(ColorScheme, &'static str); 2] = [
+        (ColorScheme::Standard, "Standard"),
+        (ColorScheme::Beehive, "Bienenstock"),
     ];
 
-    fn wort(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
-            Farbschema::Standard => "standard",
-            Farbschema::Bienenstock => "bienenstock",
+            ColorScheme::Standard => "standard",
+            ColorScheme::Beehive => "bienenstock",
         }
     }
 
-    pub(crate) fn datei(datenverzeichnis: &str) -> PathBuf {
-        Path::new(datenverzeichnis).join("farbschema")
+    pub(crate) fn file(data_dir: &str) -> PathBuf {
+        Path::new(data_dir).join("farbschema")
     }
 
     /// Keine Datei (erster Start) oder Unbekanntes heisst: „Standard“.
-    pub(crate) fn lesen_aus(ziel: &Path) -> Self {
-        match std::fs::read_to_string(ziel) {
-            Ok(inhalt) if inhalt.trim() == "bienenstock" => Farbschema::Bienenstock,
-            _ => Farbschema::Standard,
+    pub(crate) fn read_from(target: &Path) -> Self {
+        match std::fs::read_to_string(target) {
+            Ok(content) if content.trim() == "bienenstock" => ColorScheme::Beehive,
+            _ => ColorScheme::Standard,
         }
     }
 
     /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt die
     /// alte Wahl stehen statt einer halben.
-    pub(crate) fn speichern_in(self, ziel: &Path) -> std::io::Result<()> {
-        if let Some(ordner) = ziel.parent() {
-            std::fs::create_dir_all(ordner)?;
+    pub(crate) fn save_to(self, target: &Path) -> std::io::Result<()> {
+        if let Some(folder) = target.parent() {
+            std::fs::create_dir_all(folder)?;
         }
-        let zwischen = ziel.with_extension("neu");
-        std::fs::write(&zwischen, format!("{}\n", self.wort()))?;
-        std::fs::rename(zwischen, ziel)
+        let temporary = target.with_extension("neu");
+        std::fs::write(&temporary, format!("{}\n", self.word()))?;
+        std::fs::rename(temporary, target)
     }
 
     /// Schaltet die ganze App um, ohne Neustart.
@@ -72,21 +72,21 @@ impl Farbschema {
     /// beim nächsten Wechsel dieses statt der Vorgabe. Danach, in einem
     /// zweiten Schritt, die eigenen Farben — ein Moduswechsel überschriebe
     /// Farben aus demselben Schritt.
-    pub(crate) fn anwenden(self, modus: ThemeMode, cx: &mut App) {
-        let hell = ThemeRegistry::global(cx).default_light_theme().clone();
-        let dunkel = ThemeRegistry::global(cx).default_dark_theme().clone();
+    pub(crate) fn apply(self, mode: ThemeMode, cx: &mut App) {
+        let light = ThemeRegistry::global(cx).default_light_theme().clone();
+        let dark = ThemeRegistry::global(cx).default_dark_theme().clone();
         let theme = Theme::global_mut(cx);
-        theme.light_theme = hell;
-        theme.dark_theme = dunkel;
-        Theme::change(modus, None, cx);
+        theme.light_theme = light;
+        theme.dark_theme = dark;
+        Theme::change(mode, None, cx);
 
-        let eigenes = match self {
-            Farbschema::Standard => None,
-            Farbschema::Bienenstock => bienenstock(modus),
+        let own_model = match self {
+            ColorScheme::Standard => None,
+            ColorScheme::Beehive => beehive(mode),
         };
-        match eigenes {
-            Some(eigenes) => Theme::update(cx, |theme| theme.apply_config(&eigenes)),
-            None => crate::farben_setzen(modus, cx),
+        match own_model {
+            Some(own_model) => Theme::update(cx, |theme| theme.apply_config(&own_model)),
+            None => crate::set_colors(mode, cx),
         }
     }
 }
@@ -94,32 +94,29 @@ impl Farbschema {
 /// Über eine EIGENE `ThemeRegistry`, nicht über die globale: Deren
 /// Beobachter ruft nach jeder Änderung `Theme::change` auf und nähme damit
 /// die Farben von „Standard“ wieder weg.
-fn bienenstock(modus: ThemeMode) -> Option<Rc<ThemeConfig>> {
-    let mut tabelle = ThemeRegistry::default();
-    if let Err(fehler) = tabelle.load_themes_from_str(FARBTABELLE) {
-        tracing::error!(%fehler, "Farbtabelle „Bienenstock“ nicht lesbar");
+fn beehive(mode: ThemeMode) -> Option<Rc<ThemeConfig>> {
+    let mut table = ThemeRegistry::default();
+    if let Err(error) = table.load_themes_from_str(COLOR_TABLE) {
+        tracing::error!(%error, "Farbtabelle „Bienenstock“ nicht lesbar");
         return None;
     }
-    let name = match modus {
-        ThemeMode::Light => BIENENSTOCK_HELL,
-        ThemeMode::Dark => BIENENSTOCK_DUNKEL,
+    let name = match mode {
+        ThemeMode::Light => BEEHIVE_LIGHT,
+        ThemeMode::Dark => BEEHIVE_DARK,
     };
-    tabelle.themes().get(name).cloned()
+    table.themes().get(name).cloned()
 }
 
-fn ist_bienenstock(theme: &Theme) -> bool {
-    matches!(
-        theme.theme_name().as_ref(),
-        BIENENSTOCK_HELL | BIENENSTOCK_DUNKEL
-    )
+fn is_beehive(theme: &Theme) -> bool {
+    matches!(theme.theme_name().as_ref(), BEEHIVE_LIGHT | BEEHIVE_DARK)
 }
 
 /// Der Akzent als Schrift oder Symbol: das Symbol des aktiven Ordners, die
 /// Uhrzeit ungelesener Mails. In „Standard“ ist das das Blau der Verweise; in
 /// „Bienenstock“ sind Verweise blau und der Akzent Honig, im Hellen dunkles
 /// Gold — Honig auf Weiss hat nur 1,7:1.
-pub(crate) fn akzentschrift(theme: &Theme) -> Hsla {
-    if ist_bienenstock(theme) {
+pub(crate) fn accent_text(theme: &Theme) -> Hsla {
+    if is_beehive(theme) {
         theme.list_highlight_foreground
     } else {
         theme.link
@@ -128,8 +125,8 @@ pub(crate) fn akzentschrift(theme: &Theme) -> Hsla {
 
 /// Wie viele Mails ungelesen sind: in „Bienenstock“ hervorgehoben, in
 /// „Standard“ gedämpft wie bisher.
-pub(crate) fn zahl_ungelesen(theme: &Theme) -> Hsla {
-    if ist_bienenstock(theme) {
+pub(crate) fn unread_count(theme: &Theme) -> Hsla {
+    if is_beehive(theme) {
         theme.list_highlight_foreground
     } else {
         theme.muted_foreground
@@ -140,8 +137,8 @@ pub(crate) fn zahl_ungelesen(theme: &Theme) -> Hsla {
 /// „Bienenstock“ die volle Schriftfarbe: Im Ausschnitt ist der Text gedämpft,
 /// und gedämpft hält er dort den Kontrast nicht. In „Standard“ wie bisher die
 /// des umgebenden Textes.
-pub(crate) fn trefferschrift(theme: &Theme) -> Option<Hsla> {
-    ist_bienenstock(theme).then_some(theme.foreground)
+pub(crate) fn hit_font(theme: &Theme) -> Option<Hsla> {
+    is_beehive(theme).then_some(theme.foreground)
 }
 
 #[cfg(test)]
@@ -150,116 +147,121 @@ mod tests {
     use core::prelude::v1::test;
     use gpui_kit::Rgba;
 
-    const MODI: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
+    const MODES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
 
-    fn theme(modus: ThemeMode) -> Theme {
+    fn theme(mode: ThemeMode) -> Theme {
         let mut theme = Theme::default();
-        theme.apply_config(&bienenstock(modus).expect("Satz in der Farbtabelle"));
+        theme.apply_config(&beehive(mode).expect("Satz in der Farbtabelle"));
         theme
     }
 
     #[test]
-    fn wahl_uebersteht_speichern_und_lesen() {
-        let ordner =
+    fn choice_survives_save_and_read() {
+        let folder =
             std::env::temp_dir().join(format!("rustymail-farbschema-{}", std::process::id()));
-        let datei = Farbschema::datei(ordner.to_str().unwrap());
-        assert_eq!(Farbschema::lesen_aus(&datei), Farbschema::Standard);
-        for (schema, _) in Farbschema::ALLE {
-            schema.speichern_in(&datei).unwrap();
-            assert_eq!(Farbschema::lesen_aus(&datei), schema);
+        let file = ColorScheme::file(folder.to_str().unwrap());
+        assert_eq!(ColorScheme::read_from(&file), ColorScheme::Standard);
+        for (schema, _) in ColorScheme::ALL {
+            schema.save_to(&file).unwrap();
+            assert_eq!(ColorScheme::read_from(&file), schema);
         }
-        std::fs::write(&datei, "kaputt").unwrap();
-        assert_eq!(Farbschema::lesen_aus(&datei), Farbschema::Standard);
-        std::fs::remove_dir_all(&ordner).unwrap();
+        std::fs::write(&file, "kaputt").unwrap();
+        assert_eq!(ColorScheme::read_from(&file), ColorScheme::Standard);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Beide Sätze nennen dieselben Rollen, und jeder Wert ist eine Farbe.
     /// Eine falsch geschriebene Farbe ersetzte das Kit still durch seine
     /// Vorgabe.
     #[test]
-    fn farbtabelle_ist_in_beiden_saetzen_vollstaendig() {
-        let mut rollen = Vec::new();
-        for modus in MODI {
-            assert_eq!(theme(modus).mode, modus);
-            let satz = satz(modus);
-            for (rolle, wert) in &satz {
-                assert!(farbe(wert).is_some(), "{modus:?} {rolle}: {wert}");
+    fn color_table_is_complete_in_both_sets() {
+        let mut roles = Vec::new();
+        for mode in MODES {
+            assert_eq!(theme(mode).mode, mode);
+            let sentence = sentence(mode);
+            for (role, value) in &sentence {
+                assert!(color(value).is_some(), "{mode:?} {role}: {value}");
             }
-            rollen.push(satz.into_iter().map(|(rolle, _)| rolle).collect::<Vec<_>>());
+            roles.push(
+                sentence
+                    .into_iter()
+                    .map(|(role, _)| role)
+                    .collect::<Vec<_>>(),
+            );
         }
-        assert!(rollen[0].len() > 40);
-        assert_eq!(rollen[0], rollen[1]);
+        assert!(roles[0].len() > 40);
+        assert_eq!(roles[0], roles[1]);
     }
 
     /// WCAG AA: Text 4,5:1, Zeichen und Linien der Auswahl 3:1 — auf jeder
     /// Fläche, auf der sie stehen.
     #[test]
-    fn bienenstock_haelt_den_kontrast() {
-        for modus in MODI {
-            let t = theme(modus);
-            let aktiv = |grund: Hsla| grund.blend(t.list_active);
-            let flaechen = [
+    fn beehive_keeps_the_contrast() {
+        for mode in MODES {
+            let t = theme(mode);
+            let active = |reason: Hsla| reason.blend(t.list_active);
+            let surfaces = [
                 ("Grund", t.background),
                 ("Seitenleiste", t.sidebar),
                 ("Fläche", t.secondary),
                 ("Menü", t.popover),
                 ("Zeile unter dem Zeiger", t.list_hover),
-                ("aktiv auf Grund", aktiv(t.background)),
-                ("aktiv auf Seitenleiste", aktiv(t.sidebar)),
+                ("aktiv auf Grund", active(t.background)),
+                ("aktiv auf Seitenleiste", active(t.sidebar)),
             ];
-            let schriften = [
+            let fonts = [
                 ("Text", t.foreground),
                 ("gedämpft", t.muted_foreground),
-                ("Akzent", akzentschrift(&t)),
+                ("Akzent", accent_text(&t)),
                 ("Verweis", t.link),
                 ("Warnung", t.warning),
                 ("Erfolg", t.success),
             ];
-            let mut paare = Vec::new();
-            for (schrift, vorn) in schriften {
-                for (flaeche, hinten) in flaechen {
-                    paare.push((format!("{schrift} auf {flaeche}"), vorn, hinten, 4.5));
+            let mut pairs = Vec::new();
+            for (font, front) in fonts {
+                for (surface, back) in surfaces {
+                    pairs.push((format!("{font} auf {surface}"), front, back, 4.5));
                 }
             }
-            for (flaeche, hinten) in [
+            for (surface, back) in [
                 ("Grund", t.background),
                 ("Fläche", t.secondary),
                 ("rotem Grund", t.background.blend(t.danger.opacity(0.12))),
                 ("rotem Knopf", t.background.blend(t.button_danger)),
             ] {
-                paare.push((format!("Fehler auf {flaeche}"), t.danger, hinten, 4.5));
+                pairs.push((format!("Fehler auf {surface}"), t.danger, back, 4.5));
             }
-            for (zustand, hinten) in [
+            for (status, back) in [
                 ("", t.primary),
                 (" unter dem Zeiger", t.primary_hover),
                 (" gedrückt", t.primary_active),
             ] {
-                let name = format!("Hauptknopf{zustand}");
-                paare.push((name, t.primary_foreground, hinten, 4.5));
+                let name = format!("Hauptknopf{status}");
+                pairs.push((name, t.primary_foreground, back, 4.5));
             }
-            paare.push((
+            pairs.push((
                 "gewählte Einstellung".into(),
                 t.secondary_foreground,
                 t.secondary_active,
                 4.5,
             ));
             // Ohne eigene Farbe stünde der Treffer im Ausschnitt gedämpft da.
-            let treffer = trefferschrift(&t).unwrap_or(t.muted_foreground);
-            for (zeile, hinten) in [("", t.background), (", offene Zeile", aktiv(t.background))] {
-                let grund = hinten.blend(t.warning.opacity(0.28));
-                paare.push((format!("Suchtreffer{zeile}"), treffer, grund, 4.5));
+            let hits = hit_font(&t).unwrap_or(t.muted_foreground);
+            for (line, back) in [("", t.background), (", offene Zeile", active(t.background))] {
+                let reason = back.blend(t.warning.opacity(0.28));
+                pairs.push((format!("Suchtreffer{line}"), hits, reason, 4.5));
             }
-            let markiert = t.background.blend(t.selection);
-            paare.push(("markierter Text".into(), t.foreground, markiert, 4.5));
-            for (flaeche, hinten) in flaechen {
-                let name = format!("Punkt und Rand auf {flaeche}");
-                paare.push((name, t.list_active_border, hinten, 3.0));
+            let flagged = t.background.blend(t.selection);
+            pairs.push(("markierter Text".into(), t.foreground, flagged, 4.5));
+            for (surface, back) in surfaces {
+                let name = format!("Punkt und Rand auf {surface}");
+                pairs.push((name, t.list_active_border, back, 3.0));
             }
 
-            for (name, vorn, hinten, mindestens) in paare {
-                let wert = kontrast(vorn, hinten);
-                println!("{modus:?} | {name} | {wert:.2}");
-                assert!(wert >= mindestens, "{modus:?} {name}: {wert:.2}");
+            for (name, front, back, min) in pairs {
+                let value = contrast(front, back);
+                println!("{mode:?} | {name} | {value:.2}");
+                assert!(value >= min, "{mode:?} {name}: {value:.2}");
             }
         }
     }
@@ -270,36 +272,36 @@ mod tests {
     /// wird nur gemessen: Dort trägt die Schrift die Auskunft.
     #[cfg(target_os = "linux")]
     #[test]
-    fn absenderkreis_hebt_sich_in_jedem_farbschema_ab() {
+    fn sender_circle_stands_out_in_every_color_scheme() {
         use std::cell::Cell;
 
-        let fertig = Rc::new(Cell::new(false));
-        let gelaufen = fertig.clone();
+        let done = Rc::new(Cell::new(false));
+        let ran = done.clone();
         gpui_kit::platform::headless().run(move |cx| {
             gpui_kit::init(cx);
-            for (schema, name) in Farbschema::ALLE {
-                for modus in MODI {
-                    schema.anwenden(modus, cx);
+            for (schema, name) in ColorScheme::ALL {
+                for mode in MODES {
+                    schema.apply(mode, cx);
                     let t = Theme::global(cx);
-                    let schlechtester = |grund: Hsla| {
+                    let worst = |reason: Hsla| {
                         mail_core::SenderAvatar::PALETTE
-                            .map(|farbe| kontrast(gpui_kit::rgb(farbe).into(), grund))
+                            .map(|color| contrast(gpui_kit::rgb(color).into(), reason))
                             .into_iter()
                             .fold(f32::MAX, f32::min)
                     };
-                    let grund = schlechtester(t.background);
-                    let zeiger = schlechtester(t.list_hover);
-                    let aktiv = schlechtester(t.background.blend(t.list_active));
+                    let reason = worst(t.background);
+                    let pointer = worst(t.list_hover);
+                    let active = worst(t.background.blend(t.list_active));
                     println!(
-                        "{name} {modus:?}: Grund {grund:.2}, Zeiger {zeiger:.2}, gewählt {aktiv:.2}"
+                        "{name} {mode:?}: Grund {reason:.2}, Zeiger {pointer:.2}, gewählt {active:.2}"
                     );
-                    assert!(grund >= 3.0, "{name} {modus:?}: {grund:.2}");
+                    assert!(reason >= 3.0, "{name} {mode:?}: {reason:.2}");
                 }
             }
-            gelaufen.set(true);
+            ran.set(true);
             cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
         });
-        assert!(fertig.get(), "die App lief nicht");
+        assert!(done.get(), "die App lief nicht");
     }
 
     /// Umschalten in der laufenden App, in jede Richtung: Danach gelten genau
@@ -307,64 +309,64 @@ mod tests {
     /// Anzeige.
     #[cfg(target_os = "linux")]
     #[test]
-    fn umschalten_wirkt_sofort_und_laesst_nichts_zurueck() {
+    fn toggling_acts_immediately_and_leaves_nothing_behind() {
         use std::cell::Cell;
 
-        let fertig = Rc::new(Cell::new(false));
-        let gelaufen = fertig.clone();
+        let done = Rc::new(Cell::new(false));
+        let ran = done.clone();
         gpui_kit::platform::headless().run(move |cx| {
             gpui_kit::init(cx);
-            let farben = |cx: &App| {
+            let colors = |cx: &App| {
                 let theme = Theme::global(cx);
                 format!("{:?}{:?}", theme.colors, theme.tokens)
             };
-            let alle: Vec<_> = Farbschema::ALLE
+            let all: Vec<_> = ColorScheme::ALL
                 .into_iter()
-                .flat_map(|(schema, _)| MODI.map(|modus| (schema, modus)))
+                .flat_map(|(schema, _)| MODES.map(|mode| (schema, mode)))
                 .collect();
-            let frisch: Vec<_> = alle
+            let fresh: Vec<_> = all
                 .iter()
-                .map(|(schema, modus)| {
-                    schema.anwenden(*modus, cx);
+                .map(|(schema, mode)| {
+                    schema.apply(*mode, cx);
                     let theme = Theme::global(cx);
-                    assert_eq!(theme.mode, *modus);
-                    assert_eq!(ist_bienenstock(theme), *schema == Farbschema::Bienenstock);
-                    farben(cx)
+                    assert_eq!(theme.mode, *mode);
+                    assert_eq!(is_beehive(theme), *schema == ColorScheme::Beehive);
+                    colors(cx)
                 })
                 .collect();
-            for (stelle, bild) in frisch.iter().enumerate() {
-                assert!(!frisch[..stelle].contains(bild), "zwei Schemata gleich");
+            for (position, image) in fresh.iter().enumerate() {
+                assert!(!fresh[..position].contains(image), "zwei Schemata gleich");
             }
-            for (vorher, vorher_modus) in &alle {
-                for (stelle, (schema, modus)) in alle.iter().enumerate() {
-                    vorher.anwenden(*vorher_modus, cx);
-                    schema.anwenden(*modus, cx);
+            for (before, previous_mode) in &all {
+                for (position, (schema, mode)) in all.iter().enumerate() {
+                    before.apply(*previous_mode, cx);
+                    schema.apply(*mode, cx);
                     assert!(
-                        farben(cx) == frisch[stelle],
-                        "{vorher:?} {vorher_modus:?} → {schema:?} {modus:?}"
+                        colors(cx) == fresh[position],
+                        "{before:?} {previous_mode:?} → {schema:?} {mode:?}"
                     );
                 }
             }
-            gelaufen.set(true);
+            ran.set(true);
             // Erst aus der Schleife heraus: Sie läuft hier noch nicht, und
             // ein Beenden davor verhallt.
             cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
         });
-        assert!(fertig.get(), "die App lief nicht");
+        assert!(done.get(), "die App lief nicht");
     }
 
     /// Die Swift-Werte sind aus der Farbtabelle erzeugt. Neu schreiben:
     /// `FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop swift_werte`.
     #[test]
-    fn swift_werte_passen_zur_farbtabelle() {
-        erzeugte_datei_pruefen("ios/RustyMail/Oberflaeche/Bienenstock.swift", &swift());
+    fn swift_values_match_the_color_table() {
+        check_generated_file("ios/RustyMail/Oberflaeche/Bienenstock.swift", &swift());
     }
 
     /// Dasselbe für Android:
     /// `FARBEN_SCHREIBEN=1 cargo test -p rustymail-desktop kotlin_werte`.
     #[test]
-    fn kotlin_werte_passen_zur_farbtabelle() {
-        erzeugte_datei_pruefen(
+    fn kotlin_values_match_the_color_table() {
+        check_generated_file(
             "android/app/src/main/java/de/rustymail/app/ui/Bienenstock.kt",
             &kotlin(),
         );
@@ -372,7 +374,7 @@ mod tests {
 
     /// Compose erwartet die Deckkraft vorn, die Farbtabelle hat sie hinten.
     #[test]
-    fn kotlin_werte_haben_die_deckkraft_vorn() {
+    fn kotlin_values_have_the_alpha_first() {
         let text = kotlin();
         assert!(text.contains("honig = Color(0xFFFABE00)"));
         assert!(text.contains("auswahl = Color(0x24FABE00)"));
@@ -380,22 +382,22 @@ mod tests {
 
     /// Vergleicht eine erzeugte Datei unter `apps/` mit dem, was die
     /// Farbtabelle ergibt; mit `FARBEN_SCHREIBEN` schreibt es sie vorher neu.
-    fn erzeugte_datei_pruefen(datei: &str, soll: &str) {
-        let ziel = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(datei);
+    fn check_generated_file(file: &str, expected: &str) {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
         if std::env::var_os("FARBEN_SCHREIBEN").is_some() {
-            std::fs::write(&ziel, soll).unwrap();
+            std::fs::write(&target, expected).unwrap();
         }
-        let ist = std::fs::read_to_string(&ziel).unwrap_or_default();
+        let is = std::fs::read_to_string(&target).unwrap_or_default();
         assert!(
-            ist.replace("\r\n", "\n") == soll,
-            "{datei} passt nicht zu farben/bienenstock.json — \
+            is.replace("\r\n", "\n") == expected,
+            "{file} passt nicht zu farben/bienenstock.json — \
              mit FARBEN_SCHREIBEN=1 neu erzeugen"
         );
     }
 
     /// Die Rollen, die auch eine App auf dem Telefon braucht, mit ihrem
     /// Schlüssel in der Farbtabelle.
-    const ROLLEN: [(&str, &str, &str); 17] = [
+    const ROLES: [(&str, &str, &str); 17] = [
         ("grund", "background", "Hintergrund der Listen und der Mail"),
         ("flaeche", "secondary.background", "Abgesetzte Flächen"),
         ("text", "foreground", "Text"),
@@ -436,9 +438,9 @@ mod tests {
     ];
 
     fn swift() -> String {
-        let (hell, dunkel) = (satz(ThemeMode::Light), satz(ThemeMode::Dark));
-        let wert = |satz: &[(String, String)], schluessel: &str| {
-            let [r, g, b, a] = wert(satz, schluessel);
+        let (light, dark) = (sentence(ThemeMode::Light), sentence(ThemeMode::Dark));
+        let value = |sentence: &[(String, String)], key: &str| {
+            let [r, g, b, a] = value(sentence, key);
             format!("0x{r:02X}{g:02X}{b:02X}{a:02X}")
         };
         let mut text = String::from(
@@ -449,11 +451,11 @@ mod tests {
              /// Das Farbschema „Bienenstock“, hell und dunkel.\n\
              enum Bienenstock {\n",
         );
-        for (name, schluessel, zweck) in ROLLEN {
+        for (name, key, purpose) in ROLES {
             text.push_str(&format!(
-                "    /// {zweck}.\n    static let {name} = farbe(hell: {}, dunkel: {})\n",
-                wert(&hell, schluessel),
-                wert(&dunkel, schluessel)
+                "    /// {purpose}.\n    static let {name} = farbe(hell: {}, dunkel: {})\n",
+                value(&light, key),
+                value(&dark, key)
             ));
         }
         text.push_str(
@@ -483,23 +485,23 @@ mod tests {
              /** Die Farben des Farbschemas „Bienenstock“, hell oder dunkel. */\n\
              internal data class Bienenstock(\n",
         );
-        for (name, _, zweck) in ROLLEN {
-            text.push_str(&format!("    /** {zweck}. */\n    val {name}: Color,\n"));
+        for (name, _, purpose) in ROLES {
+            text.push_str(&format!("    /** {purpose}. */\n    val {name}: Color,\n"));
         }
         text.push_str(") {\n    companion object {\n");
-        for (stelle, (name, modus)) in [("Hell", ThemeMode::Light), ("Dunkel", ThemeMode::Dark)]
+        for (position, (name, mode)) in [("Hell", ThemeMode::Light), ("Dunkel", ThemeMode::Dark)]
             .into_iter()
             .enumerate()
         {
-            let satz = satz(modus);
-            if stelle > 0 {
+            let sentence = sentence(mode);
+            if position > 0 {
                 text.push('\n');
             }
             text.push_str(&format!("        val {name} =\n            Bienenstock(\n"));
-            for (rolle, schluessel, _) in ROLLEN {
-                let [r, g, b, a] = wert(&satz, schluessel);
+            for (role, key, _) in ROLES {
+                let [r, g, b, a] = value(&sentence, key);
                 text.push_str(&format!(
-                    "                {rolle} = Color(0x{a:02X}{r:02X}{g:02X}{b:02X}),\n"
+                    "                {role} = Color(0x{a:02X}{r:02X}{g:02X}{b:02X}),\n"
                 ));
             }
             text.push_str("            )\n");
@@ -508,59 +510,59 @@ mod tests {
         text
     }
 
-    fn wert(satz: &[(String, String)], schluessel: &str) -> [u8; 4] {
-        let (_, wert) = satz
+    fn value(sentence: &[(String, String)], key: &str) -> [u8; 4] {
+        let (_, value) = sentence
             .iter()
-            .find(|(rolle, _)| rolle == schluessel)
-            .unwrap_or_else(|| panic!("{schluessel} fehlt in der Farbtabelle"));
-        farbe(wert).unwrap()
+            .find(|(role, _)| role == key)
+            .unwrap_or_else(|| panic!("{key} fehlt in der Farbtabelle"));
+        color(value).unwrap()
     }
 
     /// Die Farben eines Satzes, wie sie in der Datei stehen. Von Hand
     /// gelesen: Das Kit gibt seine Schlüssel nicht heraus, und ein
     /// JSON-Leser nur dafür wäre eine Abhängigkeit mehr.
-    fn satz(modus: ThemeMode) -> Vec<(String, String)> {
-        let name = match modus {
-            ThemeMode::Light => BIENENSTOCK_HELL,
-            ThemeMode::Dark => BIENENSTOCK_DUNKEL,
+    fn sentence(mode: ThemeMode) -> Vec<(String, String)> {
+        let name = match mode {
+            ThemeMode::Light => BEEHIVE_LIGHT,
+            ThemeMode::Dark => BEEHIVE_DARK,
         };
-        let (_, rest) = FARBTABELLE.split_once(&format!("\"{name}\"")).unwrap();
-        let (_, farben) = rest.split_once("\"colors\": {").unwrap();
-        let (farben, _) = farben.split_once('}').unwrap();
-        farben
+        let (_, rest) = COLOR_TABLE.split_once(&format!("\"{name}\"")).unwrap();
+        let (_, colors) = rest.split_once("\"colors\": {").unwrap();
+        let (colors, _) = colors.split_once('}').unwrap();
+        colors
             .lines()
-            .filter_map(|zeile| zeile.trim().trim_end_matches(',').split_once(": "))
-            .map(|(rolle, wert)| {
-                let ohne = |text: &str| text.trim_matches('"').to_owned();
-                (ohne(rolle), ohne(wert))
+            .filter_map(|line| line.trim().trim_end_matches(',').split_once(": "))
+            .map(|(role, value)| {
+                let without = |text: &str| text.trim_matches('"').to_owned();
+                (without(role), without(value))
             })
             .collect()
     }
 
     /// `#RRGGBB` oder `#RRGGBBAA`.
-    fn farbe(wert: &str) -> Option<[u8; 4]> {
-        let ziffern = wert.strip_prefix('#')?;
-        let zahl = u32::from_str_radix(ziffern, 16).ok()?;
-        match ziffern.len() {
-            6 => Some((zahl << 8 | 0xFF).to_be_bytes()),
-            8 => Some(zahl.to_be_bytes()),
+    fn color(value: &str) -> Option<[u8; 4]> {
+        let digits = value.strip_prefix('#')?;
+        let num = u32::from_str_radix(digits, 16).ok()?;
+        match digits.len() {
+            6 => Some((num << 8 | 0xFF).to_be_bytes()),
+            8 => Some(num.to_be_bytes()),
             _ => None,
         }
     }
 
-    fn kontrast(vorn: Hsla, hinten: Hsla) -> f32 {
-        let helligkeit = |farbe: Hsla| {
-            let Rgba { r, g, b, .. } = farbe.into();
-            let linear = |wert: f32| {
-                if wert <= 0.04045 {
-                    wert / 12.92
+    fn contrast(front: Hsla, back: Hsla) -> f32 {
+        let brightness = |color: Hsla| {
+            let Rgba { r, g, b, .. } = color.into();
+            let linear = |value: f32| {
+                if value <= 0.04045 {
+                    value / 12.92
                 } else {
-                    ((wert + 0.055) / 1.055).powf(2.4)
+                    ((value + 0.055) / 1.055).powf(2.4)
                 }
             };
             0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
         };
-        let (a, b) = (helligkeit(vorn), helligkeit(hinten));
+        let (a, b) = (brightness(front), brightness(back));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 }

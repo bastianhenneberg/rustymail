@@ -4,65 +4,65 @@ use super::*;
 use core::prelude::v1::test;
 use mail_core::Run;
 
-fn stand(text: &str, byte: usize) -> Stand {
-    Stand {
-        dokument: ComposeDocument {
+fn state(text: &str, byte: usize) -> State {
+    State {
+        document: ComposeDocument {
             blocks: vec![ComposeBlock::paragraph(vec![Run::text(text)])],
         },
-        anker: Position::new(0, byte),
-        kopf: Position::new(0, byte),
+        anchor: Position::new(0, byte),
+        header: Position::new(0, byte),
     }
 }
 
 #[test]
-fn tippen_an_einem_stueck_ist_ein_schritt() {
-    let mut verlauf = Verlauf::default();
-    verlauf.merken(&stand("", 0), Gruppe::Tippen);
-    verlauf.nachher(Position::new(0, 1));
-    verlauf.merken(&stand("a", 1), Gruppe::Tippen);
-    verlauf.nachher(Position::new(0, 2));
-    assert_eq!(verlauf.zurueck.len(), 1);
+fn typing_in_one_go_is_one_step() {
+    let mut history = History::default();
+    history.save(&state("", 0), Group::Typing);
+    history.after(Position::new(0, 1));
+    history.save(&state("a", 1), Group::Typing);
+    history.after(Position::new(0, 2));
+    assert_eq!(history.back.len(), 1);
     // Woanders weitergetippt: ein neuer Schritt.
-    verlauf.merken(&stand("ab", 0), Gruppe::Tippen);
-    assert_eq!(verlauf.zurueck.len(), 2);
+    history.save(&state("ab", 0), Group::Typing);
+    assert_eq!(history.back.len(), 2);
     // Löschen nach Tippen: ein neuer Schritt.
-    verlauf.merken(&stand("xab", 1), Gruppe::Loeschen);
-    assert_eq!(verlauf.zurueck.len(), 3);
+    history.save(&state("xab", 1), Group::Delete);
+    assert_eq!(history.back.len(), 3);
     // Formatieren ist immer ein eigener Schritt.
-    verlauf.merken(&stand("ab", 0), Gruppe::Sonst);
-    verlauf.merken(&stand("ab", 0), Gruppe::Sonst);
-    assert_eq!(verlauf.zurueck.len(), 5);
-    assert!(verlauf.vor.is_empty());
+    history.save(&state("ab", 0), Group::Other);
+    history.save(&state("ab", 0), Group::Other);
+    assert_eq!(history.back.len(), 5);
+    assert!(history.forward.is_empty());
 }
 
 #[test]
-fn der_verlauf_ist_begrenzt() {
-    let mut verlauf = Verlauf::default();
-    for _ in 0..VERLAUF_HOECHSTENS + 20 {
-        verlauf.merken(&stand("x", 0), Gruppe::Sonst);
+fn the_history_is_limited() {
+    let mut history = History::default();
+    for _ in 0..HISTORY_MAX + 20 {
+        history.save(&state("x", 0), Group::Other);
     }
-    assert_eq!(verlauf.zurueck.len(), VERLAUF_HOECHSTENS);
+    assert_eq!(history.back.len(), HISTORY_MAX);
 }
 
 #[test]
-fn nur_text_laesst_zitatzeichen_stehen() {
-    let mut zitat = ComposeBlock::paragraph(vec![Run {
+fn plain_text_keeps_quote_marks() {
+    let mut quote = ComposeBlock::paragraph(vec![Run {
         bold: true,
         ..Run::text("alt")
     }]);
-    zitat.quote = 1;
-    let dokument = ComposeDocument {
-        blocks: vec![ComposeBlock::paragraph(vec![Run::text("neu")]), zitat],
+    quote.quote = 1;
+    let document = ComposeDocument {
+        blocks: vec![ComposeBlock::paragraph(vec![Run::text("neu")]), quote],
     };
-    let klar = klartext(&dokument);
-    assert_eq!(klar.blocks.len(), 2);
-    assert_eq!(klar.blocks[1].text(), "> alt");
-    assert!(klar.blocks.iter().all(|b| b.quote == 0));
-    assert!(klar.blocks.iter().flat_map(|b| &b.runs).all(|l| !l.bold));
+    let clear = to_plain_text(&document);
+    assert_eq!(clear.blocks.len(), 2);
+    assert_eq!(clear.blocks[1].text(), "> alt");
+    assert!(clear.blocks.iter().all(|b| b.quote == 0));
+    assert!(clear.blocks.iter().flat_map(|b| &b.runs).all(|l| !l.bold));
 }
 
 #[test]
-fn farben_und_formate() {
+fn colors_and_formats() {
     let block = ComposeBlock::paragraph(vec![
         Run::text("ab"),
         Run {
@@ -70,21 +70,21 @@ fn farben_und_formate() {
             ..Run::text("rot")
         },
     ]);
-    let bereiche = farbbereiche(&block);
-    assert_eq!(bereiche.len(), 1);
-    assert_eq!(bereiche[0].0, 2..5);
-    assert!(farbe_lesen("#zzzzzz").is_none());
-    assert!(matches!(bildformat("IMAGE/PNG"), Some(ImageFormat::Png)));
-    assert!(bildformat("application/pdf").is_none());
+    let pane_widths = color_ranges(&block);
+    assert_eq!(pane_widths.len(), 1);
+    assert_eq!(pane_widths[0].0, 2..5);
+    assert!(read_color("#zzzzzz").is_none());
+    assert!(matches!(image_format("IMAGE/PNG"), Some(ImageFormat::Png)));
+    assert!(image_format("application/pdf").is_none());
 }
 
 #[test]
-fn wortzeichen() {
-    assert!(ist_wortzeichen('ä'));
-    assert!(ist_wortzeichen('ß'));
-    assert!(ist_wortzeichen('7'));
-    assert!(!ist_wortzeichen(' '));
-    assert!(!ist_wortzeichen(','));
+fn word_chars() {
+    assert!(is_word_char('ä'));
+    assert!(is_word_char('ß'));
+    assert!(is_word_char('7'));
+    assert!(!is_word_char(' '));
+    assert!(!is_word_char(','));
 }
 
 /// #1978: Over a signature or a mail longer than its box, the wheel and the
