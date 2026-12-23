@@ -843,11 +843,11 @@ fn recipients_short(field: &str) -> String {
         .map(|address| address.name.unwrap_or(address.address))
         .collect();
     if !names.is_empty() {
-        return format!("An: {}", names.join(", "));
+        return format!("{}{}", mail_texts::to_prefix(), names.join(", "));
     }
     match field.trim() {
         "" => mail_texts::no_recipient().to_owned(),
-        half_done => format!("An: {half_done}"),
+        half_done => format!("{}{half_done}", mail_texts::to_prefix()),
     }
 }
 
