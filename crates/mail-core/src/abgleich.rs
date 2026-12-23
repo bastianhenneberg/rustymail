@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use mail_proto::{Changes, Flag, Headers, SyncState};
 use mail_store::{References, FlagState, MessageRow, FolderSyncState, Store, StoreError};
-use mail_sync::threading::{self, BekannteGespraeche, Eingang};
+use mail_sync::threading::{self, KnownThreads, ThreadInput};
 
 use crate::ereignis::NeueNachricht;
 use crate::gegenueber;
@@ -30,12 +30,12 @@ struct Gedaechtnis<'a> {
     jetzt_ms: i64,
 }
 
-impl BekannteGespraeche for Gedaechtnis<'_> {
-    fn nach_message_id(&self, message_id: &str) -> Option<String> {
+impl KnownThreads for Gedaechtnis<'_> {
+    fn by_message_id(&self, message_id: &str) -> Option<String> {
         self.speicher.thread_by_message_id(message_id).ok().flatten()
     }
 
-    fn nach_betreff(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String> {
+    fn by_subject(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String> {
         self.speicher
             .thread_by_subject(
                 normalisierter_betreff,
@@ -47,7 +47,7 @@ impl BekannteGespraeche for Gedaechtnis<'_> {
             .flatten()
     }
 
-    fn mit_bezug_auf(&self, message_id: &str) -> Vec<String> {
+    fn replying_to(&self, message_id: &str) -> Vec<String> {
         self.speicher
             .threads_referencing(message_id)
             .unwrap_or_default()
@@ -81,14 +81,14 @@ pub fn einordnen(
     kopfzeilen: Vec<Headers>,
     jetzt_ms: i64,
 ) -> Result<Ergebnis, mail_store::StoreError> {
-    let stapel: Vec<Eingang> = kopfzeilen
+    let stapel: Vec<ThreadInput> = kopfzeilen
         .iter()
-        .map(|kopf| Eingang {
+        .map(|kopf| ThreadInput {
             message_id: kopf.message_id.clone(),
             in_reply_to: kopf.in_reply_to.clone(),
             references: kopf.references.clone(),
-            betreff: kopf.subject.clone(),
-            gesendet_am: kopf.sent_at,
+            subject: kopf.subject.clone(),
+            sent_at: kopf.sent_at,
         })
         .collect();
 
@@ -101,12 +101,12 @@ pub fn einordnen(
             speicher,
             jetzt_ms,
         };
-        threading::gruppieren(&stapel, &gedaechtnis)
+        threading::group(&stapel, &gedaechtnis)
     };
 
     let zeilen: Vec<MessageRow> = kopfzeilen
         .iter()
-        .zip(&gruppierung.schluessel)
+        .zip(&gruppierung.key)
         .map(|(kopf, schluessel)| MessageRow {
             // Die Kennung muss stabil sein: Derselbe Abgleich darf dieselbe
             // Nachricht nicht zweimal anlegen, und nach einem Neustart muss
@@ -118,7 +118,7 @@ pub fn einordnen(
             message_id: kopf.message_id.as_deref().map(threading::clean_id),
             thread_key: schluessel.clone(),
             subject: kopf.subject.clone(),
-            subject_normalized: threading::normalisiere_betreff(&kopf.subject),
+            subject_normalized: threading::normalize_subject(&kopf.subject),
             from_name: kopf.from_name.clone(),
             from_address: kopf.from.clone(),
             sent_at: kopf.sent_at,
@@ -139,7 +139,7 @@ pub fn einordnen(
     bezuege_merken(speicher, ordner_id, &kopfzeilen)?;
 
     let mut zusammengelegt = 0;
-    for (von, nach) in &gruppierung.zusammenlegen {
+    for (von, nach) in &gruppierung.merges {
         zusammengelegt += speicher.merge_threads(&[von.clone()], nach)?;
     }
 
@@ -148,7 +148,7 @@ pub fn einordnen(
     // gibt.
     let endgueltig = |schluessel: &str| {
         gruppierung
-            .zusammenlegen
+            .merges
             .iter()
             .find(|(von, _)| von == schluessel)
             .map_or_else(|| schluessel.to_owned(), |(_, nach)| nach.clone())

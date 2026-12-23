@@ -164,7 +164,7 @@ impl Kern {
             .iter()
             .filter_map(|auftrag| serde_json::from_str(&auftrag.payload_json).ok())
             .filter_map(|operation| match operation {
-                mail_sync::AusstehendeOperation::Verschieben { nachricht_id, .. } => nachricht_id
+                mail_sync::PendingOperation::Move { local_id: nachricht_id, .. } => nachricht_id
                     .strip_prefix(ordner_id)
                     .and_then(|rest| rest.strip_prefix('/'))
                     .map(str::to_owned),

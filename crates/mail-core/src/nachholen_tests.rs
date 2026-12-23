@@ -506,9 +506,9 @@ async fn ein_alter_betreff_haengt_sich_nicht_an_ein_neues_gespraech() {
 async fn weggeraeumtes_kommt_nicht_zurueck() {
     let aufbau = Aufbau::mit(viele(1..=250), |server| server.umzug_scheitert = true);
     aufbau.abgleichen().await;
-    let auftrag = mail_sync::AusstehendeOperation::Verschieben {
-        nachricht_id: format!("{EINGANG}/200"),
-        nach_ordner_id: "k1/Archive".into(),
+    let auftrag = mail_sync::PendingOperation::Move {
+        local_id: format!("{EINGANG}/200"),
+        to_folder_id: "k1/Archive".into(),
     };
     {
         let speicher = aufbau.kern.speicher().expect("Speicher");

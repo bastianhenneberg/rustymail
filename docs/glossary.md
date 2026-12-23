@@ -156,6 +156,10 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Warteschlange | Queue | |
 | Auftrag (Warteschlange) | Job | |
 | AusstehendeOperation | PendingOperation | |
+| FlaggeSetzen / Verschieben / Senden (PendingOperation) | SetFlag / Move / Send | serde names stay German (stored in `auftraege`) |
+| InGesendetAblegen | CopyToSent | serde name stays |
+| Zurueckholen | MoveBack | brings a message back from a folder where its UID is unknown; serde name stays |
+| Mengen / anlegen (union-find in threading) | DisjointSets / make_set | |
 | Vorgehen (Nichts / AbUid / SeitModseq / VonVorn) | SyncPlan (Nothing / FromUid / SinceModseq / FromScratch) | |
 | Gespräch, Faden | Thread | the code, the tables (`threads`) and JMAP already say thread; `Conversation` rejected to avoid two names for one thing |
 | Gesprächsschlüssel | thread_key | |

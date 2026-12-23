@@ -165,20 +165,20 @@ impl Kern {
                     if let Some(alt) = alt
                         .filter(|alt| !alt.keyword.is_empty() && alt.keyword != wort)
                     {
-                        let weg = mail_sync::AusstehendeOperation::FlaggeSetzen {
-                            nachricht_id: nachricht.id.clone(),
-                            flagge: alt.keyword,
-                            gesetzt: false,
+                        let weg = mail_sync::PendingOperation::SetFlag {
+                            local_id: nachricht.id.clone(),
+                            flag: alt.keyword,
+                            set: false,
                         };
                         speicher
                             .create_job(&konto_id, "flagge", &auftrag_text(&weg)?)
                             .map_err(speicherfehler)?;
                     }
                     if !wort.is_empty() {
-                        let setzen = mail_sync::AusstehendeOperation::FlaggeSetzen {
-                            nachricht_id: nachricht.id.clone(),
-                            flagge: wort.clone(),
-                            gesetzt: true,
+                        let setzen = mail_sync::PendingOperation::SetFlag {
+                            local_id: nachricht.id.clone(),
+                            flag: wort.clone(),
+                            set: true,
                         };
                         speicher
                             .create_job(&konto_id, "flagge", &auftrag_text(&setzen)?)
@@ -186,9 +186,9 @@ impl Kern {
                     }
 
                     if !schon_dort {
-                        let umzug = mail_sync::AusstehendeOperation::Verschieben {
-                            nachricht_id: nachricht.id.clone(),
-                            nach_ordner_id: schlummer_id.clone(),
+                        let umzug = mail_sync::PendingOperation::Move {
+                            local_id: nachricht.id.clone(),
+                            to_folder_id: schlummer_id.clone(),
                         };
                         speicher
                             .create_job(&konto_id, "verschieben", &auftrag_text(&umzug)?)
@@ -315,12 +315,12 @@ impl Kern {
                     let ungelesen = neueste
                         .get(&eintrag.thread_key)
                         .is_none_or(|neueste| *neueste == eintrag.message_id);
-                    let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
+                    let auftrag = mail_sync::PendingOperation::MoveBack {
                         message_id: eintrag.message_id.clone(),
-                        von_ordner_id: schlummer_id.clone(),
-                        nach_ordner_id: eingang.clone(),
-                        ungelesen,
-                        schluesselwort_weg: Some(eintrag.keyword.clone())
+                        from_folder_id: schlummer_id.clone(),
+                        to_folder_id: eingang.clone(),
+                        unread: ungelesen,
+                        remove_keyword: Some(eintrag.keyword.clone())
                             .filter(|wort| !wort.is_empty()),
                     };
                     speicher

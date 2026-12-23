@@ -1667,10 +1667,10 @@ impl Kern {
                     }
                 }
 
-                let auftrag = mail_sync::AusstehendeOperation::FlaggeSetzen {
-                    nachricht_id: nachricht.id.clone(),
-                    flagge: flagge.to_owned(),
-                    gesetzt,
+                let auftrag = mail_sync::PendingOperation::SetFlag {
+                    local_id: nachricht.id.clone(),
+                    flag: flagge.to_owned(),
+                    set: gesetzt,
                 };
                 let nutzlast =
                     serde_json::to_string(&auftrag).map_err(|fehler| Fehler::Speicher {
@@ -1731,9 +1731,9 @@ impl Kern {
                 })?;
 
             for nachricht in &nachrichten {
-                let auftrag = mail_sync::AusstehendeOperation::Verschieben {
-                    nachricht_id: nachricht.id.clone(),
-                    nach_ordner_id: ziel_id.clone(),
+                let auftrag = mail_sync::PendingOperation::Move {
+                    local_id: nachricht.id.clone(),
+                    to_folder_id: ziel_id.clone(),
                 };
                 let nutzlast =
                     serde_json::to_string(&auftrag).map_err(|fehler| Fehler::Speicher {
@@ -1772,16 +1772,16 @@ impl Kern {
         backend: &dyn AccountBackend,
         auftrag: &mail_store::Job,
     ) -> Ergebnis<()> {
-        let operation: mail_sync::AusstehendeOperation =
+        let operation: mail_sync::PendingOperation =
             serde_json::from_str(&auftrag.payload_json).map_err(|fehler| Fehler::Speicher {
                 grund: format!("Auftrag unlesbar: {fehler}"),
             })?;
 
         match operation {
-            mail_sync::AusstehendeOperation::FlaggeSetzen {
-                nachricht_id,
-                flagge,
-                gesetzt,
+            mail_sync::PendingOperation::SetFlag {
+                local_id: nachricht_id,
+                flag: flagge,
+                set: gesetzt,
             } => {
                 let (ordner_id, kennung) = kennung_zerlegen(&nachricht_id)?;
                 let (_konto, pfad) = zerlege(&ordner_id)?;
@@ -1803,9 +1803,9 @@ impl Kern {
                     .await?;
                 Ok(())
             }
-            mail_sync::AusstehendeOperation::Verschieben {
-                nachricht_id,
-                nach_ordner_id,
+            mail_sync::PendingOperation::Move {
+                local_id: nachricht_id,
+                to_folder_id: nach_ordner_id,
             } => {
                 let (ordner_id, kennung) = kennung_zerlegen(&nachricht_id)?;
                 let (_konto, von) = zerlege(&ordner_id)?;
@@ -1813,12 +1813,12 @@ impl Kern {
                 backend.move_message(&von, &kennung, &nach).await?;
                 Ok(())
             }
-            mail_sync::AusstehendeOperation::Zurueckholen {
+            mail_sync::PendingOperation::MoveBack {
                 message_id,
-                von_ordner_id,
-                nach_ordner_id,
-                ungelesen,
-                schluesselwort_weg,
+                from_folder_id: von_ordner_id,
+                to_folder_id: nach_ordner_id,
+                unread: ungelesen,
+                remove_keyword: schluesselwort_weg,
             } => {
                 crate::ziehen::zurueckholen(
                     backend,

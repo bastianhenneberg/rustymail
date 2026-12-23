@@ -45,7 +45,7 @@ pub(crate) fn speicherfehler(fehler: impl std::fmt::Display) -> Fehler {
     }
 }
 
-pub(crate) fn auftrag_text(operation: &mail_sync::AusstehendeOperation) -> Ergebnis<String> {
+pub(crate) fn auftrag_text(operation: &mail_sync::PendingOperation) -> Ergebnis<String> {
     serde_json::to_string(operation).map_err(|fehler| Fehler::Speicher {
         grund: format!("Auftrag nicht schreibbar: {fehler}"),
     })
@@ -146,9 +146,9 @@ impl Kern {
                 }
                 quittung.gespraeche += 1;
                 for nachricht in nachrichten {
-                    let auftrag = mail_sync::AusstehendeOperation::Verschieben {
-                        nachricht_id: nachricht.id.clone(),
-                        nach_ordner_id: nach_ordner_id.clone(),
+                    let auftrag = mail_sync::PendingOperation::Move {
+                        local_id: nachricht.id.clone(),
+                        to_folder_id: nach_ordner_id.clone(),
                     };
                     speicher
                         .create_job(&konto_id, "verschieben", &auftrag_text(&auftrag)?)
@@ -237,12 +237,12 @@ impl Kern {
                         .forget_snooze(&konto_id, message_id)
                         .map_err(speicherfehler)?;
                 }
-                let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
+                let auftrag = mail_sync::PendingOperation::MoveBack {
                     message_id: message_id.clone(),
-                    von_ordner_id: verschiebung.nach_ordner_id.clone(),
-                    nach_ordner_id: verschiebung.von_ordner_id.clone(),
-                    ungelesen: false,
-                    schluesselwort_weg: verschiebung.schluesselwort.clone(),
+                    from_folder_id: verschiebung.nach_ordner_id.clone(),
+                    to_folder_id: verschiebung.von_ordner_id.clone(),
+                    unread: false,
+                    remove_keyword: verschiebung.schluesselwort.clone(),
                 };
                 speicher
                     .create_job(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)

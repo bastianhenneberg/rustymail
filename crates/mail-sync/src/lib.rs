@@ -19,8 +19,8 @@ pub mod threading;
 
 /// Was wir über den Stand eines Ordners wissen.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ordnerzustand {
-    pub ordner_id: String,
+pub struct FolderState {
+    pub folder_id: String,
     /// Ändert sich dieser Wert, ist JEDE gespeicherte UID dieses Ordners
     /// wertlos. Das ist kein Sonderfall: Serverumzüge, Wiederherstellungen
     /// aus einer Sicherung und manche Anbieter beim Tarifwechsel lösen es
@@ -29,40 +29,42 @@ pub struct Ordnerzustand {
     /// Mit CONDSTORE lässt sich nach „alles, was sich seit X geändert hat"
     /// fragen, statt den Ordner durchzuzählen.
     pub highestmodseq: Option<u64>,
-    pub hoechste_uid: Option<u32>,
-    pub abgeglichen_am: Option<i64>,
+    pub highest_uid: Option<u32>,
+    pub synced_at: Option<i64>,
 }
 
 /// Was der Abgleich zu tun beschlossen hat. Als eigener Typ, damit die
 /// Entscheidung prüfbar ist, ohne einen Server zu brauchen.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Vorgehen {
+pub enum SyncPlan {
     /// Nichts zu tun.
-    Nichts,
+    Nothing,
     /// Nur die Neuen holen, ab dieser UID.
-    AbUid(u32),
+    FromUid(u32),
     /// Nur die Änderungen holen (CHANGEDSINCE).
-    SeitModseq(u64),
+    SinceModseq(u64),
     /// Alles verwerfen und neu lesen. UIDVALIDITY hat sich geändert — die
     /// einzige Antwort darauf, die keine Geister hinterlässt.
-    VonVorn { grund: String },
+    FromScratch { reason: String },
 }
 
-pub fn vorgehen_bestimmen(lokal: &Ordnerzustand, server: &mail_proto::Folder) -> Vorgehen {
-    match (lokal.uidvalidity, server.uidvalidity) {
-        (Some(alt), Some(neu)) if alt != neu => Vorgehen::VonVorn {
-            grund: format!("UIDVALIDITY {alt} → {neu}"),
+pub fn determine_sync_plan(local: &FolderState, server: &mail_proto::Folder) -> SyncPlan {
+    match (local.uidvalidity, server.uidvalidity) {
+        (Some(old_value), Some(new_value)) if old_value != new_value => SyncPlan::FromScratch {
+            reason: format!("UIDVALIDITY {old_value} → {new_value}"),
         },
-        (None, _) => Vorgehen::VonVorn {
-            grund: "noch nie abgeglichen".to_owned(),
+        (None, _) => SyncPlan::FromScratch {
+            reason: "noch nie abgeglichen".to_owned(),
         },
-        _ => match (lokal.highestmodseq, server.highestmodseq) {
-            (Some(alt), Some(neu)) if neu > alt => Vorgehen::SeitModseq(alt),
-            (Some(alt), Some(neu)) if neu == alt => Vorgehen::Nichts,
-            _ => match lokal.hoechste_uid {
-                Some(uid) => Vorgehen::AbUid(uid + 1),
-                None => Vorgehen::VonVorn {
-                    grund: "kein Stand".to_owned(),
+        _ => match (local.highestmodseq, server.highestmodseq) {
+            (Some(old_value), Some(new_value)) if new_value > old_value => {
+                SyncPlan::SinceModseq(old_value)
+            }
+            (Some(old_value), Some(new_value)) if new_value == old_value => SyncPlan::Nothing,
+            _ => match local.highest_uid {
+                Some(uid) => SyncPlan::FromUid(uid + 1),
+                None => SyncPlan::FromScratch {
+                    reason: "kein Stand".to_owned(),
                 },
             },
         },
@@ -77,30 +79,55 @@ pub fn vorgehen_bestimmen(lokal: &Ordnerzustand, server: &mail_proto::Folder) ->
 /// „verschieben" zweimal nicht — deshalb trägt `Verschieben` die Zielkennung
 /// und nicht „einen Ordner weiter".
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub enum AusstehendeOperation {
-    FlaggeSetzen { nachricht_id: String, flagge: String, gesetzt: bool },
-    Verschieben { nachricht_id: String, nach_ordner_id: String },
-    Senden { entwurf_id: String },
+pub enum PendingOperation {
+    #[serde(rename = "FlaggeSetzen")]
+    SetFlag {
+        #[serde(rename = "nachricht_id")]
+        local_id: String,
+        #[serde(rename = "flagge")]
+        flag: String,
+        #[serde(rename = "gesetzt")]
+        set: bool,
+    },
+    #[serde(rename = "Verschieben")]
+    Move {
+        #[serde(rename = "nachricht_id")]
+        local_id: String,
+        #[serde(rename = "nach_ordner_id")]
+        to_folder_id: String,
+    },
+    #[serde(rename = "Senden")]
+    Send {
+        #[serde(rename = "entwurf_id")]
+        draft_id: String,
+    },
     /// Die Kopie in „Gesendet" ablegen. Eigene Operation, weil sie auch dann
     /// nachgeholt werden muss, wenn das Senden längst geklappt hat — sonst
     /// fehlt die Kopie still.
-    InGesendetAblegen { entwurf_id: String },
+    #[serde(rename = "InGesendetAblegen")]
+    CopyToSent {
+        #[serde(rename = "entwurf_id")]
+        draft_id: String,
+    },
     /// Eine Nachricht aus einem Ordner zurückholen, in dem sie unter einer
     /// unbekannten Kennung liegt: nach einem Verschieben (IMAP vergibt im
     /// Ziel eine neue UID, die async-imap nicht herausgibt) oder aus
     /// „Schlummern". Gefunden wird sie über die Message-ID. Wiederholbar:
     /// Findet sich nichts mehr, ist sie schon zurück — oder ein anderes
     /// Gerät hat sie geholt.
-    Zurueckholen {
+    #[serde(rename = "Zurueckholen")]
+    MoveBack {
         message_id: String,
-        von_ordner_id: String,
-        nach_ordner_id: String,
+        #[serde(rename = "von_ordner_id")]
+        from_folder_id: String,
+        #[serde(rename = "nach_ordner_id")]
+        to_folder_id: String,
         /// \Seen wegnehmen — beim Wecken, damit sie auffällt.
-        #[serde(default)]
-        ungelesen: bool,
+        #[serde(rename = "ungelesen", default)]
+        unread: bool,
         /// Das Schlüsselwort, das wegkommt (`$schlummer-…`).
-        #[serde(default)]
-        schluesselwort_weg: Option<String>,
+        #[serde(rename = "schluesselwort_weg", default)]
+        remove_keyword: Option<String>,
     },
 }
 
@@ -108,7 +135,7 @@ pub enum AusstehendeOperation {
 mod tests {
     use super::*;
 
-    fn server_ordner(uidvalidity: Option<u32>, modseq: Option<u64>) -> mail_proto::Folder {
+    fn server_folder(uidvalidity: Option<u32>, modseq: Option<u64>) -> mail_proto::Folder {
         mail_proto::Folder {
             path: "INBOX".into(),
             name: "INBOX".into(),
@@ -121,40 +148,40 @@ mod tests {
         }
     }
 
-    fn lokal(uidvalidity: Option<u32>, modseq: Option<u64>, uid: Option<u32>) -> Ordnerzustand {
-        Ordnerzustand {
-            ordner_id: "o1".into(),
+    fn local(uidvalidity: Option<u32>, modseq: Option<u64>, uid: Option<u32>) -> FolderState {
+        FolderState {
+            folder_id: "o1".into(),
             uidvalidity,
             highestmodseq: modseq,
-            hoechste_uid: uid,
-            abgeglichen_am: Some(0),
+            highest_uid: uid,
+            synced_at: Some(0),
         }
     }
 
     #[test]
-    fn geaenderte_uidvalidity_erzwingt_neulesen() {
-        let vorgehen = vorgehen_bestimmen(
-            &lokal(Some(1), Some(10), Some(500)),
-            &server_ordner(Some(2), Some(10)),
+    fn changed_uidvalidity_forces_full_reread() {
+        let sync_plan = determine_sync_plan(
+            &local(Some(1), Some(10), Some(500)),
+            &server_folder(Some(2), Some(10)),
         );
-        assert!(matches!(vorgehen, Vorgehen::VonVorn { .. }));
+        assert!(matches!(sync_plan, SyncPlan::FromScratch { .. }));
     }
 
     #[test]
-    fn gleicher_modseq_heisst_nichts_zu_tun() {
-        let vorgehen = vorgehen_bestimmen(
-            &lokal(Some(1), Some(10), Some(500)),
-            &server_ordner(Some(1), Some(10)),
+    fn same_modseq_means_nothing_to_do() {
+        let sync_plan = determine_sync_plan(
+            &local(Some(1), Some(10), Some(500)),
+            &server_folder(Some(1), Some(10)),
         );
-        assert_eq!(vorgehen, Vorgehen::Nichts);
+        assert_eq!(sync_plan, SyncPlan::Nothing);
     }
 
     #[test]
-    fn ohne_condstore_wird_ab_der_letzten_uid_geholt() {
-        let vorgehen = vorgehen_bestimmen(
-            &lokal(Some(1), None, Some(500)),
-            &server_ordner(Some(1), None),
+    fn without_condstore_fetches_from_last_uid() {
+        let sync_plan = determine_sync_plan(
+            &local(Some(1), None, Some(500)),
+            &server_folder(Some(1), None),
         );
-        assert_eq!(vorgehen, Vorgehen::AbUid(501));
+        assert_eq!(sync_plan, SyncPlan::FromUid(501));
     }
 }
