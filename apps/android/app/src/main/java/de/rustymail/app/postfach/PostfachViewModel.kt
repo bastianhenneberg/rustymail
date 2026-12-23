@@ -55,6 +55,8 @@ data class PostfachZustand(
     val geblaettert: Boolean = false,
     /** Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr. */
     val listenstand: Int = 0,
+    /** Where „Als Spam" moves to, found by the core (also by name); `null`: the account has none. */
+    val spamFolder: OrdnerAnsicht? = null,
 ) {
     /** Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen. */
     val listeInVorgabe: Boolean get() = filter == Listenfilter.ALLE && sortierung == Sortierung.NEUESTE_ZUERST
@@ -85,6 +87,8 @@ class PostfachViewModel(
     quittungen: Flow<Quittung> = emptyFlow(),
     /** Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich, wie auf dem Desktop. */
     private val anzeigename: (OrdnerAnsicht) -> String = { ordnerAnzeigename(it.rolle, it.beschriftung) },
+    /** The core's `folderForRole(…, SPAM)`; tests run without the core. */
+    private val spamFolder: (List<OrdnerAnsicht>) -> OrdnerAnsicht? = { null },
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(PostfachZustand())
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
@@ -93,6 +97,13 @@ class PostfachViewModel(
     val umzug =
         Umzuege(zustandFluss, quelle, viewModelScope) {
             // Nach einem Umzug: Liste und Zahlen aus dem eigenen Bestand.
+            lokalLesen()
+            zaehlen()
+        }
+
+    /** Read, unread, flag. */
+    val marks =
+        ListMarks(zustandFluss, quelle, viewModelScope) {
             lokalLesen()
             zaehlen()
         }
@@ -134,7 +145,7 @@ class PostfachViewModel(
         viewModelScope.launch {
             versuchen {
                 val ordner = quelle.kern().benannteOrdner(kontoId, anzeigename)
-                zustandFluss.update { it.copy(ordner = ordner) }
+                zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
                 (ordner.firstOrNull { it.rolle == Ordnerrolle.EINGANG } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
                     ?: zustandFluss.update { it.copy(laedt = false) }
@@ -214,7 +225,7 @@ class PostfachViewModel(
             // Schlummern, andere legt ein anderes Gerät an.
             stand.kontoId?.let { konto ->
                 val ordner = kern.benannteOrdner(konto, anzeigename)
-                zustandFluss.update { it.copy(ordner = ordner) }
+                zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
             }
             zaehlen()
             // Die Körper der neuesten vorladen, damit das Öffnen nicht auf den

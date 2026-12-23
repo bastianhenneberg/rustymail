@@ -54,6 +54,8 @@ class PostfachScreenTest {
     private var einstellungen = 0
     private var geholt = 0
     private val gewaehlt = mutableListOf<String>()
+    private val verschoben = mutableListOf<Pair<List<String>, String>>()
+    private val marked = mutableListOf<String>()
 
     private val aktionen =
         object : PostfachAktionen {
@@ -111,7 +113,23 @@ class PostfachScreenTest {
             override fun verschieben(
                 threadIds: List<String>,
                 nachOrdnerId: String,
-            ) = Unit
+            ) {
+                verschoben += threadIds to nachOrdnerId
+            }
+
+            override fun markRead(
+                threadIds: List<String>,
+                read: Boolean,
+            ) {
+                marked += "read=$read ${threadIds.joinToString()}"
+            }
+
+            override fun flag(
+                threadIds: List<String>,
+                flagged: Boolean,
+            ) {
+                marked += "flag=$flagged ${threadIds.joinToString()}"
+            }
 
             override fun schlummern(
                 threadIds: List<String>,
@@ -200,6 +218,30 @@ class PostfachScreenTest {
         compose.onNodeWithText("Alt 1").assertIsDisplayed()
         stand = stand.copy(zeilen = listOf(zeile("neu", betreff = "Gerade gekommen")) + alte)
         compose.onNodeWithText("Gerade gekommen").assertIsDisplayed()
+    }
+
+    /** With an unread one chosen the envelope marks read; flag and spam sit behind ⋮. */
+    @Test
+    fun the_selection_bar_marks_read_flags_and_moves_to_spam() {
+        val spam = ordner("Junk", Ordnerrolle.SONSTIGER)
+        compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a", "b"), spamFolder = spam), aktionen) }
+        compose.onNodeWithContentDescription("Als gelesen markieren").performClick()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Markieren").performClick()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Als Spam").performClick()
+        assertEquals(listOf("read=true a, b", "flag=true a, b"), marked)
+        assertEquals(listOf(listOf("a", "b") to "k1/Junk"), verschoben)
+    }
+
+    /** Counter-check: all read → the envelope marks unread; no spam folder → no „Als Spam". */
+    @Test
+    fun all_read_marks_unread_and_without_spam_folder_there_is_no_spam() {
+        compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("b")), aktionen) }
+        compose.onNodeWithContentDescription("Als ungelesen markieren").performClick()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Als Spam").assertDoesNotExist()
+        assertEquals(listOf("read=false b"), marked)
     }
 
     @Test

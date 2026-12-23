@@ -14,7 +14,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +58,7 @@ internal fun Auswahlleiste(
     var schlummern by remember { mutableStateOf(false) }
     var ordnerWahl by remember { mutableStateOf(false) }
     var verwerfen by remember { mutableStateOf(false) }
+    var mehr by remember { mutableStateOf(false) }
     TopAppBar(
         title = { Text("${zustand.auswahl.size} ausgewählt") },
         navigationIcon = {
@@ -66,20 +72,25 @@ internal fun Auswahlleiste(
                     Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
                 }
             } else {
+                // As in Android's mail apps: the frequent ones as icons, the rest behind ⋮.
                 IconButton(onClick = { aktionen.wegraeumen(gewaehlt, Ziel.ARCHIV) }) {
                     Icon(Symbole.Archiv, contentDescription = "Archivieren")
                 }
                 IconButton(onClick = { aktionen.wegraeumen(gewaehlt, Ziel.PAPIERKORB) }) {
                     Icon(Icons.Filled.Delete, contentDescription = "Löschen")
                 }
+                ReadToggle(zustand, gewaehlt, aktionen)
                 Box {
-                    IconButton(onClick = { schlummern = true }) {
-                        Icon(Symbole.Wecker, contentDescription = "Schlummern")
+                    IconButton(onClick = { mehr = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                    }
+                    Mehrmenue(zustand, mehr, { mehr = false }, aktionen) { was ->
+                        when (was) {
+                            Weiter.SCHLUMMERN -> schlummern = true
+                            Weiter.VERSCHIEBEN -> ordnerWahl = true
+                        }
                     }
                     SchlummerMenue(schlummern, { schlummern = false }) { bis -> aktionen.schlummern(gewaehlt, bis) }
-                }
-                IconButton(onClick = { ordnerWahl = true }) {
-                    Icon(Symbole.Ordner, contentDescription = "Verschieben")
                 }
             }
         },
@@ -100,6 +111,53 @@ internal fun Auswahlleiste(
             },
             dismissButton = { TextButton(onClick = { verwerfen = false }) { Text("Abbrechen") } },
         )
+    }
+}
+
+/** Unread among the chosen: mark them read (open envelope); otherwise mark all unread. */
+@Composable
+private fun ReadToggle(
+    zustand: PostfachZustand,
+    gewaehlt: List<String>,
+    aktionen: PostfachAktionen,
+) {
+    val anyUnread = zustand.zeilen.any { it.threadId in zustand.auswahl && it.ungelesen }
+    IconButton(onClick = { aktionen.markRead(gewaehlt, read = anyUnread) }) {
+        if (anyUnread) {
+            Icon(Icons.Outlined.MailOutline, contentDescription = "Als gelesen markieren")
+        } else {
+            Icon(Icons.Filled.Email, contentDescription = "Als ungelesen markieren")
+        }
+    }
+}
+
+/** What opens from the overflow menu in its own dialog or menu. */
+private enum class Weiter { SCHLUMMERN, VERSCHIEBEN }
+
+@Composable
+private fun Mehrmenue(
+    zustand: PostfachZustand,
+    offen: Boolean,
+    schliessen: () -> Unit,
+    aktionen: PostfachAktionen,
+    weiter: (Weiter) -> Unit,
+) {
+    val zeilen = zustand.zeilen.filter { it.threadId in zustand.auswahl }
+    val gewaehlt = zeilen.map { it.threadId }
+    val allFlagged = zeilen.all { it.markiert }
+    // In the spam folder itself „Als Spam" would move nowhere.
+    val spam = zustand.spamFolder?.takeIf { it.id != zustand.ordnerId }
+    val eintrag = @Composable { text: String, tun: () -> Unit ->
+        DropdownMenuItem(text = { Text(text) }, onClick = {
+            schliessen()
+            tun()
+        })
+    }
+    DropdownMenu(expanded = offen, onDismissRequest = schliessen) {
+        eintrag(if (allFlagged) "Markierung entfernen" else "Markieren") { aktionen.flag(gewaehlt, !allFlagged) }
+        eintrag("Schlummern …") { weiter(Weiter.SCHLUMMERN) }
+        eintrag("Verschieben …") { weiter(Weiter.VERSCHIEBEN) }
+        if (spam != null) eintrag("Als Spam") { aktionen.verschieben(gewaehlt, spam.id) }
     }
 }
 

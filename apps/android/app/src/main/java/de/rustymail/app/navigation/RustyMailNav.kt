@@ -71,11 +71,13 @@ import de.rustymail.kern.Datei
 import de.rustymail.kern.Entwurfsinhalt
 import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Ordnerrolle
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Sortierung
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.ThreadZeile
+import de.rustymail.kern.folderForRole
 import de.rustymail.kern.senderAvatar
 
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
@@ -183,7 +185,13 @@ private fun Postfach(
 ) {
     val postfach =
         viewModel {
-            PostfachViewModel(graph.kern, graph.ereignisse.alle, graph.wache::ordnerZeigen, graph.quittungen.alle)
+            PostfachViewModel(
+                graph.kern,
+                graph.ereignisse.alle,
+                graph.wache::ordnerZeigen,
+                graph.quittungen.alle,
+                spamFolder = { folderForRole(it, Ordnerrolle.SPAM) },
+            )
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
     navigation.eingangWunsch?.let { ziel ->
@@ -265,6 +273,16 @@ private fun Postfach(
                 override fun rueckgaengig(quittung: Quittung) = postfach.umzug.rueckgaengig(quittung)
 
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
+
+                override fun markRead(
+                    threadIds: List<String>,
+                    read: Boolean,
+                ) = postfach.marks.markRead(threadIds, read)
+
+                override fun flag(
+                    threadIds: List<String>,
+                    flagged: Boolean,
+                ) = postfach.marks.flag(threadIds, flagged)
             }
         }
     PostfachScreen(zustand, aktionen) { NeuereFassung(graph) }
