@@ -86,3 +86,22 @@ fn wortzeichen() {
     assert!(!ist_wortzeichen(' '));
     assert!(!ist_wortzeichen(','));
 }
+
+/// #1978: Over a signature or a mail longer than its box, the wheel and the
+/// touchpad scroll the text and not the page around it.
+#[test]
+fn overflowing_text_keeps_the_scroll() {
+    let room = point(px(0.0), px(240.0));
+    let fits = point(px(0.0), px(0.0));
+    let wheel_down = point(px(0.0), px(-60.0));
+    let wheel_up = point(px(0.0), px(60.0));
+    let swipe = point(px(3.0), px(-14.5));
+    let gesture_end = point(px(0.0), px(0.0));
+    for delta in [wheel_down, wheel_up, swipe, gesture_end] {
+        assert!(keeps_scroll(delta, room), "{delta:?}");
+    }
+    // Text that fits leaves the scroll to the page.
+    assert!(!keeps_scroll(wheel_down, fits));
+    // A mostly sideways swipe is not the editor's: it does not scroll sideways.
+    assert!(!keeps_scroll(point(px(-30.0), px(4.0)), room));
+}
