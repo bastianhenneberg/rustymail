@@ -628,17 +628,9 @@ enum T {
     static var snooze: String { NSLocalizedString("snooze", comment: "") }
     /// Schlummern bis
     static var snoozeUntil: String { NSLocalizedString("snooze_until", comment: "") }
-    /// schlummert bis {when}
-    static func snoozedUntil(_ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("snoozed_until", comment: ""), when)
-    }
     /// Schlummert bis {when}
     static func snoozedUntilLabel(_ when: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("snoozed_until_label", comment: ""), when)
-    }
-    /// schlummern bis {when}
-    static func snoozingUntil(_ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("snoozing_until", comment: ""), when)
     }
     /// anderswo
     static var somewhereElse: String { NSLocalizedString("somewhere_else", comment: "") }
@@ -725,10 +717,6 @@ enum T {
     /// {count} Gespräch schlummert bis {when} / {count} Gespräche schlummern bis {when}
     static func threadsSnoozedUntil(_ count: Int, _ when: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("threads_snoozed_until", comment: ""), count, when)
-    }
-    /// {count} Gespräch schlummern bis {when} / {count} Gespräche schlummern bis {when}
-    static func threadsSnoozingUntil(_ count: Int, _ when: String) -> String {
-        String.localizedStringWithFormat(NSLocalizedString("threads_snoozing_until", comment: ""), count, when)
     }
     /// An
     static var toField: String { NSLocalizedString("to_field", comment: "") }

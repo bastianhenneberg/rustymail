@@ -7,6 +7,7 @@ import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.kern.quittung
+import de.rustymail.app.kern.snoozeReceipt
 import de.rustymail.app.kern.umziehen
 import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.wannLesbar
@@ -110,7 +111,7 @@ class GespraechViewModel(
         umziehen { kern ->
             val jetzt = ZonedDateTime.now()
             val wann = wannLesbar(texts, Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
-            quittung(texts, kern.snooze(ordnerId, listOf(threadId), bis), texts.get(R.string.snoozed_until, wann))
+            snoozeReceipt(texts, kern.snooze(ordnerId, listOf(threadId), bis), wann)
         }
 
     /** Die Ordner für „Verschieben nach", mit den Namen wie in der Schublade. */

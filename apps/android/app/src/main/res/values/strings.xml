@@ -311,8 +311,6 @@
     <string name="size_small">Klein</string>
     <string name="snooze">Schlummern</string>
     <string name="snooze_ellipsis">Schlummern …</string>
-    <string name="snoozed_until">schlummert bis %1$s</string>
-    <string name="snoozing_until">schlummern bis %1$s</string>
     <string name="sort_newest_first">Neueste zuerst</string>
     <string name="sort_oldest_first">Älteste zuerst</string>
     <string name="sort_sender">Absender A–Z</string>
@@ -341,6 +339,10 @@
     <plurals name="thread_count">
         <item quantity="one">%1$d Gespräch</item>
         <item quantity="other">%1$d Gespräche</item>
+    </plurals>
+    <plurals name="threads_snoozed_until">
+        <item quantity="one">%1$d Gespräch schlummert bis %2$s</item>
+        <item quantity="other">%1$d Gespräche schlummern bis %2$s</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
     <string name="to_field">An</string>

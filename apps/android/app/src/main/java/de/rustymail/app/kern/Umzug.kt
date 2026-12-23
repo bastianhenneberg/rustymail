@@ -59,9 +59,28 @@ fun quittung(
     texts: Texts,
     verschiebung: MoveReceipt,
     was: String,
-): Quittung {
+): Quittung =
     // Count and what happened, as two entries: „1 Gespräch“ + „archiviert“, „1 conversation“ + „archived“.
-    val satz = "${anzahl(texts, verschiebung.threads.toInt())} $was"
+    receipt(texts, verschiebung, "${anzahl(texts, verschiebung.threads.toInt())} $was")
+
+/**
+ * „1 Gespräch schlummert bis …“, „3 Gespräche schlummern bis …“: one entry,
+ * because the verb follows the number.
+ */
+fun snoozeReceipt(
+    texts: Texts,
+    verschiebung: MoveReceipt,
+    wann: String,
+): Quittung {
+    val count = verschiebung.threads.toInt()
+    return receipt(texts, verschiebung, texts.plural(R.plurals.threads_snoozed_until, count, count, wann))
+}
+
+private fun receipt(
+    texts: Texts,
+    verschiebung: MoveReceipt,
+    satz: String,
+): Quittung {
     val ohne = verschiebung.withoutId.toInt()
     return when {
         verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_cannot_undo, satz), null)

@@ -41,6 +41,8 @@ struct TextsCompleteTests {
     @Test func pluralWithTwoPlaceholders() throws {
         #expect(T.threadsMovedTo(1, "Rechnungen") == "1 Gespräch verschoben nach Rechnungen")
         #expect(T.threadsMovedTo(3, "Rechnungen") == "3 Gespräche verschoben nach Rechnungen")
+        #expect(T.threadsSnoozedUntil(1, "morgen") == "1 Gespräch schlummert bis morgen")
+        #expect(T.threadsSnoozedUntil(3, "morgen") == "3 Gespräche schlummern bis morgen")
         #expect(T.receiptSomeStay("3 Gespräche archiviert", 1) == "3 Gespräche archiviert — 1 davon ohne Message-ID, die bleiben")
         let english = try #require(Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)))
         let format = english.localizedString(forKey: "threads_moved_to", value: nil, table: nil)

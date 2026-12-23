@@ -74,16 +74,13 @@ de = "Schlummern bis"
 en = "Snooze until"
 on = ["desktop", "ios"]
 
-[snoozing_until]
-de = "schlummern bis {when}"
-en = "snooze until {when}"
+[threads_snoozed_until]
+de.one = "{count:n} Gespräch schlummert bis {when}"
+de.other = "{count:n} Gespräche schlummern bis {when}"
+en.one = "{count:n} conversation snoozed until {when}"
+en.other = "{count:n} conversations snoozed until {when}"
 on = ["android", "ios"]
-note = "Undo bar after snoozing."
-
-[snoozed_until]
-de = "schlummert bis {when}"
-en = "snoozed until {when}"
-on = ["android", "ios"]
+note = "Undo bar after snoozing, from the list or in an open conversation."
 
 [until]
 de = "bis {when}"

@@ -119,20 +119,6 @@ de.other = "{count:n} Gespräche verschoben nach {folder}"
 en.one = "{count:n} conversation moved to {folder}"
 en.other = "{count:n} conversations moved to {folder}"
 
-[threads_snoozing_until]
-de.one = "{count:n} Gespräch schlummern bis {when}"
-de.other = "{count:n} Gespräche schlummern bis {when}"
-en.one = "{count:n} conversation snoozed until {when}"
-en.other = "{count:n} conversations snoozed until {when}"
-note = "After snoozing from the list. The German \"one\" form is what the app always said."
-
-[threads_snoozed_until]
-de.one = "{count:n} Gespräch schlummert bis {when}"
-de.other = "{count:n} Gespräche schlummern bis {when}"
-en.one = "{count:n} conversation snoozed until {when}"
-en.other = "{count:n} conversations snoozed until {when}"
-note = "After snoozing an open conversation (always one)."
-
 [receipt_not_undoable]
 de = "{sentence} — nicht zurücknehmbar (ohne Message-ID)"
 en = "{sentence} — cannot be undone (no Message-ID)"

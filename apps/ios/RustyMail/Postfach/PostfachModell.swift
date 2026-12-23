@@ -317,7 +317,7 @@ final class PostfachModell {
     func schlummern(_ threadIds: [String], bis: Int64) async {
         let wann = wannLesbar(bis: Date(millisekunden: bis), jetzt: .now)
         await umziehen(threadIds) { kern, ordnerId in
-            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis)) { T.threadsSnoozingUntil($0, wann) }
+            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis)) { T.threadsSnoozedUntil($0, wann) }
         }
     }
 

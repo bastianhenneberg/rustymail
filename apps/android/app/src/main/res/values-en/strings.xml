@@ -311,8 +311,6 @@
     <string name="size_small">Small</string>
     <string name="snooze">Snooze</string>
     <string name="snooze_ellipsis">Snooze …</string>
-    <string name="snoozed_until">snoozed until %1$s</string>
-    <string name="snoozing_until">snooze until %1$s</string>
     <string name="sort_newest_first">Newest first</string>
     <string name="sort_oldest_first">Oldest first</string>
     <string name="sort_sender">Sender A–Z</string>
@@ -341,6 +339,10 @@
     <plurals name="thread_count">
         <item quantity="one">%1$d conversation</item>
         <item quantity="other">%1$d conversations</item>
+    </plurals>
+    <plurals name="threads_snoozed_until">
+        <item quantity="one">%1$d conversation snoozed until %2$s</item>
+        <item quantity="other">%1$d conversations snoozed until %2$s</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
     <string name="to_field">To</string>

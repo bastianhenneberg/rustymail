@@ -4833,23 +4833,6 @@
         }
       }
     },
-    "snoozed_until" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "schlummert bis %1$@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "snoozed until %1$@"
-          }
-        }
-      }
-    },
     "snoozed_until_label" : {
       "comment" : "Under the subject of a snoozed row. {when} is e.g. \"morgen 08:00\".",
       "extractionState" : "manual",
@@ -4864,24 +4847,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Snoozed until %1$@"
-          }
-        }
-      }
-    },
-    "snoozing_until" : {
-      "comment" : "Undo bar after snoozing.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "schlummern bis %1$@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "snooze until %1$@"
           }
         }
       }
@@ -5535,7 +5500,7 @@
       }
     },
     "threads_snoozed_until" : {
-      "comment" : "After snoozing an open conversation (always one).",
+      "comment" : "Undo bar after snoozing, from the list or in an open conversation.",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
@@ -5545,48 +5510,6 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%1$lld Gespräch schlummert bis %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$lld Gespräche schlummern bis %2$@"
-                }
-              }
-            }
-          }
-        },
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$lld conversation snoozed until %2$@"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$lld conversations snoozed until %2$@"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "threads_snoozing_until" : {
-      "comment" : "After snoozing from the list. The German \"one\" form is what the app always said.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%1$lld Gespräch schlummern bis %2$@"
                 }
               },
               "other" : {
