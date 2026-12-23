@@ -133,7 +133,7 @@ struct SummaryCard: View {
                         Spacer(minLength: 8)
                         closeButton
                     }
-                    Text(text)
+                    Text(summaryText(text))
                         .foregroundStyle(farben.text)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -189,4 +189,19 @@ struct SummaryCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
     }
+}
+
+/// The model's answer as it reads: models write inline Markdown (`**bold**`),
+/// which would otherwise stand there as stars. Only inline marks, line breaks
+/// kept; links stay plain text (they are not tappable here); anything that does
+/// not parse is shown as it came.
+func summaryText(_ text: String) -> AttributedString {
+    var shown = (try? AttributedString(
+        markdown: text,
+        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    )) ?? AttributedString(text)
+    for run in shown.runs where run.link != nil {
+        shown[run.range].link = nil
+    }
+    return shown
 }

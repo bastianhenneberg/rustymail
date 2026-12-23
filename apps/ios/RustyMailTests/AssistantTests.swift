@@ -123,4 +123,14 @@ struct AssistantTests {
         await model.load()
         #expect(model.state == .done(text: "Schon da.", origin: "von Ollama llama3.1:8b"))
     }
+
+    /// Stars around a word make it bold instead of standing there; the line
+    /// breaks of a list stay.
+    @Test func summaryReadsWithoutMarkdownStars() {
+        let shown = summaryText("1. **Mauer**: entfällt.\n2. Beginn im Februar.")
+        #expect(String(shown.characters) == "1. Mauer: entfällt.\n2. Beginn im Februar.")
+        let bold = shown.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        #expect(bold)
+        #expect(String(summaryText("ohne Zeichen").characters) == "ohne Zeichen")
+    }
 }
