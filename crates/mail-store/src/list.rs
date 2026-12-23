@@ -1,15 +1,15 @@
-//! Die Gesprächsliste eines Ordners: filtern, ordnen, blättern (#11664).
+//! The thread list of a folder: filter, sort, page (#11664).
 //!
-//! Gefiltert wird das **Gespräch**, nicht die Nachricht: „Ungelesen" zeigt
-//! jedes mit mindestens einer ungelesenen, mit seiner vollen Anzahl. Und
-//! gefiltert wird vor dem `LIMIT` — sonst käme eine halbe Seite heraus, oder
-//! eine leere, obwohl weiter hinten noch etwas liegt.
+//! The filter applies to the **thread**, not the message: "Unread" shows every
+//! thread with at least one unread message, with its full count. And the filter
+//! runs before the `LIMIT`, otherwise a half page would come out, or an empty
+//! one, although there is more further back.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store, ThreadRow};
 
-/// Welche Gespräche die Liste zeigt.
+/// Which threads the list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ListFilter {
     #[default]
@@ -19,7 +19,7 @@ pub enum ListFilter {
     HasAttachment,
 }
 
-/// Nach der Zeit der jüngsten Nachricht.
+/// By the time of the newest message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeOrder {
     #[default]
@@ -27,33 +27,33 @@ pub enum TimeOrder {
     OldestFirst,
 }
 
-/// Die letzte Zeile der vorigen Seite. Das Gespräch gehört dazu: Zwei mit
-/// derselben Sekunde an der Seitengrenze, und das zweite käme sonst nie.
+/// The last row of the previous page. The thread is part of it: with two in the
+/// same second at the page boundary, the second would otherwise never come.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListCursor {
     pub last_message_at: i64,
     pub thread_key: String,
 }
 
-/// Was die Reihenfolge nach Absender braucht, je Nachricht.
+/// What sorting by sender needs, per message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderInfo {
     pub thread_key: String,
     pub from_name: Option<String>,
     pub from_address: String,
-    /// An und Kopie als JSON (siehe `schema/011_empfaenger.sql`).
+    /// To and Cc as JSON (see `schema/011_empfaenger.sql`).
     pub recipients: Option<String>,
 }
 
 impl Store {
-    /// Eine Seite der Gesprächsliste nach der Zeit.
+    /// One page of the thread list, by time.
     ///
-    /// Kein OFFSET — zwischen zwei Seiten kann Post eintreffen, und dann
-    /// überspringt OFFSET genau so viele Zeilen, wie dazugekommen sind.
+    /// No OFFSET: mail can arrive between two pages, and then OFFSET skips
+    /// exactly as many rows as were added.
     ///
-    /// `behalten` ist ein Gespräch, das auch dann dabei ist, wenn es dem
-    /// Filter nicht mehr entspricht: das offene. Es wird beim Öffnen gelesen
-    /// und verschwände sonst aus „Ungelesen", während man es liest.
+    /// `keep` is a thread that is included even when it no longer matches the
+    /// filter: the open one. It is marked seen when opened and would otherwise
+    /// vanish from "Unread" while it is being read.
     pub fn thread_page(
         &self,
         folder_id: &str,
@@ -68,11 +68,10 @@ impl Store {
         Ok(rows)
     }
 
-    /// Wie viele Nachrichten das Gespräch in der Leseansicht hat: die des
-    /// Ordners und die eigenen Antworten aus `gesendet` (#11760). Dieselbe
-    /// Nachricht in beiden (Kopie an sich selbst) zählt einmal, wie in
-    /// `Kern::gespraech`. Ohne das stünde in der Liste „3“, und geöffnet
-    /// wären es sechs.
+    /// How many messages the thread has in the reading view: those of the
+    /// folder and one's own replies from `sent` (#11760). The same message in
+    /// both (a copy to oneself) counts once, as in `Kern::gespraech`. Without
+    /// this the list would say "3", and opened it would be six.
     pub fn thread_message_count(
         &self,
         folder_id: &str,
@@ -88,16 +87,16 @@ impl Store {
         Ok(count)
     }
 
-    /// Alle Gespräche eines Ordners, neueste zuerst, noch ohne Betreff. Für
-    /// eine Reihenfolge, die SQL nicht kennt: Den Betreff braucht nur die
-    /// Seite, die am Ende gezeigt wird (`betreffe_eintragen`).
+    /// All threads of a folder, newest first, still without subject. For an
+    /// order SQL does not know: only the page shown in the end needs the
+    /// subject (`fill_in_subjects`).
     pub fn threads_without_subject(
         &self,
         folder_id: &str,
         filter: ListFilter,
         keep: Option<&str>,
     ) -> Result<Vec<ThreadRow>> {
-        // -1: ohne Grenze.
+        // -1: no limit.
         self.groups(folder_id, filter, TimeOrder::NewestFirst, None, keep, -1)
     }
 
@@ -121,10 +120,10 @@ impl Store {
             TimeOrder::OldestFirst => (">", "ASC"),
         };
         let mut query = self.connection().prepare_cached(&format!(
-            // `letzte` ist das Spätere von jüngster Mail und Wiederkehr aus
-            // dem Schlummern: Ein Umzug behält das Datum der Mail, und ein
-            // geweckter Vorgang soll oben stehen, nicht auf dem Platz von
-            // vor drei Wochen. Die Blättermarke rechnet mit demselben Wert.
+            // `letzte` is the later of the newest mail and the return from
+            // snooze: a move keeps the mail's date, and a woken matter should be
+            // at the top, not where it was three weeks ago. The page cursor
+            // uses the same value.
             "SELECT n.thread_schluessel,
                     max(max(n.gesendet_am), coalesce(max(s.geweckt_am), 0)) AS letzte,
                     count(*)                                        AS anzahl,
@@ -176,14 +175,14 @@ impl Store {
         Ok(rows)
     }
 
-    /// Der Betreff kommt aus der NEUESTEN Nachricht des Gesprächs, nicht aus
-    /// der ältesten: Wird ein Vorgang umbenannt („Re: Angebot" → „Auftrag
-    /// 1147"), soll die Liste den neuen Namen zeigen.
+    /// The subject comes from the NEWEST message of the thread, not the
+    /// oldest: when a matter is renamed ("Re: Angebot" → "Auftrag 1147"), the
+    /// list should show the new name.
     pub fn fill_in_subjects(&self, folder_id: &str, rows: &mut [ThreadRow]) -> Result<()> {
-        // `+`: Über das Gespräch sind es eine Handvoll Zeilen. Sonst nimmt
-        // SQLite den Ordner nach Zeit und läuft ihn von der neuesten Mail her
-        // ab — bei „Älteste zuerst" je Zeile fast ganz (20 000 Mails: 163 ms
-        // statt der Zeit der Liste selbst).
+        // `+`: via the thread it is a handful of rows. Otherwise SQLite takes
+        // the folder by time and walks it from the newest mail; with "Oldest
+        // first" almost entirely, per row (20 000 mails: 163 ms instead of the
+        // time of the list itself).
         let mut query = self.connection().prepare_cached(
             "SELECT betreff FROM nachrichten
              WHERE +ordner_id = ?1 AND thread_schluessel = ?2
@@ -198,9 +197,8 @@ impl Store {
         Ok(())
     }
 
-    /// Absender und Empfänger aller Nachrichten eines Ordners, neueste
-    /// zuerst. In einem Zug statt je Gespräch: Für die Reihenfolge nach
-    /// Absender braucht es jedes.
+    /// Sender and recipients of all messages of a folder, newest first. In one
+    /// go instead of per thread: sorting by sender needs every one.
     pub fn sender_infos(&self, folder_id: &str) -> Result<Vec<SenderInfo>> {
         let rows = self
             .connection()
@@ -220,11 +218,11 @@ impl Store {
         Ok(rows)
     }
 
-    /// Ob beim Server ältere Mails liegen können, die nicht im Bestand sind:
-    /// Der erste Abgleich holt nur die neuesten `fenster`. Hat ein Abgleich
-    /// oder das Nachholen das Ende erreicht, steht es fest (`vollstaendig`).
-    /// Sonst nennt IMAP die Anzahl beim Server; wo sie fehlt (JMAP), gilt ein
-    /// volles Fenster als Zeichen dafür.
+    /// Whether the server may hold older mail that is not stored here: the
+    /// first sync only fetches the newest `window`. Once a sync or the backfill
+    /// has reached the end, it is settled (`vollstaendig`). Otherwise IMAP
+    /// gives the count at the server; where it is missing (JMAP), a full window
+    /// counts as a sign of it.
     pub fn may_have_older(&self, folder_id: &str, window: u32) -> Result<bool> {
         let (complete, server, here): (Option<bool>, Option<u32>, u32) =
             self.connection().query_row(
@@ -242,7 +240,7 @@ impl Store {
         })
     }
 
-    /// Die gemerkte Sortierung eines Ordners (`schema/013_sortierung.sql`).
+    /// The saved sort order of a folder (`schema/013_sortierung.sql`).
     pub fn sort_order(&self, folder_id: &str) -> Result<Option<String>> {
         Ok(self
             .connection()
@@ -255,7 +253,7 @@ impl Store {
             .flatten())
     }
 
-    /// Merkt sie. Der Ordner muss angelegt sein (`ordner_sichern`).
+    /// Saves it. The folder must exist (`save_folder`).
     pub fn save_sort_order(&self, folder_id: &str, sort_order: &str) -> Result<()> {
         self.connection().execute(
             "UPDATE ordner SET sortierung = ?2 WHERE id = ?1",

@@ -1,42 +1,42 @@
-//! Die Volltextsuche über den eigenen Bestand.
+//! Full-text search over the locally stored mail.
 //!
-//! Zwei Regeln bestimmen alles hier:
+//! Two rules decide everything here:
 //!
-//! 1. **Index und Eingabe gehen durch dieselbe Funktion** ([`suchform`]).
-//!    Auf dem Handy tippt kaum jemand Umlaute, und in den Mails stehen beide
-//!    Schreibweisen: „Grüße", „Gruesse", „Grusse" müssen einander finden.
-//!    Wer nur eine Seite normalisiert, verschiebt das Problem.
-//! 2. **Die Eingabe erreicht `MATCH` nie roh.** FTS5 hat eine eigene
-//!    Abfragesprache — `"`, `-`, `*`, `NEAR`, `OR`, Spaltenfilter. Ein
-//!    Anführungszeichen im Suchfeld wäre sonst ein Syntaxfehler, ein
-//!    `betreff:` ein Filter, den niemand wollte. Die Eingabe wird in Wörter
-//!    zerlegt, und jedes Wort geht als Zeichenkette mit Präfix-Stern hinein.
+//! 1. **Index and input go through the same function** ([`search_form`]).
+//!    Hardly anyone types umlauts on a phone, and mails contain both
+//!    spellings: "Grüße", "Gruesse", "Grusse" must find each other. Whoever
+//!    normalizes only one side just moves the problem.
+//! 2. **The input never reaches `MATCH` raw.** FTS5 has its own query
+//!    language: `"`, `-`, `*`, `NEAR`, `OR`, column filters. A quote in the
+//!    search field would otherwise be a syntax error, a `betreff:` a filter
+//!    nobody wanted. The input is split into words, and every word goes in as
+//!    a string with a prefix star.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
 
-/// Höchstens so viele Wörter aus einer Eingabe. Wer einen ganzen Absatz ins
-/// Suchfeld kopiert, sucht nicht, und jedes Wort ist ein eigener Indexlauf.
+/// At most this many words from one input. Whoever pastes a whole paragraph
+/// into the search field is not searching, and every word is its own index run.
 const MAX_TERMS: usize = 8;
 
-/// Die Suchform eines Textes: kleingeschrieben, deutsche Ersatzschreibung
-/// und Umlaut auf denselben Vokal gefaltet, Akzente weg.
+/// The search form of a text: lowercased, German transliteration and umlaut
+/// folded to the same vowel, accents removed.
 ///
-/// - „ä", „ae" → „a"; „ö", „oe" → „o"; „ü", „ue" → „u"; „ß" → „ss".
-///   So finden sich „Grüße", „Gruesse" und „Grusse" gegenseitig — die
-///   Faltung auf den nackten Vokal ist die einzige, die alle drei trifft.
-///   „ä" → „ae" (die übliche Richtung) fände „grusse" nicht.
-/// - Zerlegte Zeichen (a + U+0308, aus macOS-Dateinamen und PDFs) verlieren
-///   ihr Zeichen hier und nicht erst im Tokenizer: Sonst bliebe „u" + U+0308
-///   + „e" ein „ue", das die Faltung nicht mehr sieht.
-/// - Übrige Akzente (é, ç, ñ) im vorzerlegten Zustand nimmt danach der
-///   Tokenizer (`remove_diacritics 2`).
+/// - "ä", "ae" → "a"; "ö", "oe" → "o"; "ü", "ue" → "u"; "ß" → "ss".
+///   This way "Grüße", "Gruesse" and "Grusse" find each other: folding to the
+///   bare vowel is the only one that matches all three. "ä" → "ae" (the usual
+///   direction) would not find "grusse".
+/// - Decomposed characters (a + U+0308, from macOS file names and PDFs) lose
+///   their mark here and not only in the tokenizer: otherwise "u" + U+0308
+///   + "e" would stay a "ue" that the folding no longer sees.
+/// - Remaining accents (é, ç, ñ) in precomposed form are then removed by the
+///   tokenizer (`remove_diacritics 2`).
 ///
-/// Der Preis: Wörter mit einem echten „ae/oe/ue" falten mit („Michael" →
-/// „michal", „Poet" → „pot"). Das trifft Index und Eingabe gleich und kostet
-/// höchstens einen überzähligen Treffer — eine Suche, die „grusse" nicht
-/// findet, kostet die gesuchte Mail.
+/// The price: words with a genuine "ae/oe/ue" get folded too ("Michael" →
+/// "michal", "Poet" → "pot"). That affects index and input alike and costs at
+/// most a surplus hit; a search that does not find "grusse" costs the mail
+/// one is looking for.
 pub fn search_form(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -65,11 +65,11 @@ pub fn search_form(text: &str) -> String {
     result
 }
 
-/// Die Wörter einer Eingabe in Suchform, in Reihenfolge, ohne Doppelte.
+/// The words of an input in search form, in order, without duplicates.
 ///
-/// Ein Wort ist, was der Tokenizer `unicode61` auch als Wort sieht:
-/// Buchstaben und Ziffern. Alles andere trennt — und fällt damit weg, auch
-/// jedes Zeichen mit Bedeutung in der FTS5-Abfragesprache.
+/// A word is what the `unicode61` tokenizer also sees as a word: letters and
+/// digits. Everything else separates, and so drops out, including every
+/// character with a meaning in the FTS5 query language.
 pub fn search_terms(input: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for term in search_form(input).split(|ch: char| !ch.is_alphanumeric()) {
@@ -84,19 +84,18 @@ pub fn search_terms(input: &str) -> Vec<String> {
     terms
 }
 
-/// Der FTS5-Ausdruck für eine Eingabe: jedes Wort als Präfix, alle müssen
-/// vorkommen, gleich in welcher Spalte und Reihenfolge. `None`, wenn kein
-/// Wort übrig bleibt — dann gibt es nichts zu suchen, und eine leere
-/// Abfrage an FTS5 wäre ein Fehler.
+/// The FTS5 expression for an input: every word as a prefix, all must occur,
+/// in any column and order. `None` if no word is left: then there is nothing
+/// to search, and an empty query to FTS5 would be an error.
 pub fn expression(input: &str) -> Option<String> {
     let terms = search_terms(input);
     if terms.is_empty() {
         return None;
     }
-    // In Anführungszeichen ist ein Wort eine Zeichenkette und nie ein
-    // Schlüsselwort (`OR`, `NOT`, `NEAR`). Ein `"` kann nach `suchwoerter`
-    // nicht mehr darin stehen; verdoppelt wird trotzdem, damit diese Zeile
-    // nicht von der Zerlegung oben abhängt.
+    // In quotes a word is a string and never a keyword (`OR`, `NOT`,
+    // `NEAR`). After `search_terms` a `"` can no longer be in it; it is
+    // doubled anyway so that this line does not depend on the splitting
+    // above.
     Some(
         terms
             .iter()
@@ -106,23 +105,22 @@ pub fn expression(input: &str) -> Option<String> {
     )
 }
 
-/// Ein Treffer: ein Gespräch in einem Ordner, mit der neuesten passenden
-/// Nachricht darin. Liegt dasselbe Gespräch in zwei Ordnern (Eingang und
-/// Gesendet), sind das zwei Treffer — geöffnet wird ein Gespräch immer in
-/// einem Ordner.
+/// A hit: a thread in a folder, with the newest matching message in it. If
+/// the same thread is in two folders (Inbox and Sent), those are two hits: a
+/// thread is always opened in one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchRow {
     pub folder_id: String,
     pub folder_path: String,
     pub thread_key: String,
-    /// Die neueste Nachricht des Gesprächs, auf die die Suche passt.
+    /// The newest message of the thread that the search matches.
     pub local_id: String,
-    /// Betreff dieser Nachricht — nicht der neueste des Gesprächs: Er soll
-    /// zeigen, WARUM das Gespräch gefunden wurde.
+    /// Subject of this message, not the newest one of the thread: it should
+    /// show WHY the thread was found.
     pub subject: String,
-    /// Ihr Text, wie er abgelegt ist; `None` ohne geholten Körper.
+    /// Its text as stored; `None` without a fetched body.
     pub text: Option<String>,
-    /// Ihr HTML, falls es keinen Textteil gibt.
+    /// Its HTML, if there is no text part.
     pub html: Option<String>,
     pub participants: Vec<String>,
     pub last_message_at: i64,
@@ -133,13 +131,13 @@ pub struct SearchRow {
 }
 
 impl Store {
-    /// Trägt die Kopfzeilen von höchstens `anzahl` Nachrichten ohne
-    /// Suchzeile ein, neueste zuerst, und sagt, wie viele es waren.
+    /// Fills in the headers of at most `count` messages without a search row,
+    /// newest first, and says how many there were.
     ///
-    /// Für den Bestand von vor Fassung 5, in der es die Suchzeilen nicht gab,
-    /// und für alles, was an `nachrichten_schreiben` vorbei hineingekommen
-    /// ist. In Stapeln, jeder für sich festgeschrieben: Wird die App
-    /// mittendrin beendet, fehlt beim nächsten Mal nur der Rest.
+    /// For data from before version 5, which had no search rows, and for
+    /// everything that got in past `write_messages`. In batches, each one
+    /// committed on its own: if the app is closed halfway, only the rest is
+    /// missing next time.
     pub fn fill_in_search_headers(&mut self, count: u32) -> Result<usize> {
         let missing: Vec<(String, String, Option<String>, String)> = {
             let mut query = self.connection().prepare(
@@ -171,15 +169,15 @@ impl Store {
             }
         }
         tx.commit()?;
-        tracing::info!(count = missing.len(), "Suche: Kopfzeilen nachgetragen");
+        tracing::info!(count = missing.len(), "search: headers filled in");
         Ok(missing.len())
     }
 
-    /// Empfänger und Text einer Nachricht in den Index. `an` und `text` im
-    /// Klartext — die Suchform rechnet diese Funktion selbst.
+    /// Puts recipients and text of a message into the index. `to` and `text`
+    /// in plain text: this function computes the search form itself.
     ///
-    /// Fehlt die Suchzeile (die Nachricht ist inzwischen weg), passiert
-    /// nichts: Ein Körper, der nach dem Löschen eintrifft, ist kein Fehler.
+    /// If the search row is missing (the message is gone by now), nothing
+    /// happens: a body that arrives after deletion is not an error.
     pub fn set_search_body(&self, local_id: &str, to: &str, text: &str) -> Result<()> {
         self.connection().execute(
             "UPDATE suchtext SET an = ?2, text = ?3 WHERE nachricht_id = ?1",
@@ -188,10 +186,10 @@ impl Store {
         Ok(())
     }
 
-    /// Nachrichten, deren Körper geholt ist, deren Text aber noch nicht im
-    /// Index steht — mit ihrer Rohfassung, aus der der Kern ihn gewinnt.
-    /// Für den einmaligen Nachbau auf Geräten mit Bestand von vor Fassung 5,
-    /// und als Netz für einen Absturz zwischen Körper und Index.
+    /// Messages whose body is fetched but whose text is not in the index yet,
+    /// with their raw message from which the core extracts it. For the one-off
+    /// rebuild on devices with data from before version 5, and as a safety net
+    /// for a crash between body and index.
     pub fn bodies_pending_search(&self, count: u32) -> Result<Vec<(String, Vec<u8>)>> {
         let mut query = self.connection().prepare(
             "SELECT n.id, k.roh FROM nachrichten n
@@ -207,9 +205,9 @@ impl Store {
         Ok(rows)
     }
 
-    /// Markiert eine Nachricht als „Körper im Index", ohne Text — für eine
-    /// Rohfassung, die sich nicht zerlegen lässt. Sonst stünde sie bei jedem
-    /// Nachbau wieder vorne an.
+    /// Marks a message as "body in index", without text, for a raw message
+    /// that cannot be parsed. Otherwise it would be first in line again at
+    /// every rebuild.
     pub fn set_search_without_body(&self, local_id: &str) -> Result<()> {
         self.connection().execute(
             "UPDATE suchtext SET an = coalesce(an, ''), text = '' WHERE nachricht_id = ?1",
@@ -218,9 +216,9 @@ impl Store {
         Ok(())
     }
 
-    /// Sucht in allen Ordnern eines Kontos. Neueste Treffer zuerst.
+    /// Searches all folders of an account. Newest hits first.
     ///
-    /// Eine leere oder wortlose Eingabe liefert nichts, keinen Fehler.
+    /// An empty input or one without words returns nothing, not an error.
     pub fn search_messages(
         &self,
         account_id: &str,
@@ -230,15 +228,15 @@ impl Store {
         self.search_messages_with(account_id, input, count, &[])
     }
 
-    /// Wie [`Speicher::suchen`], und dazu die Gespräche der Nachrichten
-    /// `dazu` — die Funde einer Suche beim Server. Die erscheinen auch dann,
-    /// wenn der eigene Index sie nicht trifft: Ihr Körper ist vielleicht nicht
-    /// geholt, und der Server sucht Teilzeichenketten, wo der Index Wortanfänge
-    /// sucht. So gibt es EINE Trefferliste, gleich woher der Treffer kommt.
+    /// Like [`Store::search_messages`], plus the threads of the messages in
+    /// `extra`: the hits of a search at the server. They appear even when the
+    /// local index does not match them: their body may not be fetched, and the
+    /// server searches substrings where the index searches word starts. So
+    /// there is ONE hit list, wherever a hit comes from.
     ///
-    /// `anzahl` begrenzt nur die Treffer des Index; die Funde kommen alle
-    /// dazu — sonst fielen ältere Funde hinter neuere lokale Treffer zurück,
-    /// und die Suche beim Server hätte scheinbar nichts gebracht.
+    /// `count` limits only the index hits; the server hits are all added.
+    /// Otherwise older server hits would drop behind newer local hits, and the
+    /// search at the server would seem to have achieved nothing.
     pub fn search_messages_with(
         &self,
         account_id: &str,
@@ -263,8 +261,8 @@ impl Store {
                 else {
                     continue;
                 };
-                // Je Ordner und Gespräch eine Zeile; den Betreff trägt die
-                // neueste passende Nachricht.
+                // One row per folder and thread; the newest matching message
+                // carries the subject.
                 match groups.iter_mut().find(|existing| {
                     existing.folder_id == group.folder_id && existing.thread_key == group.thread_key
                 }) {
@@ -278,23 +276,23 @@ impl Store {
         self.rows_for(groups)
     }
 
-    /// Die Gespräche, die der Index für `ausdruck` trifft, neueste zuerst.
+    /// The threads the index matches for `expression`, newest first.
     fn groups_in_index(
         &self,
         account_id: &str,
         expression: &str,
         count: u32,
     ) -> Result<Vec<Group>> {
-        // Erst die Gespräche, dann ihre Kennzahlen. Gruppiert wird je Ordner
-        // UND Gespräch; die neueste passende Nachricht trägt den Betreff.
-        // Die Verbindung mit `nachrichten` ist zugleich der Riegel gegen
-        // Geistertreffer: Was dort fehlt, erscheint nicht.
+        // First the threads, then their figures. Grouping is per folder AND
+        // thread; the newest matching message carries the subject. The join
+        // with `nachrichten` is also the bolt against ghost hits: what is
+        // missing there does not appear.
         let mut query = self.connection().prepare(
-            // `id` neben `max(gesendet_am)`: SQLite nimmt eine nackte Spalte
-            // aus der Zeile, die das max() liefert — die neueste passende
-            // Nachricht, ohne die Treffer je Gruppe ein zweites Mal zu
-            // suchen. (Eine Unterabfrage auf die CTE an dieser Stelle hat
-            // den FTS-Lauf je Gruppe wiederholt: 400 ms statt 10.)
+            // `id` next to `max(gesendet_am)`: SQLite takes a bare column from
+            // the row that max() returns, i.e. the newest matching message,
+            // without searching the hits of each group a second time. (A
+            // subquery on the CTE at this point repeated the FTS run per
+            // group: 400 ms instead of 10.)
             "WITH passend AS MATERIALIZED (SELECT rowid AS zeile FROM suche WHERE suche MATCH ?1)
              SELECT n.ordner_id, o.pfad, n.thread_schluessel, n.id, max(n.gesendet_am) AS juengster
              FROM passend p
@@ -315,11 +313,11 @@ impl Store {
         Ok(groups)
     }
 
-    /// Die Kennzahlen und die passende Nachricht je Gespräch.
+    /// The figures and the matching message per thread.
     fn rows_for(&self, groups: Vec<Group>) -> Result<Vec<SearchRow>> {
-        // `+ordner_id`: Ohne das wählt SQLite den Index über Ordner und Zeit
-        // und läuft den ganzen Ordner ab — bei 50 Treffern 50-mal. Über das
-        // Gespräch sind es eine Handvoll Zeilen.
+        // `+ordner_id`: without it SQLite picks the index on folder and time
+        // and walks the whole folder, 50 times for 50 hits. Via the thread it
+        // is a handful of rows.
         let mut stats = self.connection().prepare_cached(
             "SELECT max(gesendet_am),
                     count(*),
@@ -389,12 +387,12 @@ impl Store {
     }
 }
 
-/// Ein getroffenes Gespräch in einem Ordner, vor den Kennzahlen.
+/// A matched thread in a folder, before the figures.
 struct Group {
     folder_id: String,
     folder_path: String,
     thread_key: String,
-    /// Die neueste passende Nachricht.
+    /// The newest matching message.
     local_id: String,
     newest_at: i64,
 }
@@ -411,7 +409,7 @@ impl Group {
     }
 }
 
-/// Die Suchform des Absenders: Name und Adresse, damit beide finden.
+/// The search form of the sender: name and address, so that both find it.
 pub(crate) fn search_form_of(name: Option<&str>, address: &str) -> String {
     match name {
         Some(name) if !name.trim().is_empty() => search_form(&format!("{name} {address}")),
@@ -432,7 +430,7 @@ mod tests {
         assert_eq!(search_form("MÜLLER"), "muller");
         assert_eq!(search_form("Göttingen"), search_form("goettingen"));
         assert_eq!(search_form("Bäckerei"), search_form("baeckerei"));
-        // Zerlegt: u + U+0308.
+        // Decomposed: u + U+0308.
         assert_eq!(search_form("Gru\u{0308}sse"), "grusse");
         assert_eq!(search_form("Gru\u{0308}e"), search_form("grü"));
     }
@@ -445,7 +443,7 @@ mod tests {
             expression("Angebot \"Müller\" -NOT betreff:x*").as_deref(),
             Some("\"angebot\"* \"muller\"* \"not\"* \"betreff\"* \"x\"*")
         );
-        assert_eq!(search_terms("a a b A").len(), 2, "Doppelte fallen weg");
+        assert_eq!(search_terms("a a b A").len(), 2, "duplicates are dropped");
         assert_eq!(
             search_terms(
                 &"wort "
@@ -460,7 +458,7 @@ mod tests {
     }
 
     fn store() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         for account in ["k1", "k2"] {
             store
                 .write_account(&AccountRow {
@@ -474,18 +472,18 @@ mod tests {
                     health: None,
                     sender_name: None,
                 })
-                .expect("Konto");
+                .expect("account");
             for path in ["INBOX", "Archiv"] {
                 store
                     .save_folder(&format!("{account}/{path}"), account, path, '/')
-                    .expect("Ordner");
+                    .expect("folder");
             }
         }
         store
     }
 
     fn row(folder: &str, remote_id: &str, thread: &str, subject: &str, at: i64) -> MessageRow {
-        let account = folder.split('/').next().expect("Konto").to_owned();
+        let account = folder.split('/').next().expect("account").to_owned();
         MessageRow {
             id: format!("{folder}/{remote_id}"),
             account_id: account,
@@ -510,7 +508,7 @@ mod tests {
     fn hits(store: &Store, account: &str, input: &str) -> Vec<String> {
         store
             .search_messages(account, input, 50)
-            .expect("suchen")
+            .expect("search")
             .into_iter()
             .map(|row| row.local_id)
             .collect()
@@ -521,17 +519,17 @@ mod tests {
         let mut store = store();
         store
             .write_messages(&[
-                // Lokal gefunden, neu.
+                // Found locally, new.
                 row("k1/INBOX", "1", "t1", "Rechnung Dezember", 9_000),
-                // Der Server hat „rechnung" mitten im Wort gefunden — der
-                // Index sucht Wortanfänge und trifft es nicht.
+                // The server found "rechnung" in the middle of a word; the
+                // index searches word starts and does not match it.
                 row("k1/Archiv", "7", "t7", "Sammelrechnung 2019", 1_000),
-                // Im selben Gespräch wie 1, älter: keine zweite Zeile.
+                // In the same thread as 1, older: no second row.
                 row("k1/INBOX", "2", "t1", "Rechnung Dezember", 5_000),
-                // Fremdes Konto: auch als „Fund" nie dabei.
+                // Foreign account: never included, not even as a server hit.
                 row("k2/INBOX", "9", "t9", "Sammelrechnung", 3_000),
             ])
-            .expect("schreiben");
+            .expect("write");
 
         let local = hits(&store, "k1", "rechnung");
         assert_eq!(local, ["k1/INBOX/1"]);
@@ -548,19 +546,19 @@ mod tests {
                     "k1/INBOX/gibtsnicht".into(),
                 ],
             )
-            .expect("suchen")
+            .expect("search")
             .into_iter()
             .map(|row| row.local_id)
             .collect();
-        // Neueste zuerst; das Gespräch t1 einmal, mit seiner neuesten
-        // passenden Nachricht; der Fund aus dem Archiv dazu, obwohl `anzahl`
-        // schon vom Index ausgeschöpft ist.
+        // Newest first; thread t1 once, with its newest matching message; the
+        // server hit from the archive added, although `count` is already used
+        // up by the index.
         assert_eq!(combined, ["k1/INBOX/1", "k1/Archiv/7"]);
 
-        // Ohne Wort für den Index (nur Satzzeichen) zählen allein die Funde.
+        // Without a word for the index (only punctuation) only the server hits count.
         let only_server_hits = store
             .search_messages_with("k1", "„…“", 10, &["k1/Archiv/7".into()])
-            .expect("suchen");
+            .expect("search");
         assert_eq!(only_server_hits.len(), 1);
         assert_eq!(only_server_hits[0].subject, "Sammelrechnung 2019");
         assert_eq!(only_server_hits[0].folder_path, "Archiv");
@@ -574,12 +572,12 @@ mod tests {
                 row("k1/INBOX", "1", "t1", "Angebot Dachsanierung", 1_000),
                 row("k1/INBOX", "2", "t2", "Rechnung März", 2_000),
             ])
-            .expect("schreiben");
+            .expect("write");
 
-        assert_eq!(hits(&store, "k1", "dachsan"), ["k1/INBOX/1"], "Präfix");
+        assert_eq!(hits(&store, "k1", "dachsan"), ["k1/INBOX/1"], "prefix");
         assert_eq!(hits(&store, "k1", "Marz"), ["k1/INBOX/2"]);
-        assert_eq!(hits(&store, "k1", "juergen weiss").len(), 2, "Absendername");
-        assert_eq!(hits(&store, "k1", "absender2"), ["k1/INBOX/2"], "Adresse");
+        assert_eq!(hits(&store, "k1", "juergen weiss").len(), 2, "sender name");
+        assert_eq!(hits(&store, "k1", "absender2"), ["k1/INBOX/2"], "address");
         assert!(hits(&store, "k1", "Ziegel").is_empty());
 
         store
@@ -589,19 +587,19 @@ mod tests {
                 None,
                 b"roh",
             )
-            .expect("Körper");
+            .expect("body");
         store
             .set_search_body(
                 "k1/INBOX/1",
                 "Bauleitung <bau@firma.de>",
                 "Die Ziegel kommen Montag.\nViele Grüße",
             )
-            .expect("Index");
-        assert_eq!(hits(&store, "k1", "ziegel"), ["k1/INBOX/1"], "Text");
+            .expect("index");
+        assert_eq!(hits(&store, "k1", "ziegel"), ["k1/INBOX/1"], "text");
         assert_eq!(
             hits(&store, "k1", "bauleitung"),
             ["k1/INBOX/1"],
-            "Empfänger"
+            "recipient"
         );
         assert_eq!(
             hits(&store, "k1", "grusse"),
@@ -612,7 +610,7 @@ mod tests {
         assert_eq!(
             hits(&store, "k1", "ziegel angebot"),
             ["k1/INBOX/1"],
-            "UND über Spalten"
+            "AND across columns"
         );
         assert!(hits(&store, "k1", "ziegel rechnung").is_empty());
     }
@@ -628,7 +626,7 @@ mod tests {
                 "Re: \"Angebot\" (v2) -- AND/OR",
                 1,
             )])
-            .expect("schreiben");
+            .expect("write");
         for input in [
             "\"",
             "\"angebot",
@@ -654,10 +652,10 @@ mod tests {
         ] {
             store
                 .search_messages("k1", input, 10)
-                .unwrap_or_else(|error| panic!("„{input}“ führte zu {error}"));
+                .unwrap_or_else(|error| panic!("'{input}' led to {error}"));
         }
         assert_eq!(hits(&store, "k1", "\"angebot\""), ["k1/INBOX/1"]);
-        assert_eq!(hits(&store, "k1", "or"), ["k1/INBOX/1"], "OR ist ein Wort");
+        assert_eq!(hits(&store, "k1", "or"), ["k1/INBOX/1"], "OR is a word");
         assert!(hits(&store, "k1", "  ").is_empty());
     }
 
@@ -670,28 +668,28 @@ mod tests {
                 row("k1/INBOX", "2", "t2", "Kündigung Nachtrag", 2),
                 row("k1/Archiv", "3", "t3", "Kündigung alt", 3),
             ])
-            .expect("schreiben");
+            .expect("write");
         assert_eq!(hits(&store, "k1", "kundigung").len(), 3);
 
-        // Der Abgleich entfernt, was der Server nicht mehr hat.
+        // The sync removes what the server no longer has.
         store
             .remove_messages("k1/INBOX", &["1".to_owned()])
-            .expect("entfernen");
-        // Verschieben: lokal vergessen, im Ziel neu.
-        store.forget_message("k1/INBOX/2").expect("vergessen");
+            .expect("remove");
+        // Move: forgotten locally, new in the target.
+        store.forget_message("k1/INBOX/2").expect("forget");
         store
             .write_messages(&[row("k1/Archiv", "9", "t2", "Kündigung Nachtrag", 2)])
-            .expect("schreiben");
+            .expect("write");
         assert_eq!(
             hits(&store, "k1", "kundigung"),
             ["k1/Archiv/3", "k1/Archiv/9"]
         );
 
-        // UIDVALIDITY geändert: Ordner leer.
-        store.reset_folder("k1/Archiv", 7).expect("zurücksetzen");
+        // UIDVALIDITY changed: folder empty.
+        store.reset_folder("k1/Archiv", 7).expect("reset");
         assert!(hits(&store, "k1", "kundigung").is_empty());
 
-        // Und im Index selbst ist auch nichts übrig — nicht nur durch den Join verdeckt.
+        // And nothing is left in the index itself either, not just hidden by the join.
         let in_index: i64 = store
             .connection()
             .query_row(
@@ -699,7 +697,7 @@ mod tests {
                 [],
                 |z| z.get(0),
             )
-            .expect("zählen");
+            .expect("count");
         assert_eq!(in_index, 0);
     }
 
@@ -711,22 +709,22 @@ mod tests {
                 row("k1/INBOX", "1", "t1", "Vertrag", 1),
                 row("k2/INBOX", "1", "t1", "Vertrag", 1),
             ])
-            .expect("schreiben");
+            .expect("write");
         assert_eq!(
             hits(&store, "k1", "vertrag"),
             ["k1/INBOX/1"],
-            "nur das eigene Konto"
+            "only the own account"
         );
 
-        store.clear_account_contents("k1").expect("leeren");
+        store.clear_account_contents("k1").expect("clear");
         assert!(hits(&store, "k1", "vertrag").is_empty());
         assert_eq!(hits(&store, "k2", "vertrag"), ["k2/INBOX/1"]);
 
-        store.delete_account("k2").expect("löschen");
+        store.delete_account("k2").expect("delete");
         let rows: i64 = store
             .connection()
             .query_row("SELECT count(*) FROM suchtext", [], |z| z.get(0))
-            .expect("zählen");
+            .expect("count");
         assert_eq!(rows, 0);
     }
 
@@ -735,10 +733,10 @@ mod tests {
         let mut store = store();
         store
             .write_messages(&[row("k1/INBOX", "1", "t1", "Entwurf", 1)])
-            .expect("schreiben");
+            .expect("write");
         store
             .write_messages(&[row("k1/INBOX", "1", "t1", "Endfassung", 1)])
-            .expect("schreiben");
+            .expect("write");
         assert!(hits(&store, "k1", "entwurf").is_empty());
         assert_eq!(hits(&store, "k1", "endfassung"), ["k1/INBOX/1"]);
     }
@@ -753,13 +751,13 @@ mod tests {
                 row("k1/INBOX", "3", "t1", "Re: Termin", 9),
                 row("k1/Archiv", "4", "t1", "Re: Angebot", 3),
             ])
-            .expect("schreiben");
-        let rows = store.search_messages("k1", "angebot", 10).expect("suchen");
+            .expect("write");
+        let rows = store.search_messages("k1", "angebot", 10).expect("search");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].folder_path, "INBOX");
         assert_eq!(
             rows[0].local_id, "k1/INBOX/2",
-            "neueste PASSENDE, nicht neueste"
+            "newest MATCHING, not newest"
         );
         assert_eq!(rows[0].count, 3);
         assert_eq!(rows[0].last_message_at, 9);
@@ -771,7 +769,7 @@ mod tests {
         let mut store = store();
         store
             .write_messages(&[row("k1/INBOX", "1", "t1", "Altbestand", 1)])
-            .expect("schreiben");
+            .expect("write");
         store
             .write_body(
                 "k1/INBOX/1",
@@ -779,34 +777,34 @@ mod tests {
                 None,
                 b"Subject: Altbestand\r\n\r\nx",
             )
-            .expect("Körper");
-        // So sieht ein Gerät aus, das Fassung 5 gerade erst bekommt.
+            .expect("body");
+        // This is what a device looks like that is just getting version 5.
         store
             .connection()
             .execute("DELETE FROM suchtext", [])
-            .expect("leeren");
+            .expect("clear");
         assert!(hits(&store, "k1", "altbestand").is_empty());
 
-        assert_eq!(store.fill_in_search_headers(100).expect("nachtragen"), 1);
+        assert_eq!(store.fill_in_search_headers(100).expect("fill in"), 1);
         assert_eq!(
-            store.fill_in_search_headers(100).expect("nachtragen"),
+            store.fill_in_search_headers(100).expect("fill in"),
             0,
-            "nur einmal"
+            "only once"
         );
         assert_eq!(hits(&store, "k1", "altbestand"), ["k1/INBOX/1"]);
 
-        let pending = store.bodies_pending_search(10).expect("offene");
+        let pending = store.bodies_pending_search(10).expect("pending");
         assert_eq!(pending.len(), 1);
         store
             .set_search_without_body("k1/INBOX/1")
-            .expect("markieren");
-        assert!(store.bodies_pending_search(10).expect("offene").is_empty());
+            .expect("mark");
+        assert!(store.bodies_pending_search(10).expect("pending").is_empty());
     }
 
-    /// Die Faltung von ae/oe/ue trifft auch Wörter, in denen die Buchstaben
-    /// keine Ersatzschreibung sind. Hier steht, was das praktisch heisst:
-    /// Jedes Wort findet sich selbst und seine Anfänge, aber keines der
-    /// Nachbarwörter, mit denen es sich verwechseln liesse.
+    /// Folding ae/oe/ue also hits words in which the letters are not a
+    /// transliteration. This shows what that means in practice: every word
+    /// finds itself and its prefixes, but none of the neighbouring words it
+    /// could be confused with.
     #[test]
     fn folding_produces_no_absurd_hits() {
         let mut store = store();
@@ -827,11 +825,11 @@ mod tests {
                 )
             })
             .collect();
-        store.write_messages(&rows).expect("schreiben");
+        store.write_messages(&rows).expect("write");
         let subjects = |input: &str| -> Vec<String> {
             let mut list: Vec<String> = store
                 .search_messages("k1", input, 50)
-                .expect("suchen")
+                .expect("search")
                 .into_iter()
                 .map(|row| row.subject)
                 .collect();
@@ -843,13 +841,13 @@ mod tests {
             assert_eq!(
                 subjects(term),
                 [term],
-                "{term} findet sich selbst und nur sich"
+                "{term} finds itself and only itself"
             );
         }
-        // Erwartete Nebenwirkung: „für" und „Fuer" sind dasselbe Wort.
+        // Expected side effect: "für" and "Fuer" are the same word.
         assert_eq!(subjects("für"), ["Fuer"]);
         assert_eq!(subjects("Müsli"), ["Muesli"]);
-        // Kein Übergriff auf ähnliche, aber andere Wörter.
+        // No spill-over onto similar but different words.
         for (input, excluded) in [
             ("feuerwehr", "Feuer"),
             ("Mauser", "Mauer"),
@@ -865,23 +863,23 @@ mod tests {
             if !excluded.is_empty() {
                 assert!(
                     !found.contains(&excluded.to_owned()),
-                    "„{input}“ fand {found:?}"
+                    "'{input}' found {found:?}"
                 );
             }
         }
-        // Die bekannten Grenzfälle der Faltung, ausdrücklich: Präfixe, die
-        // in der Suchform übereinstimmen.
-        assert_eq!(subjects("Micha"), ["Michael"], "wie ohne Faltung auch");
-        assert_eq!(subjects("Fur"), ["Fuer"], "„fur“ ist „für“");
+        // The known edge cases of folding, explicitly: prefixes that match in
+        // the search form.
+        assert_eq!(subjects("Micha"), ["Michael"], "same as without folding");
+        assert_eq!(subjects("Fur"), ["Fuer"], "'fur' is 'für'");
         assert_eq!(
             subjects("Mus"),
             ["Muesli"],
-            "„mus“ ist der Anfang von „müsli“"
+            "'mus' is the start of 'müsli'"
         );
         assert_eq!(
             subjects("Pot"),
             ["Poet"],
-            "Poet faltet auf „pot“ — ein falscher Treffer"
+            "Poet folds to 'pot': a false hit"
         );
     }
 }

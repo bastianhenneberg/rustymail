@@ -1,26 +1,25 @@
-//! Mit wem ein Gespräch geführt wird — für das Absenderbild der Mailliste.
+//! Who a thread is held with, for the sender avatar in the mail list.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
 
-/// So viel vom Anfang einer Mail reicht für ihre Kopfzeilen. Der Rest sind
-/// Anhänge, und die würde SQLite sonst je Listenzeile ganz lesen.
+/// This much from the start of a mail is enough for its headers. The rest is
+/// attachments, and SQLite would otherwise read them whole for every list row.
 const MAX_HEADER_BYTES: u32 = 64 * 1024;
 
-/// Wer eine Nachricht geschickt hat.
+/// Who sent a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderRow {
     pub name: Option<String>,
     pub address: String,
-    /// Der Anfang der Rohfassung — nur bei Bestand von vor Fassung 11, der
-    /// noch nicht nachgetragen ist. Damals hat der Abgleich keine Namen
-    /// abgelegt.
+    /// The start of the raw message, only for data from before version 11 that
+    /// has not been filled in yet. Back then the sync did not store names.
     pub header: Option<Vec<u8>>,
 }
 
-/// An wen eine Nachricht ging, als JSON — oder, wo das noch nicht abgelegt
-/// ist, der Anfang ihrer Rohfassung. Beides `None`: nicht bekannt.
+/// Whom a message went to, as JSON, or, where that is not stored yet, the start
+/// of its raw message. Both `None`: not known.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecipientRow {
     pub recipients: Option<String>,
@@ -28,9 +27,9 @@ pub struct RecipientRow {
 }
 
 impl Store {
-    /// Die Absender eines Gesprächs ausser `eigene_adresse`, jeder einmal,
-    /// der letzte zuerst. Mit `ordner_id` nur aus diesem Ordner, sonst aus
-    /// dem ganzen Konto. Höchstens zehn: Mehr Namen fasst keine Zeile.
+    /// The senders of a thread except `own_address`, each once, the latest
+    /// first. With `folder_id` only from that folder, otherwise from the whole
+    /// account. At most ten: no row holds more names.
     pub fn other_senders(
         &self,
         account_id: &str,
@@ -38,10 +37,10 @@ impl Store {
         thread_key: &str,
         own_address: &str,
     ) -> Result<Vec<SenderRow>> {
-        // `+`: Über das Gespräch sind es eine Handvoll Zeilen, über den
-        // Ordner liefe SQLite ihn ganz ab (wie in `suche.rs`). Die
-        // Rohfassungen kommen erst nach dem Gruppieren dazu, sonst läse es
-        // auch die der älteren Mails. `id` ist neben `max()` die der neuesten.
+        // `+`: via the thread it is a handful of rows; via the folder SQLite
+        // would walk all of it (as in `search.rs`). The raw messages are joined
+        // only after grouping, otherwise it would also read those of the older
+        // mails. Next to `max()`, `id` is the one of the newest.
         let sender = self
             .connection()
             .prepare_cached(
@@ -79,7 +78,7 @@ impl Store {
         Ok(sender)
     }
 
-    /// An wen die neueste Nachricht eines Gesprächs in einem Ordner ging.
+    /// Whom the newest message of a thread in a folder went to.
     pub fn recipients_of_newest(&self, folder_id: &str, thread_key: &str) -> Result<RecipientRow> {
         let row = self
             .connection()
@@ -101,8 +100,8 @@ impl Store {
         Ok(row.unwrap_or_default())
     }
 
-    /// Bestand von vor Fassung 11, dessen Rohfassung da ist: Kennung,
-    /// Absenderadresse und der Anfang der Mail, neueste zuerst.
+    /// Data from before version 11 whose raw message is present: id, sender
+    /// address and the start of the mail, newest first.
     pub fn without_recipients(&self, count: u32) -> Result<Vec<(String, String, Vec<u8>)>> {
         let rows = self
             .connection()
@@ -119,8 +118,8 @@ impl Store {
         Ok(rows)
     }
 
-    /// Trägt Empfänger und Absendernamen nach, wo sie fehlen. Was der
-    /// Abgleich abgelegt hat, bleibt.
+    /// Fills in recipients and sender names where they are missing. What the
+    /// sync stored stays.
     pub fn fill_in_recipients(
         &self,
         local_id: &str,
@@ -152,22 +151,22 @@ mod tests {
         INSERT INTO koerper (nachricht_id, text, roh)
           VALUES ('geholt', 'Hallo', CAST('To: eva@beispiel.de' AS BLOB));";
 
-    /// Eine Datenbank im Stand vor Fassung 11: Alles bleibt, die Empfänger
-    /// sind erst unbekannt, und nachgetragen wird nur, was sich lesen lässt.
-    /// Ein zweites Öffnen wandert nicht noch einmal.
+    /// A database as it was before version 11: everything stays, the recipients
+    /// are unknown at first, and only what can be read is filled in. Opening a
+    /// second time does not migrate again.
     #[test]
     fn migration_011_keeps_existing_data() {
         let dir = std::env::temp_dir().join(format!("rm-wanderung-011-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("Verzeichnis");
+        std::fs::create_dir_all(&dir).expect("directory");
         let path = dir.join("alt.sqlite");
         {
-            let connection = rusqlite::Connection::open(&path).expect("öffnen");
+            let connection = rusqlite::Connection::open(&path).expect("open");
             connection
                 .execute_batch(
                     "CREATE TABLE wanderungen (name TEXT PRIMARY KEY,
                                                gelaufen_am INTEGER NOT NULL) STRICT;",
                 )
-                .expect("Tabelle");
+                .expect("table");
             for (name, sql) in crate::MIGRATIONS
                 .iter()
                 .take_while(|(name, _)| *name != "011_empfaenger")
@@ -175,35 +174,35 @@ mod tests {
                 connection.execute_batch(sql).expect(name);
                 connection
                     .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
-                    .expect("vermerken");
+                    .expect("record");
             }
-            connection.execute_batch(EXISTING_DATA).expect("Bestand");
+            connection.execute_batch(EXISTING_DATA).expect("existing data");
         }
 
-        let s = Store::open(&path).expect("wandern");
-        let list = s.threads("k/Sent", None, 10).expect("Liste");
+        let s = Store::open(&path).expect("migrate");
+        let list = s.threads("k/Sent", None, 10).expect("list");
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].subject, "Zwei");
         assert_eq!(
-            s.recipients_of_newest("k/Sent", "t2").expect("lesen"),
+            s.recipients_of_newest("k/Sent", "t2").expect("read"),
             RecipientRow::default()
         );
-        let pending = s.without_recipients(10).expect("offen");
-        assert_eq!(pending.len(), 1, "ohne Rohfassung ist nichts nachzutragen");
+        let pending = s.without_recipients(10).expect("pending");
+        assert_eq!(pending.len(), 1, "without a raw message there is nothing to fill in");
         assert_eq!(pending[0].0, "geholt");
         assert_eq!(pending[0].2, b"To: eva@beispiel.de");
 
         s.fill_in_recipients("geholt", "[[],[]]", Some("Ich"))
-            .expect("nachtragen");
+            .expect("fill in");
         s.fill_in_recipients("geholt", "anders", Some("Anders"))
-            .expect("zweiter Versuch");
-        assert!(s.without_recipients(10).expect("offen").is_empty());
+            .expect("second attempt");
+        assert!(s.without_recipients(10).expect("pending").is_empty());
         drop(s);
 
-        let s = Store::open(&path).expect("noch einmal öffnen");
-        let row = s.recipients_of_newest("k/Sent", "t1").expect("lesen");
-        assert_eq!(row.recipients.as_deref(), Some("[[],[]]"), "der erste gilt");
-        assert_eq!(row.header, None, "die Rohfassung wird nicht mehr gelesen");
+        let s = Store::open(&path).expect("open again");
+        let row = s.recipients_of_newest("k/Sent", "t1").expect("read");
+        assert_eq!(row.recipients.as_deref(), Some("[[],[]]"), "the first one counts");
+        assert_eq!(row.header, None, "the raw message is no longer read");
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }

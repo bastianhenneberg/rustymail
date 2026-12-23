@@ -1,11 +1,11 @@
-//! Einstellung und Einwilligungen des Postfachassistenten (siehe
-//! `schema/016_assistent.sql`). Was die Werte bedeuten, legt der Kern fest.
+//! Setting and consents of the mailbox assistant (see
+//! `schema/016_assistent.sql`). The core decides what the values mean.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
 
-/// Eine eingerichtete Quelle, roh.
+/// A configured source, raw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRow {
     pub id: String,
@@ -24,7 +24,7 @@ fn source_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceRow> {
 }
 
 impl Store {
-    /// Die gewählte Quelle; `None`: aus (oder nie eingestellt).
+    /// The selected source; `None`: off (or never set).
     pub fn selected_assistant(&self) -> Result<Option<SourceRow>> {
         Ok(self
             .connection()
@@ -59,7 +59,7 @@ impl Store {
         Ok(())
     }
 
-    /// Wählt eine eingerichtete Quelle; `None` schaltet aus.
+    /// Selects a configured source; `None` switches off.
     pub fn select_assistant(&self, id: Option<&str>) -> Result<()> {
         self.connection().execute(
             "INSERT INTO assistent (id, gewaehlt) VALUES (1, ?1)
@@ -69,7 +69,7 @@ impl Store {
         Ok(())
     }
 
-    /// Seit wann (ms seit 1970) das Konto eingewilligt hat; `None`: nicht.
+    /// Since when (ms since 1970) the account has consented; `None`: not.
     pub fn assistant_consent(&self, account_id: &str) -> Result<Option<i64>> {
         Ok(self
             .connection()
@@ -81,7 +81,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Einwilligen. Zweimal einwilligen behält den ersten Zeitpunkt.
+    /// Grants consent. Consenting twice keeps the first timestamp.
     pub fn grant_assistant_consent(&self, account_id: &str, since_ms: i64) -> Result<()> {
         self.connection().execute(
             "INSERT INTO assistent_konten (konto_id, seit) VALUES (?1, ?2)
@@ -99,7 +99,7 @@ impl Store {
         Ok(())
     }
 
-    /// Entzieht allen Konten die Einwilligung (das Ziel der Mails wechselt).
+    /// Revokes consent for all accounts (the destination of the mails changes).
     pub fn revoke_all_assistant_consents(&self) -> Result<()> {
         self.connection()
             .execute("DELETE FROM assistent_konten", [])?;
@@ -112,7 +112,7 @@ mod tests {
     use super::*;
 
     fn with_account() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .connection()
             .execute(
@@ -120,30 +120,30 @@ mod tests {
                  VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
                 [],
             )
-            .expect("Konto");
+            .expect("account");
         store
     }
 
     #[test]
     fn sources_stay_and_one_is_selected() {
         let store = with_account();
-        assert_eq!(store.selected_assistant().expect("lesen"), None);
+        assert_eq!(store.selected_assistant().expect("read"), None);
         let ollama = SourceRow {
             id: "ollama".into(),
             kind: "ollama".into(),
             address: Some("http://127.0.0.1:11434".into()),
             model: Some("llama3.1:8b".into()),
         };
-        store.save_assistant_source(&ollama).expect("sichern");
-        assert_eq!(store.selected_assistant().expect("lesen"), None);
-        store.select_assistant(Some("ollama")).expect("wählen");
+        store.save_assistant_source(&ollama).expect("save");
+        assert_eq!(store.selected_assistant().expect("read"), None);
+        store.select_assistant(Some("ollama")).expect("select");
         assert_eq!(
-            store.selected_assistant().expect("lesen"),
+            store.selected_assistant().expect("read"),
             Some(ollama.clone())
         );
 
-        // Mehrere Einträge einer späteren Art, je mit eigener Kennung, ohne
-        // neue Wanderung.
+        // Several entries of a later kind, each with its own id, without a
+        // new migration.
         for (id, address) in [
             ("or", "https://openrouter.ai/api/v1"),
             (
@@ -158,53 +158,53 @@ mod tests {
                     address: Some(address.into()),
                     model: Some("m".into()),
                 })
-                .expect("sichern");
+                .expect("save");
         }
-        store.select_assistant(Some("gem")).expect("wählen");
+        store.select_assistant(Some("gem")).expect("select");
         assert_eq!(
-            store.selected_assistant().expect("lesen").map(|z| z.kind),
+            store.selected_assistant().expect("read").map(|z| z.kind),
             Some("openai_kompatibel".into())
         );
-        // Die Ollama-Angaben bleiben, auch wenn anderes gewählt ist.
+        // The Ollama settings stay, even when something else is selected.
         assert_eq!(
-            store.assistant_source("ollama").expect("lesen"),
+            store.assistant_source("ollama").expect("read"),
             Some(ollama)
         );
 
-        store.select_assistant(None).expect("aus");
-        assert_eq!(store.selected_assistant().expect("lesen"), None);
-        // Nur eingerichtete Quellen sind wählbar.
+        store.select_assistant(None).expect("off");
+        assert_eq!(store.selected_assistant().expect("read"), None);
+        // Only configured sources can be selected.
         assert!(store.select_assistant(Some("gibt-es-nicht")).is_err());
-        // Wird die gewählte Quelle entfernt, ist der Assistent aus.
-        store.select_assistant(Some("or")).expect("wählen");
+        // If the selected source is removed, the assistant is off.
+        store.select_assistant(Some("or")).expect("select");
         store
             .connection()
             .execute("DELETE FROM assistent_quellen WHERE kennung = 'or'", [])
-            .expect("weg");
-        assert_eq!(store.selected_assistant().expect("lesen"), None);
+            .expect("gone");
+        assert_eq!(store.selected_assistant().expect("read"), None);
     }
 
     #[test]
     fn consent_per_account_and_gone_with_the_account() {
         let store = with_account();
-        assert_eq!(store.assistant_consent("k1").expect("lesen"), None);
-        store.grant_assistant_consent("k1", 1_000).expect("ja");
-        store.grant_assistant_consent("k1", 2_000).expect("nochmal");
-        assert_eq!(store.assistant_consent("k1").expect("lesen"), Some(1_000));
-        store.revoke_assistant_consent("k1").expect("nein");
-        assert_eq!(store.assistant_consent("k1").expect("lesen"), None);
+        assert_eq!(store.assistant_consent("k1").expect("read"), None);
+        store.grant_assistant_consent("k1", 1_000).expect("yes");
+        store.grant_assistant_consent("k1", 2_000).expect("again");
+        assert_eq!(store.assistant_consent("k1").expect("read"), Some(1_000));
+        store.revoke_assistant_consent("k1").expect("no");
+        assert_eq!(store.assistant_consent("k1").expect("read"), None);
 
-        store.grant_assistant_consent("k1", 3_000).expect("ja");
+        store.grant_assistant_consent("k1", 3_000).expect("yes");
         store
             .connection()
             .execute("DELETE FROM konten WHERE id = 'k1'", [])
-            .expect("Konto weg");
+            .expect("account gone");
         let leftover: i64 = store
             .connection()
             .query_row("SELECT count(*) FROM assistent_konten", [], |z| z.get(0))
-            .expect("zählen");
+            .expect("count");
         assert_eq!(leftover, 0);
-        // Für ein Konto, das es nicht gibt, keine Einwilligung.
+        // No consent for an account that does not exist.
         assert!(store.grant_assistant_consent("gibt-es-nicht", 1).is_err());
     }
 }

@@ -1,16 +1,16 @@
-//! Nachrichten schreiben und als Gespräche lesen.
+//! Writing messages and reading them as threads.
 //!
-//! Die Oberfläche liest **immer** hier und **nie** aus dem Netz. Das ist
-//! nicht Bequemlichkeit: Eine Liste, die am Netz hängt, hat nichts zu zeigen,
-//! wenn das Netz fehlt — und sie zeigt beim Blättern Lücken, sobald jemand
-//! anderes im Postfach etwas verschiebt.
+//! The UI **always** reads here and **never** from the network. That is not
+//! convenience: a list that hangs on the network has nothing to show when the
+//! network is gone, and it shows gaps while paging as soon as someone else
+//! moves something in the mailbox.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{ListCursor, ListFilter, Result, Store, TimeOrder};
 
-/// Eine Nachricht, wie sie aus den Kopfzeilen entsteht. Ohne Textkörper — der
-/// kommt beim Öffnen nach.
+/// A message as it comes out of the headers. Without body text: that follows
+/// when the message is opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageRow {
     pub id: String,
@@ -20,7 +20,7 @@ pub struct MessageRow {
     pub message_id: Option<String>,
     pub thread_key: String,
     pub subject: String,
-    /// Ohne Antwortpräfixe, kleingeschrieben — rechnet `mail-sync` aus.
+    /// Without reply prefixes, lowercased; computed by `mail-sync`.
     pub subject_normalized: String,
     pub from_name: Option<String>,
     pub from_address: String,
@@ -30,12 +30,12 @@ pub struct MessageRow {
     pub seen: bool,
     pub flagged: bool,
     pub has_attachment: bool,
-    /// An und Kopie als JSON (siehe `schema/011_empfaenger.sql`). `None`:
-    /// nicht bekannt — ein schon abgelegter Wert bleibt dann stehen.
+    /// To and Cc as JSON (see `schema/011_empfaenger.sql`). `None`: not
+    /// known; a value already stored then stays.
     pub recipients: Option<String>,
 }
 
-/// Eine Zeile der Gesprächsliste, vom SQL zusammengerechnet.
+/// One row of the thread list, computed by the SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadRow {
     pub thread_key: String,
@@ -46,17 +46,17 @@ pub struct ThreadRow {
     pub unread: bool,
     pub flagged: bool,
     pub has_attachment: bool,
-    /// Bis wann das Gespräch schläft — gesetzt nur im Ordner „Schlummern"
-    /// (und wo sonst eine geschlummerte Nachricht noch liegt).
+    /// Until when the thread sleeps; set only in the "Snooze" folder (and
+    /// wherever else a snoozed message still lies).
     pub snoozed_until: Option<i64>,
 }
 
 impl Store {
-    /// Legt einen Ordner an, falls er fehlt, und gibt seine Kennung zurück.
+    /// Creates a folder if it is missing, and returns its id.
     ///
-    /// Nachrichten hängen per Fremdschlüssel am Ordner; ohne diese Zeile
-    /// schlägt jedes Einfügen fehl — mit einer Meldung, die auf die
-    /// Nachricht zeigt und nicht auf den fehlenden Ordner.
+    /// Messages hang on the folder by foreign key; without this row every
+    /// insert fails, with a message that points at the message and not at the
+    /// missing folder.
     pub fn save_folder(
         &self,
         id: &str,
@@ -73,11 +73,10 @@ impl Store {
         Ok(())
     }
 
-    /// Schreibt Nachrichten in einem Rutsch.
+    /// Writes messages in one go.
     ///
-    /// Eine Transaktion für alle: 100 einzelne `INSERT` sind 100 fsync, und
-    /// das ist der Unterschied zwischen einer Liste, die erscheint, und
-    /// einer, die tröpfelt.
+    /// One transaction for all: 100 single `INSERT`s are 100 fsyncs, and that
+    /// is the difference between a list that appears and one that trickles in.
     pub fn write_messages(&mut self, rows: &[MessageRow]) -> Result<()> {
         let tx = self.connection.transaction()?;
         {
@@ -101,8 +100,8 @@ impl Store {
                     markiert = excluded.markiert,
                     empfaenger = coalesce(excluded.empfaenger, empfaenger)",
             )?;
-            // Die Suchzeile hängt an der Kennung, die in der Tabelle steht —
-            // bei einem Konflikt ist das die alte, nicht die übergebene.
+            // The search row hangs on the id that is in the table; on a
+            // conflict that is the old one, not the one passed in.
             let mut search = tx.prepare(
                 "INSERT INTO suchtext (nachricht_id, betreff, von)
                  SELECT id, ?3, ?4 FROM nachrichten WHERE ordner_id = ?1 AND server_kennung = ?2
@@ -142,9 +141,9 @@ impl Store {
         Ok(())
     }
 
-    /// Die neuesten Nachrichten eines Ordners, deren Körper noch nicht
-    /// geholt ist — Kennung und Server-Kennung, neueste zuerst. Für das
-    /// Vorladen: Wer eine Mail öffnet, soll nicht auf den Server warten.
+    /// The newest messages of a folder whose body has not been fetched yet:
+    /// id and server id, newest first. For preloading: whoever opens a mail
+    /// should not wait for the server.
     pub fn without_body(&self, folder_id: &str, count: u32) -> Result<Vec<(String, String)>> {
         let mut query = self.connection().prepare(
             "SELECT id, server_kennung FROM nachrichten
@@ -162,11 +161,11 @@ impl Store {
         Ok(missing)
     }
 
-    /// Ungelesene Nachrichten je Ordner eines Kontos, aus dem eigenen
-    /// Bestand gezählt. IMAP liefert die Zahl nur auf eigene Nachfrage
-    /// (STATUS je Ordner), und eine lokale Zählung stimmt sofort, wenn etwas
-    /// als gelesen markiert wird — ohne erneute Rückfrage beim Server.
-    /// Ordner ohne Ungelesenes fehlen in der Antwort.
+    /// Unread messages per folder of an account, counted from the local
+    /// data. IMAP only delivers the number when asked separately (STATUS per
+    /// folder), and a local count is right immediately when something is
+    /// marked as seen, without asking the server again.
+    /// Folders without unread mail are missing from the answer.
     pub fn unread_per_folder(
         &self,
         account_id: &str,
@@ -187,7 +186,7 @@ impl Store {
         Ok(per_folder)
     }
 
-    /// Der Gesprächsschlüssel einer bekannten Message-Id.
+    /// The thread key of a known Message-Id.
     pub fn thread_by_message_id(&self, message_id: &str) -> Result<Option<String>> {
         let hits = self
             .connection()
@@ -200,13 +199,12 @@ impl Store {
         Ok(hits)
     }
 
-    /// Der Gesprächsschlüssel zu einem normalisierten Betreff, innerhalb eines
-    /// Zeitfensters.
+    /// The thread key for a normalized subject, within a time window.
     ///
-    /// Das Fenster ist der Schutz: Ein Betreff wie „Angebot" taucht in zwei
-    /// Jahren mehrfach auf, und ohne Grenze würde eine Antwort von heute an
-    /// einem Vorgang von 2024 hängen. Und umgekehrt eine nachgeholte von
-    /// 2024 an einem von heute.
+    /// The window is the safeguard: a subject like "Angebot" (offer) turns up
+    /// several times in two years, and without a limit a reply from today
+    /// would hang on a matter from 2024. And conversely a backfilled one from
+    /// 2024 on one from today.
     pub fn thread_by_subject(
         &self,
         normalized_subject: &str,
@@ -226,7 +224,7 @@ impl Store {
         Ok(hits)
     }
 
-    /// Legt zwei Gespräche zu einem zusammen.
+    /// Merges two threads into one.
     pub fn merge_threads(&self, from: &[String], into_thread: &str) -> Result<usize> {
         let mut affected = 0;
         for old in from {
@@ -238,18 +236,18 @@ impl Store {
         Ok(affected)
     }
 
-    /// Die Gesprächsliste eines Ordners, neueste zuerst.
+    /// The thread list of a folder, newest first.
     ///
-    /// Die schlichte Form von `gespraeche`: nur, was vor `vor_zeitpunkt`
-    /// liegt. Zum Blättern nimmt der Kern `gespraeche`, denn bei gleichem
-    /// Zeitpunkt reicht er allein nicht.
+    /// The plain form of `thread_page`: only what lies before
+    /// `before_timestamp`. For paging the core uses `thread_page`, because
+    /// with equal timestamps the timestamp alone is not enough.
     pub fn threads(
         &self,
         folder_id: &str,
         before_timestamp: Option<i64>,
         count: u32,
     ) -> Result<Vec<ThreadRow>> {
-        // Vor jedem Gespräch dieses Zeitpunkts: Kein Schlüssel ist leer.
+        // Before every thread at this timestamp: no key is empty.
         let cursor = before_timestamp.map(|last_message_at| ListCursor {
             last_message_at,
             thread_key: String::new(),
@@ -275,7 +273,7 @@ mod tests {
         let mut store = store_with_folder();
         store
             .save_folder("k1/Archiv", "k1", "Archiv", '/')
-            .expect("Ordner");
+            .expect("folder");
         let mut archived = row("9", "t9", "Alt", 1_000);
         archived.id = "k1/Archiv/9".into();
         archived.folder_id = "k1/Archiv".into();
@@ -286,21 +284,21 @@ mod tests {
         without.message_id = None;
         store
             .write_messages(&[archived, moved_back, row("6", "t6", "Neu", 2_000), without])
-            .expect("schreiben");
+            .expect("write");
 
-        assert!(store.message_id_elsewhere("k1/INBOX/4").expect("lesen"));
-        assert!(!store.message_id_elsewhere("k1/INBOX/6").expect("lesen"));
-        assert!(!store.message_id_elsewhere("k1/INBOX/5").expect("lesen"));
-        assert!(!store.message_id_elsewhere("k1/INBOX/fehlt").expect("lesen"));
+        assert!(store.message_id_elsewhere("k1/INBOX/4").expect("read"));
+        assert!(!store.message_id_elsewhere("k1/INBOX/6").expect("read"));
+        assert!(!store.message_id_elsewhere("k1/INBOX/5").expect("read"));
+        assert!(!store.message_id_elsewhere("k1/INBOX/fehlt").expect("read"));
         assert_eq!(
-            store.message_id_of("k1/INBOX/4").expect("lesen").as_deref(),
+            store.message_id_of("k1/INBOX/4").expect("read").as_deref(),
             Some("zurueck@beispiel.de")
         );
-        assert_eq!(store.message_id_of("k1/INBOX/5").expect("lesen"), None);
+        assert_eq!(store.message_id_of("k1/INBOX/5").expect("read"), None);
     }
 
     fn store_with_folder() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .write_account(&AccountRow {
                 id: "k1".into(),
@@ -313,10 +311,10 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         store
             .save_folder("k1/INBOX", "k1", "INBOX", '/')
-            .expect("Ordner");
+            .expect("folder");
         store
     }
 
@@ -351,22 +349,22 @@ mod tests {
                 row("2", "t1", "Re: Angebot", 2_000),
                 row("3", "t2", "Rechnung", 1_500),
             ])
-            .expect("schreiben");
+            .expect("write");
 
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
 
         assert_eq!(
             threads.len(),
             2,
-            "aus drei Nachrichten werden zwei Gespräche"
+            "three messages become two threads"
         );
-        // Neueste zuerst.
+        // Newest first.
         assert_eq!(threads[0].thread_key, "t1");
         assert_eq!(threads[0].count, 2);
         assert_eq!(threads[0].last_message_at, 2_000);
-        // Der Betreff kommt aus der NEUESTEN Nachricht.
+        // The subject comes from the NEWEST message.
         assert_eq!(threads[0].subject, "Re: Angebot");
-        // Beide Absender erscheinen.
+        // Both senders appear.
         assert_eq!(threads[0].participants.len(), 2);
     }
 
@@ -379,16 +377,16 @@ mod tests {
                 row("2", "t2", "Mitte", 2_000),
                 row("3", "t3", "Neu", 3_000),
             ])
-            .expect("schreiben");
+            .expect("write");
         store
             .write_body("k1/INBOX/3", Some("Text"), None, b"roh")
-            .expect("Körper");
+            .expect("body");
 
-        let missing = store.without_body("k1/INBOX", 10).expect("lesen");
+        let missing = store.without_body("k1/INBOX", 10).expect("read");
         let remote_ids: Vec<&str> = missing.iter().map(|(_, k)| k.as_str()).collect();
-        assert_eq!(remote_ids, ["2", "1"], "geholte fehlen, neueste zuerst");
+        assert_eq!(remote_ids, ["2", "1"], "fetched ones are missing, newest first");
 
-        let one = store.without_body("k1/INBOX", 1).expect("lesen");
+        let one = store.without_body("k1/INBOX", 1).expect("read");
         assert_eq!(one.len(), 1);
     }
 
@@ -403,17 +401,17 @@ mod tests {
         third.seen = false;
         store
             .write_messages(&[seen, second, third])
-            .expect("schreiben");
+            .expect("write");
 
-        let per_folder = store.unread_per_folder("k1").expect("zählen");
+        let per_folder = store.unread_per_folder("k1").expect("count");
         assert_eq!(per_folder.get("k1/INBOX"), Some(&2));
 
-        store.save_seen("k1/INBOX/3", true).expect("merken");
-        let per_folder = store.unread_per_folder("k1").expect("zählen");
+        store.save_seen("k1/INBOX/3", true).expect("save");
+        let per_folder = store.unread_per_folder("k1").expect("count");
         assert_eq!(
             per_folder.get("k1/INBOX"),
             Some(&1),
-            "Markieren zählt sofort"
+            "marking counts immediately"
         );
     }
 
@@ -427,21 +425,21 @@ mod tests {
         second.flagged = true;
         second.has_attachment = true;
 
-        store.write_messages(&[seen, second]).expect("schreiben");
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
+        store.write_messages(&[seen, second]).expect("write");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
         assert!(
             !threads[0].unread,
-            "alles gelesen, trotzdem ungelesen gemeldet"
+            "all seen, still reported unread"
         );
         assert!(threads[0].flagged);
         assert!(threads[0].has_attachment);
 
-        // Eine ungelesene Nachricht macht das ganze Gespräch ungelesen — so
-        // sucht man es in der Liste auch.
+        // One unread message makes the whole thread unread; that is also how
+        // one looks for it in the list.
         let mut third = row("3", "t1", "Re: Angebot", 3_000);
         third.seen = false;
-        store.write_messages(&[third]).expect("schreiben");
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
+        store.write_messages(&[third]).expect("write");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
         assert!(threads[0].unread);
     }
 
@@ -450,49 +448,49 @@ mod tests {
         let mut store = store_with_folder();
         store
             .write_messages(&[row("1", "t1", "Angebot", 1_000)])
-            .expect("erst");
+            .expect("first");
 
         let mut again = row("1", "t1", "Angebot", 1_000);
         again.seen = true;
-        store.write_messages(&[again]).expect("erneut");
+        store.write_messages(&[again]).expect("again");
 
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
         assert_eq!(threads.len(), 1);
         assert_eq!(
             threads[0].count, 1,
-            "die Nachricht liegt doppelt in der Tabelle"
+            "the message is in the table twice"
         );
-        assert!(!threads[0].unread, "die Flagge wurde nicht nachgezogen");
+        assert!(!threads[0].unread, "the flag was not updated");
     }
 
     #[test]
     fn same_uid_with_different_content_is_overwritten() {
-        // Der Fall, der am 12.11.2026 echte Daten verfälscht hat: Nach einem
-        // Neuaufbau des Postfachs auf dem Server zeigt UID 3 auf eine ANDERE
-        // Nachricht. Wer beim Konflikt nur die Flaggen nachzieht, behält den
-        // alten Betreff unter der neuen Kennung — und die echte Nachricht
-        // fehlt, ohne dass irgendwo ein Fehler auftaucht.
+        // The case that corrupted real data on 12.11.2026: after the mailbox
+        // was rebuilt on the server, UID 3 points at a DIFFERENT message.
+        // Whoever only updates the flags on conflict keeps the old subject
+        // under the new id, and the real message is missing without an error
+        // showing up anywhere.
         let mut store = store_with_folder();
         store
             .write_messages(&[row("3", "t-alt", "Rechnung", 1_000)])
-            .expect("erst");
+            .expect("first");
 
         let mut fresh = row("3", "t-neu", "Notiz an mich", 2_000);
         fresh.message_id = Some("vierte@beispiel.de".into());
-        store.write_messages(&[fresh]).expect("erneut");
+        store.write_messages(&[fresh]).expect("again");
 
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
-        assert_eq!(threads.len(), 1, "es darf nur eine Nachricht geben");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
+        assert_eq!(threads.len(), 1, "there must be only one message");
         assert_eq!(
             threads[0].subject, "Notiz an mich",
-            "der alte Betreff blieb stehen"
+            "the old subject stayed"
         );
         assert_eq!(
             store
                 .thread_by_message_id("vierte@beispiel.de")
-                .expect("suchen"),
+                .expect("search"),
             Some("t-neu".to_owned()),
-            "die Kennung wurde nicht nachgezogen"
+            "the id was not updated"
         );
     }
 
@@ -504,20 +502,20 @@ mod tests {
                 row("1", "t1", "Angebot", 1_000),
                 row("2", "t2", "Rechnung", 2_000),
             ])
-            .expect("schreiben");
-        store.save_uidvalidity("k1/INBOX", 111).expect("merken");
-        assert_eq!(store.uidvalidity("k1/INBOX").expect("lesen"), Some(111));
+            .expect("write");
+        store.save_uidvalidity("k1/INBOX", 111).expect("save");
+        assert_eq!(store.uidvalidity("k1/INBOX").expect("read"), Some(111));
 
-        let deleted = store.reset_folder("k1/INBOX", 222).expect("zurücksetzen");
+        let deleted = store.reset_folder("k1/INBOX", 222).expect("reset");
 
         assert_eq!(deleted, 2);
         assert!(
             store
                 .threads("k1/INBOX", None, 10)
-                .expect("lesen")
+                .expect("read")
                 .is_empty()
         );
-        assert_eq!(store.uidvalidity("k1/INBOX").expect("lesen"), Some(222));
+        assert_eq!(store.uidvalidity("k1/INBOX").expect("read"), Some(222));
     }
 
     #[test]
@@ -533,20 +531,20 @@ mod tests {
                 )
             })
             .collect();
-        store.write_messages(&rows).expect("schreiben");
+        store.write_messages(&rows).expect("write");
 
-        let first_page = store.threads("k1/INBOX", None, 2).expect("Seite 1");
+        let first_page = store.threads("k1/INBOX", None, 2).expect("page 1");
         assert_eq!(first_page.len(), 2);
-        let cursor = first_page.last().expect("letzte").last_message_at;
+        let cursor = first_page.last().expect("last").last_message_at;
 
-        let second = store.threads("k1/INBOX", Some(cursor), 2).expect("Seite 2");
+        let second = store.threads("k1/INBOX", Some(cursor), 2).expect("page 2");
         assert_eq!(second.len(), 2);
 
         let first_page_keys: Vec<&str> = first_page.iter().map(|z| z.thread_key.as_str()).collect();
         for row in &second {
             assert!(
                 !first_page_keys.contains(&row.thread_key.as_str()),
-                "{} steht auf beiden Seiten",
+                "{} is on both pages",
                 row.thread_key
             );
         }
@@ -560,15 +558,15 @@ mod tests {
                 row("1", "t1", "Angebot", 1_000),
                 row("2", "t2", "Rechnung", 2_000),
             ])
-            .expect("schreiben");
-        assert_eq!(store.threads("k1/INBOX", None, 10).expect("lesen").len(), 2);
+            .expect("write");
+        assert_eq!(store.threads("k1/INBOX", None, 10).expect("read").len(), 2);
 
         let affected = store
             .merge_threads(&["t2".to_owned()], "t1")
-            .expect("zusammenlegen");
+            .expect("merge");
         assert_eq!(affected, 1);
 
-        let threads = store.threads("k1/INBOX", None, 10).expect("lesen");
+        let threads = store.threads("k1/INBOX", None, 10).expect("read");
         assert_eq!(threads.len(), 1);
         assert_eq!(threads[0].count, 2);
     }
@@ -578,21 +576,21 @@ mod tests {
         let mut store = store_with_folder();
         store
             .write_messages(&[row("1", "t1", "Angebot", 1_000)])
-            .expect("schreiben");
+            .expect("write");
 
-        // Innerhalb des Fensters: gefunden.
+        // Inside the window: found.
         assert_eq!(
             store
                 .thread_by_subject("angebot", 500, 2_000)
-                .expect("suchen"),
+                .expect("search"),
             Some("t1".to_owned())
         );
-        // Ausserhalb: nicht gefunden. Ohne diese Grenze hängt eine Antwort
-        // von heute am gleichnamigen Vorgang von vorletztem Jahr.
+        // Outside: not found. Without this limit a reply from today hangs on
+        // the matter of the same name from two years ago.
         assert_eq!(
             store
                 .thread_by_subject("angebot", 2_000, 9_000)
-                .expect("suchen"),
+                .expect("search"),
             None
         );
     }
@@ -602,20 +600,20 @@ mod tests {
         let mut store = store_with_folder();
         store
             .write_messages(&[row("1", "t1", "Angebot", 1_000)])
-            .expect("schreiben");
+            .expect("write");
 
         assert_eq!(
-            store.thread_by_message_id("1@beispiel.de").expect("suchen"),
+            store.thread_by_message_id("1@beispiel.de").expect("search"),
             Some("t1".to_owned())
         );
         assert_eq!(
-            store.thread_by_message_id("gibtesnicht").expect("suchen"),
+            store.thread_by_message_id("gibtesnicht").expect("search"),
             None
         );
     }
 }
 
-/// Eine Nachricht mit allem, was die Anzeige braucht.
+/// A message with everything the display needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageDetail {
     pub id: String,
@@ -631,8 +629,8 @@ pub struct MessageDetail {
 }
 
 impl Store {
-    /// Alle Nachrichten eines Gesprächs, älteste zuerst — so liest man einen
-    /// Verlauf.
+    /// All messages of a thread, oldest first; that is how one reads a
+    /// history.
     pub fn messages_in_thread(
         &self,
         folder_id: &str,
@@ -667,13 +665,12 @@ impl Store {
         Ok(rows)
     }
 
-    /// Legt den Textkörper ab und merkt am Kopf, dass er da ist.
+    /// Stores the body and notes on the header row that it is there.
     ///
-    /// Die Rohfassung wandert mit in die Ablage: Sie ist die einzige Quelle,
-    /// aus der sich später etwas gewinnen lässt, das heute noch niemand
-    /// braucht — eine Signaturprüfung, ein fehlender Anhang, ein Kopfzeilen-
-    /// Feld. Ein zweites Mal holen kann man sie nicht, wenn die Nachricht auf
-    /// dem Server gelöscht wurde.
+    /// The raw message goes into storage too: it is the only source from
+    /// which something can be gained later that nobody needs today: a
+    /// signature check, a missing attachment, a header field. It cannot be
+    /// fetched a second time once the message was deleted on the server.
     pub fn write_body(
         &mut self,
         local_id: &str,
@@ -697,12 +694,12 @@ impl Store {
         Ok(())
     }
 
-    /// Die abgelegte Rohfassung einer Nachricht samt ihrem Konto.
+    /// The stored raw message of a message, together with its account.
     ///
-    /// `None`, wenn es die Nachricht nicht gibt; `Some((konto, None))`, wenn
-    /// sie da ist, ihr Körper aber noch nicht geholt wurde. Die beiden Fälle
-    /// heissen für den Aufrufer Verschiedenes: „gibt es nicht" gegen „erst
-    /// öffnen".
+    /// `None` if the message does not exist; `Some((account, None))` if it is
+    /// there but its body has not been fetched yet. The two cases mean
+    /// different things to the caller: "does not exist" versus "open it
+    /// first".
     pub fn raw_message(&self, local_id: &str) -> Result<Option<(String, Option<Vec<u8>>)>> {
         Ok(self
             .connection()
@@ -717,12 +714,12 @@ impl Store {
             .optional()?)
     }
 
-    /// Anhänge einer Nachricht ablegen. Ersetzt, was vorher da war — eine
-    /// Nachricht ändert sich nicht, aber ein wiederholtes Zerlegen soll nicht
-    /// doppelte Zeilen hinterlassen.
+    /// Stores the attachments of a message. Replaces what was there before: a
+    /// message does not change, but parsing it again must not leave duplicate
+    /// rows.
     ///
-    /// `hat_anhang` ist der Befund aus der ganzen Mail und ersetzt, was der
-    /// Server über ihren Aufbau gesagt hat (`schema/015_anhang.sql`).
+    /// `hat_anhang` is the finding from the whole mail and replaces what the
+    /// server said about its structure (`schema/015_anhang.sql`).
     pub fn write_attachments(
         &mut self,
         local_id: &str,
@@ -777,7 +774,7 @@ impl Store {
         Ok(rows)
     }
 
-    /// Die gespeicherte UIDVALIDITY eines Ordners.
+    /// The stored UIDVALIDITY of a folder.
     pub fn uidvalidity(&self, folder_id: &str) -> Result<Option<u32>> {
         let value = self
             .connection()
@@ -791,23 +788,22 @@ impl Store {
         Ok(value)
     }
 
-    /// Wirft alles weg, was zu einem Ordner gespeichert ist, und merkt sich
-    /// die neue UIDVALIDITY.
+    /// Throws away everything stored for a folder and remembers the new
+    /// UIDVALIDITY.
     ///
-    /// Das ist die einzige richtige Antwort auf eine geänderte UIDVALIDITY:
-    /// Jede gespeicherte UID zeigt danach auf eine ANDERE Nachricht — oder
-    /// auf gar keine. Wer stattdessen weiterschreibt, behält alte Betreffs
-    /// unter neuen Kennungen, und die Liste zeigt Nachrichten, die es so nie
-    /// gab. Auslöser sind Serverumzüge, Wiederherstellungen aus einer
-    /// Sicherung und bei manchen Anbietern ein Tarifwechsel.
+    /// That is the only correct answer to a changed UIDVALIDITY: every stored
+    /// UID then points at a DIFFERENT message, or at none at all. Whoever keeps
+    /// writing instead keeps old subjects under new ids, and the list shows
+    /// messages that never existed like that. Causes are server moves,
+    /// restores from a backup and, with some providers, a change of plan.
     pub fn reset_folder(&self, folder_id: &str, uidvalidity: u32) -> Result<usize> {
         let deleted = self
             .connection()
             .execute("DELETE FROM nachrichten WHERE ordner_id = ?1", [folder_id])?;
         self.connection().execute(
-            // Der Abgleichstand gehört zur alten UIDVALIDITY und geht mit:
-            // Ein UIDNEXT aus dem alten Ordner liesse den neuen Abgleich
-            // Nachrichten überspringen.
+            // The sync state belongs to the old UIDVALIDITY and goes too: a
+            // UIDNEXT from the old folder would make the new sync skip
+            // messages.
             "UPDATE ordner SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
                     server_anzahl = NULL, zustand = NULL, vollstaendig = NULL
              WHERE id = ?1",
@@ -816,8 +812,8 @@ impl Store {
         Ok(deleted)
     }
 
-    /// Der gemerkte Abgleichstand eines Ordners — `None`, wenn es den Ordner
-    /// lokal noch nicht gibt.
+    /// The saved sync state of a folder; `None` if the folder does not exist
+    /// locally yet.
     pub fn folder_sync_state(&self, folder_id: &str) -> Result<Option<FolderSyncState>> {
         let version = self
             .connection()
@@ -839,11 +835,11 @@ impl Store {
         Ok(version)
     }
 
-    /// Merkt sich den Stand nach einem gelungenen Abgleich.
+    /// Remembers the state after a successful sync.
     ///
-    /// Die UIDVALIDITY bleibt aussen vor: Über die entscheidet allein der
-    /// Abgleich mit `uidvalidity_merken` und `ordner_zuruecksetzen`, damit
-    /// es nur eine Stelle gibt, die einen Ordner für „neu" erklären kann.
+    /// UIDVALIDITY stays out of this: only sync decides about it, with
+    /// `save_uidvalidity` and `reset_folder`, so that there is only one place
+    /// that can declare a folder "new".
     pub fn save_folder_sync_state(
         &self,
         folder_id: &str,
@@ -866,9 +862,9 @@ impl Store {
         Ok(())
     }
 
-    /// Die Ordner eines Kontos, die schon einmal abgeglichen wurden — nur an
-    /// ihnen lässt sich im Hintergrund billig nachfragen. Einen Ordner, den
-    /// nie jemand geöffnet hat, lädt der Hintergrund nicht ungefragt voll.
+    /// The folders of an account that have been synced at least once; only
+    /// those can be checked cheaply in the background. A folder nobody has
+    /// ever opened is not filled up by the background unasked.
     pub fn synced_folders(&self, account_id: &str) -> Result<Vec<String>> {
         let mut statement = self.connection().prepare(
             "SELECT id FROM ordner WHERE konto_id = ?1 AND abgeglichen_am IS NOT NULL ORDER BY id",
@@ -879,7 +875,7 @@ impl Store {
         Ok(folder)
     }
 
-    /// Die Serverkennungen aller Nachrichten, die lokal in einem Ordner liegen.
+    /// The server ids of all messages that lie locally in a folder.
     pub fn server_ids(&self, folder_id: &str) -> Result<Vec<String>> {
         let mut statement = self
             .connection()
@@ -890,9 +886,8 @@ impl Store {
         Ok(remote_ids)
     }
 
-    /// Die Message-ID einer Nachricht, so wie sie gespeichert ist (ohne
-    /// spitze Klammern). `None`, wenn die Nachricht keine trägt oder es sie
-    /// nicht gibt.
+    /// The Message-ID of a message as it is stored (without angle brackets).
+    /// `None` if the message carries none or does not exist.
     pub fn message_id_of(&self, local_id: &str) -> Result<Option<String>> {
         let hits = self
             .connection()
@@ -905,9 +900,9 @@ impl Store {
         Ok(hits.flatten())
     }
 
-    /// Das Datum, unter dem eine Nachricht in der Liste steht: ihr `Date:`,
-    /// ohne den das Eingangsdatum des Servers. `None`, wenn es die Nachricht
-    /// nicht gibt oder sie keines hat.
+    /// The date under which a message is shown in the list: its `Date:`, or
+    /// without one the server's arrival date. `None` if the message does not
+    /// exist or has none.
     pub fn sent_at(&self, local_id: &str) -> Result<Option<i64>> {
         let hits = self
             .connection()
@@ -920,9 +915,9 @@ impl Store {
         Ok(hits.filter(|at| *at > 0))
     }
 
-    /// Ob dieselbe Nachricht (gleiche Message-ID) im selben Konto schon in
-    /// einem ANDEREN Ordner liegt — etwa weil ein anderes Gerät sie aus dem
-    /// Archiv zurück in den Eingang geschoben hat. Ohne Message-ID: nein.
+    /// Whether the same message (same Message-ID) in the same account already
+    /// lies in a DIFFERENT folder, for instance because another device moved it
+    /// from the archive back to the inbox. Without Message-ID: no.
     pub fn message_id_elsewhere(&self, local_id: &str) -> Result<bool> {
         let found = self.connection().query_row(
             "SELECT EXISTS (
@@ -939,9 +934,9 @@ impl Store {
         Ok(found)
     }
 
-    /// Entfernt Nachrichten, die der Server in diesem Ordner nicht mehr hat.
-    /// Kennungen, die lokal gar nicht vorkommen, werden still übergangen.
-    /// Körper und Anhänge gehen über die Fremdschlüssel mit.
+    /// Removes messages the server no longer has in this folder.
+    /// Ids that do not occur locally at all are silently skipped.
+    /// Bodies and attachments go along via the foreign keys.
     pub fn remove_messages(&mut self, folder_id: &str, server_ids: &[String]) -> Result<usize> {
         let tx = self.connection.transaction()?;
         let mut removed = 0;
@@ -956,14 +951,14 @@ impl Store {
         Ok(removed)
     }
 
-    /// Schreibt den Flaggenstand bekannter Nachrichten — und nur den. Betreff,
-    /// Gespräch und Körper bleiben, wie sie sind.
+    /// Writes the flag state of known messages, and only that. Subject,
+    /// thread and body stay as they are.
     pub fn update_flags(&mut self, folder_id: &str, flag_states: &[FlagState]) -> Result<usize> {
         let tx = self.connection.transaction()?;
         let mut changed = 0;
         {
-            // Nur schreiben, was sich unterscheidet: Eine Zeile, die sich
-            // nicht ändert, soll auch nicht als geändert zählen.
+            // Only write what differs: a row that does not change must not
+            // count as changed either.
             let mut statement = tx.prepare(
                 "UPDATE nachrichten SET flaggen = ?3, gelesen = ?4, markiert = ?5
                  WHERE ordner_id = ?1 AND server_kennung = ?2
@@ -991,8 +986,8 @@ impl Store {
         Ok(())
     }
 
-    /// Setzt die Gelesen-Flagge lokal. Der Server erfährt es über die
-    /// Warteschlange — die Oberfläche darf nicht darauf warten.
+    /// Sets the seen flag locally. The server learns of it via the queue; the
+    /// UI must not wait for that.
     pub fn save_seen(&self, local_id: &str, seen: bool) -> Result<()> {
         self.connection().execute(
             "UPDATE nachrichten SET gelesen = ?2 WHERE id = ?1",
@@ -1001,11 +996,11 @@ impl Store {
         Ok(())
     }
 
-    /// Entfernt eine Nachricht aus dem lokalen Bestand.
+    /// Removes a message from the local data.
     ///
-    /// Beim Verschieben: Im Zielordner bekommt sie eine neue Serverkennung,
-    /// und eine ausgedachte wäre beim nächsten Abgleich eine Nachricht, die
-    /// es nicht gibt. Körper und Anhänge gehen über die Fremdschlüssel mit.
+    /// When moving: in the target folder it gets a new server id, and a made-up
+    /// one would be a message that does not exist at the next sync. Body and
+    /// attachments go along via the foreign keys.
     pub fn forget_message(&self, local_id: &str) -> Result<()> {
         self.connection()
             .execute("DELETE FROM nachrichten WHERE id = ?1", [local_id])?;
@@ -1021,7 +1016,7 @@ impl Store {
     }
 }
 
-/// Der Abgleichstand eines Ordners, wie er in `ordner` steht.
+/// The sync state of a folder, as it is in `ordner`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderSyncState {
     pub uidvalidity: Option<u32>,
@@ -1031,11 +1026,11 @@ pub struct FolderSyncState {
     pub state: Option<String>,
 }
 
-/// Der jetzige Flaggenstand einer bekannten Nachricht.
+/// The current flag state of a known message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlagState {
     pub server_id: String,
-    /// Alle Flaggen als Textliste, wie in `nachrichten.flaggen`.
+    /// All flags as a text list, as in `nachrichten.flaggen`.
     pub flags: String,
     pub seen: bool,
     pub flagged: bool,

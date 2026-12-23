@@ -1,18 +1,18 @@
-//! Entwürfe und die Signatur.
+//! Drafts and the signature.
 //!
-//! Zwei Zusagen stehen hinter diesem Modul:
+//! Two promises stand behind this module:
 //!
-//! - **Was gespeichert ist, ist sofort da.** Kein Netz, keine Warteschlange;
-//!   der Server bekommt seine Kopie danach.
-//! - **Eine Kopie beim Server wird erst gelöscht, wenn eine neuere dort
-//!   liegt** (oder der Entwurf gesendet oder verworfen ist) — und nur die,
-//!   von der feststeht, dass sie es ist.
+//! - **What is saved is there immediately.** No network, no queue; the server
+//!   gets its copy afterwards.
+//! - **A copy at the server is only deleted once a newer one lies there** (or
+//!   the draft has been sent or discarded), and only the one that is known for
+//!   certain to be it.
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{MAX_ATTEMPTS, Result, Store};
 
-/// Was die Person geschrieben hat.
+/// What the person wrote.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DraftFields {
     pub to: String,
@@ -20,10 +20,10 @@ pub struct DraftFields {
     pub bcc: String,
     pub subject: String,
     pub text: String,
-    /// Die HTML-Signatur des Kontos geht mit (`009_html_signatur.sql`). Sie
-    /// steht nicht in `text`.
+    /// The account's HTML signature goes along (`009_html_signatur.sql`). It
+    /// is not in `text`.
     pub with_signature: bool,
-    /// Das Dokument als HTML (`010_formatiert.sql`); `None` bei „Nur Text“.
+    /// The document as HTML (`010_formatiert.sql`); `None` for "plain text".
     pub html: Option<String>,
 }
 
@@ -33,7 +33,7 @@ pub struct DraftRow {
     pub account_id: String,
     pub kind: String,
     pub reference_id: Option<String>,
-    /// Was der Entwurf vom Bezug braucht, ist noch nicht übernommen.
+    /// What the draft needs from its reference has not been taken over yet.
     pub reference_pending: bool,
     pub in_reply_to: Option<String>,
     pub chain_json: String,
@@ -41,24 +41,25 @@ pub struct DraftRow {
     pub version: i64,
     pub revision: i64,
     pub uploaded_revision: i64,
-    /// `offen`, `beendet` oder `verschwunden` — siehe `006_entwuerfe.sql`.
+    /// `offen`, `beendet` or `verschwunden` (open, finished, vanished); see
+    /// `006_entwuerfe.sql`.
     pub state: String,
     pub changed_at: i64,
     pub has_attachment: bool,
-    /// Er wurde gesendet, und ob die Mail draussen ist, steht noch nicht
-    /// fest: Message-Id und Zeitpunkt des Versuchs (`008_entwurf_versand.sql`).
+    /// It was sent, and whether the mail is out is not certain yet: Message-Id
+    /// and time of the attempt (`008_entwurf_versand.sql`).
     pub submission: Option<Submission>,
 }
 
-/// Ein Sendeversuch, der noch nicht abgeschlossen ist.
+/// A send attempt that is not finished yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submission {
-    /// Ohne spitze Klammern.
+    /// Without angle brackets.
     pub message_id: String,
     pub at: i64,
 }
 
-/// Ein neuer Entwurf, bevor er eine Zeile hat.
+/// A new draft, before it has a row.
 #[derive(Debug, Clone)]
 pub struct DraftHeader<'a> {
     pub id: &'a str,
@@ -75,10 +76,10 @@ pub struct DraftFile {
     pub size: u64,
 }
 
-/// Ein Bild im Text eines Entwurfs.
+/// An image in the text of a draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftImage {
-    /// Ohne spitze Klammern.
+    /// Without angle brackets.
     pub content_id: String,
     pub filename: String,
     pub media_type: String,
@@ -92,18 +93,18 @@ pub struct DraftFileContent {
     pub content: Vec<u8>,
 }
 
-/// Was aus einer Speicherung geworden ist.
+/// What became of a save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
     New,
     Changed,
     Unchanged,
-    /// Überholt von einer neueren Speicherung, oder der Entwurf ist schon
-    /// gesendet oder verworfen. Nichts geschrieben.
+    /// Superseded by a newer save, or the draft has already been sent or
+    /// discarded. Nothing written.
     Skipped,
 }
 
-/// Eine Kopie beim Server, die weg muss.
+/// A copy at the server that has to go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftCopy {
     pub id: i64,
@@ -113,7 +114,7 @@ pub struct DraftCopy {
     pub uidvalidity: Option<u32>,
 }
 
-/// Ein Entwurf im Ordner des Servers, zu dem es hier keinen eigenen gibt.
+/// A draft in the server's folder that has no own draft here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerDraft {
     pub local_id: String,
@@ -172,8 +173,8 @@ impl Store {
             .flatten())
     }
 
-    /// Eigener Weg neben `konto_schreiben`: Das lässt die Signatur stehen.
-    /// `false`, wenn es das Konto nicht gibt.
+    /// A separate path next to `write_account`, which leaves the signature
+    /// alone. `false` if the account does not exist.
     pub fn write_signature(&self, account_id: &str, signature: Option<&str>) -> Result<bool> {
         Ok(self.connection().execute(
             "UPDATE konten SET signatur = ?2 WHERE id = ?1",
@@ -192,7 +193,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Alle sichtbaren Entwürfe eines Kontos, neueste zuerst.
+    /// All visible drafts of an account, newest first.
     pub fn pending_drafts(&self, account_id: &str) -> Result<Vec<DraftRow>> {
         let mut query = self.connection().prepare(&format!(
             "SELECT {COLUMNS} FROM entwuerfe e
@@ -204,7 +205,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Legt einen Entwurf an oder schreibt seinen Text fort.
+    /// Creates a draft or continues its text.
     pub fn write_draft(
         &mut self,
         header: &DraftHeader<'_>,
@@ -268,9 +269,9 @@ impl Store {
         Ok(Saved::Changed)
     }
 
-    /// Übernimmt, was der Entwurf von seinem Bezug braucht. Danach kommt er
-    /// ohne das Original aus. Ist schon übernommen, geschieht nichts —
-    /// sonst hingen weitergeleitete Anhänge doppelt daran.
+    /// Takes over what the draft needs from its reference. After that it does
+    /// without the original. If already taken over, nothing happens; otherwise
+    /// forwarded attachments would hang on it twice.
     pub fn write_draft_reference(
         &mut self,
         id: &str,
@@ -292,7 +293,7 @@ impl Store {
         Ok(())
     }
 
-    /// Hängt Dateien an. `false`, wenn es den Entwurf nicht (mehr) gibt.
+    /// Attaches files. `false` if the draft does not exist (any more).
     pub fn add_draft_files(
         &mut self,
         id: &str,
@@ -332,7 +333,7 @@ impl Store {
         Ok(gone)
     }
 
-    /// Die Anhänge eines Entwurfs, ohne Inhalt.
+    /// The attachments of a draft, without content.
     pub fn draft_files(&self, id: &str) -> Result<Vec<DraftFile>> {
         let mut query = self.connection().prepare(
             "SELECT id, dateiname, medientyp, length(inhalt)
@@ -368,7 +369,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Die Bilder im Text eines Entwurfs.
+    /// The images in the text of a draft.
     pub fn draft_images(&self, id: &str) -> Result<Vec<DraftImage>> {
         let mut query = self.connection().prepare(
             "SELECT content_id, dateiname, medientyp, inhalt
@@ -387,10 +388,10 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Legt Bilder für den Text ab. Eines, das es unter seiner Content-ID
-    /// schon gibt, bleibt, wie es ist. Ändert den Entwurf nicht: Ein Bild
-    /// zählt erst, wenn das Dokument darauf zeigt, und das kommt mit der
-    /// nächsten Speicherung. `false`, wenn es den Entwurf nicht (mehr) gibt.
+    /// Stores images for the text. One that already exists under its
+    /// Content-ID stays as it is. Does not change the draft: an image only
+    /// counts once the document points at it, and that comes with the next
+    /// save. `false` if the draft does not exist (any more).
     pub fn add_draft_images(&mut self, id: &str, images: &[DraftImage]) -> Result<bool> {
         let tx = self.connection.transaction()?;
         let existing: bool = tx
@@ -407,8 +408,8 @@ impl Store {
         Ok(existing)
     }
 
-    /// Gesendet oder verworfen: Der Inhalt geht, die Zeile bleibt als Riegel
-    /// gegen verspätete Speicherungen, und alles beim Server muss weg.
+    /// Sent or discarded: the content goes, the row stays as a latch against
+    /// late saves, and everything at the server has to go.
     pub fn finish_draft(&mut self, id: &str, now: i64) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
@@ -427,10 +428,10 @@ impl Store {
         Ok(())
     }
 
-    /// Vor dem Einliefern: Unter dieser Message-Id geht er hinaus. Steht sie
-    /// nach einem Absturz noch da, ist offen, ob die Mail draussen ist.
-    /// `false`, wenn es keinen offenen Entwurf dieser Kennung gibt oder schon
-    /// ein Versuch aussteht — der wird erst geklärt.
+    /// Before submission: it goes out under this Message-Id. If it is still
+    /// there after a crash, it is unknown whether the mail is out.
+    /// `false` if there is no open draft with this id or an attempt is already
+    /// pending; that one is resolved first.
     pub fn schedule_draft_submission(&self, id: &str, message_id: &str, at: i64) -> Result<bool> {
         Ok(self.connection().execute(
             "UPDATE entwuerfe SET versand_message_id = ?2, versand_am = ?3
@@ -439,8 +440,8 @@ impl Store {
         )? > 0)
     }
 
-    /// Der Versuch ist gescheitert, oder die Person sagt: nicht angekommen.
-    /// Der Entwurf ist wieder ein gewöhnlicher.
+    /// The attempt failed, or the person says: did not arrive.
+    /// The draft is an ordinary one again.
     pub fn forget_draft_submission(&self, id: &str) -> Result<()> {
         self.connection().execute(
             "UPDATE entwuerfe SET versand_message_id = NULL, versand_am = NULL WHERE id = ?1",
@@ -449,8 +450,8 @@ impl Store {
         Ok(())
     }
 
-    /// Entwürfe eines Kontos mit einem Sendeversuch, der nicht abgeschlossen
-    /// ist: (Kennung, Versuch).
+    /// Drafts of an account with a send attempt that is not finished:
+    /// (id, attempt).
     pub fn drafts_in_submission(&self, account_id: &str) -> Result<Vec<(String, Submission)>> {
         let mut query = self.connection().prepare(
             "SELECT id, versand_message_id, versand_am FROM entwuerfe
@@ -470,7 +471,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Entwürfe, deren letzte Fassung der Server nicht kennt.
+    /// Drafts whose latest revision the server does not know.
     pub fn drafts_to_upload(&self, account_id: &str) -> Result<Vec<String>> {
         let mut query = self.connection().prepare(
             "SELECT id FROM entwuerfe
@@ -483,8 +484,8 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Vor dem Einlegen: Ab jetzt könnte beim Server eine Nachricht mit
-    /// dieser Message-Id liegen. Zählt zugleich den Versuch.
+    /// Before uploading: from now on a message with this Message-Id could lie
+    /// at the server. Also counts the attempt.
     pub fn schedule_draft_copy(
         &mut self,
         draft_id: &str,
@@ -506,9 +507,9 @@ impl Store {
         Ok(copy_id)
     }
 
-    /// Die Kopie liegt beim Server und trägt die Fassung `aenderung`. Alle
-    /// früheren sind damit überholt. Wurde der Entwurf inzwischen gesendet
-    /// oder verworfen, ist es auch diese.
+    /// The copy lies at the server and carries revision `aenderung`. All
+    /// earlier ones are superseded by it. If the draft has been sent or
+    /// discarded in the meantime, so is this one.
     pub fn draft_copy_stored(
         &mut self,
         copy_id: i64,
@@ -540,8 +541,8 @@ impl Store {
         Ok(())
     }
 
-    /// Ein Entwurf aus dem Ordner des Servers wird zu einem eigenen. Seine
-    /// Nachricht dort gilt als dessen aktuelle Kopie.
+    /// A draft from the server's folder becomes an own draft. Its message
+    /// there counts as the draft's current copy.
     #[allow(clippy::too_many_arguments)]
     pub fn adopt_draft(
         &mut self,
@@ -589,7 +590,7 @@ impl Store {
         Ok(())
     }
 
-    /// Der eigene Entwurf, dessen aktuelle Kopie diese Nachricht ist.
+    /// The own draft whose current copy this message is.
     pub fn draft_for_copy(&self, folder_id: &str, remote_id: &str) -> Result<Option<String>> {
         Ok(self
             .connection()
@@ -604,8 +605,8 @@ impl Store {
             .optional()?)
     }
 
-    /// Entwürfe im Ordner des Servers, die hier noch keinen eigenen haben:
-    /// von anderen Geräten, aus anderen Programmen.
+    /// Drafts in the server's folder that have no own draft here yet: from
+    /// other devices, from other programs.
     pub fn server_drafts(&self, folder_id: &str) -> Result<Vec<ServerDraft>> {
         let mut query = self.connection().prepare(
             "SELECT n.id, n.betreff, n.gesendet_am, n.hat_anhang
@@ -639,7 +640,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Was beim Server noch gelöscht werden muss.
+    /// What still has to be deleted at the server.
     pub fn outdated_draft_copies(&self, account_id: &str) -> Result<Vec<DraftCopy>> {
         let mut query = self.connection().prepare(
             "SELECT k.id, k.ordner_id, k.eigene_message_id, k.kennung, k.uidvalidity
@@ -660,7 +661,7 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Die Kopie ist beim Server weg — dann auch hier, samt ihrer Nachricht.
+    /// The copy is gone at the server, so here too, along with its message.
     pub fn draft_copy_gone(&mut self, copy_id: i64) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
@@ -686,13 +687,13 @@ impl Store {
         Ok(())
     }
 
-    /// Nach einem Abgleich des Ordners: Was ist aus den Kopien geworden?
+    /// After a sync of the folder: what became of the copies?
     ///
-    /// Fehlt eine, die schon einmal da war, hat sie jemand anderes gelöscht,
-    /// gesendet oder durch eine neue Fassung ersetzt. Der Entwurf hier
-    /// verschwindet dann aus der Liste — ausser er trägt Änderungen, die der
-    /// Server noch nicht kennt: Die gehen vor und werden neu abgelegt.
-    /// Gibt zurück, wie viele Entwürfe verschwunden sind.
+    /// If one that was there before is missing, someone else deleted it, sent
+    /// it or replaced it with a new revision. The draft here then vanishes from
+    /// the list, unless it carries changes the server does not know yet: those
+    /// take precedence and are stored anew.
+    /// Returns how many drafts vanished.
     pub fn catch_up_drafts(&mut self, folder_id: &str) -> Result<usize> {
         let tx = self.connection.transaction()?;
         tx.execute(
@@ -733,9 +734,9 @@ impl Store {
         Ok(vanished)
     }
 
-    /// Beim Start: Entfernt, was seit `vor` beendet oder verschwunden ist
-    /// und beim Server nichts mehr liegen hat. Was zuletzt zu oft
-    /// scheiterte, bekommt neue Versuche.
+    /// At start: removes what has been finished or vanished since `before`
+    /// and has nothing left at the server. What failed too often lately gets
+    /// new attempts.
     pub fn clean_up_drafts(&self, before: i64) -> Result<usize> {
         self.connection()
             .execute("UPDATE entwuerfe SET versuche = 0 WHERE versuche > 0", [])?;
@@ -751,9 +752,9 @@ impl Store {
         )?)
     }
 
-    /// Das Konto zeigt auf einen anderen Server: Die Kopien dort gibt es
-    /// nicht, ihre UIDs träfen fremde Post. Die Entwürfe selbst bleiben und
-    /// werden neu abgelegt.
+    /// The account points at another server: the copies do not exist there,
+    /// their UIDs would hit someone else's mail. The drafts themselves stay and
+    /// are stored anew.
     pub(crate) fn forget_draft_copies(&self, account_id: &str) -> Result<()> {
         self.connection().execute(
             "DELETE FROM entwurf_kopien
@@ -826,7 +827,7 @@ mod tests {
     const FOLDER: &str = "k1/Drafts";
 
     fn store() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .write_account(&AccountRow {
                 id: "k1".into(),
@@ -839,10 +840,10 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         store
             .save_folder(FOLDER, "k1", "Drafts", '/')
-            .expect("Ordner");
+            .expect("folder");
         store.save_uidvalidity(FOLDER, 7).expect("UIDVALIDITY");
         store
     }
@@ -886,18 +887,18 @@ mod tests {
                 has_attachment: false,
                 recipients: None,
             }])
-            .expect("Nachricht");
+            .expect("message");
     }
 
-    /// Einlegen, wie es der Kern tut: vormerken, dann bestätigen.
+    /// Upload the way the core does it: schedule, then confirm.
     fn upload(store: &mut Store, id: &str, uid: &str) {
-        let revision = store.draft(id).expect("lesen").expect("da").revision;
+        let revision = store.draft(id).expect("read").expect("present").revision;
         let cc = store
             .schedule_draft_copy(id, FOLDER, &format!("entwurf.{id}.{uid}@rustymail"))
-            .expect("vormerken");
+            .expect("schedule");
         store
             .draft_copy_stored(cc, revision, Some(uid), Some(7))
-            .expect("liegt");
+            .expect("stored");
     }
 
     #[test]
@@ -919,7 +920,7 @@ mod tests {
             Saved::Skipped
         );
         assert_eq!(
-            s.draft("e").expect("lesen").expect("da").fields.text,
+            s.draft("e").expect("read").expect("present").fields.text,
             "drei"
         );
     }
@@ -928,75 +929,75 @@ mod tests {
     fn same_content_does_not_go_to_the_server_again() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
-        assert_eq!(s.drafts_to_upload("k1").expect("offen"), ["e"]);
+            .expect("new");
+        assert_eq!(s.drafts_to_upload("k1").expect("pending"), ["e"]);
         upload(&mut s, "e", "11");
-        assert!(s.drafts_to_upload("k1").expect("offen").is_empty());
+        assert!(s.drafts_to_upload("k1").expect("pending").is_empty());
         assert_eq!(
             s.write_draft(&header("e"), &fields("eins"), 2, 20)
-                .expect("gleich"),
+                .expect("same"),
             Saved::Unchanged
         );
-        assert!(s.drafts_to_upload("k1").expect("offen").is_empty());
+        assert!(s.drafts_to_upload("k1").expect("pending").is_empty());
     }
 
     #[test]
     fn a_new_revision_supersedes_the_old_copy() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
+            .expect("new");
         upload(&mut s, "e", "11");
-        assert!(s.outdated_draft_copies("k1").expect("keine").is_empty());
+        assert!(s.outdated_draft_copies("k1").expect("none").is_empty());
         s.write_draft(&header("e"), &fields("zwei"), 2, 20)
-            .expect("neu");
+            .expect("new");
         upload(&mut s, "e", "12");
-        let gone = s.outdated_draft_copies("k1").expect("eine");
+        let gone = s.outdated_draft_copies("k1").expect("one");
         assert_eq!(gone.len(), 1);
         assert_eq!(gone[0].remote_id.as_deref(), Some("11"));
-        s.draft_copy_gone(gone[0].id).expect("weg");
-        assert!(s.outdated_draft_copies("k1").expect("keine").is_empty());
+        s.draft_copy_gone(gone[0].id).expect("gone");
+        assert!(s.outdated_draft_copies("k1").expect("none").is_empty());
     }
 
     #[test]
     fn after_finishing_no_late_save_revives_it() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
-        // Das Hochladen läuft noch, während gesendet wird.
+            .expect("new");
+        // The upload is still running while sending.
         let cc = s
             .schedule_draft_copy("e", FOLDER, "entwurf.e.1@rustymail")
-            .expect("vormerken");
-        s.finish_draft("e", 20).expect("beenden");
+            .expect("schedule");
+        s.finish_draft("e", 20).expect("finish");
         s.draft_copy_stored(cc, 1, Some("11"), Some(7))
-            .expect("liegt");
+            .expect("stored");
 
         assert_eq!(
             s.write_draft(&header("e"), &fields("spät"), 9, 30)
-                .expect("spät"),
+                .expect("late"),
             Saved::Skipped
         );
-        assert!(s.pending_drafts("k1").expect("offene").is_empty());
-        // Die Kopie, die danach noch ankam, muss weg.
-        assert_eq!(s.outdated_draft_copies("k1").expect("eine").len(), 1);
-        // Und solange sie liegt, bleibt der Riegel.
-        assert_eq!(s.clean_up_drafts(1_000).expect("aufräumen"), 0);
-        s.draft_copy_gone(cc).expect("weg");
-        assert_eq!(s.clean_up_drafts(1_000).expect("aufräumen"), 1);
+        assert!(s.pending_drafts("k1").expect("pending").is_empty());
+        // The copy that still arrived afterwards has to go.
+        assert_eq!(s.outdated_draft_copies("k1").expect("one").len(), 1);
+        // And as long as it lies there, the latch stays.
+        assert_eq!(s.clean_up_drafts(1_000).expect("clean up"), 0);
+        s.draft_copy_gone(cc).expect("gone");
+        assert_eq!(s.clean_up_drafts(1_000).expect("clean up"), 1);
     }
 
     #[test]
     fn own_copies_are_not_listed_twice() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
+            .expect("new");
         upload(&mut s, "e", "11");
         message(&mut s, "11", "entwurf.e.11@rustymail");
         message(&mut s, "20", "fremd@woanders");
-        let foreign = s.server_drafts(FOLDER).expect("Liste");
+        let foreign = s.server_drafts(FOLDER).expect("list");
         assert_eq!(foreign.len(), 1);
         assert_eq!(foreign[0].local_id, format!("{FOLDER}/20"));
         assert_eq!(
-            s.draft_for_copy(FOLDER, "11").expect("zu"),
+            s.draft_for_copy(FOLDER, "11").expect("draft for copy"),
             Some("e".into())
         );
     }
@@ -1006,96 +1007,96 @@ mod tests {
         let mut s = store();
         for id in ["sauber", "geaendert"] {
             s.write_draft(&header(id), &fields("eins"), 1, 10)
-                .expect("neu");
+                .expect("new");
         }
         upload(&mut s, "sauber", "11");
         upload(&mut s, "geaendert", "12");
-        // Noch nicht abgeglichen: Dass sie fehlen, heisst nichts.
-        assert_eq!(s.catch_up_drafts(FOLDER).expect("nachziehen"), 0);
+        // Not synced yet: that they are missing means nothing.
+        assert_eq!(s.catch_up_drafts(FOLDER).expect("catch up"), 0);
         message(&mut s, "11", "entwurf.sauber.11@rustymail");
         message(&mut s, "12", "entwurf.geaendert.12@rustymail");
-        assert_eq!(s.catch_up_drafts(FOLDER).expect("nachziehen"), 0);
+        assert_eq!(s.catch_up_drafts(FOLDER).expect("catch up"), 0);
 
         s.write_draft(&header("geaendert"), &fields("zwei"), 2, 20)
-            .expect("neu");
+            .expect("new");
         s.remove_messages(FOLDER, &["11".into(), "12".into()])
-            .expect("weg");
-        assert_eq!(s.catch_up_drafts(FOLDER).expect("nachziehen"), 1);
+            .expect("gone");
+        assert_eq!(s.catch_up_drafts(FOLDER).expect("catch up"), 1);
 
         let pending: Vec<String> = s
             .pending_drafts("k1")
-            .expect("offene")
+            .expect("pending")
             .into_iter()
             .map(|e| e.id)
             .collect();
         assert_eq!(pending, ["geaendert"]);
-        assert_eq!(s.drafts_to_upload("k1").expect("offen"), ["geaendert"]);
-        // Wer in der offenen Maske weiterschreibt, holt ihn zurück.
+        assert_eq!(s.drafts_to_upload("k1").expect("pending"), ["geaendert"]);
+        // Whoever keeps writing in the open editor brings it back.
         s.write_draft(&header("sauber"), &fields("weiter"), 2, 30)
-            .expect("weiter");
-        assert_eq!(s.pending_drafts("k1").expect("offene").len(), 2);
+            .expect("continue");
+        assert_eq!(s.pending_drafts("k1").expect("pending").len(), 2);
     }
 
     #[test]
     fn a_server_change_forgets_the_copies_not_the_drafts() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
+            .expect("new");
         upload(&mut s, "e", "11");
-        s.clear_account_contents("k1").expect("leeren");
-        assert_eq!(s.pending_drafts("k1").expect("offene").len(), 1);
-        assert!(s.outdated_draft_copies("k1").expect("keine").is_empty());
-        assert_eq!(s.drafts_to_upload("k1").expect("offen"), ["e"]);
+        s.clear_account_contents("k1").expect("clear");
+        assert_eq!(s.pending_drafts("k1").expect("pending").len(), 1);
+        assert!(s.outdated_draft_copies("k1").expect("none").is_empty());
+        assert_eq!(s.drafts_to_upload("k1").expect("pending"), ["e"]);
     }
 
     #[test]
     fn a_send_attempt_stays_until_it_is_resolved() {
         let mut s = store();
         s.write_draft(&header("e"), &fields("eins"), 1, 10)
-            .expect("neu");
+            .expect("new");
         assert!(
             s.schedule_draft_submission("e", "v.e.1@rustymail", 50)
-                .expect("vormerken")
+                .expect("schedule")
         );
-        // Ein zweiter Versuch, solange der erste offen ist: nein.
+        // A second attempt while the first is open: no.
         assert!(
             !s.schedule_draft_submission("e", "v.e.2@rustymail", 60)
-                .expect("zweiter")
+                .expect("second")
         );
         let submission = Submission {
             message_id: "v.e.1@rustymail".into(),
             at: 50,
         };
         assert_eq!(
-            s.draft("e").expect("lesen").expect("da").submission,
+            s.draft("e").expect("read").expect("present").submission,
             Some(submission.clone())
         );
         assert_eq!(
-            s.drafts_in_submission("k1").expect("Liste"),
+            s.drafts_in_submission("k1").expect("list"),
             [("e".to_owned(), submission)]
         );
-        // Weiterschreiben löscht ihn nicht: Geklärt wird er ausdrücklich.
+        // Writing on does not delete it: it is resolved explicitly.
         s.write_draft(&header("e"), &fields("zwei"), 2, 20)
-            .expect("weiter");
+            .expect("continue");
         assert!(
             s.draft("e")
-                .expect("lesen")
-                .expect("da")
+                .expect("read")
+                .expect("present")
                 .submission
                 .is_some()
         );
 
-        s.forget_draft_submission("e").expect("vergessen");
-        assert!(s.drafts_in_submission("k1").expect("Liste").is_empty());
+        s.forget_draft_submission("e").expect("forget");
+        assert!(s.drafts_in_submission("k1").expect("list").is_empty());
         assert!(
             s.schedule_draft_submission("e", "v.e.3@rustymail", 70)
-                .expect("neu")
+                .expect("new")
         );
-        s.finish_draft("e", 80).expect("beenden");
-        assert!(s.drafts_in_submission("k1").expect("Liste").is_empty());
+        s.finish_draft("e", 80).expect("finish");
+        assert!(s.drafts_in_submission("k1").expect("list").is_empty());
         assert!(
             !s.schedule_draft_submission("e", "v.e.4@rustymail", 90)
-                .expect("beendet")
+                .expect("finished")
         );
     }
 
@@ -1104,14 +1105,14 @@ mod tests {
         let s = store();
         assert!(
             s.write_signature("k1", Some("Viele Grüße"))
-                .expect("setzen")
+                .expect("set")
         );
-        assert!(!s.write_signature("gibtesnicht", Some("x")).expect("setzen"));
-        let mut account = s.account("k1").expect("lesen").expect("da");
+        assert!(!s.write_signature("gibtesnicht", Some("x")).expect("set"));
+        let mut account = s.account("k1").expect("read").expect("present");
         account.label = "Umbenannt".into();
-        s.write_account(&account).expect("schreiben");
+        s.write_account(&account).expect("write");
         assert_eq!(
-            s.signature("k1").expect("lesen").as_deref(),
+            s.signature("k1").expect("read").as_deref(),
             Some("Viele Grüße")
         );
     }

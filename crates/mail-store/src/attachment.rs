@@ -1,20 +1,20 @@
-//! Das Kennzeichen „hat einen Anhang" (`schema/015_anhang.sql`).
+//! The "has an attachment" marker (`schema/015_anhang.sql`).
 
 use rusqlite::params;
 
 use crate::{Result, Store};
 
-/// Eine Nachricht, von der niemand weiss, ob sie einen Anhang hat.
+/// A message nobody knows yet whether it has an attachment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unchecked {
     pub local_id: String,
     pub server_id: String,
-    /// Ihr Körper liegt hier — dann muss niemand den Server fragen.
+    /// Its body is stored here, so nobody needs to ask the server.
     pub body_fetched: bool,
 }
 
 impl Store {
-    /// Die neuesten Nachrichten eines Ordners ohne Befund.
+    /// The newest messages of a folder without a finding.
     pub fn without_attachment_check(
         &self,
         folder_id: &str,
@@ -40,9 +40,9 @@ impl Store {
         Ok(rows)
     }
 
-    /// Trägt ein, was der Server über den Aufbau gesagt hat. Was inzwischen
-    /// einen Befund hat (der Körper kam dazwischen), behält ihn. Gibt zurück,
-    /// wie viele Nachrichten jetzt neu eine Büroklammer tragen.
+    /// Records what the server said about the structure. Whatever has a finding
+    /// by now (the body arrived in between) keeps it. Returns how many messages
+    /// newly carry a paper clip.
     pub fn write_attachment_checks(
         &mut self,
         folder_id: &str,

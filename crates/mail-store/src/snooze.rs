@@ -1,16 +1,16 @@
-//! Geschlummerte Nachrichten — die Kopie auf dem Gerät von dem, was beim
-//! Server im Ordner „Schlummern" liegt (siehe `schema/007_schlummern.sql`).
+//! Snoozed messages: the copy on the device of what lies in the "Schlummern"
+//! folder at the server (see `schema/007_schlummern.sql`).
 
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
 
-/// Das Präfix des Schlüsselworts, das die Weckzeit beim Server trägt.
+/// The prefix of the keyword that carries the wake time at the server.
 pub const SNOOZE_PREFIX: &str = "$schlummer-";
 
-/// Wie lange ein geweckter Eintrag die Sortierung noch hebt. Danach rutscht
-/// das Gespräch auf den Platz seines Datums zurück, und die Zeile wird
-/// aufgeräumt — nach einem Monat ist „wieder oben" keine Nachricht mehr.
+/// How long a woken entry still lifts the sort order. After that the thread
+/// slides back to the place of its date and the row is cleaned up: after a
+/// month, "back on top" is no longer news.
 pub const KEEP_WOKEN_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,23 +19,23 @@ pub struct SnoozeRow {
     pub message_id: String,
     pub thread_key: String,
     pub until: i64,
-    /// Das Schlüsselwort beim Server. Leer, wenn der Server keine eigenen
-    /// behält: Dann kennt nur dieses Gerät die Weckzeit — und nur dieses
-    /// weckt. Ein anderes lässt das Gespräch liegen, statt zu raten.
+    /// The keyword at the server. Empty if the server keeps no custom
+    /// keywords: then only this device knows the wake time, and only this one
+    /// wakes it. Another device leaves the thread alone instead of guessing.
     pub keyword: String,
     pub woken_at: Option<i64>,
 }
 
-/// Das Schlüsselwort für eine Weckzeit in Millisekunden. Sekunden, nicht
-/// Millisekunden: kürzer, und genauer weckt ohnehin niemand.
+/// The keyword for a wake time in milliseconds. Seconds, not milliseconds:
+/// shorter, and nobody wakes more precisely anyway.
 pub fn keyword_for(until_ms: i64) -> String {
     format!("{SNOOZE_PREFIX}{}", until_ms.div_euclid(1000))
 }
 
-/// Liest die Weckzeit (Millisekunden) aus einer Flaggenliste, wie sie in
-/// `nachrichten.flaggen` steht (durch Kommas getrennt). Groß- und
-/// Kleinschreibung zählt nicht: IMAP-Schlüsselwörter sind davon unabhängig,
-/// und mancher Server gibt sie anders zurück, als sie gesetzt wurden.
+/// Reads the wake time (milliseconds) from a flag list as stored in
+/// `nachrichten.flaggen` (comma separated). Case does not matter: IMAP
+/// keywords are case-insensitive, and some servers return them differently
+/// from how they were set.
 pub fn wake_at_from_flags(flags: &str) -> Option<(i64, String)> {
     flags.split(',').map(str::trim).find_map(|flag| {
         let lower = flag.to_ascii_lowercase();
@@ -46,8 +46,8 @@ pub fn wake_at_from_flags(flags: &str) -> Option<(i64, String)> {
 }
 
 impl Store {
-    /// Merkt eine Nachricht als geschlummert. Schlummert sie schon, gilt die
-    /// neue Zeit — wer ein Gespräch noch einmal verschiebt, meint die neue.
+    /// Saves a message as snoozed. If it is already snoozed, the new time
+    /// applies: whoever postpones a thread again means the new one.
     pub fn save_snooze(&self, row: &SnoozeRow) -> Result<()> {
         self.connection().execute(
             "INSERT INTO schlummernd
@@ -70,9 +70,8 @@ impl Store {
         Ok(())
     }
 
-    /// Übernimmt, was ein anderes Gerät geschlummert hat: Nachrichten im
-    /// Schlummern-Ordner, deren Schlüsselwort hier noch keiner kennt. Gibt
-    /// zurück, wie viele dazukamen.
+    /// Adopts what another device has snoozed: messages in the snooze folder
+    /// whose keyword nobody here knows yet. Returns how many were added.
     pub fn adopt_snoozes_from_folder(&self, account_id: &str, folder_id: &str) -> Result<u32> {
         let mut query = self.connection().prepare(
             "SELECT message_id, thread_schluessel, flaggen FROM nachrichten
@@ -94,9 +93,9 @@ impl Store {
             let Some((until, keyword)) = wake_at_from_flags(&flags) else {
                 continue;
             };
-            // Nur, was hier noch nicht schläft. Ein geweckter Eintrag mit
-            // derselben Zeit heißt: hier schon geweckt, beim Server noch
-            // nicht angekommen — nicht wieder einschläfern.
+            // Only what is not asleep here yet. A woken entry with the same
+            // time means: already woken here, not yet arrived at the server.
+            // Do not put it back to sleep.
             fresh += self.connection().execute(
                 "INSERT INTO schlummernd
                      (konto_id, message_id, thread_schluessel, bis, schluesselwort)
@@ -113,7 +112,7 @@ impl Store {
         Ok(fresh)
     }
 
-    /// Der Eintrag einer Nachricht, falls sie schläft oder geschlafen hat.
+    /// The entry of a message, if it is asleep or has been.
     pub fn snooze_entry(&self, account_id: &str, message_id: &str) -> Result<Option<SnoozeRow>> {
         Ok(self
             .connection()
@@ -126,9 +125,9 @@ impl Store {
             .optional()?)
     }
 
-    /// Je Gespräch die Message-ID der neuesten Nachricht unter `eintraege`,
-    /// soweit sie im Ordner abgeglichen ist. Was dort nicht steht, fehlt in
-    /// der Antwort.
+    /// Per thread, the Message-ID of the newest message among `entries`, as
+    /// far as it is synced in the folder. Whatever is not there is missing
+    /// from the result.
     pub fn newest_per_thread(
         &self,
         folder_id: &str,
@@ -156,7 +155,7 @@ impl Store {
             .collect())
     }
 
-    /// Was bis `jetzt` fällig und noch nicht geweckt ist.
+    /// What is due by `now` and not woken yet.
     pub fn due_snoozes(&self, account_id: &str, now: i64) -> Result<Vec<SnoozeRow>> {
         let mut query = self.connection().prepare(
             "SELECT konto_id, message_id, thread_schluessel, bis, schluesselwort, geweckt_am
@@ -170,7 +169,7 @@ impl Store {
         Ok(rows)
     }
 
-    /// Die nächste Weckzeit eines Kontos, falls etwas schläft.
+    /// The next wake time of an account, if anything is asleep.
     pub fn next_wake_at(&self, account_id: &str) -> Result<Option<i64>> {
         Ok(self
             .connection()
@@ -183,7 +182,7 @@ impl Store {
             .flatten())
     }
 
-    /// Als geweckt merken. Die Zeile bleibt, damit das Gespräch oben steht.
+    /// Records it as woken. The row stays so that the thread is on top.
     pub fn snooze_woken(&self, account_id: &str, message_id: &str, now: i64) -> Result<()> {
         self.connection().execute(
             "UPDATE schlummernd SET geweckt_am = ?3 WHERE konto_id = ?1 AND message_id = ?2",
@@ -192,7 +191,7 @@ impl Store {
         Ok(())
     }
 
-    /// Ganz vergessen — für „Rückgängig" direkt nach dem Schlummern.
+    /// Forgets it entirely, for "Undo" right after snoozing.
     pub fn forget_snooze(&self, account_id: &str, message_id: &str) -> Result<()> {
         self.connection().execute(
             "DELETE FROM schlummernd WHERE konto_id = ?1 AND message_id = ?2",
@@ -201,7 +200,7 @@ impl Store {
         Ok(())
     }
 
-    /// Räumt geweckte Einträge auf, die älter als `GEWECKT_HALTEN_MS` sind.
+    /// Cleans up woken entries older than `KEEP_WOKEN_MS`.
     pub fn clean_up_snoozes(&self, now: i64) -> Result<usize> {
         Ok(self.connection().execute(
             "DELETE FROM schlummernd WHERE geweckt_am IS NOT NULL AND geweckt_am < ?1",
@@ -209,8 +208,8 @@ impl Store {
         )?)
     }
 
-    /// Lokale Zeilen mit dieser Message-ID in einem Ordner vergessen — nach
-    /// dem Wecken liegen sie nicht mehr in „Schlummern".
+    /// Forgets local rows with this Message-ID in a folder: after waking they
+    /// are no longer in "Schlummern".
     pub fn forget_messages_with_message_id(
         &self,
         folder_id: &str,
@@ -240,7 +239,7 @@ mod tests {
     use crate::{AccountRow, MessageRow};
 
     fn store_with_account() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .write_account(&AccountRow {
                 id: "k".into(),
@@ -253,10 +252,10 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         store
             .save_folder("k/Schlummern", "k", "Schlummern", '/')
-            .expect("Ordner");
+            .expect("folder");
         store
     }
 
@@ -301,7 +300,7 @@ mod tests {
             wake_at_from_flags(&format!("gelesen,{term},markiert")),
             Some((1_765_843_200_000, term.clone()))
         );
-        // Mancher Server gibt Schlüsselwörter in anderer Schreibung zurück.
+        // Some servers return keywords in a different case.
         assert_eq!(
             wake_at_from_flags("$Schlummer-10").map(|(until, _)| until),
             Some(10_000)
@@ -330,7 +329,7 @@ mod tests {
         assert_eq!(store.due_snoozes("k", 200).unwrap().len(), 1);
         assert_eq!(store.next_wake_at("k").unwrap(), Some(200));
 
-        // Aufgeräumt wird erst nach der Haltezeit.
+        // Cleaned up only after the keep time.
         assert_eq!(store.clean_up_snoozes(250).unwrap(), 0);
         assert_eq!(store.clean_up_snoozes(250 + KEEP_WOKEN_MS + 1).unwrap(), 1);
     }
@@ -348,12 +347,12 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].thread_key, "t1");
 
-        // Hier geweckt, beim Server noch nicht angekommen: bleibt wach.
+        // Woken here, not yet arrived at the server: stays awake.
         store.snooze_woken("k", "<x@y>", 6_000).unwrap();
         assert_eq!(store.adopt_snoozes_from_folder("k", folder).unwrap(), 0);
         assert!(store.due_snoozes("k", 9_000).unwrap().is_empty());
 
-        // Ein anderes Gerät schlummert es neu: gilt wieder.
+        // Another device snoozes it anew: applies again.
         store.write_messages(&[message("$schlummer-20")]).unwrap();
         assert_eq!(store.adopt_snoozes_from_folder("k", folder).unwrap(), 1);
         assert_eq!(store.next_wake_at("k").unwrap(), Some(20_000));
@@ -401,7 +400,7 @@ mod tests {
             sequence(&store),
             [("alt".into(), 9_500, None), ("neu".into(), 5_000, None)]
         );
-        // Die Blättermarke rechnet mit demselben Wert.
+        // The page cursor uses the same value.
         assert_eq!(
             store
                 .threads("k/Schlummern", Some(9_500), 10)

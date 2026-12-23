@@ -1,10 +1,9 @@
-//! Der lokale Speicher. SQLite, offline-first.
+//! The local store. SQLite, offline-first.
 //!
-//! Die App muss im Flugzeug lesbar sein und im Zug Entwürfe annehmen. Deshalb
-//! ist die Datenbank nicht ein Zwischenspeicher vor dem Server, sondern die
-//! Quelle, aus der die Oberfläche IMMER liest; der Abgleich schreibt hinein.
-//! Eine Oberfläche, die direkt am Netz hängt, hat keinen Zustand, den sie
-//! anzeigen kann, wenn das Netz fehlt.
+//! The app must be readable on a plane and accept drafts on a train. That is
+//! why the database is not a cache in front of the server but the source the
+//! UI ALWAYS reads from; sync writes into it. A UI that hangs directly on the
+//! network has no state it can show when the network is gone.
 
 use std::path::Path;
 
@@ -41,10 +40,9 @@ pub use search::{SearchRow, expression, search_form, search_terms};
 pub use signatures::{SignatureImageRow, SignatureRow};
 pub use snooze::{KEEP_WOKEN_MS, SNOOZE_PREFIX, SnoozeRow, keyword_for, wake_at_from_flags};
 
-/// Die Wanderungen, in Reihenfolge. Nach vorne wird angehängt, Bestehendes
-/// nie geändert: Eine veränderte Wanderung läuft auf Geräten, die sie schon
-/// angewandt haben, nicht erneut — dort entsteht dann ein Schema, das es
-/// nirgends sonst gibt.
+/// The migrations, in order. New ones are appended, existing ones never
+/// changed: a changed migration does not run again on devices that have
+/// already applied it, and there a schema arises that exists nowhere else.
 const MIGRATIONS: &[(&str, &str)] = &[
     (
         "001_grundgeruest",
@@ -98,27 +96,27 @@ pub struct Store {
 }
 
 impl Store {
-    /// Öffnet die Datenbank unter `pfad` und wandert sie auf den aktuellen
-    /// Stand. Der Pfad kommt von der Plattform — auf Mobile darf sich der
-    /// Kern kein Verzeichnis aussuchen.
+    /// Opens the database at `path` and migrates it to the current state. The
+    /// path comes from the platform: on mobile the core must not pick a
+    /// directory itself.
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
         Self::set_up(connection)
     }
 
-    /// Im Speicher, für Tests.
+    /// In memory, for tests.
     pub fn in_memory() -> Result<Self> {
         let connection = Connection::open_in_memory()?;
         Self::set_up(connection)
     }
 
     fn set_up(connection: Connection) -> Result<Self> {
-        // WAL: Lesen blockiert nicht, während der Abgleich schreibt. Ohne das
-        // steht die Liste still, solange im Hintergrund eingetragen wird.
+        // WAL: reading does not block while sync writes. Without it the list
+        // freezes as long as entries are written in the background.
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
-        // Fremdschlüssel sind in SQLite je Verbindung abgeschaltet. Ohne
-        // diese Zeile sind alle ON DELETE CASCADE oben Dekoration.
+        // Foreign keys are switched off per connection in SQLite. Without this
+        // line every ON DELETE CASCADE above is decoration.
         connection.pragma_update(None, "foreign_keys", true)?;
 
         let mut store = Self { connection };
@@ -144,9 +142,9 @@ impl Store {
                 continue;
             }
 
-            // Eine Wanderung ist ganz oder gar nicht gelaufen. Ohne die
-            // Transaktion bleibt bei einem Fehler in der Mitte der Datei ein
-            // halbes Schema zurück, und der nächste Start hält es für fertig.
+            // A migration has run completely or not at all. Without the
+            // transaction an error in the middle of the file leaves half a
+            // schema behind, and the next start takes it for finished.
             let tx = self.connection.transaction()?;
             tx.execute_batch(sql)?;
             tx.execute(
@@ -154,7 +152,7 @@ impl Store {
                 [name],
             )?;
             tx.commit()?;
-            tracing::info!(migration = name, "angewandt");
+            tracing::info!(migration = name, "applied");
         }
 
         Ok(())
@@ -171,7 +169,7 @@ mod tests {
 
     #[test]
     fn schema_is_created_and_migrates_only_once() {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         let tables: i64 = store
             .connection()
             .query_row(
@@ -179,29 +177,29 @@ mod tests {
                 [],
                 |z| z.get(0),
             )
-            .expect("Abfrage");
+            .expect("query");
         assert_eq!(tables, 1);
 
-        // Ein zweiter Lauf darf nicht scheitern — sonst bricht jeder zweite
-        // App-Start.
+        // A second run must not fail, otherwise every second app start
+        // breaks.
         let applied: i64 = store
             .connection()
             .query_row("SELECT count(*) FROM wanderungen", [], |z| z.get(0))
-            .expect("Abfrage");
+            .expect("query");
         assert_eq!(applied, MIGRATIONS.len() as i64);
     }
 
-    /// Ein Gerät, das bei Fassung 11 steht und schon Post hat: Die Freigaben
-    /// kommen dazu, der Bestand bleibt.
+    /// A device at version 11 that already has mail: the permissions are
+    /// added, the existing data stays.
     #[test]
     fn version_twelve_applies_to_an_existing_database() {
-        let connection = Connection::open_in_memory().expect("Datenbank");
+        let connection = Connection::open_in_memory().expect("database");
         connection
             .execute_batch(
                 "CREATE TABLE wanderungen (
                     name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
             )
-            .expect("Wanderungen");
+            .expect("migrations");
         for (name, sql) in &MIGRATIONS[..11] {
             connection.execute_batch(sql).expect(name);
             connection
@@ -214,28 +212,28 @@ mod tests {
                  VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
                 [],
             )
-            .expect("Bestand");
+            .expect("existing data");
 
-        let store = Store::set_up(connection).expect("wandern");
-        assert!(store.remote_content().expect("leer").is_empty());
-        store.set_remote_content("b@x.de").expect("setzen");
-        store.set_remote_content("a@x.de").expect("setzen");
-        store.set_remote_content("a@x.de").expect("doppelt");
-        assert_eq!(store.remote_content().expect("lesen"), ["a@x.de", "b@x.de"]);
-        assert!(store.account("k1").expect("lesen").is_some());
+        let store = Store::set_up(connection).expect("migrate");
+        assert!(store.remote_content().expect("empty").is_empty());
+        store.set_remote_content("b@x.de").expect("set");
+        store.set_remote_content("a@x.de").expect("set");
+        store.set_remote_content("a@x.de").expect("duplicate");
+        assert_eq!(store.remote_content().expect("read"), ["a@x.de", "b@x.de"]);
+        assert!(store.account("k1").expect("read").is_some());
     }
 
-    /// Ein Gerät, das bei Fassung 12 steht: Jeder Ordner bleibt, und keiner
-    /// hat schon eine Sortierung.
+    /// A device at version 12: every folder stays, and none has a sort order
+    /// yet.
     #[test]
     fn version_thirteen_applies_to_an_existing_database() {
-        let connection = Connection::open_in_memory().expect("Datenbank");
+        let connection = Connection::open_in_memory().expect("database");
         connection
             .execute_batch(
                 "CREATE TABLE wanderungen (
                     name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
             )
-            .expect("Wanderungen");
+            .expect("migrations");
         for (name, sql) in &MIGRATIONS[..12] {
             connection.execute_batch(sql).expect(name);
             connection
@@ -249,33 +247,33 @@ mod tests {
                  INSERT INTO ordner (id, konto_id, pfad, uidnext)
                    VALUES ('k1/INBOX', 'k1', 'INBOX', 7), ('k1/Sent', 'k1', 'Sent', 9);",
             )
-            .expect("Bestand");
+            .expect("existing data");
 
-        let store = Store::set_up(connection).expect("wandern");
-        assert_eq!(store.sort_order("k1/INBOX").expect("lesen"), None);
+        let store = Store::set_up(connection).expect("migrate");
+        assert_eq!(store.sort_order("k1/INBOX").expect("read"), None);
         store
             .save_sort_order("k1/INBOX", "absender")
-            .expect("merken");
+            .expect("save");
         assert_eq!(
-            store.sort_order("k1/INBOX").expect("lesen").as_deref(),
+            store.sort_order("k1/INBOX").expect("read").as_deref(),
             Some("absender")
         );
-        assert_eq!(store.sort_order("k1/Sent").expect("lesen"), None);
-        let version = store.folder_sync_state("k1/INBOX").expect("lesen");
-        assert_eq!(version.expect("Bestand").uidnext, Some(7));
+        assert_eq!(store.sort_order("k1/Sent").expect("read"), None);
+        let version = store.folder_sync_state("k1/INBOX").expect("read");
+        assert_eq!(version.expect("existing data").uidnext, Some(7));
     }
 
-    /// Ein Gerät, das bei Fassung 14 steht: Seine Post ist noch offen, jede
-    /// wird einmal gefragt, und der Befund einer geladenen Mail bleibt.
+    /// A device at version 14: its mail is still unchecked, each one is asked
+    /// about once, and the finding of a loaded mail stays.
     #[test]
     fn version_fifteen_applies_to_an_existing_database() {
-        let connection = Connection::open_in_memory().expect("Datenbank");
+        let connection = Connection::open_in_memory().expect("database");
         connection
             .execute_batch(
                 "CREATE TABLE wanderungen (
                     name TEXT PRIMARY KEY, gelaufen_am INTEGER NOT NULL) STRICT;",
             )
-            .expect("Wanderungen");
+            .expect("migrations");
         for (name, sql) in &MIGRATIONS[..14] {
             connection.execute_batch(sql).expect(name);
             connection
@@ -292,37 +290,37 @@ mod tests {
                  VALUES ('o/1', 'k', 'o', '1', 't1', 1), ('o/2', 'k', 'o', '2', 't2', 2),
                         ('o/3', 'k', 'o', '3', 't3', 3);",
             )
-            .expect("Bestand");
+            .expect("existing data");
 
-        let mut store = Store::set_up(connection).expect("wandern");
+        let mut store = Store::set_up(connection).expect("migrate");
         let pending = |store: &Store, count, offset| -> Vec<String> {
             let pending = store
                 .without_attachment_check("o", count, offset)
-                .expect("lesen");
+                .expect("read");
             pending.into_iter().map(|mail| mail.server_id).collect()
         };
-        assert_eq!(pending(&store, 2, 0), ["3", "2"], "neueste zuerst");
+        assert_eq!(pending(&store, 2, 0), ["3", "2"], "newest first");
         assert_eq!(pending(&store, 2, 1), ["2", "1"]);
 
-        // Mail 3 wird geladen, während der Server noch gefragt wird.
-        store.write_attachments("o/3", &[], false).expect("Körper");
+        // Mail 3 is loaded while the server is still being asked.
+        store.write_attachments("o/3", &[], false).expect("body");
         let findings = [("3".to_owned(), true), ("2".to_owned(), true)];
         let fresh = store.write_attachment_checks("o", &findings);
-        assert_eq!(fresh.expect("schreiben"), 1);
+        assert_eq!(fresh.expect("write"), 1);
         assert_eq!(pending(&store, 9, 0), ["1"]);
-        let shown = store.threads("o", None, 9).expect("Liste");
+        let shown = store.threads("o", None, 9).expect("list");
         let shown: Vec<_> = shown.iter().map(|row| row.has_attachment).collect();
         assert_eq!(shown, [false, true, false]);
     }
 
     #[test]
     fn foreign_keys_are_enforced() {
-        let store = Store::in_memory().expect("Datenbank");
-        // Ohne eingeschaltete Fremdschlüssel ginge das durch.
+        let store = Store::in_memory().expect("database");
+        // Without foreign keys switched on this would go through.
         let failure = store.connection().execute(
             "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'gibtesnicht', 'INBOX')",
             [],
         );
-        assert!(failure.is_err(), "Fremdschlüssel sind nicht aktiv");
+        assert!(failure.is_err(), "foreign keys are not enforced");
     }
 }

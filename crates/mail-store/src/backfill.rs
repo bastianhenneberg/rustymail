@@ -1,10 +1,10 @@
-//! Was das Nachholen älterer Kopfzeilen braucht (`schema/014_nachholen.sql`).
+//! What backfilling older headers needs (`schema/014_nachholen.sql`).
 
 use rusqlite::params;
 
 use crate::{Result, Store};
 
-/// Worauf eine Nachricht antwortet. Die Message-Ids ohne spitze Klammern.
+/// What a message replies to. The Message-IDs without angle brackets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct References {
     pub server_id: String,
@@ -12,8 +12,8 @@ pub struct References {
 }
 
 impl Store {
-    /// Ersetzt die Bezüge dieser Nachrichten. Was es im Ordner nicht (mehr)
-    /// gibt, wird still übergangen.
+    /// Replaces the references of these messages. Whatever is not (or no longer)
+    /// in the folder is silently skipped.
     pub fn write_references(&mut self, folder_id: &str, references: &[References]) -> Result<()> {
         let tx = self.connection.transaction()?;
         {
@@ -41,7 +41,7 @@ impl Store {
         Ok(())
     }
 
-    /// Die Gespräche, in denen jemand auf `message_id` antwortet.
+    /// The threads in which someone replies to `message_id`.
     pub fn threads_referencing(&self, message_id: &str) -> Result<Vec<String>> {
         let threads = self
             .connection()
@@ -55,7 +55,7 @@ impl Store {
         Ok(threads)
     }
 
-    /// Serverkennungen der Nachrichten, deren Bezüge noch nie gelesen wurden.
+    /// Server ids of the messages whose references were never read.
     pub fn without_references(&self, folder_id: &str) -> Result<Vec<String>> {
         let remote_ids = self
             .connection()
@@ -68,7 +68,7 @@ impl Store {
         Ok(remote_ids)
     }
 
-    /// Hält fest, ob alles aus dem Ordner auf dem Gerät liegt.
+    /// Records whether everything from the folder is on the device.
     pub fn save_complete(&self, folder_id: &str, complete: bool) -> Result<()> {
         self.connection().execute(
             "UPDATE ordner SET vollstaendig = ?2 WHERE id = ?1",
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn references_are_replaced_and_go_with_the_message() {
-        let mut store = Store::in_memory().expect("Datenbank");
+        let mut store = Store::in_memory().expect("database");
         store
             .connection()
             .execute_batch(
@@ -95,29 +95,29 @@ mod tests {
                     (id, konto_id, ordner_id, server_kennung, thread_schluessel, gesendet_am)
                  VALUES ('o/1', 'k', 'o', '1', 't1', 0), ('o/2', 'k', 'o', '2', 't2', 0);",
             )
-            .expect("Bestand");
+            .expect("contents");
         let references = |remote_id: &str, ids: &[&str]| References {
             server_id: remote_id.into(),
             message_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         };
-        assert_eq!(store.without_references("o").expect("lesen"), ["1", "2"]);
+        assert_eq!(store.without_references("o").expect("read"), ["1", "2"]);
 
-        // Doppelt genannt (In-Reply-To steht auch in References), eine ohne
-        // Bezüge, eine, die es nicht mehr gibt.
+        // Named twice (In-Reply-To is also in References), one without
+        // references, one that no longer exists.
         let written = [
             references("1", &["a", "a", "b"]),
             references("2", &[]),
             references("3", &["a"]),
         ];
-        store.write_references("o", &written).expect("schreiben");
-        assert!(store.without_references("o").expect("lesen").is_empty());
+        store.write_references("o", &written).expect("write");
+        assert!(store.without_references("o").expect("read").is_empty());
         assert_eq!(store.threads_referencing("a").expect("a"), ["t1"]);
 
         store
             .write_references("o", &[references("1", &["b"])])
-            .expect("ersetzen");
+            .expect("replace");
         assert!(store.threads_referencing("a").expect("a").is_empty());
-        store.forget_message("o/1").expect("weg");
+        store.forget_message("o/1").expect("gone");
         assert!(store.threads_referencing("b").expect("b").is_empty());
     }
 }

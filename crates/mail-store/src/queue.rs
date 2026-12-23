@@ -1,16 +1,15 @@
-//! Was lokal passiert ist, aber noch nicht beim Server angekommen.
+//! What happened locally but has not reached the server yet.
 //!
-//! Der Grund für diese Tabelle steht im Alltag: Jemand markiert im Zug drei
-//! Mails als gelesen, das Netz ist weg, und beim nächsten Öffnen sind sie
-//! wieder ungelesen. Ohne Warteschlange ist die lokale Änderung verloren,
-//! sobald der Server das nächste Mal antwortet — der Abgleich überschreibt
-//! sie mit dem Stand von dort.
+//! The reason for this table is everyday life: someone marks three mails as
+//! read on the train, the network is gone, and the next time they open the app
+//! the mails are unread again. Without a queue the local change is lost as soon
+//! as the server answers next time: the sync overwrites it with the state from
+//! there.
 //!
-//! Jede Operation muss **idempotent wiederholbar** sein. Das Netz bricht
-//! mitten im Senden weg, und beim nächsten Start weiss niemand, ob der
-//! Server sie gesehen hat. „Als gelesen markieren" zweimal ist harmlos;
-//! „eine Stelle weiter verschieben" nicht — deshalb trägt jede Operation ihr
-//! Ziel und keine Richtung.
+//! Every operation must be **idempotently repeatable**. The network drops in
+//! the middle of sending, and at the next start nobody knows whether the server
+//! saw it. "Mark as read" twice is harmless; "move one place further" is not,
+//! which is why every operation carries its target and not a direction.
 
 use rusqlite::params;
 
@@ -25,12 +24,12 @@ pub struct Job {
     pub attempts: u32,
 }
 
-/// Nach wie vielen Fehlversuchen ein Auftrag liegen bleibt.
+/// After how many failed attempts a job gets stuck.
 ///
-/// Nicht unbegrenzt: Ein Auftrag, der dauerhaft scheitert — gelöschte
-/// Nachricht, entzogene Rechte —, würde sonst jeden Abgleich blockieren und
-/// bei jedem Versuch eine Fehlermeldung erzeugen. Nach dem Deckel bleibt er
-/// stehen und ist sichtbar, statt im Kreis zu laufen.
+/// Not unlimited: a job that fails permanently (deleted message, revoked
+/// permissions) would otherwise block every sync and produce an error message
+/// on every attempt. Once at the cap it stays put and is visible, instead of
+/// going round in circles.
 pub const MAX_ATTEMPTS: u32 = 5;
 
 impl Store {
@@ -43,12 +42,11 @@ impl Store {
         Ok(self.connection().last_insert_rowid())
     }
 
-    /// Die nächsten offenen Aufträge, älteste zuerst.
+    /// The next pending jobs, oldest first.
     ///
-    /// Die Reihenfolge ist Teil der Zusage: Wer eine Mail erst verschiebt und
-    /// dann als gelesen markiert, darf nicht die umgekehrte Reihenfolge am
-    /// Server sehen — die zweite Operation zeigt sonst auf einen Ordner, in
-    /// dem die Nachricht nicht mehr liegt.
+    /// The order is part of the promise: whoever first moves a mail and then
+    /// marks it as read must not see the reverse order at the server, otherwise
+    /// the second operation points at a folder the message is no longer in.
     pub fn jobs(&self, account_id: &str, count: u32) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
             "SELECT id, konto_id, art, nutzlast_json, versuche
@@ -87,7 +85,7 @@ impl Store {
         Ok(())
     }
 
-    /// Aufträge, die den Deckel erreicht haben und liegen bleiben.
+    /// Jobs that have reached the cap and are stuck.
     pub fn stuck_jobs(&self, account_id: &str) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
             "SELECT id, konto_id, art, nutzlast_json, versuche
@@ -114,7 +112,7 @@ mod tests {
     use crate::AccountRow;
 
     fn store() -> Store {
-        let store = Store::in_memory().expect("Datenbank");
+        let store = Store::in_memory().expect("database");
         store
             .write_account(&AccountRow {
                 id: "k1".into(),
@@ -127,7 +125,7 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
         store
     }
 
@@ -136,10 +134,10 @@ mod tests {
         let store = store();
         let first = store
             .create_job("k1", "verschieben", "{}")
-            .expect("anlegen");
-        let then = store.create_job("k1", "flagge", "{}").expect("anlegen");
+            .expect("create");
+        let then = store.create_job("k1", "flagge", "{}").expect("create");
 
-        let pending = store.jobs("k1", 10).expect("lesen");
+        let pending = store.jobs("k1", 10).expect("read");
         assert_eq!(
             pending.iter().map(|a| a.id).collect::<Vec<_>>(),
             vec![first, then]
@@ -149,29 +147,29 @@ mod tests {
     #[test]
     fn done_jobs_disappear() {
         let store = store();
-        let id = store.create_job("k1", "flagge", "{}").expect("anlegen");
-        store.job_done(id).expect("erledigt");
-        assert!(store.jobs("k1", 10).expect("lesen").is_empty());
+        let id = store.create_job("k1", "flagge", "{}").expect("create");
+        store.job_done(id).expect("done");
+        assert!(store.jobs("k1", 10).expect("read").is_empty());
     }
 
     #[test]
     fn after_too_many_attempts_a_job_gets_stuck() {
         let store = store();
-        let id = store.create_job("k1", "flagge", "{}").expect("anlegen");
+        let id = store.create_job("k1", "flagge", "{}").expect("create");
 
         for _ in 0..MAX_ATTEMPTS {
-            assert_eq!(store.jobs("k1", 10).expect("lesen").len(), 1);
+            assert_eq!(store.jobs("k1", 10).expect("read").len(), 1);
             store
                 .job_failed(id, "nicht erreichbar")
-                .expect("gescheitert");
+                .expect("failed");
         }
 
-        // Jetzt ist er aus dem Umlauf — aber nicht weg.
+        // Now it is out of circulation, but not gone.
         assert!(
-            store.jobs("k1", 10).expect("lesen").is_empty(),
-            "ein dauerhaft scheiternder Auftrag blockiert jeden Abgleich"
+            store.jobs("k1", 10).expect("read").is_empty(),
+            "a permanently failing job blocks every sync"
         );
-        let stuck = store.stuck_jobs("k1").expect("lesen");
+        let stuck = store.stuck_jobs("k1").expect("read");
         assert_eq!(stuck.len(), 1);
         assert_eq!(stuck[0].attempts, MAX_ATTEMPTS);
     }
@@ -191,20 +189,20 @@ mod tests {
                 health: None,
                 sender_name: None,
             })
-            .expect("Konto");
+            .expect("account");
 
-        store.create_job("k1", "flagge", "{}").expect("anlegen");
-        store.create_job("k2", "flagge", "{}").expect("anlegen");
+        store.create_job("k1", "flagge", "{}").expect("create");
+        store.create_job("k2", "flagge", "{}").expect("create");
 
-        assert_eq!(store.jobs("k1", 10).expect("lesen").len(), 1);
-        assert_eq!(store.jobs("k2", 10).expect("lesen").len(), 1);
+        assert_eq!(store.jobs("k1", 10).expect("read").len(), 1);
+        assert_eq!(store.jobs("k2", 10).expect("read").len(), 1);
     }
 
     #[test]
     fn a_deleted_account_takes_its_jobs_along() {
         let store = store();
-        store.create_job("k1", "flagge", "{}").expect("anlegen");
-        store.delete_account("k1").expect("löschen");
-        assert!(store.jobs("k1", 10).expect("lesen").is_empty());
+        store.create_job("k1", "flagge", "{}").expect("create");
+        store.delete_account("k1").expect("delete");
+        assert!(store.jobs("k1", 10).expect("read").is_empty());
     }
 }
