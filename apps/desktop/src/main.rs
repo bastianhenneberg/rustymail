@@ -1322,6 +1322,7 @@ struct Mailbox {
     summaries: assistant::Summaries,
     /// Suggested replies that run or wait to be opened.
     reply_suggestions: assistant::ReplySuggestions,
+    folder_suggestions: assistant::FolderSuggestions,
     /// New mail that is about to notify, and shown notifications for the
     /// click (`notification.rs`).
     mail_notifications: notification::MailNotifications,
@@ -1467,6 +1468,7 @@ impl Mailbox {
             assistant: assistant_settings::AssistantSettings::new(window, cx),
             summaries: Default::default(),
             reply_suggestions: Default::default(),
+            folder_suggestions: Default::default(),
             mail_notifications: Default::default(),
             _notify_timer: None,
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
@@ -4857,6 +4859,7 @@ impl Mailbox {
             )
             .children(self.summarize_button(cx))
             .children(self.suggest_reply_button(cx))
+            .children(self.suggest_folder_button(cx))
             .child(div().flex_1())
             .child(
                 tool("schliessen", Symbol::X, mail_texts::close())
@@ -4891,6 +4894,7 @@ impl Mailbox {
                 .child(subject)
                 .children(self.summary_card(cx))
                 .children(self.reply_suggestion_card(cx))
+                .children(self.folder_suggestion_card(cx))
                 .into_any_element(),
         ];
 
