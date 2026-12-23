@@ -98,7 +98,7 @@ impl Store {
                 "DELETE FROM signatur_bilder WHERE konto_id = ?1",
                 [account_id],
             )?;
-            for (stelle, image) in images.iter().enumerate() {
+            for (position, image) in images.iter().enumerate() {
                 tx.execute(
                     "INSERT INTO signatur_bilder
                         (konto_id, content_id, stelle, dateiname, medientyp, inhalt)
@@ -106,7 +106,7 @@ impl Store {
                     params![
                         account_id,
                         image.content_id,
-                        stelle as i64,
+                        position as i64,
                         image.filename,
                         image.media_type,
                         image.content,

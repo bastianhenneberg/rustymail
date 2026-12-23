@@ -815,13 +815,13 @@ mod tests {
         let rows: Vec<_> = terms
             .iter()
             .enumerate()
-            .map(|(stelle, term)| {
+            .map(|(position, term)| {
                 row(
                     "k1/INBOX",
-                    &stelle.to_string(),
-                    &format!("t{stelle}"),
+                    &position.to_string(),
+                    &format!("t{position}"),
                     term,
-                    stelle as i64,
+                    position as i64,
                 )
             })
             .collect();
