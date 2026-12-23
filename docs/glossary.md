@@ -323,6 +323,11 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Schreiber (beweis) | Writer | the server that wrote the auth header |
 | Einstellungen | Settings | |
 | Benachrichtigung | Notification | |
+| Verlauf (Gespräch als Zeitleiste) | Timeline | |
+| Tageszeile | DayRow | the date between messages of different days |
+| Reihenfolge (älteste/neueste zuerst) | ReadingOrder (OLDEST_FIRST, NEWEST_FIRST) | |
+| Mailschrift | MailFont | the font for mails that name none |
+| Anzahl (in der Liste) | CountBadge | |
 
 ## Tests
 
