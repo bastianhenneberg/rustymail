@@ -50,7 +50,7 @@ struct ImageBar: View {
         }
     }
 
-    private func bar(_ text: String, @ViewBuilder buttons: () -> some View) -> some View {
+    private func bar<Buttons: View>(_ text: String, @ViewBuilder buttons: () -> Buttons) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(text)
                 .font(.footnote)

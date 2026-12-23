@@ -40,8 +40,10 @@ final class ReadingPreferences {
 
     /// `folder` is where `darstellung` lies.
     init(folder: URL) {
-        orderFile = folder.appending(path: "conversation_order")
-        fontFile = folder.appending(path: "mailschrift")
+        let orderFile = folder.appending(path: "conversation_order")
+        let fontFile = folder.appending(path: "mailschrift")
+        self.orderFile = orderFile
+        self.fontFile = fontFile
         order = Self.firstLine(orderFile).flatMap(TimeOrder.init(rawValue:)) ?? .oldestFirst
         font = Self.firstLine(fontFile).flatMap(GenericFamily.init(rawValue:)) ?? .sansSerif
     }
