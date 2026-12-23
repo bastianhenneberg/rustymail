@@ -12,20 +12,20 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Bilderfreigabe, Bilderstand, NachrichtAnsicht};
+use mail_core::{MessageInfo, RemoteContentPermission, RemoteContentState};
 
 use crate::{Postfach, Symbol, aus_dem_netz, leise, werkzeug};
 
 #[derive(Default)]
 pub(crate) struct Bilderfreigaben {
     /// Was der Kern über die Nachrichten des offenen Gesprächs sagt.
-    stand: HashMap<String, Bilderstand>,
+    stand: HashMap<String, RemoteContentState>,
     /// Die freigegebenen Absender, für die Einstellungen.
     absender: Vec<String>,
 }
 
 impl Bilderfreigaben {
-    fn von(&self, nachricht_id: &str) -> Option<&Bilderstand> {
+    fn von(&self, nachricht_id: &str) -> Option<&RemoteContentState> {
         self.stand.get(nachricht_id)
     }
 }
@@ -42,7 +42,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.bilderstand(ids).await },
+            async move { kern.remote_content_state(ids).await },
             |dies, ergebnis, window, cx| match ergebnis {
                 Ok(alle) => {
                     for stand in alle {
@@ -55,18 +55,23 @@ impl Postfach {
         );
     }
 
-    fn bilderstand_da(&mut self, stand: Bilderstand, window: &mut Window, cx: &mut Context<Self>) {
+    fn bilderstand_da(
+        &mut self,
+        stand: RemoteContentState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Inzwischen kann ein anderes Gespräch offen sein.
-        let id = stand.nachricht_id.clone();
+        let id = stand.local_id.clone();
         if !self.nachrichten.iter().any(|nachricht| nachricht.id == id) {
             return;
         }
-        let sofort = stand.freigabe == Bilderfreigabe::Sofort;
+        let sofort = stand.permission == RemoteContentPermission::Allowed;
         let vorher = self
             .bilderfreigaben
             .stand
             .insert(id.clone(), stand)
-            .is_some_and(|alt| alt.freigabe == Bilderfreigabe::Sofort);
+            .is_some_and(|alt| alt.permission == RemoteContentPermission::Allowed);
         if sofort && !self.fremdbilder.contains(&id) {
             self.fremdbilder_erlauben(id, window, cx);
         } else if vorher && !sofort {
@@ -104,9 +109,9 @@ impl Postfach {
             cx,
             async move {
                 if immer {
-                    kern.bilderfreigabe_setzen(absender).await
+                    kern.set_remote_content(absender).await
                 } else {
-                    kern.bilderfreigabe_entfernen(absender).await
+                    kern.remove_remote_content(absender).await
                 }
             },
             |dies, ergebnis, window, cx| {
@@ -129,7 +134,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.bilderfreigaben().await },
+            async move { kern.remote_content_permissions().await },
             |dies, ergebnis, _window, _cx| match ergebnis {
                 Ok(absender) => dies.bilderfreigaben.absender = absender,
                 Err(fehler) => tracing::warn!(%fehler, "Bilderfreigaben nicht gelesen"),
@@ -143,23 +148,23 @@ impl Postfach {
     pub(crate) fn bilderleiste(
         &self,
         stelle: usize,
-        nachricht: &NachrichtAnsicht,
+        nachricht: &MessageInfo,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let fremde = self.fremde_bildquellen(nachricht).len();
         let stand = self.bilderfreigaben.von(&nachricht.id);
-        let freigabe = stand.map_or(Bilderfreigabe::Keine, |stand| stand.freigabe);
-        let absender = stand
-            .map(|stand| stand.absender.clone())
-            .unwrap_or_default();
+        let freigabe = stand.map_or(RemoteContentPermission::NotAllowed, |stand| {
+            stand.permission
+        });
+        let absender = stand.map(|stand| stand.sender.clone()).unwrap_or_default();
         let geladen = self.fremdbilder.contains(&nachricht.id);
-        if fremde == 0 || (geladen && freigabe != Bilderfreigabe::Sofort) {
+        if fremde == 0 || (geladen && freigabe != RemoteContentPermission::Allowed) {
             return None;
         }
 
         let text = match (geladen, freigabe) {
             (true, _) => format!("Bilder von {absender} laden automatisch."),
-            (false, Bilderfreigabe::NichtBestaetigt) => format!(
+            (false, RemoteContentPermission::Unverified) => format!(
                 "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {absender}, aber dein Mailserver konnte das nicht bestätigen."
             ),
             (false, _) if fremde == 1 => {
@@ -214,7 +219,7 @@ impl Postfach {
                     })),
             )
             .when(
-                freigabe == Bilderfreigabe::Keine && !absender.is_empty(),
+                freigabe == RemoteContentPermission::NotAllowed && !absender.is_empty(),
                 |knoepfe| {
                     knoepfe.child(
                         Button::new(("bilder-immer", stelle))

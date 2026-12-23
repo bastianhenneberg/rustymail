@@ -1,20 +1,20 @@
 package de.rustymail.app.einstellungen
 
 import de.rustymail.app.einrichten.Kontoformular
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Signaturart
+import de.rustymail.core.DraftFile
+import de.rustymail.core.SignatureKind
 
 /** Was sich an der Signatur eines Kontos tun lässt. */
 interface SignaturAktionen {
     fun signaturAendern(text: String)
 
-    fun signaturartWaehlen(art: Signaturart)
+    fun signaturartWaehlen(art: SignatureKind)
 
     /** HTML einfügen oder aus einer Datei: bereinigt in den Signatur-Editor. */
     fun htmlImportieren(html: String)
 
     /** Ein Bild in die Signatur, an die Schreibmarke. */
-    fun bildEinfuegen(datei: Datei)
+    fun bildEinfuegen(datei: DraftFile)
 
     fun bilderUebernehmen()
 }

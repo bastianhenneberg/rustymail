@@ -18,7 +18,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Kern, Listenfilter, Sortierung, ThreadSeite, ThreadZeile};
+use mail_core::{Core, ListFilter, SortOrder, ThreadPage, ThreadSummary};
 
 use crate::blaettern::Blaettern;
 use crate::{Postfach, Symbol};
@@ -29,15 +29,15 @@ pub(crate) const ZEILEN: u32 = 100;
 /// Was über der Liste steht und sich dort mit einem Klick zurücknehmen lässt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chip {
-    Filter(Listenfilter),
-    Sortierung(Sortierung),
+    Filter(ListFilter),
+    Sortierung(SortOrder),
 }
 
 #[derive(Default)]
 pub(crate) struct Listenwahl {
-    pub filter: Listenfilter,
+    pub filter: ListFilter,
     /// Wie die gezeigte Liste sortiert ist — kommt mit ihr aus dem Kern.
-    sortierung: Sortierung,
+    sortierung: SortOrder,
     /// Zählt jede Wahl. Eine Antwort des Kerns auf eine frühere darf die
     /// neuere nicht überschreiben.
     stand: u32,
@@ -46,7 +46,7 @@ pub(crate) struct Listenwahl {
     /// Das offene Gespräch, wenn die Liste es nicht mehr zeigt: Wer beim
     /// Lesen filtert, liest weiter, und Stern und „Gelesen" in der Leiste
     /// müssen dabei stimmen.
-    pub ausserhalb: Option<ThreadZeile>,
+    pub ausserhalb: Option<ThreadSummary>,
 }
 
 impl Listenwahl {
@@ -60,7 +60,7 @@ impl Listenwahl {
     }
 
     pub(crate) fn gefiltert(&self) -> bool {
-        self.filter != Listenfilter::Alle
+        self.filter != ListFilter::All
     }
 
     pub(crate) fn vorgabe(&self) -> bool {
@@ -70,20 +70,20 @@ impl Listenwahl {
     /// Alles, was von „Alle, neueste zuerst" abweicht.
     fn chips(&self) -> Vec<Chip> {
         let filter = self.gefiltert().then_some(Chip::Filter(self.filter));
-        let sortierung = (self.sortierung != Sortierung::NeuesteZuerst)
+        let sortierung = (self.sortierung != SortOrder::NewestFirst)
             .then_some(Chip::Sortierung(self.sortierung));
         filter.into_iter().chain(sortierung).collect()
     }
 
     /// Ordnet zurückgeholte Zeilen ein, bis der Kern die Liste neu liest.
     /// Nach Absender kann das nur er; dort stehen sie so lange am Ende.
-    pub(crate) fn einordnen(&self, zeilen: &mut [ThreadZeile]) {
+    pub(crate) fn einordnen(&self, zeilen: &mut [ThreadSummary]) {
         match self.sortierung {
-            Sortierung::NeuesteZuerst => {
-                zeilen.sort_by_key(|zeile| std::cmp::Reverse(zeile.letzte_nachricht_am));
+            SortOrder::NewestFirst => {
+                zeilen.sort_by_key(|zeile| std::cmp::Reverse(zeile.last_message_at));
             }
-            Sortierung::AeltesteZuerst => zeilen.sort_by_key(|zeile| zeile.letzte_nachricht_am),
-            Sortierung::Absender => {}
+            SortOrder::OldestFirst => zeilen.sort_by_key(|zeile| zeile.last_message_at),
+            SortOrder::Sender => {}
         }
     }
 }
@@ -93,7 +93,7 @@ impl Listenwahl {
 pub(crate) struct Listenanfrage {
     ordner_id: String,
     entwuerfe: bool,
-    filter: Listenfilter,
+    filter: ListFilter,
     behalten: Option<String>,
     /// So viele Zeilen wie schon dastehen: Sonst spränge die Liste bei jedem
     /// Abgleich auf die erste Seite zurück.
@@ -102,18 +102,14 @@ pub(crate) struct Listenanfrage {
 }
 
 pub(crate) struct Liste {
-    pub seite: ThreadSeite,
-    sortierung: Sortierung,
+    pub seite: ThreadPage,
+    sortierung: SortOrder,
 }
 
 impl Listenanfrage {
     /// Die Seite nach `marke`.
-    pub(crate) async fn seite(
-        self,
-        kern: &Kern,
-        marke: String,
-    ) -> mail_core::Ergebnis<ThreadSeite> {
-        kern.gespraechsliste(
+    pub(crate) async fn seite(self, kern: &Core, marke: String) -> mail_core::Result<ThreadPage> {
+        kern.thread_list(
             self.ordner_id,
             self.filter,
             Some(marke),
@@ -125,20 +121,20 @@ impl Listenanfrage {
 
     /// Im Ordner „Entwürfe" eine Zeile je Entwurf statt je Gespräch, samt
     /// denen, die nur auf diesem Gerät liegen.
-    pub(crate) async fn lesen(self, kern: &Kern) -> mail_core::Ergebnis<Liste> {
+    pub(crate) async fn lesen(self, kern: &Core) -> mail_core::Result<Liste> {
         if self.entwuerfe {
             return Ok(Liste {
-                seite: ThreadSeite {
-                    zeilen: kern.entwuerfe(self.ordner_id).await?,
-                    weitere_marke: None,
-                    aeltere_beim_server: false,
+                seite: ThreadPage {
+                    rows: kern.drafts(self.ordner_id).await?,
+                    next_cursor: None,
+                    older_at_server: false,
                 },
-                sortierung: Sortierung::NeuesteZuerst,
+                sortierung: SortOrder::NewestFirst,
             });
         }
-        let sortierung = kern.sortierung(self.ordner_id.clone()).await?;
+        let sortierung = kern.sort_order(self.ordner_id.clone()).await?;
         let seite = kern
-            .gespraechsliste(
+            .thread_list(
                 self.ordner_id,
                 self.filter,
                 None,
@@ -150,30 +146,30 @@ impl Listenanfrage {
     }
 }
 
-fn filtername(filter: Listenfilter) -> &'static str {
+fn filtername(filter: ListFilter) -> &'static str {
     match filter {
-        Listenfilter::Alle => "Alle",
-        Listenfilter::Ungelesen => "Ungelesen",
-        Listenfilter::Markiert => "Markiert",
-        Listenfilter::MitAnhang => "Mit Anhang",
+        ListFilter::All => "Alle",
+        ListFilter::Unread => "Ungelesen",
+        ListFilter::Flagged => "Markiert",
+        ListFilter::WithAttachment => "Mit Anhang",
     }
 }
 
-fn sortiername(sortierung: Sortierung) -> &'static str {
+fn sortiername(sortierung: SortOrder) -> &'static str {
     match sortierung {
-        Sortierung::NeuesteZuerst => "Neueste zuerst",
-        Sortierung::AeltesteZuerst => "Älteste zuerst",
-        Sortierung::Absender => "Absender A–Z",
+        SortOrder::NewestFirst => "Neueste zuerst",
+        SortOrder::OldestFirst => "Älteste zuerst",
+        SortOrder::Sender => "Absender A–Z",
     }
 }
 
 /// Was dasteht, wenn die Liste leer ist.
-pub(crate) fn leer_hinweis(filter: Listenfilter, ordner: &str) -> String {
+pub(crate) fn leer_hinweis(filter: ListFilter, ordner: &str) -> String {
     match filter {
-        Listenfilter::Alle => "Keine Nachrichten in diesem Ordner.".to_owned(),
-        Listenfilter::Ungelesen => format!("Keine ungelesenen Mails in {ordner}."),
-        Listenfilter::Markiert => format!("Keine markierten Mails in {ordner}."),
-        Listenfilter::MitAnhang => format!("Keine Mails mit Anhang in {ordner}."),
+        ListFilter::All => "Keine Nachrichten in diesem Ordner.".to_owned(),
+        ListFilter::Unread => format!("Keine ungelesenen Mails in {ordner}."),
+        ListFilter::Flagged => format!("Keine markierten Mails in {ordner}."),
+        ListFilter::WithAttachment => format!("Keine Mails mit Anhang in {ordner}."),
     }
 }
 
@@ -217,16 +213,14 @@ impl Postfach {
             self.listenwahl.ausserhalb = Some(zeile.clone());
         }
         self.listenwahl.sortierung = liste.sortierung;
-        self.listenwahl.aeltere_beim_server = liste.seite.aeltere_beim_server;
-        self.listenwahl
-            .blaettern
-            .liste_da(liste.seite.weitere_marke);
-        self.threads = liste.seite.zeilen;
+        self.listenwahl.aeltere_beim_server = liste.seite.older_at_server;
+        self.listenwahl.blaettern.liste_da(liste.seite.next_cursor);
+        self.threads = liste.seite.rows;
     }
 
     pub(crate) fn filtern(
         &mut self,
-        filter: Listenfilter,
+        filter: ListFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -237,7 +231,7 @@ impl Postfach {
         self.wahl_anwenden(None, window, cx);
     }
 
-    fn sortieren(&mut self, sortierung: Sortierung, window: &mut Window, cx: &mut Context<Self>) {
+    fn sortieren(&mut self, sortierung: SortOrder, window: &mut Window, cx: &mut Context<Self>) {
         if self.listenwahl.sortierung != sortierung {
             self.wahl_anwenden(Some(sortierung), window, cx);
         }
@@ -246,7 +240,7 @@ impl Postfach {
     /// Liest die Liste nach einer Wahl neu, von oben.
     fn wahl_anwenden(
         &mut self,
-        merken: Option<Sortierung>,
+        merken: Option<SortOrder>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -266,7 +260,7 @@ impl Postfach {
             cx,
             async move {
                 if let Some(sortierung) = merken {
-                    kern.sortierung_setzen(ordner_id, sortierung).await?;
+                    kern.set_sort_order(ordner_id, sortierung).await?;
                 }
                 anfrage.lesen(&kern).await
             },
@@ -317,10 +311,10 @@ impl Postfach {
                 .dropdown_menu(move |mut menue, _window, _cx| {
                     menue = menue.item(PopupMenuItem::label("Anzeigen"));
                     for wahl in [
-                        Listenfilter::Alle,
-                        Listenfilter::Ungelesen,
-                        Listenfilter::Markiert,
-                        Listenfilter::MitAnhang,
+                        ListFilter::All,
+                        ListFilter::Unread,
+                        ListFilter::Flagged,
+                        ListFilter::WithAttachment,
                     ] {
                         let postfach = postfach.clone();
                         menue = menue.item(
@@ -337,9 +331,9 @@ impl Postfach {
                         .separator()
                         .item(PopupMenuItem::label("Sortieren (dieser Ordner)"));
                     for wahl in [
-                        Sortierung::NeuesteZuerst,
-                        Sortierung::AeltesteZuerst,
-                        Sortierung::Absender,
+                        SortOrder::NewestFirst,
+                        SortOrder::OldestFirst,
+                        SortOrder::Sender,
                     ] {
                         let postfach = postfach.clone();
                         menue = menue.item(
@@ -386,8 +380,8 @@ impl Postfach {
                 .child(Icon::new(Symbol::X).xsmall())
                 .tooltip(hinweis)
                 .on_click(cx.listener(move |dies, _, window, cx| match chip {
-                    Chip::Filter(_) => dies.filtern(Listenfilter::Alle, window, cx),
-                    Chip::Sortierung(_) => dies.sortieren(Sortierung::NeuesteZuerst, window, cx),
+                    Chip::Filter(_) => dies.filtern(ListFilter::All, window, cx),
+                    Chip::Sortierung(_) => dies.sortieren(SortOrder::NewestFirst, window, cx),
                 }))
         });
         let chips = h_flex().flex_wrap().gap_1().children(chips);
@@ -417,17 +411,17 @@ mod tests {
     #[test]
     fn ein_leerer_filter_sagt_was_fehlt_und_wo() {
         for (filter, soll) in [
-            (Listenfilter::Alle, "Keine Nachrichten in diesem Ordner."),
+            (ListFilter::All, "Keine Nachrichten in diesem Ordner."),
             (
-                Listenfilter::Ungelesen,
+                ListFilter::Unread,
                 "Keine ungelesenen Mails in Posteingang.",
             ),
             (
-                Listenfilter::Markiert,
+                ListFilter::Flagged,
                 "Keine markierten Mails in Posteingang.",
             ),
             (
-                Listenfilter::MitAnhang,
+                ListFilter::WithAttachment,
                 "Keine Mails mit Anhang in Posteingang.",
             ),
         ] {
@@ -445,16 +439,16 @@ mod tests {
             }
             .chips()
         };
-        assert_eq!(chips(Listenfilter::Alle, Sortierung::NeuesteZuerst), []);
+        assert_eq!(chips(ListFilter::All, SortOrder::NewestFirst), []);
         assert_eq!(
-            chips(Listenfilter::Alle, Sortierung::Absender),
-            [Chip::Sortierung(Sortierung::Absender)]
+            chips(ListFilter::All, SortOrder::Sender),
+            [Chip::Sortierung(SortOrder::Sender)]
         );
         assert_eq!(
-            chips(Listenfilter::Markiert, Sortierung::AeltesteZuerst),
+            chips(ListFilter::Flagged, SortOrder::OldestFirst),
             [
-                Chip::Filter(Listenfilter::Markiert),
-                Chip::Sortierung(Sortierung::AeltesteZuerst)
+                Chip::Filter(ListFilter::Flagged),
+                Chip::Sortierung(SortOrder::OldestFirst)
             ]
         );
     }
@@ -464,8 +458,8 @@ mod tests {
     #[test]
     fn ein_anderer_ordner_beginnt_ohne_filter() {
         let mut wahl = Listenwahl {
-            filter: Listenfilter::Ungelesen,
-            sortierung: Sortierung::Absender,
+            filter: ListFilter::Unread,
+            sortierung: SortOrder::Sender,
             stand: 4,
             ..Default::default()
         };

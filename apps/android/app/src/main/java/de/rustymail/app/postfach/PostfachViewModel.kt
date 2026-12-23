@@ -6,17 +6,17 @@ import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.KontoAnsicht
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.ThreadSeite
-import de.rustymail.kern.ThreadZeile
-import de.rustymail.kern.ordnerAnzeigename
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Event
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
+import de.rustymail.core.ListFilter
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadPage
+import de.rustymail.core.ThreadSummary
+import de.rustymail.core.folderDisplayName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,11 +26,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PostfachZustand(
-    val konten: List<KontoAnsicht> = emptyList(),
+    val konten: List<AccountInfo> = emptyList(),
     val kontoId: String? = null,
-    val ordner: List<OrdnerAnsicht> = emptyList(),
+    val ordner: List<FolderInfo> = emptyList(),
     val ordnerId: String? = null,
-    val zeilen: List<ThreadZeile> = emptyList(),
+    val zeilen: List<ThreadSummary> = emptyList(),
     /** Gibt es ältere Zeilen? Dann die Marke für die nächste Seite. */
     val weitereMarke: String? = null,
     /** Noch nichts zu zeigen. */
@@ -44,9 +44,9 @@ data class PostfachZustand(
     /** Mit langem Druck gewählte Gespräche; leer heisst: keine Auswahl. */
     val auswahl: Set<String> = emptySet(),
     /** Gilt, bis ein Ordner gewählt wird. */
-    val filter: Listenfilter = Listenfilter.ALLE,
+    val filter: ListFilter = ListFilter.ALL,
     /** Merkt sich der Kern je Ordner. */
-    val sortierung: Sortierung = Sortierung.NEUESTE_ZUERST,
+    val sortierung: SortOrder = SortOrder.NEWEST_FIRST,
     /** Beim Server können ältere Mails liegen, die diese Liste nicht kennt. */
     val aeltereBeimServer: Boolean = false,
     /** Ältere Mails vom Server: läuft, wartet, scheiterte. */
@@ -56,19 +56,19 @@ data class PostfachZustand(
     /** Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr. */
     val listenstand: Int = 0,
     /** Where „Als Spam" moves to, found by the core (also by name); `null`: the account has none. */
-    val spamFolder: OrdnerAnsicht? = null,
+    val spamFolder: FolderInfo? = null,
 ) {
     /** Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen. */
-    val listeInVorgabe: Boolean get() = filter == Listenfilter.ALLE && sortierung == Sortierung.NEUESTE_ZUERST
-    val gewaehlterOrdner: OrdnerAnsicht? get() = ordner.firstOrNull { it.id == ordnerId }
-    val istEntwuerfe: Boolean get() = gewaehlterOrdner?.rolle == Ordnerrolle.ENTWUERFE
+    val listeInVorgabe: Boolean get() = filter == ListFilter.ALL && sortierung == SortOrder.NEWEST_FIRST
+    val gewaehlterOrdner: FolderInfo? get() = ordner.firstOrNull { it.id == ordnerId }
+    val istEntwuerfe: Boolean get() = gewaehlterOrdner?.role == FolderRole.DRAFTS
 
     /** Geänderte Zeilen getauscht, neue dazu — für die Liste in Vorgabe. */
-    fun mitGeaenderten(zeilen: List<ThreadZeile>): PostfachZustand {
+    fun mitGeaenderten(zeilen: List<ThreadSummary>): PostfachZustand {
         val neu = zeilen.associateBy { it.threadId }
         val alt = this.zeilen.map { neu[it.threadId] ?: it }
         val dazu = zeilen.filter { zeile -> alt.none { it.threadId == zeile.threadId } }
-        return copy(zeilen = (alt + dazu).sortedByDescending { it.letzteNachrichtAm })
+        return copy(zeilen = (alt + dazu).sortedByDescending { it.lastMessageAt })
     }
 }
 
@@ -82,13 +82,13 @@ data class PostfachZustand(
  */
 class PostfachViewModel(
     private val quelle: KernQuelle,
-    ereignisse: Flow<Ereignis>,
+    ereignisse: Flow<Event>,
     private val zeigen: (kontoId: String, ordnerId: String?) -> Unit,
     quittungen: Flow<Quittung> = emptyFlow(),
     /** Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich, wie auf dem Desktop. */
-    private val anzeigename: (OrdnerAnsicht) -> String = { ordnerAnzeigename(it.rolle, it.beschriftung) },
+    private val anzeigename: (FolderInfo) -> String = { folderDisplayName(it.role, it.label) },
     /** The core's `folderForRole(…, SPAM)`; tests run without the core. */
-    private val spamFolder: (List<OrdnerAnsicht>) -> OrdnerAnsicht? = { null },
+    private val spamFolder: (List<FolderInfo>) -> FolderInfo? = { null },
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(PostfachZustand())
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
@@ -123,7 +123,7 @@ class PostfachViewModel(
         viewModelScope.launch { quittungen.collect { q -> zustandFluss.update { it.copy(quittung = q) } } }
         viewModelScope.launch {
             versuchen {
-                val konten = quelle.kern().konten()
+                val konten = quelle.kern().accounts()
                 zustandFluss.update { it.copy(konten = konten) }
                 // Ein Druck auf eine Benachrichtigung kann schon ein Konto gewählt haben.
                 if (zustandFluss.value.kontoId == null) konten.firstOrNull()?.let { kontoWaehlen(it.id) }
@@ -146,7 +146,7 @@ class PostfachViewModel(
             versuchen {
                 val ordner = quelle.kern().benannteOrdner(kontoId, anzeigename)
                 zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
-                (ordner.firstOrNull { it.rolle == Ordnerrolle.EINGANG } ?: ordner.firstOrNull())
+                (ordner.firstOrNull { it.role == FolderRole.INBOX } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
                     ?: zustandFluss.update { it.copy(laedt = false) }
             }
@@ -162,8 +162,8 @@ class PostfachViewModel(
                 weitereMarke = null,
                 laedt = true,
                 auswahl = emptySet(),
-                filter = Listenfilter.ALLE,
-                sortierung = Sortierung.NEUESTE_ZUERST,
+                filter = ListFilter.ALL,
+                sortierung = SortOrder.NEWEST_FIRST,
                 aeltereBeimServer = false,
                 nachschub = Nachschub.Wartet,
                 geblaettert = false,
@@ -189,7 +189,7 @@ class PostfachViewModel(
     fun neuLesen() {
         viewModelScope.launch {
             versuchen {
-                val konten = quelle.kern().konten()
+                val konten = quelle.kern().accounts()
                 val vorher = zustandFluss.value
                 zustandFluss.update { it.copy(konten = konten) }
                 val gewaehlt = konten.firstOrNull { it.id == vorher.kontoId }
@@ -218,8 +218,8 @@ class PostfachViewModel(
         versuchen {
             val kern = quelle.kern()
             // Erst die eigenen Entwürfe hin, dann die von anderen Geräten her.
-            if (stand.istEntwuerfe) stand.kontoId?.let { kern.entwuerfeAbgleichen(it) }
-            kern.abgleichen(ordnerId)
+            if (stand.istEntwuerfe) stand.kontoId?.let { kern.syncDrafts(it) }
+            kern.sync(ordnerId)
             lokalLesen()
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
             // Schlummern, andere legt ein anderes Gerät an.
@@ -232,12 +232,12 @@ class PostfachViewModel(
             // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
             viewModelScope.launch {
                 try {
-                    val geholt = kern.vorladen(ordnerId, VORLADEN)
+                    val geholt = kern.preload(ordnerId, VORLADEN)
                     // An wen eine gesendete Mail ging, steht erst in ihrem Text —
                     // und davon hängt ihr Absenderbild ab. Nicht nach der Rolle
                     // fragen: Ohne SPECIAL-USE hat „Sent“ keine.
                     if (geholt > 0u && zustandFluss.value.ordnerId == ordnerId) lokalLesen()
-                } catch (_: Fehler) {
+                } catch (_: CoreException) {
                     // Beim Öffnen wird ohnehin nachgeholt.
                 }
             }
@@ -254,12 +254,12 @@ class PostfachViewModel(
         val ordnerId = stand.ordnerId ?: return
         val kern = quelle.kern()
         if (stand.istEntwuerfe) {
-            zustandFluss.zeigen(stand, ThreadSeite(kern.entwuerfe(ordnerId), null), stand.sortierung)
+            zustandFluss.zeigen(stand, ThreadPage(kern.drafts(ordnerId), null), stand.sortierung)
         } else {
             // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
             val anzahl = if (vonVorn) SEITE else maxOf(SEITE, stand.zeilen.size.toUInt()) + dazu
-            val sortierung = kern.sortierung(ordnerId)
-            val seite = kern.gespraechsliste(ordnerId, stand.filter, null, anzahl, null)
+            val sortierung = kern.sortOrder(ordnerId)
+            val seite = kern.threadList(ordnerId, stand.filter, null, anzahl, null)
             val jetzt = zustandFluss.value
             if (jetzt.listenstand == stand.listenstand && jetzt.zeilen.size > stand.zeilen.size) {
                 // Inzwischen weitergeblättert: Diese Antwort nähme die neuen Zeilen wieder weg.
@@ -273,30 +273,30 @@ class PostfachViewModel(
     /** Die Zahlen an den Ordnern, aus dem eigenen Bestand. */
     private suspend fun zaehlen() {
         val kontoId = zustandFluss.value.kontoId ?: return
-        val zahlen = quelle.kern().ungelesenZaehlen(kontoId)
+        val zahlen = quelle.kern().countUnread(kontoId)
         zustandFluss.update { stand ->
-            stand.copy(ordner = stand.ordner.map { it.copy(ungelesen = zahlen[it.id] ?: it.ungelesen) })
+            stand.copy(ordner = stand.ordner.map { it.copy(unread = zahlen[it.id] ?: it.unread) })
         }
     }
 
-    private suspend fun verarbeiten(ereignis: Ereignis) {
+    private suspend fun verarbeiten(ereignis: Event) {
         val stand = zustandFluss.value
         when (ereignis) {
-            is Ereignis.AbgleichFertig -> {
-                blaettern.wiederErreichbar(ereignis.ordnerId)
-                leeresNachladen(ereignis.kontoId)
-                if (ereignis.geaendert && ereignis.kontoId == stand.kontoId) {
+            is Event.SyncFinished -> {
+                blaettern.wiederErreichbar(ereignis.folderId)
+                leeresNachladen(ereignis.accountId)
+                if (ereignis.changed && ereignis.accountId == stand.kontoId) {
                     versuchen {
-                        if (ereignis.ordnerId == stand.ordnerId) lokalLesen()
+                        if (ereignis.folderId == stand.ordnerId) lokalLesen()
                         zaehlen()
                     }
                 }
             }
 
-            is Ereignis.ZeilenGeaendert -> {
-                if (ereignis.ordnerId == stand.ordnerId) {
+            is Event.RowsChanged -> {
+                if (ereignis.folderId == stand.ordnerId) {
                     if (stand.listeInVorgabe) {
-                        zustandFluss.update { it.mitGeaenderten(ereignis.zeilen) }
+                        zustandFluss.update { it.mitGeaenderten(ereignis.rows) }
                     } else {
                         // Ob und wo eine Zeile hingehört, weiss dann nur der Kern.
                         versuchen { lokalLesen() }
@@ -304,29 +304,29 @@ class PostfachViewModel(
                 }
             }
 
-            is Ereignis.ZeilenWeg -> {
-                if (ereignis.ordnerId == stand.ordnerId) {
+            is Event.RowsGone -> {
+                if (ereignis.folderId == stand.ordnerId) {
                     val weg = ereignis.threadIds.toSet()
                     zustandFluss.update { jetzt -> jetzt.copy(zeilen = jetzt.zeilen.filter { it.threadId !in weg }) }
                 }
             }
 
-            is Ereignis.KontoZustand -> {
+            is Event.AccountHealth -> {
                 zustandFluss.update { jetzt ->
                     jetzt.copy(
                         konten =
                             jetzt.konten.map {
-                                if (it.id == ereignis.kontoId) it.copy(gesundheit = ereignis.gesundheit) else it
+                                if (it.id == ereignis.accountId) it.copy(health = ereignis.health) else it
                             },
                     )
                 }
             }
 
-            is Ereignis.Stoerung -> {
+            is Event.Failure -> {
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
             }
 
-            is Ereignis.AbgleichLaeuft, is Ereignis.NeuePost -> {
+            is Event.SyncRunning, is Event.NewMail -> {
                 // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
                 // Neue Post ist für die Benachrichtigung (Postmelder).
             }
@@ -336,7 +336,7 @@ class PostfachViewModel(
     private suspend fun versuchen(arbeit: suspend () -> Unit) {
         try {
             arbeit()
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(meldung = fehler.alsMeldung(), laedt = false) }
         }
     }
@@ -348,43 +348,43 @@ class PostfachViewModel(
 }
 
 /** Die Ordner eines Kontos, sortiert und so benannt, wie die Liste sie zeigt. */
-private suspend fun KernInterface.benannteOrdner(
+private suspend fun CoreInterface.benannteOrdner(
     kontoId: String,
-    anzeigename: (OrdnerAnsicht) -> String,
-) = sortiert(ordner(kontoId)).map { it.copy(beschriftung = anzeigename(it)) }
+    anzeigename: (FolderInfo) -> String,
+) = sortiert(folders(kontoId)).map { it.copy(label = anzeigename(it)) }
 
 /** Erst die Systemordner in fester Folge, dann die eigenen nach Namen. */
-internal fun sortiert(ordner: List<OrdnerAnsicht>): List<OrdnerAnsicht> {
+internal fun sortiert(ordner: List<FolderInfo>): List<FolderInfo> {
     val folge =
         listOf(
-            Ordnerrolle.EINGANG,
-            Ordnerrolle.SCHLUMMERN,
-            Ordnerrolle.ENTWUERFE,
-            Ordnerrolle.GESENDET,
-            Ordnerrolle.ARCHIV,
-            Ordnerrolle.SPAM,
-            Ordnerrolle.PAPIERKORB,
-            Ordnerrolle.SONSTIGER,
+            FolderRole.INBOX,
+            FolderRole.SNOOZED,
+            FolderRole.DRAFTS,
+            FolderRole.SENT,
+            FolderRole.ARCHIVE,
+            FolderRole.SPAM,
+            FolderRole.TRASH,
+            FolderRole.OTHER,
         )
     return ordner.sortedWith(
-        compareBy<OrdnerAnsicht> { folge.indexOf(it.rolle) }.thenBy { it.beschriftung.lowercase() },
+        compareBy<FolderInfo> { folge.indexOf(it.role) }.thenBy { it.label.lowercase() },
     )
 }
 
 /** Zeigt [seite] — wenn seit der Frage ([gefragt]) weder Ordner noch Filter noch Sortierung gewechselt wurden. */
 private fun MutableStateFlow<PostfachZustand>.zeigen(
     gefragt: PostfachZustand,
-    seite: ThreadSeite,
-    sortierung: Sortierung,
+    seite: ThreadPage,
+    sortierung: SortOrder,
 ) = update {
     if (it.listenstand != gefragt.listenstand) {
         it
     } else {
         it.copy(
-            zeilen = seite.zeilen,
-            weitereMarke = seite.weitereMarke,
+            zeilen = seite.rows,
+            weitereMarke = seite.nextCursor,
             sortierung = sortierung,
-            aeltereBeimServer = seite.aeltereBeimServer,
+            aeltereBeimServer = seite.olderAtServer,
             nachschub = if (it.nachschub == Nachschub.Wartet) Nachschub.Bereit else it.nachschub,
             laedt = false,
         )

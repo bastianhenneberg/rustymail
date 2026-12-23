@@ -29,8 +29,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Symbole
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Sortierung
+import de.rustymail.core.ListFilter
+import de.rustymail.core.SortOrder
 
 /**
  * Filtern und sortieren (#11664): ein Menü in der Kopfleiste. Eingefärbt,
@@ -54,7 +54,7 @@ internal fun Listenmenue(
         }
         DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
             Abschnitt("Anzeigen")
-            Listenfilter.entries.forEach { filter ->
+            ListFilter.entries.forEach { filter ->
                 Wahl(filterName(filter), filter == zustand.filter) {
                     offen = false
                     if (filter != zustand.filter) aktionen.filtern(filter)
@@ -62,7 +62,7 @@ internal fun Listenmenue(
             }
             HorizontalDivider()
             Abschnitt("Sortieren (dieser Ordner)")
-            Sortierung.entries.forEach { sortierung ->
+            SortOrder.entries.forEach { sortierung ->
                 Wahl(sortierungName(sortierung), sortierung == zustand.sortierung) {
                     offen = false
                     if (sortierung != zustand.sortierung) aktionen.sortieren(sortierung)
@@ -109,12 +109,12 @@ internal fun Filterleiste(
     if (zustand.listeInVorgabe) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (zustand.filter != Listenfilter.ALLE) {
-                Chip(filterName(zustand.filter), "Filter aufheben") { aktionen.filtern(Listenfilter.ALLE) }
+            if (zustand.filter != ListFilter.ALL) {
+                Chip(filterName(zustand.filter), "Filter aufheben") { aktionen.filtern(ListFilter.ALL) }
             }
-            if (zustand.sortierung != Sortierung.NEUESTE_ZUERST) {
+            if (zustand.sortierung != SortOrder.NEWEST_FIRST) {
                 Chip(sortierungName(zustand.sortierung), "Wieder neueste zuerst") {
-                    aktionen.sortieren(Sortierung.NEUESTE_ZUERST)
+                    aktionen.sortieren(SortOrder.NEWEST_FIRST)
                 }
             }
         }
@@ -145,27 +145,27 @@ private fun Chip(
 
 /** Was dasteht, wenn die Liste leer ist. */
 internal fun leerHinweis(zustand: PostfachZustand): String {
-    val ordner = zustand.gewaehlterOrdner?.beschriftung ?: "diesem Ordner"
+    val ordner = zustand.gewaehlterOrdner?.label ?: "diesem Ordner"
     return when {
         zustand.istEntwuerfe -> "Keine Entwürfe."
-        zustand.filter == Listenfilter.UNGELESEN -> "Keine ungelesenen Mails in $ordner."
-        zustand.filter == Listenfilter.MARKIERT -> "Keine markierten Mails in $ordner."
-        zustand.filter == Listenfilter.MIT_ANHANG -> "Keine Mails mit Anhang in $ordner."
+        zustand.filter == ListFilter.UNREAD -> "Keine ungelesenen Mails in $ordner."
+        zustand.filter == ListFilter.FLAGGED -> "Keine markierten Mails in $ordner."
+        zustand.filter == ListFilter.WITH_ATTACHMENT -> "Keine Mails mit Anhang in $ordner."
         else -> "Keine Nachrichten in diesem Ordner."
     }
 }
 
-private fun filterName(filter: Listenfilter): String =
+private fun filterName(filter: ListFilter): String =
     when (filter) {
-        Listenfilter.ALLE -> "Alle"
-        Listenfilter.UNGELESEN -> "Ungelesen"
-        Listenfilter.MARKIERT -> "Markiert"
-        Listenfilter.MIT_ANHANG -> "Mit Anhang"
+        ListFilter.ALL -> "Alle"
+        ListFilter.UNREAD -> "Ungelesen"
+        ListFilter.FLAGGED -> "Markiert"
+        ListFilter.WITH_ATTACHMENT -> "Mit Anhang"
     }
 
-private fun sortierungName(sortierung: Sortierung): String =
+private fun sortierungName(sortierung: SortOrder): String =
     when (sortierung) {
-        Sortierung.NEUESTE_ZUERST -> "Neueste zuerst"
-        Sortierung.AELTESTE_ZUERST -> "Älteste zuerst"
-        Sortierung.ABSENDER -> "Absender A–Z"
+        SortOrder.NEWEST_FIRST -> "Neueste zuerst"
+        SortOrder.OLDEST_FIRST -> "Älteste zuerst"
+        SortOrder.SENDER -> "Absender A–Z"
     }

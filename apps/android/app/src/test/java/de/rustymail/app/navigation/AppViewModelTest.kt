@@ -7,8 +7,8 @@ import de.rustymail.app.kern.Postziel
 import de.rustymail.app.konto
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.CoreInterface
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -23,8 +23,8 @@ class AppViewModelTest {
     private val konten = CompletableDeferred<Unit>()
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun konten() = konten.await().let { listOf(konto("k1"), konto("k2")) }
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accounts() = konten.await().let { listOf(konto("k1"), konto("k2")) }
         }
 
     private val eine = Postziel("k2", "k2/INBOX", "t1", "Angebot")
@@ -36,7 +36,7 @@ class AppViewModelTest {
             konten.complete(Unit)
             val app = AppViewModel(quelle(kern))
             testScheduler.advanceUntilIdle()
-            app.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage("k1", Schreibart.NEU)))
+            app.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage("k1", ComposeKind.NEW)))
             app.oeffnen(Route.Einstellungen)
 
             app.postOeffnen(eine)

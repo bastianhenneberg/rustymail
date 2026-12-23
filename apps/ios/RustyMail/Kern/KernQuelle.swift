@@ -11,11 +11,11 @@ protocol KernQuelle: Sendable {
 /// Aufrufe gehen über ``HintergrundKern``.
 actor RustKern: KernQuelle {
     private let datenverzeichnis: URL
-    private let tresor: any Tresor
-    private let hoerer: any EreignisHoerer
+    private let tresor: any Keyring
+    private let hoerer: any EventListener
     private var oeffnen: Task<HintergrundKern, any Error>?
 
-    init(datenverzeichnis: URL, tresor: any Tresor, hoerer: any EreignisHoerer) {
+    init(datenverzeichnis: URL, tresor: any Keyring, hoerer: any EventListener) {
         self.datenverzeichnis = datenverzeichnis
         self.tresor = tresor
         self.hoerer = hoerer
@@ -29,7 +29,7 @@ actor RustKern: KernQuelle {
         let tresor = tresor
         let hoerer = hoerer
         let aufgabe = Task.detached(priority: .userInitiated) {
-            try HintergrundKern(Kern.neu(einrichtung: Einrichtung(datenverzeichnis: pfad), tresor: tresor, hoerer: hoerer))
+            try HintergrundKern(Core(config: CoreConfig(dataDir: pfad), keyring: tresor, listener: hoerer))
         }
         oeffnen = aufgabe
         do {

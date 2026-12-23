@@ -7,9 +7,9 @@ import Foundation
 /// der eine Client „Desktop-App“ — wie auf dem Desktop. In den Tests eine
 /// Attrappe.
 protocol Lauscher: Sendable {
-    func umleitung(_ anbieter: Anbieter) -> String
+    func umleitung(_ anbieter: Provider) -> String
     /// Die Adresse, mit der der Browser zurückkam.
-    func warten(_ anmeldung: Browseranmeldung) async throws -> String
+    func warten(_ anmeldung: BrowserLogin) async throws -> String
     /// Beendet ein laufendes ``warten(_:)``. UniFFI bricht einen Swift-`Task`
     /// nicht bis in den Kern ab — deshalb dieser Weg.
     func schliessen()
@@ -32,25 +32,25 @@ enum Rueckkehr {
 /// Der Lauscher aus dem Kern. Wie ``HintergrundKern``: nie auf dem
 /// Hauptakteur — `oeffnen` bindet einen Port, `warten` treibt den Kern.
 final class RustLauscher: Lauscher {
-    private let rueckweg: Rueckweg
+    private let rueckweg: LoopbackListener
 
-    private init(_ rueckweg: Rueckweg) {
+    private init(_ rueckweg: LoopbackListener) {
         self.rueckweg = rueckweg
     }
 
     @concurrent static func oeffnen() async throws -> any Lauscher {
-        try RustLauscher(Rueckweg.oeffnen(zurueck: Rueckkehr.adresse))
+        try RustLauscher(LoopbackListener.open(back: Rueckkehr.adresse))
     }
 
-    func umleitung(_ anbieter: Anbieter) -> String {
-        rueckweg.umleitung(anbieter: anbieter)
+    func umleitung(_ anbieter: Provider) -> String {
+        rueckweg.redirect(provider: anbieter)
     }
 
-    @concurrent func warten(_ anmeldung: Browseranmeldung) async throws -> String {
-        try await rueckweg.warten(anmeldung: anmeldung)
+    @concurrent func warten(_ anmeldung: BrowserLogin) async throws -> String {
+        try await rueckweg.wait(login: anmeldung)
     }
 
     func schliessen() {
-        rueckweg.abbrechen()
+        rueckweg.cancel()
     }
 }

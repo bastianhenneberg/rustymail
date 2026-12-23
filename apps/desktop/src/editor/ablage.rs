@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use mail_core::schreibdokument::{self as sd, ausschnitt, loeschen};
-use mail_core::{Datei, Schreibdokument};
+use mail_core::compose_document::{self as sd, delete, snippet};
+use mail_core::{ComposeDocument, DraftFile};
 
 use super::{
     AlsTextEinfuegen, Ausschneiden, Einfuegen, Gruppe, Kopieren, Schreibereignis, Schreibfeld,
@@ -42,7 +42,7 @@ impl Schreibfeld {
             return;
         }
         self.in_ablage(cx);
-        self.aendern(Gruppe::Sonst, cx, loeschen);
+        self.aendern(Gruppe::Sonst, cx, delete);
     }
 
     fn in_ablage(&mut self, cx: &mut Context<Self>) {
@@ -50,9 +50,9 @@ impl Schreibfeld {
             return;
         }
         let (von, bis) = self.geordnet();
-        let teil = ausschnitt(&self.dokument, von, bis);
-        let text = teil.als_text();
-        let html = sd::als_html_koerper(&teil);
+        let teil = snippet(&self.dokument, von, bis);
+        let text = teil.as_text();
+        let html = sd::as_html_body(&teil);
         cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
             text,
             format!("{EIGENES}{html}"),
@@ -85,7 +85,7 @@ impl Schreibfeld {
         {
             // Seine Bilder kennt dieser Editor schon; ihre Bytes stehen nicht
             // in der Zwischenablage.
-            self.dokument_einsetzen(sd::aus_html(html), Vec::new(), cx);
+            self.dokument_einsetzen(sd::from_html(html), Vec::new(), cx);
             return;
         }
         let text = eintrag.text();
@@ -95,7 +95,7 @@ impl Schreibfeld {
         });
         if nur_text || self.nur_text {
             if let Some(text) = text {
-                self.dokument_einsetzen(Schreibdokument::aus_klartext(&text), Vec::new(), cx);
+                self.dokument_einsetzen(ComposeDocument::from_plain_text(&text), Vec::new(), cx);
             }
             return;
         }
@@ -105,15 +105,19 @@ impl Schreibfeld {
             let html = html.await;
             feld.update(cx, |feld, cx| {
                 if let Some(html) = html.filter(|html| !html.trim().is_empty()) {
-                    let einfuegung = sd::aus_html_einfuegen(&html);
-                    for hinweis in einfuegung.hinweise {
+                    let einfuegung = sd::insert_from_html(&html);
+                    for hinweis in einfuegung.hints {
                         cx.emit(Schreibereignis::Hinweis(hinweis));
                     }
-                    feld.dokument_einsetzen(einfuegung.dokument, einfuegung.bilder, cx);
+                    feld.dokument_einsetzen(einfuegung.document, einfuegung.images, cx);
                 } else if let Some(bild) = bild {
                     feld.bild_aus_ablage(bild, cx);
                 } else if let Some(text) = text {
-                    feld.dokument_einsetzen(Schreibdokument::aus_klartext(&text), Vec::new(), cx);
+                    feld.dokument_einsetzen(
+                        ComposeDocument::from_plain_text(&text),
+                        Vec::new(),
+                        cx,
+                    );
                 }
             })
             .ok();
@@ -135,12 +139,12 @@ impl Schreibfeld {
                 return;
             }
         };
-        let datei = Datei {
-            dateiname: format!("Bild.{endung}"),
-            medientyp: Some(medientyp.into()),
-            inhalt: bild.bytes().to_vec(),
+        let datei = DraftFile {
+            file_name: format!("Bild.{endung}"),
+            media_type: Some(medientyp.into()),
+            content: bild.bytes().to_vec(),
         };
-        match sd::bild_vorbereiten(datei) {
+        match sd::prepare_image(datei) {
             Ok(eingebettet) => self.bild_einsetzen(eingebettet, cx),
             Err(fehler) => cx.emit(Schreibereignis::Hinweis(fehler.to_string())),
         }

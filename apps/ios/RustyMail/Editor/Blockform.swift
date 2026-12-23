@@ -26,14 +26,14 @@ extension NSAttributedString.Key {
 /// Eine Klasse, weil `NSAttributedString` gleiche Werte über `isEqual`
 /// zusammenfasst — ein Swift-Wert käme verpackt an und wäre nie gleich.
 final class Blockform: NSObject, @unchecked Sendable {
-    let art: Blockart
+    let art: BlockKind
     let zitat: UInt32
-    let groesse: Schriftgroesse
-    let ausrichtung: Ausrichtung
+    let groesse: FontSize
+    let ausrichtung: TextAlign
 
-    init(art: Blockart = .absatz, zitat: UInt32 = 0, groesse: Schriftgroesse = .normal, ausrichtung: Ausrichtung = .links) {
-        if case .bewahrt = art {
-            self.art = .absatz
+    init(art: BlockKind = .paragraph, zitat: UInt32 = 0, groesse: FontSize = .normal, ausrichtung: TextAlign = .left) {
+        if case .preserved = art {
+            self.art = .paragraph
         } else {
             self.art = art
         }
@@ -42,30 +42,30 @@ final class Blockform: NSObject, @unchecked Sendable {
         self.ausrichtung = ausrichtung
     }
 
-    convenience init(_ block: Schreibblock) {
-        self.init(art: block.art, zitat: block.zitat, groesse: block.groesse, ausrichtung: block.ausrichtung)
+    convenience init(_ block: ComposeBlock) {
+        self.init(art: block.kind, zitat: block.quote, groesse: block.size, ausrichtung: block.align)
     }
 
     static let standard = Blockform()
 
-    func mit(art: Blockart? = nil, zitat: UInt32? = nil, groesse: Schriftgroesse? = nil, ausrichtung: Ausrichtung? = nil) -> Blockform {
+    func mit(art: BlockKind? = nil, zitat: UInt32? = nil, groesse: FontSize? = nil, ausrichtung: TextAlign? = nil) -> Blockform {
         Blockform(art: art ?? self.art, zitat: zitat ?? self.zitat, groesse: groesse ?? self.groesse, ausrichtung: ausrichtung ?? self.ausrichtung)
     }
 
     var listenebene: UInt32? {
         switch art {
-        case let .aufzaehlung(ebene), let .nummeriert(ebene): ebene
+        case let .bullet(ebene), let .numbered(ebene): ebene
         default: nil
         }
     }
 
     var istUeberschrift: Bool {
-        if case .ueberschrift = art { return true }
+        if case .heading = art { return true }
         return false
     }
 
     var istNummeriert: Bool {
-        if case .nummeriert = art { return true }
+        if case .numbered = art { return true }
         return false
     }
 
@@ -85,27 +85,27 @@ final class Blockform: NSObject, @unchecked Sendable {
 
     private var artKennung: Int {
         switch art {
-        case .absatz: 0
-        case let .ueberschrift(stufe): 10 + Int(stufe)
-        case let .aufzaehlung(ebene): 20 + Int(ebene)
-        case let .nummeriert(ebene): 40 + Int(ebene)
-        case .bewahrt: 60
+        case .paragraph: 0
+        case let .heading(stufe): 10 + Int(stufe)
+        case let .bullet(ebene): 20 + Int(ebene)
+        case let .numbered(ebene): 40 + Int(ebene)
+        case .preserved: 60
         }
     }
 
     private var groesseKennung: Int {
         switch groesse {
-        case .klein: 0
+        case .small: 0
         case .normal: 1
-        case .gross: 2
+        case .large: 2
         }
     }
 
     private var ausrichtungKennung: Int {
         switch ausrichtung {
-        case .links: 0
-        case .mitte: 1
-        case .rechts: 2
+        case .left: 0
+        case .center: 1
+        case .right: 2
         }
     }
 
@@ -117,13 +117,13 @@ final class Blockform: NSObject, @unchecked Sendable {
 /// Ein Bild im Text. Das Zeichen U+FFFC trägt es — dasselbe, das der Kern
 /// für ein Bild zählt.
 final class Bildanhang: NSTextAttachment {
-    let inlinebild: Inlinebild
+    let inlinebild: InlineImage
 
-    init(_ inlinebild: Inlinebild, daten: Data?) {
+    init(_ inlinebild: InlineImage, daten: Data?) {
         self.inlinebild = inlinebild
         super.init(data: nil, ofType: nil)
         image = daten.flatMap(UIImage.init(data:)) ?? Self.platzhalter(inlinebild)
-        bounds = CGRect(x: 0, y: 0, width: CGFloat(max(inlinebild.breite, 1)), height: CGFloat(max(inlinebild.hoehe, 1)))
+        bounds = CGRect(x: 0, y: 0, width: CGFloat(max(inlinebild.width, 1)), height: CGFloat(max(inlinebild.height, 1)))
     }
 
     required init?(coder: NSCoder) {
@@ -159,12 +159,12 @@ final class Bildanhang: NSTextAttachment {
 
     /// Ein Bild ohne Bytes (Entwurf von einem anderen Gerät, dessen Bild
     /// nicht mitkam): eine graue Fläche in seiner Größe, mit dem Alt-Text.
-    private static func platzhalter(_ bild: Inlinebild) -> UIImage {
-        let groesse = CGSize(width: CGFloat(max(min(bild.breite, 600), 24)), height: CGFloat(max(min(bild.hoehe, 600), 24)))
+    private static func platzhalter(_ bild: InlineImage) -> UIImage {
+        let groesse = CGSize(width: CGFloat(max(min(bild.width, 600), 24)), height: CGFloat(max(min(bild.height, 600), 24)))
         return UIGraphicsImageRenderer(size: groesse).image { ctx in
             UIColor.secondarySystemFill.setFill()
             ctx.fill(CGRect(origin: .zero, size: groesse))
-            let text = bild.alt as NSString
+            let text = bild.old as NSString
             text.draw(
                 in: CGRect(x: 4, y: 4, width: groesse.width - 8, height: groesse.height - 8),
                 withAttributes: [.font: UIFont.preferredFont(forTextStyle: .caption1), .foregroundColor: UIColor.secondaryLabel]

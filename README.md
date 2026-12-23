@@ -77,7 +77,7 @@ docker run -d --name rustymail-greenmail -p 3025:3025 -p 3143:3143 -p 3993:3993 
 
 # Testpost einliefern (SMTP, Klartext auf 3025) — siehe docs/testpost.py
 cargo test -p mail-proto --features test-support -- --ignored
-cargo test -p mail-core --test konto_gegen_greenmail -- --ignored
+cargo test -p mail-core --test account_against_greenmail -- --ignored
 ```
 
 Der LOGIN-Name ist **`test`**, nicht `test@localhost` — GreenMail legt den
@@ -111,9 +111,9 @@ unter „rustymail-test@peppermint-digital.com".
 RUSTYMAIL_TEST_HOST=mail.peppermint-digital.com \
 RUSTYMAIL_TEST_USER=rustymail-test@peppermint-digital.com \
 RUSTYMAIL_TEST_PASS=… \
-  cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
+  cargo test -p mail-core --test round_trip_against_stalwart -- --ignored --nocapture
 # Derselbe Rundlauf über JMAP (Lesen, EmailSubmission, Email/import):
-RUSTYMAIL_TEST_PROTOKOLL=jmap … cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
+RUSTYMAIL_TEST_PROTOKOLL=jmap … cargo test -p mail-core --test round_trip_against_stalwart -- --ignored --nocapture
 
 RUSTYMAIL_IMAP_HOST=… RUSTYMAIL_IMAP_USER=… \
   cargo test -p mail-proto --test xoauth2_against_stalwart -- --ignored
@@ -251,7 +251,7 @@ Anbieter nach, das Postfach ist GreenMail. Nur mit `--features test-support`.
 GreenMail nimmt als XOAUTH2-Token das Passwort des Nutzers:
 
 ```sh
-cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads=1
+cargo test -p mail-core --test oauth_against_greenmail -- --ignored --test-threads=1
 ```
 
 ## Eingang ab einer Stelle (für Dienste)
@@ -463,8 +463,8 @@ Vorschau unter dem Text und lässt sich je Mail abschalten. Die Schnellantwort
 und `senden()` ohne Entwurf tragen sie immer.
 
 ```sh
-cargo test -p mail-core --test entwuerfe_gegen_greenmail -- --ignored --test-threads=1
-cargo test -p mail-core --test signatur_gegen_greenmail -- --ignored
+cargo test -p mail-core --test drafts_against_greenmail -- --ignored --test-threads=1
+cargo test -p mail-core --test signature_against_greenmail -- --ignored
 ```
 
 ## Regeln, die nicht verhandelbar sind
@@ -713,7 +713,7 @@ In „Neueste zuerst“ ohne Filter holen Desktop, Android und iOS am Listenende
 von allein nach. Sonst steht über der Liste „Ältere vom Server holen“: Bei „Älteste
 zuerst“ gehört Nachgeholtes an den Anfang, und ein Filter ohne Treffer zöge
 sonst den ganzen Ordner herunter. Prüfen gegen GreenMail:
-`cargo test -p mail-core --features test-support --test nachholen_gegen_greenmail -- --ignored`.
+`cargo test -p mail-core --features test-support --test backfill_against_greenmail -- --ignored`.
 
 **Suche** (seit Dezember 2026) läuft über den eigenen Bestand, ohne Netz:
 FTS5 in `mail-store` (`005_suche.sql`), Betreff, Absender, Empfänger und
@@ -724,7 +724,7 @@ Präfix. Der Index hängt per Fremdschlüssel an der Nachricht — wer eine
 Nachricht löscht, löscht ihren Eintrag mit. Bestand von vor dem Index trägt
 `Kern::suche_nachtragen` stapelweise nach (Desktop: beim Start im
 Hintergrund). Messung:
-`cargo test --release -p mail-core --test suche_messung -- --ignored --nocapture`.
+`cargo test --release -p mail-core --test search_benchmark -- --ignored --nocapture`.
 
 Was nie abgeglichen wurde, findet erst **„Auch auf dem Server suchen“**
 (Knopf unter den Treffern, oder Enter bzw. die Suchtaste — nie je

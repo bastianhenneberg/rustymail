@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Eine Gesprächszeile: Kreis, Namen, Betreff. Ungelesenes fett und mit Punkt.
 struct Zeile: View {
-    let zeile: ThreadZeile
+    let zeile: ThreadSummary
     /// Ein Entwurf ohne Empfänger heisst „Entwurf“, nicht „(unbekannt)“.
     let entwurf: Bool
     @Environment(\.farben) private var farben
@@ -11,43 +11,43 @@ struct Zeile: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             Circle()
-                .fill(zeile.ungelesen ? farben.ungelesen : .clear)
+                .fill(zeile.unread ? farben.ungelesen : .clear)
                 .frame(width: 8, height: 8)
                 // Mittig neben dem Kreis.
                 .frame(height: Absenderkreis.breite)
                 .accessibilityHidden(true)
-            Absenderkreis(bild: zeile.absenderbild)
+            Absenderkreis(bild: zeile.senderAvatar)
                 .padding(.leading, 6)
                 .padding(.trailing, 12)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(beteiligteLesbar(zeile, entwurf: entwurf))
-                        .font(.subheadline.weight(zeile.ungelesen ? .bold : .regular))
+                        .font(.subheadline.weight(zeile.unread ? .bold : .regular))
                         .lineLimit(1)
-                    if zeile.anzahl > 1 { MessageCount(count: zeile.anzahl) }
+                    if zeile.count > 1 { MessageCount(count: zeile.count) }
                     Spacer(minLength: 4)
-                    if zeile.hatAnhang {
+                    if zeile.hasAttachment {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
                             .accessibilityLabel("mit Anhang")
                     }
-                    if zeile.markiert {
+                    if zeile.flagged {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(farben.stern)
                             .accessibilityLabel("markiert")
                     }
-                    Text(kurzeZeit(zeile.letzteNachrichtAm))
+                    Text(kurzeZeit(zeile.lastMessageAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(zeile.betreff.isEmpty ? "(ohne Betreff)" : zeile.betreff)
-                    .font(.subheadline.weight(zeile.ungelesen ? .semibold : .regular))
+                Text(zeile.subject.isEmpty ? "(ohne Betreff)" : zeile.subject)
+                    .font(.subheadline.weight(zeile.unread ? .semibold : .regular))
                     .lineLimit(1)
-                if let bis = zeile.schlummertBis {
+                if let bis = zeile.snoozedUntil {
                     Label("Schlummert bis \(wannLesbar(bis: Date(millisekunden: bis), jetzt: .now))", systemImage: "alarm")
                         .font(.caption)
                         .foregroundStyle(farben.warnung)
                 }
-                if !zeile.vorschau.isEmpty {
-                    Text(zeile.vorschau)
+                if !zeile.preview.isEmpty {
+                    Text(zeile.preview)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -68,8 +68,8 @@ struct Zeile: View {
 /// Wer in der Zeile steht, fertig vom Kern: Namen, in „Gesendet“ und
 /// „Entwürfe“ schon mit „An: “ davor. Hier kommt nur dazu, was gilt, wenn er
 /// niemanden nennt.
-func beteiligteLesbar(_ zeile: ThreadZeile, entwurf: Bool) -> String {
-    let namen = zeile.beteiligte.joined(separator: ", ")
+func beteiligteLesbar(_ zeile: ThreadSummary, entwurf: Bool) -> String {
+    let namen = zeile.participants.joined(separator: ", ")
     if !namen.isEmpty { return namen }
     return entwurf ? "Entwurf" : "(unbekannt)"
 }

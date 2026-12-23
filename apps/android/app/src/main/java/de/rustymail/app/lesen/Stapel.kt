@@ -1,7 +1,7 @@
 package de.rustymail.app.lesen
 
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.Body
+import de.rustymail.core.MessageInfo
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -32,12 +32,12 @@ data class Stapel(
 
     companion object {
         /** Beim Öffnen: die neueste und alle ungelesenen. */
-        fun anfangs(nachrichten: List<NachrichtAnsicht>) =
+        fun anfangs(nachrichten: List<MessageInfo>) =
             Stapel(
                 offen =
                     nachrichten
                         .filterIndexed { stelle, nachricht ->
-                            nachricht.ungelesen || stelle == nachrichten.lastIndex
+                            nachricht.unread || stelle == nachrichten.lastIndex
                         }.map { it.id }
                         .toSet(),
             )
@@ -49,14 +49,14 @@ internal sealed interface Eintrag {
     val kennung: String
 
     data class Offen(
-        val nachricht: NachrichtAnsicht,
+        val nachricht: MessageInfo,
         val bezug: String?,
     ) : Eintrag {
         override val kennung get() = nachricht.id
     }
 
     data class Zu(
-        val nachricht: NachrichtAnsicht,
+        val nachricht: MessageInfo,
         val bezug: String?,
     ) : Eintrag {
         override val kennung get() = nachricht.id
@@ -86,7 +86,7 @@ internal sealed interface Eintrag {
  * „Sonntag“.)
  */
 internal fun eintraege(
-    nachrichten: List<NachrichtAnsicht>,
+    nachrichten: List<MessageInfo>,
     stapel: Stapel,
     zone: ZoneId = ZoneId.systemDefault(),
 ): List<Eintrag> {
@@ -94,12 +94,12 @@ internal fun eintraege(
     val entries = mutableListOf<Eintrag>()
     var lastDay: LocalDate? = null
     nachrichten.forEachIndexed { stelle, nachricht ->
-        val day = Instant.ofEpochMilli(nachricht.gesendetAm).atZone(zone).toLocalDate()
+        val day = Instant.ofEpochMilli(nachricht.sentAt).atZone(zone).toLocalDate()
         if (gebuendelt != null && stelle in gebuendelt) {
             if (stelle == gebuendelt.first) entries += Eintrag.Buendel(gebuendelt.count())
             return@forEachIndexed
         }
-        if (day != lastDay) entries += Eintrag.Day(day, nachricht.gesendetAm)
+        if (day != lastDay) entries += Eintrag.Day(day, nachricht.sentAt)
         lastDay = day
         entries +=
             if (nachricht.id in stapel.offen) {
@@ -139,29 +139,29 @@ private const val EINZELN = 2
  * Seitenstrang ansetzt.
  */
 internal fun bezug(
-    nachrichten: List<NachrichtAnsicht>,
+    nachrichten: List<MessageInfo>,
     stelle: Int,
 ): String? {
-    val ziel = nachrichten[stelle].antwortAuf?.let { auf -> nachrichten.firstOrNull { it.id == auf } }
+    val ziel = nachrichten[stelle].replyToId?.let { auf -> nachrichten.firstOrNull { it.id == auf } }
     return when {
         ziel == null || ziel.id == nachrichten.getOrNull(stelle - 1)?.id -> null
-        ziel.vonMir -> "auf deine Nachricht"
-        else -> "auf ${name(ziel.von)}"
+        ziel.fromMe -> "auf deine Nachricht"
+        else -> "auf ${name(ziel.from)}"
     }
 }
 
 /** Worauf „Antworten“ sich bezieht: die letzte offene Nachricht; sind alle zu, die letzte. */
 internal fun antwortziel(
-    nachrichten: List<NachrichtAnsicht>,
+    nachrichten: List<MessageInfo>,
     stapel: Stapel,
-): NachrichtAnsicht? = nachrichten.lastOrNull { it.id in stapel.offen } ?: nachrichten.lastOrNull()
+): MessageInfo? = nachrichten.lastOrNull { it.id in stapel.offen } ?: nachrichten.lastOrNull()
 
 /** Der Anfang des Textes für die Zeile einer zugeklappten Nachricht, ohne Zitate. */
-internal fun vorschau(koerper: Koerper): String {
+internal fun vorschau(koerper: Body): String {
     val text =
         when (koerper) {
-            is Koerper.Text -> koerper.inhalt
-            is Koerper.Html -> koerper.textErsatz
+            is Body.Text -> koerper.content
+            is Body.Html -> koerper.textFallback
         }
     return text
         .lineSequence()
@@ -184,13 +184,13 @@ private const val VORSCHAU = 160
  * gerade liest.
  */
 internal fun nachgezogen(
-    bisher: List<NachrichtAnsicht>,
-    frisch: List<NachrichtAnsicht>,
-): List<NachrichtAnsicht> {
+    bisher: List<MessageInfo>,
+    frisch: List<MessageInfo>,
+): List<MessageInfo> {
     val alte = bisher.associateBy { it.id }
     if (alte.isNotEmpty() && frisch.none { it.id in alte }) return bisher
     return frisch
         .map { neu ->
-            alte[neu.id]?.copy(ungelesen = neu.ungelesen, antwortAuf = neu.antwortAuf, faltung = neu.faltung) ?: neu
-        }.sortedBy { it.gesendetAm }
+            alte[neu.id]?.copy(unread = neu.unread, replyToId = neu.replyToId, quoteFold = neu.quoteFold) ?: neu
+        }.sortedBy { it.sentAt }
 }

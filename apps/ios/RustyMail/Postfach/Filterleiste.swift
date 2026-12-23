@@ -40,15 +40,15 @@ struct Filterleiste: View {
     }
 
     @ViewBuilder private var chips: some View {
-        if modell.filter != .alle {
+        if modell.filter != .all {
             Listenchip(text: filterName(modell.filter), wirkung: "Filter aufheben") {
-                Task { await modell.filtern(.alle) }
+                Task { await modell.filtern(.all) }
             }
             .accessibilityIdentifier("filterChip")
         }
-        if modell.sortierung != .neuesteZuerst {
+        if modell.sortierung != .newestFirst {
             Listenchip(text: sortierungName(modell.sortierung), wirkung: "Wieder neueste zuerst") {
-                Task { await modell.sortieren(.neuesteZuerst) }
+                Task { await modell.sortieren(.newestFirst) }
             }
             .accessibilityIdentifier("sortierChip")
         }

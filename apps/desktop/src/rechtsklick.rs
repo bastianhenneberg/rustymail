@@ -16,7 +16,7 @@
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{OrdnerAnsicht, Ordnerrolle, Schreibart};
+use mail_core::{ComposeKind, FolderInfo, FolderRole};
 
 use crate::{Postfach, Symbol};
 
@@ -71,8 +71,8 @@ pub(crate) struct Stand {
 }
 
 /// Der Ordner zur Rolle — außer es ist der, aus dem das Ziel kommt.
-fn anderswo(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle, von: &str) -> Option<String> {
-    mail_core::ordner_fuer_rolle(ordner, rolle)
+fn anderswo(ordner: &[FolderInfo], rolle: FolderRole, von: &str) -> Option<String> {
+    mail_core::folder_info_for_role(ordner, rolle)
         .map(|gefunden| gefunden.id.clone())
         .filter(|id| id != von)
 }
@@ -80,10 +80,10 @@ fn anderswo(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle, von: &str) -> Option<S
 /// Die Ordner eines Kontos, in die ein Gespräch aus `von` verschoben werden
 /// kann: derselbe Konto, nicht `von` selbst und nicht „Schlummern" (dorthin
 /// gehört eine Zeit).
-fn ablageorte(ordner: &[OrdnerAnsicht], von: &str) -> Vec<(String, String)> {
+fn ablageorte(ordner: &[FolderInfo], von: &str) -> Vec<(String, String)> {
     ordner
         .iter()
-        .filter(|ordner| ordner.rolle != Ordnerrolle::Schlummern)
+        .filter(|ordner| ordner.role != FolderRole::Snoozed)
         .filter(|ordner| crate::ziehen::darf_ablegen(von, &ordner.id))
         .map(|ordner| (ordner.id.clone(), crate::ordner_anzeigename(ordner)))
         .collect()
@@ -121,31 +121,31 @@ impl Postfach {
             .chain(
                 self.suchergebnis
                     .iter()
-                    .flat_map(|ergebnis| &ergebnis.treffer)
-                    .filter(|treffer| treffer.ordner_id == ziel.ordner_id)
-                    .map(|treffer| &treffer.zeile),
+                    .flat_map(|ergebnis| &ergebnis.hits)
+                    .filter(|treffer| treffer.folder_id == ziel.ordner_id)
+                    .map(|treffer| &treffer.row),
             )
             .filter(|zeile| ziel.thread_ids.contains(&zeile.thread_id))
             .collect();
         // Die Ordner des gewählten Kontos — ein Ziel aus einem anderen
         // findet hier nichts, dann bleiben die Einträge aus.
-        let ordner: &[OrdnerAnsicht] = if ziel_im_konto(&self.ordner, &ziel.ordner_id) {
+        let ordner: &[FolderInfo] = if ziel_im_konto(&self.ordner, &ziel.ordner_id) {
             &self.ordner
         } else {
             &[]
         };
         Stand {
-            ungelesen: zeilen.iter().any(|zeile| zeile.ungelesen),
-            markiert: !zeilen.is_empty() && zeilen.iter().all(|zeile| zeile.markiert),
-            archiv: anderswo(ordner, Ordnerrolle::Archiv, &ziel.ordner_id),
-            spam: anderswo(ordner, Ordnerrolle::Spam, &ziel.ordner_id).and_then(|id| {
+            ungelesen: zeilen.iter().any(|zeile| zeile.unread),
+            markiert: !zeilen.is_empty() && zeilen.iter().all(|zeile| zeile.flagged),
+            archiv: anderswo(ordner, FolderRole::Archive, &ziel.ordner_id),
+            spam: anderswo(ordner, FolderRole::Spam, &ziel.ordner_id).and_then(|id| {
                 let name = ordner
                     .iter()
                     .find(|ordner| ordner.id == id)
                     .map(crate::ordner_anzeigename)?;
                 Some((id, name))
             }),
-            papierkorb: anderswo(ordner, Ordnerrolle::Papierkorb, &ziel.ordner_id),
+            papierkorb: anderswo(ordner, FolderRole::Trash, &ziel.ordner_id),
             ablageorte: ablageorte(ordner, &ziel.ordner_id),
         }
     }
@@ -155,7 +155,7 @@ impl Postfach {
     /// die jüngste.
     pub(crate) fn antworten_auf(
         &mut self,
-        art: Schreibart,
+        art: ComposeKind,
         ziel: Ziel,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -176,7 +176,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.gespraech(ordner_id, thread_id).await },
+            async move { kern.thread(ordner_id, thread_id).await },
             move |dies, ergebnis, window, cx| match ergebnis {
                 Ok(nachrichten) => {
                     let bezug = nachrichten.last().map(|nachricht| nachricht.id.clone());
@@ -209,7 +209,7 @@ impl Postfach {
 }
 
 /// Ob `ordner_id` zum Konto gehört, dessen Ordner `ordner` sind.
-fn ziel_im_konto(ordner: &[OrdnerAnsicht], ordner_id: &str) -> bool {
+fn ziel_im_konto(ordner: &[FolderInfo], ordner_id: &str) -> bool {
     ordner.first().is_some_and(|erster| {
         crate::ziehen::darf_ablegen(&erster.id, ordner_id) || erster.id == ordner_id
     })
@@ -261,7 +261,7 @@ fn menue_bauen(
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let einzeln = ziel.thread_ids.len() == 1;
-    let antwort = |beschriftung: &'static str, symbol: Symbol, art: Schreibart| {
+    let antwort = |beschriftung: &'static str, symbol: Symbol, art: ComposeKind| {
         let ziel = ziel.clone();
         eintrag(beschriftung, symbol, &postfach, move |dies, window, cx| {
             dies.antworten_auf(art, ziel.clone(), window, cx)
@@ -270,16 +270,16 @@ fn menue_bauen(
     };
     let menue = menue
         .min_w(px(220.0))
-        .item(antwort("Antworten", Symbol::Reply, Schreibart::Antworten))
+        .item(antwort("Antworten", Symbol::Reply, ComposeKind::Reply))
         .item(antwort(
             "Allen antworten",
             Symbol::ReplyAll,
-            Schreibart::AllenAntworten,
+            ComposeKind::ReplyAll,
         ))
         .item(antwort(
             "Weiterleiten",
             Symbol::Forward,
-            Schreibart::Weiterleiten,
+            ComposeKind::Forward,
         ))
         .separator();
 
@@ -336,7 +336,7 @@ fn menue_bauen(
         )
         .separator();
 
-    let wegraeumen = |beschriftung: &'static str, symbol: Symbol, rolle: Ordnerrolle, da: bool| {
+    let wegraeumen = |beschriftung: &'static str, symbol: Symbol, rolle: FolderRole, da: bool| {
         let ziel = ziel.clone();
         eintrag(beschriftung, symbol, &postfach, move |dies, window, cx| {
             dies.wegraeumen(rolle.clone(), ziel.clone(), window, cx)
@@ -346,7 +346,7 @@ fn menue_bauen(
     let menue = menue.item(wegraeumen(
         "Archivieren",
         Symbol::Archive,
-        Ordnerrolle::Archiv,
+        FolderRole::Archive,
         stand.archiv.is_some(),
     ));
 
@@ -387,7 +387,7 @@ fn menue_bauen(
         wegraeumen(
             "Löschen",
             Symbol::Trash,
-            Ordnerrolle::Papierkorb,
+            FolderRole::Trash,
             stand.papierkorb.is_some(),
         )
         .when(stand.papierkorb.is_some(), PopupMenuItem::danger),
@@ -440,16 +440,16 @@ mod tests {
         assert!(!ziel.enthaelt("k/Archive", "angeklickt"));
     }
 
-    fn ordner(id: &str, rolle: Ordnerrolle) -> OrdnerAnsicht {
+    fn ordner(id: &str, rolle: FolderRole) -> FolderInfo {
         let pfad = id.split_once('/').map_or(id, |(_, pfad)| pfad);
-        OrdnerAnsicht {
+        FolderInfo {
             id: id.into(),
-            pfad: pfad.into(),
-            beschriftung: pfad.into(),
-            rolle,
-            gesamt: 0,
-            ungelesen: 0,
-            serverrolle: None,
+            path: pfad.into(),
+            label: pfad.into(),
+            role: rolle,
+            total: 0,
+            unread: 0,
+            server_role: None,
             parent_id: None,
         }
     }
@@ -460,18 +460,18 @@ mod tests {
     #[test]
     fn archiv_bei_gmail_ueber_alle_nachrichten() {
         let gmail = [
-            ordner("g/INBOX", Ordnerrolle::Eingang),
-            OrdnerAnsicht {
-                serverrolle: Some("all".into()),
-                ..ordner("g/[Gmail]/All Mail", Ordnerrolle::Sonstiger)
+            ordner("g/INBOX", FolderRole::Inbox),
+            FolderInfo {
+                server_role: Some("all".into()),
+                ..ordner("g/[Gmail]/All Mail", FolderRole::Other)
             },
         ];
         assert_eq!(
-            anderswo(&gmail, Ordnerrolle::Archiv, "g/INBOX").as_deref(),
+            anderswo(&gmail, FolderRole::Archive, "g/INBOX").as_deref(),
             Some("g/[Gmail]/All Mail")
         );
         assert_eq!(
-            anderswo(&gmail, Ordnerrolle::Archiv, "g/[Gmail]/All Mail"),
+            anderswo(&gmail, FolderRole::Archive, "g/[Gmail]/All Mail"),
             None
         );
     }
@@ -479,17 +479,17 @@ mod tests {
     /// Kein Archiv-Ordner → Archivieren aus; im Archiv selbst auch.
     #[test]
     fn archiv_nur_wenn_das_konto_eins_hat() {
-        let ohne = [ordner("k/INBOX", Ordnerrolle::Eingang)];
-        assert_eq!(anderswo(&ohne, Ordnerrolle::Archiv, "k/INBOX"), None);
+        let ohne = [ordner("k/INBOX", FolderRole::Inbox)];
+        assert_eq!(anderswo(&ohne, FolderRole::Archive, "k/INBOX"), None);
         let mit = [
-            ordner("k/INBOX", Ordnerrolle::Eingang),
-            ordner("k/Archive", Ordnerrolle::Sonstiger),
+            ordner("k/INBOX", FolderRole::Inbox),
+            ordner("k/Archive", FolderRole::Other),
         ];
         assert_eq!(
-            anderswo(&mit, Ordnerrolle::Archiv, "k/INBOX").as_deref(),
+            anderswo(&mit, FolderRole::Archive, "k/INBOX").as_deref(),
             Some("k/Archive")
         );
-        assert_eq!(anderswo(&mit, Ordnerrolle::Archiv, "k/Archive"), None);
+        assert_eq!(anderswo(&mit, FolderRole::Archive, "k/Archive"), None);
     }
 
     /// „Verschieben nach" bietet weder den eigenen Ordner noch „Schlummern"
@@ -497,10 +497,10 @@ mod tests {
     #[test]
     fn ablageorte_ohne_eigenen_und_schlummern() {
         let liste = [
-            ordner("k/INBOX", Ordnerrolle::Eingang),
-            ordner("k/Projekte", Ordnerrolle::Sonstiger),
-            ordner("k/Schlummern", Ordnerrolle::Schlummern),
-            ordner("j/INBOX", Ordnerrolle::Eingang),
+            ordner("k/INBOX", FolderRole::Inbox),
+            ordner("k/Projekte", FolderRole::Other),
+            ordner("k/Schlummern", FolderRole::Snoozed),
+            ordner("j/INBOX", FolderRole::Inbox),
         ];
         let orte: Vec<_> = ablageorte(&liste, "k/INBOX")
             .into_iter()

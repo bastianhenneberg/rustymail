@@ -5,7 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import de.rustymail.kern.Suchtreffer
+import de.rustymail.core.SearchHit
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -26,7 +26,7 @@ class SucheScreenTest {
                 beimServer++
             }
 
-            override fun oeffnen(treffer: Suchtreffer) = Unit
+            override fun oeffnen(treffer: SearchHit) = Unit
 
             override fun zurueck() = Unit
         }

@@ -3,8 +3,8 @@ package de.rustymail.app.lesen
 import de.rustymail.app.kern.Gesendetabruf
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
+import de.rustymail.core.Event
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +28,7 @@ class Lesestand(
     internal suspend fun laden() =
         reihe.withLock {
             val kern = quelle.kern()
-            val nachrichten = kern.gespraech(ort.ordnerId, ort.threadId)
+            val nachrichten = kern.thread(ort.ordnerId, ort.threadId)
             val fassungen = falter.falten(nachrichten)
             bilder.nachsehen(nachrichten.map { it.id })
             zustand.update {
@@ -39,19 +39,19 @@ class Lesestand(
                     laedt = false,
                 )
             }
-            if (nachrichten.any { it.ungelesen }) {
-                kern.gelesenSetzen(ort.ordnerId, ort.threadId, true)
+            if (nachrichten.any { it.unread }) {
+                kern.setSeen(ort.ordnerId, ort.threadId, true)
                 gelesen(nachrichten.map { it.id }.toSet())
             }
         }
 
-    internal suspend fun zuhoeren(ereignisse: Flow<Ereignis>) {
+    internal suspend fun zuhoeren(ereignisse: Flow<Event>) {
         val gesehen = mutableSetOf<String>()
         ereignisse.collect { ereignis ->
             // Der erste Abgleich eines Ordners zählt auch ohne Änderung: Nach einem
             // Druck auf eine Benachrichtigung kennt der Kern „Gesendet“ oft erst dann.
-            if (ereignis is Ereignis.AbgleichFertig && ereignis.kontoId == ort.kontoId) {
-                if (gesehen.add(ereignis.ordnerId) || ereignis.geaendert) nachziehen()
+            if (ereignis is Event.SyncFinished && ereignis.accountId == ort.kontoId) {
+                if (gesehen.add(ereignis.folderId) || ereignis.changed) nachziehen()
             }
         }
     }
@@ -61,12 +61,12 @@ class Lesestand(
         reihe.withLock {
             if (zustand.value.nachrichten.isEmpty()) return@withLock
             try {
-                val frisch = quelle.kern().gespraech(ort.ordnerId, ort.threadId)
+                val frisch = quelle.kern().thread(ort.ordnerId, ort.threadId)
                 val nachrichten = nachgezogen(zustand.value.nachrichten, frisch)
                 val fassungen = falter.falten(nachrichten)
                 bilder.nachsehen(nachrichten.map { it.id })
                 zustand.update { it.copy(nachrichten = nachrichten, fassungen = fassungen) }
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Der nächste Abgleich versucht es wieder.
             }
         }
@@ -80,13 +80,13 @@ class Lesestand(
     fun umklappen(schritt: (Stapel) -> Stapel) {
         zustand.update { it.copy(stapel = schritt(it.stapel)) }
         val stand = zustand.value
-        val neue = stand.nachrichten.filter { it.ungelesen && it.id in stand.stapel.offen }.map { it.id }
+        val neue = stand.nachrichten.filter { it.unread && it.id in stand.stapel.offen }.map { it.id }
         if (neue.isEmpty()) return
         bereich.launch {
             try {
-                quelle.kern().nachrichtenGelesenSetzen(ort.ordnerId, ort.threadId, neue, true)
+                quelle.kern().setMessagesSeen(ort.ordnerId, ort.threadId, neue, true)
                 gelesen(neue.toSet())
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustand.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -95,7 +95,7 @@ class Lesestand(
     private fun gelesen(ids: Set<String>) =
         zustand.update { stand ->
             stand.copy(
-                nachrichten = stand.nachrichten.map { if (it.id in ids) it.copy(ungelesen = false) else it },
+                nachrichten = stand.nachrichten.map { if (it.id in ids) it.copy(unread = false) else it },
             )
         }
 }

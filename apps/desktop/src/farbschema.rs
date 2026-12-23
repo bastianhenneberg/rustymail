@@ -282,7 +282,7 @@ mod tests {
                     schema.anwenden(modus, cx);
                     let t = Theme::global(cx);
                     let schlechtester = |grund: Hsla| {
-                        mail_core::Absenderbild::PALETTE
+                        mail_core::SenderAvatar::PALETTE
                             .map(|farbe| kontrast(gpui_kit::rgb(farbe).into(), grund))
                             .into_iter()
                             .fold(f32::MAX, f32::min)

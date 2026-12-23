@@ -10,14 +10,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import de.rustymail.app.nachricht
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Dokument
-import de.rustymail.kern.Faltung
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.Address
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.Body
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.MailDocument
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.QuoteFold
+import de.rustymail.core.RemoteContentState
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -37,8 +37,8 @@ class GespraechStapelTest {
             override fun zurueck() = Unit
 
             override fun schreiben(
-                art: Schreibart,
-                nachricht: NachrichtAnsicht,
+                art: ComposeKind,
+                nachricht: MessageInfo,
             ) = Unit
 
             override fun umklappen(schritt: (Stapel) -> Stapel) {
@@ -67,15 +67,15 @@ class GespraechStapelTest {
 
             override fun assistantSettings() = Unit
 
-            override fun openAttachment(anhang: AnhangAnsicht) = Unit
+            override fun openAttachment(anhang: AttachmentInfo) = Unit
 
-            override fun shareAttachment(anhang: AnhangAnsicht) = Unit
+            override fun shareAttachment(anhang: AttachmentInfo) = Unit
         }
 
     private val bilder =
         object : Bilderquelle {
             override val erlaubt = MutableStateFlow(emptySet<String>())
-            override val stand = MutableStateFlow(emptyMap<String, Bilderstand>())
+            override val stand = MutableStateFlow(emptyMap<String, RemoteContentState>())
 
             override fun erlauben(nachrichtId: String) = Unit
 
@@ -93,12 +93,12 @@ class GespraechStapelTest {
     private fun mail(
         id: String,
         text: String = "Text $id",
-    ) = nachricht(id, Koerper.Text(text)).copy(ungelesen = false)
+    ) = nachricht(id, Body.Text(text)).copy(unread = false)
 
-    private fun zeigen(vararg nachrichten: NachrichtAnsicht) {
+    private fun zeigen(vararg nachrichten: MessageInfo) {
         val liste = nachrichten.toList()
         zustand =
-            GespraechZustand(liste, laedt = false, fassungen = fassungen(liste) { Dokument(emptyList()) })
+            GespraechZustand(liste, laedt = false, fassungen = fassungen(liste) { MailDocument(emptyList()) })
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
     }
 
@@ -110,11 +110,11 @@ class GespraechStapelTest {
 
     @Test
     fun du_steht_an_eigenen_nachrichten_offen_wie_zugeklappt() {
-        val ich = Adresse("Alex Ich", "ich@localhost")
+        val ich = Address("Alex Ich", "ich@localhost")
         zeigen(
-            mail("1").copy(von = ich, vonMir = true),
+            mail("1").copy(from = ich, fromMe = true),
             mail("2"),
-            mail("3").copy(von = ich, vonMir = true),
+            mail("3").copy(from = ich, fromMe = true),
         )
         compose.onAllNodesWithText("Du", useUnmergedTree = true).assertCountEquals(2)
     }
@@ -154,14 +154,14 @@ class GespraechStapelTest {
     @Test
     @Config(qualifiers = "h800dp")
     fun ungelesenes_bleibt_offen_statt_im_buendel() {
-        zeigen(*(1..7).map { mail("$it").copy(ungelesen = it == 4) }.toTypedArray())
+        zeigen(*(1..7).map { mail("$it").copy(unread = it == 4) }.toTypedArray())
         fehlt("weitere Nachrichten")
         steht("Text 4")
     }
 
     private val mitVerlauf =
         mail("2", "Passt so.${NL}Am Montag schrieb Lena:$NL> Alte Geschichte").copy(
-            faltung = Faltung("Passt so.", 1u, null, null),
+            quoteFold = QuoteFold("Passt so.", 1u, null, null),
         )
 
     @Test
@@ -179,7 +179,7 @@ class GespraechStapelTest {
     /** Gegenprobe: Was der Kern nicht als belegt gefaltet hat, steht ganz da. */
     @Test
     fun ein_unbelegter_verlauf_bleibt_stehen() {
-        zeigen(mail("1"), mitVerlauf.copy(faltung = Faltung(null, 0u, null, null)))
+        zeigen(mail("1"), mitVerlauf.copy(quoteFold = QuoteFold(null, 0u, null, null)))
         steht("Alte Geschichte")
         fehlt("Verlauf zeigen")
     }
@@ -187,7 +187,7 @@ class GespraechStapelTest {
     @Test
     fun die_wiederholte_signatur_ist_eine_zeile_und_laesst_sich_zeigen() {
         val brief = mail("2", "Bis morgen.$NL-- ${NL}Lena Sommer${NL}Werkstattweg 5")
-        zeigen(mail("1"), brief.copy(faltung = Faltung(null, 0u, "Bis morgen.", "Lena Sommer · Werkstatt")))
+        zeigen(mail("1"), brief.copy(quoteFold = QuoteFold(null, 0u, "Bis morgen.", "Lena Sommer · Werkstatt")))
         steht("Signatur wie zuvor: Lena Sommer · Werkstatt")
         fehlt("Werkstattweg 5")
         antippen("Ganze Signatur")
@@ -206,7 +206,7 @@ class GespraechStapelTest {
 
     @Test
     fun ein_seitenstrang_sagt_worauf_er_antwortet() {
-        zeigen(mail("1").copy(von = Adresse("Jana", "jana@localhost")), mail("2"), mail("3").copy(antwortAuf = "1"))
+        zeigen(mail("1").copy(from = Address("Jana", "jana@localhost")), mail("2"), mail("3").copy(replyToId = "1"))
         steht("↳ auf Jana")
     }
 }

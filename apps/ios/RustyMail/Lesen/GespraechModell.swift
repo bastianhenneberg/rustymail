@@ -11,7 +11,7 @@ import Observation
 @MainActor
 @Observable
 final class GespraechModell {
-    private(set) var nachrichten: [NachrichtAnsicht] = []
+    private(set) var nachrichten: [MessageInfo] = []
     /// Was davon offen steht.
     private(set) var stapel = Stapel()
     /// Die gekürzten Fassungen, je Nachricht.
@@ -22,7 +22,7 @@ final class GespraechModell {
     /// Archiviert, gelöscht, verschoben, geschlummert oder ungelesen: zurück.
     private(set) var weg = false
     /// Wohin es verschoben werden kann.
-    private(set) var ordner: [OrdnerAnsicht] = []
+    private(set) var ordner: [FolderInfo] = []
 
     let ordnerId: String
     let threadId: String
@@ -31,7 +31,7 @@ final class GespraechModell {
     private let quelle: any KernQuelle
     /// Das Rückgängig zeigt die Leiste: Dieser Bildschirm geht nach dem Umzug zu.
     private let melden: (Quittung) -> Void
-    private let anzeigename: (OrdnerAnsicht) -> String
+    private let anzeigename: (FolderInfo) -> String
     /// Laden und Nachziehen nacheinander: Eine ältere Antwort darf keine neuere überschreiben.
     private var reihe: Task<Void, Never>?
 
@@ -41,7 +41,7 @@ final class GespraechModell {
         threadId: String,
         markiert: Bool = false,
         melden: @escaping (Quittung) -> Void = { _ in },
-        anzeigename: @escaping (OrdnerAnsicht) -> String = { ordnerAnzeigename(rolle: $0.rolle, beschriftung: $0.beschriftung) }
+        anzeigename: @escaping (FolderInfo) -> String = { folderDisplayName(role: $0.role, label: $0.label) }
     ) {
         self.quelle = quelle
         self.ordnerId = ordnerId
@@ -60,7 +60,7 @@ final class GespraechModell {
                 modell.nachrichten = nachrichten
                 modell.stapel = .anfangs(nachrichten)
                 modell.laedt = false
-                if nachrichten.contains(where: \.ungelesen) {
+                if nachrichten.contains(where: \.unread) {
                     try await kern.gelesenSetzen(ordnerId: modell.ordnerId, threadId: modell.threadId, gelesen: true)
                     modell.gelesen(Set(nachrichten.map(\.id)))
                 }
@@ -70,10 +70,10 @@ final class GespraechModell {
     }
 
     /// Liest die Ereignisse des Kerns, bis der Bildschirm geht.
-    func hoeren(_ strom: AsyncStream<Ereignis>) async {
+    func hoeren(_ strom: AsyncStream<Event>) async {
         var gesehen: Set<String> = []
         for await ereignis in strom {
-            guard case let .abgleichFertig(kontoId, ordnerId, _, geaendert) = ereignis, kontoId == self.kontoId else { continue }
+            guard case let .syncFinished(kontoId, ordnerId, _, geaendert) = ereignis, kontoId == self.kontoId else { continue }
             // Der erste Abgleich eines Ordners zählt auch ohne Änderung: Oft
             // kennt der Kern „Gesendet“ erst dann.
             if gesehen.insert(ordnerId).inserted || geaendert { await nachziehen() }
@@ -96,7 +96,7 @@ final class GespraechModell {
     /// Auf- und zuklappen. Eine ungelesene Nachricht, die dabei aufgeht, gilt als gelesen.
     func umklappen(_ schritt: (inout Stapel) -> Void) async {
         schritt(&stapel)
-        let neue = nachrichten.filter { $0.ungelesen && stapel.offen.contains($0.id) }.map(\.id)
+        let neue = nachrichten.filter { $0.unread && stapel.offen.contains($0.id) }.map(\.id)
         guard !neue.isEmpty else { return }
         await versuchen {
             try await quelle.kern().nachrichtenGelesenSetzen(ordnerId: ordnerId, threadId: threadId, nachrichtIds: neue, gelesen: true)
@@ -107,7 +107,7 @@ final class GespraechModell {
     private func gelesen(_ ids: Set<String>) {
         nachrichten = nachrichten.map { nachricht in
             var neu = nachricht
-            if ids.contains(nachricht.id) { neu.ungelesen = false }
+            if ids.contains(nachricht.id) { neu.unread = false }
             return neu
         }
     }
@@ -162,7 +162,7 @@ final class GespraechModell {
     }
 
     func verschieben(nachOrdnerId: String) async {
-        let name = ordner.first { $0.id == nachOrdnerId }?.beschriftung ?? "anderswo"
+        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? "anderswo"
         await umziehen { kern, ordnerId, threadId in
             quittung(
                 try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: [threadId], nachOrdnerId: nachOrdnerId),
@@ -174,9 +174,9 @@ final class GespraechModell {
     /// Die Ordner für „Verschieben nach“, mit den Namen wie in der Ordnerwahl.
     private func ordnerHolen() async {
         guard let alle = try? await quelle.kern().ordner(kontoId: kontoId) else { return }
-        ordner = sortiert(alle.filter { $0.id != ordnerId && $0.rolle != .entwuerfe }).map { eintrag in
+        ordner = sortiert(alle.filter { $0.id != ordnerId && $0.role != .drafts }).map { eintrag in
             var neu = eintrag
-            neu.beschriftung = anzeigename(eintrag)
+            neu.label = anzeigename(eintrag)
             return neu
         }
     }

@@ -48,9 +48,9 @@ import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.langeZeit
 import de.rustymail.app.ui.melden
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Schreibart
-import de.rustymail.kern.Signatur
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.DraftContent
+import de.rustymail.core.Signature
 
 @Composable
 fun SchreibenScreen(
@@ -68,7 +68,7 @@ fun SchreibenScreen(
     Scaffold(
         topBar = {
             Kopfleiste(
-                titel(inhalt?.art, zustand.fortgesetzt, inhalt?.betreff),
+                titel(inhalt?.kind, zustand.fortgesetzt, inhalt?.subject),
                 bereit = inhalt != null,
                 laeuft = zustand.laeuft,
                 formatiert = zustand.editor != null,
@@ -149,7 +149,7 @@ private fun Kopfleiste(
 @Composable
 private fun Maske(
     zustand: SchreibenZustand,
-    inhalt: Entwurfsinhalt,
+    inhalt: DraftContent,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
@@ -164,7 +164,7 @@ private fun Maske(
 @Composable
 private fun Felder(
     zustand: SchreibenZustand,
-    inhalt: Entwurfsinhalt,
+    inhalt: DraftContent,
     aktionen: SchreibenAktionen,
     modifier: Modifier,
 ) {
@@ -191,28 +191,28 @@ private fun Felder(
                 )
             }
         },
-        unten = { if (signatur != null) Signaturzeile(inhalt.mitSignatur, signatur, aktionen) },
+        unten = { if (signatur != null) Signaturzeile(inhalt.withSignature, signatur, aktionen) },
     )
 }
 
 /** An, Kopie, Blindkopie und Betreff. */
 @Composable
 private fun Kopffelder(
-    inhalt: Entwurfsinhalt,
+    inhalt: DraftContent,
     aktionen: SchreibenAktionen,
 ) {
     var kopieZeigen by remember { mutableStateOf(false) }
     Column(Modifier.padding(bottom = 8.dp)) {
-        Adressfeld("An", inhalt.an) { wert -> aktionen.aendern { it.copy(an = wert) } }
-        if (kopieZeigen || inhalt.kopie.isNotEmpty() || inhalt.blindkopie.isNotEmpty()) {
-            Adressfeld("Kopie", inhalt.kopie) { wert -> aktionen.aendern { it.copy(kopie = wert) } }
-            Adressfeld("Blindkopie", inhalt.blindkopie) { wert -> aktionen.aendern { it.copy(blindkopie = wert) } }
+        Adressfeld("An", inhalt.to) { wert -> aktionen.aendern { it.copy(to = wert) } }
+        if (kopieZeigen || inhalt.cc.isNotEmpty() || inhalt.bcc.isNotEmpty()) {
+            Adressfeld("Kopie", inhalt.cc) { wert -> aktionen.aendern { it.copy(cc = wert) } }
+            Adressfeld("Blindkopie", inhalt.bcc) { wert -> aktionen.aendern { it.copy(bcc = wert) } }
         } else {
             TextButton(onClick = { kopieZeigen = true }) { Text("Kopie, Blindkopie") }
         }
         OutlinedTextField(
-            value = inhalt.betreff,
-            onValueChange = { wert -> aktionen.aendern { it.copy(betreff = wert) } },
+            value = inhalt.subject,
+            onValueChange = { wert -> aktionen.aendern { it.copy(subject = wert) } },
             label = { Text("Betreff") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -224,12 +224,12 @@ private fun Kopffelder(
 @Composable
 private fun Signaturzeile(
     an: Boolean,
-    signatur: Signatur,
+    signatur: Signature,
     aktionen: SchreibenAktionen,
 ) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Signatur anhängen", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = an, onCheckedChange = { wert -> aktionen.aendern { it.copy(mitSignatur = wert) } })
+        Switch(checked = an, onCheckedChange = { wert -> aktionen.aendern { it.copy(withSignature = wert) } })
     }
     if (an) Signaturblatt(signatur, Modifier.padding(top = 4.dp))
 }
@@ -297,7 +297,7 @@ private fun Adressfeld(
  * wäre er nicht, und „Antworten" sagt nicht, welcher von mehreren es ist.
  */
 internal fun titel(
-    art: Schreibart?,
+    art: ComposeKind?,
     fortgesetzt: Boolean,
     betreff: String?,
 ): String =
@@ -306,9 +306,9 @@ internal fun titel(
         else -> titel(art)
     }
 
-private fun titel(art: Schreibart?): String =
+private fun titel(art: ComposeKind?): String =
     when (art) {
-        Schreibart.ANTWORTEN, Schreibart.ALLEN_ANTWORTEN -> "Antworten"
-        Schreibart.WEITERLEITEN -> "Weiterleiten"
+        ComposeKind.REPLY, ComposeKind.REPLY_ALL -> "Antworten"
+        ComposeKind.FORWARD -> "Weiterleiten"
         else -> "Neue Nachricht"
     }

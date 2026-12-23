@@ -35,14 +35,14 @@ import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.ThreadSummary
 import java.time.Instant
 import java.time.ZonedDateTime
 
 /** Eine Gesprächszeile. Ungelesenes fett und mit Punkt. */
 @Composable
 internal fun Zeile(
-    zeile: ThreadZeile,
+    zeile: ThreadSummary,
     entwurf: Boolean,
     gewaehlt: Boolean = false,
     lang: () -> Unit = {},
@@ -60,20 +60,20 @@ internal fun Zeile(
     ) {
         // Mittig neben dem Kreis, der 40 dp hoch ist.
         Box(Modifier.padding(top = 16.dp).size(8.dp)) {
-            if (zeile.ungelesen) {
+            if (zeile.unread) {
                 Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
             }
         }
         Spacer(Modifier.width(6.dp))
-        Absenderkreis(zeile.absenderbild, gewaehlt)
+        Absenderkreis(zeile.senderAvatar, gewaehlt)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Kopf(zeile, entwurf)
             Betreff(zeile)
-            zeile.schlummertBis?.let { Weckzeit(it) }
-            if (zeile.vorschau.isNotBlank()) {
+            zeile.snoozedUntil?.let { Weckzeit(it) }
+            if (zeile.preview.isNotBlank()) {
                 Text(
-                    zeile.vorschau,
+                    zeile.preview,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -87,10 +87,10 @@ internal fun Zeile(
 /** Wer, wie viele Nachrichten, wann. */
 @Composable
 private fun Kopf(
-    zeile: ThreadZeile,
+    zeile: ThreadSummary,
     entwurf: Boolean,
 ) {
-    val gewicht = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal
+    val gewicht = if (zeile.unread) FontWeight.Bold else FontWeight.Normal
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = beteiligte(zeile, entwurf),
@@ -99,30 +99,30 @@ private fun Kopf(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (zeile.anzahl > 1u) CountBadge(zeile.anzahl)
+        if (zeile.count > 1u) CountBadge(zeile.count)
         Spacer(Modifier.width(8.dp))
         Text(
-            kurzeZeit(zeile.letzteNachrichtAm),
+            kurzeZeit(zeile.lastMessageAt),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = gewicht,
-            color = with(MaterialTheme.colorScheme) { if (zeile.ungelesen) primary else onSurfaceVariant },
+            color = with(MaterialTheme.colorScheme) { if (zeile.unread) primary else onSurfaceVariant },
         )
     }
 }
 
 /** Betreff, Anhang, Stern. */
 @Composable
-private fun Betreff(zeile: ThreadZeile) {
+private fun Betreff(zeile: ThreadSummary) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            zeile.betreff,
-            fontWeight = if (zeile.ungelesen) FontWeight.Bold else FontWeight.Normal,
+            zeile.subject,
+            fontWeight = if (zeile.unread) FontWeight.Bold else FontWeight.Normal,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (zeile.hatAnhang) {
+        if (zeile.hasAttachment) {
             Icon(
                 Symbole.Anhang,
                 contentDescription = "Mit Anhang",
@@ -130,7 +130,7 @@ private fun Betreff(zeile: ThreadZeile) {
                 modifier = Modifier.size(16.dp),
             )
         }
-        if (zeile.markiert) {
+        if (zeile.flagged) {
             Icon(
                 Icons.Filled.Star,
                 contentDescription = "Markiert",
@@ -142,10 +142,10 @@ private fun Betreff(zeile: ThreadZeile) {
 }
 
 private fun beteiligte(
-    zeile: ThreadZeile,
+    zeile: ThreadSummary,
     entwurf: Boolean,
 ): String {
-    val namen = zeile.beteiligte.joinToString(", ")
+    val namen = zeile.participants.joinToString(", ")
     return when {
         // Der Kern nennt Entwürfe schon „An: …", wie auf dem Desktop.
         entwurf -> namen.ifEmpty { "Entwurf" }

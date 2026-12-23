@@ -56,10 +56,10 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KontoAnsicht
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.Health
+import de.rustymail.core.ThreadSummary
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,7 +169,7 @@ private fun Kopfleiste(
     TopAppBar(
         title = {
             Text(
-                zustand.gewaehlterOrdner?.beschriftung ?: "RustyMail",
+                zustand.gewaehlterOrdner?.label ?: "RustyMail",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -215,7 +215,7 @@ private fun ObenBleiben(
 
 /** Welche Zeilen schon gezeigt wurden; kein Zustand, der neu zeichnen soll. */
 private class Gesehen(
-    var zeilen: List<ThreadZeile>,
+    var zeilen: List<ThreadSummary>,
     var listenstand: Int,
 )
 
@@ -324,7 +324,7 @@ private fun KontenUndOrdner(
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         folderTree(zustand.ordner).forEach { (ordner, level) ->
             NavigationDrawerItem(
-                label = { Text(ordner.beschriftung, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text(ordner.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 badge = { Zaehler(ordner) },
                 selected = ordner.id == zustand.ordnerId,
                 onClick = {
@@ -371,14 +371,14 @@ private fun Schubladenfuss(
 }
 
 @Composable
-private fun Kontozeile(konto: KontoAnsicht) {
+private fun Kontozeile(konto: AccountInfo) {
     Column {
-        Text(konto.beschriftung, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(konto.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val zustand =
-            when (val gesundheit = konto.gesundheit) {
-                is Gesundheit.Kaputt -> gesundheit.grund
-                is Gesundheit.AnmeldungNoetig -> "Neu anmelden: ${gesundheit.grund}"
-                is Gesundheit.Wacklig -> gesundheit.grund
+            when (val gesundheit = konto.health) {
+                is Health.Broken -> gesundheit.reason
+                is Health.LoginRequired -> "Neu anmelden: ${gesundheit.reason}"
+                is Health.Degraded -> gesundheit.reason
                 else -> null
             }
         zustand?.let {
@@ -388,10 +388,10 @@ private fun Kontozeile(konto: KontoAnsicht) {
 }
 
 @Composable
-private fun Zaehler(ordner: OrdnerAnsicht) {
-    if (ordner.ungelesen == 0u) return
+private fun Zaehler(ordner: FolderInfo) {
+    if (ordner.unread == 0u) return
     Badge(containerColor = zusatzfarben.zaehler, contentColor = zusatzfarben.aufZaehler) {
-        Text(ordner.ungelesen.toString())
+        Text(ordner.unread.toString())
     }
 }
 

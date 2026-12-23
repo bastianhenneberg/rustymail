@@ -8,7 +8,7 @@ import SwiftUI
 /// Ein angetippter Verweis geht an die Umgebung (`openURL`); der Bildschirm
 /// fragt, bevor er etwas öffnet.
 struct Koerperansicht: View {
-    let koerper: Koerper
+    let koerper: Body
 
     var body: some View {
         switch koerper {
@@ -18,7 +18,7 @@ struct Koerperansicht: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .html(dokument, _, _):
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(dokument.bloecke.enumerated()), id: \.offset) { _, block in
+                ForEach(Array(dokument.blocks.enumerated()), id: \.offset) { _, block in
                     Blockansicht(block: block)
                 }
             }
@@ -33,30 +33,30 @@ private struct Blockansicht: View {
 
     var body: some View {
         switch block {
-        case let .absatz(abschnitte, zitatebene):
+        case let .paragraph(abschnitte, zitatebene):
             Zitiert(ebene: Int(zitatebene)) {
                 Text(text(abschnitte))
             }
-        case let .ueberschrift(stufe, abschnitte):
+        case let .heading(stufe, abschnitte):
             Text(text(abschnitte))
                 .font(stufe <= 2 ? Font.title2.bold() : Font.title3.bold())
-        case let .listenpunkt(abschnitte, ebene, nummer):
+        case let .listItem(abschnitte, ebene, nummer):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(nummer.map { "\($0)." } ?? "•")
                     .frame(width: 22, alignment: .trailing)
                 Text(text(abschnitte))
             }
             .padding(.leading, CGFloat(ebene) * 16)
-        case .trennlinie:
+        case .divider:
             Divider()
-        case let .bild(_, alt):
+        case let .composeImage(_, alt):
             Text(alt.isEmpty ? "Bild" : "Bild: \(alt)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-        case let .tabellenzeile(zellen, kopfzeile):
+        case let .tableRow(zellen, kopfzeile):
             HStack(alignment: .top, spacing: 12) {
                 ForEach(Array(zellen.enumerated()), id: \.offset) { _, zelle in
                     Text(zelle)
@@ -69,15 +69,15 @@ private struct Blockansicht: View {
 
     /// Fett, kursiv und Verweise. Ein Verweis wird nur angezeigt, wenn er eine
     /// Adresse ist; geöffnet wird er erst nach Rückfrage.
-    private func text(_ abschnitte: [Abschnitt]) -> AttributedString {
+    private func text(_ abschnitte: [TextSection]) -> AttributedString {
         var ergebnis = AttributedString()
         for abschnitt in abschnitte {
             var stueck = AttributedString(abschnitt.text)
             var schrift = Font.body
-            if abschnitt.fett { schrift = schrift.bold() }
-            if abschnitt.kursiv { schrift = schrift.italic() }
+            if abschnitt.bold { schrift = schrift.bold() }
+            if abschnitt.italic { schrift = schrift.italic() }
             stueck.font = schrift
-            if let verweis = abschnitt.verweis, let adresse = URL(string: verweis) {
+            if let verweis = abschnitt.link, let adresse = URL(string: verweis) {
                 stueck.link = adresse
                 stueck.underlineStyle = .single
             }

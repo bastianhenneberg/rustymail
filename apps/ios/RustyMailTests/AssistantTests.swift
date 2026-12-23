@@ -20,7 +20,7 @@ struct AssistantTests {
         let model = await settings()
         #expect(model.choice == .off)
         await model.choose(.claude)
-        #expect(await attrappe.assistantSource == .anthropic(modell: "claude-sonnet-5-5"))
+        #expect(await attrappe.assistantSource == .anthropic(model: "claude-sonnet-5-5"))
         #expect(model.feedback == .good("Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."))
     }
 
@@ -33,7 +33,7 @@ struct AssistantTests {
         model.ollamaAddress = "http://192.168.1.20:11434"
         await attrappe.aendern { $0.ollamaModels = ["llama3.1:8b"] }
         await model.choose(.ollama)
-        #expect(await attrappe.assistantSource == .anthropic(modell: "claude-sonnet-5-5"), "Ollama waits for a model")
+        #expect(await attrappe.assistantSource == .anthropic(model: "claude-sonnet-5-5"), "Ollama waits for a model")
         await model.fetchModels()
         #expect(model.ollamaModel == "llama3.1:8b")
         #expect(model.canSaveOllama)
@@ -57,9 +57,9 @@ struct AssistantTests {
     }
 
     @Test func targetSentenceNamesWhereTheTextGoes() {
-        #expect(targetSentence(.aus) == nil)
-        #expect(targetSentence(.ollama(adresse: "http://127.0.0.1:11434", modell: "m"))?.contains("bleibt auf diesem Gerät") == true)
-        #expect(targetSentence(.ollama(adresse: "http://100.97.56.232:11434", modell: "m"))?.contains("geht an das Ollama unter") == true)
+        #expect(targetSentence(.off) == nil)
+        #expect(targetSentence(.ollama(address: "http://127.0.0.1:11434", model: "m"))?.contains("bleibt auf diesem Gerät") == true)
+        #expect(targetSentence(.ollama(address: "http://100.97.56.232:11434", model: "m"))?.contains("geht an das Ollama unter") == true)
     }
 
     // MARK: Summary
@@ -75,7 +75,7 @@ struct AssistantTests {
     }
 
     @Test func aSummaryIsMarkedWithItsSource() async {
-        await attrappe.aendern { $0.assistantSource = .anthropic(modell: "claude-sonnet-5-5") }
+        await attrappe.aendern { $0.assistantSource = .anthropic(model: "claude-sonnet-5-5") }
         let model = summary()
         await model.load()
         #expect(model.state == .idle)
@@ -88,8 +88,8 @@ struct AssistantTests {
 
     @Test func withoutConsentAHintNotAnError() async {
         await attrappe.aendern {
-            $0.assistantSource = .anthropic(modell: "claude-sonnet-5-5")
-            $0.summaryFailure = .KeineEinwilligung(kontoId: "k")
+            $0.assistantSource = .anthropic(model: "claude-sonnet-5-5")
+            $0.summaryFailure = .NoConsent(accountId: "k")
         }
         let model = summary()
         await model.load()
@@ -100,8 +100,8 @@ struct AssistantTests {
 
     @Test func aRejectedKeyPointsToTheSettings() async {
         await attrappe.aendern {
-            $0.assistantSource = .anthropic(modell: "claude-sonnet-5-5")
-            $0.summaryFailure = .SchluesselAbgelehnt
+            $0.assistantSource = .anthropic(model: "claude-sonnet-5-5")
+            $0.summaryFailure = .KeyRejected
         }
         let model = summary()
         await model.load()
@@ -116,8 +116,8 @@ struct AssistantTests {
     /// Reopened, the conversation shows what the core still holds.
     @Test func reopeningShowsTheKeptSummary() async {
         await attrappe.aendern {
-            $0.assistantSource = .ollama(adresse: "http://192.168.1.20:11434", modell: "llama3.1:8b")
-            $0.situation = Assistentlage(zusammenfassung: .zusammenfassung(text: "Schon da."), antwort: nil, ordner: nil)
+            $0.assistantSource = .ollama(address: "http://192.168.1.20:11434", model: "llama3.1:8b")
+            $0.situation = AssistantState(summary: .summary(text: "Schon da."), response: nil, folder: nil)
         }
         let model = summary()
         await model.load()

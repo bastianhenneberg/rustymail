@@ -2,11 +2,11 @@ package de.rustymail.app.lesen
 
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Anhanginhalt
-import de.rustymail.kern.Bilderfreigabe
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.AttachmentContent
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.RemoteContentPermission
+import de.rustymail.core.RemoteContentState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +21,7 @@ interface Bilderquelle {
     val erlaubt: StateFlow<Set<String>>
 
     /** Was der Kern je Nachricht über die Freigabe ihres Absenders sagt. */
-    val stand: StateFlow<Map<String, Bilderstand>>
+    val stand: StateFlow<Map<String, RemoteContentState>>
 
     /** Die Bilder fremder Server in dieser einen Nachricht erlauben. */
     fun erlauben(nachrichtId: String)
@@ -52,8 +52,8 @@ class Mailbilder(
     private val erlaubtFluss = MutableStateFlow(emptySet<String>())
     override val erlaubt: StateFlow<Set<String>> = erlaubtFluss.asStateFlow()
 
-    private val standFluss = MutableStateFlow(emptyMap<String, Bilderstand>())
-    override val stand: StateFlow<Map<String, Bilderstand>> = standFluss.asStateFlow()
+    private val standFluss = MutableStateFlow(emptyMap<String, RemoteContentState>())
+    override val stand: StateFlow<Map<String, RemoteContentState>> = standFluss.asStateFlow()
 
     override fun erlauben(nachrichtId: String) = erlaubtFluss.update { it + nachrichtId }
 
@@ -64,8 +64,8 @@ class Mailbilder(
     suspend fun nachsehen(nachrichtIds: List<String>) {
         val neu =
             try {
-                quelle.kern().bilderstand(nachrichtIds).associateBy { it.nachrichtId }
-            } catch (_: Fehler) {
+                quelle.kern().remoteContentState(nachrichtIds).associateBy { it.localId }
+            } catch (_: CoreException) {
                 // Ohne Auskunft bleiben fremde Bilder gesperrt, bis jemand sie antippt.
                 return
             }
@@ -81,16 +81,16 @@ class Mailbilder(
         bereich.launch {
             try {
                 val kern = quelle.kern()
-                if (immer) kern.bilderfreigabeSetzen(absender) else kern.bilderfreigabeEntfernen(absender)
+                if (immer) kern.setRemoteContent(absender) else kern.removeRemoteContent(absender)
                 nachsehen(standFluss.value.keys.toList())
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 melden(fehler.alsMeldung())
             }
         }
     }
 
-    private fun sofort(stand: Map<String, Bilderstand>) =
-        stand.filterValues { it.freigabe == Bilderfreigabe.SOFORT }.keys
+    private fun sofort(stand: Map<String, RemoteContentState>) =
+        stand.filterValues { it.permission == RemoteContentPermission.ALLOWED }.keys
 
     /**
      * Nie auf dem Hauptthread: blockiert, bis der Kern geantwortet hat. Ein
@@ -103,15 +103,15 @@ class Mailbilder(
         Abschottung.antworten(
             adresse,
             fremdeErlaubt = nachrichtId in erlaubtFluss.value,
-            inline = { kennung -> holen { it.inlineBild(nachrichtId, kennung) } },
-            fremd = { ziel -> holen { it.fremdesBild(ziel) } },
+            inline = { kennung -> holen { it.inlineImage(nachrichtId, kennung) } },
+            fremd = { ziel -> holen { it.remoteImage(ziel) } },
         )
 
-    private fun holen(weg: suspend (KernInterface) -> Anhanginhalt) =
+    private fun holen(weg: suspend (CoreInterface) -> AttachmentContent) =
         runBlocking {
             try {
-                weg(quelle.kern()).let { Abschottung.Bild(it.medientyp, it.inhalt) }
-            } catch (_: Fehler) {
+                weg(quelle.kern()).let { Abschottung.Bild(it.mediaType, it.content) }
+            } catch (_: CoreException) {
                 null
             }
         }

@@ -12,230 +12,230 @@
 /// Bewusst ausgeschrieben statt erzeugt: Eine neue Kernfunktion baut erst,
 /// wenn sie hier steht.
 final class HintergrundKern: KernDienst {
-    private let kern: Kern
+    private let kern: Core
 
-    init(_ kern: Kern) {
+    init(_ kern: Core) {
         self.kern = kern
     }
 
-    @concurrent func konten() async throws -> [KontoAnsicht] {
-        try await kern.konten()
+    @concurrent func konten() async throws -> [AccountInfo] {
+        try await kern.accounts()
     }
 
-    @concurrent func kontoAnlegen(entwurf: Kontoentwurf) async throws -> String {
-        try await kern.kontoAnlegen(entwurf: entwurf)
+    @concurrent func kontoAnlegen(entwurf: NewAccount) async throws -> String {
+        try await kern.createAccount(draft: entwurf)
     }
 
-    @concurrent func kontoBearbeiten(kontoId: String, aenderung: Kontoaenderung) async throws {
-        try await kern.kontoBearbeiten(kontoId: kontoId, aenderung: aenderung)
+    @concurrent func kontoBearbeiten(kontoId: String, aenderung: AccountChange) async throws {
+        try await kern.editAccount(accountId: kontoId, change: aenderung)
     }
 
-    @concurrent func kontoEinstellungen(kontoId: String) async throws -> Kontoeinstellungen {
-        try await kern.kontoEinstellungen(kontoId: kontoId)
+    @concurrent func kontoEinstellungen(kontoId: String) async throws -> AccountSettings {
+        try await kern.accountSettings(accountId: kontoId)
     }
 
     @concurrent func kontoEntfernen(kontoId: String) async throws {
-        try await kern.kontoEntfernen(kontoId: kontoId)
+        try await kern.removeAccount(accountId: kontoId)
     }
 
-    @concurrent func entwurfPruefen(entwurf: Kontoentwurf, kontoId: String?) async throws -> Gesundheit {
-        try await kern.entwurfPruefen(entwurf: entwurf, kontoId: kontoId)
+    @concurrent func entwurfPruefen(entwurf: NewAccount, kontoId: String?) async throws -> Health {
+        try await kern.checkDraft(draft: entwurf, accountId: kontoId)
     }
 
     @concurrent func signaturSetzen(kontoId: String, signatur: String?) async throws {
-        try await kern.signaturSetzen(kontoId: kontoId, signatur: signatur)
+        try await kern.setSignature(accountId: kontoId, signature: signatur)
     }
 
-    @concurrent func signatur(kontoId: String) async throws -> Signatur {
-        try await kern.signatur(kontoId: kontoId)
+    @concurrent func signatur(kontoId: String) async throws -> Signature {
+        try await kern.signature(accountId: kontoId)
     }
 
-    @concurrent func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signatur {
-        try await kern.htmlSignaturSetzen(kontoId: kontoId, html: html)
+    @concurrent func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signature {
+        try await kern.setHtmlSignature(accountId: kontoId, html: html)
     }
 
-    @concurrent func signaturDokumentSetzen(kontoId: String, dokument: Schreibdokument, bilder: [Bild]) async throws -> Signatur {
-        try await kern.signaturDokumentSetzen(kontoId: kontoId, dokument: dokument, bilder: bilder)
+    @concurrent func signaturDokumentSetzen(kontoId: String, dokument: ComposeDocument, bilder: [ComposeImage]) async throws -> Signature {
+        try await kern.setSignatureDocument(accountId: kontoId, document: dokument, images: bilder)
     }
 
-    @concurrent func signaturBilderUebernehmen(kontoId: String) async throws -> Signatur {
-        try await kern.signaturBilderUebernehmen(kontoId: kontoId)
+    @concurrent func signaturBilderUebernehmen(kontoId: String) async throws -> Signature {
+        try await kern.adoptSignatureImages(accountId: kontoId)
     }
 
     @concurrent func schreibweise(kontoId: String) async throws -> Bool {
-        try await kern.schreibweise(kontoId: kontoId)
+        try await kern.composeFormat(accountId: kontoId)
     }
 
     @concurrent func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws {
-        try await kern.schreibweiseSetzen(kontoId: kontoId, formatiert: formatiert)
+        try await kern.setComposeFormat(accountId: kontoId, formatted: formatiert)
     }
 
-    @concurrent func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {
-        try await kern.entwurfBilderAblegen(entwurfId: entwurfId, bilder: bilder)
+    @concurrent func entwurfBilderAblegen(entwurfId: String, bilder: [ComposeImage]) async throws {
+        try await kern.saveDraftImages(draftId: entwurfId, images: bilder)
     }
 
-    @concurrent func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
-        try await kern.anmeldungBeginnen(anbieter: anbieter, umleitung: umleitung, kontoId: kontoId)
+    @concurrent func anmeldungBeginnen(anbieter: Provider, umleitung: String, kontoId: String?) async throws -> BrowserLogin {
+        try await kern.beginLogin(provider: anbieter, redirect: umleitung, accountId: kontoId)
     }
 
-    @concurrent func anmeldungAbschliessen(rueckkehr: String) async throws -> Angemeldet {
-        try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr)
+    @concurrent func anmeldungAbschliessen(rueckkehr: String) async throws -> LoginResult {
+        try await kern.finishLogin(callback: rueckkehr)
     }
 
-    @concurrent func ordner(kontoId: String) async throws -> [OrdnerAnsicht] {
-        try await kern.ordner(kontoId: kontoId)
+    @concurrent func ordner(kontoId: String) async throws -> [FolderInfo] {
+        try await kern.folders(accountId: kontoId)
     }
 
     @concurrent func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32] {
-        try await kern.ungelesenZaehlen(kontoId: kontoId)
+        try await kern.countUnread(accountId: kontoId)
     }
 
     @concurrent func abgleichen(ordnerId: String) async throws {
-        try await kern.abgleichen(ordnerId: ordnerId)
+        try await kern.sync(folderId: ordnerId)
     }
 
-    @concurrent func aeltereNachholen(ordnerId: String) async throws -> Nachgeholt {
-        try await kern.aeltereNachholen(ordnerId: ordnerId)
+    @concurrent func aeltereNachholen(ordnerId: String) async throws -> BackfillResult {
+        try await kern.backfillOlder(folderId: ordnerId)
     }
 
     @concurrent func gesendetAbgleichen(kontoId: String) async throws -> Bool {
-        try await kern.gesendetAbgleichen(kontoId: kontoId)
+        try await kern.syncSent(accountId: kontoId)
     }
 
     @concurrent func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32 {
-        try await kern.vorladen(ordnerId: ordnerId, anzahl: anzahl)
+        try await kern.preload(folderId: ordnerId, count: anzahl)
     }
 
-    @concurrent func gespraechsliste(ordnerId: String, filter: Listenfilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadSeite {
-        try await kern.gespraechsliste(ordnerId: ordnerId, filter: filter, marke: marke, anzahl: anzahl, behalten: behalten)
+    @concurrent func gespraechsliste(ordnerId: String, filter: ListFilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadPage {
+        try await kern.threadList(folderId: ordnerId, filter: filter, marker: marke, count: anzahl, keep: behalten)
     }
 
-    @concurrent func sortierung(ordnerId: String) async throws -> Sortierung {
-        try await kern.sortierung(ordnerId: ordnerId)
+    @concurrent func sortierung(ordnerId: String) async throws -> RustyMailKern.SortOrder {
+        try await kern.sortOrder(folderId: ordnerId)
     }
 
-    @concurrent func sortierungSetzen(ordnerId: String, sortierung: Sortierung) async throws {
-        try await kern.sortierungSetzen(ordnerId: ordnerId, sortierung: sortierung)
+    @concurrent func sortierungSetzen(ordnerId: String, sortierung: RustyMailKern.SortOrder) async throws {
+        try await kern.setSortOrder(folderId: ordnerId, sortOrder: sortierung)
     }
 
-    @concurrent func beobachten(kontoId: String) async throws -> any BeobachtungProtocol {
-        try await kern.beobachten(kontoId: kontoId)
+    @concurrent func beobachten(kontoId: String) async throws -> any WatchProtocol {
+        try await kern.watch(accountId: kontoId)
     }
 
-    @concurrent func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht] {
-        try await kern.gespraech(ordnerId: ordnerId, threadId: threadId)
+    @concurrent func gespraech(ordnerId: String, threadId: String) async throws -> [MessageInfo] {
+        try await kern.thread(folderId: ordnerId, threadId: threadId)
     }
 
     @concurrent func gelesenSetzen(ordnerId: String, threadId: String, gelesen: Bool) async throws {
-        try await kern.gelesenSetzen(ordnerId: ordnerId, threadId: threadId, gelesen: gelesen)
+        try await kern.setSeen(folderId: ordnerId, threadId: threadId, read: gelesen)
     }
 
     @concurrent func nachrichtenGelesenSetzen(ordnerId: String, threadId: String, nachrichtIds: [String], gelesen: Bool) async throws {
-        try await kern.nachrichtenGelesenSetzen(ordnerId: ordnerId, threadId: threadId, nachrichtIds: nachrichtIds, gelesen: gelesen)
+        try await kern.setMessagesSeen(folderId: ordnerId, threadId: threadId, localIds: nachrichtIds, read: gelesen)
     }
 
     @concurrent func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws {
-        try await kern.markieren(ordnerId: ordnerId, threadId: threadId, markiert: markiert)
+        try await kern.setFlagged(folderId: ordnerId, threadId: threadId, flagged: markiert)
     }
 
-    @concurrent func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt {
-        try await kern.inlineBild(nachrichtId: nachrichtId, contentId: contentId)
+    @concurrent func inlineBild(nachrichtId: String, contentId: String) async throws -> AttachmentContent {
+        try await kern.inlineImage(localId: nachrichtId, contentId: contentId)
     }
 
-    @concurrent func fremdesBild(adresse: String) async throws -> Anhanginhalt {
-        try await kern.fremdesBild(adresse: adresse)
+    @concurrent func fremdesBild(adresse: String) async throws -> AttachmentContent {
+        try await kern.remoteImage(address: adresse)
     }
 
-    @concurrent func anhang(anhangId: String) async throws -> Anhanginhalt {
-        try await kern.anhang(anhangId: anhangId)
+    @concurrent func anhang(anhangId: String) async throws -> AttachmentContent {
+        try await kern.attachment(attachmentId: anhangId)
     }
 
-    @concurrent func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand] {
-        try await kern.bilderstand(nachrichtIds: nachrichtIds)
+    @concurrent func bilderstand(nachrichtIds: [String]) async throws -> [RemoteContentState] {
+        try await kern.remoteContentState(localIds: nachrichtIds)
     }
 
     @concurrent func bilderfreigabeSetzen(absender: String) async throws {
-        try await kern.bilderfreigabeSetzen(absender: absender)
+        try await kern.setRemoteContent(sender: absender)
     }
 
     @concurrent func bilderfreigabeEntfernen(absender: String) async throws {
-        try await kern.bilderfreigabeEntfernen(absender: absender)
+        try await kern.removeRemoteContent(sender: absender)
     }
 
     @concurrent func bilderfreigaben() async throws -> [String] {
-        try await kern.bilderfreigaben()
+        try await kern.remoteContentPermissions()
     }
 
-    @concurrent func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht] {
-        try await kern.entwurfAnhaengen(entwurfId: entwurfId, dateien: dateien)
+    @concurrent func entwurfAnhaengen(entwurfId: String, dateien: [DraftFile]) async throws -> [AttachmentInfo] {
+        try await kern.attachToDraft(draftId: entwurfId, files: dateien)
     }
 
-    @concurrent func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht] {
-        try await kern.entwurfAnhangEntfernen(entwurfId: entwurfId, anhangId: anhangId)
+    @concurrent func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AttachmentInfo] {
+        try await kern.removeDraftAttachment(draftId: entwurfId, attachmentId: anhangId)
     }
 
-    @concurrent func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur {
-        try await kern.signaturArtSetzen(kontoId: kontoId, art: art)
+    @concurrent func signaturArtSetzen(kontoId: String, art: SignatureKind) async throws -> Signature {
+        try await kern.setSignatureKind(accountId: kontoId, kind: art)
     }
 
-    @concurrent func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung {
-        try await kern.gespraecheWegraeumen(ordnerId: ordnerId, threadIds: threadIds, ziel: ziel)
+    @concurrent func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: FolderRole) async throws -> MoveReceipt {
+        try await kern.putThreadsAway(folderId: ordnerId, threadIds: threadIds, target: ziel)
     }
 
-    @concurrent func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung {
-        try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: threadIds, nachOrdnerId: nachOrdnerId)
+    @concurrent func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> MoveReceipt {
+        try await kern.moveThreads(folderId: ordnerId, threadIds: threadIds, toFolderId: nachOrdnerId)
     }
 
-    @concurrent func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> Verschiebung {
-        try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis)
+    @concurrent func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> MoveReceipt {
+        try await kern.snooze(folderId: ordnerId, threadIds: threadIds, until: bis)
     }
 
-    @concurrent func verschiebenRueckgaengig(verschiebung: Verschiebung) async throws {
-        try await kern.verschiebenRueckgaengig(verschiebung: verschiebung)
+    @concurrent func verschiebenRueckgaengig(verschiebung: MoveReceipt) async throws {
+        try await kern.undoMove(receipt: verschiebung)
     }
 
-    @concurrent func schreibvorlage(kontoId: String, art: Schreibart, bezugNachrichtId: String?) async throws -> Schreibvorlage {
-        try await kern.schreibvorlage(kontoId: kontoId, art: art, bezugNachrichtId: bezugNachrichtId)
+    @concurrent func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate {
+        try await kern.composeTemplate(accountId: kontoId, kind: art, referenceLocalId: bezugNachrichtId)
     }
 
-    @concurrent func entwuerfe(ordnerId: String) async throws -> [ThreadZeile] {
-        try await kern.entwuerfe(ordnerId: ordnerId)
+    @concurrent func entwuerfe(ordnerId: String) async throws -> [ThreadSummary] {
+        try await kern.drafts(folderId: ordnerId)
     }
 
     @concurrent func entwuerfeAbgleichen(kontoId: String) async throws {
-        try await kern.entwuerfeAbgleichen(kontoId: kontoId)
+        try await kern.syncDrafts(accountId: kontoId)
     }
 
-    @concurrent func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Entwurf {
-        try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
+    @concurrent func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Draft {
+        try await kern.openDraft(folderId: ordnerId, key: schluessel)
     }
 
-    @concurrent func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht] {
-        try await kern.entwurfSpeichern(entwurfId: entwurfId, stand: stand, inhalt: inhalt)
+    @concurrent func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: DraftContent) async throws -> [AttachmentInfo] {
+        try await kern.saveDraft(draftId: entwurfId, state: stand, content: inhalt)
     }
 
     @concurrent func entwurfVerwerfen(entwurfId: String) async throws {
-        try await kern.entwurfVerwerfen(entwurfId: entwurfId)
+        try await kern.discardDraft(draftId: entwurfId)
     }
 
     @concurrent func entwurfSenden(entwurfId: String) async throws {
-        try await kern.entwurfSenden(entwurfId: entwurfId)
+        try await kern.sendDraft(draftId: entwurfId)
     }
 
     @concurrent func entwurfVersandKlaeren(entwurfId: String, gesendet: Bool) async throws {
-        try await kern.entwurfVersandKlaeren(entwurfId: entwurfId, gesendet: gesendet)
+        try await kern.resolveDraftSubmission(draftId: entwurfId, sent: gesendet)
     }
 
-    @concurrent func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
-        try await kern.suchen(kontoId: kontoId, abfrage: abfrage, anzahl: anzahl)
+    @concurrent func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> SearchResult {
+        try await kern.search(accountId: kontoId, query: abfrage, count: anzahl)
     }
 
-    @concurrent func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
-        try await kern.suchenAufServer(kontoId: kontoId, abfrage: abfrage, anzahl: anzahl)
+    @concurrent func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> SearchResult {
+        try await kern.searchOnServer(accountId: kontoId, query: abfrage, count: anzahl)
     }
 
     @concurrent func sucheNachtragen(anzahl: UInt32) async throws -> UInt32 {
-        try await kern.sucheNachtragen(anzahl: anzahl)
+        try await kern.fillInSearch(count: anzahl)
     }
 
     // MARK: The assistant (#11776)
@@ -243,51 +243,51 @@ final class HintergrundKern: KernDienst {
     // Most of these are synchronous in the core (SQLite, the Keychain vault):
     // `@concurrent` keeps them off the main thread all the same.
 
-    @concurrent func assistentEinstellung() async throws -> Assistentquelle {
-        try kern.assistentEinstellung()
+    @concurrent func assistentEinstellung() async throws -> AssistantSource {
+        try kern.assistantSetting()
     }
 
-    @concurrent func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle {
-        try kern.assistentEinstellen(quelle: quelle)
+    @concurrent func assistentEinstellen(quelle: AssistantSource) async throws -> AssistantSource {
+        try kern.assistantConfigure(source: quelle)
     }
 
-    @concurrent func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe {
-        try kern.assistentOllamaPruefen(adresse: adresse)
+    @concurrent func assistentOllamaPruefen(adresse: String) async throws -> OllamaAddressInfo {
+        try kern.assistantCheckOllama(address: adresse)
     }
 
     @concurrent func assistentOllamaModelle(adresse: String) async throws -> [String] {
-        try await kern.assistentOllamaModelle(adresse: adresse)
+        try await kern.assistantOllamaModels(address: adresse)
     }
 
     @concurrent func assistentSchluesselSetzen(schluessel: String) async throws {
-        try kern.assistentSchluesselSetzen(schluessel: schluessel)
+        try kern.assistantSetKey(key: schluessel)
     }
 
     @concurrent func assistentSchluesselLoeschen() async throws {
-        try kern.assistentSchluesselLoeschen()
+        try kern.assistantDeleteKey()
     }
 
     @concurrent func assistentSchluesselVorhanden() async throws -> Bool {
-        try kern.assistentSchluesselVorhanden()
+        try kern.assistantHasKey()
     }
 
     @concurrent func assistentEinwilligung(kontoId: String) async throws -> Int64? {
-        try kern.assistentEinwilligung(kontoId: kontoId)
+        try kern.assistantConsent(accountId: kontoId)
     }
 
     @concurrent func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64? {
-        try kern.assistentEinwilligen(kontoId: kontoId, ja: ja)
+        try kern.assistantGrantConsent(accountId: kontoId, granted: ja)
     }
 
     @concurrent func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String {
-        try await kern.assistentZusammenfassen(ordnerId: ordnerId, threadId: threadId)
+        try await kern.assistantSummarize(folderId: ordnerId, threadId: threadId)
     }
 
-    @concurrent func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage {
-        try kern.assistentLage(ordnerId: ordnerId, threadId: threadId)
+    @concurrent func assistentLage(ordnerId: String, threadId: String) async throws -> AssistantState {
+        try kern.assistantState(folderId: ordnerId, threadId: threadId)
     }
 
     @concurrent func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
-        try kern.assistentLageVergessen(ordnerId: ordnerId, threadId: threadId)
+        try kern.assistantForgetState(folderId: ordnerId, threadId: threadId)
     }
 }

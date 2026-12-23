@@ -1,9 +1,9 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Angemeldet
-import de.rustymail.kern.Browseranmeldung
-import de.rustymail.kern.Rueckweg
+import de.rustymail.core.BrowserLogin
+import de.rustymail.core.LoginResult
+import de.rustymail.core.LoopbackListener
+import de.rustymail.core.Provider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -14,10 +14,10 @@ import kotlin.time.Duration.Companion.seconds
  * auf diesem Gerät (`http://localhost:<port>`). In den Tests eine Attrappe.
  */
 interface Lauscher {
-    fun umleitung(anbieter: Anbieter): String
+    fun umleitung(anbieter: Provider): String
 
     /** Die Adresse, mit der der Browser zurückkam. */
-    suspend fun warten(anmeldung: Browseranmeldung): String
+    suspend fun warten(anmeldung: BrowserLogin): String
 
     /** Beendet ein laufendes [warten] und gibt den Port frei. */
     fun schliessen()
@@ -32,15 +32,15 @@ interface Lauscher {
  * Rufers, also auf [io].
  */
 class RustLauscher private constructor(
-    private val rueckweg: Rueckweg,
+    private val rueckweg: LoopbackListener,
     private val io: CoroutineDispatcher,
 ) : Lauscher {
-    override fun umleitung(anbieter: Anbieter): String = rueckweg.umleitung(anbieter)
+    override fun umleitung(anbieter: Provider): String = rueckweg.redirect(anbieter)
 
-    override suspend fun warten(anmeldung: Browseranmeldung): String = withContext(io) { rueckweg.warten(anmeldung) }
+    override suspend fun warten(anmeldung: BrowserLogin): String = withContext(io) { rueckweg.wait(anmeldung) }
 
     override fun schliessen() {
-        rueckweg.abbrechen()
+        rueckweg.cancel()
         rueckweg.close()
     }
 
@@ -49,7 +49,7 @@ class RustLauscher private constructor(
         suspend fun oeffnen(
             zurueck: String,
             io: CoroutineDispatcher,
-        ): Lauscher = withContext(io) { RustLauscher(Rueckweg.oeffnen(zurueck), io) }
+        ): Lauscher = withContext(io) { RustLauscher(LoopbackListener.open(zurueck), io) }
     }
 }
 
@@ -70,24 +70,24 @@ class Browserlauf(
     private val wachHalten: () -> () -> Unit = { {} },
 ) {
     suspend fun anmelden(
-        anbieter: Anbieter,
+        anbieter: Provider,
         kontoId: String?,
         oeffnen: (String) -> Unit,
-    ): Angemeldet {
+    ): LoginResult {
         val kern = quelle.kern()
         val rueckweg = lauscher()
         var freigeben: () -> Unit = {}
         try {
-            val beginn = kern.anmeldungBeginnen(anbieter, rueckweg.umleitung(anbieter), kontoId)
+            val beginn = kern.beginLogin(anbieter, rueckweg.umleitung(anbieter), kontoId)
             freigeben = wachHalten()
-            oeffnen(beginn.adresse)
+            oeffnen(beginn.address)
             val rueckkehr = rueckweg.warten(beginn)
             // Ab Android 15 hat eine App im Hintergrund nach Sekunden kein Netz
             // mehr, und hinter dem Custom Tab liegt sie im Hintergrund. Der
             // Tausch des Codes wartet deshalb, bis die Rückkehr sie nach vorn
             // geholt hat — höchstens [VORN_FRIST], dann versucht er es so.
             withTimeoutOrNull(VORN_FRIST) { vorn() }
-            return kern.anmeldungAbschliessen(rueckkehr)
+            return kern.finishLogin(rueckkehr)
         } finally {
             freigeben()
             rueckweg.schliessen()

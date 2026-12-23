@@ -42,7 +42,7 @@ final class EditorSteuerung {
     @ObservationIgnored private var vorrat = NSMutableAttributedString()
     @ObservationIgnored private var vorratAuswahl = NSRange(location: 0, length: 0)
     @ObservationIgnored private var eigenesRueckgaengig = UndoManager()
-    @ObservationIgnored private var neue: [Bild] = []
+    @ObservationIgnored private var neue: [ComposeImage] = []
     @ObservationIgnored private var leiste: Werkzeugleiste?
     @ObservationIgnored private var vermittler: Vermittler?
     let messen = ProcessInfo.processInfo.arguments.contains("-rm-messen")
@@ -76,7 +76,7 @@ final class EditorSteuerung {
     }
 
     /// Setzt den Inhalt. Kein Rückgängig darüber hinweg.
-    func laden(_ dokument: Schreibdokument, bilder: [String: Data]) {
+    func laden(_ dokument: ComposeDocument, bilder: [String: Data]) {
         self.bilder = bilder
         neue = []
         endform = Abbildung.endform(dokument)
@@ -95,19 +95,19 @@ final class EditorSteuerung {
     }
 
     /// Der Stand als Dokument — die Wahrheit, die gespeichert wird.
-    func dokument() -> Schreibdokument {
+    func dokument() -> ComposeDocument {
         Abbildung.lesen(text, endform: wirksameEndform)
     }
 
     /// Bilder, die seit dem letzten Mal eingefügt wurden: Sie gehören vor dem
     /// Speichern zum Entwurf (`entwurf_bilder_ablegen`).
-    func neueBilderNehmen() -> [Bild] {
+    func neueBilderNehmen() -> [ComposeImage] {
         defer { neue = [] }
         return neue
     }
 
     /// Das Ablegen schlug fehl: beim nächsten Speichern noch einmal.
-    func neueBilderZurueck(_ bilder: [Bild]) {
+    func neueBilderZurueck(_ bilder: [ComposeImage]) {
         neue.insert(contentsOf: bilder, at: 0)
     }
 
@@ -219,11 +219,11 @@ final class EditorSteuerung {
         bearbeiten { text, bereich, ende in Bearbeitung.zitatUmschalten(text, bereich, endform: &ende) }
     }
 
-    func groesse(_ groesse: Schriftgroesse) {
+    func groesse(_ groesse: FontSize) {
         bearbeiten { text, bereich, ende in Bearbeitung.groesseSetzen(text, bereich, groesse, endform: &ende) }
     }
 
-    func ausrichtung(_ ausrichtung: Ausrichtung) {
+    func ausrichtung(_ ausrichtung: TextAlign) {
         bearbeiten { text, bereich, ende in Bearbeitung.ausrichtungSetzen(text, bereich, ausrichtung, endform: &ende) }
     }
 
@@ -278,11 +278,11 @@ final class EditorSteuerung {
     // MARK: Bilder und Ablage
 
     /// Ein vorbereitetes Bild (`bild_vorbereiten`) an der Schreibmarke.
-    func bildEinfuegen(_ eingebettet: Eingebettet) {
-        bilder[eingebettet.bild.contentId] = eingebettet.bild.inhalt
-        neue.append(eingebettet.bild)
+    func bildEinfuegen(_ eingebettet: EmbeddedImage) {
+        bilder[eingebettet.image.contentId] = eingebettet.image.content
+        neue.append(eingebettet.image)
         var attribute = Bearbeitung.tippattribute(text, auswahl.location, endform: wirksameEndform)
-        attribute[.attachment] = Bildanhang(eingebettet.inline, daten: eingebettet.bild.inhalt)
+        attribute[.attachment] = Bildanhang(eingebettet.inline, daten: eingebettet.image.content)
         einsetzen(NSAttributedString(string: Abbildung.objektzeichen, attributes: attribute), anpassen: false)
     }
 
@@ -297,7 +297,7 @@ final class EditorSteuerung {
         }
         if let (daten, name) = Self.bild(aus: ablage) {
             do {
-                bildEinfuegen(try bildVorbereiten(datei: Datei(dateiname: name, medientyp: nil, inhalt: daten)))
+                bildEinfuegen(try prepareImage(file: DraftFile(fileName: name, mediaType: nil, content: daten)))
             } catch {
                 hinweis = alsMeldung(error)
             }
@@ -307,22 +307,22 @@ final class EditorSteuerung {
     }
 
     func htmlEinfuegen(_ html: String) {
-        let einfuegung = schreibdokumentEinfuegen(html: html)
-        for bild in einfuegung.bilder {
-            bilder[bild.contentId] = bild.inhalt
+        let einfuegung = composeDocumentInsert(html: html)
+        for bild in einfuegung.images {
+            bilder[bild.contentId] = bild.content
         }
-        neue.append(contentsOf: einfuegung.bilder)
-        hinweis = einfuegung.hinweise.isEmpty ? nil : einfuegung.hinweise.joined(separator: " ")
-        var stueck = einfuegung.dokument
+        neue.append(contentsOf: einfuegung.images)
+        hinweis = einfuegung.hints.isEmpty ? nil : einfuegung.hints.joined(separator: " ")
+        var stueck = einfuegung.document
         // Leere Absätze am Rand trägt ein Einfügen nicht mit.
-        while stueck.bloecke.count > 1, stueck.bloecke.last.map(Self.leer) == true { stueck.bloecke.removeLast() }
-        while stueck.bloecke.count > 1, stueck.bloecke.first.map(Self.leer) == true { stueck.bloecke.removeFirst() }
+        while stueck.blocks.count > 1, stueck.blocks.last.map(Self.leer) == true { stueck.blocks.removeLast() }
+        while stueck.blocks.count > 1, stueck.blocks.first.map(Self.leer) == true { stueck.blocks.removeFirst() }
         einsetzen(Abbildung.aufbauen(stueck, bilder: bilder), anpassen: true)
     }
 
-    private static func leer(_ block: Schreibblock) -> Bool {
-        if case .bewahrt = block.art { return false }
-        return block.laeufe.allSatisfy { $0.text.isEmpty }
+    private static func leer(_ block: ComposeBlock) -> Bool {
+        if case .preserved = block.kind { return false }
+        return block.runs.allSatisfy { $0.text.isEmpty }
     }
 
     /// Kopieren: HTML aus dem Kern dazu, damit Formatierung im Editor und in
@@ -332,8 +332,8 @@ final class EditorSteuerung {
         guard auswahl.length > 0 else { return false }
         let stueck = Abbildung.lesen(text.attributedSubstring(from: auswahl), endform: nil)
         UIPasteboard.general.setItems([[
-            UTType.html.identifier: schreibdokumentAlsHtml(dokument: stueck),
-            UTType.utf8PlainText.identifier: schreibdokumentAlsText(dokument: stueck),
+            UTType.html.identifier: composeDocumentToHtml(document: stueck),
+            UTType.utf8PlainText.identifier: composeDocumentToText(document: stueck),
         ]])
         return true
     }

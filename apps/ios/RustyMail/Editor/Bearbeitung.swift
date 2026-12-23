@@ -46,12 +46,12 @@ enum Bearbeitung {
         case aufzaehlung
         case nummeriert
 
-        init(_ art: Blockart) {
+        init(_ art: BlockKind) {
             switch art {
-            case .absatz, .bewahrt: self = .absatz
-            case let .ueberschrift(stufe): self = .ueberschrift(stufe)
-            case .aufzaehlung: self = .aufzaehlung
-            case .nummeriert: self = .nummeriert
+            case .paragraph, .preserved: self = .absatz
+            case let .heading(stufe): self = .ueberschrift(stufe)
+            case .bullet: self = .aufzaehlung
+            case .numbered: self = .nummeriert
             }
         }
     }
@@ -125,7 +125,7 @@ enum Bearbeitung {
     /// dem Desktop): „www.…“ bekommt https, „name@…“ mailto; andere Schemata
     /// (javascript:, data:, file:) nie.
     static func verweisVervollstaendigen(_ eingabe: String) -> String? {
-        RustyMailKern.verweisVervollstaendigen(ziel: eingabe)
+        RustyMailKern.completeLink(target: eingabe)
     }
 
     /// Alle Auszeichnung weg — Verweise und Bilder bleiben. Überschriften
@@ -138,8 +138,8 @@ enum Bearbeitung {
             }
         }
         formenAendern(text, bereich, endform: &endform) { form, bewahrt in
-            let art: Blockart = form.istUeberschrift ? .absatz : form.art
-            return bewahrt ? form.mit(art: art) : form.mit(art: art, groesse: .normal, ausrichtung: .links)
+            let art: BlockKind = form.istUeberschrift ? .paragraph : form.art
+            return bewahrt ? form.mit(art: art) : form.mit(art: art, groesse: .normal, ausrichtung: .left)
         }
     }
 
@@ -179,11 +179,11 @@ enum Bearbeitung {
         formenAendern(text, bereich, endform: &endform) { form, bewahrt in
             guard !bewahrt else { return form }
             let ebene = form.listenebene ?? 0
-            let art: Blockart = switch ziel {
-            case .aufzaehlung where schon, .nummeriert where schon, .absatz: .absatz
-            case let .ueberschrift(stufe): .ueberschrift(stufe: min(max(stufe, 1), 3))
-            case .aufzaehlung: .aufzaehlung(ebene: ebene)
-            case .nummeriert: .nummeriert(ebene: ebene)
+            let art: BlockKind = switch ziel {
+            case .aufzaehlung where schon, .nummeriert where schon, .absatz: .paragraph
+            case let .ueberschrift(stufe): .heading(level: min(max(stufe, 1), 3))
+            case .aufzaehlung: .bullet(depth: ebene)
+            case .nummeriert: .numbered(depth: ebene)
             }
             return form.mit(art: art)
         }
@@ -198,13 +198,13 @@ enum Bearbeitung {
     static func einruecken(_ text: NSMutableAttributedString, _ bereich: NSRange, _ richtung: Int, endform: inout Blockform?) -> Bool {
         var geaendert = false
         formenAendern(text, bereich, endform: &endform) { form, _ in
-            let neu: Blockart
+            let neu: BlockKind
             switch (form.art, richtung > 0) {
-            case let (.aufzaehlung(ebene), true): neu = .aufzaehlung(ebene: min(ebene + 1, listenebeneHoechstens))
-            case let (.nummeriert(ebene), true): neu = .nummeriert(ebene: min(ebene + 1, listenebeneHoechstens))
-            case (.aufzaehlung(0), false), (.nummeriert(0), false): neu = .absatz
-            case let (.aufzaehlung(ebene), false): neu = .aufzaehlung(ebene: ebene - 1)
-            case let (.nummeriert(ebene), false): neu = .nummeriert(ebene: ebene - 1)
+            case let (.bullet(ebene), true): neu = .bullet(depth: min(ebene + 1, listenebeneHoechstens))
+            case let (.numbered(ebene), true): neu = .numbered(depth: min(ebene + 1, listenebeneHoechstens))
+            case (.bullet(0), false), (.numbered(0), false): neu = .paragraph
+            case let (.bullet(ebene), false): neu = .bullet(depth: ebene - 1)
+            case let (.numbered(ebene), false): neu = .numbered(depth: ebene - 1)
             default: return form
             }
             if neu != form.art { geaendert = true }
@@ -221,13 +221,13 @@ enum Bearbeitung {
         }
     }
 
-    static func groesseSetzen(_ text: NSMutableAttributedString, _ bereich: NSRange, _ groesse: Schriftgroesse, endform: inout Blockform?) {
+    static func groesseSetzen(_ text: NSMutableAttributedString, _ bereich: NSRange, _ groesse: FontSize, endform: inout Blockform?) {
         formenAendern(text, bereich, endform: &endform) { form, bewahrt in
             bewahrt ? form : form.mit(groesse: groesse)
         }
     }
 
-    static func ausrichtungSetzen(_ text: NSMutableAttributedString, _ bereich: NSRange, _ ausrichtung: Ausrichtung, endform: inout Blockform?) {
+    static func ausrichtungSetzen(_ text: NSMutableAttributedString, _ bereich: NSRange, _ ausrichtung: TextAlign, endform: inout Blockform?) {
         formenAendern(text, bereich, endform: &endform) { form, bewahrt in
             bewahrt ? form : form.mit(ausrichtung: ausrichtung)
         }

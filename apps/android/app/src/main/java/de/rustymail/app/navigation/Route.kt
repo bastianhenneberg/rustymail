@@ -1,6 +1,6 @@
 package de.rustymail.app.navigation
 
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.ComposeKind
 
 /** Ein Bildschirm der App. Kein Geheimnis darin: Navigation 3 sichert Zustand nach dem Text der Route. */
 sealed interface Route {
@@ -45,7 +45,7 @@ sealed interface Schreibauftrag {
     /** Neu, Antwort oder Weiterleitung — vorbelegt vom Kern (`schreibvorlage`). */
     data class Vorlage(
         val kontoId: String,
-        val art: Schreibart,
+        val art: ComposeKind,
         val bezugNachrichtId: String? = null,
     ) : Schreibauftrag
 

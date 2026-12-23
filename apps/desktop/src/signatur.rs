@@ -18,7 +18,7 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Bild, Schreibdokument, Signatur, Signaturart};
+use mail_core::{ComposeDocument, ComposeImage, Signature, SignatureKind};
 
 use crate::editor::{Schreibereignis, Schreibfeld};
 use crate::{Gezeichnet, Postfach, bilder_freigeben, kachelbild, leise};
@@ -31,7 +31,7 @@ const VORSCHAU_BREITE: f32 = 560.0;
 #[derive(Default)]
 pub(crate) struct Signaturen {
     /// Der letzte Stand aus dem Kern, je Konto.
-    stand: HashMap<String, Signatur>,
+    stand: HashMap<String, Signature>,
     /// Die gezeichnete Vorschau, je Konto.
     vorschau: HashMap<String, Vorschau>,
 }
@@ -44,7 +44,7 @@ struct Vorschau {
 
 /// Was in den Einstellungen zur Signatur gehört und nicht im Formular steht.
 pub(crate) struct SignaturFormular {
-    pub art: Signaturart,
+    pub art: SignatureKind,
     /// Die HTML-Signatur im Editor (#11452).
     pub editor: Entity<Schreibfeld>,
     /// HTML-Quelltext zum Einsetzen; offen nach „HTML einfügen …“.
@@ -59,7 +59,7 @@ pub(crate) struct SignaturFormular {
 impl SignaturFormular {
     pub(crate) fn neu(window: &mut Window, cx: &mut Context<Postfach>) -> Self {
         let editor = cx.new(|cx| {
-            Schreibfeld::new(Schreibdokument::default(), Vec::new(), false, window, cx)
+            Schreibfeld::new(ComposeDocument::default(), Vec::new(), false, window, cx)
                 .platzhalter("Viele Grüße …")
         });
         cx.subscribe(&editor, |dies, _, ereignis, cx| {
@@ -70,7 +70,7 @@ impl SignaturFormular {
         })
         .detach();
         Self {
-            art: Signaturart::Text,
+            art: SignatureKind::Text,
             editor,
             quelltext: cx.new(|cx| {
                 TextareaState::new(window, cx)
@@ -84,7 +84,7 @@ impl SignaturFormular {
     }
 
     pub(crate) fn leeren(&mut self, window: &mut Window, cx: &mut App) {
-        self.art = Signaturart::Text;
+        self.art = SignatureKind::Text;
         self.laeuft = false;
         self.formatiert = true;
         self.quelltext_offen = false;
@@ -92,13 +92,13 @@ impl SignaturFormular {
         self.quelltext
             .update(cx, |feld, cx| feld.set_value("", window, cx));
         self.editor.update(cx, |feld, cx| {
-            feld.laden(Schreibdokument::default(), Vec::new(), cx)
+            feld.laden(ComposeDocument::default(), Vec::new(), cx)
         });
     }
 
     /// Was beim Speichern in den Kern geht: das Dokument und die Bilder, die
     /// seit dem letzten Laden dazukamen.
-    pub(crate) fn zum_speichern(&self, cx: &mut App) -> (Schreibdokument, Vec<Bild>) {
+    pub(crate) fn zum_speichern(&self, cx: &mut App) -> (ComposeDocument, Vec<ComposeImage>) {
         self.editor.update(cx, |feld, _| {
             (feld.dokument().clone(), feld.neue_bilder_nehmen())
         })
@@ -133,9 +133,9 @@ impl Postfach {
             window,
             cx,
             async move {
-                let signatur = kern.signatur(id.clone()).await?;
-                let formatiert = kern.schreibweise(id).await?;
-                Ok::<_, mail_core::Fehler>((signatur, formatiert))
+                let signatur = kern.signature(id.clone()).await?;
+                let formatiert = kern.compose_format(id).await?;
+                Ok::<_, mail_core::CoreError>((signatur, formatiert))
             },
             move |dies, ergebnis, window, cx| match ergebnis {
                 Ok((signatur, formatiert)) => {
@@ -159,7 +159,7 @@ impl Postfach {
     fn signatur_steht(
         &mut self,
         konto_id: String,
-        signatur: Signatur,
+        signatur: Signature,
         formular: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -172,27 +172,27 @@ impl Postfach {
             let dokument = signatur
                 .html
                 .as_deref()
-                .map(mail_core::schreibdokument::aus_html)
+                .map(mail_core::compose_document::from_html)
                 .unwrap_or_default();
             let bilder = signatur
-                .bilder
+                .images
                 .iter()
-                .map(|bild| Bild {
+                .map(|bild| ComposeImage {
                     content_id: bild.content_id.clone(),
-                    dateiname: bild.dateiname.clone(),
-                    medientyp: bild.medientyp.clone(),
-                    inhalt: bild.inhalt.clone(),
+                    file_name: bild.file_name.clone(),
+                    media_type: bild.media_type.clone(),
+                    content: bild.content.clone(),
                 })
                 .collect();
             self.signaturformular
                 .editor
                 .update(cx, |feld, cx| feld.laden(dokument, bilder, cx));
-            self.signaturformular.art = signatur.art;
+            self.signaturformular.art = signatur.kind;
         }
         if in_einstellungen {
-            self.signaturformular.hinweise = signatur.hinweise.clone();
+            self.signaturformular.hinweise = signatur.hints.clone();
         }
-        let hat_html = signatur.art == Signaturart::Html && signatur.html.is_some();
+        let hat_html = signatur.kind == SignatureKind::Html && signatur.html.is_some();
         if let Some(maske) = self.schreiben.as_mut()
             && maske.konto_id == konto_id
             && hat_html
@@ -240,12 +240,12 @@ impl Postfach {
             });
         vorschau.fuer = fuer.clone();
         let bilder = signatur
-            .bilder
+            .images
             .iter()
             .map(|bild| {
                 (
                     format!("cid:{}", bild.content_id),
-                    Arc::new(bild.inhalt.clone()),
+                    Arc::new(bild.content.clone()),
                 )
             })
             .collect();
@@ -370,7 +370,7 @@ impl Postfach {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let formular = &self.signaturformular;
-        let html = formular.art == Signaturart::Html;
+        let html = formular.art == SignatureKind::Html;
         let wahl = |id: &'static str, beschriftung: &'static str, gewaehlt: bool| {
             Button::new(id)
                 .small()
@@ -378,7 +378,7 @@ impl Postfach {
                 .when(!gewaehlt, |knopf| knopf.outline())
                 .label(beschriftung)
         };
-        let artknopf = |id: &'static str, beschriftung: &'static str, art: Signaturart| {
+        let artknopf = |id: &'static str, beschriftung: &'static str, art: SignatureKind| {
             wahl(id, beschriftung, formular.art == art).on_click(cx.listener(
                 move |dies, _, _window, cx| {
                     dies.signaturformular.art = art;
@@ -408,8 +408,8 @@ impl Postfach {
             .child(
                 h_flex()
                     .gap_1()
-                    .child(artknopf("signatur-text", "Text", Signaturart::Text))
-                    .child(artknopf("signatur-html", "Formatiert", Signaturart::Html)),
+                    .child(artknopf("signatur-text", "Text", SignatureKind::Text))
+                    .child(artknopf("signatur-html", "Formatiert", SignatureKind::Html)),
             );
         if !html {
             return block
@@ -420,15 +420,15 @@ impl Postfach {
         let gespeichert = konto_id.is_some();
         let fremde = konto_id
             .and_then(|id| self.signaturen.stand.get(id))
-            .map(|signatur| signatur.fremde_bilder)
+            .map(|signatur| signatur.remote_images)
             .unwrap_or(0);
         let bewahrt = formular
             .editor
             .read(cx)
             .dokument()
-            .bloecke
+            .blocks
             .iter()
-            .filter(|block| block.ist_bewahrt())
+            .filter(|block| block.is_preserved())
             .count();
         let knopf = |id: &'static str, beschriftung: String| {
             Button::new(id)
@@ -614,16 +614,16 @@ impl Postfach {
         if self.signaturformular.laeuft {
             return;
         }
-        self.signaturformular.art = Signaturart::Html;
+        self.signaturformular.art = SignatureKind::Html;
         let Some(konto_id) = konto_id else {
             if let Aktion::Einsetzen(html) = aktion {
-                let eingesetzt = mail_core::schreibdokument::aus_html_einfuegen(&html);
+                let eingesetzt = mail_core::compose_document::insert_from_html(&html);
                 let formular = &mut self.signaturformular;
-                formular.hinweise = eingesetzt.hinweise;
+                formular.hinweise = eingesetzt.hints;
                 formular.quelltext_offen = false;
                 formular.editor.update(cx, |feld, cx| {
-                    feld.laden(eingesetzt.dokument, Vec::new(), cx);
-                    feld.bilder_als_neu(eingesetzt.bilder);
+                    feld.laden(eingesetzt.document, Vec::new(), cx);
+                    feld.bilder_als_neu(eingesetzt.images);
                 });
             }
             cx.notify();
@@ -639,18 +639,18 @@ impl Postfach {
             window,
             cx,
             async move {
-                let ergebnis: mail_core::Ergebnis<Signatur> = match aktion {
-                    Aktion::Speichern => kern.signatur_dokument_setzen(id, dokument, bilder).await,
-                    Aktion::Einsetzen(html) => kern.html_signatur_setzen(id, html).await,
+                let ergebnis: mail_core::Result<Signature> = match aktion {
+                    Aktion::Speichern => kern.set_signature_document(id, dokument, bilder).await,
+                    Aktion::Einsetzen(html) => kern.set_html_signature(id, html).await,
                     Aktion::BilderHolen => {
                         async {
                             // Erst den Stand im Editor sichern, sonst holte es die
                             // Bilder zu einem älteren.
                             let gesichert = kern
-                                .signatur_dokument_setzen(id.clone(), dokument, bilder)
+                                .set_signature_document(id.clone(), dokument, bilder)
                                 .await?;
-                            let mut geholt = kern.signatur_bilder_uebernehmen(id).await?;
-                            geholt.hinweise.splice(0..0, gesichert.hinweise);
+                            let mut geholt = kern.adopt_signature_images(id).await?;
+                            geholt.hints.splice(0..0, gesichert.hints);
                             Ok(geholt)
                         }
                         .await
@@ -765,7 +765,7 @@ impl Render for SignaturePlace {
 mod tests {
     use std::sync::Arc;
 
-    use mail_core::{Datei, Einrichtung, Kern};
+    use mail_core::{Core, CoreConfig, DraftFile};
 
     use crate::{Kanalhoerer, Schluesselbund, datenverzeichnis};
 
@@ -782,29 +782,29 @@ mod tests {
     #[ignore = "ändert das echte Datenverzeichnis — nur von Hand"]
     fn demo_signatur_setzen() {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: datenverzeichnis(),
+        let kern = Core::new(
+            CoreConfig {
+                data_dir: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
             Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
         )
         .expect("Kern");
-        let logo = include_bytes!("../../../crates/mail-core/tests/daten/signatur-logo.png");
+        let logo = include_bytes!("../../../crates/mail-core/tests/data/signature-logo.png");
         laufzeit.block_on(async {
-            for konto in kern.konten().await.expect("lesen") {
+            for konto in kern.accounts().await.expect("lesen") {
                 let html = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;border-collapse:collapse"><tr><td style="padding:0 12px 0 0;border-right:2px solid #2E9C7A"><b style="font-size:14px;color:#1F2937">Test Benutzer</b><br><span style="font-size:12px;color:#6B7280">Postfach · RustyMail-Probe</span><br><a href="https://beispiel.de" style="font-size:12px;color:#2E9C7A">beispiel.de</a></td><td style="padding:0 0 0 12px;font-size:12px;color:#6B7280">Tel. 0421 123 456<br>Am Wall 1 · 28195 Bremen</td></tr></table><script>alert(1)</script>"#;
                 let signatur = kern
-                    .html_signatur_setzen(konto.id.clone(), html.into())
+                    .set_html_signature(konto.id.clone(), html.into())
                     .await
                     .expect("setzen");
-                println!("{}: {:?}", konto.adresse, signatur.hinweise);
-                kern.signatur_bild_einfuegen(
+                println!("{}: {:?}", konto.address, signatur.hints);
+                kern.insert_signature_image(
                     konto.id.clone(),
-                    Datei {
-                        dateiname: "logo.png".into(),
-                        medientyp: None,
-                        inhalt: logo.to_vec(),
+                    DraftFile {
+                        file_name: "logo.png".into(),
+                        media_type: None,
+                        content: logo.to_vec(),
                     },
                 )
                 .await

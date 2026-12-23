@@ -12,7 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.MessageInfo
 
 /**
  * Über einer offenen Nachricht, gebaut wie die Leiste gesperrter Bilder: was
@@ -20,22 +20,22 @@ import de.rustymail.kern.NachrichtAnsicht
  */
 @Composable
 internal fun Faltleiste(
-    nachricht: NachrichtAnsicht,
+    nachricht: MessageInfo,
     stapel: Stapel,
     umklappen: ((Stapel) -> Stapel) -> Unit,
 ) {
-    val faltung = nachricht.faltung ?: return
+    val faltung = nachricht.quoteFold ?: return
     val verlaufOffen = nachricht.id in stapel.verlaufOffen
     val signaturOffen = nachricht.id in stapel.signaturOffen
     // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
-    faltung.signaturZeile?.takeIf { faltung.ohneSignatur != null && !verlaufOffen }?.let { zeile ->
+    faltung.signatureLine?.takeIf { faltung.withoutSignature != null && !verlaufOffen }?.let { zeile ->
         Faltzeile("Signatur wie zuvor: $zeile", if (signaturOffen) "Signatur kürzen" else "Ganze Signatur") {
             umklappen { it.signaturUmklappen(nachricht.id) }
         }
     }
-    if (faltung.ohneVerlauf != null) {
+    if (faltung.withoutQuote != null) {
         Faltzeile(
-            verlaufstext(faltung.zitierte.toInt(), verlaufOffen),
+            verlaufstext(faltung.quotedCount.toInt(), verlaufOffen),
             if (verlaufOffen) "Verlauf ausblenden" else "Verlauf zeigen",
         ) { umklappen { it.verlaufUmklappen(nachricht.id) } }
     }

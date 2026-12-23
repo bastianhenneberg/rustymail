@@ -10,12 +10,12 @@ struct Listenmenue: View {
         Menu("Filtern und sortieren", systemImage: symbol) {
             // Schalter statt `Picker`: Neben dem zeigt das Menü die Überschriften nicht.
             Section("Anzeigen") {
-                ForEach([Listenfilter.alle, .ungelesen, .markiert, .mitAnhang], id: \.self) { filter in
+                ForEach([ListFilter.all, .unread, .flagged, .withAttachment], id: \.self) { filter in
                     Toggle(filterName(filter), isOn: gewaehlt(filter))
                 }
             }
             Section("Sortieren (dieser Ordner)") {
-                ForEach([Sortierung.neuesteZuerst, .aeltesteZuerst, .absender], id: \.self) { sortierung in
+                ForEach([RustyMailKern.SortOrder.newestFirst, .oldestFirst, .sender], id: \.self) { sortierung in
                     Toggle(sortierungName(sortierung), isOn: gewaehlt(sortierung))
                 }
             }
@@ -29,11 +29,11 @@ struct Listenmenue: View {
         modell.listeInVorgabe ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill"
     }
 
-    private func gewaehlt(_ filter: Listenfilter) -> Binding<Bool> {
+    private func gewaehlt(_ filter: ListFilter) -> Binding<Bool> {
         Binding(get: { modell.filter == filter }, set: { _ in Task { await modell.filtern(filter) } })
     }
 
-    private func gewaehlt(_ sortierung: Sortierung) -> Binding<Bool> {
+    private func gewaehlt(_ sortierung: RustyMailKern.SortOrder) -> Binding<Bool> {
         Binding(get: { modell.sortierung == sortierung }, set: { _ in Task { await modell.sortieren(sortierung) } })
     }
 }

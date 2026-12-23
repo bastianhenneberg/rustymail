@@ -1,6 +1,6 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Beobachtung
+import de.rustymail.core.Watch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -20,7 +20,7 @@ class Wache(
     private val wachBleiben: () -> Boolean = { false },
 ) {
     private val sperre = Mutex()
-    private val laufende = mutableMapOf<String, Beobachtung>()
+    private val laufende = mutableMapOf<String, Watch>()
     private var vorn = false
 
     /** Der gezeigte Ordner je Konto: Er wird im kurzen Takt nachgefragt. */
@@ -32,8 +32,8 @@ class Wache(
                 vorn = true
                 starten()
                 laufende.forEach { (kontoId, beobachtung) ->
-                    beobachtung.ordnerZeigen(gezeigt[kontoId])
-                    beobachtung.anstossen()
+                    beobachtung.showFolder(gezeigt[kontoId])
+                    beobachtung.nudge()
                 }
             }
         }
@@ -45,11 +45,11 @@ class Wache(
                 vorn = false
                 if (wachBleiben()) {
                     // Nur noch der Eingang zählt; kein Ordner wird im kurzen Takt gefragt.
-                    laufende.values.forEach { it.ordnerZeigen(null) }
+                    laufende.values.forEach { it.showFolder(null) }
                     return@withLock
                 }
                 laufende.values.forEach { beobachtung ->
-                    beobachtung.beenden()
+                    beobachtung.stop()
                     beobachtung.close()
                 }
                 laufende.clear()
@@ -67,7 +67,7 @@ class Wache(
             sperre.withLock {
                 neuStarten?.let { kontoId ->
                     laufende.remove(kontoId)?.let {
-                        it.beenden()
+                        it.stop()
                         it.close()
                     }
                 }
@@ -83,7 +83,7 @@ class Wache(
         bereich.launch {
             sperre.withLock {
                 gezeigt[kontoId] = ordnerId
-                if (vorn) laufende[kontoId]?.ordnerZeigen(ordnerId)
+                if (vorn) laufende[kontoId]?.showFolder(ordnerId)
             }
         }
     }
@@ -92,22 +92,22 @@ class Wache(
         val kern = quelle.kern()
         val konten =
             try {
-                kern.konten().map { it.id }.toSet()
-            } catch (_: de.rustymail.kern.Fehler) {
+                kern.accounts().map { it.id }.toSet()
+            } catch (_: de.rustymail.core.CoreException) {
                 return
             }
         (laufende.keys - konten).forEach { weg ->
             laufende.remove(weg)?.let {
-                it.beenden()
+                it.stop()
                 it.close()
             }
         }
         (konten - laufende.keys).forEach { kontoId ->
             try {
-                val beobachtung = kern.beobachten(kontoId)
-                beobachtung.ordnerZeigen(gezeigt[kontoId])
+                val beobachtung = kern.watch(kontoId)
+                beobachtung.showFolder(gezeigt[kontoId])
                 laufende[kontoId] = beobachtung
-            } catch (_: de.rustymail.kern.Fehler) {
+            } catch (_: de.rustymail.core.CoreException) {
                 // Das Konto meldet seinen Zustand selbst über die Ereignisse;
                 // beim nächsten Vordergrund wird es wieder versucht.
             }

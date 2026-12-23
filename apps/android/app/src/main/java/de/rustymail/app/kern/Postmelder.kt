@@ -1,7 +1,7 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.NeueNachricht
+import de.rustymail.core.Event
+import de.rustymail.core.NewMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 data class Gemeldet(
     val kontoId: String,
     val ordnerId: String,
-    val nachrichten: List<NeueNachricht>,
+    val nachrichten: List<NewMessage>,
 )
 
 /** Wohin der Druck auf eine Benachrichtigung führt; [threadId] nur bei einer Nachricht. */
@@ -24,7 +24,7 @@ data class Postziel(
 
 val Gemeldet.ziel: Postziel
     get() =
-        nachrichten.singleOrNull()?.let { Postziel(kontoId, ordnerId, it.threadId, it.betreff) }
+        nachrichten.singleOrNull()?.let { Postziel(kontoId, ordnerId, it.threadId, it.subject) }
             ?: Postziel(kontoId, ordnerId)
 
 /** Wo die Benachrichtigungen erscheinen. In den Tests eine Attrappe. */
@@ -68,20 +68,20 @@ class Postmelder(
     val wach: Boolean get() = einstellung.an.value && anzeige.erlaubt
 
     fun hoeren(
-        ereignisse: Flow<Ereignis>,
+        ereignisse: Flow<Event>,
         bereich: CoroutineScope,
     ) {
-        bereich.launch { ereignisse.filterIsInstance<Ereignis.NeuePost>().collect(::melden) }
+        bereich.launch { ereignisse.filterIsInstance<Event.NewMail>().collect(::melden) }
     }
 
-    suspend fun melden(neu: Ereignis.NeuePost) {
+    suspend fun melden(neu: Event.NewMail) {
         if (!einstellung.an.value || vorn() || !anzeige.erlaubt) return
-        val vorher = ungesehen[neu.kontoId]?.nachrichten.orEmpty()
-        val bekannt = vorher.map { it.nachrichtId }.toSet()
+        val vorher = ungesehen[neu.accountId]?.nachrichten.orEmpty()
+        val bekannt = vorher.map { it.localId }.toSet()
         val gemeldet =
-            Gemeldet(neu.kontoId, neu.ordnerId, vorher + neu.nachrichten.filter { it.nachrichtId !in bekannt })
-        ungesehen[neu.kontoId] = gemeldet
-        val (ueberschrift, text) = meldung(kontoName(neu.kontoId), gemeldet.nachrichten)
+            Gemeldet(neu.accountId, neu.folderId, vorher + neu.messages.filter { it.localId !in bekannt })
+        ungesehen[neu.accountId] = gemeldet
+        val (ueberschrift, text) = meldung(kontoName(neu.accountId), gemeldet.nachrichten)
         anzeige.zeigen(gemeldet, ueberschrift, text)
     }
 
@@ -102,23 +102,23 @@ class Postmelder(
          */
         fun meldung(
             konto: String?,
-            nachrichten: List<NeueNachricht>,
+            nachrichten: List<NewMessage>,
         ): Pair<String, String> {
             val ueberschrift: String
             val text: String
             val eine = nachrichten.singleOrNull()
             if (eine != null) {
-                ueberschrift = eine.von
+                ueberschrift = eine.from
                 text = betreff(eine)
             } else {
                 ueberschrift = "${nachrichten.size} neue Nachrichten"
-                val zeilen = nachrichten.take(ZEILEN).map { "${it.von}: ${betreff(it)}" }
+                val zeilen = nachrichten.take(ZEILEN).map { "${it.from}: ${betreff(it)}" }
                 val rest = nachrichten.size - ZEILEN
                 text = (if (rest > 0) zeilen + "… und $rest weitere" else zeilen).joinToString("\n")
             }
             return (if (konto != null) "$ueberschrift · $konto" else ueberschrift) to text
         }
 
-        private fun betreff(nachricht: NeueNachricht) = nachricht.betreff.ifBlank { "(kein Betreff)" }
+        private fun betreff(nachricht: NewMessage) = nachricht.subject.ifBlank { "(kein Betreff)" }
     }
 }

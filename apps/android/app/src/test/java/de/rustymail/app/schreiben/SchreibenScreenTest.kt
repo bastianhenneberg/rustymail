@@ -4,9 +4,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.DraftContent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -39,19 +39,19 @@ class SchreibenScreenTest {
     @Test
     fun attachments_are_shown_and_can_be_removed() {
         val inhalt =
-            Entwurfsinhalt(
+            DraftContent(
                 "k1",
-                Schreibart.NEU,
+                ComposeKind.NEW,
                 null,
                 "",
                 "",
                 "",
                 "Plan",
                 "Anbei",
-                mitSignatur = false,
-                dokument = null,
+                withSignature = false,
+                document = null,
             )
-        val anhang = AnhangAnsicht("e1/0", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        val anhang = AttachmentInfo("e1/0", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
         compose.setContent {
             SchreibenScreen(SchreibenZustand(inhalt = inhalt, attachments = listOf(anhang)), aktionen)
         }

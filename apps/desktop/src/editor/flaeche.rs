@@ -9,7 +9,7 @@ use std::ops::Range;
 use gpui_kit::base::text::editor_host::collect_leaf_geometry;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
-use mail_core::schreibdokument::laenge;
+use mail_core::compose_document::length;
 
 use super::Schreibfeld;
 
@@ -148,7 +148,7 @@ impl Element for Flaeche {
                 (
                     seit.elapsed(),
                     zeichnen.map(|ab| ab.elapsed()).unwrap_or_default(),
-                    feld.dokument().bloecke.len(),
+                    feld.dokument().blocks.len(),
                 )
             })
         });
@@ -179,15 +179,15 @@ fn auswahl_als_dekoration(feld: &Schreibfeld, farbe: Hsla) -> (Dekoration, Vec<u
         return (dekoration, bewahrte);
     }
     let (von, bis) = feld.geordnet();
-    let bereich = feld.dokument.bloecke.iter().enumerate();
+    let bereich = feld.dokument.blocks.iter().enumerate();
     for (nummer, block) in bereich.take(bis.block + 1).skip(von.block) {
         let anfang = if nummer == von.block { von.byte } else { 0 };
         let schluss = if nummer == bis.block {
             bis.byte
         } else {
-            laenge(block)
+            length(block)
         };
-        if block.ist_bewahrt() {
+        if block.is_preserved() {
             if anfang < schluss {
                 bewahrte.push(nummer);
             }

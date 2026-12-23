@@ -2,30 +2,30 @@
 
 // Wie Filter und Sortierung der Mailliste heissen — wie auf dem Desktop und unter Android.
 
-func filterName(_ filter: Listenfilter) -> String {
+func filterName(_ filter: ListFilter) -> String {
     switch filter {
-    case .alle: "Alle"
-    case .ungelesen: "Ungelesen"
-    case .markiert: "Markiert"
-    case .mitAnhang: "Mit Anhang"
+    case .all: "Alle"
+    case .unread: "Ungelesen"
+    case .flagged: "Markiert"
+    case .withAttachment: "Mit Anhang"
     }
 }
 
-func sortierungName(_ sortierung: Sortierung) -> String {
+func sortierungName(_ sortierung: RustyMailKern.SortOrder) -> String {
     switch sortierung {
-    case .neuesteZuerst: "Neueste zuerst"
-    case .aeltesteZuerst: "Älteste zuerst"
-    case .absender: "Absender A–Z"
+    case .newestFirst: "Neueste zuerst"
+    case .oldestFirst: "Älteste zuerst"
+    case .sender: "Absender A–Z"
     }
 }
 
 /// Was dasteht, wenn die Liste leer ist.
-func leerHinweis(filter: Listenfilter, ordner: String?) -> String {
+func leerHinweis(filter: ListFilter, ordner: String?) -> String {
     let ordner = ordner ?? "diesem Ordner"
     return switch filter {
-    case .alle: "Keine Gespräche"
-    case .ungelesen: "Keine ungelesenen Mails in \(ordner)"
-    case .markiert: "Keine markierten Mails in \(ordner)"
-    case .mitAnhang: "Keine Mails mit Anhang in \(ordner)"
+    case .all: "Keine Gespräche"
+    case .unread: "Keine ungelesenen Mails in \(ordner)"
+    case .flagged: "Keine markierten Mails in \(ordner)"
+    case .withAttachment: "Keine Mails mit Anhang in \(ordner)"
     }
 }

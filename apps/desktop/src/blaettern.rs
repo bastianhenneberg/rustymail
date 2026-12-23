@@ -14,7 +14,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex};
 use gpui_kit::*;
-use mail_core::Fehler;
+use mail_core::CoreError;
 
 use crate::listenwahl::ZEILEN;
 use crate::{Postfach, leise};
@@ -171,12 +171,12 @@ impl Postfach {
                 }
                 match seite {
                     Ok(seite) => {
-                        let neue = seite.zeilen.into_iter().filter(|neu| {
+                        let neue = seite.rows.into_iter().filter(|neu| {
                             !dies.threads.iter().any(|da| da.thread_id == neu.thread_id)
                         });
                         let neue: Vec<_> = neue.collect();
                         dies.threads.extend(neue);
-                        dies.listenwahl.blaettern.weitere_marke = seite.weitere_marke;
+                        dies.listenwahl.blaettern.weitere_marke = seite.next_cursor;
                         dies.listenwahl.blaettern.geblaettert = true;
                         tracing::info!(anzahl = dies.threads.len(), "Gesprächsliste geblättert");
                     }
@@ -207,7 +207,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.aeltere_nachholen(ordner_id).await },
+            async move { kern.backfill_older(ordner_id).await },
             move |dies, ergebnis, window, cx| {
                 if !dies.anfrage_gilt(&angefragt) {
                     return;
@@ -217,7 +217,7 @@ impl Postfach {
                     Err(fehler) => {
                         tracing::warn!(%fehler, "Ältere Mails nicht geholt");
                         dies.listenwahl.blaettern.nachschub = match fehler {
-                            Fehler::NichtErreichbar { .. } => Nachschub::Offline,
+                            CoreError::Unreachable { .. } => Nachschub::Offline,
                             andere => Nachschub::Fehler(andere.to_string()),
                         };
                         cx.notify();
@@ -247,7 +247,7 @@ impl Postfach {
                 match liste {
                     Ok(liste) => {
                         let vorher = dies.threads.len();
-                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.zeilen);
+                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.rows);
                         dies.liste_uebernehmen(liste);
                         dies.listenwahl.blaettern.geblaettert = true;
                         if dies.threads.len() <= vorher {

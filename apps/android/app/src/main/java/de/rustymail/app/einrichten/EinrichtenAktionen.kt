@@ -1,6 +1,6 @@
 package de.rustymail.app.einrichten
 
-import de.rustymail.kern.Anbieter
+import de.rustymail.core.Provider
 
 /** Was die Einrichtung tun kann. */
 interface EinrichtenAktionen {
@@ -9,7 +9,7 @@ interface EinrichtenAktionen {
     fun anlegen()
 
     /** „Mit Google“ / „Mit Microsoft“. */
-    fun mitAnbieter(anbieter: Anbieter)
+    fun mitAnbieter(anbieter: Provider)
 
     fun browserGeoeffnet(fehlt: Boolean)
 

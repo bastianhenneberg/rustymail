@@ -13,7 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import de.rustymail.kern.Bilderfreigabe
+import de.rustymail.core.RemoteContentPermission
 
 /**
  * Über einer Mail mit fremden Bildern. Sie verraten dem Absender, dass und
@@ -26,12 +26,12 @@ internal fun Bilderleiste(
 ) {
     val erlaubt by bilder.erlaubt.collectAsStateWithLifecycle()
     val alle by bilder.stand.collectAsStateWithLifecycle()
-    val absender = alle[nachrichtId]?.absender.orEmpty()
-    val freigabe = alle[nachrichtId]?.freigabe ?: Bilderfreigabe.KEINE
+    val absender = alle[nachrichtId]?.sender.orEmpty()
+    val freigabe = alle[nachrichtId]?.permission ?: RemoteContentPermission.NOT_ALLOWED
     if (nachrichtId !in erlaubt) {
         Leiste(
             when (freigabe) {
-                Bilderfreigabe.NICHT_BESTAETIGT -> {
+                RemoteContentPermission.UNVERIFIED -> {
                     "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt $absender, " +
                         "aber dein Mailserver konnte das nicht bestätigen."
                 }
@@ -42,13 +42,13 @@ internal fun Bilderleiste(
             },
         ) {
             TextButton(onClick = { bilder.erlauben(nachrichtId) }) { Text("Bilder laden") }
-            if (freigabe == Bilderfreigabe.KEINE && absender.isNotEmpty()) {
+            if (freigabe == RemoteContentPermission.NOT_ALLOWED && absender.isNotEmpty()) {
                 TextButton(onClick = { bilder.freigeben(absender, immer = true) }) {
                     Text("Immer von $absender laden")
                 }
             }
         }
-    } else if (freigabe == Bilderfreigabe.SOFORT) {
+    } else if (freigabe == RemoteContentPermission.ALLOWED) {
         Leiste("Bilder von $absender laden automatisch.") {
             TextButton(onClick = { bilder.freigeben(absender, immer = false) }) {
                 Text("Nicht mehr automatisch laden")

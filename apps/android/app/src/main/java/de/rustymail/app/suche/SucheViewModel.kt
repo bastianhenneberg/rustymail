@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Suchtreffer
+import de.rustymail.core.CoreException
+import de.rustymail.core.SearchHit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 data class SucheZustand(
     val abfrage: String = "",
-    val treffer: List<Suchtreffer> = emptyList(),
+    val treffer: List<SearchHit> = emptyList(),
     val sucht: Boolean = false,
     val meldung: String? = null,
     /** Nur auf diesem Gerät gesucht — dann steht der Knopf für den Server da. */
@@ -66,14 +66,14 @@ class SucheViewModel(
                 delay(TIPPPAUSE_MS)
                 zustandFluss.update { it.copy(sucht = true) }
                 try {
-                    val ergebnis = quelle.kern().suchen(kontoId, abfrage, HOECHSTENS)
+                    val ergebnis = quelle.kern().search(kontoId, abfrage, HOECHSTENS)
                     zustandFluss.update {
                         // Inzwischen weitergetippt, oder der Server hat schon
                         // geantwortet: Diese Antwort ist veraltet.
-                        if (it.abfrage != ergebnis.abfrage || !it.nurLokal) return@update it
-                        it.copy(treffer = ergebnis.treffer, sucht = false, meldung = null)
+                        if (it.abfrage != ergebnis.query || !it.nurLokal) return@update it
+                        it.copy(treffer = ergebnis.hits, sucht = false, meldung = null)
                     }
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     zustandFluss.update { it.copy(sucht = false, meldung = fehler.alsMeldung()) }
                 }
             }
@@ -86,18 +86,18 @@ class SucheViewModel(
         beimServer =
             viewModelScope.launch {
                 try {
-                    val ergebnis = quelle.kern().suchenAufServer(kontoId, abfrage, HOECHSTENS)
+                    val ergebnis = quelle.kern().searchOnServer(kontoId, abfrage, HOECHSTENS)
                     zustandFluss.update {
-                        if (it.abfrage != ergebnis.abfrage) return@update it
+                        if (it.abfrage != ergebnis.query) return@update it
                         it.copy(
-                            treffer = ergebnis.treffer,
+                            treffer = ergebnis.hits,
                             sucht = false,
-                            nurLokal = ergebnis.nurLokal,
+                            nurLokal = ergebnis.localOnly,
                             suchtAufDemServer = false,
-                            nichtDurchsucht = ergebnis.nichtDurchsucht,
+                            nichtDurchsucht = ergebnis.notSearchedFolders,
                         )
                     }
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     zustandFluss.update { it.copy(suchtAufDemServer = false, meldung = fehler.alsMeldung()) }
                 }
             }

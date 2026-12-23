@@ -1,6 +1,6 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -33,8 +33,8 @@ class DateiTresorTest {
 
     @Test
     fun geschriebenes_kommt_wieder_heraus_und_liegt_nicht_im_klartext() {
-        tresor().schreib("konto:1:zugang", "geheim")
-        assertEquals("geheim", tresor().lies("konto:1:zugang"))
+        tresor().write("konto:1:zugang", "geheim")
+        assertEquals("geheim", tresor().read("konto:1:zugang"))
         val dateien =
             ordner.root
                 .resolve("tresor")
@@ -46,41 +46,41 @@ class DateiTresorTest {
 
     @Test
     fun unbekannte_kennung_ist_kein_fehler_sondern_nichts() {
-        assertNull(tresor().lies("konto:2:zugang"))
+        assertNull(tresor().read("konto:2:zugang"))
     }
 
     @Test
     fun ueberschreiben_und_loeschen() {
         val tresor = tresor()
-        tresor.schreib("konto:1:zugang", "alt")
-        tresor.schreib("konto:1:zugang", "neu")
-        assertEquals("neu", tresor.lies("konto:1:zugang"))
-        tresor.loesche("konto:1:zugang")
-        assertNull(tresor.lies("konto:1:zugang"))
+        tresor.write("konto:1:zugang", "alt")
+        tresor.write("konto:1:zugang", "neu")
+        assertEquals("neu", tresor.read("konto:1:zugang"))
+        tresor.delete("konto:1:zugang")
+        assertNull(tresor.read("konto:1:zugang"))
         // Zweimal löschen schadet nicht.
-        tresor.loesche("konto:1:zugang")
+        tresor.delete("konto:1:zugang")
     }
 
     @Test
     fun aehnliche_kennungen_teilen_sich_keine_datei() {
         val tresor = tresor()
-        tresor.schreib("konto:a/b:zugang", "eins")
-        tresor.schreib("konto:a_b:zugang", "zwei")
-        assertEquals("eins", tresor.lies("konto:a/b:zugang"))
-        assertEquals("zwei", tresor.lies("konto:a_b:zugang"))
+        tresor.write("konto:a/b:zugang", "eins")
+        tresor.write("konto:a_b:zugang", "zwei")
+        assertEquals("eins", tresor.read("konto:a/b:zugang"))
+        assertEquals("zwei", tresor.read("konto:a_b:zugang"))
     }
 
     @Test
     fun ein_unpassender_schluessel_wird_ein_speicherfehler_des_kerns() {
         val tresor = tresor()
-        tresor.schreib("konto:1:zugang", "geheim")
+        tresor.write("konto:1:zugang", "geheim")
         ordner.root
             .resolve("tresor")
             .listFiles()
             .orEmpty()
             .single()
             .writeBytes(byteArrayOf(1, 2, 3))
-        assertThrows(Fehler.Speicher::class.java) { tresor.lies("konto:1:zugang") }
+        assertThrows(CoreException.Store::class.java) { tresor.read("konto:1:zugang") }
     }
 
     /** Scheitert [male]mal mit [fehler], dann geht es. */
@@ -104,33 +104,33 @@ class DateiTresorTest {
     /** #1942: Der erste Vorgang nach dem Start wurde verdrängt, das Geheimnis ist in Ordnung. */
     @Test
     fun ein_kurz_klemmender_keystore_wird_noch_einmal_gefragt() {
-        tresor().schreib("konto:1:zugang", "geheim")
+        tresor().write("konto:1:zugang", "geheim")
         for (fehler in listOf({ IllegalBlockSizeException() }, { ProviderException("belegt") })) {
             val gemeldet = mutableListOf<Exception>()
-            assertEquals("geheim", tresor(klemmend(2, fehler), gemeldet::add).lies("konto:1:zugang"))
+            assertEquals("geheim", tresor(klemmend(2, fehler), gemeldet::add).read("konto:1:zugang"))
             assertEquals(2, gemeldet.size)
         }
     }
 
     @Test
     fun ein_dauerhaft_klemmender_keystore_wird_ein_speicherfehler_des_kerns() {
-        tresor().schreib("konto:1:zugang", "geheim")
+        tresor().write("konto:1:zugang", "geheim")
         val versiegler = klemmend(Int.MAX_VALUE) { ProviderException("belegt") }
-        assertThrows(Fehler.Speicher::class.java) { tresor(versiegler).lies("konto:1:zugang") }
+        assertThrows(CoreException.Store::class.java) { tresor(versiegler).read("konto:1:zugang") }
         assertEquals(6, versiegler.versuche)
     }
 
     @Test
     fun bei_falschem_schluessel_wird_nicht_gewartet() {
-        tresor().schreib("konto:1:zugang", "geheim")
+        tresor().write("konto:1:zugang", "geheim")
         val versiegler = klemmend(Int.MAX_VALUE) { AEADBadTagException() }
-        assertThrows(Fehler.Speicher::class.java) { tresor(versiegler).lies("konto:1:zugang") }
+        assertThrows(CoreException.Store::class.java) { tresor(versiegler).read("konto:1:zugang") }
         assertEquals(1, versiegler.versuche)
     }
 
     @Test
     fun der_keystore_bekommt_nie_zwei_vorgaenge_zugleich() {
-        tresor().schreib("konto:1:zugang", "geheim")
+        tresor().write("konto:1:zugang", "geheim")
         val offen = AtomicInteger()
         val hoechstens = AtomicInteger()
         val tresor =
@@ -144,7 +144,7 @@ class DateiTresorTest {
                     }
                 },
             )
-        List(8) { thread { tresor.lies("konto:1:zugang") } }.forEach { it.join() }
+        List(8) { thread { tresor.read("konto:1:zugang") } }.forEach { it.join() }
         assertEquals(1, hoechstens.get())
     }
 

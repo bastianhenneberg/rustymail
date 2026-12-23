@@ -33,13 +33,12 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::schreibdokument::{
-    self as sd, Absatzform, Merkmal, Stelle, begrenzen, bild_einfuegen, dokument_einfuegen, ende,
-    entfernen_am_ende, ersetzen, laenge, loeschen, rueckschritt_am_anfang, teilen,
-    tippauszeichnung,
+use mail_core::compose_document::{
+    self as sd, ParagraphFormat, Position, StyleFlag, backspace_at_start, clamp, delete, end,
+    insert_document, insert_image, length, remove_at_end, replace, split, typing_style,
 };
 use mail_core::{
-    Ausrichtung, Auszeichnung, Bild, Blockart, Schreibblock, Schreibdokument, Schriftgroesse,
+    BlockKind, ComposeBlock, ComposeDocument, ComposeImage, FontSize, TextAlign, TextStyle,
 };
 
 pub(crate) use leiste::Ausklapp;
@@ -239,9 +238,9 @@ const TIPPGRUPPE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, PartialEq)]
 struct Stand {
-    dokument: Schreibdokument,
-    anker: Stelle,
-    kopf: Stelle,
+    dokument: ComposeDocument,
+    anker: Position,
+    kopf: Position,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -255,7 +254,7 @@ enum Gruppe {
 struct Verlauf {
     zurueck: Vec<Stand>,
     vor: Vec<Stand>,
-    letzte: Option<(Gruppe, Instant, Stelle)>,
+    letzte: Option<(Gruppe, Instant, Position)>,
 }
 
 impl Verlauf {
@@ -281,7 +280,7 @@ impl Verlauf {
         self.letzte = Some((gruppe, jetzt, vorher.kopf));
     }
 
-    fn nachher(&mut self, kopf: Stelle) {
+    fn nachher(&mut self, kopf: Position) {
         if let Some((_, _, wo)) = self.letzte.as_mut() {
             *wo = kopf;
         }
@@ -303,32 +302,32 @@ pub(super) struct Geometrie {
 
 /// Ein gerenderter Block, solange er sich nicht ändert.
 struct Knoten {
-    block: Schreibblock,
+    block: ComposeBlock,
     knoten: BlockNode,
 }
 
 /// Ein Bild im Text samt Bytes und dem, was GPUI zeichnet.
 #[derive(Clone)]
 struct Bilddaten {
-    bild: Bild,
+    bild: ComposeImage,
     zeichnung: Arc<Image>,
 }
 
 pub(crate) struct Schreibfeld {
-    dokument: Schreibdokument,
-    anker: Stelle,
-    kopf: Stelle,
+    dokument: ComposeDocument,
+    anker: Position,
+    kopf: Position,
     /// Auf welcher Seite eines weichen Umbruchs die Marke steht.
     seite: CaretAffinity,
     /// So wird als Nächstes getippt (nach Strg+B ohne Auswahl).
-    tipp: Option<Auszeichnung>,
+    tipp: Option<TextStyle>,
     /// Wann die letzte Eingabe kam — für die Messung „Tastendruck bis
     /// gezeichnet“ (Protokoll `rustymail::editor`, Ebene debug).
     pub(super) eingabe_seit: Option<Instant>,
     /// Wann das Zeichnen nach dieser Eingabe begann.
     pub(super) zeichnen_seit: Option<Instant>,
     /// Was die Eingabemethode gerade zusammensetzt.
-    markiert: Option<(Stelle, Stelle)>,
+    markiert: Option<(Position, Position)>,
     verlauf: Verlauf,
     bilder: HashMap<String, Bilddaten>,
     /// Content-IDs, die der Gastgeber noch nicht abgelegt hat.
@@ -360,8 +359,8 @@ pub(crate) struct Schreibfeld {
 
 impl Schreibfeld {
     pub(crate) fn new(
-        dokument: Schreibdokument,
-        bilder: Vec<Bild>,
+        dokument: ComposeDocument,
+        bilder: Vec<ComposeImage>,
         nur_text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -370,9 +369,9 @@ impl Schreibfeld {
             cx.new(|cx| InputState::new(window, cx).placeholder("https://… oder name@…"));
         let abos = vec![cx.subscribe_in(&verweisfeld, window, leiste::verweisfeld_ereignis)];
         let mut feld = Self {
-            dokument: Schreibdokument::default(),
-            anker: Stelle::default(),
-            kopf: Stelle::default(),
+            dokument: ComposeDocument::default(),
+            anker: Position::default(),
+            kopf: Position::default(),
             seite: CaretAffinity::Downstream,
             tipp: None,
             eingabe_seit: None,
@@ -408,25 +407,25 @@ impl Schreibfeld {
         self
     }
 
-    pub(crate) fn dokument(&self) -> &Schreibdokument {
+    pub(crate) fn dokument(&self) -> &ComposeDocument {
         &self.dokument
     }
 
     /// Ersetzt das Dokument; der Verlauf beginnt neu, die Marke steht oben.
     pub(crate) fn dokument_setzen(
         &mut self,
-        mut dokument: Schreibdokument,
+        mut dokument: ComposeDocument,
         cx: &mut Context<Self>,
     ) {
-        if dokument.bloecke.is_empty() {
-            dokument = Schreibdokument::default();
+        if dokument.blocks.is_empty() {
+            dokument = ComposeDocument::default();
         }
         if self.nur_text {
             dokument = klartext(&dokument);
         }
         self.dokument = dokument;
-        self.anker = Stelle::default();
-        self.kopf = Stelle::default();
+        self.anker = Position::default();
+        self.kopf = Position::default();
         self.verlauf = Verlauf::default();
         self.knoten.borrow_mut().clear();
         self.markiert = None;
@@ -450,10 +449,10 @@ impl Schreibfeld {
         self.dokument = if nur_text {
             klartext(&self.dokument)
         } else {
-            Schreibdokument::aus_text(&self.dokument.als_text())
+            ComposeDocument::from_text(&self.dokument.as_text())
         };
-        self.anker = Stelle::default();
-        self.kopf = Stelle::default();
+        self.anker = Position::default();
+        self.kopf = Position::default();
         self.ausklapp = None;
         self.knoten.borrow_mut().clear();
         cx.emit(Schreibereignis::Geaendert);
@@ -462,7 +461,7 @@ impl Schreibfeld {
 
     /// Bilder, die eingefügt und noch nicht beim Entwurf oder der Signatur
     /// abgelegt sind. Danach gelten sie als abgelegt.
-    pub(crate) fn neue_bilder_nehmen(&mut self) -> Vec<Bild> {
+    pub(crate) fn neue_bilder_nehmen(&mut self) -> Vec<ComposeImage> {
         std::mem::take(&mut self.neu)
             .into_iter()
             .filter_map(|cid| self.bilder.get(&cid).map(|daten| daten.bild.clone()))
@@ -470,7 +469,7 @@ impl Schreibfeld {
     }
 
     /// Ablegen ging schief: beim nächsten Mal noch einmal.
-    pub(crate) fn bilder_zurueckgeben(&mut self, bilder: &[Bild]) {
+    pub(crate) fn bilder_zurueckgeben(&mut self, bilder: &[ComposeImage]) {
         for bild in bilder {
             if !self.neu.contains(&bild.content_id) {
                 self.neu.push(bild.content_id.clone());
@@ -486,8 +485,8 @@ impl Schreibfeld {
     /// schon abgelegt.
     pub(crate) fn laden(
         &mut self,
-        dokument: Schreibdokument,
-        bilder: Vec<Bild>,
+        dokument: ComposeDocument,
+        bilder: Vec<ComposeImage>,
         cx: &mut Context<Self>,
     ) {
         self.neu.clear();
@@ -498,19 +497,19 @@ impl Schreibfeld {
     }
 
     /// Bilder, die noch nirgends abgelegt sind (aus eingesetztem HTML).
-    pub(crate) fn bilder_als_neu(&mut self, bilder: Vec<Bild>) {
+    pub(crate) fn bilder_als_neu(&mut self, bilder: Vec<ComposeImage>) {
         self.bilder_dazu(bilder, true);
     }
 
-    fn bilder_dazu(&mut self, bilder: Vec<Bild>, neu: bool) {
+    fn bilder_dazu(&mut self, bilder: Vec<ComposeImage>, neu: bool) {
         if bilder.is_empty() {
             return;
         }
         for bild in bilder {
-            let Some(format) = bildformat(&bild.medientyp) else {
+            let Some(format) = bildformat(&bild.media_type) else {
                 continue;
             };
-            let zeichnung = Arc::new(Image::from_bytes(format, bild.inhalt.clone()));
+            let zeichnung = Arc::new(Image::from_bytes(format, bild.content.clone()));
             if neu && !self.neu.contains(&bild.content_id) {
                 self.neu.push(bild.content_id.clone());
             }
@@ -535,7 +534,7 @@ impl Schreibfeld {
         }
     }
 
-    fn geordnet(&self) -> (Stelle, Stelle) {
+    fn geordnet(&self) -> (Position, Position) {
         if self.anker <= self.kopf {
             (self.anker, self.kopf)
         } else {
@@ -547,9 +546,9 @@ impl Schreibfeld {
         self.anker != self.kopf
     }
 
-    fn auswahl_setzen(&mut self, anker: Stelle, kopf: Stelle, cx: &mut Context<Self>) {
-        self.anker = begrenzen(&self.dokument, anker);
-        self.kopf = begrenzen(&self.dokument, kopf);
+    fn auswahl_setzen(&mut self, anker: Position, kopf: Position, cx: &mut Context<Self>) {
+        self.anker = clamp(&self.dokument, anker);
+        self.kopf = clamp(&self.dokument, kopf);
         self.unfold_for(self.anker.block.max(self.kopf.block));
         self.tipp = None;
         self.markiert = None;
@@ -558,7 +557,7 @@ impl Schreibfeld {
         cx.notify();
     }
 
-    fn bewegen(&mut self, ziel: Stelle, auswaehlen: bool, cx: &mut Context<Self>) {
+    fn bewegen(&mut self, ziel: Position, auswaehlen: bool, cx: &mut Context<Self>) {
         let anker = if auswaehlen { self.anker } else { ziel };
         self.seite = CaretAffinity::Downstream;
         self.auswahl_setzen(anker, ziel, cx);
@@ -572,7 +571,7 @@ impl Schreibfeld {
         &mut self,
         gruppe: Gruppe,
         cx: &mut Context<Self>,
-        aendern: impl FnOnce(&mut Schreibdokument, Stelle, Stelle) -> Stelle,
+        aendern: impl FnOnce(&mut ComposeDocument, Position, Position) -> Position,
     ) {
         let vorher = self.stand();
         let (von, bis) = self.geordnet();
@@ -582,11 +581,11 @@ impl Schreibfeld {
             self.auswahl_setzen(stelle, stelle, cx);
             return;
         }
-        if self.dokument.bloecke.is_empty() {
-            self.dokument = Schreibdokument::default();
+        if self.dokument.blocks.is_empty() {
+            self.dokument = ComposeDocument::default();
         }
         self.verlauf.merken(&vorher, gruppe);
-        let stelle = begrenzen(&self.dokument, stelle);
+        let stelle = clamp(&self.dokument, stelle);
         self.anker = stelle;
         self.kopf = stelle;
         self.verlauf.nachher(stelle);
@@ -601,7 +600,7 @@ impl Schreibfeld {
     fn formen(
         &mut self,
         cx: &mut Context<Self>,
-        formen: impl FnOnce(&mut Schreibdokument, Stelle, Stelle),
+        formen: impl FnOnce(&mut ComposeDocument, Position, Position),
     ) {
         if self.nur_text {
             return;
@@ -613,8 +612,8 @@ impl Schreibfeld {
             return;
         }
         self.verlauf.merken(&vorher, Gruppe::Sonst);
-        self.anker = begrenzen(&self.dokument, self.anker);
-        self.kopf = begrenzen(&self.dokument, self.kopf);
+        self.anker = clamp(&self.dokument, self.anker);
+        self.kopf = clamp(&self.dokument, self.kopf);
         cx.emit(Schreibereignis::Geaendert);
         cx.notify();
     }
@@ -623,17 +622,17 @@ impl Schreibfeld {
     fn tippen(&mut self, text: &str, cx: &mut Context<Self>) {
         let auszeichnung = match &self.tipp {
             Some(tipp) => tipp.clone(),
-            None => tippauszeichnung(&self.dokument, self.geordnet().0),
+            None => typing_style(&self.dokument, self.geordnet().0),
         };
         let tipp = self.tipp.take();
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.aendern(Gruppe::Tippen, cx, |dokument, von, bis| {
-            let mut stelle = loeschen(dokument, von, bis);
+            let mut stelle = delete(dokument, von, bis);
             for (nummer, zeile) in text.split('\n').enumerate() {
                 if nummer > 0 {
-                    stelle = teilen(dokument, stelle);
+                    stelle = split(dokument, stelle);
                 }
-                stelle = ersetzen(dokument, stelle, stelle, zeile, &auszeichnung);
+                stelle = replace(dokument, stelle, stelle, zeile, &auszeichnung);
             }
             stelle
         });
@@ -644,7 +643,7 @@ impl Schreibfeld {
         }
     }
 
-    pub(crate) fn merkmal(&mut self, merkmal: Merkmal, cx: &mut Context<Self>) {
+    pub(crate) fn merkmal(&mut self, merkmal: StyleFlag, cx: &mut Context<Self>) {
         if self.nur_text {
             return;
         }
@@ -652,84 +651,84 @@ impl Schreibfeld {
             let mut tipp = self
                 .tipp
                 .clone()
-                .unwrap_or_else(|| tippauszeichnung(&self.dokument, self.kopf));
-            let wert = !merkmal.an(&tipp);
-            merkmal.setzen(&mut tipp, wert);
+                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
+            let wert = !merkmal.to(&tipp);
+            merkmal.set(&mut tipp, wert);
             self.tipp = Some(tipp);
             cx.notify();
             return;
         }
         self.formen(cx, |dokument, von, bis| {
-            sd::merkmal_umschalten(dokument, von, bis, merkmal);
+            sd::toggle_style_flag(dokument, von, bis, merkmal);
         });
     }
 
     /// Ist das Merkmal an — für die Werkzeugleiste.
-    pub(crate) fn merkmal_an(&self, merkmal: Merkmal) -> bool {
+    pub(crate) fn merkmal_an(&self, merkmal: StyleFlag) -> bool {
         if !self.hat_auswahl() {
             let tipp = self
                 .tipp
                 .clone()
-                .unwrap_or_else(|| tippauszeichnung(&self.dokument, self.kopf));
-            return merkmal.an(&tipp);
+                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
+            return merkmal.to(&tipp);
         }
         let (von, bis) = self.geordnet();
-        sd::merkmal_ueberall(&self.dokument, von, bis, merkmal)
+        sd::style_flag_everywhere(&self.dokument, von, bis, merkmal)
     }
 
-    pub(crate) fn absatzform(&self) -> Option<Absatzform> {
+    pub(crate) fn absatzform(&self) -> Option<ParagraphFormat> {
         let (von, bis) = self.geordnet();
-        sd::absatzform(&self.dokument, von, bis)
+        sd::paragraph_format(&self.dokument, von, bis)
     }
 
-    pub(crate) fn absatzform_setzen(&mut self, form: Absatzform, cx: &mut Context<Self>) {
+    pub(crate) fn absatzform_setzen(&mut self, form: ParagraphFormat, cx: &mut Context<Self>) {
         self.formen(cx, |dokument, von, bis| {
-            sd::absatzform_setzen(dokument, von, bis, form)
+            sd::set_paragraph_format(dokument, von, bis, form)
         });
     }
 
     pub(crate) fn einruecken(&mut self, richtung: i32, cx: &mut Context<Self>) -> bool {
         let mut geaendert = false;
         self.formen(cx, |dokument, von, bis| {
-            geaendert = sd::einruecken(dokument, von, bis, richtung);
+            geaendert = sd::indent(dokument, von, bis, richtung);
         });
         geaendert
     }
 
     pub(crate) fn zitat_umschalten(&mut self, cx: &mut Context<Self>) {
-        self.formen(cx, sd::zitat_umschalten);
+        self.formen(cx, sd::toggle_quote);
     }
 
     pub(crate) fn im_zitat(&self) -> bool {
         self.dokument
-            .bloecke
+            .blocks
             .get(self.kopf.block)
-            .is_some_and(|block| block.zitat > 0)
+            .is_some_and(|block| block.quote > 0)
     }
 
-    pub(crate) fn groesse(&self) -> Schriftgroesse {
+    pub(crate) fn groesse(&self) -> FontSize {
         self.dokument
-            .bloecke
+            .blocks
             .get(self.kopf.block)
-            .map_or(Schriftgroesse::Normal, |block| block.groesse)
+            .map_or(FontSize::Normal, |block| block.size)
     }
 
-    pub(crate) fn groesse_setzen(&mut self, groesse: Schriftgroesse, cx: &mut Context<Self>) {
+    pub(crate) fn groesse_setzen(&mut self, groesse: FontSize, cx: &mut Context<Self>) {
         self.formen(cx, |dokument, von, bis| {
-            sd::groesse_setzen(dokument, von, bis, groesse)
+            sd::set_size(dokument, von, bis, groesse)
         });
     }
 
-    pub(crate) fn ausrichtung(&self) -> Ausrichtung {
+    pub(crate) fn ausrichtung(&self) -> TextAlign {
         self.dokument
-            .bloecke
+            .blocks
             .get(self.kopf.block)
-            .map_or(Ausrichtung::Links, |block| block.ausrichtung)
+            .map_or(TextAlign::Left, |block| block.align)
     }
 
-    pub(crate) fn ausrichtung_setzen(&mut self, ausrichtung: Ausrichtung, cx: &mut Context<Self>) {
+    pub(crate) fn ausrichtung_setzen(&mut self, ausrichtung: TextAlign, cx: &mut Context<Self>) {
         self.formen(cx, |dokument, von, bis| {
-            sd::ausrichtung_setzen(dokument, von, bis, ausrichtung)
+            sd::set_align(dokument, von, bis, ausrichtung)
         });
     }
 
@@ -741,20 +740,20 @@ impl Schreibfeld {
             let mut tipp = self
                 .tipp
                 .clone()
-                .unwrap_or_else(|| tippauszeichnung(&self.dokument, self.kopf));
-            tipp.farbe = farbe;
+                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
+            tipp.color = farbe;
             self.tipp = Some(tipp);
             cx.notify();
             return;
         }
         self.formen(cx, |dokument, von, bis| {
-            sd::farbe_setzen(dokument, von, bis, farbe)
+            sd::set_color(dokument, von, bis, farbe)
         });
     }
 
     pub(crate) fn formatierung_entfernen(&mut self, cx: &mut Context<Self>) {
         self.tipp = None;
-        self.formen(cx, sd::formatierung_entfernen);
+        self.formen(cx, sd::clear_formatting);
     }
 
     pub(crate) fn kann_zuruecknehmen(&self) -> bool {
@@ -783,8 +782,8 @@ impl Schreibfeld {
 
     fn stand_setzen(&mut self, stand: Stand, cx: &mut Context<Self>) {
         self.dokument = stand.dokument;
-        self.anker = begrenzen(&self.dokument, stand.anker);
-        self.kopf = begrenzen(&self.dokument, stand.kopf);
+        self.anker = clamp(&self.dokument, stand.anker);
+        self.kopf = clamp(&self.dokument, stand.kopf);
         self.verlauf.unterbrechen();
         self.markiert = None;
         self.tipp = None;
@@ -794,22 +793,26 @@ impl Schreibfeld {
     }
 
     /// Ein Bild an die Stelle der Auswahl.
-    pub(crate) fn bild_einsetzen(&mut self, eingebettet: sd::Eingebettet, cx: &mut Context<Self>) {
+    pub(crate) fn bild_einsetzen(
+        &mut self,
+        eingebettet: sd::EmbeddedImage,
+        cx: &mut Context<Self>,
+    ) {
         if self.nur_text {
             return;
         }
         let inline = eingebettet.inline.clone();
-        self.bilder_dazu(vec![eingebettet.bild], true);
+        self.bilder_dazu(vec![eingebettet.image], true);
         self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            bild_einfuegen(dokument, von, bis, inline)
+            insert_image(dokument, von, bis, inline)
         });
     }
 
     /// Ein ganzes Dokument (aus der Zwischenablage) an die Stelle der Auswahl.
     fn dokument_einsetzen(
         &mut self,
-        mut einfuegen: Schreibdokument,
-        bilder: Vec<Bild>,
+        mut einfuegen: ComposeDocument,
+        bilder: Vec<ComposeImage>,
         cx: &mut Context<Self>,
     ) {
         if self.nur_text {
@@ -817,11 +820,11 @@ impl Schreibfeld {
         } else {
             self.bilder_dazu(bilder, true);
         }
-        if einfuegen.bloecke.is_empty() {
+        if einfuegen.blocks.is_empty() {
             return;
         }
         self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            dokument_einfuegen(dokument, von, bis, einfuegen)
+            insert_document(dokument, von, bis, einfuegen)
         });
     }
 
@@ -829,10 +832,10 @@ impl Schreibfeld {
     pub(crate) fn verweis_hier(&self) -> Option<String> {
         let (von, bis) = self.geordnet();
         if von == bis {
-            return sd::verweis_bereich(&self.dokument, von).map(|(_, _, ziel)| ziel);
+            return sd::link_range(&self.dokument, von).map(|(_, _, ziel)| ziel);
         }
-        let auszeichnung = sd::auszeichnung_bei(&self.dokument, bis);
-        auszeichnung.verweis
+        let auszeichnung = sd::style_at(&self.dokument, bis);
+        auszeichnung.link
     }
 
     /// Setzt (oder mit `None` entfernt) den Verweis. Ohne Auswahl gilt er
@@ -843,22 +846,22 @@ impl Schreibfeld {
         }
         let (mut von, mut bis) = self.geordnet();
         if von == bis
-            && let Some((a, b, _)) = sd::verweis_bereich(&self.dokument, von)
+            && let Some((a, b, _)) = sd::link_range(&self.dokument, von)
         {
             von = a;
             bis = b;
         }
         if von == bis {
-            let Some(ziel) = ziel.as_deref().and_then(sd::verweis_vervollstaendigen) else {
+            let Some(ziel) = ziel.as_deref().and_then(sd::complete_link) else {
                 return ziel.is_none();
             };
             let text = ziel.strip_prefix("mailto:").unwrap_or(&ziel).to_owned();
-            let auszeichnung = Auszeichnung {
-                verweis: Some(ziel.clone()),
-                ..tippauszeichnung(&self.dokument, von)
+            let auszeichnung = TextStyle {
+                link: Some(ziel.clone()),
+                ..typing_style(&self.dokument, von)
             };
             self.aendern(Gruppe::Sonst, cx, |dokument, a, b| {
-                ersetzen(dokument, a, b, &text, &auszeichnung)
+                replace(dokument, a, b, &text, &auszeichnung)
             });
             return true;
         }
@@ -866,68 +869,68 @@ impl Schreibfeld {
         self.anker = von;
         self.kopf = bis;
         self.formen(cx, |dokument, von, bis| {
-            gesetzt = sd::verweis_setzen(dokument, von, bis, ziel);
+            gesetzt = sd::set_link(dokument, von, bis, ziel);
         });
         gesetzt
     }
 
     // ----- Bewegung ------------------------------------------------------
 
-    fn block_text(&self, block: usize) -> Option<&Schreibblock> {
-        self.dokument.bloecke.get(block)
+    fn block_text(&self, block: usize) -> Option<&ComposeBlock> {
+        self.dokument.blocks.get(block)
     }
 
-    fn naechste(&self, stelle: Stelle) -> Stelle {
+    fn naechste(&self, stelle: Position) -> Position {
         let Some(block) = self.block_text(stelle.block) else {
             return stelle;
         };
-        let laenge = laenge(block);
+        let laenge = length(block);
         if stelle.byte < laenge {
-            if block.ist_bewahrt() {
-                return Stelle::new(stelle.block, 1);
+            if block.is_preserved() {
+                return Position::new(stelle.block, 1);
             }
             let text = block.text();
             let weiter = text[stelle.byte..]
                 .chars()
                 .next()
                 .map_or(laenge, |zeichen| stelle.byte + zeichen.len_utf8());
-            return Stelle::new(stelle.block, weiter);
+            return Position::new(stelle.block, weiter);
         }
-        if stelle.block + 1 < self.dokument.bloecke.len() {
-            Stelle::new(stelle.block + 1, 0)
+        if stelle.block + 1 < self.dokument.blocks.len() {
+            Position::new(stelle.block + 1, 0)
         } else {
             stelle
         }
     }
 
-    fn vorige(&self, stelle: Stelle) -> Stelle {
+    fn vorige(&self, stelle: Position) -> Position {
         if stelle.byte > 0 {
             let Some(block) = self.block_text(stelle.block) else {
                 return stelle;
             };
-            if block.ist_bewahrt() {
-                return Stelle::new(stelle.block, 0);
+            if block.is_preserved() {
+                return Position::new(stelle.block, 0);
             }
             let text = block.text();
             let zurueck = text[..stelle.byte.min(text.len())]
                 .chars()
                 .next_back()
                 .map_or(0, |zeichen| stelle.byte - zeichen.len_utf8());
-            return Stelle::new(stelle.block, zurueck);
+            return Position::new(stelle.block, zurueck);
         }
         if stelle.block > 0 {
             let block = stelle.block - 1;
-            Stelle::new(block, laenge(&self.dokument.bloecke[block]))
+            Position::new(block, length(&self.dokument.blocks[block]))
         } else {
             stelle
         }
     }
 
-    fn wort_rechts(&self, stelle: Stelle) -> Stelle {
+    fn wort_rechts(&self, stelle: Position) -> Position {
         let Some(block) = self.block_text(stelle.block) else {
             return stelle;
         };
-        if block.ist_bewahrt() || stelle.byte >= laenge(block) {
+        if block.is_preserved() || stelle.byte >= length(block) {
             return self.naechste(stelle);
         }
         let text = block.text();
@@ -947,14 +950,14 @@ impl Schreibfeld {
             stellen.next();
         }
         let weiter = stellen.peek().map_or(rest.len(), |(i, _)| *i);
-        Stelle::new(stelle.block, stelle.byte + weiter)
+        Position::new(stelle.block, stelle.byte + weiter)
     }
 
-    fn wort_links(&self, stelle: Stelle) -> Stelle {
+    fn wort_links(&self, stelle: Position) -> Position {
         let Some(block) = self.block_text(stelle.block) else {
             return stelle;
         };
-        if block.ist_bewahrt() || stelle.byte == 0 {
+        if block.is_preserved() || stelle.byte == 0 {
             return self.vorige(stelle);
         }
         let text = block.text();
@@ -975,16 +978,19 @@ impl Schreibfeld {
             anfang = *i;
             stellen.next();
         }
-        Stelle::new(stelle.block, anfang)
+        Position::new(stelle.block, anfang)
     }
 
     /// Das Wort um die Stelle (Doppelklick).
-    fn wort_um(&self, stelle: Stelle) -> (Stelle, Stelle) {
+    fn wort_um(&self, stelle: Position) -> (Position, Position) {
         let Some(block) = self.block_text(stelle.block) else {
             return (stelle, stelle);
         };
-        if block.ist_bewahrt() {
-            return (Stelle::new(stelle.block, 0), Stelle::new(stelle.block, 1));
+        if block.is_preserved() {
+            return (
+                Position::new(stelle.block, 0),
+                Position::new(stelle.block, 1),
+            );
         }
         let text = block.text();
         let byte = stelle.byte.min(text.len());
@@ -1000,16 +1006,16 @@ impl Schreibfeld {
             .last()
             .map_or(byte, |(i, zeichen)| byte + i + zeichen.len_utf8());
         (
-            Stelle::new(stelle.block, anfang),
-            Stelle::new(stelle.block, schluss),
+            Position::new(stelle.block, anfang),
+            Position::new(stelle.block, schluss),
         )
     }
 
     /// Wo die Marke auf dem Schirm steht: oben links und Höhe.
-    fn markenort(&self, stelle: Stelle) -> Option<(Point<Pixels>, Pixels)> {
+    fn markenort(&self, stelle: Position) -> Option<(Point<Pixels>, Pixels)> {
         let geometrie = self.geometrie.borrow();
-        let block = self.dokument.bloecke.get(stelle.block)?;
-        if block.ist_bewahrt() {
+        let block = self.dokument.blocks.get(stelle.block)?;
+        if block.is_preserved() {
             let zeile = *geometrie.zeilen.get(stelle.block)?;
             let x = if stelle.byte == 0 {
                 zeile.left()
@@ -1039,29 +1045,29 @@ impl Schreibfeld {
     }
 
     /// Die Stelle unter einem Punkt im Fenster.
-    fn stelle_bei(&self, punkt: Point<Pixels>) -> Stelle {
+    fn stelle_bei(&self, punkt: Point<Pixels>) -> Position {
         let geometrie = self.geometrie.borrow();
-        let anzahl = self.dokument.bloecke.len().min(geometrie.zeilen.len());
+        let anzahl = self.dokument.blocks.len().min(geometrie.zeilen.len());
         if anzahl == 0 {
-            return Stelle::default();
+            return Position::default();
         }
         let block = geometrie.zeilen[..anzahl]
             .iter()
             .position(|zeile| punkt.y < zeile.bottom())
             .unwrap_or(anzahl - 1);
-        let b = &self.dokument.bloecke[block];
-        if b.ist_bewahrt() {
+        let b = &self.dokument.blocks[block];
+        if b.is_preserved() {
             let zeile = geometrie.zeilen[block];
-            return Stelle::new(block, usize::from(punkt.x >= zeile.center().x));
+            return Position::new(block, usize::from(punkt.x >= zeile.center().x));
         }
         match geometrie.blaetter.get(&(block as u64)) {
-            Some(blatt) => Stelle::new(block, blatt.index_for_position(punkt).min(laenge(b))),
-            None => Stelle::new(block, 0),
+            Some(blatt) => Position::new(block, blatt.index_for_position(punkt).min(length(b))),
+            None => Position::new(block, 0),
         }
     }
 
     /// Eine Zeile höher oder tiefer, in derselben Spalte.
-    fn senkrecht(&mut self, richtung: f32, zeilen: f32) -> Stelle {
+    fn senkrecht(&mut self, richtung: f32, zeilen: f32) -> Position {
         let Some((ort, hoehe)) = self.markenort(self.kopf) else {
             return self.kopf;
         };
@@ -1080,12 +1086,12 @@ impl Schreibfeld {
         if ziel == self.kopf {
             return if richtung < 0.0 {
                 if self.kopf.block == 0 {
-                    Stelle::default()
+                    Position::default()
                 } else {
                     self.kopf
                 }
-            } else if self.kopf.block + 1 >= self.dokument.bloecke.len() {
-                ende(&self.dokument)
+            } else if self.kopf.block + 1 >= self.dokument.blocks.len() {
+                end(&self.dokument)
             } else {
                 self.kopf
             };
@@ -1094,17 +1100,17 @@ impl Schreibfeld {
     }
 
     /// Anfang oder Ende der sichtbaren Zeile, in der die Marke steht.
-    fn zeilenrand(&self, zum_ende: bool) -> Stelle {
+    fn zeilenrand(&self, zum_ende: bool) -> Position {
         let stelle = self.kopf;
         let Some(block) = self.block_text(stelle.block) else {
             return stelle;
         };
-        if block.ist_bewahrt() {
-            return Stelle::new(stelle.block, usize::from(zum_ende));
+        if block.is_preserved() {
+            return Position::new(stelle.block, usize::from(zum_ende));
         }
         let geometrie = self.geometrie.borrow();
         let Some(blatt) = geometrie.blaetter.get(&(stelle.block as u64)) else {
-            return Stelle::new(stelle.block, if zum_ende { laenge(block) } else { 0 });
+            return Position::new(stelle.block, if zum_ende { length(block) } else { 0 });
         };
         let caret = Caret {
             index: stelle.byte.min(blatt.len()),
@@ -1119,7 +1125,7 @@ impl Schreibfeld {
             rand.left() - px(1000.0)
         };
         let index = blatt.caret_for_position(point(x, mitte)).index;
-        Stelle::new(stelle.block, index.min(laenge(block)))
+        Position::new(stelle.block, index.min(length(block)))
     }
 
     // ----- Aktionen ------------------------------------------------------
@@ -1184,7 +1190,7 @@ impl Schreibfeld {
         (hoehe / px(NORMAL * 1.5)).max(1.0) - 1.0
     }
 
-    fn bewegen_senkrecht(&mut self, ziel: Stelle, auswaehlen: bool, cx: &mut Context<Self>) {
+    fn bewegen_senkrecht(&mut self, ziel: Position, auswaehlen: bool, cx: &mut Context<Self>) {
         let spalte = self.spalte;
         self.bewegen(ziel, auswaehlen, cx);
         self.spalte = spalte;
@@ -1217,12 +1223,12 @@ impl Schreibfeld {
 
     fn anfang(&mut self, _: &Anfang, _: &mut Window, cx: &mut Context<Self>) {
         self.spalte = None;
-        self.bewegen(Stelle::default(), false, cx);
+        self.bewegen(Position::default(), false, cx);
     }
 
     fn ende_(&mut self, _: &Ende, _: &mut Window, cx: &mut Context<Self>) {
         self.spalte = None;
-        let ziel = ende(&self.dokument);
+        let ziel = end(&self.dokument);
         self.bewegen(ziel, false, cx);
     }
 
@@ -1289,56 +1295,56 @@ impl Schreibfeld {
     }
 
     fn auswahl_anfang(&mut self, _: &AuswahlAnfang, _: &mut Window, cx: &mut Context<Self>) {
-        self.bewegen(Stelle::default(), true, cx);
+        self.bewegen(Position::default(), true, cx);
     }
 
     fn auswahl_ende(&mut self, _: &AuswahlEnde, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = ende(&self.dokument);
+        let ziel = end(&self.dokument);
         self.bewegen(ziel, true, cx);
     }
 
     fn alles_auswaehlen(&mut self, _: &AllesAuswaehlen, _: &mut Window, cx: &mut Context<Self>) {
-        let schluss = ende(&self.dokument);
-        self.auswahl_setzen(Stelle::default(), schluss, cx);
+        let schluss = end(&self.dokument);
+        self.auswahl_setzen(Position::default(), schluss, cx);
         self.zeigen = false;
     }
 
     fn rueckschritt(&mut self, _: &Rueckschritt, _: &mut Window, cx: &mut Context<Self>) {
         if self.hat_auswahl() {
-            self.aendern(Gruppe::Loeschen, cx, loeschen);
+            self.aendern(Gruppe::Loeschen, cx, delete);
             return;
         }
         let kopf = self.kopf;
         if kopf.byte == 0 {
             self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-                rueckschritt_am_anfang(dokument, kopf.block)
+                backspace_at_start(dokument, kopf.block)
             });
             return;
         }
         let von = self.vorige(kopf);
         self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-            loeschen(dokument, von, kopf)
+            delete(dokument, von, kopf)
         });
     }
 
     fn entfernen(&mut self, _: &Entfernen, _: &mut Window, cx: &mut Context<Self>) {
         if self.hat_auswahl() {
-            self.aendern(Gruppe::Loeschen, cx, loeschen);
+            self.aendern(Gruppe::Loeschen, cx, delete);
             return;
         }
         let kopf = self.kopf;
         let am_ende = self
             .block_text(kopf.block)
-            .is_some_and(|block| kopf.byte >= laenge(block));
+            .is_some_and(|block| kopf.byte >= length(block));
         if am_ende {
             self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-                entfernen_am_ende(dokument, kopf.block)
+                remove_at_end(dokument, kopf.block)
             });
             return;
         }
         let bis = self.naechste(kopf);
         self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-            loeschen(dokument, kopf, bis)
+            delete(dokument, kopf, bis)
         });
     }
 
@@ -1354,28 +1360,28 @@ impl Schreibfeld {
         let kopf = self.kopf;
         let von = self.wort_links(kopf);
         self.aendern(Gruppe::Sonst, cx, |dokument, _, _| {
-            loeschen(dokument, von, kopf)
+            delete(dokument, von, kopf)
         });
     }
 
     fn wort_entfernen(&mut self, _: &WortEntfernen, window: &mut Window, cx: &mut Context<Self>) {
         let am_ende = self
             .block_text(self.kopf.block)
-            .is_some_and(|block| self.kopf.byte >= laenge(block));
+            .is_some_and(|block| self.kopf.byte >= length(block));
         if self.hat_auswahl() || am_ende {
             return self.entfernen(&Entfernen, window, cx);
         }
         let kopf = self.kopf;
         let bis = self.wort_rechts(kopf);
         self.aendern(Gruppe::Sonst, cx, |dokument, _, _| {
-            loeschen(dokument, kopf, bis)
+            delete(dokument, kopf, bis)
         });
     }
 
     fn absatz_teilen(&mut self, cx: &mut Context<Self>) {
         self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            let stelle = loeschen(dokument, von, bis);
-            teilen(dokument, stelle)
+            let stelle = delete(dokument, von, bis);
+            split(dokument, stelle)
         });
     }
 
@@ -1387,9 +1393,9 @@ impl Schreibfeld {
         if self.nur_text {
             return self.absatz_teilen(cx);
         }
-        let auszeichnung = tippauszeichnung(&self.dokument, self.geordnet().0);
+        let auszeichnung = typing_style(&self.dokument, self.geordnet().0);
         self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            ersetzen(dokument, von, bis, "\n", &auszeichnung)
+            replace(dokument, von, bis, "\n", &auszeichnung)
         });
     }
 
@@ -1414,15 +1420,15 @@ impl Schreibfeld {
     }
 
     fn fett(&mut self, _: &Fett, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(Merkmal::Fett, cx);
+        self.merkmal(StyleFlag::Bold, cx);
     }
 
     fn kursiv(&mut self, _: &Kursiv, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(Merkmal::Kursiv, cx);
+        self.merkmal(StyleFlag::Italic, cx);
     }
 
     fn unterstrichen(&mut self, _: &Unterstrichen, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(Merkmal::Unterstrichen, cx);
+        self.merkmal(StyleFlag::Underline, cx);
     }
 
     fn verweis(&mut self, _: &Verweis, window: &mut Window, cx: &mut Context<Self>) {
@@ -1452,10 +1458,10 @@ impl Schreibfeld {
                 self.auswahl_setzen(a, b, cx);
             }
             3.. => {
-                let schluss = self.block_text(stelle.block).map_or(0, laenge);
+                let schluss = self.block_text(stelle.block).map_or(0, length);
                 self.auswahl_setzen(
-                    Stelle::new(stelle.block, 0),
-                    Stelle::new(stelle.block, schluss),
+                    Position::new(stelle.block, 0),
+                    Position::new(stelle.block, schluss),
                     cx,
                 );
             }
@@ -1473,7 +1479,7 @@ impl Schreibfeld {
         self.zeigen = false;
     }
 
-    fn seite_bei(&self, stelle: Stelle, punkt: Point<Pixels>) -> CaretAffinity {
+    fn seite_bei(&self, stelle: Position, punkt: Point<Pixels>) -> CaretAffinity {
         let geometrie = self.geometrie.borrow();
         geometrie
             .blaetter
@@ -1490,7 +1496,7 @@ impl Schreibfeld {
         }
         let stelle = self.stelle_bei(ereignis.position);
         if stelle != self.kopf {
-            self.kopf = begrenzen(&self.dokument, stelle);
+            self.kopf = clamp(&self.dokument, stelle);
             self.tipp = None;
             cx.notify();
         }
@@ -1504,7 +1510,7 @@ impl Schreibfeld {
 
     /// Der gerenderte Knoten eines Blocks, aus dem Zwischenspeicher, wenn
     /// sich der Block nicht geändert hat.
-    fn knoten(&self, nummer: usize, block: &Schreibblock) -> BlockNode {
+    fn knoten(&self, nummer: usize, block: &ComposeBlock) -> BlockNode {
         let mut speicher = self.knoten.borrow_mut();
         if speicher.len() <= nummer {
             speicher.resize_with(nummer + 1, || None);
@@ -1529,18 +1535,18 @@ impl Schreibfeld {
         let grund = RenderContext::from_app(cx).on_link_click(|_, _, _, _| {});
         let bildquelle = self.bildquelle.clone();
         let grund = grund.with_image_source(move |uri| bildquelle_fuer(&bildquelle, uri));
-        let nummern = self.dokument.nummern();
-        let anzahl = self.dokument.bloecke.len();
+        let nummern = self.dokument.numbers();
+        let anzahl = self.dokument.blocks.len();
         {
             let mut speicher = self.knoten.borrow_mut();
             speicher.truncate(anzahl);
         }
-        let leer = self.dokument.ist_leer() && anzahl == 1;
+        let leer = self.dokument.is_empty() && anzahl == 1;
         let mut zeilen = Vec::with_capacity(anzahl);
-        for (nummer, block) in self.dokument.bloecke.iter().enumerate() {
-            let groesse = px(block.groesse.pixel().map_or(NORMAL, |px| px as f32));
+        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
+            let groesse = px(block.size.pixel().map_or(NORMAL, |px| px as f32));
             let mut inhalt = div().flex_1().min_w_0();
-            if let Blockart::Bewahrt { html } = &block.art {
+            if let BlockKind::Preserved { html } = &block.kind {
                 let bildquelle = self.bildquelle.clone();
                 inhalt = inhalt.child(
                     div()
@@ -1595,13 +1601,13 @@ impl Schreibfeld {
                 }
             }
             let mut zeile = div().flex().flex_row().w_full();
-            for _ in 0..block.zitat.min(8) {
+            for _ in 0..block.quote.min(8) {
                 zeile = zeile.child(div().w(px(3.0)).mr(px(9.0)).flex_none().bg(rahmen));
             }
-            if let Some(ebene) = block.art.listenebene() {
+            if let Some(ebene) = block.kind.list_level() {
                 let zeichen: SharedString =
-                    match (&block.art, nummern.get(nummer).copied().flatten()) {
-                        (Blockart::Nummeriert { .. }, Some(zahl)) => format!("{zahl}.").into(),
+                    match (&block.kind, nummern.get(nummer).copied().flatten()) {
+                        (BlockKind::Numbered { .. }, Some(zahl)) => format!("{zahl}.").into(),
                         _ => ["•", "◦", "▪"][ebene as usize % 3].into(),
                     };
                 zeile = zeile.child(
@@ -1735,21 +1741,21 @@ fn keeps_scroll(delta: Point<Pixels>, max_offset: Point<Pixels>) -> bool {
 }
 
 /// Der Absatz als Knoten für gpui-base, mit der Blocknummer als Schlüssel.
-fn blockknoten(block: &Schreibblock, schluessel: u64) -> BlockNode {
+fn blockknoten(block: &ComposeBlock, schluessel: u64) -> BlockNode {
     let mut absatz = Paragraph::default();
-    for lauf in &block.laeufe {
-        if let Some(bild) = &lauf.bild {
+    for lauf in &block.runs {
+        if let Some(bild) = &lauf.image {
             let mut knoten = ImageNode::default();
             knoten.url = format!("cid:{}", bild.content_id).into();
-            if bild.breite > 0 && bild.hoehe > 0 {
-                let (breite, hoehe) = sd::anzeigegroesse(bild.breite, bild.hoehe);
+            if bild.width > 0 && bild.height > 0 {
+                let (breite, hoehe) = sd::display_size(bild.width, bild.height);
                 knoten.width = Some(px(breite as f32).into());
                 knoten.height = Some(px(hoehe as f32).into());
             }
-            if !bild.alt.is_empty() {
-                knoten.alt = Some(bild.alt.clone().into());
+            if !bild.old.is_empty() {
+                knoten.alt = Some(bild.old.clone().into());
             }
-            if let Some(ziel) = &lauf.verweis {
+            if let Some(ziel) = &lauf.link {
                 knoten.link = Some(LinkMark {
                     url: ziel.clone().into(),
                     ..Default::default()
@@ -1762,11 +1768,11 @@ fn blockknoten(block: &Schreibblock, schluessel: u64) -> BlockNode {
             continue;
         }
         let mark = TextMark {
-            bold: lauf.fett,
-            italic: lauf.kursiv,
-            underline: lauf.unterstrichen,
-            strikethrough: lauf.durchgestrichen,
-            link: lauf.verweis.as_ref().map(|ziel| LinkMark {
+            bold: lauf.bold,
+            italic: lauf.italic,
+            underline: lauf.underline,
+            strikethrough: lauf.strikethrough,
+            link: lauf.link.as_ref().map(|ziel| LinkMark {
                 url: ziel.clone().into(),
                 ..Default::default()
             }),
@@ -1776,18 +1782,18 @@ fn blockknoten(block: &Schreibblock, schluessel: u64) -> BlockNode {
         absatz.push(InlineNode::new(lauf.text.clone()).marks(vec![(0..laenge, mark)]));
     }
     let absatz = absatz.with_leaf_key(schluessel);
-    let inneres = match block.art {
-        Blockart::Ueberschrift { stufe } => BlockNode::Heading {
+    let inneres = match block.kind {
+        BlockKind::Heading { level: stufe } => BlockNode::Heading {
             level: stufe.clamp(1, 3) as u8,
             children: absatz,
             span: None,
         },
         _ => BlockNode::Paragraph(absatz),
     };
-    let align = match block.ausrichtung {
-        Ausrichtung::Links => None,
-        Ausrichtung::Mitte => Some(TextAlign::Center),
-        Ausrichtung::Rechts => Some(TextAlign::Right),
+    let align = match block.align {
+        TextAlign::Left => None,
+        TextAlign::Center => Some(gpui_kit::TextAlign::Center),
+        TextAlign::Right => Some(gpui_kit::TextAlign::Right),
     };
     BlockNode::Root {
         children: vec![inneres],
@@ -1798,10 +1804,10 @@ fn blockknoten(block: &Schreibblock, schluessel: u64) -> BlockNode {
 }
 
 /// Textfarben eines Blocks als Bereiche für gpui-base.
-fn farbbereiche(block: &Schreibblock) -> Vec<(Range<usize>, Hsla)> {
+fn farbbereiche(block: &ComposeBlock) -> Vec<(Range<usize>, Hsla)> {
     let mut aus = Vec::new();
-    for (anfang, lauf) in block.laeufe_mit_anfang() {
-        if let Some(farbe) = lauf.farbe.as_deref().and_then(farbe_lesen) {
+    for (anfang, lauf) in block.runs_with_start() {
+        if let Some(farbe) = lauf.color.as_deref().and_then(farbe_lesen) {
             aus.push((anfang..anfang + lauf.text.len(), farbe));
         }
     }
@@ -1843,8 +1849,8 @@ fn ist_wortzeichen(zeichen: char) -> bool {
 }
 
 /// Das Dokument ohne Formatierung, „>" als Zeichen: so sieht „Nur Text" aus.
-fn klartext(dokument: &Schreibdokument) -> Schreibdokument {
-    Schreibdokument::aus_klartext(&dokument.als_text())
+fn klartext(dokument: &ComposeDocument) -> ComposeDocument {
+    ComposeDocument::from_plain_text(&dokument.as_text())
 }
 
 // ----- Eingabemethode (IME) ----------------------------------------------
@@ -1854,23 +1860,23 @@ fn klartext(dokument: &Schreibdokument) -> Schreibdokument {
 // zählt als ein Zeichen.
 
 impl Schreibfeld {
-    fn block_utf16(&self, block: &Schreibblock) -> usize {
-        if block.ist_bewahrt() {
+    fn block_utf16(&self, block: &ComposeBlock) -> usize {
+        if block.is_preserved() {
             1
         } else {
             block
-                .laeufe
+                .runs
                 .iter()
                 .map(|lauf| lauf.text.encode_utf16().count())
                 .sum()
         }
     }
 
-    fn linear(&self, stelle: Stelle) -> usize {
+    fn linear(&self, stelle: Position) -> usize {
         let mut summe = 0;
-        for (nummer, block) in self.dokument.bloecke.iter().enumerate() {
+        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
             if nummer == stelle.block {
-                if block.ist_bewahrt() {
+                if block.is_preserved() {
                     return summe + stelle.byte.min(1);
                 }
                 let text = block.text();
@@ -1882,29 +1888,29 @@ impl Schreibfeld {
         summe.saturating_sub(1)
     }
 
-    fn aus_linear(&self, mut stelle: usize) -> Stelle {
-        for (nummer, block) in self.dokument.bloecke.iter().enumerate() {
+    fn aus_linear(&self, mut stelle: usize) -> Position {
+        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
             let laenge = self.block_utf16(block);
             if stelle <= laenge {
-                if block.ist_bewahrt() {
-                    return Stelle::new(nummer, stelle.min(1));
+                if block.is_preserved() {
+                    return Position::new(nummer, stelle.min(1));
                 }
                 let text = block.text();
                 let mut einheiten = 0;
                 for (byte, zeichen) in text.char_indices() {
                     if einheiten >= stelle {
-                        return Stelle::new(nummer, byte);
+                        return Position::new(nummer, byte);
                     }
                     einheiten += zeichen.len_utf16();
                 }
-                return Stelle::new(nummer, text.len());
+                return Position::new(nummer, text.len());
             }
             stelle -= laenge + 1;
         }
-        ende(&self.dokument)
+        end(&self.dokument)
     }
 
-    fn bereich_aus_utf16(&self, bereich: &Range<usize>) -> (Stelle, Stelle) {
+    fn bereich_aus_utf16(&self, bereich: &Range<usize>) -> (Position, Position) {
         (self.aus_linear(bereich.start), self.aus_linear(bereich.end))
     }
 }
@@ -1920,12 +1926,12 @@ impl EntityInputHandler for Schreibfeld {
         let (von, bis) = self.bereich_aus_utf16(&bereich);
         let mut text = String::new();
         for nummer in von.block..=bis.block {
-            let block = self.dokument.bloecke.get(nummer)?;
+            let block = self.dokument.blocks.get(nummer)?;
             if nummer > von.block {
                 text.push('\n');
             }
-            if block.ist_bewahrt() {
-                text.push(sd::BILDZEICHEN);
+            if block.is_preserved() {
+                text.push(sd::IMAGE_CHAR);
                 continue;
             }
             let inhalt = block.text();
@@ -2035,7 +2041,7 @@ impl EntityInputHandler for Schreibfeld {
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.linear(ende(&self.dokument)))
+        Some(self.linear(end(&self.dokument)))
     }
 }
 

@@ -11,7 +11,7 @@ final class Leiste {
     struct Eintrag: Identifiable, Equatable {
         let id = UUID()
         let text: String
-        let verschiebung: Verschiebung?
+        let verschiebung: MoveReceipt?
     }
 
     private(set) var eintrag: Eintrag?

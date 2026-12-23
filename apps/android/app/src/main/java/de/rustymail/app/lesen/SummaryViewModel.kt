@@ -5,11 +5,11 @@ import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.origin
-import de.rustymail.kern.Assistentfehler
-import de.rustymail.kern.Assistentquelle
-import de.rustymail.kern.Assistentstand
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.assistantErrorText
+import de.rustymail.core.AssistantException
+import de.rustymail.core.AssistantResult
+import de.rustymail.core.AssistantSource
+import de.rustymail.core.CoreException
+import de.rustymail.core.assistantErrorText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,11 +63,11 @@ class SummaryViewModel(
     /** The core's settings calls are synchronous (SQLite): not on the main thread. */
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** The core's sentence for an error; tests run without the core. */
-    private val errorText: (Assistentfehler) -> String = ::assistantErrorText,
+    private val errorText: (AssistantException) -> String = ::assistantErrorText,
 ) : ViewModel() {
     private val stateFlow = MutableStateFlow(SummaryState())
     val state: StateFlow<SummaryState> = stateFlow.asStateFlow()
-    private var source: Assistentquelle = Assistentquelle.Aus
+    private var source: AssistantSource = AssistantSource.Off
 
     init {
         refresh()
@@ -80,21 +80,21 @@ class SummaryViewModel(
                 val kern = quelle.kern()
                 val (chosen, lage) =
                     withContext(io) {
-                        kern.assistentEinstellung() to kern.assistentLage(ort.ordnerId, ort.threadId)
+                        kern.assistantSetting() to kern.assistantState(ort.ordnerId, ort.threadId)
                     }
                 source = chosen
                 val known =
-                    when (val stand = lage.zusammenfassung) {
-                        is Assistentstand.Zusammenfassung -> Summary.Done(stand.text, origin(chosen).orEmpty())
-                        is Assistentstand.Fehler -> Summary.Failed(stand.meldung, toSettings = false)
+                    when (val stand = lage.summary) {
+                        is AssistantResult.Summary -> Summary.Done(stand.text, origin(chosen).orEmpty())
+                        is AssistantResult.CoreException -> Summary.Failed(stand.message, toSettings = false)
                         else -> null
                     }
                 stateFlow.update { state ->
                     state.copy(available = origin(chosen) != null, shown = state.shown ?: known)
                 }
-            } catch (_: Assistentfehler) {
+            } catch (_: AssistantException) {
                 // Without a readable setting there is no button; the conversation reads as before.
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Likewise.
             }
         }
@@ -102,14 +102,14 @@ class SummaryViewModel(
 
     fun summarize() {
         val from = origin(source) ?: return
-        stateFlow.update { it.copy(shown = Summary.Running(from, source is Assistentquelle.Ollama)) }
+        stateFlow.update { it.copy(shown = Summary.Running(from, source is AssistantSource.Ollama)) }
         viewModelScope.launch {
             val shown =
                 try {
-                    Summary.Done(quelle.kern().assistentZusammenfassen(ort.ordnerId, ort.threadId), from)
-                } catch (fehler: Assistentfehler) {
+                    Summary.Done(quelle.kern().assistantSummarize(ort.ordnerId, ort.threadId), from)
+                } catch (fehler: AssistantException) {
                     display(fehler, errorText)
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     Summary.Failed(fehler.alsMeldung(), toSettings = false)
                 }
             stateFlow.update { it.copy(shown = shown) }
@@ -122,10 +122,10 @@ class SummaryViewModel(
         viewModelScope.launch {
             try {
                 val kern = quelle.kern()
-                withContext(io) { kern.assistentLageVergessen(ort.ordnerId, ort.threadId) }
-            } catch (_: Assistentfehler) {
+                withContext(io) { kern.assistantForgetState(ort.ordnerId, ort.threadId) }
+            } catch (_: AssistantException) {
                 // Then it comes back when the conversation opens again; nothing is lost.
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Likewise.
             }
         }
@@ -138,38 +138,38 @@ class SummaryViewModel(
  * here only what a person can do is added (as the desktop's `fehler_anzeige`).
  */
 internal fun display(
-    fehler: Assistentfehler,
-    errorText: (Assistentfehler) -> String,
+    fehler: AssistantException,
+    errorText: (AssistantException) -> String,
 ): Summary =
     when (fehler) {
-        is Assistentfehler.KeineEinwilligung -> {
+        is AssistantException.NoConsent -> {
             Summary.Hint("Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.")
         }
 
-        is Assistentfehler.KeinSchluessel -> {
+        is AssistantException.MissingKey -> {
             Summary.Failed("Für Claude ist noch kein API-Schlüssel hinterlegt.", toSettings = true)
         }
 
-        is Assistentfehler.SchluesselAbgelehnt -> {
+        is AssistantException.KeyRejected -> {
             Summary.Failed(
                 "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen.",
                 toSettings = true,
             )
         }
 
-        is Assistentfehler.ZuVieleAnfragen -> {
+        is AssistantException.TooManyRequests -> {
             Summary.Failed(
-                fehler.erneutInS?.let { "Zu viele Anfragen an das Modell. Bitte in etwa $it Sekunden noch einmal." }
+                fehler.retryInS?.let { "Zu viele Anfragen an das Modell. Bitte in etwa $it Sekunden noch einmal." }
                     ?: errorText(fehler),
                 toSettings = false,
             )
         }
 
-        is Assistentfehler.Aus,
-        is Assistentfehler.ModellNichtGefunden,
-        is Assistentfehler.OllamaNichtErreichbar,
-        is Assistentfehler.ModellNichtGeladen,
-        is Assistentfehler.AdresseUngueltig,
+        is AssistantException.Off,
+        is AssistantException.ModelNotFound,
+        is AssistantException.OllamaUnreachable,
+        is AssistantException.ModelNotLoaded,
+        is AssistantException.InvalidAddress,
         -> {
             Summary.Failed(errorText(fehler), toSettings = true)
         }

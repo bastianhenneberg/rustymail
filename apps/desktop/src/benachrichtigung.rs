@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mail_core::NeueNachricht;
+use mail_core::NewMessage;
 
 /// Wie viele Nachrichten eine Sammelmeldung einzeln nennt.
 const HOECHSTENS_GENANNT: usize = 3;
@@ -40,7 +40,7 @@ const GEMERKT_HOECHSTENS: usize = 50;
 pub(crate) struct Gemeldet {
     pub(crate) konto_id: String,
     pub(crate) ordner_id: String,
-    pub(crate) nachrichten: Vec<NeueNachricht>,
+    pub(crate) nachrichten: Vec<NewMessage>,
 }
 
 /// Wartende und gezeigte Meldungen.
@@ -58,7 +58,7 @@ impl Postmeldungen {
         &mut self,
         konto_id: String,
         ordner_id: String,
-        nachrichten: Vec<NeueNachricht>,
+        nachrichten: Vec<NewMessage>,
     ) -> bool {
         let erste = self.wartend.is_empty();
         match self
@@ -151,21 +151,21 @@ impl Benachrichtigungen {
 /// Überschrift und Text. Eine Nachricht: Absender und Betreff. Mehrere:
 /// „3 neue Nachrichten“ und die ersten einzeln. `konto` nur, wenn es mehr
 /// als ein Konto gibt — sonst ist es überflüssig.
-pub(crate) fn meldung(konto: Option<&str>, neue: &[NeueNachricht]) -> (String, String) {
-    let betreff = |neu: &NeueNachricht| {
-        if neu.betreff.trim().is_empty() {
+pub(crate) fn meldung(konto: Option<&str>, neue: &[NewMessage]) -> (String, String) {
+    let betreff = |neu: &NewMessage| {
+        if neu.subject.trim().is_empty() {
             "(kein Betreff)".to_owned()
         } else {
-            neu.betreff.clone()
+            neu.subject.clone()
         }
     };
     let (mut ueberschrift, text) = match neue {
-        [eine] => (eine.von.clone(), betreff(eine)),
+        [eine] => (eine.from.clone(), betreff(eine)),
         _ => {
             let mut zeilen: Vec<String> = neue
                 .iter()
                 .take(HOECHSTENS_GENANNT)
-                .map(|neu| format!("{}: {}", neu.von, betreff(neu)))
+                .map(|neu| format!("{}: {}", neu.from, betreff(neu)))
                 .collect();
             if neue.len() > HOECHSTENS_GENANNT {
                 zeilen.push(format!("… und {} weitere", neue.len() - HOECHSTENS_GENANNT));
@@ -186,13 +186,13 @@ pub(crate) fn meldung(konto: Option<&str>, neue: &[NeueNachricht]) -> (String, S
 mod tests {
     use super::*;
 
-    fn neu(von: &str, betreff: &str) -> NeueNachricht {
-        NeueNachricht {
-            nachricht_id: format!("k1/INBOX/{betreff}"),
+    fn neu(von: &str, betreff: &str) -> NewMessage {
+        NewMessage {
+            local_id: format!("k1/INBOX/{betreff}"),
             thread_id: betreff.into(),
-            von: von.into(),
-            betreff: betreff.into(),
-            gesendet_am: 0,
+            from: von.into(),
+            subject: betreff.into(),
+            sent_at: 0,
         }
     }
 

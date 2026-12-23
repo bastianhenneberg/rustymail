@@ -16,7 +16,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import de.rustymail.kern.Inlinebild
+import de.rustymail.core.InlineImage
 import kotlin.math.roundToInt
 
 /** Die Aufzählungszeichen, je Ebene reihum. */
@@ -66,7 +66,7 @@ internal fun darstellen(
             Zeile(anfaenge[z], formtext.zeilenende(anfaenge[z]), vorher, schub)
         }
     absaetzeDarstellen(puffer, formtext, orte, stil)
-    val bilder = mutableListOf<Pair<Int, Inlinebild>>()
+    val bilder = mutableListOf<Pair<Int, InlineImage>>()
     for (z in 0 until zeilen) {
         val ort = orte[z]
         if (ort.markenlaenge > 0) {
@@ -88,7 +88,7 @@ private fun laeufeDarstellen(
     formtext: Formtext,
     ort: Zeile,
     stil: Feldstil,
-    bilder: MutableList<Pair<Int, Inlinebild>>,
+    bilder: MutableList<Pair<Int, InlineImage>>,
 ) {
     val ende = ort.ende
     val schub = ort.nachher
@@ -113,13 +113,13 @@ private fun laeufeDarstellen(
  * so groß wie die Datei ([masse]), höchstens so breit wie das Feld.
  */
 internal fun anzeigegroesse(
-    bild: Inlinebild,
+    bild: InlineImage,
     breiteDp: Float,
     masse: (String) -> Pair<Int, Int>?,
 ): Pair<Float, Float> {
-    val datei = if (bild.breite == 0u || bild.hoehe == 0u) masse(bild.contentId) else null
-    val breite = (datei?.first?.toFloat() ?: bild.breite.toFloat()).coerceAtLeast(1f)
-    val hoehe = (datei?.second?.toFloat() ?: bild.hoehe.toFloat()).coerceAtLeast(1f)
+    val datei = if (bild.width == 0u || bild.height == 0u) masse(bild.contentId) else null
+    val breite = (datei?.first?.toFloat() ?: bild.width.toFloat()).coerceAtLeast(1f)
+    val hoehe = (datei?.second?.toFloat() ?: bild.height.toFloat()).coerceAtLeast(1f)
     val hoechstens = (breiteDp - BILDRAND_DP).coerceAtLeast(BILD_MINDESTENS_DP)
     return if (breite > hoechstens) hoechstens to hoehe * hoechstens / breite else breite to hoehe
 }
@@ -134,7 +134,7 @@ private const val BILD_MINDESTENS_DP = 16f
  * unsichtbar; das Bild wird in diesen Platz gezeichnet.
  */
 private fun bildplatz(
-    bild: Inlinebild,
+    bild: InlineImage,
     stil: Feldstil,
 ): SpanStyle {
     val (breite, hoehe) = anzeigegroesse(bild, stil.breiteDp, stil.bildmasse)

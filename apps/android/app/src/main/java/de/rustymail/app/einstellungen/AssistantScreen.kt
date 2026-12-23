@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.kern.CLAUDE_MODELS
 import de.rustymail.app.kern.targetSentence
 import de.rustymail.app.ui.langeZeit
-import de.rustymail.kern.Assistentquelle
+import de.rustymail.core.AssistantSource
 
 /**
  * Where the assistant gets its suggestions, and which accounts it may read.
@@ -140,7 +140,7 @@ private fun ClaudeSection(
             enabled = key.isNotBlank(),
         ) { Text("Speichern") }
     }
-    targetSentence(Assistentquelle.Anthropic(state.claudeModel))?.let { Note(it) }
+    targetSentence(AssistantSource.Anthropic(state.claudeModel))?.let { Note(it) }
 }
 
 @Composable
@@ -169,9 +169,9 @@ private fun OllamaSection(
         ) { Text("Modelle abrufen") }
         if (state.fetchingModels) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
     }
-    val saved = (state.source as? Assistentquelle.Ollama)?.takeIf { it.adresse == state.ollamaAddress.trim() }
-    val models = state.ollamaModels.ifEmpty { listOfNotNull(saved?.modell) }
-    if (models.isNotEmpty()) ModelMenu(models, saved?.modell, actions::ollamaModel)
+    val saved = (state.source as? AssistantSource.Ollama)?.takeIf { it.address == state.ollamaAddress.trim() }
+    val models = state.ollamaModels.ifEmpty { listOfNotNull(saved?.model) }
+    if (models.isNotEmpty()) ModelMenu(models, saved?.model, actions::ollamaModel)
     saved?.let { targetSentence(it) }?.let { Note(it) }
 }
 
@@ -185,15 +185,15 @@ private fun Accounts(
         "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch " +
             "„Zusammenfassen“ drückst.",
     )
-    val off = state.source == Assistentquelle.Aus
+    val off = state.source == AssistantSource.Off
     state.accounts.forEach { account ->
         val since = state.consent[account.id]
         ListItem(
-            headlineContent = { Text(account.beschriftung) },
+            headlineContent = { Text(account.label) },
             supportingContent = {
                 Text(
                     listOfNotNull(
-                        account.adresse.takeIf { it != account.beschriftung },
+                        account.address.takeIf { it != account.label },
                         since?.let { "Eingeschaltet am ${langeZeit(it)}." },
                     ).joinToString("\n"),
                 )

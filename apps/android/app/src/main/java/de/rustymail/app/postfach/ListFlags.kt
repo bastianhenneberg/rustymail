@@ -2,9 +2,9 @@ package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.ThreadSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -37,21 +37,21 @@ class ListFlags(
     fun setSeen(
         threadIds: List<String>,
         seen: Boolean,
-    ) = change(threadIds, { it.copy(ungelesen = !seen) }) { kern, ordnerId, threadId ->
-        kern.gelesenSetzen(ordnerId, threadId, seen)
+    ) = change(threadIds, { it.copy(unread = !seen) }) { kern, ordnerId, threadId ->
+        kern.setSeen(ordnerId, threadId, seen)
     }
 
     fun setFlagged(
         threadIds: List<String>,
         flagged: Boolean,
-    ) = change(threadIds, { it.copy(markiert = flagged) }) { kern, ordnerId, threadId ->
-        kern.markieren(ordnerId, threadId, flagged)
+    ) = change(threadIds, { it.copy(flagged = flagged) }) { kern, ordnerId, threadId ->
+        kern.setFlagged(ordnerId, threadId, flagged)
     }
 
     private fun change(
         threadIds: List<String>,
-        row: (ThreadZeile) -> ThreadZeile,
-        call: suspend (KernInterface, String, String) -> Unit,
+        row: (ThreadSummary) -> ThreadSummary,
+        call: suspend (CoreInterface, String, String) -> Unit,
     ) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
         if (threadIds.isEmpty()) return
@@ -66,12 +66,12 @@ class ListFlags(
             try {
                 val kern = quelle.kern()
                 threadIds.forEach { call(kern, ordnerId, it) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
             try {
                 neuLesen()
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }

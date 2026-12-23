@@ -1,8 +1,8 @@
 package de.rustymail.app.lesen
 
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.MessageInfo
 
 /** Was die Leseansicht tun kann. */
 interface GespraechAktionen :
@@ -11,8 +11,8 @@ interface GespraechAktionen :
     fun zurueck()
 
     fun schreiben(
-        art: Schreibart,
-        nachricht: NachrichtAnsicht,
+        art: ComposeKind,
+        nachricht: MessageInfo,
     )
 
     /** Auf- und zuklappen: Nachrichten, Bündel, Verlauf, Signatur. */
@@ -48,7 +48,7 @@ interface SummaryActions {
 
 /** What the attachments of an open message can do. */
 interface AttachmentActions {
-    fun openAttachment(anhang: AnhangAnsicht)
+    fun openAttachment(anhang: AttachmentInfo)
 
-    fun shareAttachment(anhang: AnhangAnsicht)
+    fun shareAttachment(anhang: AttachmentInfo)
 }

@@ -25,12 +25,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import de.rustymail.app.ui.Symbole
-import de.rustymail.kern.AnhangAnsicht
+import de.rustymail.core.AttachmentInfo
 
 /** The attachments below the header: tap opens, the arrow shares — as in Android's own mail apps. */
 @Composable
 internal fun Attachments(
-    anhaenge: List<AnhangAnsicht>,
+    anhaenge: List<AttachmentInfo>,
     actions: AttachmentActions,
     busy: String?,
 ) {
@@ -48,19 +48,19 @@ internal fun Attachments(
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text(
-                            anhang.dateiname,
+                            anhang.fileName,
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.MiddleEllipsis,
                         )
                         Text(
-                            groesse(anhang.groesse),
+                            groesse(anhang.size),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     IconButton(onClick = { actions.shareAttachment(anhang) }) {
-                        Icon(Icons.Filled.Share, contentDescription = "${anhang.dateiname} teilen")
+                        Icon(Icons.Filled.Share, contentDescription = "${anhang.fileName} teilen")
                     }
                 }
             }

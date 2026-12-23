@@ -41,8 +41,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import de.rustymail.app.ui.Hauptknopf
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Protokoll
+import de.rustymail.core.MailProtocol
+import de.rustymail.core.Provider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,21 +107,21 @@ fun EinrichtenScreen(
     }
 }
 
-internal val Anbieter.anzeigename: String
+internal val Provider.anzeigename: String
     get() =
         when (this) {
-            Anbieter.GOOGLE -> "Google"
-            Anbieter.MICROSOFT -> "Microsoft"
+            Provider.GOOGLE -> "Google"
+            Provider.MICROSOFT -> "Microsoft"
         }
 
 /** Google und Microsoft: Anmeldung im Browser, ohne Server und Passwort. */
 @Composable
 private fun AnbieterKnoepfe(
     gesperrt: Boolean,
-    gewaehlt: (Anbieter) -> Unit,
+    gewaehlt: (Provider) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (anbieter in listOf(Anbieter.GOOGLE, Anbieter.MICROSOFT)) {
+        for (anbieter in listOf(Provider.GOOGLE, Provider.MICROSOFT)) {
             OutlinedButton(
                 onClick = { gewaehlt(anbieter) },
                 enabled = !gesperrt,
@@ -136,7 +136,7 @@ private fun AnbieterKnoepfe(
 /** Solange die Anmeldeseite offen ist: was passiert, und der Weg zurück. */
 @Composable
 private fun ImBrowser(
-    anbieter: Anbieter,
+    anbieter: Provider,
     aktionen: EinrichtenAktionen,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,7 +187,7 @@ internal fun Kontofelder(
     aendern: ((Kontoformular) -> Kontoformular) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((protokoll, name) in listOf(Protokoll.IMAP to "IMAP und SMTP", Protokoll.JMAP to "JMAP")) {
+        for ((protokoll, name) in listOf(MailProtocol.IMAP to "IMAP und SMTP", MailProtocol.JMAP to "JMAP")) {
             FilterChip(
                 selected = formular.protokoll == protokoll,
                 onClick = { aendern { protokollWechseln(it, protokoll) } },
@@ -207,7 +207,7 @@ internal fun Kontofelder(
     Feld("Benutzername (leer: die Adresse)", formular.benutzer) { wert ->
         aendern { it.copy(benutzer = wert) }
     }
-    val jmap = formular.protokoll == Protokoll.JMAP
+    val jmap = formular.protokoll == MailProtocol.JMAP
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val server = if (jmap) "Server (JMAP)" else "Posteingang (IMAP)"
         Feld(server, formular.imapHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->

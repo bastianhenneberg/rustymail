@@ -7,8 +7,8 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.umziehen
 import de.rustymail.app.ui.wannLesbar
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -48,9 +48,9 @@ class Umzuege(
         val name =
             zustandFluss.value.ordner
                 .firstOrNull { it.id == nachOrdnerId }
-                ?.beschriftung ?: "anderswo"
+                ?.label ?: "anderswo"
         umziehenMit(threadIds) { kern, ordnerId ->
-            quittung(kern.gespraecheVerschieben(ordnerId, threadIds, nachOrdnerId), "verschoben nach $name")
+            quittung(kern.moveThreads(ordnerId, threadIds, nachOrdnerId), "verschoben nach $name")
         }
     }
 
@@ -60,7 +60,7 @@ class Umzuege(
     ) = umziehenMit(threadIds) { kern, ordnerId ->
         val jetzt = ZonedDateTime.now()
         val wann = wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
-        quittung(kern.schlummern(ordnerId, threadIds, bis), "schlummern bis $wann")
+        quittung(kern.snooze(ordnerId, threadIds, bis), "schlummern bis $wann")
     }
 
     /** „Rückgängig" in der Leiste: der Kern schiebt zurück, die Liste liest neu. */
@@ -69,7 +69,7 @@ class Umzuege(
         zustandFluss.update { it.copy(quittung = null) }
         bereich.launch {
             versuchen {
-                quelle.kern().verschiebenRueckgaengig(verschiebung)
+                quelle.kern().undoMove(verschiebung)
                 neuLesen()
             }
         }
@@ -84,7 +84,7 @@ class Umzuege(
         bereich.launch {
             versuchen {
                 val kern = quelle.kern()
-                schluessel.forEach { kern.entwurfVerwerfen(kern.entwurfOeffnen(ordnerId, it).id) }
+                schluessel.forEach { kern.discardDraft(kern.openDraft(ordnerId, it).id) }
                 val text = if (schluessel.size == 1) "Entwurf verworfen." else "${schluessel.size} Entwürfe verworfen."
                 zustandFluss.update { it.copy(meldung = text) }
             }
@@ -95,7 +95,7 @@ class Umzuege(
     /** Die Zeilen gehen sofort, der Kern erledigt den Rest; danach wird neu gelesen. */
     private fun umziehenMit(
         threadIds: List<String>,
-        umzug: suspend (KernInterface, String) -> Quittung,
+        umzug: suspend (CoreInterface, String) -> Quittung,
     ) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
         if (threadIds.isEmpty()) return
@@ -122,7 +122,7 @@ class Umzuege(
     private suspend fun versuchen(arbeit: suspend () -> Unit) {
         try {
             arbeit()
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
         }
     }

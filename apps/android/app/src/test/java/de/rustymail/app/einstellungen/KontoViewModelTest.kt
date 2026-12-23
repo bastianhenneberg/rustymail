@@ -7,22 +7,22 @@ import de.rustymail.app.SchreibhilfeAttrappe
 import de.rustymail.app.lauf
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Anmeldeart
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Kontoaenderung
-import de.rustymail.kern.Kontoeinstellungen
-import de.rustymail.kern.Kontoentwurf
-import de.rustymail.kern.Protokoll
-import de.rustymail.kern.Schreibdokument
-import de.rustymail.kern.Signatur
-import de.rustymail.kern.Signaturart
-import de.rustymail.kern.Verbindungsdaten
-import de.rustymail.kern.Verschluesselung
+import de.rustymail.core.AccountChange
+import de.rustymail.core.AccountSettings
+import de.rustymail.core.AuthMethod
+import de.rustymail.core.BlockKind
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.ConnectionSettings
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.DraftFile
+import de.rustymail.core.Health
+import de.rustymail.core.MailProtocol
+import de.rustymail.core.NewAccount
+import de.rustymail.core.Provider
+import de.rustymail.core.Signature
+import de.rustymail.core.SignatureKind
+import de.rustymail.core.TlsMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -33,124 +33,124 @@ import org.junit.Test
 class KontoViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
-    private val bearbeitet = mutableListOf<Kontoaenderung>()
+    private val bearbeitet = mutableListOf<AccountChange>()
     private val signaturen = mutableListOf<String?>()
     private val entfernt = mutableListOf<String>()
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun kontoEinstellungen(kontoId: String) =
-                Kontoeinstellungen(
-                    id = kontoId,
-                    beschriftung = "abgleich@localhost",
-                    adresse = "abgleich@localhost",
-                    absendername = null,
-                    protokoll = Protokoll.IMAP,
-                    verbindung =
-                        Verbindungsdaten(
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accountSettings(accountId: String) =
+                AccountSettings(
+                    id = accountId,
+                    label = "abgleich@localhost",
+                    address = "abgleich@localhost",
+                    senderName = null,
+                    protocol = MailProtocol.IMAP,
+                    connection =
+                        ConnectionSettings(
                             "10.0.2.2",
                             3993u,
                             "abgleich@localhost",
-                            Verschluesselung.TLS,
+                            TlsMode.TLS,
                             null,
-                            Anmeldeart.PASSWORT,
+                            AuthMethod.PASSWORD,
                             anbieter,
                             null,
                             null,
                         ),
-                    signatur = null,
+                    signature = null,
                 )
 
-            override suspend fun entwurfPruefen(
-                entwurf: Kontoentwurf,
-                kontoId: String?,
-            ): Gesundheit {
-                geprueft += entwurf to kontoId
+            override suspend fun checkDraft(
+                draft: NewAccount,
+                accountId: String?,
+            ): Health {
+                geprueft += draft to accountId
                 return befund
             }
 
-            override suspend fun verbindungPruefen(kontoId: String): Gesundheit {
-                zugangGeprueft += kontoId
+            override suspend fun checkConnection(accountId: String): Health {
+                zugangGeprueft += accountId
                 return befund
             }
 
-            override suspend fun kontoBearbeiten(
-                kontoId: String,
-                aenderung: Kontoaenderung,
+            override suspend fun editAccount(
+                accountId: String,
+                change: AccountChange,
             ) {
-                bearbeitet += aenderung
+                bearbeitet += change
             }
 
-            override suspend fun signaturSetzen(
-                kontoId: String,
-                signatur: String?,
+            override suspend fun setSignature(
+                accountId: String,
+                signature: String?,
             ) {
-                signaturen += signatur
+                signaturen += signature
             }
 
-            override suspend fun kontoEntfernen(kontoId: String) {
-                entfernt += kontoId
+            override suspend fun removeAccount(accountId: String) {
+                entfernt += accountId
             }
 
-            override suspend fun signatur(kontoId: String) = htmlStand
+            override suspend fun signature(accountId: String) = htmlStand
 
-            override suspend fun signaturArtSetzen(
-                kontoId: String,
-                art: Signaturart,
-            ): Signatur {
-                arten += art
-                return htmlStand.copy(art = art)
+            override suspend fun setSignatureKind(
+                accountId: String,
+                kind: SignatureKind,
+            ): Signature {
+                arten += kind
+                return htmlStand.copy(kind = kind)
             }
 
-            override suspend fun signaturDokumentSetzen(
-                kontoId: String,
-                dokument: Schreibdokument,
-                bilder: List<Bild>,
-            ): Signatur {
-                dokumente += dokument
-                abgelegt += bilder
-                return htmlStand.copy(art = Signaturart.HTML)
+            override suspend fun setSignatureDocument(
+                accountId: String,
+                document: ComposeDocument,
+                images: List<ComposeImage>,
+            ): Signature {
+                dokumente += document
+                abgelegt += images
+                return htmlStand.copy(kind = SignatureKind.HTML)
             }
 
-            override suspend fun schreibweise(kontoId: String) = formatiert
+            override suspend fun composeFormat(accountId: String) = formatiert
 
-            override suspend fun schreibweiseSetzen(
-                kontoId: String,
-                formatiert: Boolean,
+            override suspend fun setComposeFormat(
+                accountId: String,
+                formatted: Boolean,
             ) {
-                schreibweisen += formatiert
+                schreibweisen += formatted
             }
 
-            override suspend fun signaturBilderUebernehmen(kontoId: String): Signatur {
+            override suspend fun adoptSignatureImages(accountId: String): Signature {
                 htmlStand =
                     htmlStand.copy(
                         html = htmlStand.html?.replace("https://logo.example/a.png", "cid:signatur.1@rustymail"),
-                        fremdeBilder = 0u,
-                        hinweise = emptyList(),
+                        remoteImages = 0u,
+                        hints = emptyList(),
                     )
                 return htmlStand
             }
         }
 
-    private val geprueft = mutableListOf<Pair<Kontoentwurf, String?>>()
+    private val geprueft = mutableListOf<Pair<NewAccount, String?>>()
     private val zugangGeprueft = mutableListOf<String>()
-    private var befund: Gesundheit = Gesundheit.Gut
-    private var anbieter: Anbieter? = null
-    private val arten = mutableListOf<Signaturart>()
-    private val dokumente = mutableListOf<Schreibdokument>()
-    private val abgelegt = mutableListOf<Bild>()
+    private var befund: Health = Health.Good
+    private var anbieter: Provider? = null
+    private val arten = mutableListOf<SignatureKind>()
+    private val dokumente = mutableListOf<ComposeDocument>()
+    private val abgelegt = mutableListOf<ComposeImage>()
     private val schreibweisen = mutableListOf<Boolean>()
     private var formatiert = true
     private val hilfe = SchreibhilfeAttrappe()
     private var htmlStand =
-        Signatur(
-            art = Signaturart.TEXT,
+        Signature(
+            kind = SignatureKind.TEXT,
             text = null,
             html = null,
-            bilder = emptyList(),
-            textfassung = "",
-            fremdeBilder = 0u,
-            hinweise = emptyList(),
+            images = emptyList(),
+            textVersion = "",
+            remoteImages = 0u,
+            hints = emptyList(),
         )
 
     /** Importiertes HTML steht bereinigt im Editor, gespeichert wird das Dokument samt neuer Bilder. */
@@ -159,17 +159,17 @@ class KontoViewModelTest {
         runTest(haupt.dispatcher) {
             val konto = KontoViewModel(quelle(kern), "k1", hilfe)
             testScheduler.advanceUntilIdle()
-            assertEquals(Signaturart.TEXT, konto.zustand.value.signaturart)
+            assertEquals(SignatureKind.TEXT, konto.zustand.value.signaturart)
             konto.htmlImportieren("<p><b>Lena</b> Sommer</p><table><tr><td>Logo</td></tr></table><script>x()</script>")
             var stand = konto.zustand.value
-            assertEquals(Signaturart.HTML, stand.signaturart)
+            assertEquals(SignatureKind.HTML, stand.signaturart)
             assertEquals(listOf("Beim Bereinigen entfernt: Skripte."), stand.hinweise)
             val editor = stand.editor!!
             val dokument = editor.dokument()
-            assertEquals(listOf(lauf("Lena").copy(fett = true), lauf(" Sommer")), dokument.bloecke[0].laeufe)
-            assertTrue("die Tabelle bleibt bewahrt", dokument.bloecke[1].art is Blockart.Bewahrt)
+            assertEquals(listOf(lauf("Lena").copy(bold = true), lauf(" Sommer")), dokument.blocks[0].runs)
+            assertTrue("die Tabelle bleibt bewahrt", dokument.blocks[1].kind is BlockKind.Preserved)
 
-            konto.bildEinfuegen(Datei("logo.png", "image/png", byteArrayOf(1, 2, 3)))
+            konto.bildEinfuegen(DraftFile("logo.png", "image/png", byteArrayOf(1, 2, 3)))
             konto.formatiertWaehlen(false)
             konto.speichern()
             testScheduler.advanceUntilIdle()
@@ -179,14 +179,14 @@ class KontoViewModelTest {
             assertEquals(
                 "das Bild steht im Dokument",
                 "bild.logo.png@rustymail",
-                gespeichert.bloecke
-                    .flatMap { it.laeufe }
-                    .firstNotNullOf { it.bild }
+                gespeichert.blocks
+                    .flatMap { it.runs }
+                    .firstNotNullOf { it.image }
                     .contentId,
             )
-            assertEquals(listOf("logo.png"), abgelegt.map { it.dateiname })
+            assertEquals(listOf("logo.png"), abgelegt.map { it.fileName })
             assertEquals(listOf(false), schreibweisen)
-            assertEquals("die Art geht über das Dokument, nicht als TEXT", emptyList<Signaturart>(), arten)
+            assertEquals("die Art geht über das Dokument, nicht als TEXT", emptyList<SignatureKind>(), arten)
         }
 
     /** Fremde Bilder zeigt der Editor nicht; „Bilder übernehmen“ holt sie und lädt die Signatur neu. */
@@ -195,9 +195,9 @@ class KontoViewModelTest {
         runTest(haupt.dispatcher) {
             htmlStand =
                 htmlStand.copy(
-                    art = Signaturart.HTML,
+                    kind = SignatureKind.HTML,
                     html = "<p>Lena</p><img src=\"https://logo.example/a.png\">",
-                    fremdeBilder = 1u,
+                    remoteImages = 1u,
                 )
             val konto = KontoViewModel(quelle(kern), "k1", hilfe)
             testScheduler.advanceUntilIdle()
@@ -205,12 +205,12 @@ class KontoViewModelTest {
             assertEquals(
                 1u,
                 konto.zustand.value.htmlSignatur
-                    ?.fremdeBilder,
+                    ?.remoteImages,
             )
             konto.bilderUebernehmen()
             testScheduler.advanceUntilIdle()
             val stand = konto.zustand.value
-            assertEquals(0u, stand.htmlSignatur?.fremdeBilder)
+            assertEquals(0u, stand.htmlSignatur?.remoteImages)
             assertTrue("neu geladen", stand.editor !== vorher)
         }
 
@@ -230,11 +230,11 @@ class KontoViewModelTest {
         runTest(haupt.dispatcher) {
             val konto = KontoViewModel(quelle(kern), "k1", hilfe)
             testScheduler.advanceUntilIdle()
-            konto.signaturartWaehlen(Signaturart.TEXT)
+            konto.signaturartWaehlen(SignatureKind.TEXT)
             konto.speichern()
             testScheduler.advanceUntilIdle()
-            assertEquals(listOf(Signaturart.TEXT), arten)
-            assertEquals(emptyList<Schreibdokument>(), dokumente)
+            assertEquals(listOf(SignatureKind.TEXT), arten)
+            assertEquals(emptyList<ComposeDocument>(), dokumente)
             assertEquals(listOf(true), schreibweisen)
         }
 
@@ -248,9 +248,9 @@ class KontoViewModelTest {
             konto.aendern { it.copy(absendername = "Lena Sommer") }
             konto.speichern()
             testScheduler.advanceUntilIdle()
-            assertEquals("Testkonto", bearbeitet.single().beschriftung)
-            assertEquals("Lena Sommer", bearbeitet.single().absendername)
-            assertEquals(null, bearbeitet.single().geheimnis)
+            assertEquals("Testkonto", bearbeitet.single().label)
+            assertEquals("Lena Sommer", bearbeitet.single().senderName)
+            assertEquals(null, bearbeitet.single().secret)
             assertEquals(listOf<String?>("Viele Grüße\nLena"), signaturen)
             assertEquals(Fertig.GESPEICHERT, konto.zustand.value.fertig)
         }
@@ -265,13 +265,13 @@ class KontoViewModelTest {
             konto.pruefen()
             testScheduler.advanceUntilIdle()
             val (entwurf, kontoId) = geprueft.single()
-            assertEquals("neu.example", entwurf.verbindung.host)
-            assertEquals("leer heisst: das gespeicherte Passwort", "", entwurf.geheimnis)
+            assertEquals("neu.example", entwurf.connection.host)
+            assertEquals("leer heisst: das gespeicherte Passwort", "", entwurf.secret)
             assertEquals("k1", kontoId)
             val stand = konto.zustand.value
             assertEquals(Pruefung(true, "Anmeldung klappt: Posteingang und Postausgang."), stand.pruefung)
             assertEquals(false, stand.prueft)
-            assertEquals(emptyList<Kontoaenderung>(), bearbeitet)
+            assertEquals(emptyList<AccountChange>(), bearbeitet)
             // Eine Änderung danach macht das Ergebnis ungültig.
             konto.aendern { it.copy(imapHost = "anders.example") }
             assertEquals(null, konto.zustand.value.pruefung)
@@ -280,7 +280,7 @@ class KontoViewModelTest {
     @Test
     fun ein_fehlschlag_nennt_den_grund() =
         runTest(haupt.dispatcher) {
-            befund = Gesundheit.Kaputt("Passwort abgelehnt")
+            befund = Health.Broken("Passwort abgelehnt")
             val konto = KontoViewModel(quelle(kern), "k1", hilfe)
             testScheduler.advanceUntilIdle()
             konto.pruefen()
@@ -305,8 +305,8 @@ class KontoViewModelTest {
     @Test
     fun ein_browserkonto_prueft_den_gespeicherten_zugang() =
         runTest(haupt.dispatcher) {
-            anbieter = Anbieter.GOOGLE
-            befund = Gesundheit.AnmeldungNoetig("Bitte neu anmelden")
+            anbieter = Provider.GOOGLE
+            befund = Health.LoginRequired("Bitte neu anmelden")
             val konto = KontoViewModel(quelle(kern), "k1", hilfe)
             testScheduler.advanceUntilIdle()
             konto.pruefen()

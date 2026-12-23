@@ -7,7 +7,7 @@ import Foundation
 /// Die Regeln hier sind dieselben wie in der Android-App
 /// (`EinrichtenViewModel.kt`, `Leseverschluesselung.kt`) und auf dem Desktop.
 struct Kontoformular: Equatable, Sendable {
-    var protokoll: Protokoll = .imap
+    var protokoll: MailProtocol = .imap
     var adresse = ""
     var absendername = ""
     var passwort = ""
@@ -55,45 +55,45 @@ private func domain(_ adresse: String) -> String {
 }
 
 /// Das Formular als Entwurf für den Kern, oder `Fehler.Eingabe` mit dem Grund.
-func entwurf(aus formular: Kontoformular) throws -> Kontoentwurf {
-    if let grund = mangel(formular, passwortNoetig: true) { throw Fehler.Eingabe(grund: grund) }
+func entwurf(aus formular: Kontoformular) throws -> NewAccount {
+    if let grund = mangel(formular, passwortNoetig: true) { throw CoreError.InvalidInput(reason: grund) }
     let adresse = formular.adresse.trimmingCharacters(in: .whitespaces)
-    return Kontoentwurf(
-        beschriftung: adresse,
-        adresse: adresse,
-        absendername: leerAlsNil(formular.absendername),
-        protokoll: formular.protokoll,
-        verbindung: try verbindung(formular, anmeldeart: .passwort),
-        geheimnis: formular.passwort
+    return NewAccount(
+        label: adresse,
+        address: adresse,
+        senderName: leerAlsNil(formular.absendername),
+        protocol: formular.protokoll,
+        connection: try verbindung(formular, anmeldeart: .password),
+        secret: formular.passwort
     )
 }
 
 /// Die Änderung an einem bestehenden Konto. Ein leeres Passwort lässt das
 /// gespeicherte stehen; die Anmeldeart bleibt die des Kontos.
-func aenderung(aus formular: Kontoformular, beschriftung: String, anmeldeart: Anmeldeart) throws -> Kontoaenderung {
-    if let grund = mangel(formular, passwortNoetig: false) { throw Fehler.Eingabe(grund: grund) }
-    return Kontoaenderung(
-        beschriftung: beschriftung.trimmingCharacters(in: .whitespaces),
-        adresse: formular.adresse.trimmingCharacters(in: .whitespaces),
-        absendername: leerAlsNil(formular.absendername),
-        protokoll: formular.protokoll,
-        verbindung: try verbindung(formular, anmeldeart: anmeldeart),
-        geheimnis: formular.passwort.isEmpty ? nil : formular.passwort
+func aenderung(aus formular: Kontoformular, beschriftung: String, anmeldeart: AuthMethod) throws -> AccountChange {
+    if let grund = mangel(formular, passwortNoetig: false) { throw CoreError.InvalidInput(reason: grund) }
+    return AccountChange(
+        label: beschriftung.trimmingCharacters(in: .whitespaces),
+        address: formular.adresse.trimmingCharacters(in: .whitespaces),
+        senderName: leerAlsNil(formular.absendername),
+        protocol: formular.protokoll,
+        connection: try verbindung(formular, anmeldeart: anmeldeart),
+        secret: formular.passwort.isEmpty ? nil : formular.passwort
     )
 }
 
 /// Das Formular aus den Einstellungen eines Kontos — ohne Passwort, das bleibt im Tresor.
-func formular(aus einstellungen: Kontoeinstellungen) -> Kontoformular {
-    let verbindung = einstellungen.verbindung
+func formular(aus einstellungen: AccountSettings) -> Kontoformular {
+    let verbindung = einstellungen.connection
     return Kontoformular(
-        protokoll: einstellungen.protokoll,
-        adresse: einstellungen.adresse,
-        absendername: einstellungen.absendername ?? "",
+        protokoll: einstellungen.protocol,
+        adresse: einstellungen.address,
+        absendername: einstellungen.senderName ?? "",
         passwort: "",
-        benutzer: verbindung.benutzer == einstellungen.adresse ? "" : verbindung.benutzer,
+        benutzer: verbindung.username == einstellungen.address ? "" : verbindung.username,
         imapHost: verbindung.host,
         imapPort: String(verbindung.port),
-        starttls: verbindung.verschluesselung == .starttls,
+        starttls: verbindung.tlsMode == .starttls,
         smtpHost: verbindung.smtpHost ?? "",
         smtpPort: String(verbindung.smtpPort ?? smtpsPort)
     )
@@ -103,7 +103,7 @@ func formular(aus einstellungen: Kontoeinstellungen) -> Kontoformular {
 /// niemand einen eigenen eingetragen hat: 993 und 443. Ebenso die Vorbelegung
 /// `imap.<domain>`: Sie geht beim Wechsel zu JMAP und kommt beim Wechsel
 /// zurück in ein leeres Feld wieder.
-func protokollWechseln(_ formular: Kontoformular, zu protokoll: Protokoll) -> Kontoformular {
+func protokollWechseln(_ formular: Kontoformular, zu protokoll: MailProtocol) -> Kontoformular {
     let alt = String(vorgabeport(formular.protokoll))
     let leerOderAlt = formular.imapPort.trimmingCharacters(in: .whitespaces).isEmpty || formular.imapPort == alt
     let vorbelegt = domain(formular.adresse).isEmpty ? "" : "imap.\(domain(formular.adresse))"
@@ -129,24 +129,24 @@ func leseverschluesselungWaehlen(_ formular: Kontoformular, starttls: Bool) -> K
     return ergebnis
 }
 
-private func vorgabeport(_ protokoll: Protokoll) -> Int {
+private func vorgabeport(_ protokoll: MailProtocol) -> Int {
     protokoll == .jmap ? jmapPort : imapsPort
 }
 
-private func verbindung(_ formular: Kontoformular, anmeldeart: Anmeldeart) throws -> Verbindungsdaten {
+private func verbindung(_ formular: Kontoformular, anmeldeart: AuthMethod) throws -> ConnectionSettings {
     let jmap = formular.protokoll == .jmap
     let benutzer = formular.benutzer.trimmingCharacters(in: .whitespaces)
     let lesePort = try port(formular.imapPort, jmap ? "Server" : "Posteingang")
     var sendePort: UInt16?
     if !jmap { sendePort = try port(formular.smtpPort, "Postausgang") }
-    return Verbindungsdaten(
+    return ConnectionSettings(
         host: formular.imapHost.trimmingCharacters(in: .whitespaces),
         port: lesePort,
-        benutzer: benutzer.isEmpty ? formular.adresse.trimmingCharacters(in: .whitespaces) : benutzer,
-        verschluesselung: !jmap && formular.starttls ? .starttls : .tls,
-        jmapSitzung: nil,
-        anmeldeart: anmeldeart,
-        anbieter: nil,
+        username: benutzer.isEmpty ? formular.adresse.trimmingCharacters(in: .whitespaces) : benutzer,
+        tlsMode: !jmap && formular.starttls ? .starttls : .tls,
+        jmapSession: nil,
+        authMethod: anmeldeart,
+        provider: nil,
         // JMAP sendet über HTTP: Ein SMTP-Feld würde nur mitgespeichert, nie benutzt.
         smtpHost: jmap ? nil : leerAlsNil(formular.smtpHost),
         smtpPort: sendePort
@@ -163,7 +163,7 @@ private func mangel(_ formular: Kontoformular, passwortNoetig: Bool) -> String? 
 
 private func port(_ text: String, _ wofuer: String) throws -> UInt16 {
     guard let zahl = UInt16(text.trimmingCharacters(in: .whitespaces)), zahl > 0 else {
-        throw Fehler.Eingabe(grund: "Der Port für den \(wofuer) ist keine Zahl zwischen 1 und 65535.")
+        throw CoreError.InvalidInput(reason: "Der Port für den \(wofuer) ist keine Zahl zwischen 1 und 65535.")
     }
     return zahl
 }

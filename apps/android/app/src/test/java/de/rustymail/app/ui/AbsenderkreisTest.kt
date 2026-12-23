@@ -9,7 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import de.rustymail.kern.Absenderbild
+import de.rustymail.core.SenderAvatar
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +32,7 @@ class AbsenderkreisTest {
         compose.setContent {
             MaterialTheme {
                 Row {
-                    Absenderkreis(Absenderbild("LS", 0x007CB7u, 0xFFFFFFu))
+                    Absenderkreis(SenderAvatar("LS", 0x007CB7u, 0xFFFFFFu))
                     Absenderkreis(null)
                     Absenderkreis(null, gewaehlt = true)
                     Text("Lena Sommer")

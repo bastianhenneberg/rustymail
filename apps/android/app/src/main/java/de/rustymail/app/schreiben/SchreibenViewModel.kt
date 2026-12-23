@@ -7,16 +7,16 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.navigation.Schreibauftrag
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Schreibart
-import de.rustymail.kern.Schreibdokument
-import de.rustymail.kern.Signatur
-import de.rustymail.kern.Signaturart
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.DraftContent
+import de.rustymail.core.DraftFile
+import de.rustymail.core.Signature
+import de.rustymail.core.SignatureKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 
 data class SchreibenZustand(
     /** `null`, solange Vorlage oder Entwurf noch kommen. */
-    val inhalt: Entwurfsinhalt? = null,
+    val inhalt: DraftContent? = null,
     val laeuft: Boolean = false,
     val meldung: String? = null,
     /** Ein früherer Versand brach ab; die Person entscheidet (Zeitpunkt in ms). */
@@ -46,7 +46,7 @@ data class SchreibenZustand(
      * mitgeht, sagt [Entwurfsinhalt.mitSignatur]. Eine Klartext-Signatur
      * steht im Text und braucht das nicht.
      */
-    val signatur: Signatur? = null,
+    val signatur: Signature? = null,
     /**
      * Formatiert geschrieben: der Editor. `null` heisst „Nur Text“ — dann
      * gilt [Entwurfsinhalt.text] aus dem einfachen Textfeld.
@@ -55,7 +55,7 @@ data class SchreibenZustand(
     /** Beim Wechsel zu „Nur Text“ ginge Formatierung verloren: erst fragen. */
     val nurTextFragen: Boolean = false,
     /** What goes with the mail, as the core holds it for the draft. */
-    val attachments: List<AnhangAnsicht> = emptyList(),
+    val attachments: List<AttachmentInfo> = emptyList(),
 )
 
 /**
@@ -81,7 +81,7 @@ class SchreibenViewModel(
 
     private var entwurfId: String? = null
     private var stand = 0L
-    private var gesichert: Entwurfsinhalt? = null
+    private var gesichert: DraftContent? = null
     private var sichernPlan: Job? = null
     private val sichernSperre = Mutex()
 
@@ -91,62 +91,62 @@ class SchreibenViewModel(
                 val kern = quelle.kern()
                 when (auftrag) {
                     is Schreibauftrag.Vorlage -> {
-                        val vorlage = kern.schreibvorlage(auftrag.kontoId, auftrag.art, auftrag.bezugNachrichtId)
-                        entwurfId = vorlage.entwurfId
-                        val zitat = vorlage.zitat?.let { zitatEinleiten(vorlage.art, it) }
+                        val vorlage = kern.composeTemplate(auftrag.kontoId, auftrag.art, auftrag.bezugNachrichtId)
+                        entwurfId = vorlage.draftId
+                        val zitat = vorlage.quote?.let { zitatEinleiten(vorlage.kind, it) }
                         // Formatiert: das Original als Dokument, beim Antworten eine Zitatebene tiefer.
                         val dokument =
-                            if (!vorlage.formatiert) {
+                            if (!vorlage.formatted) {
                                 null
                             } else {
-                                vorlage.zitat?.let {
+                                vorlage.quote?.let {
                                     hilfe.zitatDokument(
-                                        antwort = vorlage.art != Schreibart.WEITERLEITEN,
-                                        signatur = vorlage.signatur,
-                                        einleitung = zitatKopf(vorlage.art, it),
-                                        original = it.dokument,
+                                        antwort = vorlage.kind != ComposeKind.FORWARD,
+                                        signatur = vorlage.signature,
+                                        einleitung = zitatKopf(vorlage.kind, it),
+                                        original = it.document,
                                     )
-                                } ?: hilfe.neuesDokument(vorlage.signatur)
+                                } ?: hilfe.neuesDokument(vorlage.signature)
                             }
                         zustandFluss.update {
                             it.copy(
                                 inhalt =
-                                    Entwurfsinhalt(
-                                        kontoId = vorlage.kontoId,
-                                        art = vorlage.art,
-                                        bezugNachrichtId = vorlage.bezugNachrichtId,
-                                        an = adressfeld(vorlage.an),
-                                        kopie = adressfeld(vorlage.kopie),
-                                        blindkopie = "",
-                                        betreff = vorlage.betreff,
-                                        text = vorbelegung(vorlage.signatur, zitat),
-                                        mitSignatur = vorlage.htmlSignatur,
-                                        dokument = null,
+                                    DraftContent(
+                                        accountId = vorlage.accountId,
+                                        kind = vorlage.kind,
+                                        referenceLocalId = vorlage.referenceLocalId,
+                                        to = adressfeld(vorlage.to),
+                                        cc = adressfeld(vorlage.cc),
+                                        bcc = "",
+                                        subject = vorlage.subject,
+                                        text = vorbelegung(vorlage.signature, zitat),
+                                        withSignature = vorlage.htmlSignature,
+                                        document = null,
                                     ),
                                 editor = dokument?.let { d -> neuerEditor(d, emptyList()) },
                             )
                         }
-                        if (vorlage.htmlSignatur) signaturLaden(kern, vorlage.kontoId)
+                        if (vorlage.htmlSignature) signaturLaden(kern, vorlage.accountId)
                     }
 
                     is Schreibauftrag.Entwurf -> {
-                        val entwurf = kern.entwurfOeffnen(auftrag.ordnerId, auftrag.schluessel)
+                        val entwurf = kern.openDraft(auftrag.ordnerId, auftrag.schluessel)
                         entwurfId = entwurf.id
-                        stand = entwurf.stand
-                        gesichert = entwurf.inhalt
+                        stand = entwurf.state
+                        gesichert = entwurf.content
                         zustandFluss.update {
                             it.copy(
-                                inhalt = entwurf.inhalt.copy(dokument = null),
-                                versandUnklarSeit = entwurf.versandUnklarSeit,
+                                inhalt = entwurf.content.copy(document = null),
+                                versandUnklarSeit = entwurf.sendingUnclearSince,
                                 fortgesetzt = true,
-                                attachments = entwurf.anhaenge,
-                                editor = entwurf.inhalt.dokument?.let { d -> neuerEditor(d, entwurf.bilder) },
+                                attachments = entwurf.attachments,
+                                editor = entwurf.content.document?.let { d -> neuerEditor(d, entwurf.images) },
                             )
                         }
-                        signaturLaden(kern, entwurf.inhalt.kontoId)
+                        signaturLaden(kern, entwurf.content.accountId)
                     }
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -154,27 +154,27 @@ class SchreibenViewModel(
 
     /** Ohne Signatur bleibt die Maske benutzbar: Die Vorschau fehlt dann, mehr nicht. */
     private suspend fun signaturLaden(
-        kern: KernInterface,
+        kern: CoreInterface,
         kontoId: String,
     ) {
         val signatur =
             try {
-                kern.signatur(kontoId)
-            } catch (_: Fehler) {
+                kern.signature(kontoId)
+            } catch (_: CoreException) {
                 return
             }
-        if (signatur.art == Signaturart.HTML && signatur.html != null) {
+        if (signatur.kind == SignatureKind.HTML && signatur.html != null) {
             zustandFluss.update { it.copy(signatur = signatur) }
         }
     }
 
     private fun neuerEditor(
-        dokument: Schreibdokument,
-        bilder: List<Bild>,
+        dokument: ComposeDocument,
+        bilder: List<ComposeImage>,
     ) = Schreibeditor(dokument, bilder, beiAenderung = ::spaeterSichern, verweisPruefen = hilfe::verweis)
 
     /** Kopffelder und, bei „Nur Text“, der Text. Der formatierte Text steht im Editor. */
-    fun aendern(aenderung: (Entwurfsinhalt) -> Entwurfsinhalt) {
+    fun aendern(aenderung: (DraftContent) -> DraftContent) {
         val inhalt = zustandFluss.value.inhalt ?: return
         zustandFluss.update { it.copy(inhalt = aenderung(inhalt), meldung = null) }
         spaeterSichern()
@@ -223,15 +223,15 @@ class SchreibenViewModel(
     fun htmlEinfuegen(html: String) {
         val editor = zustandFluss.value.editor ?: return
         val einfuegung = hilfe.einfuegen(html)
-        editor.einfuegen(einfuegung.dokument, einfuegung.bilder)
-        einfuegung.hinweise.firstOrNull()?.let { hinweis -> zustandFluss.update { it.copy(meldung = hinweis) } }
+        editor.einfuegen(einfuegung.document, einfuegung.images)
+        einfuegung.hints.firstOrNull()?.let { hinweis -> zustandFluss.update { it.copy(meldung = hinweis) } }
     }
 
-    fun bildEinfuegen(datei: Datei) {
+    fun bildEinfuegen(datei: DraftFile) {
         val editor = zustandFluss.value.editor ?: return
         try {
             editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
         }
     }
@@ -249,7 +249,7 @@ class SchreibenViewModel(
         val jetzt = zustandFluss.value
         val inhalt = jetzt.inhalt?.takeUnless { jetzt.laeuft }?.let(::vollstaendig) ?: return
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
-        if (inhalt.art != Schreibart.WEITERLEITEN && ohneEigenenText(inhalt.art, inhalt.text)) {
+        if (inhalt.kind != ComposeKind.FORWARD && ohneEigenenText(inhalt.kind, inhalt.text)) {
             zustandFluss.update { it.copy(meldung = "Die Nachricht ist leer.") }
             return
         }
@@ -259,11 +259,11 @@ class SchreibenViewModel(
             try {
                 // Gesendet wird, was gesichert ist — also erst sichern.
                 sichern(auchLeer = true)
-                quelle.kern().entwurfSenden(entwurfId ?: return@launch)
+                quelle.kern().sendDraft(entwurfId ?: return@launch)
                 zustandFluss.update { it.copy(laeuft = false, fertig = true, ergebnis = "Gesendet.") }
-            } catch (fehler: Fehler.VersandUnklar) {
-                zustandFluss.update { it.copy(laeuft = false, versandUnklarSeit = fehler.seit) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException.SendingUnclear) {
+                zustandFluss.update { it.copy(laeuft = false, versandUnklarSeit = fehler.since) }
+            } catch (fehler: CoreException) {
                 // Die Maske bleibt offen: Wer sie bei einer Ablehnung schliesst,
                 // verliert den Text.
                 zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
@@ -277,13 +277,13 @@ class SchreibenViewModel(
         zustandFluss.update { it.copy(versandUnklarSeit = null) }
         viewModelScope.launch {
             try {
-                quelle.kern().entwurfVersandKlaeren(id, gesendet)
+                quelle.kern().resolveDraftSubmission(id, gesendet)
                 if (gesendet) {
                     zustandFluss.update { it.copy(fertig = true, ergebnis = "Als gesendet behandelt.") }
                 } else {
                     senden()
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -296,12 +296,12 @@ class SchreibenViewModel(
             try {
                 // Einen Entwurf, den es noch nicht gibt, gibt es auch nicht zu verwerfen.
                 if (id != null && gesichert != null) {
-                    quelle.kern().entwurfVerwerfen(id)
-                    val kontoId = zustandFluss.value.inhalt?.kontoId
+                    quelle.kern().discardDraft(id)
+                    val kontoId = zustandFluss.value.inhalt?.accountId
                     if (kontoId != null) zumServer(kontoId)
                 }
                 zustandFluss.update { it.copy(fertig = true, ergebnis = "Verworfen.") }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -314,8 +314,8 @@ class SchreibenViewModel(
     private fun zumServer(kontoId: String) {
         nachher.launch {
             try {
-                quelle.kern().entwuerfeAbgleichen(kontoId)
-            } catch (_: Fehler) {
+                quelle.kern().syncDrafts(kontoId)
+            } catch (_: CoreException) {
                 // Ohne Netz: Der nächste Abgleich nimmt es mit.
             }
         }
@@ -328,23 +328,23 @@ class SchreibenViewModel(
      * saved draft, so the draft is saved first; over its limit (25 MB
      * together) nothing is attached and its sentence says why.
      */
-    fun attach(dateien: List<Datei>) {
+    fun attach(dateien: List<DraftFile>) {
         if (dateien.isEmpty()) return
         attachmentCall { kern, id ->
             sichern(auchLeer = true)
-            kern.entwurfAnhaengen(id, dateien)
+            kern.attachToDraft(id, dateien)
         }
     }
 
-    fun removeAttachment(anhangId: String) = attachmentCall { kern, id -> kern.entwurfAnhangEntfernen(id, anhangId) }
+    fun removeAttachment(anhangId: String) = attachmentCall { kern, id -> kern.removeDraftAttachment(id, anhangId) }
 
-    private fun attachmentCall(call: suspend (KernInterface, String) -> List<AnhangAnsicht>) {
+    private fun attachmentCall(call: suspend (CoreInterface, String) -> List<AttachmentInfo>) {
         val id = entwurfId ?: return
         viewModelScope.launch {
             try {
                 val attachments = call(quelle.kern(), id)
                 zustandFluss.update { it.copy(attachments = attachments) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -358,7 +358,7 @@ class SchreibenViewModel(
     private suspend fun sichernOderMelden() {
         try {
             sichern()
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(meldung = "Nicht gesichert: ${fehler.alsMeldung()}") }
         }
     }
@@ -374,7 +374,7 @@ class SchreibenViewModel(
             if (inhalt == null || id == null || !lohnt(inhalt, auchLeer)) return
             stand += 1
             val kern = quelle.kern()
-            val attachments = kern.entwurfSpeichern(id, stand, inhalt)
+            val attachments = kern.saveDraft(id, stand, inhalt)
             gesichert = inhalt
             // A forward brings the original's attachments with its first save.
             zustandFluss.update { it.copy(attachments = attachments) }
@@ -383,17 +383,17 @@ class SchreibenViewModel(
             val editor = zustandFluss.value.editor
             val neue = editor?.neueBilder().orEmpty()
             if (neue.isNotEmpty()) {
-                kern.entwurfBilderAblegen(id, neue)
+                kern.saveDraftImages(id, neue)
                 editor?.bilderAbgelegt(neue)
             }
         }
     }
 
     /** Der Inhalt samt Text und Dokument aus dem Editor — so, wie er gespeichert wird. */
-    private fun vollstaendig(inhalt: Entwurfsinhalt): Entwurfsinhalt {
-        val editor = zustandFluss.value.editor ?: return inhalt.copy(dokument = null)
+    private fun vollstaendig(inhalt: DraftContent): DraftContent {
+        val editor = zustandFluss.value.editor ?: return inhalt.copy(document = null)
         val dokument = editor.dokument()
-        return inhalt.copy(text = hilfe.alsText(dokument), dokument = dokument)
+        return inhalt.copy(text = hilfe.alsText(dokument), document = dokument)
     }
 
     /**
@@ -402,7 +402,7 @@ class SchreibenViewModel(
      * Signatur allein zählt nicht.
      */
     private fun lohnt(
-        inhalt: Entwurfsinhalt,
+        inhalt: DraftContent,
         auchLeer: Boolean,
     ): Boolean {
         val unberuehrt = gesichert == null && ohneInhalt(inhalt)

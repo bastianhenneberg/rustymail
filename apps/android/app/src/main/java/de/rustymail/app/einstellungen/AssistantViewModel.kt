@@ -6,12 +6,12 @@ import de.rustymail.app.kern.CLAUDE_MODELS
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.targetSentence
-import de.rustymail.kern.Assistentfehler
-import de.rustymail.kern.Assistentquelle
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.KontoAnsicht
-import de.rustymail.kern.assistantErrorText
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.AssistantException
+import de.rustymail.core.AssistantSource
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.assistantErrorText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +27,7 @@ enum class SourceChoice { OFF, CLAUDE, OLLAMA }
 data class AssistantState(
     val loaded: Boolean = false,
     /** What the core has stored. */
-    val source: Assistentquelle = Assistentquelle.Aus,
+    val source: AssistantSource = AssistantSource.Off,
     val choice: SourceChoice = SourceChoice.OFF,
     val claudeModel: String = CLAUDE_MODELS.first().first,
     /** Whether a key is in the vault. The key itself never comes back. */
@@ -37,7 +37,7 @@ data class AssistantState(
     val ollamaHint: String? = null,
     val ollamaModels: List<String> = emptyList(),
     val fetchingModels: Boolean = false,
-    val accounts: List<KontoAnsicht> = emptyList(),
+    val accounts: List<AccountInfo> = emptyList(),
     /** Since when (ms) each account's mails may go to the source; `null`: not. */
     val consent: Map<String, Long?> = emptyMap(),
     /** A sentence after an action: saved, or what went wrong. */
@@ -61,7 +61,7 @@ class AssistantViewModel(
     private val quelle: KernQuelle,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** The core's sentence for an error (`assistantErrorText`); tests run without the core. */
-    private val errorText: (Assistentfehler) -> String = ::assistantErrorText,
+    private val errorText: (AssistantException) -> String = ::assistantErrorText,
 ) : ViewModel() {
     private val stateFlow = MutableStateFlow(AssistantState())
     val state: StateFlow<AssistantState> = stateFlow.asStateFlow()
@@ -73,9 +73,9 @@ class AssistantViewModel(
     fun choose(choice: SourceChoice) {
         stateFlow.update { it.copy(choice = choice, feedback = null) }
         when (choice) {
-            SourceChoice.OFF -> save(Assistentquelle.Aus)
+            SourceChoice.OFF -> save(AssistantSource.Off)
 
-            SourceChoice.CLAUDE -> save(Assistentquelle.Anthropic(stateFlow.value.claudeModel))
+            SourceChoice.CLAUDE -> save(AssistantSource.Anthropic(stateFlow.value.claudeModel))
 
             // Saved once a model is chosen: Ollama without one cannot answer.
             SourceChoice.OLLAMA -> Unit
@@ -84,18 +84,18 @@ class AssistantViewModel(
 
     fun claudeModel(model: String) {
         stateFlow.update { it.copy(claudeModel = model) }
-        save(Assistentquelle.Anthropic(model))
+        save(AssistantSource.Anthropic(model))
     }
 
     fun storeKey(key: String) =
         call { kern ->
-            kern.assistentSchluesselSetzen(key)
+            kern.assistantSetKey(key)
             stateFlow.update { it.copy(keyStored = true, feedback = Feedback(true, "API-Schlüssel gespeichert.")) }
         }
 
     fun removeKey() =
         call { kern ->
-            kern.assistentSchluesselLoeschen()
+            kern.assistantDeleteKey()
             stateFlow.update { it.copy(keyStored = false, feedback = Feedback(true, "API-Schlüssel entfernt.")) }
         }
 
@@ -105,8 +105,8 @@ class AssistantViewModel(
         call { kern ->
             val checked =
                 try {
-                    kern.assistentOllamaPruefen(address).hinweis
-                } catch (_: Assistentfehler) {
+                    kern.assistantCheckOllama(address).hint
+                } catch (_: AssistantException) {
                     // Not an address yet; „Modelle abrufen“ says so.
                     null
                 }
@@ -119,7 +119,7 @@ class AssistantViewModel(
         val address = stateFlow.value.ollamaAddress
         stateFlow.update { it.copy(fetchingModels = true, feedback = null) }
         call(after = { stateFlow.update { it.copy(fetchingModels = false) } }) { kern ->
-            val models = kern.assistentOllamaModelle(address)
+            val models = kern.assistantOllamaModels(address)
             stateFlow.update {
                 it.copy(
                     ollamaModels = models,
@@ -129,23 +129,23 @@ class AssistantViewModel(
         }
     }
 
-    fun ollamaModel(model: String) = save(Assistentquelle.Ollama(stateFlow.value.ollamaAddress.trim(), model))
+    fun ollamaModel(model: String) = save(AssistantSource.Ollama(stateFlow.value.ollamaAddress.trim(), model))
 
     fun consent(
         kontoId: String,
         on: Boolean,
     ) = call { kern ->
-        val since = kern.assistentEinwilligen(kontoId, on)
+        val since = kern.assistantGrantConsent(kontoId, on)
         stateFlow.update { it.copy(consent = it.consent + (kontoId to since), feedback = null) }
     }
 
     /** Saves the source. Another target resets every account's consent in the core; then the page says so. */
-    private fun save(source: Assistentquelle) =
+    private fun save(source: AssistantSource) =
         call { kern ->
             val before =
                 stateFlow.value.consent.values
                     .any { it != null }
-            val saved = kern.assistentEinstellen(source)
+            val saved = kern.assistantConfigure(source)
             read(kern)
             val reset =
                 before &&
@@ -154,23 +154,23 @@ class AssistantViewModel(
             stateFlow.update { it.copy(feedback = Feedback(true, savedSentence(saved, reset))) }
         }
 
-    private suspend fun read(kern: KernInterface) {
-        val source = kern.assistentEinstellung()
-        val accounts = kern.konten()
-        val consent = accounts.associate { it.id to kern.assistentEinwilligung(it.id) }
-        val keyStored = kern.assistentSchluesselVorhanden()
+    private suspend fun read(kern: CoreInterface) {
+        val source = kern.assistantSetting()
+        val accounts = kern.accounts()
+        val consent = accounts.associate { it.id to kern.assistantConsent(it.id) }
+        val keyStored = kern.assistantHasKey()
         // The note on a stored address, as while typing.
-        val hint = (source as? Assistentquelle.Ollama)?.let { kern.assistentOllamaPruefen(it.adresse).hinweis }
+        val hint = (source as? AssistantSource.Ollama)?.let { kern.assistantCheckOllama(it.address).hint }
         stateFlow.update { state ->
             val withSource =
                 when (source) {
-                    is Assistentquelle.Anthropic -> {
+                    is AssistantSource.Anthropic -> {
                         state
-                            .copy(choice = SourceChoice.CLAUDE, claudeModel = source.modell)
+                            .copy(choice = SourceChoice.CLAUDE, claudeModel = source.model)
                     }
 
-                    is Assistentquelle.Ollama -> {
-                        state.copy(choice = SourceChoice.OLLAMA, ollamaAddress = source.adresse, ollamaHint = hint)
+                    is AssistantSource.Ollama -> {
+                        state.copy(choice = SourceChoice.OLLAMA, ollamaAddress = source.address, ollamaHint = hint)
                     }
 
                     // Ollama chosen but not saved yet stays chosen.
@@ -191,15 +191,15 @@ class AssistantViewModel(
     /** One call to the core on [io]; its error becomes the page's feedback. */
     private fun call(
         after: () -> Unit = {},
-        work: suspend (KernInterface) -> Unit,
+        work: suspend (CoreInterface) -> Unit,
     ) {
         viewModelScope.launch {
             try {
                 val kern = quelle.kern()
                 withContext(io) { work(kern) }
-            } catch (fehler: Assistentfehler) {
+            } catch (fehler: AssistantException) {
                 stateFlow.update { it.copy(feedback = Feedback(false, errorText(fehler))) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 stateFlow.update { it.copy(feedback = Feedback(false, fehler.alsMeldung())) }
             } finally {
                 after()
@@ -210,7 +210,7 @@ class AssistantViewModel(
 
 /** What stands below after saving a source. */
 internal fun savedSentence(
-    source: Assistentquelle,
+    source: AssistantSource,
     reset: Boolean,
 ): String {
     val sentence = targetSentence(source)?.let { "Gespeichert. $it" } ?: "Der Assistent ist aus."

@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import de.rustymail.kern.Absenderbild
+import de.rustymail.core.SenderAvatar
 
 /**
  * Der Kreis vor einer Mailzeile: die Initialen des Absenders, bei einer gewählten Zeile ein Haken.
@@ -30,7 +30,7 @@ import de.rustymail.kern.Absenderbild
  */
 @Composable
 internal fun Absenderkreis(
-    bild: Absenderbild?,
+    bild: SenderAvatar?,
     gewaehlt: Boolean = false,
     size: Dp = KREIS,
     ring: Color? = null,
@@ -39,7 +39,7 @@ internal fun Absenderkreis(
     val (grund, schrift) =
         when {
             gewaehlt -> farben.primary to farben.onPrimary
-            bild != null -> deckend(bild.farbe) to deckend(bild.schrift)
+            bild != null -> deckend(bild.color) to deckend(bild.font)
             else -> farben.surfaceVariant to farben.onSurfaceVariant
         }
     Box(
@@ -58,7 +58,7 @@ internal fun Absenderkreis(
             bild != null -> {
                 // In dp: Der Kreis wächst nicht mit der Schriftgröße des Systems.
                 val groesse = with(LocalDensity.current) { (size * INITIALEN).toSp() }
-                Text(bild.initialen, color = schrift, fontSize = groesse, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(bild.initials, color = schrift, fontSize = groesse, fontWeight = FontWeight.Medium, maxLines = 1)
             }
 
             else -> {

@@ -96,13 +96,12 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use farbschema::Farbschema;
-use mail_core::dokument::{Abschnitt, Block, Dokument};
+use mail_core::document::{Block, MailDocument, TextSection};
 use mail_core::{
-    Adresse, Anbieter, AnhangAnsicht, Anmeldeart, Datei, Einrichtung, Entwurfsinhalt, Ereignis,
-    EreignisHoerer, Gesundheit, Kern, KontoAnsicht, Kontoaenderung, Kontoeinstellungen,
-    Kontoentwurf, NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle, Protokoll, Schreibart,
-    Schreibvorlage, Suchergebnis, Suchtreffer, Textstueck, ThreadZeile, Tresor, Verbindungsdaten,
-    Verschluesselung,
+    AccountChange, AccountInfo, AccountSettings, Address, AttachmentInfo, AuthMethod, ComposeKind,
+    ComposeTemplate, ConnectionSettings, Core, CoreConfig, DraftContent, DraftFile, Event,
+    EventListener, FolderInfo, FolderRole, Health, Keyring, MailProtocol, MessageInfo, NewAccount,
+    Provider, SearchHit, SearchResult, TextPiece, ThreadSummary, TlsMode,
 };
 
 const DIENST: &str = "rustymail";
@@ -558,40 +557,40 @@ fn mac_menue(cx: &mut App) {
 struct Schluesselbund;
 
 #[cfg(not(windows))]
-impl Tresor for Schluesselbund {
-    fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
+impl Keyring for Schluesselbund {
+    fn read(&self, kennung: String) -> mail_core::Result<Option<String>> {
         match eintrag(&kennung)?.get_password() {
             Ok(geheimnis) => Ok(Some(geheimnis)),
             // „Nicht da" ist kein Fehler: Beim ersten Start ist nichts da.
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(fehler) => Err(mail_core::Fehler::Speicher {
-                grund: format!("Tresor nicht lesbar: {fehler}"),
+            Err(fehler) => Err(mail_core::CoreError::Store {
+                reason: format!("Tresor nicht lesbar: {fehler}"),
             }),
         }
     }
 
-    fn schreib(&self, kennung: String, geheimnis: String) -> mail_core::Ergebnis<()> {
+    fn write(&self, kennung: String, geheimnis: String) -> mail_core::Result<()> {
         eintrag(&kennung)?
             .set_password(&geheimnis)
-            .map_err(|fehler| mail_core::Fehler::Speicher {
-                grund: format!("Tresor nicht beschreibbar: {fehler}"),
+            .map_err(|fehler| mail_core::CoreError::Store {
+                reason: format!("Tresor nicht beschreibbar: {fehler}"),
             })
     }
 
-    fn loesche(&self, kennung: String) -> mail_core::Ergebnis<()> {
+    fn delete(&self, kennung: String) -> mail_core::Result<()> {
         match eintrag(&kennung)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(fehler) => Err(mail_core::Fehler::Speicher {
-                grund: format!("Tresoreintrag nicht löschbar: {fehler}"),
+            Err(fehler) => Err(mail_core::CoreError::Store {
+                reason: format!("Tresoreintrag nicht löschbar: {fehler}"),
             }),
         }
     }
 }
 
 #[cfg(not(windows))]
-fn eintrag(kennung: &str) -> mail_core::Ergebnis<keyring::Entry> {
-    keyring::Entry::new(DIENST, kennung).map_err(|fehler| mail_core::Fehler::Speicher {
-        grund: format!("kein Tresor erreichbar: {fehler}"),
+fn eintrag(kennung: &str) -> mail_core::Result<keyring::Entry> {
+    keyring::Entry::new(DIENST, kennung).map_err(|fehler| mail_core::CoreError::Store {
+        reason: format!("kein Tresor erreichbar: {fehler}"),
     })
 }
 
@@ -599,10 +598,10 @@ fn eintrag(kennung: &str) -> mail_core::Ergebnis<keyring::Entry> {
 /// GPUI will Änderungen am Zustand im eigenen Faden — also ein Kanal, den
 /// eine Aufgabe der Oberfläche ausliest (`Postfach::kern_meldet`), statt
 /// eines Zugriffs auf den Zustand von aussen.
-struct Kanalhoerer(tokio::sync::mpsc::UnboundedSender<Ereignis>);
+struct Kanalhoerer(tokio::sync::mpsc::UnboundedSender<Event>);
 
-impl EreignisHoerer for Kanalhoerer {
-    fn hoere(&self, ereignis: Ereignis) {
+impl EventListener for Kanalhoerer {
+    fn on_event(&self, ereignis: Event) {
         tracing::debug!(?ereignis, "Kern meldet");
         // Ist das Fenster zu, hört niemand mehr zu — kein Fehler.
         let _ = self.0.send(ereignis);
@@ -657,12 +656,7 @@ impl Felder {
         }
     }
 
-    fn lesen(
-        &self,
-        protokoll: Protokoll,
-        verschluesselung: Verschluesselung,
-        cx: &App,
-    ) -> Formular {
+    fn lesen(&self, protokoll: MailProtocol, verschluesselung: TlsMode, cx: &App) -> Formular {
         let wert = |feld: &Entity<InputState>| feld.read(cx).value().to_string();
         Formular {
             protokoll,
@@ -718,19 +712,19 @@ impl Felder {
     /// Mit dem gespeicherten Stand eines Kontos füllen. Das Passwort bleibt
     /// leer — der Kern gibt es nicht heraus, und leer heisst beim Speichern:
     /// unverändert.
-    fn fuellen(&self, konto: &Kontoeinstellungen, window: &mut Window, cx: &mut App) {
-        let verbindung = &konto.verbindung;
+    fn fuellen(&self, konto: &AccountSettings, window: &mut Window, cx: &mut App) {
+        let verbindung = &konto.connection;
         self.setzen(
             [
-                (&self.beschriftung, konto.beschriftung.clone()),
+                (&self.beschriftung, konto.label.clone()),
                 (
                     &self.absendername,
-                    konto.absendername.clone().unwrap_or_default(),
+                    konto.sender_name.clone().unwrap_or_default(),
                 ),
-                (&self.adresse, konto.adresse.clone()),
+                (&self.adresse, konto.address.clone()),
                 (&self.host, verbindung.host.clone()),
                 (&self.port, verbindung.port.to_string()),
-                (&self.benutzer, verbindung.benutzer.clone()),
+                (&self.benutzer, verbindung.username.clone()),
                 (&self.passwort, String::new()),
                 (
                     &self.smtp_host,
@@ -745,13 +739,13 @@ impl Felder {
                 ),
                 (
                     &self.jmap_sitzung,
-                    verbindung.jmap_sitzung.clone().unwrap_or_default(),
+                    verbindung.jmap_session.clone().unwrap_or_default(),
                 ),
             ],
             window,
             cx,
         );
-        let signatur = konto.signatur.clone().unwrap_or_default();
+        let signatur = konto.signature.clone().unwrap_or_default();
         self.signatur
             .update(cx, |feld, cx| feld.set_value(signatur, window, cx));
     }
@@ -760,9 +754,9 @@ impl Felder {
 /// Was im Formular steht, als Text. Getrennt von den Feldern, damit die
 /// Prüfung ohne Fenster auskommt.
 struct Formular {
-    protokoll: Protokoll,
+    protokoll: MailProtocol,
     /// Beim Lesen über IMAP; JMAP ist immer HTTPS.
-    verschluesselung: Verschluesselung,
+    verschluesselung: TlsMode,
     beschriftung: String,
     absendername: String,
     adresse: String,
@@ -777,14 +771,14 @@ struct Formular {
 
 impl Formular {
     /// Der Port, wenn das Feld leer ist: 993 für IMAP, 443 für JMAP.
-    fn vorgabeport(protokoll: Protokoll) -> u16 {
+    fn vorgabeport(protokoll: MailProtocol) -> u16 {
         match protokoll {
-            Protokoll::Imap => 993,
-            Protokoll::Jmap => 443,
+            MailProtocol::Imap => 993,
+            MailProtocol::Jmap => 443,
         }
     }
 
-    fn zu_entwurf(&self, anmeldeart: Anmeldeart) -> Result<Kontoentwurf, String> {
+    fn zu_entwurf(&self, anmeldeart: AuthMethod) -> Result<NewAccount, String> {
         let port: u16 = if self.port.trim().is_empty() {
             Self::vorgabeport(self.protokoll)
         } else {
@@ -808,33 +802,33 @@ impl Formular {
             return Err("Ohne Server geht es nicht.".to_owned());
         }
         let ohne_leere = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
-        let jmap = self.protokoll == Protokoll::Jmap;
+        let jmap = self.protokoll == MailProtocol::Jmap;
 
-        Ok(Kontoentwurf {
-            beschriftung: self.beschriftung.trim().to_owned(),
-            absendername: ohne_leere(&self.absendername),
-            adresse: self.adresse.trim().to_owned(),
-            protokoll: self.protokoll,
-            verbindung: Verbindungsdaten {
+        Ok(NewAccount {
+            label: self.beschriftung.trim().to_owned(),
+            sender_name: ohne_leere(&self.absendername),
+            address: self.adresse.trim().to_owned(),
+            protocol: self.protokoll,
+            connection: ConnectionSettings {
                 // Im Formular Passwort, ausser das Konto hatte schon XOAUTH2:
                 // Ein Bearbeiten soll die Anmeldung nicht still umstellen.
-                anmeldeart,
+                auth_method: anmeldeart,
                 // Setzt `einstellungen_entwurf`, wenn das Konto einen hat.
-                anbieter: None,
+                provider: None,
                 host: self.host.trim().to_owned(),
                 // Der Benutzername ist meistens die Adresse — aber nicht
                 // immer, deshalb ein eigenes Feld mit Vorbelegung.
-                benutzer: ohne_leere(&self.benutzer)
+                username: ohne_leere(&self.benutzer)
                     .unwrap_or_else(|| self.adresse.trim().to_owned()),
                 port,
-                verschluesselung: if jmap {
-                    Verschluesselung::Tls
+                tls_mode: if jmap {
+                    TlsMode::Tls
                 } else {
                     self.verschluesselung
                 },
                 // JMAP sendet über HTTP, IMAP-Konten über SMTP — das jeweils
                 // andere Feld wird nicht mitgespeichert.
-                jmap_sitzung: if jmap {
+                jmap_session: if jmap {
                     ohne_leere(&self.jmap_sitzung)
                 } else {
                     None
@@ -846,7 +840,7 @@ impl Formular {
                 },
                 smtp_port: if jmap { None } else { smtp_port },
             },
-            geheimnis: self.passwort.clone(),
+            secret: self.passwort.clone(),
         })
     }
 }
@@ -854,13 +848,13 @@ impl Formular {
 /// Die Einstellungsansicht. `konto_id: None` heisst: neues Konto.
 struct Einstellungen {
     konto_id: Option<String>,
-    protokoll: Protokoll,
+    protokoll: MailProtocol,
     /// TLS oder STARTTLS beim Lesen (IMAP).
-    verschluesselung: Verschluesselung,
-    anmeldeart: Anmeldeart,
+    verschluesselung: TlsMode,
+    anmeldeart: AuthMethod,
     /// Gesetzt bei einem Konto, das sich im Browser anmeldet. Server und
     /// Passwort zeigt das Formular dann nicht.
-    anbieter: Option<Anbieter>,
+    anbieter: Option<Provider>,
     browser: Option<browseranmeldung::Browserlauf>,
     browser_hinweis: Option<String>,
     /// Lädt gerade die gespeicherten Werte — dann ist das Formular noch
@@ -868,7 +862,7 @@ struct Einstellungen {
     laedt: bool,
     laeuft: bool,
     pruefung_laeuft: bool,
-    pruefung: Option<Gesundheit>,
+    pruefung: Option<Health>,
     /// Der erste Klick auf „Entfernen" fragt nur nach.
     entfernen_frage: bool,
     hinweis: Option<String>,
@@ -881,9 +875,9 @@ impl Einstellungen {
         Self {
             laedt: konto_id.is_some(),
             konto_id,
-            protokoll: Protokoll::Imap,
-            verschluesselung: Verschluesselung::Tls,
-            anmeldeart: Anmeldeart::Passwort,
+            protokoll: MailProtocol::Imap,
+            verschluesselung: TlsMode::Tls,
+            anmeldeart: AuthMethod::Password,
             anbieter: None,
             browser: None,
             browser_hinweis: None,
@@ -898,7 +892,7 @@ impl Einstellungen {
 }
 
 /// Was nach dem Senden neu gelesen wird: Liste und offenes Gespräch.
-type Nachgeladen = Result<(Option<listenwahl::Liste>, Option<Vec<NachrichtAnsicht>>), String>;
+type Nachgeladen = Result<(Option<listenwahl::Liste>, Option<Vec<MessageInfo>>), String>;
 
 /// Die offene Schreibmaske: Antwort, Weiterleitung oder neue Mail.
 ///
@@ -906,7 +900,7 @@ type Nachgeladen = Result<(Option<listenwahl::Liste>, Option<Vec<NachrichtAnsich
 /// eigenes Fenster — das kommt, wenn jemand es braucht, nicht vorher.
 struct Schreibmaske {
     konto_id: String,
-    art: Schreibart,
+    art: ComposeKind,
     bezug: Option<String>,
     an: Entity<InputState>,
     kopie: Entity<InputState>,
@@ -918,7 +912,7 @@ struct Schreibmaske {
     /// im Kern, sobald es ihn gibt. Gelesen werden sie beim Anhängen und
     /// nicht beim Senden: Wer die Datei danach verschiebt, schickt trotzdem
     /// die, die er gesehen hat.
-    anhaenge: Vec<AnhangAnsicht>,
+    anhaenge: Vec<AttachmentInfo>,
     entwurf: entwuerfe::Entwurfsstand,
     /// Cc and Bcc only on request, each on its own, like Thunderbird and
     /// Spark. Open from the start when they hold someone (reply all with
@@ -934,50 +928,47 @@ struct Schreibmaske {
 
 impl Schreibmaske {
     fn aus_vorlage(
-        vorlage: Schreibvorlage,
+        vorlage: ComposeTemplate,
         an: Option<String>,
         window: &mut Window,
         cx: &mut Context<Postfach>,
     ) -> Self {
-        let nur_text = !vorlage.formatiert;
+        let nur_text = !vorlage.formatted;
         let zitat_text = vorlage
-            .zitat
+            .quote
             .as_ref()
-            .map(|zitat| zitat_einleiten(vorlage.art, zitat));
-        let text = entwuerfe::vorbelegung(vorlage.signatur.as_deref(), zitat_text.as_deref());
+            .map(|zitat| zitat_einleiten(vorlage.kind, zitat));
+        let text = entwuerfe::vorbelegung(vorlage.signature.as_deref(), zitat_text.as_deref());
         // Formatiert: das Original als Dokument, eine Zitatebene tiefer.
-        let dokument = (!nur_text).then(|| match &vorlage.zitat {
-            Some(zitat) => mail_core::schreibdokument::zitat_dokument(
-                vorlage.art != Schreibart::Weiterleiten,
-                vorlage.signatur.clone(),
-                zitat_kopf(vorlage.art, zitat),
-                zitat.dokument.clone(),
+        let dokument = (!nur_text).then(|| match &vorlage.quote {
+            Some(zitat) => mail_core::compose_document::quote_document(
+                vorlage.kind != ComposeKind::Forward,
+                vorlage.signature.clone(),
+                zitat_kopf(vorlage.kind, zitat),
+                zitat.document.clone(),
             ),
-            None => mail_core::schreibdokument::neues_dokument(vorlage.signatur.clone()),
+            None => mail_core::compose_document::new_document(vorlage.signature.clone()),
         });
-        let inhalt = Entwurfsinhalt {
-            konto_id: vorlage.konto_id,
-            art: vorlage.art,
-            bezug_nachricht_id: vorlage.bezug_nachricht_id,
-            an: an.unwrap_or_else(|| adressfeld(&vorlage.an)),
-            kopie: adressfeld(&vorlage.kopie),
-            blindkopie: String::new(),
-            betreff: vorlage.betreff,
+        let inhalt = DraftContent {
+            account_id: vorlage.account_id,
+            kind: vorlage.kind,
+            reference_local_id: vorlage.reference_local_id,
+            to: an.unwrap_or_else(|| adressfeld(&vorlage.to)),
+            cc: adressfeld(&vorlage.cc),
+            bcc: String::new(),
+            subject: vorlage.subject,
             text,
-            mit_signatur: vorlage.html_signatur,
-            dokument,
+            with_signature: vorlage.html_signature,
+            document: dokument,
         };
         // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
         // schreibt, muss erst sagen, an wen.
-        let text_zuerst = matches!(
-            vorlage.art,
-            Schreibart::Antworten | Schreibart::AllenAntworten
-        );
+        let text_zuerst = matches!(vorlage.kind, ComposeKind::Reply | ComposeKind::ReplyAll);
         Self::bauen(
             inhalt,
-            vorlage.anhaenge,
+            vorlage.attachments,
             Vec::new(),
-            entwuerfe::Entwurfsstand::neu(vorlage.entwurf_id),
+            entwuerfe::Entwurfsstand::neu(vorlage.draft_id),
             text_zuerst,
             window,
             cx,
@@ -987,16 +978,16 @@ impl Schreibmaske {
     /// Einen Entwurf weiterschreiben. Steht schon ein Empfänger da, geht es
     /// im Text weiter.
     fn aus_entwurf(
-        entwurf: mail_core::Entwurf,
+        entwurf: mail_core::Draft,
         window: &mut Window,
         cx: &mut Context<Postfach>,
     ) -> Self {
         let stand = entwuerfe::Entwurfsstand::aus(&entwurf);
-        let text_zuerst = !entwurf.inhalt.an.trim().is_empty();
+        let text_zuerst = !entwurf.content.to.trim().is_empty();
         Self::bauen(
-            entwurf.inhalt,
-            entwurf.anhaenge,
-            entwurf.bilder,
+            entwurf.content,
+            entwurf.attachments,
+            entwurf.images,
             stand,
             text_zuerst,
             window,
@@ -1006,9 +997,9 @@ impl Schreibmaske {
 
     #[allow(clippy::too_many_arguments)]
     fn bauen(
-        inhalt: Entwurfsinhalt,
-        anhaenge: Vec<AnhangAnsicht>,
-        bilder: Vec<mail_core::Bild>,
+        inhalt: DraftContent,
+        anhaenge: Vec<AttachmentInfo>,
+        bilder: Vec<mail_core::ComposeImage>,
         entwurf: entwuerfe::Entwurfsstand,
         text_zuerst: bool,
         window: &mut Window,
@@ -1024,28 +1015,28 @@ impl Schreibmaske {
                     .default_value(wert)
             })
         };
-        let art = inhalt.art;
-        let show_cc = !inhalt.kopie.is_empty();
-        let show_bcc = !inhalt.blindkopie.is_empty();
-        let mit_signatur = inhalt.mit_signatur;
-        let an = feld(inhalt.an, "Empfänger, durch Komma getrennt", window, cx);
-        let kopie = feld(inhalt.kopie, "", window, cx);
-        let blindkopie = feld(inhalt.blindkopie, "sieht sonst niemand", window, cx);
-        let betreff = feld(inhalt.betreff, "", window, cx);
+        let art = inhalt.kind;
+        let show_cc = !inhalt.cc.is_empty();
+        let show_bcc = !inhalt.bcc.is_empty();
+        let mit_signatur = inhalt.with_signature;
+        let an = feld(inhalt.to, "Empfänger, durch Komma getrennt", window, cx);
+        let kopie = feld(inhalt.cc, "", window, cx);
+        let blindkopie = feld(inhalt.bcc, "sieht sonst niemand", window, cx);
+        let betreff = feld(inhalt.subject, "", window, cx);
         // Die Schreibmarke steht am Anfang — über Signatur und Zitat, wo man
         // zu schreiben anfängt. Ohne Dokument ist es ein Entwurf in „Nur
         // Text“ (oder von vor #11452).
-        let nur_text = inhalt.dokument.is_none();
+        let nur_text = inhalt.document.is_none();
         let dokument = inhalt
-            .dokument
-            .unwrap_or_else(|| mail_core::Schreibdokument::aus_klartext(&inhalt.text));
+            .document
+            .unwrap_or_else(|| mail_core::ComposeDocument::from_plain_text(&inhalt.text));
         let text = cx.new(|cx| editor::Schreibfeld::new(dokument, bilder, nur_text, window, cx));
         // The signature stands where it goes out: between the own text and
         // the quote (#11800). A reply opens with the quote folded, as in
         // Gmail; a forward shows what it forwards.
         let postfach = cx.entity();
         let platz = cx.new(|cx| signatur::SignaturePlace::new(postfach, cx));
-        let falten = matches!(art, Schreibart::Antworten | Schreibart::AllenAntworten);
+        let falten = matches!(art, ComposeKind::Reply | ComposeKind::ReplyAll);
         text.update(cx, |feld, cx| {
             feld.set_boundary_slot(Some(platz.into()), cx);
             feld.fold_quote(falten, cx);
@@ -1058,9 +1049,9 @@ impl Schreibmaske {
         }
 
         let mut maske = Self {
-            konto_id: inhalt.konto_id,
-            art: inhalt.art,
-            bezug: inhalt.bezug_nachricht_id,
+            konto_id: inhalt.account_id,
+            art: inhalt.kind,
+            bezug: inhalt.reference_local_id,
             show_cc,
             show_bcc,
             an,
@@ -1084,7 +1075,7 @@ impl Schreibmaske {
 /// Liest die gewählten Dateien. Was zu groß ist, wird gar nicht erst
 /// gelesen — eine 4-GB-Datei soll nicht im Speicher landen, nur um dann
 /// abgelehnt zu werden.
-fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<Datei>, Vec<String>) {
+fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
     let mut dateien = Vec::new();
     let mut fehler = Vec::new();
     for pfad in pfade {
@@ -1093,21 +1084,21 @@ fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<Datei>, Vec<String>) {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Anhang".to_owned());
         let groesse = std::fs::metadata(pfad).map(|m| m.len()).unwrap_or(0);
-        if groesse > mail_core::ANHAENGE_HOECHSTENS {
+        if groesse > mail_core::MAX_ATTACHMENTS {
             fehler.push(format!(
                 "„{name}“ ist {} groß — mehr als {} MB nimmt der Versand nicht an.",
                 groesse_lesbar(groesse),
-                mail_core::ANHAENGE_HOECHSTENS / (1024 * 1024)
+                mail_core::MAX_ATTACHMENTS / (1024 * 1024)
             ));
             continue;
         }
         match std::fs::read(pfad) {
-            Ok(inhalt) => dateien.push(Datei {
-                dateiname: name,
+            Ok(inhalt) => dateien.push(DraftFile {
+                file_name: name,
                 // Den Typ rät der Kern aus der Endung — eine Stelle für alle
                 // drei Oberflächen.
-                medientyp: None,
-                inhalt,
+                media_type: None,
+                content: inhalt,
             }),
             Err(grund) => fehler.push(format!("„{name}“ ließ sich nicht lesen: {grund}")),
         }
@@ -1116,7 +1107,7 @@ fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<Datei>, Vec<String>) {
 }
 
 /// Adressen so, wie man sie in ein Feld tippen würde.
-fn adressfeld(adressen: &[Adresse]) -> String {
+fn adressfeld(adressen: &[Address]) -> String {
     adressen
         .iter()
         .map(adresse_lesbar)
@@ -1124,48 +1115,48 @@ fn adressfeld(adressen: &[Adresse]) -> String {
         .join(", ")
 }
 
-fn adresse_lesbar(adresse: &Adresse) -> String {
+fn adresse_lesbar(adresse: &Address) -> String {
     match &adresse.name {
-        Some(name) if !name.trim().is_empty() && name != &adresse.adresse => {
+        Some(name) if !name.trim().is_empty() && name != &adresse.address => {
             // Ein Komma im Namen bräche das Feld an der falschen Stelle auf.
             if name.contains(',') {
-                format!("\"{name}\" <{}>", adresse.adresse)
+                format!("\"{name}\" <{}>", adresse.address)
             } else {
-                format!("{name} <{}>", adresse.adresse)
+                format!("{name} <{}>", adresse.address)
             }
         }
-        _ => adresse.adresse.clone(),
+        _ => adresse.address.clone(),
     }
 }
 
 /// Die Zeile über dem Zitat samt Zitat, für „Nur Text“.
-fn zitat_einleiten(art: Schreibart, zitat: &mail_core::Zitat) -> String {
+fn zitat_einleiten(art: ComposeKind, zitat: &mail_core::Quote) -> String {
     format!("{}\n{}", zitat_kopf(art, zitat), zitat.text)
 }
 
 /// Die Zeile über dem Zitat. Das Datum formatiert die Oberfläche, nicht der
 /// Kern — siehe `mail_core::Zitat`.
-fn zitat_kopf(art: Schreibart, zitat: &mail_core::Zitat) -> String {
+fn zitat_kopf(art: ComposeKind, zitat: &mail_core::Quote) -> String {
     use chrono::{Local, TimeZone};
     let datum = Local
-        .timestamp_millis_opt(zitat.gesendet_am)
+        .timestamp_millis_opt(zitat.sent_at)
         .single()
         .map(|zeit| zeit.format("%d.%m.%Y um %H:%M").to_string())
         .unwrap_or_default();
     match art {
-        Schreibart::Weiterleiten => {
+        ComposeKind::Forward => {
             let mut kopf = format!(
                 "---------- Weitergeleitete Nachricht ----------\nVon: {}\nDatum: {datum}\nBetreff: {}\nAn: {}\n",
-                adresse_lesbar(&zitat.von),
-                zitat.betreff,
-                adressfeld(&zitat.an),
+                adresse_lesbar(&zitat.from),
+                zitat.subject,
+                adressfeld(&zitat.to),
             );
-            if !zitat.kopie.is_empty() {
-                kopf.push_str(&format!("Kopie: {}\n", adressfeld(&zitat.kopie)));
+            if !zitat.cc.is_empty() {
+                kopf.push_str(&format!("Kopie: {}\n", adressfeld(&zitat.cc)));
             }
             kopf
         }
-        _ => format!("Am {datum} schrieb {}:", adresse_lesbar(&zitat.von)),
+        _ => format!("Am {datum} schrieb {}:", adresse_lesbar(&zitat.from)),
     }
 }
 
@@ -1229,20 +1220,20 @@ struct Gezeichnet {
 
 struct Postfach {
     laufzeit: tokio::runtime::Handle,
-    kern: Option<Arc<Kern>>,
+    kern: Option<Arc<Core>>,
     /// Zählt die begonnenen Browser-Anmeldungen (`Browserlauf::nummer`).
     browserlaeufe: u64,
-    konten: Vec<KontoAnsicht>,
+    konten: Vec<AccountInfo>,
     gewaehltes_konto: Option<String>,
     /// Die Ordner des gewählten Kontos; die der übrigen: `nebenkonten`.
-    ordner: Vec<OrdnerAnsicht>,
+    ordner: Vec<FolderInfo>,
     nebenkonten: klappen::Nebenkonten,
     /// Welche Konten der Seitenleiste offen sind (`klappen.rs`).
     klappen: klappen::Klappzustand,
     gewaehlter_ordner: Option<String>,
-    threads: Vec<ThreadZeile>,
+    threads: Vec<ThreadSummary>,
     gewaehltes_gespraech: Option<String>,
-    nachrichten: Vec<NachrichtAnsicht>,
+    nachrichten: Vec<MessageInfo>,
     gespraech_laedt: bool,
     schreiben: Option<Schreibmaske>,
     /// Welche Nachrichten des offenen Gesprächs ausgeklappt sind. Ältere
@@ -1272,12 +1263,12 @@ struct Postfach {
     /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
     /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
     /// der Eingang doppelt so spät da (gemessen in
-    /// `mail-core/tests/gesendet_gegen_greenmail.rs`).
+    /// `mail-core/tests/sent_against_greenmail.rs`).
     gesendet_faellig: bool,
     /// Die gefalteten Fassungen als Dokument für die schlichte Ansicht, je
     /// Nachricht: ohne Verlauf, ohne Verlauf und Signatur. Einmal beim
     /// Eintreffen zerlegt, nicht bei jedem Zeichnen.
-    gefaltet: HashMap<String, (Option<Dokument>, Option<Dokument>)>,
+    gefaltet: HashMap<String, (Option<MailDocument>, Option<MailDocument>)>,
     /// Geladene Bilder, je Nachricht und Quelle.
     bilder: HashMap<(String, String), Arc<Image>>,
     /// Nachrichten, deren externe Bilder laden dürfen: angeklickt, oder
@@ -1341,7 +1332,7 @@ struct Postfach {
     /// Hält das gewählte Konto frisch, ohne Klick (Klingel und Takt im
     /// Kern). Wird ersetzt, wenn ein anderes Konto gewählt wird; die alte
     /// endet dabei von selbst.
-    beobachtung: Option<Arc<mail_core::Beobachtung>>,
+    beobachtung: Option<Arc<mail_core::Watch>>,
     /// Filter und Sortierung der Gesprächsliste (`listenwahl.rs`).
     listenwahl: listenwahl::Listenwahl,
     /// Bildlauf der Gesprächsliste. Gemerkt, damit neue Post oben die
@@ -1364,7 +1355,7 @@ struct Postfach {
     suchfeld: Entity<InputState>,
     /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
     /// Treffer statt des Ordners.
-    suchergebnis: Option<Suchergebnis>,
+    suchergebnis: Option<SearchResult>,
     /// Die Eingabe, nach der gerade beim Server gesucht wird — solange
     /// gesetzt, steht statt des Knopfs „Suche auf dem Server …“ da.
     serversuche: Option<String>,
@@ -1382,9 +1373,9 @@ struct Postfach {
 impl Postfach {
     fn neu(laufzeit: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (meldungen_rein, meldungen) = tokio::sync::mpsc::unbounded_channel();
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: datenverzeichnis(),
+        let kern = Core::new(
+            CoreConfig {
+                data_dir: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
             Arc::new(Kanalhoerer(meldungen_rein)),
@@ -1497,7 +1488,7 @@ impl Postfach {
                 if window.is_window_active()
                     && let Some(beobachtung) = &dies.beobachtung
                 {
-                    beobachtung.anstossen();
+                    beobachtung.nudge();
                 }
             }),
             gespraech_stand: 0,
@@ -1546,7 +1537,7 @@ impl Postfach {
             let beginn = Instant::now();
             let mut gesamt = 0u64;
             loop {
-                match kern.suche_nachtragen(NACHBAU_STAPEL).await {
+                match kern.fill_in_search(NACHBAU_STAPEL).await {
                     Ok(0) => break,
                     Ok(anzahl) => gesamt += u64::from(anzahl),
                     Err(fehler) => {
@@ -1585,7 +1576,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.suchen(konto, eingabe, SUCHTREFFER).await },
+            async move { kern.search(konto, eingabe, SUCHTREFFER).await },
             |dies, ergebnis, _window, cx| match ergebnis {
                 Ok(ergebnis) => {
                     // Die Antwort des Servers auf dieselbe Eingabe ist schon
@@ -1593,9 +1584,9 @@ impl Postfach {
                     let schon_beim_server = dies
                         .suchergebnis
                         .as_ref()
-                        .is_some_and(|da| !da.nur_lokal && da.abfrage == ergebnis.abfrage);
+                        .is_some_and(|da| !da.local_only && da.query == ergebnis.query);
                     if !schon_beim_server
-                        && dies.suchfeld.read(cx).value().as_ref() == ergebnis.abfrage.as_str()
+                        && dies.suchfeld.read(cx).value().as_ref() == ergebnis.query.as_str()
                     {
                         // Eine andere Eingabe ist eine andere Liste: von oben.
                         dies.treffer_bildlauf
@@ -1631,29 +1622,29 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.suchen_auf_server(konto, eingabe, SUCHTREFFER).await },
+            async move { kern.search_on_server(konto, eingabe, SUCHTREFFER).await },
             |dies, ergebnis, _window, cx| {
                 let gilt = |dies: &Self, abfrage: &str, cx: &mut Context<Self>| {
                     dies.suchfeld.read(cx).value().as_ref() == abfrage
                 };
                 match ergebnis {
                     Ok(ergebnis) => {
-                        if dies.serversuche.as_deref() == Some(ergebnis.abfrage.as_str()) {
+                        if dies.serversuche.as_deref() == Some(ergebnis.query.as_str()) {
                             dies.serversuche = None;
                         }
-                        if gilt(dies, &ergebnis.abfrage, cx) {
+                        if gilt(dies, &ergebnis.query, cx) {
                             tracing::info!(
-                                treffer = ergebnis.treffer.len(),
-                                nicht_durchsucht = ergebnis.nicht_durchsucht.len(),
+                                treffer = ergebnis.hits.len(),
+                                nicht_durchsucht = ergebnis.not_searched_folders.len(),
                                 "Suche auf dem Server"
                             );
                             let alt = dies
                                 .suchergebnis
                                 .take()
-                                .map(|alt| alt.treffer)
+                                .map(|alt| alt.hits)
                                 .unwrap_or_default();
                             let mut ergebnis = ergebnis;
-                            ergebnis.treffer = treffer_zusammenfuehren(&alt, ergebnis.treffer);
+                            ergebnis.hits = treffer_zusammenfuehren(&alt, ergebnis.hits);
                             dies.suchergebnis = Some(ergebnis);
                         }
                     }
@@ -1678,7 +1669,7 @@ impl Postfach {
             self.gewaehltes_konto.clone(),
             self.suchergebnis
                 .as_ref()
-                .map(|ergebnis| ergebnis.abfrage.clone()),
+                .map(|ergebnis| ergebnis.query.clone()),
         ) else {
             return;
         };
@@ -1686,7 +1677,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.suchen(konto, abfrage, SUCHTREFFER).await },
+            async move { kern.search(konto, abfrage, SUCHTREFFER).await },
             move |dies, ergebnis, _window, cx| {
                 let mut neu = match ergebnis {
                     Ok(neu) => neu,
@@ -1697,7 +1688,7 @@ impl Postfach {
                 };
                 // Inzwischen weitergetippt, Suche zu oder anderes Konto?
                 if dies.gewaehltes_konto.as_deref() != Some(angefragt.as_str())
-                    || dies.suchfeld.read(cx).value().as_ref() != neu.abfrage.as_str()
+                    || dies.suchfeld.read(cx).value().as_ref() != neu.query.as_str()
                 {
                     return;
                 }
@@ -1707,20 +1698,20 @@ impl Postfach {
                 // War schon beim Server gesucht, bleibt das so: Die Funde,
                 // die der eigene Index nicht trifft (Teilwort, Körper fehlt),
                 // fielen sonst beim nächsten Abgleich wieder heraus.
-                if !alt.nur_lokal {
-                    let fehlend: Vec<Suchtreffer> = alt
-                        .treffer
+                if !alt.local_only {
+                    let fehlend: Vec<SearchHit> = alt
+                        .hits
                         .iter()
-                        .filter(|treffer| !neu.treffer.iter().any(|n| selber_treffer(treffer, n)))
+                        .filter(|treffer| !neu.hits.iter().any(|n| selber_treffer(treffer, n)))
                         .cloned()
                         .collect();
-                    neu.treffer.extend(fehlend);
-                    neu.nur_lokal = false;
-                    neu.nicht_durchsucht = alt.nicht_durchsucht.clone();
+                    neu.hits.extend(fehlend);
+                    neu.local_only = false;
+                    neu.not_searched_folders = alt.not_searched_folders.clone();
                 }
-                neu.treffer = treffer_zusammenfuehren(&alt.treffer, neu.treffer);
-                tracing::info!(anzahl = neu.treffer.len(), "Suche nachgezogen");
-                dies.treffer_ohne_wegrutschen(&alt.treffer, &neu.treffer);
+                neu.hits = treffer_zusammenfuehren(&alt.hits, neu.hits);
+                tracing::info!(anzahl = neu.hits.len(), "Suche nachgezogen");
+                dies.treffer_ohne_wegrutschen(&alt.hits, &neu.hits);
                 dies.suchergebnis = Some(neu);
                 cx.notify();
             },
@@ -1729,7 +1720,7 @@ impl Postfach {
 
     /// Hält den obersten sichtbaren Treffer an seiner Stelle auf dem Schirm.
     /// Ganz oben bleibt es oben, wie in der Gesprächsliste.
-    fn treffer_ohne_wegrutschen(&self, alt: &[Suchtreffer], neu: &[Suchtreffer]) {
+    fn treffer_ohne_wegrutschen(&self, alt: &[SearchHit], neu: &[SearchHit]) {
         let zustand = self.treffer_bildlauf.0.borrow();
         let versatz = zustand.base_handle.offset();
         if alt.is_empty() || versatz.y >= px(0.0) {
@@ -1804,7 +1795,7 @@ impl Postfach {
         &mut self,
         konto_id: String,
         ordner_id: String,
-        nachrichten: Vec<mail_core::NeueNachricht>,
+        nachrichten: Vec<mail_core::NewMessage>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1837,7 +1828,7 @@ impl Postfach {
                 self.konten
                     .iter()
                     .find(|konto| konto.id == gemeldet.konto_id)
-                    .map(|konto| konto.beschriftung.clone())
+                    .map(|konto| konto.label.clone())
             } else {
                 None
             };
@@ -2000,7 +1991,7 @@ impl Postfach {
     /// nicht fünfmal.
     fn meldungen_hoeren(
         &mut self,
-        mut meldungen: tokio::sync::mpsc::UnboundedReceiver<Ereignis>,
+        mut meldungen: tokio::sync::mpsc::UnboundedReceiver<Event>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2026,37 +2017,32 @@ impl Postfach {
     /// und eine offene Suche nach. Ohne Änderung
     /// passiert nichts: Der Takt läuft jede Minute, und eine Liste, die jede
     /// Minute neu gesetzt wird, flackert.
-    fn kern_meldet(
-        &mut self,
-        ereignisse: Vec<Ereignis>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn kern_meldet(&mut self, ereignisse: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         let mut zaehler: Vec<String> = Vec::new();
         let mut liste = false;
         let mut gespraech = false;
         let mut geaenderte_ordner: Vec<String> = Vec::new();
         for ereignis in ereignisse {
-            if let Ereignis::KontoZustand {
-                konto_id,
-                gesundheit,
+            if let Event::AccountHealth {
+                account_id: konto_id,
+                health: gesundheit,
             } = ereignis
             {
                 if let Some(konto) = self.konten.iter_mut().find(|konto| konto.id == konto_id) {
-                    konto.gesundheit = gesundheit;
+                    konto.health = gesundheit;
                     cx.notify();
                 }
-            } else if let Ereignis::NeuePost {
-                konto_id,
-                ordner_id,
-                nachrichten,
+            } else if let Event::NewMail {
+                account_id: konto_id,
+                folder_id: ordner_id,
+                messages: nachrichten,
             } = ereignis
             {
                 self.neue_post(konto_id, ordner_id, nachrichten, window, cx);
-            } else if let Ereignis::AbgleichFertig {
-                konto_id,
-                ordner_id,
-                geaendert,
+            } else if let Event::SyncFinished {
+                account_id: konto_id,
+                folder_id: ordner_id,
+                changed: geaendert,
                 ..
             } = ereignis
             {
@@ -2111,7 +2097,7 @@ impl Postfach {
             async move {
                 let mut geholt = 0;
                 for ordner_id in ordner {
-                    match kern.vorladen(ordner_id, VORLADEN).await {
+                    match kern.preload(ordner_id, VORLADEN).await {
                         Ok(anzahl) => geholt += anzahl,
                         Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
                     }
@@ -2146,7 +2132,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.gespraech(ordner_id, thread_id).await },
+            async move { kern.thread(ordner_id, thread_id).await },
             move |dies, ergebnis, window, cx| {
                 // Inzwischen geschlossen, ein anderes Gespräch, eine neuere Anfrage oder
                 // eine gesetzte Flagge (die fragt selbst noch einmal).
@@ -2163,10 +2149,10 @@ impl Postfach {
                         return;
                     }
                 };
-                let vorher: HashMap<String, Option<mail_core::Faltung>> = dies
+                let vorher: HashMap<String, Option<mail_core::QuoteFold>> = dies
                     .nachrichten
                     .iter()
-                    .map(|nachricht| (nachricht.id.clone(), nachricht.faltung.clone()))
+                    .map(|nachricht| (nachricht.id.clone(), nachricht.quote_fold.clone()))
                     .collect();
                 let neue = nachrichten_nachziehen(&mut dies.nachrichten, frisch);
                 // Hat sich eine Faltung geändert, zeichnet ihr Original neu.
@@ -2176,7 +2162,7 @@ impl Postfach {
                     .filter(|nachricht| {
                         vorher
                             .get(&nachricht.id)
-                            .is_some_and(|alt| *alt != nachricht.faltung)
+                            .is_some_and(|alt| *alt != nachricht.quote_fold)
                     })
                     .map(|nachricht| nachricht.id.clone())
                     .collect();
@@ -2245,8 +2231,11 @@ impl Postfach {
                 }
                 match liste {
                     Ok(liste) => {
-                        tracing::info!(anzahl = liste.seite.zeilen.len(), "Gesprächsliste nachgezogen");
-                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.zeilen);
+                        tracing::info!(
+                            anzahl = liste.seite.rows.len(),
+                            "Gesprächsliste nachgezogen"
+                        );
+                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.rows);
                         dies.liste_uebernehmen(liste);
                         cx.notify();
                     }
@@ -2259,7 +2248,7 @@ impl Postfach {
     /// Kommen oben Zeilen dazu, während weiter unten gelesen wird, rückt der
     /// Bildlauf um genau diese Zeilen nach: Was man ansah, bleibt stehen.
     /// Ganz oben bleibt es oben — dort will man die neue Post sehen.
-    fn oben_einfuegen_ohne_wegrutschen(&self, neu: &[ThreadZeile]) {
+    fn oben_einfuegen_ohne_wegrutschen(&self, neu: &[ThreadSummary]) {
         let Some(erste_alte) = self.threads.first() else {
             return;
         };
@@ -2326,7 +2315,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.konten().await.map_err(|fehler| fehler.to_string()) },
+            async move { kern.accounts().await.map_err(|fehler| fehler.to_string()) },
             |dies, ergebnis, window, cx| match ergebnis {
                 Ok(konten) => {
                     let einziges = (konten.len() == 1 && dies.gewaehltes_konto.is_none())
@@ -2390,7 +2379,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.ordner(id).await.map_err(|fehler| fehler.to_string()) },
+            async move { kern.folders(id).await.map_err(|fehler| fehler.to_string()) },
             move |dies, ergebnis, window, cx| match ergebnis {
                 // Inzwischen ein anderes Konto gewählt: Die Liste gehört in
                 // die Seitenleiste, öffnen darf sie nichts mehr.
@@ -2443,7 +2432,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.gesendet_abgleichen(konto).await },
+            async move { kern.sync_sent(konto).await },
             |_dies, ergebnis, _window, _cx| {
                 if let Err(fehler) = ergebnis {
                     tracing::warn!(%fehler, "Gesendet nicht abgeglichen");
@@ -2463,12 +2452,12 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.beobachten(konto).await },
+            async move { kern.watch(konto).await },
             move |dies, ergebnis, _window, _cx| match ergebnis {
                 Ok(beobachtung) => {
                     // Inzwischen ein anderes Konto? Dann fällt diese gleich.
                     if dies.gewaehltes_konto.as_deref() == Some(angefragt.as_str()) {
-                        beobachtung.ordner_zeigen(dies.gewaehlter_ordner.clone());
+                        beobachtung.show_folder(dies.gewaehlter_ordner.clone());
                         dies.beobachtung = Some(beobachtung);
                     }
                 }
@@ -2482,7 +2471,7 @@ impl Postfach {
             return;
         };
         if let Some(beobachtung) = &self.beobachtung {
-            beobachtung.ordner_zeigen(Some(id.clone()));
+            beobachtung.show_folder(Some(id.clone()));
         }
         // Ein anderer Ordner beginnt oben; der Bildlauf ist jetzt gemerkt
         // und fiele sonst nicht mehr mit der geleerten Liste weg.
@@ -2523,12 +2512,12 @@ impl Postfach {
                     }
                     if let Ok(liste) = liste {
                         tracing::info!(
-                            anzahl = liste.seite.zeilen.len(),
+                            anzahl = liste.seite.rows.len(),
                             "Gesprächsliste da (Bestand)"
                         );
                         // Leer heisst hier nicht „keine Post", sondern „noch
                         // nie abgeglichen" — dann bleibt „lädt…" stehen.
-                        dies.laedt = liste.seite.zeilen.is_empty();
+                        dies.laedt = liste.seite.rows.is_empty();
                         dies.liste_uebernehmen(liste);
                         cx.notify();
                     }
@@ -2544,10 +2533,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                let abgleich = kern
-                    .abgleichen(abgleich_ordner)
-                    .await
-                    .map_err(|f| f.to_string());
+                let abgleich = kern.sync(abgleich_ordner).await.map_err(|f| f.to_string());
                 // Ist der Abgleich gescheitert, die Liste trotzdem aus der
                 // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
                 // nichts.
@@ -2585,7 +2571,7 @@ impl Postfach {
                         dies.liste_nachladen(window, cx)
                     }
                     Ok(liste) => {
-                        tracing::info!(anzahl = liste.seite.zeilen.len(), "Gesprächsliste da");
+                        tracing::info!(anzahl = liste.seite.rows.len(), "Gesprächsliste da");
                         dies.liste_uebernehmen(liste);
                     }
                     Err(grund) => {
@@ -2608,7 +2594,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.vorladen(ordner_id, VORLADEN).await },
+            async move { kern.preload(ordner_id, VORLADEN).await },
             |dies, ergebnis, window, cx| match ergebnis {
                 Ok(0) => {}
                 Ok(anzahl) => {
@@ -2686,7 +2672,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.gespraech(ordner_id, thread_id)
+                kern.thread(ordner_id, thread_id)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -2696,7 +2682,7 @@ impl Postfach {
 
     fn gespraech_da(
         &mut self,
-        ergebnis: Result<Vec<NachrichtAnsicht>, String>,
+        ergebnis: Result<Vec<MessageInfo>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2717,7 +2703,7 @@ impl Postfach {
                 let alle: Vec<String> = nachrichten.iter().map(|n| n.id.clone()).collect();
                 let ungelesene: Vec<String> = nachrichten
                     .iter()
-                    .filter(|nachricht| nachricht.ungelesen)
+                    .filter(|nachricht| nachricht.unread)
                     .map(|nachricht| nachricht.id.clone())
                     .collect();
                 self.nachrichten = nachrichten;
@@ -2741,7 +2727,7 @@ impl Postfach {
         }
     }
 
-    fn aktuelle_zeile(&self) -> Option<&ThreadZeile> {
+    fn aktuelle_zeile(&self) -> Option<&ThreadSummary> {
         let id = self.gewaehltes_gespraech.as_deref()?;
         // Aus der Liste, wenn es aus dem gewählten Ordner stammt und dort
         // steht; sonst aus den Suchtreffern — die Liste zeigt nur die
@@ -2751,7 +2737,7 @@ impl Postfach {
             .then(|| self.threads.iter().find(|zeile| zeile.thread_id == id))
             .flatten();
         in_liste
-            .or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.zeile))
+            .or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.row))
             .or_else(|| {
                 self.listenwahl
                     .ausserhalb
@@ -2765,26 +2751,26 @@ impl Postfach {
     /// — dann auch mit Überschrift.
     fn gespraechsbetreff(&self) -> Option<&str> {
         self.aktuelle_zeile()
-            .map(|zeile| zeile.betreff.as_str())
-            .or_else(|| self.nachrichten.last().map(|n| n.betreff.as_str()))
+            .map(|zeile| zeile.subject.as_str())
+            .or_else(|| self.nachrichten.last().map(|n| n.subject.as_str()))
     }
 
     /// Der Suchtreffer, dessen Gespräch offen ist.
-    fn suchtreffer_offen(&self) -> Option<&Suchtreffer> {
+    fn suchtreffer_offen(&self) -> Option<&SearchHit> {
         let id = self.gewaehltes_gespraech.as_deref()?;
         let ordner = self.gespraech_ordner.as_deref()?;
         self.suchergebnis
             .as_ref()?
-            .treffer
+            .hits
             .iter()
-            .find(|treffer| treffer.zeile.thread_id == id && treffer.ordner_id == ordner)
+            .find(|treffer| treffer.row.thread_id == id && treffer.folder_id == ordner)
     }
 
     /// Die Zeilen eines Gesprächs in Liste UND Suchtreffern — eine Flagge,
     /// die man setzt, soll an beiden Stellen sofort stimmen.
-    fn zeilen_von(&mut self, ordner_id: &str, thread_id: &str) -> Vec<&mut ThreadZeile> {
+    fn zeilen_von(&mut self, ordner_id: &str, thread_id: &str) -> Vec<&mut ThreadSummary> {
         let in_liste = self.gewaehlter_ordner.as_deref() == Some(ordner_id);
-        let mut zeilen: Vec<&mut ThreadZeile> = Vec::new();
+        let mut zeilen: Vec<&mut ThreadSummary> = Vec::new();
         if in_liste {
             zeilen.extend(
                 self.threads
@@ -2801,12 +2787,12 @@ impl Postfach {
         if let Some(ergebnis) = self.suchergebnis.as_mut() {
             zeilen.extend(
                 ergebnis
-                    .treffer
+                    .hits
                     .iter_mut()
                     .filter(|treffer| {
-                        treffer.ordner_id == ordner_id && treffer.zeile.thread_id == thread_id
+                        treffer.folder_id == ordner_id && treffer.row.thread_id == thread_id
                     })
-                    .map(|treffer| &mut treffer.zeile),
+                    .map(|treffer| &mut treffer.row),
             );
         }
         zeilen
@@ -2814,7 +2800,7 @@ impl Postfach {
 
     /// Kern, Ordner und Gespräch — die drei braucht jede Aktion an einem
     /// geöffneten Gespräch.
-    fn gespraech_bezug(&self) -> Option<(Arc<Kern>, String, String)> {
+    fn gespraech_bezug(&self) -> Option<(Arc<Core>, String, String)> {
         Some((
             self.kern.clone()?,
             self.gespraech_ordner
@@ -2836,7 +2822,7 @@ impl Postfach {
     /// Konto, mit Bezug eine Antwort oder Weiterleitung auf diese Nachricht.
     fn schreiben_oeffnen(
         &mut self,
-        art: Schreibart,
+        art: ComposeKind,
         bezug: Option<String>,
         an: Option<String>,
         window: &mut Window,
@@ -2856,7 +2842,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.schreibvorlage(konto_id, art, bezug)
+                kern.compose_template(konto_id, art, bezug)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -2864,7 +2850,7 @@ impl Postfach {
                 Ok(vorlage) => {
                     // Ein zweiter Klick, während die Vorlage unterwegs war.
                     if dies.schreiben_schliessen(window, cx) {
-                        let konto_id = vorlage.konto_id.clone();
+                        let konto_id = vorlage.account_id.clone();
                         dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, an, window, cx));
                         dies.signatur_laden(konto_id, window, cx);
                     }
@@ -2930,8 +2916,8 @@ impl Postfach {
             cx.notify();
             return;
         }
-        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).dokument().als_text())
-            && maske.art != Schreibart::Weiterleiten
+        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).dokument().as_text())
+            && maske.art != ComposeKind::Forward
         {
             self.hinweis = Some("Die Nachricht ist leer.".to_owned());
             cx.notify();
@@ -2959,16 +2945,16 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.entwurf_senden(entwurf_id)
+                kern.send_draft(entwurf_id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 let (Some(ordner_id), Some(anfrage)) = (ordner, anfrage) else {
                     return Ok((None, None));
                 };
-                kern.abgleichen(ordner_id.clone()).await.ok();
+                kern.sync(ordner_id.clone()).await.ok();
                 let liste = anfrage.lesen(&kern).await.ok();
                 let verlauf = match gespraech {
-                    Some(thread_id) => kern.gespraech(ordner_id, thread_id).await.ok(),
+                    Some(thread_id) => kern.thread(ordner_id, thread_id).await.ok(),
                     None => None,
                 };
                 Ok((liste, verlauf))
@@ -3022,12 +3008,12 @@ impl Postfach {
         };
         for nachricht in &mut self.nachrichten {
             if nachricht_ids.contains(&nachricht.id) {
-                nachricht.ungelesen = false;
+                nachricht.unread = false;
             }
         }
-        let noch_ungelesen = self.nachrichten.iter().any(|n| n.ungelesen);
+        let noch_ungelesen = self.nachrichten.iter().any(|n| n.unread);
         for zeile in self.zeilen_von(&ordner_id, &thread_id) {
-            zeile.ungelesen = noch_ungelesen;
+            zeile.unread = noch_ungelesen;
         }
         self.gespraech_stand += 1;
         cx.notify();
@@ -3035,7 +3021,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.nachrichten_gelesen_setzen(ordner_id, thread_id, nachricht_ids, true)
+                kern.set_messages_seen(ordner_id, thread_id, nachricht_ids, true)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -3070,7 +3056,7 @@ impl Postfach {
         let offen_dabei = self.offen_im_ziel(&ziel);
         if offen_dabei {
             for nachricht in &mut self.nachrichten {
-                nachricht.ungelesen = !gelesen;
+                nachricht.unread = !gelesen;
             }
             self.gespraech_stand += 1;
         }
@@ -3082,7 +3068,7 @@ impl Postfach {
         } = ziel;
         for thread_id in &thread_ids {
             for zeile in self.zeilen_von(&ordner_id, thread_id) {
-                zeile.ungelesen = !gelesen;
+                zeile.unread = !gelesen;
             }
         }
         cx.notify();
@@ -3094,7 +3080,7 @@ impl Postfach {
                 let mut results = Vec::new();
                 for thread_id in thread_ids {
                     results.push(
-                        kern.gelesen_setzen(ordner_id.clone(), thread_id, gelesen)
+                        kern.set_seen(ordner_id.clone(), thread_id, gelesen)
                             .await
                             .map_err(|fehler| fehler.to_string()),
                     );
@@ -3135,7 +3121,7 @@ impl Postfach {
         } = ziel;
         for thread_id in &thread_ids {
             for zeile in self.zeilen_von(&ordner_id, thread_id) {
-                zeile.markiert = markiert;
+                zeile.flagged = markiert;
             }
         }
         cx.notify();
@@ -3147,7 +3133,7 @@ impl Postfach {
                 let mut results = Vec::new();
                 for thread_id in thread_ids {
                     results.push(
-                        kern.markieren(ordner_id.clone(), thread_id, markiert)
+                        kern.set_flagged(ordner_id.clone(), thread_id, markiert)
                             .await
                             .map_err(|fehler| fehler.to_string()),
                     );
@@ -3202,7 +3188,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.ungelesen_zaehlen(konto).await },
+            async move { kern.count_unread(konto).await },
             move |dies, ergebnis, _window, cx| {
                 if let Ok(je_ordner) = ergebnis {
                     dies.zahlen_setzen(&angefragt, &je_ordner);
@@ -3231,7 +3217,7 @@ impl Postfach {
         let klein = ziel.trim().to_ascii_lowercase();
         if let Some(adresse) = klein.strip_prefix("mailto:").map(|_| &ziel.trim()[7..]) {
             let adresse = adresse.split('?').next().unwrap_or_default().to_owned();
-            self.schreiben_oeffnen(Schreibart::Neu, None, Some(adresse), window, cx);
+            self.schreiben_oeffnen(ComposeKind::New, None, Some(adresse), window, cx);
         } else if klein.starts_with("https://") || klein.starts_with("http://") {
             self.verweis_frage = Some(verweis::Rueckfrage::neu(ziel, text.as_deref()));
             // Damit Esc die Rückfrage schliesst.
@@ -3250,7 +3236,7 @@ impl Postfach {
             let ungelesen = self
                 .nachrichten
                 .iter()
-                .any(|nachricht| nachricht.id == nachricht_id && nachricht.ungelesen);
+                .any(|nachricht| nachricht.id == nachricht_id && nachricht.unread);
             if ungelesen {
                 self.nachrichten_gelesen(vec![nachricht_id], window, cx);
             }
@@ -3286,21 +3272,21 @@ impl Postfach {
 
     /// Was von einer Nachricht zu sehen ist: ohne belegten Verlauf, ohne
     /// wiederholte Signatur — je nachdem, was aufgeklappt ist. `None`: alles.
-    fn fassung<'a>(&self, nachricht: &'a NachrichtAnsicht) -> Option<&'a str> {
-        let faltung = nachricht.faltung.as_ref()?;
+    fn fassung<'a>(&self, nachricht: &'a MessageInfo) -> Option<&'a str> {
+        let faltung = nachricht.quote_fold.as_ref()?;
         if self.verlauf_offen.contains(&nachricht.id) {
             return None;
         }
         faltung
-            .ohne_signatur
+            .without_signature
             .as_deref()
             .filter(|_| !self.signatur_offen.contains(&nachricht.id))
-            .or(faltung.ohne_verlauf.as_deref())
+            .or(faltung.without_quote.as_deref())
     }
 
     /// Dasselbe als Dokument für die schlichte Ansicht.
-    fn fassung_dokument(&self, nachricht: &NachrichtAnsicht) -> Option<&Dokument> {
-        let faltung = nachricht.faltung.as_ref()?;
+    fn fassung_dokument(&self, nachricht: &MessageInfo) -> Option<&MailDocument> {
+        let faltung = nachricht.quote_fold.as_ref()?;
         if self.verlauf_offen.contains(&nachricht.id) {
             return None;
         }
@@ -3308,7 +3294,7 @@ impl Postfach {
         ohne_signatur
             .as_ref()
             .filter(|_| {
-                faltung.ohne_signatur.is_some() && !self.signatur_offen.contains(&nachricht.id)
+                faltung.without_signature.is_some() && !self.signatur_offen.contains(&nachricht.id)
             })
             .or(ohne_verlauf.as_ref())
     }
@@ -3340,21 +3326,21 @@ impl Postfach {
             cx,
             async move {
                 if quelle.starts_with("cid:") {
-                    kern.inline_bild(nachricht_id, quelle).await
+                    kern.inline_image(nachricht_id, quelle).await
                 } else {
-                    kern.fremdes_bild(quelle).await
+                    kern.remote_image(quelle).await
                 }
                 .map_err(|fehler| fehler.to_string())
             },
             move |dies, ergebnis, _window, _cx| match ergebnis {
-                Ok(inhalt) => match bildformat(&inhalt.medientyp) {
+                Ok(inhalt) => match bildformat(&inhalt.media_type) {
                     Some(format) => {
                         dies.bilder.insert(
                             schluessel,
-                            Arc::new(Image::from_bytes(format, inhalt.inhalt)),
+                            Arc::new(Image::from_bytes(format, inhalt.content)),
                         );
                     }
-                    None => tracing::debug!(typ = %inhalt.medientyp, "Bildformat unbekannt"),
+                    None => tracing::debug!(typ = %inhalt.media_type, "Bildformat unbekannt"),
                 },
                 Err(grund) => tracing::warn!(%grund, "Bild nicht ladbar"),
             },
@@ -3364,7 +3350,7 @@ impl Postfach {
     /// Fremde Bildadressen einer Nachricht: die aus dem flachen Dokument
     /// und die, nach denen die Originalansicht gefragt hat (dort kommen
     /// Hintergrundbilder aus CSS dazu, die das Dokument nicht kennt).
-    fn fremde_bildquellen(&self, nachricht: &NachrichtAnsicht) -> Vec<String> {
+    fn fremde_bildquellen(&self, nachricht: &MessageInfo) -> Vec<String> {
         let mut quellen: Vec<String> = bildquellen(nachricht)
             .into_iter()
             .filter(|quelle| aus_dem_netz(quelle))
@@ -3394,8 +3380,8 @@ impl Postfach {
         cx: &mut Context<Self>,
     ) {
         let Some(html) = self.nachrichten.iter().find_map(|nachricht| {
-            match (&nachricht.koerper, nachricht.id == nachricht_id) {
-                (mail_core::Koerper::Html { html, .. }, true) => {
+            match (&nachricht.body, nachricht.id == nachricht_id) {
+                (mail_core::Body::Html { html, .. }, true) => {
                     Some(self.fassung(nachricht).unwrap_or(html).to_owned())
                 }
                 _ => None,
@@ -3569,7 +3555,7 @@ impl Postfach {
     /// System; Speichern legt ihn in den Download-Ordner.
     fn anhang_holen(
         &mut self,
-        anhang: AnhangAnsicht,
+        anhang: AttachmentInfo,
         speichern: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -3587,16 +3573,16 @@ impl Postfach {
             cx,
             async move {
                 let inhalt = kern
-                    .anhang(anhang.id)
+                    .attachment(anhang.id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 std::fs::create_dir_all(&ordner).map_err(|fehler| fehler.to_string())?;
                 let ziel = if speichern {
-                    freier_name(&ordner, &inhalt.dateiname)
+                    freier_name(&ordner, &inhalt.file_name)
                 } else {
-                    ordner.join(&inhalt.dateiname)
+                    ordner.join(&inhalt.file_name)
                 };
-                std::fs::write(&ziel, &inhalt.inhalt).map_err(|fehler| fehler.to_string())?;
+                std::fs::write(&ziel, &inhalt.content).map_err(|fehler| fehler.to_string())?;
                 Ok::<PathBuf, String>(ziel)
             },
             move |dies, ergebnis, _window, cx| match ergebnis {
@@ -3640,7 +3626,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.konto_einstellungen(konto_id)
+                kern.account_settings(konto_id)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -3656,10 +3642,10 @@ impl Postfach {
                         if einstellungen.konto_id.as_deref() != Some(konto.id.as_str()) {
                             return;
                         }
-                        einstellungen.protokoll = konto.protokoll;
-                        einstellungen.verschluesselung = konto.verbindung.verschluesselung;
-                        einstellungen.anmeldeart = konto.verbindung.anmeldeart;
-                        einstellungen.anbieter = konto.verbindung.anbieter;
+                        einstellungen.protokoll = konto.protocol;
+                        einstellungen.verschluesselung = konto.connection.tls_mode;
+                        einstellungen.anmeldeart = konto.connection.auth_method;
+                        einstellungen.anbieter = konto.connection.provider;
                         dies.felder.fuellen(&konto, window, cx);
                     }
                     Err(grund) => einstellungen.hinweis = Some(grund),
@@ -3678,7 +3664,7 @@ impl Postfach {
     /// Umschalten stehen.
     fn protokoll_waehlen(
         &mut self,
-        protokoll: Protokoll,
+        protokoll: MailProtocol,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3703,7 +3689,7 @@ impl Postfach {
     /// eigenen Port lässt die Wahl stehen.
     fn verschluesselung_waehlen(
         &mut self,
-        verschluesselung: Verschluesselung,
+        verschluesselung: TlsMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -3715,8 +3701,8 @@ impl Postfach {
         let port = self.felder.port.read(cx).value().trim().to_owned();
         if port.is_empty() || port == "993" || port == "143" {
             let neu = match verschluesselung {
-                Verschluesselung::Tls => "993",
-                Verschluesselung::Starttls => "143",
+                TlsMode::Tls => "993",
+                TlsMode::Starttls => "143",
             };
             self.felder
                 .port
@@ -3728,7 +3714,7 @@ impl Postfach {
     fn einstellungen_entwurf(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> Option<(Kontoentwurf, Option<String>)> {
+    ) -> Option<(NewAccount, Option<String>)> {
         let einstellungen = self.einstellungen.as_mut()?;
         if einstellungen.laedt {
             return None;
@@ -3739,7 +3725,7 @@ impl Postfach {
             .zu_entwurf(einstellungen.anmeldeart)
         {
             Ok(mut entwurf) => {
-                entwurf.verbindung.anbieter = einstellungen.anbieter;
+                entwurf.connection.provider = einstellungen.anbieter;
                 Some((entwurf, einstellungen.konto_id.clone()))
             }
             Err(grund) => {
@@ -3769,7 +3755,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.entwurf_pruefen(entwurf, konto_id)
+                kern.check_draft(entwurf, konto_id)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -3793,7 +3779,7 @@ impl Postfach {
         let Some((entwurf, konto_id)) = self.einstellungen_entwurf(cx) else {
             return;
         };
-        if konto_id.is_none() && entwurf.geheimnis.is_empty() {
+        if konto_id.is_none() && entwurf.secret.is_empty() {
             if let Some(einstellungen) = self.einstellungen.as_mut() {
                 einstellungen.hinweis = Some("Ohne Passwort geht es nicht.".to_owned());
             }
@@ -3815,45 +3801,45 @@ impl Postfach {
             cx,
             async move {
                 let id = match konto_id {
-                    None => kern.konto_anlegen(entwurf).await,
+                    None => kern.create_account(entwurf).await,
                     Some(konto_id) => {
-                        let aenderung = Kontoaenderung {
-                            beschriftung: entwurf.beschriftung,
-                            adresse: entwurf.adresse,
-                            absendername: entwurf.absendername,
-                            protokoll: entwurf.protokoll,
-                            verbindung: entwurf.verbindung,
-                            geheimnis: (!entwurf.geheimnis.is_empty()).then_some(entwurf.geheimnis),
+                        let aenderung = AccountChange {
+                            label: entwurf.label,
+                            address: entwurf.address,
+                            sender_name: entwurf.sender_name,
+                            protocol: entwurf.protocol,
+                            connection: entwurf.connection,
+                            secret: (!entwurf.secret.is_empty()).then_some(entwurf.secret),
                         };
-                        kern.konto_bearbeiten(konto_id.clone(), aenderung)
+                        kern.edit_account(konto_id.clone(), aenderung)
                             .await
                             .map(|()| konto_id)
                     }
                 }
                 .map_err(|fehler| fehler.to_string())?;
-                kern.signatur_setzen(id.clone(), Some(signatur))
+                kern.set_signature(id.clone(), Some(signatur))
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 // Die Klartext-Signatur bleibt in jedem Fall gespeichert;
                 // welche gilt, entscheidet die Art.
                 match signaturart {
-                    mail_core::Signaturart::Html => kern
-                        .signatur_dokument_setzen(id.clone(), signatur_dokument, signatur_bilder)
+                    mail_core::SignatureKind::Html => kern
+                        .set_signature_document(id.clone(), signatur_dokument, signatur_bilder)
                         .await
                         .map(drop),
-                    mail_core::Signaturart::Text => kern
-                        .signatur_art_setzen(id.clone(), mail_core::Signaturart::Text)
+                    mail_core::SignatureKind::Text => kern
+                        .set_signature_kind(id.clone(), mail_core::SignatureKind::Text)
                         .await
                         .map(drop),
                 }
                 .map_err(|fehler| fehler.to_string())?;
-                kern.schreibweise_setzen(id.clone(), formatiert)
+                kern.set_compose_format(id.clone(), formatiert)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
                 // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
                 let gesundheit = kern
-                    .verbindung_pruefen(id.clone())
+                    .check_connection(id.clone())
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 Ok::<_, String>((id, gesundheit))
@@ -3901,7 +3887,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.konto_entfernen(id)
+                kern.remove_account(id)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -4010,8 +3996,8 @@ impl Postfach {
         for (nummer, konto) in self.konten.iter().enumerate() {
             let gewaehlt = self.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
             let id = konto.id.clone();
-            let anmelden = matches!(konto.gesundheit, Gesundheit::AnmeldungNoetig { .. });
-            let kaputt = anmelden || matches!(konto.gesundheit, Gesundheit::Kaputt { .. });
+            let anmelden = matches!(konto.health, Health::LoginRequired { .. });
+            let kaputt = anmelden || matches!(konto.health, Health::Broken { .. });
 
             let aufgeklappt = self.klappen.offen(&konto.id);
             // Sein offener Ordner ist nicht zu sehen: Dann zeigt der Kopf,
@@ -4048,7 +4034,7 @@ impl Postfach {
                         } else {
                             theme.muted_foreground
                         })
-                        .child(konto.beschriftung.clone()),
+                        .child(konto.label.clone()),
                 )
                 .when(ungelesen > 0, |kopf| {
                     kopf.child(
@@ -4100,15 +4086,11 @@ impl Postfach {
                 if let Some(text) = self.ordner_ersatztext(&konto.id) {
                     gruppe = gruppe.child(div().px_2().py_1().child(leise(text, cx)));
                 }
-                let mut reihe: Vec<&OrdnerAnsicht> = self.ordner_von(&konto.id).iter().collect();
+                let mut reihe: Vec<&FolderInfo> = self.ordner_von(&konto.id).iter().collect();
                 reihe.sort_by(|a, b| {
-                    ordner_rang(&a.rolle)
-                        .cmp(&ordner_rang(&b.rolle))
-                        .then_with(|| {
-                            a.beschriftung
-                                .to_lowercase()
-                                .cmp(&b.beschriftung.to_lowercase())
-                        })
+                    ordner_rang(&a.role)
+                        .cmp(&ordner_rang(&b.role))
+                        .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
                 });
                 // Under the account one small step to the right, and one
                 // more per level of subfolders (#11775, `folder_tree.rs`).
@@ -4117,24 +4099,25 @@ impl Postfach {
                         && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
                     // Entwürfe zählt man, gelesen oder nicht; überall sonst
                     // zählt, was noch keiner angesehen hat.
-                    let zahl = match ordner.rolle {
-                        Ordnerrolle::Entwuerfe => ordner.gesamt,
-                        Ordnerrolle::Gesendet | Ordnerrolle::Papierkorb => 0,
-                        _ => ordner.ungelesen,
+                    let zahl = match ordner.role {
+                        FolderRole::Drafts => ordner.total,
+                        FolderRole::Sent | FolderRole::Trash => 0,
+                        _ => ordner.unread,
                     };
                     let (konto_id, id) = (konto.id.clone(), ordner.id.clone());
-                    let zeile = self.seitenzeile(
-                        ElementId::from(SharedString::from(format!("ordner-{id}"))),
-                        ordner_symbol(&ordner.rolle),
-                        ordner_anzeigename(ordner),
-                        zahl,
-                        ordner_offen,
-                        cx,
-                    )
-                    // `seitenzeile` pads 8 px on the left; the indent goes
-                    // inside the row, so hover and selection keep the full
-                    // width.
-                    .pl(px(8.0 + folder_tree::INDENT_STEP * (level + 1) as f32));
+                    let zeile = self
+                        .seitenzeile(
+                            ElementId::from(SharedString::from(format!("ordner-{id}"))),
+                            ordner_symbol(&ordner.role),
+                            ordner_anzeigename(ordner),
+                            zahl,
+                            ordner_offen,
+                            cx,
+                        )
+                        // `seitenzeile` pads 8 px on the left; the indent goes
+                        // inside the row, so hover and selection keep the full
+                        // width.
+                        .pl(px(8.0 + folder_tree::INDENT_STEP * (level + 1) as f32));
                     gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
                         move |dies, _, window, cx| {
                             dies.ordner_angeklickt(konto_id.clone(), id.clone(), window, cx)
@@ -4173,7 +4156,7 @@ impl Postfach {
                 if dies.einstellungen.is_some() {
                     dies.einstellungen_schliessen(cx);
                 }
-                dies.schreiben_oeffnen(Schreibart::Neu, None, None, window, cx)
+                dies.schreiben_oeffnen(ComposeKind::New, None, None, window, cx)
             }));
 
         v_flex()
@@ -4258,7 +4241,7 @@ impl Postfach {
             .as_deref()
             .and_then(|id| self.ordner.iter().find(|ordner| ordner.id == id));
         let titel = ordner.map(ordner_anzeigename).unwrap_or_default();
-        let ungelesen = ordner.map(|ordner| ordner.ungelesen).unwrap_or(0);
+        let ungelesen = ordner.map(|ordner| ordner.unread).unwrap_or(0);
 
         let kopf = h_flex()
             .h(px(KOPFHOEHE))
@@ -4298,12 +4281,12 @@ impl Postfach {
             );
 
         if let Some(ergebnis) = &self.suchergebnis {
-            let anzahl = ergebnis.treffer.len();
+            let anzahl = ergebnis.hits.len();
             let liste = if anzahl == 0 {
                 div()
                     .p_4()
                     .child(leise(
-                        if ergebnis.nur_lokal {
+                        if ergebnis.local_only {
                             "Keine Treffer in den Mails, die hier liegen."
                         } else {
                             "Keine Treffer, auch nicht auf dem Server."
@@ -4430,12 +4413,12 @@ impl Postfach {
         let Some(ergebnis) = &self.suchergebnis else {
             return leiste.into_any_element();
         };
-        if self.serversuche.as_deref() == Some(ergebnis.abfrage.as_str()) {
+        if self.serversuche.as_deref() == Some(ergebnis.query.as_str()) {
             return leiste
                 .child(leise("Suche auf dem Server …", cx))
                 .into_any_element();
         }
-        if ergebnis.nur_lokal {
+        if ergebnis.local_only {
             return leiste
                 .child(
                     Button::new("auf-dem-server-suchen")
@@ -4450,11 +4433,11 @@ impl Postfach {
                 .child(leise("oder Enter", cx))
                 .into_any_element();
         }
-        let text = if ergebnis.nicht_durchsucht.is_empty() {
+        let text = if ergebnis.not_searched_folders.is_empty() {
             "Auch auf dem Server gesucht.".to_owned()
         } else {
             let namen: Vec<String> = ergebnis
-                .nicht_durchsucht
+                .not_searched_folders
                 .iter()
                 .map(|id| {
                     self.ordner
@@ -4483,20 +4466,20 @@ impl Postfach {
         let Some(treffer) = self
             .suchergebnis
             .as_ref()
-            .and_then(|ergebnis| ergebnis.treffer.get(stelle))
+            .and_then(|ergebnis| ergebnis.hits.get(stelle))
         else {
             return div().id(("suchtreffer", stelle)).into_any_element();
         };
-        let thread = &treffer.zeile;
+        let thread = &treffer.row;
         let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
-            && self.gespraech_ordner.as_deref() == Some(treffer.ordner_id.as_str());
-        let (ordner_id, thread_id) = (treffer.ordner_id.clone(), thread.thread_id.clone());
+            && self.gespraech_ordner.as_deref() == Some(treffer.folder_id.as_str());
+        let (ordner_id, thread_id) = (treffer.folder_id.clone(), thread.thread_id.clone());
         let ordnername = self
             .ordner
             .iter()
-            .find(|ordner| ordner.id == treffer.ordner_id)
+            .find(|ordner| ordner.id == treffer.folder_id)
             .map(ordner_anzeigename)
-            .unwrap_or_else(|| treffer.ordner_pfad.clone());
+            .unwrap_or_else(|| treffer.folder_path.clone());
         let theme = cx.theme();
         let hervorhebung = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
@@ -4508,19 +4491,19 @@ impl Postfach {
         let punkt = div()
             .w(px(8.0))
             .flex_shrink_0()
-            .when(thread.ungelesen, |punkt| {
+            .when(thread.unread, |punkt| {
                 punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
             });
 
-        let ausschnitt = if treffer.ausschnitt.is_empty() {
+        let ausschnitt = if treffer.snippet.is_empty() {
             div()
                 .truncate()
-                .child(thread.beteiligte.join(", "))
+                .child(thread.participants.join(", "))
                 .into_any_element()
         } else {
             div()
                 .truncate()
-                .child(hervorgehoben(&treffer.ausschnitt, hervorhebung))
+                .child(hervorgehoben(&treffer.snippet, hervorhebung))
                 .into_any_element()
         };
 
@@ -4541,7 +4524,10 @@ impl Postfach {
             })
             .cursor_pointer()
             .child(punkt)
-            .child(absenderbild::absenderkreis(thread.absenderbild.as_ref(), theme))
+            .child(absenderbild::absenderkreis(
+                thread.sender_avatar.as_ref(),
+                theme,
+            ))
             .child(
                 v_flex()
                     .flex_1()
@@ -4556,17 +4542,15 @@ impl Postfach {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
-                                    .when(thread.ungelesen, |text| {
-                                        text.font_weight(FontWeight::BOLD)
-                                    })
-                                    .child(hervorgehoben(&treffer.betreff, hervorhebung)),
+                                    .when(thread.unread, |text| text.font_weight(FontWeight::BOLD))
+                                    .child(hervorgehoben(&treffer.subject, hervorhebung)),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(zeitpunkt(thread.letzte_nachricht_am)),
+                                    .child(zeitpunkt(thread.last_message_at)),
                             ),
                     )
                     .child(
@@ -4589,10 +4573,10 @@ impl Postfach {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(thread.beteiligte.join(", ")),
+                                    .child(thread.participants.join(", ")),
                             )
-                            .when(thread.anzahl > 1, |zeile| {
-                                zeile.child(anzahlkaestchen(thread.anzahl, theme))
+                            .when(thread.count > 1, |zeile| {
+                                zeile.child(anzahlkaestchen(thread.count, theme))
                             })
                             .child(div().flex_1()),
                     )
@@ -4626,7 +4610,7 @@ impl Postfach {
         let ausgewaehlt = self.ist_ausgewaehlt(&thread.thread_id);
         let gezogen = self.gezogen_fuer(stelle);
         // Selected: a checkmark in place of the sender circle (#11780).
-        let kreis = self.sender_or_check(stelle, thread.absenderbild.as_ref(), ausgewaehlt, cx);
+        let kreis = self.sender_or_check(stelle, thread.sender_avatar.as_ref(), ausgewaehlt, cx);
         let theme = cx.theme();
 
         // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
@@ -4636,7 +4620,7 @@ impl Postfach {
         let punkt = div()
             .w(px(8.0))
             .flex_shrink_0()
-            .when(thread.ungelesen, |punkt| {
+            .when(thread.unread, |punkt| {
                 punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
             });
 
@@ -4674,12 +4658,10 @@ impl Postfach {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
-                                    .when(thread.ungelesen, |text| {
-                                        text.font_weight(FontWeight::BOLD)
-                                    })
-                                    .child(thread.betreff.clone()),
+                                    .when(thread.unread, |text| text.font_weight(FontWeight::BOLD))
+                                    .child(thread.subject.clone()),
                             )
-                            .child(match thread.schlummert_bis {
+                            .child(match thread.snoozed_until {
                                 // Was schläft, zeigt, wann es wiederkommt.
                                 Some(bis) => h_flex()
                                     .flex_shrink_0()
@@ -4691,12 +4673,12 @@ impl Postfach {
                                 None => h_flex()
                                     .flex_shrink_0()
                                     .text_xs()
-                                    .text_color(if thread.ungelesen {
+                                    .text_color(if thread.unread {
                                         farbschema::akzentschrift(theme)
                                     } else {
                                         theme.muted_foreground
                                     })
-                                    .child(zeitpunkt(thread.letzte_nachricht_am)),
+                                    .child(zeitpunkt(thread.last_message_at)),
                             }),
                     )
                     .child(
@@ -4709,16 +4691,16 @@ impl Postfach {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(thread.beteiligte.join(", ")),
+                                    .child(thread.participants.join(", ")),
                             )
-                            .when(thread.anzahl > 1, |zeile| {
-                                zeile.child(anzahlkaestchen(thread.anzahl, theme))
+                            .when(thread.count > 1, |zeile| {
+                                zeile.child(anzahlkaestchen(thread.count, theme))
                             })
                             .child(div().flex_1())
-                            .when(thread.hat_anhang, |zeile| {
+                            .when(thread.has_attachment, |zeile| {
                                 zeile.child(Icon::new(Symbol::Paperclip).xsmall())
                             })
-                            .when(thread.markiert, |zeile| {
+                            .when(thread.flagged, |zeile| {
                                 zeile.child(
                                     Icon::new(Symbol::StarFill)
                                         .xsmall()
@@ -4762,8 +4744,8 @@ impl Postfach {
                 (stand.markiert, stand.ungelesen)
             }
             _ => (
-                self.aktuelle_zeile().is_some_and(|zeile| zeile.markiert),
-                self.aktuelle_zeile().is_some_and(|zeile| zeile.ungelesen),
+                self.aktuelle_zeile().is_some_and(|zeile| zeile.flagged),
+                self.aktuelle_zeile().is_some_and(|zeile| zeile.unread),
             ),
         };
         let betreff = self.gespraechsbetreff().unwrap_or_default().to_owned();
@@ -4774,12 +4756,11 @@ impl Postfach {
         // ginge die Antwort an jemanden, dessen Mail niemand gelesen hat.
         let letzte = antwortziel(&self.nachrichten, &self.aufgeklappt);
         let letzte_id = letzte.map(|nachricht| nachricht.id.clone());
-        let mehrere =
-            letzte.is_some_and(|nachricht| nachricht.an.len() + nachricht.kopie.len() > 1);
+        let mehrere = letzte.is_some_and(|nachricht| nachricht.to.len() + nachricht.cc.len() > 1);
         let antwort = |name: &'static str,
                        symbol: Symbol,
                        hinweis: &'static str,
-                       art: Schreibart,
+                       art: ComposeKind,
                        cx: &mut Context<Self>| {
             let id = letzte.map(|nachricht| nachricht.id.clone());
             werkzeug(name, symbol, hinweis)
@@ -4801,7 +4782,7 @@ impl Postfach {
                 "antworten",
                 Symbol::Reply,
                 "Antworten",
-                Schreibart::Antworten,
+                ComposeKind::Reply,
                 cx,
             ))
             .when(mehrere, |leiste| {
@@ -4809,7 +4790,7 @@ impl Postfach {
                     "allen",
                     Symbol::ReplyAll,
                     "Allen antworten",
-                    Schreibart::AllenAntworten,
+                    ComposeKind::ReplyAll,
                     cx,
                 ))
             })
@@ -4817,7 +4798,7 @@ impl Postfach {
                 "weiterleiten",
                 Symbol::Forward,
                 "Weiterleiten",
-                Schreibart::Weiterleiten,
+                ComposeKind::Forward,
                 cx,
             ))
             .child(trennstrich(cx))
@@ -4825,7 +4806,7 @@ impl Postfach {
                 werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
                     |dies, _, window, cx| {
                         if let Some(ziel) = dies.toolbar_target() {
-                            dies.wegraeumen(Ordnerrolle::Archiv, ziel, window, cx)
+                            dies.wegraeumen(FolderRole::Archive, ziel, window, cx)
                         }
                     },
                 )),
@@ -4834,7 +4815,7 @@ impl Postfach {
                 werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
                     |dies, _, window, cx| {
                         if let Some(ziel) = dies.toolbar_target() {
-                            dies.wegraeumen(Ordnerrolle::Papierkorb, ziel, window, cx)
+                            dies.wegraeumen(FolderRole::Trash, ziel, window, cx)
                         }
                     },
                 )),
@@ -4899,7 +4880,7 @@ impl Postfach {
         let endet_im_original = self.originalansicht
             && unten_gezeigt.is_some_and(|letzte| {
                 self.aufgeklappt.contains(&letzte.id)
-                    && matches!(letzte.koerper, mail_core::Koerper::Html { .. })
+                    && matches!(letzte.body, mail_core::Body::Html { .. })
             });
         // Die Glieder sind unmittelbare Kinder der rollenden Spalte, damit
         // `verlauf_rolle` zu einem von ihnen rollen kann. Kind 0 ist der
@@ -5120,10 +5101,10 @@ impl Postfach {
     }
 
     /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
-    fn karte_zu(&self, stelle: usize, nachricht: &NachrichtAnsicht, cx: &mut Context<Self>) -> Div {
+    fn karte_zu(&self, stelle: usize, nachricht: &MessageInfo, cx: &mut Context<Self>) -> Div {
         let id = nachricht.id.clone();
         let vorschau: String = nachricht
-            .koerper_text()
+            .body_text()
             .lines()
             .map(str::trim)
             .filter(|zeile| !zeile.is_empty() && !zeile.starts_with('>'))
@@ -5150,12 +5131,12 @@ impl Postfach {
         let zeile = h_flex()
             .id(("zu", stelle))
             .relative()
-            .when(nachricht.ungelesen, |karte| karte.child(punkt))
+            .when(nachricht.unread, |karte| karte.child(punkt))
             .gap_3()
             .py_3()
             .px_8()
             .items_center()
-            .when(nachricht.von_mir, |karte| karte.bg(eigener_grund(cx)))
+            .when(nachricht.from_me, |karte| karte.bg(eigener_grund(cx)))
             .hover(|stil| stil.bg(theme.list_hover))
             .cursor_pointer()
             .child(verlaufskreis(nachricht, cx))
@@ -5163,24 +5144,22 @@ impl Postfach {
                 div()
                     .flex_shrink_0()
                     .text_sm()
-                    .font_weight(if nachricht.ungelesen {
+                    .font_weight(if nachricht.unread {
                         FontWeight::BOLD
                     } else {
                         FontWeight::SEMIBOLD
                     })
-                    .child(name_oder_adresse(&nachricht.von)),
+                    .child(name_oder_adresse(&nachricht.from)),
             )
-            .when(nachricht.von_mir, |karte| karte.child(du_marke(cx)))
+            .when(nachricht.from_me, |karte| karte.child(du_marke(cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    .when(nachricht.ungelesen, |text| {
-                        text.font_weight(FontWeight::BOLD)
-                    })
-                    .when(!nachricht.ungelesen, |text| {
+                    .when(nachricht.unread, |text| text.font_weight(FontWeight::BOLD))
+                    .when(!nachricht.unread, |text| {
                         text.text_color(theme.muted_foreground)
                     })
                     .child(vorschau),
@@ -5194,7 +5173,7 @@ impl Postfach {
                     .flex_shrink_0()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(verlauf::uhrzeit(nachricht.gesendet_am)),
+                    .child(verlauf::uhrzeit(nachricht.sent_at)),
             )
             .on_click(
                 cx.listener(move |dies, _, window, cx| dies.aufklappen(id.clone(), window, cx)),
@@ -5206,7 +5185,7 @@ impl Postfach {
     fn karte_offen(
         &self,
         stelle: usize,
-        nachricht: &NachrichtAnsicht,
+        nachricht: &MessageInfo,
         ist_letzte: bool,
         (oben, unten): (bool, bool),
         cx: &mut Context<Self>,
@@ -5216,17 +5195,17 @@ impl Postfach {
         let theme = cx.theme().colors;
 
         let mut empfaenger = Vec::new();
-        if !nachricht.an.is_empty() {
-            empfaenger.push(format!("an {}", adressfeld(&nachricht.an)));
+        if !nachricht.to.is_empty() {
+            empfaenger.push(format!("an {}", adressfeld(&nachricht.to)));
         }
-        if !nachricht.kopie.is_empty() {
-            empfaenger.push(format!("Kopie {}", adressfeld(&nachricht.kopie)));
+        if !nachricht.cc.is_empty() {
+            empfaenger.push(format!("Kopie {}", adressfeld(&nachricht.cc)));
         }
 
         // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
         // Form vorliegt, hat der Kern entschieden. Der Umschalter steht im
         // Kopf bei Datum und Knöpfen, nicht über der Mail.
-        let ist_html = matches!(nachricht.koerper, mail_core::Koerper::Html { .. });
+        let ist_html = matches!(nachricht.body, mail_core::Body::Html { .. });
         let im_original = ist_html && self.originalansicht;
         let ansichtsknopf = Button::new(("ansicht", stelle))
             .ghost()
@@ -5269,19 +5248,19 @@ impl Postfach {
                                     .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(name_oder_adresse(&nachricht.von)),
+                                    .child(name_oder_adresse(&nachricht.from)),
                             )
-                            .when(nachricht.von.name.is_some(), |zeile| {
+                            .when(nachricht.from.name.is_some(), |zeile| {
                                 zeile.child(
                                     div()
                                         .min_w_0()
                                         .truncate()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("<{}>", nachricht.von.adresse)),
+                                        .child(format!("<{}>", nachricht.from.address)),
                                 )
                             })
-                            .when(nachricht.von_mir, |zeile| zeile.child(du_marke(cx)))
+                            .when(nachricht.from_me, |zeile| zeile.child(du_marke(cx)))
                             .children(
                                 self.bezug(stelle, nachricht)
                                     .map(|name| bezugsmarke(name, cx)),
@@ -5312,7 +5291,7 @@ impl Postfach {
                             .pr_1()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(verlauf::uhrzeit(nachricht.gesendet_am)),
+                            .child(verlauf::uhrzeit(nachricht.sent_at)),
                     )
                     .child(self.nachrichtenknoepfe(stelle, nachricht, cx)),
             );
@@ -5330,21 +5309,21 @@ impl Postfach {
 
         // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
         // sonst steht zwölfmal dasselbe untereinander.
-        if self.gespraechsbetreff() != Some(nachricht.betreff.as_str()) {
+        if self.gespraechsbetreff() != Some(nachricht.subject.as_str()) {
             vorspann_leer = false;
             vorspann = vorspann.child(
                 div()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(nachricht.betreff.clone()),
+                    .child(nachricht.subject.clone()),
             );
         }
 
         // Anhänge gehören zum Kopf (Outlook): Unter einer langen Mail sähe
         // sie niemand.
-        if !nachricht.anhaenge.is_empty() {
+        if !nachricht.attachments.is_empty() {
             let mut ablage = h_flex().gap_2().flex_wrap();
-            for (nummer, anhang) in nachricht.anhaenge.iter().enumerate() {
+            for (nummer, anhang) in nachricht.attachments.iter().enumerate() {
                 let zum_oeffnen = anhang.clone();
                 let zum_speichern = anhang.clone();
                 ablage = ablage.child(
@@ -5366,8 +5345,8 @@ impl Postfach {
                         .child(
                             v_flex()
                                 .max_w(px(240.0))
-                                .child(div().text_sm().truncate().child(anhang.dateiname.clone()))
-                                .child(leise(groesse_lesbar(anhang.groesse), cx)),
+                                .child(div().text_sm().truncate().child(anhang.file_name.clone()))
+                                .child(leise(groesse_lesbar(anhang.size), cx)),
                         )
                         .child(
                             werkzeug(
@@ -5403,8 +5382,8 @@ impl Postfach {
 
         let bilderleiste = self.bilderleiste(stelle, nachricht, cx);
         let falte = self.faltleiste(stelle, nachricht, cx);
-        let mail = match &nachricht.koerper {
-            mail_core::Koerper::Html { .. } if im_original => v_flex()
+        let mail = match &nachricht.body {
+            mail_core::Body::Html { .. } if im_original => v_flex()
                 .w_full()
                 .border_t_1()
                 .border_color(theme.border)
@@ -5416,7 +5395,7 @@ impl Postfach {
                         })
                 })
                 .child(self.original_zeichnen(stelle, &nachricht.id, cx)),
-            mail_core::Koerper::Text { inhalt } => {
+            mail_core::Body::Text { content: inhalt } => {
                 let inhalt = self.fassung(nachricht).unwrap_or(inhalt);
                 eingerueckt().child(self.text_zeichnen(
                     stelle,
@@ -5426,7 +5405,9 @@ impl Postfach {
                     cx,
                 ))
             }
-            mail_core::Koerper::Html { dokument, .. } => {
+            mail_core::Body::Html {
+                document: dokument, ..
+            } => {
                 let dokument = self.fassung_dokument(nachricht).unwrap_or(dokument);
                 eingerueckt().child(self.dokument_zeichnen(
                     stelle,
@@ -5448,7 +5429,7 @@ impl Postfach {
             // Grund der App und nicht auf dem fremden der Mail, und bei
             // aufgeklapptem Verlauf bleibt „ausblenden“ in Reichweite.
             .children(falte);
-        let eigen = nachricht.von_mir.then(|| eigener_grund(cx));
+        let eigen = nachricht.from_me.then(|| eigener_grund(cx));
         let linie = theme.border;
 
         // Im Original reicht die Mail bis an die Kanten und deckt die Spalte
@@ -5489,8 +5470,8 @@ impl Postfach {
     /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt
     /// darüber ist. Dort versteht es sich von selbst; ein Hinweis an jeder
     /// Zeile wäre Lärm. Nötig ist er, wo ein Seitenstrang beginnt.
-    fn bezug(&self, stelle: usize, nachricht: &NachrichtAnsicht) -> Option<String> {
-        let bezug = nachricht.antwort_auf.as_deref()?;
+    fn bezug(&self, stelle: usize, nachricht: &MessageInfo) -> Option<String> {
+        let bezug = nachricht.reply_to_id.as_deref()?;
         if stelle > 0
             && self
                 .nachrichten
@@ -5500,10 +5481,10 @@ impl Postfach {
             return None;
         }
         let ziel = self.nachrichten.iter().find(|andere| andere.id == bezug)?;
-        Some(if ziel.von_mir {
+        Some(if ziel.from_me {
             "auf deine Nachricht".to_owned()
         } else {
-            format!("auf {}", name_oder_adresse(&ziel.von))
+            format!("auf {}", name_oder_adresse(&ziel.from))
         })
     }
 
@@ -5513,15 +5494,15 @@ impl Postfach {
     fn faltleiste(
         &self,
         stelle: usize,
-        nachricht: &NachrichtAnsicht,
+        nachricht: &MessageInfo,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let faltung = nachricht.faltung.as_ref()?;
+        let faltung = nachricht.quote_fold.as_ref()?;
         let verlauf_offen = self.verlauf_offen.contains(&nachricht.id);
         let signatur_offen = self.signatur_offen.contains(&nachricht.id);
-        let verlauf = faltung.ohne_verlauf.is_some().then(|| {
+        let verlauf = faltung.without_quote.is_some().then(|| {
             let id = nachricht.id.clone();
-            let text = match (verlauf_offen, faltung.zitierte) {
+            let text = match (verlauf_offen, faltung.quoted_count) {
                 (true, _) => "Verlauf eingeblendet".to_owned(),
                 (false, 1) => {
                     "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch".to_owned()
@@ -5547,9 +5528,9 @@ impl Postfach {
         });
         // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
         let signatur = faltung
-            .signatur_zeile
+            .signature_line
             .as_ref()
-            .filter(|_| faltung.ohne_signatur.is_some() && !verlauf_offen)
+            .filter(|_| faltung.without_signature.is_some() && !verlauf_offen)
             .map(|zeile| {
                 let id = nachricht.id.clone();
                 (
@@ -5677,13 +5658,13 @@ impl Postfach {
     fn nachrichtenknoepfe(
         &self,
         stelle: usize,
-        nachricht: &NachrichtAnsicht,
+        nachricht: &MessageInfo,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let knopf = |name: &'static str,
                      symbol: Symbol,
                      hinweis: &'static str,
-                     art: Schreibart,
+                     art: ComposeKind,
                      cx: &mut Context<Self>| {
             let id = nachricht.id.clone();
             werkzeug((name, stelle), symbol, hinweis)
@@ -5694,13 +5675,13 @@ impl Postfach {
         };
         // „Allen antworten" nur, wenn es mehr als einen gibt, dem man
         // antworten kann. Sonst ist es derselbe Knopf zweimal.
-        let mehrere = nachricht.an.len() + nachricht.kopie.len() > 1;
+        let mehrere = nachricht.to.len() + nachricht.cc.len() > 1;
         h_flex()
             .child(knopf(
                 "antworten-an",
                 Symbol::Reply,
                 "Antworten",
-                Schreibart::Antworten,
+                ComposeKind::Reply,
                 cx,
             ))
             .when(mehrere, |leiste| {
@@ -5708,7 +5689,7 @@ impl Postfach {
                     "allen-an",
                     Symbol::ReplyAll,
                     "Allen antworten",
-                    Schreibart::AllenAntworten,
+                    ComposeKind::ReplyAll,
                     cx,
                 ))
             })
@@ -5716,7 +5697,7 @@ impl Postfach {
                 "weiterleiten-an",
                 Symbol::Forward,
                 "Weiterleiten",
-                Schreibart::Weiterleiten,
+                ComposeKind::Forward,
                 cx,
             ))
     }
@@ -5728,18 +5709,18 @@ impl Postfach {
             return div().into_any_element();
         };
         let titel = match maske.art {
-            Schreibart::Neu => "Neue E-Mail",
-            Schreibart::Antworten => "Antworten",
-            Schreibart::AllenAntworten => "Allen antworten",
-            Schreibart::Weiterleiten => "Weiterleiten",
+            ComposeKind::New => "Neue E-Mail",
+            ComposeKind::Reply => "Antworten",
+            ComposeKind::ReplyAll => "Allen antworten",
+            ComposeKind::Forward => "Weiterleiten",
         };
         let absender = self
             .konten
             .iter()
             .find(|konto| konto.id == maske.konto_id)
-            .map(|konto| match &konto.absendername {
-                Some(name) => format!("{name} <{}>", konto.adresse),
-                None => konto.adresse.clone(),
+            .map(|konto| match &konto.sender_name {
+                Some(name) => format!("{name} <{}>", konto.address),
+                None => konto.address.clone(),
             })
             .unwrap_or_default();
 
@@ -5886,7 +5867,7 @@ impl Postfach {
                 .border_color(cx.theme().border);
             for (stelle, anhang) in maske.anhaenge.iter().enumerate() {
                 ablage = ablage.child(
-                    chip(anhang.dateiname.clone(), anhang.groesse, cx).child(
+                    chip(anhang.file_name.clone(), anhang.size, cx).child(
                         Button::new(("datei-weg", stelle))
                             .ghost()
                             .xsmall()
@@ -6120,7 +6101,7 @@ impl Postfach {
         &self,
         nachricht: usize,
         nachricht_id: &str,
-        dokument: &Dokument,
+        dokument: &MailDocument,
         zitate_zeigen: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -6129,13 +6110,13 @@ impl Postfach {
         // Klappknopfs, der an Stelle des ersten steht.
         let mut zitat_seit: Option<usize> = None;
 
-        for (stelle, block) in dokument.bloecke.iter().enumerate() {
-            let zitiert = matches!(block, Block::Absatz { zitatebene, .. } if *zitatebene > 0);
+        for (stelle, block) in dokument.blocks.iter().enumerate() {
+            let zitiert = matches!(block, Block::Paragraph { quote_level: zitatebene, .. } if *zitatebene > 0);
             if zitiert && zitat_seit.is_none() {
                 zitat_seit = Some(stelle);
-                let laenge = dokument.bloecke[stelle..]
+                let laenge = dokument.blocks[stelle..]
                     .iter()
-                    .take_while(|block| matches!(block, Block::Absatz { zitatebene, .. } if *zitatebene > 0))
+                    .take_while(|block| matches!(block, Block::Paragraph { quote_level: zitatebene, .. } if *zitatebene > 0))
                     .count();
                 spalte = spalte.child(self.zitatknopf(
                     nachricht,
@@ -6154,9 +6135,9 @@ impl Postfach {
 
             let id = ElementId::from(SharedString::from(format!("block-{nachricht}-{stelle}")));
             let element: AnyElement = match block {
-                Block::Absatz {
-                    abschnitte,
-                    zitatebene,
+                Block::Paragraph {
+                    sections: abschnitte,
+                    quote_level: zitatebene,
                 } => {
                     let absatz = self.fliesstext(id, abschnitte, cx);
                     if *zitatebene > 0 {
@@ -6176,7 +6157,10 @@ impl Postfach {
                         absatz.into_any_element()
                     }
                 }
-                Block::Ueberschrift { stufe, abschnitte } => {
+                Block::Heading {
+                    level: stufe,
+                    sections: abschnitte,
+                } => {
                     let groesse = match stufe {
                         1 => px(20.0),
                         2 => px(17.0),
@@ -6189,10 +6173,10 @@ impl Postfach {
                         .child(self.fliesstext(id, abschnitte, cx))
                         .into_any_element()
                 }
-                Block::Listenpunkt {
-                    abschnitte,
-                    ebene,
-                    nummer,
+                Block::ListItem {
+                    sections: abschnitte,
+                    depth: ebene,
+                    number: nummer,
                 } => {
                     let zeichen = match nummer {
                         Some(nummer) => format!("{nummer}."),
@@ -6201,13 +6185,16 @@ impl Postfach {
                     listenzeile(zeichen, *ebene as f32, self.fliesstext(id, abschnitte, cx))
                         .into_any_element()
                 }
-                Block::Trennlinie => div()
+                Block::Divider => div()
                     .my_1()
                     .h(px(1.0))
                     .w_full()
                     .bg(cx.theme().border)
                     .into_any_element(),
-                Block::Bild { quelle, alt } => {
+                Block::ComposeImage {
+                    source: quelle,
+                    old: alt,
+                } => {
                     // `cid:`-Bilder kommen aus der Mail selbst und sind
                     // gleich da. Externe nur, wenn sie für diese Nachricht
                     // erlaubt wurden — sonst bleibt der Platzhalter.
@@ -6226,9 +6213,10 @@ impl Postfach {
                         }
                     }
                 }
-                Block::Tabellenzeile { zellen, kopfzeile } => {
-                    tabellenzeile(zellen, *kopfzeile).into_any_element()
-                }
+                Block::TableRow {
+                    cells: zellen,
+                    header_line: kopfzeile,
+                } => tabellenzeile(zellen, *kopfzeile).into_any_element(),
             };
 
             spalte = spalte.child(element);
@@ -6243,7 +6231,7 @@ impl Postfach {
     fn fliesstext(
         &self,
         id: ElementId,
-        abschnitte: &[Abschnitt],
+        abschnitte: &[TextSection],
         cx: &mut Context<Self>,
     ) -> lesetext::Lesetext {
         let (text, hervorhebungen, verweise) = zusammensetzen(abschnitte, cx.theme().link);
@@ -6326,7 +6314,7 @@ type Zusammengesetzt = (
 /// Die Bereiche zählen in BYTES, nicht in Zeichen — so rechnet GPUI. Mit
 /// Umlauten im Text liegt eine Zählung in Zeichen sonst mitten in einem
 /// Zeichen, und der Text lässt sich nicht mehr zeichnen.
-fn zusammensetzen(abschnitte: &[Abschnitt], verweisfarbe: Hsla) -> Zusammengesetzt {
+fn zusammensetzen(abschnitte: &[TextSection], verweisfarbe: Hsla) -> Zusammengesetzt {
     let mut text = String::new();
     let mut hervorhebungen = Vec::new();
     let mut verweise = Vec::new();
@@ -6340,13 +6328,13 @@ fn zusammensetzen(abschnitte: &[Abschnitt], verweisfarbe: Hsla) -> Zusammengeset
         }
 
         let mut stil = HighlightStyle::default();
-        if abschnitt.fett {
+        if abschnitt.bold {
             stil.font_weight = Some(FontWeight::BOLD);
         }
-        if abschnitt.kursiv {
+        if abschnitt.italic {
             stil.font_style = Some(FontStyle::Italic);
         }
-        if let Some(ziel) = &abschnitt.verweis {
+        if let Some(ziel) = &abschnitt.link {
             stil.color = Some(verweisfarbe);
             stil.underline = Some(UnderlineStyle {
                 thickness: px(1.0),
@@ -6374,17 +6362,21 @@ fn aus_dem_netz(quelle: &str) -> bool {
     klein.starts_with("https://") || klein.starts_with("http://")
 }
 
-fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
-    match &nachricht.koerper {
-        mail_core::Koerper::Html { dokument, .. } => dokument
-            .bloecke
+fn bildquellen(nachricht: &MessageInfo) -> Vec<String> {
+    match &nachricht.body {
+        mail_core::Body::Html {
+            document: dokument, ..
+        } => dokument
+            .blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Bild { quelle, .. } if !quelle.trim().is_empty() => Some(quelle.clone()),
+                Block::ComposeImage { source: quelle, .. } if !quelle.trim().is_empty() => {
+                    Some(quelle.clone())
+                }
                 _ => None,
             })
             .collect(),
-        mail_core::Koerper::Text { .. } => Vec::new(),
+        mail_core::Body::Text { .. } => Vec::new(),
     }
 }
 
@@ -6452,7 +6444,7 @@ fn zeilengruppen(text: &str) -> Vec<(bool, Vec<&str>)> {
 }
 
 /// Adressen in einem Text als Verweise markieren.
-fn verweise_finden(text: &str) -> Vec<Abschnitt> {
+fn verweise_finden(text: &str) -> Vec<TextSection> {
     let mut abschnitte = Vec::new();
     let mut rest = text;
     while let Some(anfang) = ["https://", "http://", "mailto:"]
@@ -6461,11 +6453,11 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
         .min()
     {
         if anfang > 0 {
-            abschnitte.push(Abschnitt {
+            abschnitte.push(TextSection {
                 text: rest[..anfang].to_owned(),
-                fett: false,
-                kursiv: false,
-                verweis: None,
+                bold: false,
+                italic: false,
+                link: None,
             });
         }
         let ab = &rest[anfang..];
@@ -6477,29 +6469,29 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
             laenge -= 1;
         }
         let adresse = &ab[..laenge];
-        abschnitte.push(Abschnitt {
+        abschnitte.push(TextSection {
             text: adresse.to_owned(),
-            fett: false,
-            kursiv: false,
-            verweis: Some(adresse.to_owned()),
+            bold: false,
+            italic: false,
+            link: Some(adresse.to_owned()),
         });
         rest = &ab[laenge..];
         if laenge == 0 {
-            abschnitte.push(Abschnitt {
+            abschnitte.push(TextSection {
                 text: rest.to_owned(),
-                fett: false,
-                kursiv: false,
-                verweis: None,
+                bold: false,
+                italic: false,
+                link: None,
             });
             return abschnitte;
         }
     }
     if !rest.is_empty() {
-        abschnitte.push(Abschnitt {
+        abschnitte.push(TextSection {
             text: rest.to_owned(),
-            fett: false,
-            kursiv: false,
-            verweis: None,
+            bold: false,
+            italic: false,
+            link: None,
         });
     }
     abschnitte
@@ -6522,7 +6514,7 @@ fn verweise_finden(text: &str) -> Vec<Abschnitt> {
 /// bleibt sichtbar (wie fing es an?), die letzten beiden vor dem Offenen
 /// auch (worauf antwortet das?).
 fn buendel(
-    nachrichten: &[NachrichtAnsicht],
+    nachrichten: &[MessageInfo],
     aufgeklappt: &HashSet<String>,
 ) -> Option<std::ops::Range<usize>> {
     let mut start = None;
@@ -6546,30 +6538,27 @@ fn buendel(
 /// Die gefalteten Fassungen einer HTML-Mail als Dokument (schlichte
 /// Ansicht): ohne Verlauf, ohne Verlauf und Signatur.
 fn gefaltete_dokumente(
-    nachrichten: &[NachrichtAnsicht],
-) -> HashMap<String, (Option<Dokument>, Option<Dokument>)> {
+    nachrichten: &[MessageInfo],
+) -> HashMap<String, (Option<MailDocument>, Option<MailDocument>)> {
     nachrichten
         .iter()
-        .filter(|nachricht| matches!(nachricht.koerper, mail_core::Koerper::Html { .. }))
+        .filter(|nachricht| matches!(nachricht.body, mail_core::Body::Html { .. }))
         .filter_map(|nachricht| {
-            let faltung = nachricht.faltung.as_ref()?;
+            let faltung = nachricht.quote_fold.as_ref()?;
             let zerlegt =
-                |html: &Option<String>| html.as_deref().map(mail_core::dokument::aus_html);
+                |html: &Option<String>| html.as_deref().map(mail_core::document::from_html);
             Some((
                 nachricht.id.clone(),
                 (
-                    zerlegt(&faltung.ohne_verlauf),
-                    zerlegt(&faltung.ohne_signatur),
+                    zerlegt(&faltung.without_quote),
+                    zerlegt(&faltung.without_signature),
                 ),
             ))
         })
         .collect()
 }
 
-fn nachrichten_nachziehen(
-    offen: &mut Vec<NachrichtAnsicht>,
-    frisch: Vec<NachrichtAnsicht>,
-) -> Vec<String> {
+fn nachrichten_nachziehen(offen: &mut Vec<MessageInfo>, frisch: Vec<MessageInfo>) -> Vec<String> {
     let bleibt = |id: &str| frisch.iter().any(|nachricht| nachricht.id == id);
     if !offen.is_empty() && !offen.iter().any(|nachricht| bleibt(&nachricht.id)) {
         return Vec::new();
@@ -6579,11 +6568,11 @@ fn nachrichten_nachziehen(
     for nachricht in frisch {
         match offen.iter_mut().find(|alte| alte.id == nachricht.id) {
             Some(alte) => {
-                alte.ungelesen = nachricht.ungelesen;
+                alte.unread = nachricht.unread;
                 // Eine neue Nachricht kann belegen, was vorher nicht belegt
                 // war; die Faltung rechnet der Kern über das ganze Gespräch.
-                alte.faltung = nachricht.faltung;
-                alte.antwort_auf = nachricht.antwort_auf;
+                alte.quote_fold = nachricht.quote_fold;
+                alte.reply_to_id = nachricht.reply_to_id;
             }
             None => {
                 neue.push(nachricht.id.clone());
@@ -6593,16 +6582,16 @@ fn nachrichten_nachziehen(
     }
     // Eigene Antworten aus „Gesendet“ kommen oft erst nach, sind aber älter
     // als die letzte Nachricht. Stabil: Gleiche Zeiten behalten ihre Folge.
-    offen.sort_by_key(|nachricht| nachricht.gesendet_am);
+    offen.sort_by_key(|nachricht| nachricht.sent_at);
     neue
 }
 
 /// Worauf „Antworten“ sich bezieht: die letzte aufgeklappte Nachricht; sind
 /// alle zu, die letzte.
 fn antwortziel<'a>(
-    nachrichten: &'a [NachrichtAnsicht],
+    nachrichten: &'a [MessageInfo],
     aufgeklappt: &HashSet<String>,
-) -> Option<&'a NachrichtAnsicht> {
+) -> Option<&'a MessageInfo> {
     nachrichten
         .iter()
         .rev()
@@ -6611,31 +6600,28 @@ fn antwortziel<'a>(
 }
 
 /// Derselbe Treffer: dasselbe Gespräch im selben Ordner.
-fn selber_treffer(a: &Suchtreffer, b: &Suchtreffer) -> bool {
-    a.ordner_id == b.ordner_id && a.zeile.thread_id == b.zeile.thread_id
+fn selber_treffer(a: &SearchHit, b: &SearchHit) -> bool {
+    a.folder_id == b.folder_id && a.row.thread_id == b.row.thread_id
 }
 
 /// Führt eine offene Trefferliste mit einer neuen Suche zusammen: Inhalt
 /// aus der neuen, Reihenfolge der schon gezeigten aus der alten. Neue
 /// Treffer kommen nach Datum dazu — frische Post also oben.
-fn treffer_zusammenfuehren(alt: &[Suchtreffer], neu: Vec<Suchtreffer>) -> Vec<Suchtreffer> {
+fn treffer_zusammenfuehren(alt: &[SearchHit], neu: Vec<SearchHit>) -> Vec<SearchHit> {
     let (mut bekannte, dazu): (Vec<_>, Vec<_>) = neu
         .into_iter()
         .partition(|treffer| alt.iter().any(|alter| selber_treffer(alter, treffer)));
 
     // Das Datum, unter dem ein Treffer dort steht, wo er steht. Kam in sein
     // Gespräch gerade Post, ist sein eigenes jünger als sein Platz.
-    let mut liste: Vec<(i64, Suchtreffer)> = Vec::with_capacity(bekannte.len() + dazu.len());
+    let mut liste: Vec<(i64, SearchHit)> = Vec::with_capacity(bekannte.len() + dazu.len());
     for alter in alt {
         if let Some(stelle) = bekannte.iter().position(|t| selber_treffer(alter, t)) {
-            liste.push((
-                alter.zeile.letzte_nachricht_am,
-                bekannte.swap_remove(stelle),
-            ));
+            liste.push((alter.row.last_message_at, bekannte.swap_remove(stelle)));
         }
     }
     for treffer in dazu {
-        let datum = treffer.zeile.letzte_nachricht_am;
+        let datum = treffer.row.last_message_at;
         let stelle = liste
             .iter()
             .position(|(platz, _)| *platz < datum)
@@ -6647,7 +6633,7 @@ fn treffer_zusammenfuehren(alt: &[Suchtreffer], neu: Vec<Suchtreffer>) -> Vec<Su
 
 /// Um wie viele Zeilen der Treffer an der Stelle `oberster` gewandert ist.
 /// Gibt es ihn nicht mehr, zählt der nächste darunter, der noch da ist.
-fn zeilen_verschoben(alt: &[Suchtreffer], neu: &[Suchtreffer], oberster: usize) -> isize {
+fn zeilen_verschoben(alt: &[SearchHit], neu: &[SearchHit], oberster: usize) -> isize {
     (oberster..alt.len())
         .find_map(|stelle| {
             neu.iter()
@@ -6658,12 +6644,12 @@ fn zeilen_verschoben(alt: &[Suchtreffer], neu: &[Suchtreffer], oberster: usize) 
         .unwrap_or(0)
 }
 
-fn name_oder_adresse(adresse: &Adresse) -> String {
+fn name_oder_adresse(adresse: &Address) -> String {
     adresse
         .name
         .clone()
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| adresse.adresse.clone())
+        .unwrap_or_else(|| adresse.address.clone())
 }
 
 /// Das volle Datum für den Kopf einer geöffneten Nachricht.
@@ -6751,33 +6737,33 @@ fn freier_name(ordner: &Path, dateiname: &str) -> PathBuf {
 /// Systemordner heißen bei jedem Anbieter anders („Sent Items", „Gesendete
 /// Objekte", „[Gmail]/Sent Mail"). Die App nennt sie einheitlich; nur
 /// eigene Ordner behalten ihren Namen.
-fn ordner_anzeigename(ordner: &OrdnerAnsicht) -> String {
-    mail_core::ordner_anzeigename(ordner.rolle.clone(), ordner.beschriftung.clone())
+fn ordner_anzeigename(ordner: &FolderInfo) -> String {
+    mail_core::folder_display_name(ordner.role.clone(), ordner.label.clone())
 }
 
-fn ordner_symbol(rolle: &Ordnerrolle) -> Symbol {
+fn ordner_symbol(rolle: &FolderRole) -> Symbol {
     match rolle {
-        Ordnerrolle::Eingang => Symbol::Inbox,
-        Ordnerrolle::Entwuerfe => Symbol::FilePen,
-        Ordnerrolle::Gesendet => Symbol::Send,
-        Ordnerrolle::Archiv => Symbol::Archive,
-        Ordnerrolle::Spam => Symbol::OctagonAlert,
-        Ordnerrolle::Papierkorb => Symbol::Trash,
-        Ordnerrolle::Schlummern => Symbol::AlarmClock,
-        Ordnerrolle::Sonstiger => Symbol::Folder,
+        FolderRole::Inbox => Symbol::Inbox,
+        FolderRole::Drafts => Symbol::FilePen,
+        FolderRole::Sent => Symbol::Send,
+        FolderRole::Archive => Symbol::Archive,
+        FolderRole::Spam => Symbol::OctagonAlert,
+        FolderRole::Trash => Symbol::Trash,
+        FolderRole::Snoozed => Symbol::AlarmClock,
+        FolderRole::Other => Symbol::Folder,
     }
 }
 
-fn ordner_rang(rolle: &Ordnerrolle) -> u8 {
+fn ordner_rang(rolle: &FolderRole) -> u8 {
     match rolle {
-        Ordnerrolle::Eingang => 0,
-        Ordnerrolle::Entwuerfe => 1,
-        Ordnerrolle::Gesendet => 2,
-        Ordnerrolle::Archiv => 3,
-        Ordnerrolle::Schlummern => 4,
-        Ordnerrolle::Spam => 5,
-        Ordnerrolle::Papierkorb => 6,
-        Ordnerrolle::Sonstiger => 7,
+        FolderRole::Inbox => 0,
+        FolderRole::Drafts => 1,
+        FolderRole::Sent => 2,
+        FolderRole::Archive => 3,
+        FolderRole::Snoozed => 4,
+        FolderRole::Spam => 5,
+        FolderRole::Trash => 6,
+        FolderRole::Other => 7,
     }
 }
 
@@ -6835,13 +6821,13 @@ fn trennstrich(cx: &App) -> Div {
 /// Textstücke aus der Suche als ein Text mit Hervorhebungen. Die Bereiche
 /// rechnet erst die Oberfläche aus — in Bytes, wie GPUI sie will; über die
 /// Grenze zum Kern gehen nur Stücke.
-fn hervorgehoben(stuecke: &[Textstueck], stil: HighlightStyle) -> StyledText {
+fn hervorgehoben(stuecke: &[TextPiece], stil: HighlightStyle) -> StyledText {
     let mut text = String::new();
     let mut bereiche = Vec::new();
     for stueck in stuecke {
         let anfang = text.len();
         text.push_str(&stueck.text);
-        if stueck.hervorgehoben {
+        if stueck.highlighted {
             bereiche.push((anfang..text.len(), stil));
         }
     }
@@ -6869,13 +6855,13 @@ fn anzahlkaestchen(anzahl: u32, theme: &Theme) -> Div {
 
 /// Der Kreis einer Nachricht im Verlauf. Eigene tragen einen Ring in der
 /// Farbe, die in dieser App „eigen oder gewählt“ heisst.
-fn verlaufskreis(nachricht: &NachrichtAnsicht, cx: &App) -> Div {
+fn verlaufskreis(nachricht: &MessageInfo, cx: &App) -> Div {
     let kreis = absenderbild(
-        &name_oder_adresse(&nachricht.von),
+        &name_oder_adresse(&nachricht.from),
         AVATAR,
         cx.theme().is_dark(),
     );
-    if nachricht.von_mir {
+    if nachricht.from_me {
         kreis
             .border_2()
             .border_color(cx.theme().primary.opacity(0.55))
@@ -7147,35 +7133,35 @@ mod tests {
         assert_eq!(Farbmodus::System.aufgeloest(Dark), ThemeMode::Dark);
     }
 
-    fn nachricht(id: &str, ungelesen: bool) -> NachrichtAnsicht {
-        NachrichtAnsicht {
+    fn nachricht(id: &str, ungelesen: bool) -> MessageInfo {
+        MessageInfo {
             id: id.to_owned(),
             thread_id: "t".into(),
-            betreff: "Angebot".into(),
-            von: Adresse {
+            subject: "Angebot".into(),
+            from: Address {
                 name: None,
-                adresse: "a@beispiel.de".into(),
+                address: "a@beispiel.de".into(),
             },
-            an: Vec::new(),
-            kopie: Vec::new(),
-            blindkopie: Vec::new(),
-            gesendet_am: 0,
-            ungelesen,
-            koerper: mail_core::Koerper::Text {
-                inhalt: format!("Text {id}"),
+            to: Vec::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            sent_at: 0,
+            unread: ungelesen,
+            body: mail_core::Body::Text {
+                content: format!("Text {id}"),
             },
-            anhaenge: Vec::new(),
-            von_mir: false,
-            antwort_auf: None,
-            faltung: None,
+            attachments: Vec::new(),
+            from_me: false,
+            reply_to_id: None,
+            quote_fold: None,
         }
     }
 
-    fn kennungen(nachrichten: &[NachrichtAnsicht]) -> Vec<&str> {
+    fn kennungen(nachrichten: &[MessageInfo]) -> Vec<&str> {
         nachrichten.iter().map(|n| n.id.as_str()).collect()
     }
 
-    fn faden(anzahl: usize) -> Vec<NachrichtAnsicht> {
+    fn faden(anzahl: usize) -> Vec<MessageInfo> {
         (1..=anzahl)
             .map(|stelle| nachricht(&stelle.to_string(), false))
             .collect()
@@ -7211,8 +7197,8 @@ mod tests {
 
     #[test]
     fn eine_eigene_antwort_aus_gesendet_rueckt_an_ihre_stelle() {
-        let mit_zeit = |id: &str, zeit: i64| NachrichtAnsicht {
-            gesendet_am: zeit,
+        let mit_zeit = |id: &str, zeit: i64| MessageInfo {
+            sent_at: zeit,
             ..nachricht(id, false)
         };
         let mut offen = vec![mit_zeit("1", 10), mit_zeit("3", 30)];
@@ -7229,17 +7215,17 @@ mod tests {
     #[test]
     fn eine_neue_faltung_ersetzt_die_alte() {
         let mut offen = vec![nachricht("1", false)];
-        let faltung = mail_core::Faltung {
-            ohne_verlauf: Some("kurz".into()),
-            zitierte: 1,
+        let faltung = mail_core::QuoteFold {
+            without_quote: Some("kurz".into()),
+            quoted_count: 1,
             ..Default::default()
         };
-        let frisch = NachrichtAnsicht {
-            faltung: Some(faltung.clone()),
+        let frisch = MessageInfo {
+            quote_fold: Some(faltung.clone()),
             ..nachricht("1", false)
         };
         nachrichten_nachziehen(&mut offen, vec![frisch]);
-        assert_eq!(offen[0].faltung, Some(faltung));
+        assert_eq!(offen[0].quote_fold, Some(faltung));
     }
 
     #[test]
@@ -7256,8 +7242,8 @@ mod tests {
         );
         assert_eq!(neue, ["2"]);
         assert_eq!(kennungen(&offen), ["1", "3", "2"]);
-        assert!(offen[2].ungelesen);
-        assert!(!offen[0].ungelesen && !offen[1].ungelesen);
+        assert!(offen[2].unread);
+        assert!(!offen[0].unread && !offen[1].unread);
 
         // Ein zweites Mal dasselbe: nichts Neues, nichts verrückt.
         let frisch = offen.clone();
@@ -7270,7 +7256,7 @@ mod tests {
         let mut offen = vec![nachricht("1", false), nachricht("2", true)];
         nachrichten_nachziehen(&mut offen, vec![nachricht("2", false)]);
         assert_eq!(kennungen(&offen), ["2"]);
-        assert!(!offen[0].ungelesen);
+        assert!(!offen[0].unread);
 
         // Das ganze Gespräch ist weg: Der Text unter dem Blick bleibt.
         assert!(nachrichten_nachziehen(&mut offen, Vec::new()).is_empty());
@@ -7293,30 +7279,30 @@ mod tests {
         assert_eq!(ziel(&[]).as_deref(), Some("3"));
     }
 
-    fn treffer(thread: &str, datum: i64) -> Suchtreffer {
-        Suchtreffer {
-            ordner_id: "k/INBOX".into(),
-            ordner_pfad: "INBOX".into(),
-            betreff: Vec::new(),
-            zeile: ThreadZeile {
+    fn treffer(thread: &str, datum: i64) -> SearchHit {
+        SearchHit {
+            folder_id: "k/INBOX".into(),
+            folder_path: "INBOX".into(),
+            subject: Vec::new(),
+            row: ThreadSummary {
                 thread_id: thread.to_owned(),
-                betreff: String::new(),
-                beteiligte: Vec::new(),
-                vorschau: String::new(),
-                letzte_nachricht_am: datum,
-                anzahl: 1,
-                ungelesen: false,
-                markiert: false,
-                hat_anhang: false,
-                schlummert_bis: None,
-                absenderbild: None,
+                subject: String::new(),
+                participants: Vec::new(),
+                preview: String::new(),
+                last_message_at: datum,
+                count: 1,
+                unread: false,
+                flagged: false,
+                has_attachment: false,
+                snoozed_until: None,
+                sender_avatar: None,
             },
-            ausschnitt: Vec::new(),
+            snippet: Vec::new(),
         }
     }
 
-    fn gespraeche(treffer: &[Suchtreffer]) -> Vec<&str> {
-        treffer.iter().map(|t| t.zeile.thread_id.as_str()).collect()
+    fn gespraeche(treffer: &[SearchHit]) -> Vec<&str> {
+        treffer.iter().map(|t| t.row.thread_id.as_str()).collect()
     }
 
     #[test]
@@ -7334,20 +7320,17 @@ mod tests {
             ],
         );
         assert_eq!(gespraeche(&liste), ["neu", "a", "alt", "c"]);
-        assert_eq!(
-            liste[3].zeile.letzte_nachricht_am, 60,
-            "Inhalt ist der neue"
-        );
+        assert_eq!(liste[3].row.last_message_at, 60, "Inhalt ist der neue");
     }
 
     #[test]
     fn dasselbe_gespraech_in_zwei_ordnern_bleiben_zwei_treffer() {
         let mut archiv = treffer("a", 50);
-        archiv.ordner_id = "k/Archiv".into();
+        archiv.folder_id = "k/Archiv".into();
         let liste =
             treffer_zusammenfuehren(&[treffer("a", 50)], vec![archiv.clone(), treffer("a", 50)]);
         assert_eq!(liste.len(), 2);
-        assert_eq!(liste[0].ordner_id, "k/INBOX");
+        assert_eq!(liste[0].folder_id, "k/INBOX");
     }
 
     #[test]
@@ -7368,12 +7351,12 @@ mod tests {
         assert_eq!(zeilen_verschoben(&alt, &[], 1), 0);
     }
 
-    fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> Abschnitt {
-        Abschnitt {
+    fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> TextSection {
+        TextSection {
             text: text.to_owned(),
-            fett,
-            kursiv: false,
-            verweis: verweis.map(str::to_owned),
+            bold: fett,
+            italic: false,
+            link: verweis.map(str::to_owned),
         }
     }
 
@@ -7427,10 +7410,10 @@ mod tests {
     /// cargo test -p rustymail-desktop --features test-support \
     ///     -- --ignored demo_konto --nocapture
     /// ```
-    fn formular(protokoll: Protokoll) -> Formular {
+    fn formular(protokoll: MailProtocol) -> Formular {
         Formular {
             protokoll,
-            verschluesselung: Verschluesselung::Tls,
+            verschluesselung: TlsMode::Tls,
             beschriftung: String::new(),
             absendername: "  ".into(),
             adresse: " post@beispiel.de ".into(),
@@ -7446,52 +7429,49 @@ mod tests {
 
     #[test]
     fn starttls_gilt_auch_auf_einem_eigenen_port_aber_nie_fuer_jmap() {
-        let mut imap = formular(Protokoll::Imap);
-        imap.verschluesselung = Verschluesselung::Starttls;
+        let mut imap = formular(MailProtocol::Imap);
+        imap.verschluesselung = TlsMode::Starttls;
         imap.port = "3143".into();
-        let entwurf = imap.zu_entwurf(Anmeldeart::Passwort).expect("Entwurf");
-        assert_eq!(
-            entwurf.verbindung.verschluesselung,
-            Verschluesselung::Starttls
-        );
-        assert_eq!(entwurf.verbindung.port, 3143);
+        let entwurf = imap.zu_entwurf(AuthMethod::Password).expect("Entwurf");
+        assert_eq!(entwurf.connection.tls_mode, TlsMode::Starttls);
+        assert_eq!(entwurf.connection.port, 3143);
 
-        let mut jmap = formular(Protokoll::Jmap);
-        jmap.verschluesselung = Verschluesselung::Starttls;
-        let entwurf = jmap.zu_entwurf(Anmeldeart::Passwort).expect("Entwurf");
-        assert_eq!(entwurf.verbindung.verschluesselung, Verschluesselung::Tls);
+        let mut jmap = formular(MailProtocol::Jmap);
+        jmap.verschluesselung = TlsMode::Starttls;
+        let entwurf = jmap.zu_entwurf(AuthMethod::Password).expect("Entwurf");
+        assert_eq!(entwurf.connection.tls_mode, TlsMode::Tls);
     }
 
     #[test]
     fn jmap_konten_tragen_keine_smtp_angaben_und_nehmen_443() {
-        let entwurf = formular(Protokoll::Jmap)
-            .zu_entwurf(Anmeldeart::Passwort)
+        let entwurf = formular(MailProtocol::Jmap)
+            .zu_entwurf(AuthMethod::Password)
             .expect("Entwurf");
-        assert_eq!(entwurf.verbindung.port, 443);
-        assert_eq!(entwurf.verbindung.smtp_host, None);
-        assert_eq!(entwurf.verbindung.smtp_port, None);
-        assert_eq!(entwurf.absendername, None, "ein leerer Name ist keiner");
-        assert_eq!(entwurf.verbindung.benutzer, "post@beispiel.de");
+        assert_eq!(entwurf.connection.port, 443);
+        assert_eq!(entwurf.connection.smtp_host, None);
+        assert_eq!(entwurf.connection.smtp_port, None);
+        assert_eq!(entwurf.sender_name, None, "ein leerer Name ist keiner");
+        assert_eq!(entwurf.connection.username, "post@beispiel.de");
     }
 
     #[test]
     fn imap_konten_behalten_smtp_und_nehmen_993() {
-        let entwurf = formular(Protokoll::Imap)
-            .zu_entwurf(Anmeldeart::Passwort)
+        let entwurf = formular(MailProtocol::Imap)
+            .zu_entwurf(AuthMethod::Password)
             .expect("Entwurf");
-        assert_eq!(entwurf.verbindung.port, 993);
+        assert_eq!(entwurf.connection.port, 993);
         assert_eq!(
-            entwurf.verbindung.smtp_host.as_deref(),
+            entwurf.connection.smtp_host.as_deref(),
             Some("smtp.beispiel.de")
         );
-        assert_eq!(entwurf.verbindung.smtp_port, Some(465));
+        assert_eq!(entwurf.connection.smtp_port, Some(465));
     }
 
     #[test]
     fn ein_kaputter_smtp_port_wird_gemeldet_statt_verschluckt() {
-        let mut eingabe = formular(Protokoll::Imap);
+        let mut eingabe = formular(MailProtocol::Imap);
         eingabe.smtp_port = "fünf".into();
-        assert!(eingabe.zu_entwurf(Anmeldeart::Passwort).is_err());
+        assert!(eingabe.zu_entwurf(AuthMethod::Password).is_err());
     }
 
     #[test]
@@ -7510,7 +7490,7 @@ mod tests {
             verweise_finden("Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke");
         let verweise: Vec<&str> = abschnitte
             .iter()
-            .filter_map(|abschnitt| abschnitt.verweis.as_deref())
+            .filter_map(|abschnitt| abschnitt.link.as_deref())
             .collect();
         assert_eq!(verweise, ["https://beispiel.de/a?b=1", "mailto:x@y.de"]);
         let ganz: String = abschnitte
@@ -7539,9 +7519,9 @@ mod tests {
     #[ignore = "legt ein echtes Konto an — nur von Hand"]
     fn demo_konto_gegen_greenmail_anlegen() {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: datenverzeichnis(),
+        let kern = Core::new(
+            CoreConfig {
+                data_dir: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
             Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
@@ -7550,8 +7530,8 @@ mod tests {
 
         laufzeit.block_on(async {
             // Vorhandene zuerst weg, sonst sammeln sich bei jedem Lauf neue.
-            for konto in kern.konten().await.expect("lesen") {
-                kern.konto_entfernen(konto.id).await.expect("entfernen");
+            for konto in kern.accounts().await.expect("lesen") {
+                kern.remove_account(konto.id).await.expect("entfernen");
             }
 
             // Jede Biene hat ihren eigenen GreenMail-Benutzer; ohne Angabe
@@ -7559,23 +7539,23 @@ mod tests {
             let benutzer =
                 std::env::var("RUSTYMAIL_DEMO_BENUTZER").unwrap_or_else(|_| "test".to_owned());
             let id = kern
-                .konto_anlegen(Kontoentwurf {
-                    beschriftung: "GreenMail (lokal)".into(),
-                    absendername: Some("Test Benutzer".into()),
-                    adresse: format!("{benutzer}@localhost"),
-                    protokoll: Protokoll::Imap,
-                    verbindung: Verbindungsdaten {
+                .create_account(NewAccount {
+                    label: "GreenMail (lokal)".into(),
+                    sender_name: Some("Test Benutzer".into()),
+                    address: format!("{benutzer}@localhost"),
+                    protocol: MailProtocol::Imap,
+                    connection: ConnectionSettings {
                         host: "localhost".into(),
                         port: 3993,
-                        benutzer: benutzer.clone(),
-                        verschluesselung: Verschluesselung::Tls,
-                        anmeldeart: mail_core::Anmeldeart::Passwort,
-                        anbieter: None,
-                        jmap_sitzung: None,
+                        username: benutzer.clone(),
+                        tls_mode: TlsMode::Tls,
+                        auth_method: mail_core::AuthMethod::Password,
+                        provider: None,
+                        jmap_session: None,
                         smtp_host: Some("localhost".into()),
                         smtp_port: Some(3465),
                     },
-                    geheimnis: "geheim".into(),
+                    secret: "geheim".into(),
                 })
                 .await
                 .expect("anlegen");
@@ -7595,9 +7575,9 @@ mod tests {
     #[ignore = "braucht Container und angelegtes Demo-Konto"]
     fn die_kette_der_oberflaeche_gegen_das_echte_verzeichnis() {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: datenverzeichnis(),
+        let kern = Core::new(
+            CoreConfig {
+                data_dir: datenverzeichnis(),
             },
             Arc::new(Schluesselbund),
             Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
@@ -7605,33 +7585,33 @@ mod tests {
         .expect("Kern");
 
         laufzeit.block_on(async {
-            let konten = kern.konten().await.expect("Konten");
+            let konten = kern.accounts().await.expect("Konten");
             assert_eq!(konten.len(), 1, "erst `demo_konto…` laufen lassen");
 
-            let ordner = kern.ordner(konten[0].id.clone()).await.expect("Ordner");
+            let ordner = kern.folders(konten[0].id.clone()).await.expect("Ordner");
             let eingang = ordner
                 .iter()
-                .find(|o| o.rolle == Ordnerrolle::Eingang)
+                .find(|o| o.role == FolderRole::Inbox)
                 .expect("Eingang");
             println!("Ordnerkennung: {}", eingang.id);
 
-            kern.abgleichen(eingang.id.clone()).await.expect("Abgleich");
+            kern.sync(eingang.id.clone()).await.expect("Abgleich");
 
             let seite = kern
                 .threads(eingang.id.clone(), None, 100)
                 .await
                 .expect("Gespräche");
-            println!("Gespräche: {}", seite.zeilen.len());
-            for zeile in &seite.zeilen {
+            println!("Gespräche: {}", seite.rows.len());
+            for zeile in &seite.rows {
                 println!(
                     "  thread_id={:?} betreff={:?}",
-                    zeile.thread_id, zeile.betreff
+                    zeile.thread_id, zeile.subject
                 );
             }
 
-            let strang = seite.zeilen.first().expect("mindestens ein Gespräch");
+            let strang = seite.rows.first().expect("mindestens ein Gespräch");
             let nachrichten = kern
-                .gespraech(eingang.id.clone(), strang.thread_id.clone())
+                .thread(eingang.id.clone(), strang.thread_id.clone())
                 .await
                 .expect("Gespräch");
             println!("Nachrichten im ersten Gespräch: {}", nachrichten.len());
@@ -7661,20 +7641,20 @@ mod tests {
         let kennung = "probe:rustymail:test".to_owned();
 
         // Vorher sauber, auch wenn ein voriger Lauf abgebrochen ist.
-        tresor.loesche(kennung.clone()).expect("vorher aufräumen");
-        assert_eq!(tresor.lies(kennung.clone()).expect("lesen"), None);
+        tresor.delete(kennung.clone()).expect("vorher aufräumen");
+        assert_eq!(tresor.read(kennung.clone()).expect("lesen"), None);
 
         tresor
-            .schreib(kennung.clone(), "geheim".to_owned())
+            .write(kennung.clone(), "geheim".to_owned())
             .expect("schreiben");
         assert_eq!(
-            tresor.lies(kennung.clone()).expect("lesen"),
+            tresor.read(kennung.clone()).expect("lesen"),
             Some("geheim".to_owned())
         );
 
-        tresor.loesche(kennung.clone()).expect("löschen");
+        tresor.delete(kennung.clone()).expect("löschen");
         assert_eq!(
-            tresor.lies(kennung).expect("lesen"),
+            tresor.read(kennung).expect("lesen"),
             None,
             "Der Eintrag ist nach dem Löschen noch da"
         );

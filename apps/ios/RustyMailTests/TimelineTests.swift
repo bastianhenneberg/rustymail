@@ -17,9 +17,9 @@ struct TimelineTests {
         return date.millisekunden
     }
 
-    private func mail(_ id: String, _ ms: Int64, unread: Bool = false) -> NachrichtAnsicht {
+    private func mail(_ id: String, _ ms: Int64, unread: Bool = false) -> MessageInfo {
         var one = nachricht(id, ungelesen: unread)
-        one.gesendetAm = ms
+        one.sentAt = ms
         return one
     }
 
@@ -59,7 +59,7 @@ struct TimelineTests {
         let all = [mail("1", at(day: 21, hour: 9)), mail("2", at(day: 22, hour: 9), unread: true), mail("3", at(day: 22, hour: 10), unread: true)]
         let entries = timeline(all, Stapel.anfangs(all), order: .oldestFirst, calendar: calendar)
         #expect(scrollTarget(all, entries) == "day-\(at(day: 22, hour: 9))")
-        let read = all.map { var one = $0; one.ungelesen = false; return one }
+        let read = all.map { var one = $0; one.unread = false; return one }
         let sameDay = timeline(read, Stapel.anfangs(read), order: .oldestFirst, calendar: calendar)
         // Nothing unread: the newest, which shares its day row with the one above.
         #expect(scrollTarget(read, sameDay) == "3")

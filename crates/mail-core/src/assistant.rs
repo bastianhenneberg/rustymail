@@ -1,0 +1,991 @@
+//! The mailbox assistant in the core: setting, key, consent per
+//! account and the three actions (summarize, suggest a reply, suggest a
+//! folder).
+//!
+//! The app asks the model itself (Bastian, 2026-12-22). What goes out is
+//! built and validated by `mail-assistant`; who is asked sits behind the
+//! trait [`mail_ai::Source`]. A suggestion is only text: it sends nothing,
+//! moves nothing and names no recipients. A reply only lands in "Entwürfe"
+//! through the UI, and it is sent only at the press of a button.
+//!
+//! Without consent for the account **no** request goes out, and that
+//! is an error, not an empty answer. The state per thread (running,
+//! available, error) lives only in memory, never in the database
+//! or in the log.
+//!
+//! This block is not (yet) exported over FFI. The types already carry their
+//! UniFFI derives, so that only the exporting is left for B2.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use mail_ai::{Anthropic, Ollama, Source};
+use mail_assistant::{Action, MailContent, Message};
+use thiserror::Error;
+
+use crate::core::{Core, now_ms, parse};
+use crate::info::{FolderInfo, FolderRole, MessageInfo};
+
+/// The API key for Anthropic is stored in the keyring under this id:
+/// `assistent:` and the id of the source.
+pub const KEYRING_ANTHROPIC: &str = "assistent:anthropic";
+
+/// Where the assistant gets its suggestions from. Applies to all accounts.
+///
+/// One variant per kind, each with its own details. In the database
+/// every configured source is a row with its own [`Self::id`],
+/// kind, address and model; its key, if it needs one, is
+/// in the keyring under `assistent:<id>` ([`Self::keyring_id`]).
+///
+/// What comes later fits in without restructuring and without a new migration
+/// (none of it is built):
+/// - `OpenAiCompatible { id, address, model }` for OpenRouter, Gemini,
+///   Grok/Groq …: several entries, each with its own id and its own
+///   keyring key (#11754).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum AssistantSource {
+    Off,
+    /// The Messages API with one's own API key.
+    Anthropic {
+        model: String,
+    },
+    /// An already running Ollama at a freely chosen address.
+    Ollama {
+        address: String,
+        model: String,
+    },
+    /// The `claude` installed on this computer with the person's
+    /// subscription (#11753). Only on the computer; without a keyring entry. `path`: a
+    /// custom path to the program, otherwise it is searched for. `model`: `None` is
+    /// the program's default model.
+    ClaudeAbo {
+        path: Option<String>,
+        model: Option<String>,
+    },
+}
+
+/// The names of the kinds in the database. Today the kind is also the
+/// id, because there is only one entry per kind.
+const KIND_ANTHROPIC: &str = "anthropic";
+const KIND_OLLAMA: &str = "ollama";
+const KIND_CLAUDE_SUBSCRIPTION: &str = "claude_abo";
+
+impl AssistantSource {
+    /// What applies when first switched on.
+    pub fn default_value() -> Self {
+        Self::Anthropic {
+            model: Anthropic::DEFAULT_MODEL.into(),
+        }
+    }
+
+    /// The id of the source in the database; `None` for "off".
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::Off => None,
+            Self::Anthropic { .. } => Some(KIND_ANTHROPIC),
+            Self::Ollama { .. } => Some(KIND_OLLAMA),
+            Self::ClaudeAbo { .. } => Some(KIND_CLAUDE_SUBSCRIPTION),
+        }
+    }
+
+    /// The keyring entry of this source, if it needs one.
+    pub fn keyring_id(&self) -> Option<String> {
+        match self {
+            Self::Anthropic { .. } => self.id().map(|id| format!("assistent:{id}")),
+            Self::Off | Self::Ollama { .. } | Self::ClaudeAbo { .. } => None,
+        }
+    }
+
+    fn as_line(&self) -> Option<mail_store::SourceRow> {
+        let (kind, address, model) = match self {
+            Self::Off => return None,
+            Self::Anthropic { model } => (KIND_ANTHROPIC, None, Some(model.clone())),
+            Self::Ollama { address, model } => {
+                (KIND_OLLAMA, Some(address.clone()), Some(model.clone()))
+            }
+            // The custom path goes in `address`: it is the place where
+            // the source is to be found.
+            Self::ClaudeAbo { path, model } => {
+                (KIND_CLAUDE_SUBSCRIPTION, path.clone(), model.clone())
+            }
+        };
+        Some(mail_store::SourceRow {
+            id: self.id()?.to_owned(),
+            kind: kind.into(),
+            address,
+            model,
+        })
+    }
+
+    /// Where the text of the mails goes: the kind and, for Ollama, the
+    /// address. The model is not part of it. `None`: nowhere (off).
+    ///
+    /// Claude by subscription is a different target than Claude by API key,
+    /// although both end up at Anthropic: the way (a program on the
+    /// computer) and the billing (the subscription) are different, and nobody
+    /// consented to that (task rm-abo-quellen). A different path to the
+    /// program stays the same target.
+    fn target(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            Self::Off => None,
+            Self::Anthropic { .. } => Some((KIND_ANTHROPIC, None)),
+            Self::ClaudeAbo { .. } => Some((KIND_CLAUDE_SUBSCRIPTION, None)),
+            Self::Ollama { address, .. } => Some((KIND_OLLAMA, Some(address))),
+        }
+    }
+
+    /// A kind that this version does not know is "off".
+    fn from_line(row: mail_store::SourceRow) -> Self {
+        if row.kind == KIND_CLAUDE_SUBSCRIPTION {
+            return Self::ClaudeAbo {
+                path: row.address,
+                model: row.model,
+            };
+        }
+        let model = row.model.unwrap_or_default();
+        match row.kind.as_str() {
+            KIND_ANTHROPIC => Self::Anthropic { model },
+            KIND_OLLAMA => Self::Ollama {
+                address: row.address.unwrap_or_default(),
+                model,
+            },
+            _ => Self::Off,
+        }
+    }
+}
+
+/// What the setting shows about an Ollama address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct OllamaAddressInfo {
+    /// As it is stored.
+    pub address: String,
+    /// A factual hint for `http://` outside this computer. Not a
+    /// block.
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum AssistantAction {
+    Summarize,
+    Reply,
+    Folder,
+}
+
+/// A folder where the thread belongs in the model's view. It
+/// exists: the choice is made only from the list the account has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct FolderSuggestion {
+    pub folder_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum AssistantResult {
+    Running,
+    Summary { text: String },
+    Reply { text: String },
+    Folder { suggestion: FolderSuggestion },
+    CoreError { message: String },
+}
+
+/// The state of a thread, per action. `None`: never requested (or
+/// forgotten).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct AssistantState {
+    pub summary: Option<AssistantResult>,
+    pub response: Option<AssistantResult>,
+    pub folder: Option<AssistantResult>,
+}
+
+/// What can go wrong, with German text for the UI. No text
+/// ever contains the key, the mail or the model's response.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Error))]
+pub enum AssistantError {
+    #[error("Der Assistent ist ausgeschaltet.")]
+    Off,
+    #[error("Für dieses Konto ist der Assistent nicht freigegeben.")]
+    NoConsent { account_id: String },
+    #[error("Für dieses Gespräch läuft der Auftrag schon.")]
+    Running,
+    #[error("Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte.")]
+    NoFolder,
+    #[error("Das Gespräch ist nicht lesbar: {reason}")]
+    Mail { reason: String },
+    #[error("Der lokale Speicher dieser App ist nicht lesbar: {reason}")]
+    Store { reason: String },
+    #[error("Der Tresor ist nicht erreichbar: {reason}")]
+    Keyring { reason: String },
+    #[error("Für Anthropic ist kein API-Schlüssel hinterlegt.")]
+    MissingKey,
+    #[error("Anthropic hat den API-Schlüssel abgelehnt.")]
+    KeyRejected,
+    #[error("Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht.")]
+    NoCredit,
+    #[error("Zu viele Anfragen an das Modell. Bitte etwas später noch einmal.")]
+    TooManyRequests { retry_in_s: Option<u64> },
+    #[error("Das Modell „{model}“ gibt es bei Anthropic nicht (oder nicht für dieses Konto).")]
+    ModelNotFound { model: String },
+    #[error("Das Modell hat abgelehnt.")]
+    Rejected,
+    #[error("Das Modell hat seine Antwort nicht zu Ende geschrieben.")]
+    Truncated,
+    #[error("Die Antwort des Modells ist unbrauchbar: {reason}")]
+    Unusable { reason: String },
+    #[error("Das Gespräch ist zu lang für den Assistenten ({chars} Zeichen, höchstens {limit}).")]
+    TooLong { chars: u64, limit: u64 },
+    #[error("Ollama läuft nicht unter {address}.")]
+    OllamaUnreachable { address: String },
+    #[error("Modell {model} ist nicht geladen.")]
+    ModelNotLoaded { model: String },
+    #[error("„{address}“ ist keine Adresse für Ollama (etwa http://127.0.0.1:11434).")]
+    InvalidAddress { address: String },
+    #[error("Keine Verbindung zum Modell: {reason}")]
+    Network { reason: String },
+    #[error("Das Modell hat nicht innerhalb von {seconds} Sekunden geantwortet.")]
+    Timeout { seconds: u64 },
+    #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
+    Service { status: u16 },
+    #[error("{program} nicht gefunden.")]
+    ProgramNotFound { program: String },
+    #[error("{program} ist nicht angemeldet – bitte im Terminal `{program}` starten und anmelden.")]
+    NotLoggedIn { program: String },
+    #[error("Abo-Grenze erreicht. Bitte später noch einmal.")]
+    SubscriptionLimit,
+    #[error("{program} ist mit einem Fehler beendet.")]
+    ProgramFailed { program: String },
+    #[error("Der Assistent ist nicht einrichtbar: {reason}")]
+    CoreConfig { reason: String },
+}
+
+/// The sentence for an assistant error, as the desktop shows it. UniFFI's
+/// Kotlin and Swift exceptions carry only the fields, not the core's text,
+/// so the apps ask for it here instead of keeping their own copy.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn assistant_error_text(error: AssistantError) -> String {
+    error.to_string()
+}
+
+impl From<mail_ai::AssistantError> for AssistantError {
+    fn from(error: mail_ai::AssistantError) -> Self {
+        use mail_ai::AssistantError as Ai;
+        match error {
+            Ai::MissingKey => Self::MissingKey,
+            Ai::KeyRejected => Self::KeyRejected,
+            Ai::NoCredit => Self::NoCredit,
+            Ai::TooManyRequests {
+                retry_after_s: retry_in_s,
+            } => Self::TooManyRequests { retry_in_s },
+            Ai::ModelNotFound { model } => Self::ModelNotFound { model },
+            Ai::Refused => Self::Rejected,
+            Ai::Truncated => Self::Truncated,
+            Ai::Unusable { reason } => Self::Unusable { reason },
+            Ai::TooLong {
+                char_count: chars,
+                limit,
+            } => Self::TooLong {
+                chars: chars as u64,
+                limit: limit as u64,
+            },
+            Ai::OllamaUnreachable { address } => Self::OllamaUnreachable { address },
+            Ai::ModelNotLoaded { model } => Self::ModelNotLoaded { model },
+            Ai::InvalidAddress { address } => Self::InvalidAddress { address },
+            Ai::Network { reason } => Self::Network { reason },
+            Ai::Timeout { seconds } => Self::Timeout { seconds },
+            Ai::Service { status } => Self::Service { status },
+            Ai::ProgramNotFound { program } => Self::ProgramNotFound { program },
+            Ai::NotLoggedIn { program } => Self::NotLoggedIn { program },
+            Ai::SubscriptionLimit => Self::SubscriptionLimit,
+            Ai::ProgramFailed { program } => Self::ProgramFailed { program },
+            Ai::Setup { reason } => Self::CoreConfig { reason },
+        }
+    }
+}
+
+fn store_error(error: impl std::fmt::Display) -> AssistantError {
+    AssistantError::Store {
+        reason: error.to_string(),
+    }
+}
+
+fn mail_error(error: crate::CoreError) -> AssistantError {
+    AssistantError::Mail {
+        reason: error.to_string(),
+    }
+}
+
+/// The state per thread and action, only in memory.
+pub(crate) struct AssistantLedger {
+    state: Mutex<HashMap<Key, AssistantResult>>,
+    /// The empty working folder for a program like `claude`: a folder of its
+    /// own under the data directory, not `/tmp` and not the home,
+    /// so that it does not read a CLAUDE.md or AGENTS.md along.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    work_dir: std::path::PathBuf,
+    /// Tests: Anthropic against a fake instead of the real API.
+    #[cfg(test)]
+    pub(crate) anthropic_address: Mutex<Option<String>>,
+}
+
+/// Account, thread, action. A thread's id holds across folders
+/// (`threading::group`), so not per folder.
+type Key = (String, String, AssistantAction);
+
+/// The name of the empty working folder under the data directory.
+pub(crate) const WORK_DIR: &str = "assistent-leer";
+
+impl AssistantLedger {
+    pub(crate) fn new(data_dir: &std::path::Path) -> Self {
+        Self {
+            state: Mutex::default(),
+            work_dir: data_dir.join(WORK_DIR),
+            #[cfg(test)]
+            anthropic_address: Mutex::default(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, HashMap<Key, AssistantResult>> {
+        // An entry is always set as a whole; it is never half set.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Holds "running" for an action. If the call is cancelled (the UI
+/// drops it), the guard clears the entry; otherwise the
+/// thread would stay "running" forever.
+struct Run<'a> {
+    ledger: &'a AssistantLedger,
+    key: Key,
+    done: bool,
+}
+
+impl<'a> Run<'a> {
+    fn begin(ledger: &'a AssistantLedger, key: Key) -> Result<Self, AssistantError> {
+        let mut state = ledger.state();
+        if state.get(&key) == Some(&AssistantResult::Running) {
+            return Err(AssistantError::Running);
+        }
+        state.insert(key.clone(), AssistantResult::Running);
+        Ok(Self {
+            ledger,
+            key,
+            done: false,
+        })
+    }
+
+    fn end(mut self, state: AssistantResult) {
+        self.ledger.state().insert(self.key.clone(), state);
+        self.done = true;
+    }
+}
+
+impl Drop for Run<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.ledger.state().remove(&self.key);
+        }
+    }
+}
+
+/// What an action returns.
+enum Yield {
+    Text(String),
+    Folder(FolderSuggestion),
+}
+
+/// The messages of the thread as the assistant sees them: sender,
+/// date, subject, text, whether from the account itself, and of the attachments only the
+/// names (inline images not).
+fn mail_content(messages: &[MessageInfo]) -> MailContent {
+    MailContent {
+        messages: messages
+            .iter()
+            .map(|message| Message {
+                sender_name: message.from.name.clone(),
+                sender_address: message.from.address.clone(),
+                date_ms: message.sent_at,
+                subject: message.subject.clone(),
+                text: message.body_text(),
+                from_me: message.from_me,
+                attachments: message
+                    .attachments
+                    .iter()
+                    .filter(|attachment| !attachment.inline)
+                    .map(|attachment| attachment.file_name.clone())
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// The folders to choose from: all except Drafts, Sent,
+/// Trash and the folder the thread is currently in.
+fn choices(folder: Vec<FolderInfo>, current_folder: &str) -> Vec<FolderInfo> {
+    folder
+        .into_iter()
+        .filter(|folder| {
+            !matches!(
+                folder.role,
+                FolderRole::Drafts | FolderRole::Sent | FolderRole::Trash
+            ) && folder.id != current_folder
+        })
+        .collect()
+}
+
+/// What the setting knows about the installed program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionDetection {
+    /// Where it is; `None`: not found.
+    pub path: Option<String>,
+    pub login: SubscriptionLogin,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubscriptionLogin {
+    /// `subscription`: the kind of subscription, if the program names it.
+    LoginResult {
+        subscription: Option<String>,
+    },
+    NotLoggedIn,
+    /// Not found, or the program does not say it understandably.
+    Unknown,
+}
+
+/// The environment variable through which a test build finds `claude`. Without it
+/// (and without a custom path in the setting) a test build finds none:
+/// it should never use the subscription on the computer by accident.
+#[cfg(feature = "test-support")]
+pub const TEST_BUILD_CLAUDE: &str = "RUSTYMAIL_TEST_CLAUDE";
+
+/// A `PATH` that a test build searches instead of its own — without the
+/// fixed locations, so that the computer's `claude` never kicks in. This way
+/// the search (say, a launcher script in the `PATH`) can be checked up to the page.
+#[cfg(feature = "test-support")]
+pub const TEST_BUILD_SEARCH_PATH: &str = "RUSTYMAIL_TEST_CLAUDE_SUCHPFAD";
+
+/// Looks for `claude`: the custom path, otherwise the fixed locations, then `PATH`. In the
+/// test build, instead of the search, only [`TEST_BUILD_CLAUDE`] or
+/// [`TEST_BUILD_SEARCH_PATH`].
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn find_subscription_cli(own_path: Option<&str>) -> Option<std::path::PathBuf> {
+    #[cfg(feature = "test-support")]
+    {
+        test_build_search(
+            own_path,
+            std::env::var(TEST_BUILD_CLAUDE).ok(),
+            std::env::var_os(TEST_BUILD_SEARCH_PATH),
+        )
+    }
+    #[cfg(not(feature = "test-support"))]
+    mail_ai::find_program(mail_ai::SubscriptionCli::Claude, own_path)
+}
+
+/// The test build's search, with the values of the two variables as
+/// arguments (tests set no environment). A custom path or
+/// [`TEST_BUILD_CLAUDE`] count on their own; otherwise only [`TEST_BUILD_SEARCH_PATH`], without
+/// fixed locations; otherwise nothing.
+#[cfg(all(
+    feature = "test-support",
+    not(any(target_os = "android", target_os = "ios"))
+))]
+fn test_build_search(
+    own_path: Option<&str>,
+    test_build_claude: Option<String>,
+    search_path: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    let claude = mail_ai::SubscriptionCli::Claude;
+    match own_path
+        .map(str::to_owned)
+        .or(test_build_claude)
+        .filter(|path| !path.trim().is_empty())
+    {
+        Some(own) => mail_ai::search_program_in(claude, Some(&own), &[], None),
+        None => mail_ai::search_program_in(claude, None, &[], Some(search_path?)),
+    }
+}
+
+/// The environment variable through which a test build finds Anthropic: the address
+/// of a fake on this computer.
+#[cfg(feature = "test-support")]
+pub const TEST_BUILD_ANTHROPIC: &str = "RUSTYMAIL_TEST_ANTHROPIC";
+
+/// Where a test build talks to Anthropic: only to the fake. If the
+/// variable is missing, that is an error, and no request goes out — a
+/// test build should never end up at the real service by accident (#11762).
+#[cfg(feature = "test-support")]
+pub(crate) fn test_build_anthropic_address(env: Option<String>) -> Result<String, AssistantError> {
+    match env.map(|address| address.trim().to_owned()) {
+        Some(address) if !address.is_empty() => Ok(address),
+        _ => Err(AssistantError::CoreConfig {
+            reason: format!(
+                "Test-Bau: Anthropic nur über eine Attrappe; {TEST_BUILD_ANTHROPIC} ist nicht gesetzt"
+            ),
+        }),
+    }
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+impl Core {
+    // --- Setting -----------------------------------------------------------
+
+    /// The chosen source. Never set (or a kind that this
+    /// version does not know): off.
+    pub fn assistant_setting(&self) -> Result<AssistantSource, AssistantError> {
+        Ok(self
+            .store()
+            .map_err(mail_error)?
+            .selected_assistant()
+            .map_err(store_error)?
+            .map_or(AssistantSource::Off, AssistantSource::from_line))
+    }
+
+    /// Sets the source and returns what was stored. The
+    /// Ollama address is validated and normalized; any is allowed.
+    /// An empty Anthropic model becomes the default model. The details of the
+    /// other sources stay stored, so that one can switch back.
+    ///
+    /// If this changes the target of the mails (another kind, another
+    /// Ollama address, or off), the consents of all accounts lapse:
+    /// whoever consented for their Ollama has not consented for Anthropic
+    /// (Keeper, 2026-12-22). Another model at the same target
+    /// leaves them in place.
+    pub fn assistant_configure(
+        &self,
+        source: AssistantSource,
+    ) -> Result<AssistantSource, AssistantError> {
+        let source = match source {
+            AssistantSource::Off => AssistantSource::Off,
+            AssistantSource::Anthropic { model } => {
+                let model = model.trim();
+                AssistantSource::Anthropic {
+                    model: if model.is_empty() {
+                        Anthropic::DEFAULT_MODEL.into()
+                    } else {
+                        model.into()
+                    },
+                }
+            }
+            AssistantSource::Ollama { address, model } => {
+                let address = mail_ai::validate_ollama_address(&address)?.address;
+                let model = model.trim();
+                if model.is_empty() {
+                    return Err(AssistantError::CoreConfig {
+                        reason: "für Ollama ist kein Modell gewählt".into(),
+                    });
+                }
+                AssistantSource::Ollama {
+                    address,
+                    model: model.into(),
+                }
+            }
+            AssistantSource::ClaudeAbo { path, model } => {
+                let empty_is_none = |value: Option<String>| {
+                    value
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| !value.is_empty())
+                };
+                AssistantSource::ClaudeAbo {
+                    path: empty_is_none(path),
+                    model: empty_is_none(model),
+                }
+            }
+        };
+        let before = self.assistant_setting()?;
+        let store = self.store().map_err(mail_error)?;
+        // The consents first: if something fails afterwards, they are gone,
+        // but they never apply to a target nobody consented to.
+        if before.target() != source.target() {
+            store.revoke_all_assistant_consents().map_err(store_error)?;
+        }
+        if let Some(row) = source.as_line() {
+            store.save_assistant_source(&row).map_err(store_error)?;
+        }
+        store.select_assistant(source.id()).map_err(store_error)?;
+        Ok(source)
+    }
+
+    /// Switches on: if the assistant is off, afterwards
+    /// [`AssistantSource::default_value`] applies. Otherwise the choice stays.
+    pub fn assistant_enable(&self) -> Result<AssistantSource, AssistantError> {
+        match self.assistant_setting()? {
+            AssistantSource::Off => self.assistant_configure(AssistantSource::default_value()),
+            chosen => Ok(chosen),
+        }
+    }
+
+    /// For the setting: the address as it would be stored, and the
+    /// hint for it.
+    pub fn assistant_check_ollama(
+        &self,
+        address: String,
+    ) -> Result<OllamaAddressInfo, AssistantError> {
+        let checked = mail_ai::validate_ollama_address(&address)?;
+        Ok(OllamaAddressInfo {
+            address: checked.address,
+            hint: checked.hint.map(|hint| hint.to_string()),
+        })
+    }
+
+    /// The models that the Ollama at `address` knows (`/api/tags`). Loads
+    /// nothing.
+    pub async fn assistant_ollama_models(
+        &self,
+        address: String,
+    ) -> Result<Vec<String>, AssistantError> {
+        Ok(Ollama::new(&address, "")?.models().await?)
+    }
+
+    // --- Key ---------------------------------------------------------------
+
+    /// Puts the API key for Anthropic into the keyring, never into the
+    /// database.
+    pub fn assistant_set_key(&self, key: String) -> Result<(), AssistantError> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(AssistantError::MissingKey);
+        }
+        self.keyring
+            .write(KEYRING_ANTHROPIC.into(), key.into())
+            .map_err(|error| AssistantError::Keyring {
+                reason: error.to_string(),
+            })
+    }
+
+    pub fn assistant_delete_key(&self) -> Result<(), AssistantError> {
+        self.keyring
+            .delete(KEYRING_ANTHROPIC.into())
+            .map_err(|error| AssistantError::Keyring {
+                reason: error.to_string(),
+            })
+    }
+
+    /// Whether a key is stored. The core does not hand out the key
+    /// itself.
+    pub fn assistant_has_key(&self) -> Result<bool, AssistantError> {
+        Ok(self.anthropic_key()?.is_some())
+    }
+
+    // --- Consent -----------------------------------------------------------
+
+    /// Since when (ms since 1970) the mails of this account may go to the chosen
+    /// source; `None`: not.
+    pub fn assistant_consent(&self, account_id: String) -> Result<Option<i64>, AssistantError> {
+        self.store()
+            .map_err(mail_error)?
+            .assistant_consent(&account_id)
+            .map_err(store_error)
+    }
+
+    /// Switch on or off for an account. Returns the new state.
+    pub fn assistant_grant_consent(
+        &self,
+        account_id: String,
+        granted: bool,
+    ) -> Result<Option<i64>, AssistantError> {
+        {
+            let store = self.store().map_err(mail_error)?;
+            if granted {
+                store.grant_assistant_consent(&account_id, now_ms())
+            } else {
+                store.revoke_assistant_consent(&account_id)
+            }
+            .map_err(store_error)?;
+        }
+        self.assistant_consent(account_id)
+    }
+
+    // --- Actions -----------------------------------------------------------
+
+    /// Summarizes the thread.
+    pub async fn assistant_summarize(
+        &self,
+        folder_id: String,
+        thread_id: String,
+    ) -> Result<String, AssistantError> {
+        match self
+            .assistant_action(&folder_id, &thread_id, AssistantAction::Summarize, None)
+            .await?
+        {
+            Yield::Text(text) => Ok(text),
+            Yield::Folder(_) => unreachable!("Summarize returns text"),
+        }
+    }
+
+    /// Suggests the text of a reply — only the text, without recipients
+    /// and subject. What becomes of it is up to the UI (draft).
+    pub async fn assistant_suggest_reply(
+        &self,
+        folder_id: String,
+        thread_id: String,
+        hint: Option<String>,
+    ) -> Result<String, AssistantError> {
+        match self
+            .assistant_action(&folder_id, &thread_id, AssistantAction::Reply, hint)
+            .await?
+        {
+            Yield::Text(text) => Ok(text),
+            Yield::Folder(_) => unreachable!("Reply returns text"),
+        }
+    }
+
+    /// Suggests an existing folder of the account. Moves nothing.
+    pub async fn assistant_suggest_folder(
+        &self,
+        folder_id: String,
+        thread_id: String,
+    ) -> Result<FolderSuggestion, AssistantError> {
+        match self
+            .assistant_action(&folder_id, &thread_id, AssistantAction::Folder, None)
+            .await?
+        {
+            Yield::Folder(suggestion) => Ok(suggestion),
+            Yield::Text(_) => unreachable!("Folder returns a folder"),
+        }
+    }
+
+    /// The state of the actions for a thread, without triggering anything.
+    pub fn assistant_state(
+        &self,
+        folder_id: String,
+        thread_id: String,
+    ) -> Result<AssistantState, AssistantError> {
+        let (account_id, _) = parse(&folder_id).map_err(mail_error)?;
+        let state = self.assistant_ledger.state();
+        let state = |action| {
+            state
+                .get(&(account_id.clone(), thread_id.clone(), action))
+                .cloned()
+        };
+        Ok(AssistantState {
+            summary: state(AssistantAction::Summarize),
+            response: state(AssistantAction::Reply),
+            folder: state(AssistantAction::Folder),
+        })
+    }
+
+    /// Forgets what is available for the thread (not what is currently running).
+    pub fn assistant_forget_state(
+        &self,
+        folder_id: String,
+        thread_id: String,
+    ) -> Result<(), AssistantError> {
+        let (account_id, _) = parse(&folder_id).map_err(mail_error)?;
+        self.assistant_ledger
+            .state()
+            .retain(|(account, thread, _), state| {
+                *account != account_id || *thread != thread_id || *state == AssistantResult::Running
+            });
+        Ok(())
+    }
+}
+
+/// Not exported: `uniffi::export` takes every method of its block
+/// regardless of visibility. The key never crosses the boundary, and
+/// everything about Claude (subscription) exists only on the desktop.
+impl Core {
+    fn anthropic_key(&self) -> Result<Option<String>, AssistantError> {
+        Ok(self
+            .keyring
+            .read(KEYRING_ANTHROPIC.into())
+            .map_err(|error| AssistantError::Keyring {
+                reason: error.to_string(),
+            })?
+            .filter(|key| !key.trim().is_empty()))
+    }
+
+    /// Builds the chosen source. For Anthropic from the key in the keyring.
+    fn assistant_source(
+        &self,
+        setting: &AssistantSource,
+    ) -> Result<Arc<dyn Source>, AssistantError> {
+        Ok(match setting {
+            AssistantSource::Off => return Err(AssistantError::Off),
+            AssistantSource::Anthropic { model } => {
+                let key = self.anthropic_key()?.ok_or(AssistantError::MissingKey)?;
+                #[cfg(test)]
+                if let Some(address) = self
+                    .assistant_ledger
+                    .anthropic_address
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                {
+                    return Ok(Arc::new(Anthropic::with_address(&key, model, &address)?));
+                }
+                // A test build never asks Anthropic itself, only the
+                // fake from `RUSTYMAIL_TEST_ANTHROPIC`; without it there is
+                // an error and no request (#11762). In the shipped
+                // program nobody reads this variable.
+                #[cfg(feature = "test-support")]
+                {
+                    let address =
+                        test_build_anthropic_address(std::env::var(TEST_BUILD_ANTHROPIC).ok())?;
+                    return Ok(Arc::new(Anthropic::with_address(&key, model, &address)?));
+                }
+                #[cfg(not(feature = "test-support"))]
+                Arc::new(Anthropic::new(&key, model)?)
+            }
+            AssistantSource::Ollama { address, model } => Arc::new(Ollama::new(address, model)?),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            AssistantSource::ClaudeAbo { path, model } => {
+                let path = find_subscription_cli(path.as_deref()).ok_or_else(|| {
+                    AssistantError::ProgramNotFound {
+                        program: mail_ai::SubscriptionCli::Claude.command().into(),
+                    }
+                })?;
+                Arc::new(mail_ai::ClaudeSubscription::new(
+                    path,
+                    model.clone(),
+                    self.assistant_ledger.work_dir.clone(),
+                ))
+            }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            AssistantSource::ClaudeAbo { .. } => {
+                return Err(AssistantError::CoreConfig {
+                    reason: "Claude per Abo gibt es nur am Rechner".into(),
+                });
+            }
+        })
+    }
+
+    /// For the setting: where is `claude`, and is it logged in?
+    /// `path`: a custom path, otherwise it is searched for. Reads no mail.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub async fn assistant_detect_subscription(
+        &self,
+        path: Option<String>,
+    ) -> SubscriptionDetection {
+        let Some(found) = find_subscription_cli(path.as_deref()) else {
+            return SubscriptionDetection {
+                path: None,
+                login: SubscriptionLogin::Unknown,
+            };
+        };
+        let login = match mail_ai::check_login(mail_ai::SubscriptionCli::Claude, &found).await {
+            mail_ai::LoginStatus::LoggedIn { subscription } => {
+                SubscriptionLogin::LoginResult { subscription }
+            }
+            mail_ai::LoginStatus::NotLoggedIn => SubscriptionLogin::NotLoggedIn,
+            mail_ai::LoginStatus::Unknown => SubscriptionLogin::Unknown,
+        };
+        SubscriptionDetection {
+            path: Some(found.to_string_lossy().into_owned()),
+            login,
+        }
+    }
+
+    async fn assistant_action(
+        &self,
+        folder_id: &str,
+        thread_id: &str,
+        kind: AssistantAction,
+        hint: Option<String>,
+    ) -> Result<Yield, AssistantError> {
+        let (account_id, _) = parse(folder_id).map_err(mail_error)?;
+
+        // Permissions first, then everything else: without a source or without
+        // consent not even the thread is put together.
+        let setting = self.assistant_setting()?;
+        if setting == AssistantSource::Off {
+            return Err(AssistantError::Off);
+        }
+        if self.assistant_consent(account_id.clone())?.is_none() {
+            return Err(AssistantError::NoConsent { account_id });
+        }
+        let source = self.assistant_source(&setting)?;
+
+        let run = Run::begin(
+            &self.assistant_ledger,
+            (account_id.clone(), thread_id.to_owned(), kind),
+        )?;
+        tracing::debug!(?kind, "Assistant starting");
+        let result = self
+            .assistant_run(&*source, &account_id, folder_id, thread_id, kind, hint)
+            .await;
+        run.end(match &result {
+            Ok(Yield::Text(text)) => match kind {
+                AssistantAction::Reply => AssistantResult::Reply { text: text.clone() },
+                _ => AssistantResult::Summary { text: text.clone() },
+            },
+            Ok(Yield::Folder(suggestion)) => AssistantResult::Folder {
+                suggestion: suggestion.clone(),
+            },
+            Err(error) => AssistantResult::CoreError {
+                message: error.to_string(),
+            },
+        });
+        // Only whether it worked — never what came out.
+        tracing::debug!(?kind, succeeded = result.is_ok(), "Assistant done");
+        result
+    }
+
+    async fn assistant_run(
+        &self,
+        source: &dyn Source,
+        account_id: &str,
+        folder_id: &str,
+        thread_id: &str,
+        kind: AssistantAction,
+        hint: Option<String>,
+    ) -> Result<Yield, AssistantError> {
+        let messages = self
+            .thread(folder_id.to_owned(), thread_id.to_owned())
+            .await
+            .map_err(mail_error)?;
+        let mail = mail_content(&messages);
+        match kind {
+            AssistantAction::Summarize => {
+                let suggestion = source.run(&Action::Summarize, &mail).await?;
+                Ok(Yield::Text(suggestion.summary.unwrap_or_default()))
+            }
+            AssistantAction::Reply => {
+                let action = Action::Reply {
+                    hint: hint.filter(|hint| !hint.trim().is_empty()),
+                };
+                let suggestion = source.run(&action, &mail).await?;
+                Ok(Yield::Text(suggestion.reply.unwrap_or_default()))
+            }
+            AssistantAction::Folder => {
+                let folder = choices(
+                    self.folders(account_id.to_owned())
+                        .await
+                        .map_err(mail_error)?,
+                    folder_id,
+                );
+                if folder.is_empty() {
+                    return Err(AssistantError::NoFolder);
+                }
+                // The model sees the paths: they are unique within the account,
+                // the labels not necessarily.
+                let action = Action::Folder {
+                    folder: folder.iter().map(|folder| folder.path.clone()).collect(),
+                };
+                let suggestion = source.run(&action, &mail).await?;
+                let chosen = suggestion.folder.unwrap_or_default();
+                // `mail_assistant::validate` lets only entries of the list
+                // through; here once more, so that no id ever comes up
+                // that does not exist.
+                let hits = folder
+                    .into_iter()
+                    .find(|folder| folder.path == chosen)
+                    .ok_or_else(|| AssistantError::Unusable {
+                        reason: "der Ordner steht nicht in der Liste".into(),
+                    })?;
+                Ok(Yield::Folder(FolderSuggestion {
+                    folder_id: hits.id,
+                    name: hits.label,
+                }))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "assistant_tests.rs"]
+mod tests;

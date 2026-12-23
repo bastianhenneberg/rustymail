@@ -163,9 +163,9 @@ struct SchreibenBildschirm: View {
     }
 
     private var titel: String {
-        switch modell.inhalt?.art {
-        case .antworten?, .allenAntworten?: "Antworten"
-        case .weiterleiten?: "Weiterleiten"
+        switch modell.inhalt?.kind {
+        case .reply?, .replyAll?: "Antworten"
+        case .forward?: "Weiterleiten"
         default: modell.fortgesetzt ? "Entwurf" : "Neue Nachricht"
         }
     }
@@ -173,20 +173,20 @@ struct SchreibenBildschirm: View {
     /// Liest bei jedem Zugriff den Stand des Modells. Ein beim Zeichnen
     /// eingefangener Wert wäre beim nächsten Tastendruck schon alt — und
     /// schnelles Tippen verlöre Zeichen.
-    private func bindung(_ pfad: WritableKeyPath<Entwurfsinhalt, String>) -> Binding<String> {
+    private func bindung(_ pfad: WritableKeyPath<DraftContent, String>) -> Binding<String> {
         Binding(get: { modell.inhalt?[keyPath: pfad] ?? "" }, set: { neu in modell.aendern { $0[keyPath: pfad] = neu } })
     }
 
     /// Die Kopfzeilen. Kopie und Blindkopie stehen erst auf Wunsch da — auf
     /// einem kleinen Telefon bleibt sonst über der Tastatur kaum Platz zum Schreiben.
     @ViewBuilder
-    private func kopf(_ inhalt: Entwurfsinhalt) -> some View {
-        feld("An", \.an, kennung: "an")
+    private func kopf(_ inhalt: DraftContent) -> some View {
+        feld("An", \.to, kennung: "an")
         Divider().padding(.leading)
-        if kopienOffen || !inhalt.kopie.isEmpty || !inhalt.blindkopie.isEmpty {
-            feld("Kopie", \.kopie, kennung: "kopie")
+        if kopienOffen || !inhalt.cc.isEmpty || !inhalt.bcc.isEmpty {
+            feld("Kopie", \.cc, kennung: "kopie")
             Divider().padding(.leading)
-            feld("Blindkopie", \.blindkopie, kennung: "blindkopie")
+            feld("Blindkopie", \.bcc, kennung: "blindkopie")
         } else {
             Button {
                 kopienOffen = true
@@ -201,7 +201,7 @@ struct SchreibenBildschirm: View {
         }
         Divider().padding(.leading)
         HStack {
-            TextField("Betreff", text: bindung(\.betreff))
+            TextField("Betreff", text: bindung(\.subject))
                 .accessibilityIdentifier("betreffFeld")
         }
         .padding(.horizontal)
@@ -215,7 +215,7 @@ struct SchreibenBildschirm: View {
         if modell.htmlSignatur != nil {
             Divider().padding(.leading)
             HStack {
-                Toggle("Signatur anhängen", isOn: Binding(get: { modell.inhalt?.mitSignatur ?? false }, set: { modell.signaturMitsenden($0) }))
+                Toggle("Signatur anhängen", isOn: Binding(get: { modell.inhalt?.withSignature ?? false }, set: { modell.signaturMitsenden($0) }))
                     .accessibilityIdentifier("signaturMitsenden")
                 Button("Ansehen") { signaturZeigen = true }
                     .buttonStyle(.borderless)
@@ -227,7 +227,7 @@ struct SchreibenBildschirm: View {
         }
     }
 
-    private func feld(_ titel: String, _ pfad: WritableKeyPath<Entwurfsinhalt, String>, kennung: String) -> some View {
+    private func feld(_ titel: String, _ pfad: WritableKeyPath<DraftContent, String>, kennung: String) -> some View {
         HStack(spacing: 8) {
             Text(titel)
                 .foregroundStyle(.secondary)
@@ -268,7 +268,7 @@ private struct Sendeknopf: View {
 /// The files going with the mail, side by side under the subject; the cross
 /// takes one off again. Scrolls sideways so the text keeps its room.
 private struct DraftAttachments: View {
-    let attachments: [AnhangAnsicht]
+    let attachments: [AttachmentInfo]
     let busy: Bool
     let remove: (String) -> Void
     @Environment(\.farben) private var farben
@@ -279,10 +279,10 @@ private struct DraftAttachments: View {
                 ForEach(attachments, id: \.id) { attachment in
                     HStack(spacing: 6) {
                         Image(systemName: "paperclip").foregroundStyle(.secondary)
-                        Text(attachment.dateiname).lineLimit(1).truncationMode(.middle)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.groesse), countStyle: .file))
+                        Text(attachment.fileName).lineLimit(1).truncationMode(.middle)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
                             .foregroundStyle(.secondary)
-                        Button("\(attachment.dateiname) entfernen", systemImage: "xmark.circle.fill") { remove(attachment.id) }
+                        Button("\(attachment.fileName) entfernen", systemImage: "xmark.circle.fill") { remove(attachment.id) }
                             .labelStyle(.iconOnly)
                             .foregroundStyle(.secondary)
                             .buttonStyle(.borderless)

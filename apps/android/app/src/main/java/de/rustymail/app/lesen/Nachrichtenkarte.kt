@@ -32,9 +32,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.clockTime
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.Address
+import de.rustymail.core.Body
+import de.rustymail.core.MessageInfo
 
 /**
  * Eine offene Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie
@@ -53,7 +53,7 @@ internal fun Nachricht(
     val nachricht = eintrag.nachricht
     var schlicht by rememberSaveable { mutableStateOf(false) }
     val koerper = sichtbar(nachricht, zustand)
-    val html = (koerper as? Koerper.Html)?.html?.takeIf { it.isNotBlank() }
+    val html = (koerper as? Body.Html)?.html?.takeIf { it.isNotBlank() }
     // Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
     val zuklappen = { umklappen { it.nachrichtUmklappen(nachricht.id) } }.takeIf { zustand.nachrichten.size > 1 }
     Column(Modifier.fillMaxWidth().background(ownBackground(nachricht))) {
@@ -64,7 +64,7 @@ internal fun Nachricht(
                 }
             }
         }
-        if (nachricht.anhaenge.isNotEmpty()) Attachments(nachricht.anhaenge, tools.attachments, tools.busy)
+        if (nachricht.attachments.isNotEmpty()) Attachments(nachricht.attachments, tools.attachments, tools.busy)
         // Über der Mail: Auf dem Grund der App statt auf dem fremden der Mail,
         // und bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
         Faltleiste(nachricht, zustand.stapel, umklappen)
@@ -119,7 +119,7 @@ private fun Kopfzeilen(
     Column {
         Absender(nachricht, Modifier.padding(end = 12.dp)) {
             Text(
-                name(nachricht.von),
+                name(nachricht.from),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -127,7 +127,7 @@ private fun Kopfzeilen(
             )
         }
         eintrag.bezug?.let { Bezug(it) }
-        val an = (nachricht.an + nachricht.kopie).joinToString(", ") { name(it) }
+        val an = (nachricht.to + nachricht.cc).joinToString(", ") { name(it) }
         if (an.isNotEmpty()) {
             Text(
                 "an $an",
@@ -139,7 +139,7 @@ private fun Kopfzeilen(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                clockTime(nachricht.gesendetAm),
+                clockTime(nachricht.sentAt),
                 style = MaterialTheme.typography.bodySmall,
                 color = gedaempft,
                 modifier = Modifier.weight(1f),
@@ -152,12 +152,12 @@ private fun Kopfzeilen(
 /** Eine bekannte Nachricht als Zeile: Absender, Zeit, Anfang des Textes. Antippen klappt auf. */
 @Composable
 internal fun Zugeklappt(
-    nachricht: NachrichtAnsicht,
+    nachricht: MessageInfo,
     bezug: String?,
     place: RailPlace,
     aufklappen: () -> Unit,
 ) {
-    val gewicht = if (nachricht.ungelesen) FontWeight.Bold else FontWeight.Normal
+    val gewicht = if (nachricht.unread) FontWeight.Bold else FontWeight.Normal
     val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
@@ -176,26 +176,26 @@ internal fun Zugeklappt(
 
 @Composable
 private fun ZugeklapptText(
-    nachricht: NachrichtAnsicht,
+    nachricht: MessageInfo,
     bezug: String?,
     gewicht: FontWeight,
     gedaempft: Color,
 ) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (nachricht.ungelesen) Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
+            if (nachricht.unread) Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
             Absender(nachricht, Modifier.weight(1f)) {
-                Text(name(nachricht.von), fontWeight = gewicht, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name(nachricht.from), fontWeight = gewicht, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                clockTime(nachricht.gesendetAm),
+                clockTime(nachricht.sentAt),
                 style = MaterialTheme.typography.labelMedium,
                 color = gedaempft,
             )
         }
         bezug?.let { Bezug(it) }
         Text(
-            vorschau(nachricht.koerper),
+            vorschau(nachricht.body),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = gewicht,
             color = gedaempft,
@@ -231,7 +231,7 @@ internal fun Buendelzeile(
 /** Der Name, bei eigenen Nachrichten mit „Du“ dahinter. Ein langer Name weicht der Marke. */
 @Composable
 private fun Absender(
-    nachricht: NachrichtAnsicht,
+    nachricht: MessageInfo,
     modifier: Modifier,
     name: @Composable () -> Unit,
 ) {
@@ -241,7 +241,7 @@ private fun Absender(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f, fill = false)) { name() }
-        if (nachricht.vonMir) DuMarke()
+        if (nachricht.fromMe) DuMarke()
     }
 }
 
@@ -271,7 +271,7 @@ private fun Bezug(text: String) {
     )
 }
 
-internal fun name(adresse: Adresse): String = adresse.name?.takeIf { it.isNotBlank() } ?: adresse.adresse
+internal fun name(adresse: Address): String = adresse.name?.takeIf { it.isNotBlank() } ?: adresse.address
 
 /** „12 KB", „3,4 MB" — für die Anhangsliste. */
 internal fun groesse(bytes: ULong): String {

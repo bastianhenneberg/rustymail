@@ -6,9 +6,9 @@ import Testing
 
 @Suite("Quittung")
 struct QuittungTests {
-    private func verschiebung(_ anzahl: UInt32, ids: [String] = ["<a@b>"], ohne: UInt32 = 0) -> Verschiebung {
-        Verschiebung(vonOrdnerId: "k/INBOX", nachOrdnerId: "k/Archiv", gespraeche: anzahl, messageIds: ids,
-                     ohneKennung: ohne, schluesselwort: nil, geschlummert: false)
+    private func verschiebung(_ anzahl: UInt32, ids: [String] = ["<a@b>"], ohne: UInt32 = 0) -> MoveReceipt {
+        MoveReceipt(fromFolderId: "k/INBOX", toFolderId: "k/Archiv", threads: anzahl, messageIds: ids,
+                     withoutId: ohne, keyword: nil, snoozed: false)
     }
 
     @Test func einzahlUndMehrzahl() {
@@ -33,8 +33,8 @@ struct QuittungTests {
     }
 
     @Test func meldungNenntDenGrund() {
-        #expect(alsMeldung(Fehler.Eingabe(grund: "So nicht.")) == "So nicht.")
-        #expect(alsMeldung(Fehler.NichtErreichbar(grund: "Zeitüberschreitung")) == "Der Server ist nicht erreichbar: Zeitüberschreitung")
+        #expect(alsMeldung(CoreError.InvalidInput(reason: "So nicht.")) == "So nicht.")
+        #expect(alsMeldung(CoreError.Unreachable(reason: "Zeitüberschreitung")) == "Der Server ist nicht erreichbar: Zeitüberschreitung")
     }
 }
 
@@ -78,9 +78,9 @@ struct ZeitTests {
 @Suite("Vorbelegung")
 struct VorbelegungTests {
     @Test func adresseMitKommaImNamen() {
-        #expect(adresseLesbar(Adresse(name: "Müller, Anna", adresse: "a@x.de")) == "\"Müller, Anna\" <a@x.de>")
-        #expect(adresseLesbar(Adresse(name: "Anna", adresse: "a@x.de")) == "Anna <a@x.de>")
-        #expect(adresseLesbar(Adresse(name: nil, adresse: "a@x.de")) == "a@x.de")
+        #expect(adresseLesbar(Address(name: "Müller, Anna", address: "a@x.de")) == "\"Müller, Anna\" <a@x.de>")
+        #expect(adresseLesbar(Address(name: "Anna", address: "a@x.de")) == "Anna <a@x.de>")
+        #expect(adresseLesbar(Address(name: nil, address: "a@x.de")) == "a@x.de")
     }
 
     @Test func signaturVorZitat() {
@@ -89,19 +89,19 @@ struct VorbelegungTests {
     }
 
     @Test func weiterleitungMitKopf() {
-        let zitat = Zitat(
-            von: Adresse(name: "Bob", adresse: "b@x.de"), an: [Adresse(name: nil, adresse: "a@x.de")], kopie: [],
-            betreff: "Hallo", gesendetAm: 0, text: "Text", dokument: Schreibdokument(bloecke: [])
+        let zitat = Quote(
+            from: Address(name: "Bob", address: "b@x.de"), to: [Address(name: nil, address: "a@x.de")], cc: [],
+            subject: "Hallo", sentAt: 0, text: "Text", document: ComposeDocument(blocks: [])
         )
-        let text = zitatEinleiten(.weiterleiten, zitat, zone: TimeZone(identifier: "UTC")!)
+        let text = zitatEinleiten(.forward, zitat, zone: TimeZone(identifier: "UTC")!)
         #expect(text.hasPrefix("---------- Weitergeleitete Nachricht ----------\nVon: Bob <b@x.de>\n"))
         #expect(text.hasSuffix("An: a@x.de\n\nText"))
-        #expect(zitatEinleiten(.antworten, zitat).hasPrefix("Am "))
+        #expect(zitatEinleiten(.reply, zitat).hasPrefix("Am "))
     }
 
     @Test func nurSignaturIstKeinText() {
-        #expect(ohneEigenenText(.neu, "\n\n-- \nAnna"))
-        #expect(!ohneEigenenText(.antworten, "\n\n-- \nAnna"))
+        #expect(ohneEigenenText(.new, "\n\n-- \nAnna"))
+        #expect(!ohneEigenenText(.reply, "\n\n-- \nAnna"))
         #expect(ohneInhalt(inhalt(text: "\n\n-- \nAnna")))
         #expect(!ohneInhalt(inhalt(betreff: "Nur Betreff")))
     }
@@ -109,9 +109,9 @@ struct VorbelegungTests {
 
 @Suite("Zeile")
 struct ZeileTests {
-    private func von(_ beteiligte: [String]) -> ThreadZeile {
+    private func von(_ beteiligte: [String]) -> ThreadSummary {
         var eine = zeile("1")
-        eine.beteiligte = beteiligte
+        eine.participants = beteiligte
         return eine
     }
 
@@ -214,8 +214,8 @@ struct AbschottungTests {
     }
 
     @Test func nurBilder() {
-        #expect(Abschottung.nurBild(Anhanginhalt(dateiname: "a", medientyp: "text/html", inhalt: Data())) == nil)
-        #expect(Abschottung.nurBild(Anhanginhalt(dateiname: "a", medientyp: "image/png", inhalt: Data([1]))) != nil)
+        #expect(Abschottung.nurBild(AttachmentContent(fileName: "a", mediaType: "text/html", content: Data())) == nil)
+        #expect(Abschottung.nurBild(AttachmentContent(fileName: "a", mediaType: "image/png", content: Data([1]))) != nil)
     }
 
     /// Ein `>` in einem Attributwert beendet die Marke nicht: Wer den `<head>`

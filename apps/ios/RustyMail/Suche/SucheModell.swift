@@ -10,7 +10,7 @@ import Observation
 @Observable
 final class SucheModell {
     private(set) var abfrage = ""
-    private(set) var treffer: [Suchtreffer] = []
+    private(set) var treffer: [SearchHit] = []
     private(set) var sucht = false
     var meldung: String?
     /// Nur auf diesem Gerät gesucht — dann steht der Knopf für den Server da.
@@ -75,11 +75,11 @@ final class SucheModell {
                 let ergebnis = try await self.quelle.kern().suchenAufServer(
                     kontoId: self.kontoId, abfrage: abfrage, anzahl: Self.hoechstens
                 )
-                guard self.abfrage == ergebnis.abfrage else { return }
-                self.treffer = ergebnis.treffer
+                guard self.abfrage == ergebnis.query else { return }
+                self.treffer = ergebnis.hits
                 self.sucht = false
-                self.nurLokal = ergebnis.nurLokal
-                self.nichtDurchsucht = ergebnis.nichtDurchsucht
+                self.nurLokal = ergebnis.localOnly
+                self.nichtDurchsucht = ergebnis.notSearchedFolders
             } catch {
                 self.meldung = alsMeldung(error)
             }
@@ -93,8 +93,8 @@ final class SucheModell {
             let ergebnis = try await quelle.kern().suchen(kontoId: kontoId, abfrage: abfrage, anzahl: Self.hoechstens)
             // Inzwischen weitergetippt, oder der Server hat schon geantwortet:
             // Diese Antwort ist veraltet.
-            guard self.abfrage == ergebnis.abfrage, nurLokal else { return }
-            treffer = ergebnis.treffer
+            guard self.abfrage == ergebnis.query, nurLokal else { return }
+            treffer = ergebnis.hits
             sucht = false
             meldung = nil
         } catch {

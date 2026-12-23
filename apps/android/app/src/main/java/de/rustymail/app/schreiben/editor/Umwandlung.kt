@@ -1,25 +1,25 @@
 package de.rustymail.app.schreiben.editor
 
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Lauf
-import de.rustymail.kern.Schreibblock
-import de.rustymail.kern.Schreibdokument
+import de.rustymail.core.BlockKind
+import de.rustymail.core.ComposeBlock
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.Run
 
 /**
  * Das Schreibdokument als Teile für den Editor: aufeinanderfolgende
  * bearbeitbare Blöcke werden ein Text, jeder bewahrte Block ein eigener
  * Teil. Rein strukturell — kein HTML auf dem Gerät.
  */
-fun teile(dokument: Schreibdokument): List<Teil> {
+fun teile(dokument: ComposeDocument): List<Teil> {
     val teile = mutableListOf<Teil>()
-    val strecke = mutableListOf<Schreibblock>()
+    val strecke = mutableListOf<ComposeBlock>()
 
     fun abschliessen() {
         if (strecke.isNotEmpty()) teile += Teil.Text(formtext(strecke))
         strecke.clear()
     }
-    for (block in dokument.bloecke) {
-        if (block.art is Blockart.Bewahrt) {
+    for (block in dokument.blocks) {
+        if (block.kind is BlockKind.Preserved) {
             abschliessen()
             teile += Teil.Bewahrt(block)
         } else {
@@ -32,9 +32,9 @@ fun teile(dokument: Schreibdokument): List<Teil> {
 }
 
 /** Die Teile zurück als Schreibdokument — die Wahrheit, die gespeichert und gesendet wird. */
-fun dokument(teile: List<Teil>): Schreibdokument =
-    Schreibdokument(
-        bloecke =
+fun dokument(teile: List<Teil>): ComposeDocument =
+    ComposeDocument(
+        blocks =
             teile.flatMap { teil ->
                 when (teil) {
                     is Teil.Text -> bloecke(teil.formtext)
@@ -44,7 +44,7 @@ fun dokument(teile: List<Teil>): Schreibdokument =
     )
 
 /** Bearbeitbare Blöcke als ein Text: Absätze durch `\n`, Umbrüche im Absatz als [ZEILENUMBRUCH]. */
-fun formtext(bloecke: List<Schreibblock>): Formtext {
+fun formtext(bloecke: List<ComposeBlock>): Formtext {
     if (bloecke.isEmpty()) return Formtext()
     val text = StringBuilder()
     val formen = ArrayList<Zeichenform>()
@@ -53,16 +53,16 @@ fun formtext(bloecke: List<Schreibblock>): Formtext {
             text.append('\n')
             formen += Zeichenform.SCHLICHT
         }
-        for (lauf in block.laeufe) {
+        for (lauf in block.runs) {
             val form =
                 Zeichenform(
-                    fett = lauf.fett,
-                    kursiv = lauf.kursiv,
-                    unterstrichen = lauf.unterstrichen,
-                    durchgestrichen = lauf.durchgestrichen,
-                    farbe = lauf.farbe,
-                    verweis = lauf.verweis,
-                    bild = lauf.bild,
+                    fett = lauf.bold,
+                    kursiv = lauf.italic,
+                    unterstrichen = lauf.underline,
+                    durchgestrichen = lauf.strikethrough,
+                    farbe = lauf.color,
+                    verweis = lauf.link,
+                    bild = lauf.image,
                 )
             val stueck = lauf.text.replace('\n', ZEILENUMBRUCH)
             text.append(stueck)
@@ -72,24 +72,24 @@ fun formtext(bloecke: List<Schreibblock>): Formtext {
     return Formtext(
         text.toString(),
         formen,
-        bloecke.map { Blockform(art = it.art, zitat = it.zitat, groesse = it.groesse, ausrichtung = it.ausrichtung) },
+        bloecke.map { Blockform(art = it.kind, zitat = it.quote, groesse = it.size, ausrichtung = it.align) },
     )
 }
 
 /** Der Text zurück als Blöcke: gleich ausgezeichnete Nachbarn ein Lauf, jedes Bild ein eigener. */
-fun bloecke(formtext: Formtext): List<Schreibblock> {
+fun bloecke(formtext: Formtext): List<ComposeBlock> {
     val text = formtext.text
-    val aus = ArrayList<Schreibblock>(formtext.bloecke.size)
+    val aus = ArrayList<ComposeBlock>(formtext.bloecke.size)
     var anfang = 0
     for (form in formtext.bloecke) {
         val ende = formtext.zeilenende(anfang)
         aus +=
-            Schreibblock(
-                art = form.art,
-                zitat = form.zitat,
-                groesse = form.groesse,
-                ausrichtung = form.ausrichtung,
-                laeufe = laeufe(text, formtext.formen, anfang, ende),
+            ComposeBlock(
+                kind = form.art,
+                quote = form.zitat,
+                size = form.groesse,
+                align = form.ausrichtung,
+                runs = laeufe(text, formtext.formen, anfang, ende),
             )
         anfang = ende + 1
     }
@@ -101,8 +101,8 @@ private fun laeufe(
     formen: List<Zeichenform>,
     anfang: Int,
     ende: Int,
-): List<Lauf> {
-    val laeufe = mutableListOf<Lauf>()
+): List<Run> {
+    val laeufe = mutableListOf<Run>()
     var i = anfang
     while (i < ende) {
         val form = formen[i]
@@ -112,15 +112,15 @@ private fun laeufe(
         }
         val stueck = text.substring(i, j).replace(ZEILENUMBRUCH, '\n')
         laeufe +=
-            Lauf(
+            Run(
                 text = stueck,
-                fett = form.fett,
-                kursiv = form.kursiv,
-                unterstrichen = form.unterstrichen,
-                durchgestrichen = form.durchgestrichen,
-                farbe = form.farbe,
-                verweis = form.verweis,
-                bild = form.bild,
+                bold = form.fett,
+                italic = form.kursiv,
+                underline = form.unterstrichen,
+                strikethrough = form.durchgestrichen,
+                color = form.farbe,
+                link = form.verweis,
+                image = form.bild,
             )
         i = j
     }

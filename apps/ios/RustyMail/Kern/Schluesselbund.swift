@@ -10,14 +10,14 @@ import Security
 ///
 /// Der Kern ruft diese Methoden auf seinen eigenen Threads. Er versteht nur
 /// `Fehler` — ein anderer Fehler über die Grenze wäre ein Absturz.
-final class Schluesselbund: Tresor {
+final class Schluesselbund: Keyring {
     private let dienst: String
 
     init(dienst: String) {
         self.dienst = dienst
     }
 
-    func lies(kennung: String) throws -> String? {
+    func read(id kennung: String) throws -> String? {
         var abfrage = basis(kennung)
         abfrage[kSecReturnData as String] = true
         abfrage[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -26,7 +26,7 @@ final class Schluesselbund: Tresor {
         switch status {
         case errSecSuccess:
             guard let daten = ergebnis as? Data, let text = String(data: daten, encoding: .utf8) else {
-                throw Fehler.Speicher(grund: "Zugangsdaten nicht lesbar")
+                throw CoreError.Store(reason: "Zugangsdaten nicht lesbar")
             }
             return text
         case errSecItemNotFound:
@@ -36,7 +36,7 @@ final class Schluesselbund: Tresor {
         }
     }
 
-    func schreib(kennung: String, geheimnis: String) throws {
+    func write(id kennung: String, secret geheimnis: String) throws {
         let daten = Data(geheimnis.utf8)
         let aenderung: [String: Any] = [
             kSecValueData as String: daten,
@@ -56,7 +56,7 @@ final class Schluesselbund: Tresor {
         }
     }
 
-    func loesche(kennung: String) throws {
+    func delete(id kennung: String) throws {
         let status = SecItemDelete(basis(kennung) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw speicherfehler("Zugangsdaten nicht löschbar", status)
@@ -72,8 +72,8 @@ final class Schluesselbund: Tresor {
     }
 
     /// Der Text des Systems, wenn es einen hat; sonst die Nummer.
-    private func speicherfehler(_ was: String, _ status: OSStatus) -> Fehler {
+    private func speicherfehler(_ was: String, _ status: OSStatus) -> CoreError {
         let text = SecCopyErrorMessageString(status, nil) as String? ?? "Status \(status)"
-        return Fehler.Speicher(grund: "\(was): \(text)")
+        return CoreError.Store(reason: "\(was): \(text)")
     }
 }

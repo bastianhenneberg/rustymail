@@ -1,0 +1,85 @@
+//! The path from the core to the UI.
+//!
+//! The UI does not ask for changes, it is told about them. That is the
+//! difference between a list that refreshes when pulled down and one that
+//! grows by itself when a mail arrives — and between a core that is quiet
+//! and one that is asked three times a second.
+
+use crate::info::{Health, ThreadSummary};
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Event {
+    /// A sync is running. The UI shows a strip, not a lock.
+    SyncRunning {
+        account_id: String,
+        folder_id: String,
+    },
+    /// `new_ones`: how many headers the server delivered. `changed`: whether
+    /// anything happened in the contents (new, flags, removed) — only then
+    /// does a list have to be read again. The watcher syncs on a schedule,
+    /// and most of the time nothing has happened.
+    SyncFinished {
+        account_id: String,
+        folder_id: String,
+        new_ones: u32,
+        changed: bool,
+    },
+    /// Rows have changed — new mail, seen, flagged, moved.
+    /// The UI replaces exactly these rows, not the list.
+    RowsChanged {
+        folder_id: String,
+        rows: Vec<ThreadSummary>,
+    },
+    RowsGone {
+        folder_id: String,
+        thread_ids: Vec<String>,
+    },
+    AccountHealth {
+        account_id: String,
+        health: Health,
+    },
+    /// Truly new, unread mail in the inbox — what a system notification is
+    /// meant for. Comes AFTER the `SyncFinished` of the same sync.
+    ///
+    /// `SyncFinished` is no good for this: `new_ones` counts what the server
+    /// delivered, and JMAP delivers changed messages along with it — it
+    /// would ring on every "seen" from the phone. Here is only what was not
+    /// in the contents before. The core stays quiet on the first sync of a
+    /// folder since startup (existing mail, new account), after a new
+    /// UIDVALIDITY, for drafts, for what is already seen, and for what was
+    /// moved into the inbox here (undo) or already lies in another folder of
+    /// the account (moved by another device). Whether and how it rings is
+    /// up to the platform.
+    NewMail {
+        account_id: String,
+        folder_id: String,
+        messages: Vec<NewMessage>,
+    },
+    /// Something went wrong, but not in response to a command — a sync in
+    /// the background, for example. Belongs in a quiet bar, not in a
+    /// dialog.
+    Failure {
+        text: String,
+    },
+}
+
+/// A new message, as far as a notification needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct NewMessage {
+    pub local_id: String,
+    /// The thread that a click on the notification opens.
+    pub thread_id: String,
+    /// The sender address as it appears in the headers.
+    pub from: String,
+    pub subject: String,
+    pub sent_at: i64,
+}
+
+/// Implemented by the platform: a Swift class, a Kotlin object, or on the
+/// desktop a channel into the GPUI loop.
+#[cfg_attr(feature = "ffi", uniffi::export(with_foreign))]
+pub trait EventListener: Send + Sync {
+    fn on_event(&self, event: Event);
+}

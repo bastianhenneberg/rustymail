@@ -3,7 +3,7 @@ package de.rustymail.app.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import de.rustymail.kern.Datei
+import de.rustymail.core.DraftFile
 
 /**
  * Grösser liest niemand ein. Etwas über der grössten Grenze des Kerns (ein
@@ -20,7 +20,7 @@ private const val LESEGRENZE = 11 * 1024 * 1024
 internal fun attachmentRead(
     kontext: Context,
     uri: Uri,
-): Datei? = dateiLesen(kontext, uri, ATTACHMENT_LIMIT)
+): DraftFile? = dateiLesen(kontext, uri, ATTACHMENT_LIMIT)
 
 private const val ATTACHMENT_LIMIT = 25 * 1024 * 1024
 
@@ -29,7 +29,7 @@ internal fun dateiLesen(
     kontext: Context,
     uri: Uri,
     grenze: Int = LESEGRENZE,
-): Datei? {
+): DraftFile? {
     val aufloeser = kontext.contentResolver
     val name =
         aufloeser.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { zeiger ->
@@ -48,7 +48,7 @@ internal fun dateiLesen(
             // das sagt der Kern mit der Grenze dazu.
             puffer.toByteArray()
         } ?: return null
-    return Datei(dateiname = name, medientyp = aufloeser.getType(uri), inhalt = inhalt)
+    return DraftFile(fileName = name, mediaType = aufloeser.getType(uri), content = inhalt)
 }
 
 /**
@@ -59,16 +59,16 @@ internal fun dateiLesen(
 internal fun fotoLesen(
     kontext: Context,
     uri: Uri,
-): Datei? =
+): DraftFile? =
     dateiLesen(kontext, uri)?.let { datei ->
         val endung =
-            when (datei.medientyp) {
+            when (datei.mediaType) {
                 "image/jpeg" -> "jpg"
                 "image/png" -> "png"
                 "image/gif" -> "gif"
-                else -> datei.dateiname.substringAfterLast('.', "")
+                else -> datei.fileName.substringAfterLast('.', "")
             }
-        datei.copy(dateiname = if (endung.isEmpty()) "Foto" else "Foto.$endung")
+        datei.copy(fileName = if (endung.isEmpty()) "Foto" else "Foto.$endung")
     }
 
 private const val STUECK = 64 * 1024

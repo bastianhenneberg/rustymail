@@ -33,11 +33,11 @@ import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.ThreadZeile
-import de.rustymail.kern.Verschiebung
+import de.rustymail.core.FolderRole
+import de.rustymail.core.ListFilter
+import de.rustymail.core.MoveReceipt
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,11 +65,11 @@ class PostfachScreenTest {
                 gewaehlt += ordnerId
             }
 
-            override fun filtern(filter: Listenfilter) {
+            override fun filtern(filter: ListFilter) {
                 gefiltert += filter
             }
 
-            override fun sortieren(sortierung: Sortierung) {
+            override fun sortieren(sortierung: SortOrder) {
                 sortiert += sortierung
             }
 
@@ -81,7 +81,7 @@ class PostfachScreenTest {
 
             override fun mehr() = Unit
 
-            override fun oeffnen(zeile: ThreadZeile) {
+            override fun oeffnen(zeile: ThreadSummary) {
                 geoeffnet += zeile.threadId
             }
 
@@ -147,8 +147,8 @@ class PostfachScreenTest {
             }
         }
 
-    private val gefiltert = mutableListOf<Listenfilter>()
-    private val sortiert = mutableListOf<Sortierung>()
+    private val gefiltert = mutableListOf<ListFilter>()
+    private val sortiert = mutableListOf<SortOrder>()
     private var quittungen = 0
     private val gewechselt = mutableListOf<String>()
     private val weggeraeumt = mutableListOf<Pair<List<String>, Ziel>>()
@@ -158,7 +158,7 @@ class PostfachScreenTest {
         PostfachZustand(
             konten = listOf(konto()),
             kontoId = "k1",
-            ordner = listOf(ordner("INBOX", Ordnerrolle.EINGANG, ungelesen = 7u), ordner("Sent", Ordnerrolle.GESENDET)),
+            ordner = listOf(ordner("INBOX", FolderRole.INBOX, ungelesen = 7u), ordner("Sent", FolderRole.SENT)),
             ordnerId = "k1/INBOX",
             zeilen =
                 listOf(
@@ -180,10 +180,10 @@ class PostfachScreenTest {
     fun the_drawer_shows_a_subfolder_below_and_right_of_its_parent() {
         val baum =
             listOf(
-                ordner("Verein", Ordnerrolle.SONSTIGER),
-                ordner("Privat", Ordnerrolle.SONSTIGER),
-                ordner("Verein/Kasse", Ordnerrolle.SONSTIGER)
-                    .copy(beschriftung = "Kasse", parentId = "k1/Verein"),
+                ordner("Verein", FolderRole.OTHER),
+                ordner("Privat", FolderRole.OTHER),
+                ordner("Verein/Kasse", FolderRole.OTHER)
+                    .copy(label = "Kasse", parentId = "k1/Verein"),
             )
         compose.setContent { PostfachScreen(zustand.copy(ordner = baum, ordnerId = null), aktionen) }
         compose.onNodeWithContentDescription("Ordner").performClick()
@@ -207,7 +207,7 @@ class PostfachScreenTest {
     /** Sie standen unter allen Ordnern, und niemand fand sie (#11623). */
     @Test
     fun die_einstellungen_sind_auch_mit_vielen_ordnern_in_sicht() {
-        val viele = (1..40).map { ordner("Projekt $it", Ordnerrolle.SONSTIGER) }
+        val viele = (1..40).map { ordner("Projekt $it", FolderRole.OTHER) }
         compose.setContent { PostfachScreen(zustand.copy(ordner = viele), aktionen) }
         compose.onNodeWithContentDescription("Ordner").performClick()
         compose.onNodeWithText("Projekt 40").assertIsNotDisplayed()
@@ -243,7 +243,7 @@ class PostfachScreenTest {
     /** With an unread one chosen the envelope sets seen; flag and spam sit behind ⋮. */
     @Test
     fun the_selection_bar_sets_seen_flags_and_moves_to_spam() {
-        val spam = ordner("Junk", Ordnerrolle.SONSTIGER)
+        val spam = ordner("Junk", FolderRole.OTHER)
         compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a", "b"), spamFolder = spam), aktionen) }
         compose.onNodeWithContentDescription("Als gelesen markieren").performClick()
         compose.onNodeWithContentDescription("Mehr").performClick()
@@ -284,7 +284,7 @@ class PostfachScreenTest {
 
     @Test
     fun die_leiste_bietet_rueckgaengig_an() {
-        val verschiebung = Verschiebung("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
+        val verschiebung = MoveReceipt("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
         val quittung = Quittung("1 Gespräch archiviert", verschiebung)
         compose.setContent { PostfachScreen(zustand.copy(quittung = quittung), aktionen) }
         compose.onNodeWithText("Rückgängig").performClick()
@@ -294,7 +294,7 @@ class PostfachScreenTest {
 
     /** Zeigt die Leiste zu einem Umzug; [quittungen] zählt, wie oft sie als gezeigt gilt. */
     private fun umzugsleiste() {
-        val verschiebung = Verschiebung("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
+        val verschiebung = MoveReceipt("k1/INBOX", "k1/Archive", 1u, listOf("<m@x>"), 0u, null, false)
         val quittung = Quittung("1 Gespräch archiviert", verschiebung)
         compose.setContent { PostfachScreen(zustand.copy(quittung = quittung), aktionen) }
         compose.onNodeWithText("1 Gespräch archiviert").assertIsDisplayed()
@@ -366,7 +366,7 @@ class PostfachScreenTest {
     @Test
     fun geschlummerte_zeigen_ihre_weckzeit() {
         val morgen = System.currentTimeMillis() + 24 * 60 * 60 * 1000L
-        val zeilen = listOf(zeile("s", betreff = "Später").copy(schlummertBis = morgen))
+        val zeilen = listOf(zeile("s", betreff = "Später").copy(snoozedUntil = morgen))
         compose.setContent { PostfachScreen(zustand.copy(zeilen = zeilen), aktionen) }
         compose.onNodeWithText("bis ", substring = true).assertIsDisplayed()
     }
@@ -409,8 +409,8 @@ class PostfachScreenTest {
         compose.onNodeWithText("Neueste zuerst").assertIsSelected().performClick()
         compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
         compose.onNodeWithText("Absender A–Z").performClick()
-        assertEquals(listOf(Listenfilter.UNGELESEN), gefiltert)
-        assertEquals(listOf(Sortierung.ABSENDER), sortiert)
+        assertEquals(listOf(ListFilter.UNREAD), gefiltert)
+        assertEquals(listOf(SortOrder.SENDER), sortiert)
     }
 
     @Test
@@ -418,10 +418,10 @@ class PostfachScreenTest {
         var stand by mutableStateOf(zustand)
         compose.setContent { PostfachScreen(stand, aktionen) }
         compose.onNodeWithText("Ungelesen").assertDoesNotExist()
-        stand = zustand.copy(filter = Listenfilter.UNGELESEN, zeilen = emptyList())
+        stand = zustand.copy(filter = ListFilter.UNREAD, zeilen = emptyList())
         compose.onNodeWithText("Keine ungelesenen Mails in INBOX.").assertIsDisplayed()
         compose.onNodeWithText("Ungelesen").assertIsDisplayed().performClick()
-        assertEquals(listOf(Listenfilter.ALLE), gefiltert)
+        assertEquals(listOf(ListFilter.ALL), gefiltert)
     }
 
     @Test
@@ -429,16 +429,16 @@ class PostfachScreenTest {
         var stand by mutableStateOf(zustand)
         compose.setContent { PostfachScreen(stand, aktionen) }
         compose.onNodeWithContentDescription("Mit Anhang").assertDoesNotExist()
-        stand = zustand.copy(zeilen = zustand.zeilen.take(1).map { it.copy(hatAnhang = true) })
+        stand = zustand.copy(zeilen = zustand.zeilen.take(1).map { it.copy(hasAttachment = true) })
         compose.onNodeWithContentDescription("Mit Anhang", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Filtern und sortieren").performClick()
         compose.onNodeWithText("Mit Anhang").performClick()
-        assertEquals(listOf(Listenfilter.MIT_ANHANG), gefiltert)
-        stand = zustand.copy(filter = Listenfilter.MIT_ANHANG, zeilen = emptyList())
+        assertEquals(listOf(ListFilter.WITH_ATTACHMENT), gefiltert)
+        stand = zustand.copy(filter = ListFilter.WITH_ATTACHMENT, zeilen = emptyList())
         compose.onNodeWithText("Keine Mails mit Anhang in INBOX.").assertIsDisplayed()
         compose.onNodeWithText("Mit Anhang").assertIsDisplayed().performClick()
-        assertEquals(listOf(Listenfilter.MIT_ANHANG, Listenfilter.ALLE), gefiltert)
+        assertEquals(listOf(ListFilter.WITH_ATTACHMENT, ListFilter.ALL), gefiltert)
     }
 
     @Test
@@ -446,12 +446,12 @@ class PostfachScreenTest {
         var stand by mutableStateOf(zustand)
         compose.setContent { PostfachScreen(stand, aktionen) }
         compose.onNodeWithContentDescription("Wieder neueste zuerst").assertDoesNotExist()
-        stand = zustand.copy(filter = Listenfilter.UNGELESEN, sortierung = Sortierung.ABSENDER)
+        stand = zustand.copy(filter = ListFilter.UNREAD, sortierung = SortOrder.SENDER)
         compose.onNodeWithText("Ungelesen").assertIsDisplayed()
         compose.onNodeWithText("Absender A–Z").assertIsDisplayed().performClick()
-        assertEquals(listOf(Sortierung.NEUESTE_ZUERST), sortiert)
+        assertEquals(listOf(SortOrder.NEWEST_FIRST), sortiert)
         // Der Filter bleibt.
-        assertEquals(emptyList<Listenfilter>(), gefiltert)
+        assertEquals(emptyList<ListFilter>(), gefiltert)
     }
 
     /** Der erste Abgleich holt nur die neuesten: „Älteste zuerst" darf nichts anderes behaupten. */
@@ -460,7 +460,7 @@ class PostfachScreenTest {
         var stand by mutableStateOf(zustand.copy(aeltereBeimServer = true))
         compose.setContent { PostfachScreen(stand, aktionen) }
         compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertDoesNotExist()
-        stand = stand.copy(sortierung = Sortierung.AELTESTE_ZUERST)
+        stand = stand.copy(sortierung = SortOrder.OLDEST_FIRST)
         compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertIsDisplayed()
         stand = stand.copy(aeltereBeimServer = false)
         compose.onNodeWithText("Nur Mails auf diesem Gerät", substring = true).assertDoesNotExist()
@@ -468,7 +468,7 @@ class PostfachScreenTest {
 
     @Test
     fun aelteste_zuerst_bietet_aeltere_vom_server_an() {
-        val stand = zustand.copy(aeltereBeimServer = true, sortierung = Sortierung.AELTESTE_ZUERST)
+        val stand = zustand.copy(aeltereBeimServer = true, sortierung = SortOrder.OLDEST_FIRST)
         compose.setContent { PostfachScreen(stand, aktionen) }
         compose.onNodeWithText("Ältere vom Server holen").performClick()
         assertEquals(1, geholt)
@@ -514,7 +514,7 @@ class PostfachScreenTest {
 
     @Test
     fun entwuerfe_haben_kein_listenmenue() {
-        val drafts = zustand.copy(ordner = listOf(ordner("Drafts", Ordnerrolle.ENTWUERFE)), ordnerId = "k1/Drafts")
+        val drafts = zustand.copy(ordner = listOf(ordner("Drafts", FolderRole.DRAFTS)), ordnerId = "k1/Drafts")
         compose.setContent { PostfachScreen(drafts, aktionen) }
         compose.onNodeWithContentDescription("Filtern und sortieren").assertDoesNotExist()
     }
@@ -542,9 +542,9 @@ class PostfachScreenTest {
     fun entwuerfe_heissen_wie_der_kern_sie_nennt() {
         val entwuerfe =
             zustand.copy(
-                ordner = listOf(ordner("Drafts", Ordnerrolle.ENTWUERFE)),
+                ordner = listOf(ordner("Drafts", FolderRole.DRAFTS)),
                 ordnerId = "k1/Drafts",
-                zeilen = listOf(zeile("e", betreff = "Angebot").copy(beteiligte = listOf("An: Lena Sommer"))),
+                zeilen = listOf(zeile("e", betreff = "Angebot").copy(participants = listOf("An: Lena Sommer"))),
             )
         compose.setContent { PostfachScreen(entwuerfe, aktionen) }
         compose.onNodeWithText("An: Lena Sommer").assertIsDisplayed()

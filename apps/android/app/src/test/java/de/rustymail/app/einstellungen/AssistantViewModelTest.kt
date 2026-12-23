@@ -4,10 +4,10 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.konto
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Assistentfehler
-import de.rustymail.kern.Assistentquelle
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Ollamaangabe
+import de.rustymail.core.AssistantException
+import de.rustymail.core.AssistantSource
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.OllamaAddressInfo
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,46 +19,49 @@ import org.junit.Test
 class AssistantViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
-    private var stored: Assistentquelle = Assistentquelle.Aus
+    private var stored: AssistantSource = AssistantSource.Off
     private var key: String? = null
     private val consent = mutableMapOf<String, Long?>("k1" to null)
     private var unreachable = false
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun konten() = listOf(konto("k1"))
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accounts() = listOf(konto("k1"))
 
-            override fun assistentEinstellung() = stored
+            override fun assistantSetting() = stored
 
-            override fun assistentEinstellen(quelle: Assistentquelle): Assistentquelle {
+            override fun assistantConfigure(source: AssistantSource): AssistantSource {
                 // As the core: another target resets every consent.
-                if (quelle != stored) consent.keys.forEach { consent[it] = null }
-                stored = quelle
-                return quelle
+                if (source != stored) consent.keys.forEach { consent[it] = null }
+                stored = source
+                return source
             }
 
-            override fun assistentEinwilligung(kontoId: String) = consent[kontoId]
+            override fun assistantConsent(accountId: String) = consent[accountId]
 
-            override fun assistentEinwilligen(
-                kontoId: String,
-                ja: Boolean,
-            ): Long? = (if (ja) 1_000L else null).also { consent[kontoId] = it }
+            override fun assistantGrantConsent(
+                accountId: String,
+                granted: Boolean,
+            ): Long? = (if (granted) 1_000L else null).also { consent[accountId] = it }
 
-            override fun assistentSchluesselVorhanden() = key != null
+            override fun assistantHasKey() = key != null
 
-            override fun assistentSchluesselSetzen(schluessel: String) {
-                key = schluessel
+            override fun assistantSetKey(key: String) {
+                this@AssistantViewModelTest.key = key
             }
 
-            override fun assistentSchluesselLoeschen() {
+            override fun assistantDeleteKey() {
                 key = null
             }
 
-            override fun assistentOllamaPruefen(adresse: String) =
-                Ollamaangabe(adresse, "Unverschlüsselt (http) zu einem anderen Rechner.".takeIf { "100." in adresse })
+            override fun assistantCheckOllama(address: String) =
+                OllamaAddressInfo(
+                    address,
+                    "Unverschlüsselt (http) zu einem anderen Rechner.".takeIf { "100." in address },
+                )
 
-            override suspend fun assistentOllamaModelle(adresse: String): List<String> {
-                if (unreachable) throw Assistentfehler.OllamaNichtErreichbar(adresse)
+            override suspend fun assistantOllamaModels(address: String): List<String> {
+                if (unreachable) throw AssistantException.OllamaUnreachable(address)
                 return listOf("qwen3:8b", "llama3.1:8b")
             }
         }
@@ -73,7 +76,7 @@ class AssistantViewModelTest {
             testScheduler.advanceUntilIdle()
             page.choose(SourceChoice.CLAUDE)
             testScheduler.advanceUntilIdle()
-            assertEquals(Assistentquelle.Anthropic("claude-sonnet-5-5"), stored)
+            assertEquals(AssistantSource.Anthropic("claude-sonnet-5-5"), stored)
             assertEquals(
                 "Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
                 page.state.value.feedback
@@ -98,7 +101,7 @@ class AssistantViewModelTest {
             page.choose(SourceChoice.OLLAMA)
             page.ollamaAddress("http://100.97.10.160:11434")
             testScheduler.advanceUntilIdle()
-            assertEquals(Assistentquelle.Aus, stored)
+            assertEquals(AssistantSource.Off, stored)
             assertEquals(SourceChoice.OLLAMA, page.state.value.choice)
             assertEquals("Unverschlüsselt (http) zu einem anderen Rechner.", page.state.value.ollamaHint)
 
@@ -107,14 +110,14 @@ class AssistantViewModelTest {
             assertEquals(listOf("qwen3:8b", "llama3.1:8b"), page.state.value.ollamaModels)
             page.ollamaModel("qwen3:8b")
             testScheduler.advanceUntilIdle()
-            assertEquals(Assistentquelle.Ollama("http://100.97.10.160:11434", "qwen3:8b"), stored)
+            assertEquals(AssistantSource.Ollama("http://100.97.10.160:11434", "qwen3:8b"), stored)
         }
 
     /** Opened again: the stored address keeps its note. */
     @Test
     fun a_stored_ollama_shows_its_note() =
         runTest(haupt.dispatcher) {
-            stored = Assistentquelle.Ollama("http://100.97.10.160:11434", "qwen3:8b")
+            stored = AssistantSource.Ollama("http://100.97.10.160:11434", "qwen3:8b")
             val page = page()
             testScheduler.advanceUntilIdle()
             assertEquals(SourceChoice.OLLAMA, page.state.value.choice)
@@ -131,7 +134,7 @@ class AssistantViewModelTest {
             page.fetchModels()
             testScheduler.advanceUntilIdle()
             val feedback = page.state.value.feedback
-            assertEquals(Feedback(false, "Satz des Kerns: OllamaNichtErreichbar"), feedback)
+            assertEquals(Feedback(false, "Satz des Kerns: OllamaUnreachable"), feedback)
             assertFalse(page.state.value.fetchingModels)
         }
 
@@ -139,7 +142,7 @@ class AssistantViewModelTest {
     @Test
     fun switching_the_target_says_the_accounts_are_off_again() =
         runTest(haupt.dispatcher) {
-            stored = Assistentquelle.Anthropic("claude-sonnet-5-5")
+            stored = AssistantSource.Anthropic("claude-sonnet-5-5")
             val page = page()
             testScheduler.advanceUntilIdle()
             page.consent("k1", true)

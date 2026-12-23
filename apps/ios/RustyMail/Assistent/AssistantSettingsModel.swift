@@ -16,7 +16,7 @@ final class AssistantSettingsModel {
 
     private let quelle: any KernQuelle
     /// What the core has stored.
-    private(set) var source: Assistentquelle = .aus
+    private(set) var source: AssistantSource = .off
     /// What the row of sources shows. Differs only while Ollama is chosen but
     /// no model is stored yet.
     var choice: SourceChoice = .off
@@ -31,7 +31,7 @@ final class AssistantSettingsModel {
     private(set) var ollamaModels: [String]?
     private(set) var modelsFor = ""
     var ollamaModel = ""
-    private(set) var accounts: [KontoAnsicht] = []
+    private(set) var accounts: [AccountInfo] = []
     /// Per account: since when consented (ms), absent if not.
     private(set) var consents: [String: Int64] = [:]
     private(set) var busy = false
@@ -77,8 +77,8 @@ final class AssistantSettingsModel {
     func choose(_ new: SourceChoice) async {
         choice = new
         switch new {
-        case .off: await store(.aus)
-        case .claude: await store(.anthropic(modell: claudeModel))
+        case .off: await store(.off)
+        case .claude: await store(.anthropic(model: claudeModel))
         case .ollama:
             if case .ollama = source { return }
             feedback = nil
@@ -86,14 +86,14 @@ final class AssistantSettingsModel {
     }
 
     func chooseClaudeModel(_ id: String) async {
-        await store(.anthropic(modell: id))
+        await store(.anthropic(model: id))
     }
 
     func saveOllama() async {
-        await store(.ollama(adresse: ollamaAddress, modell: ollamaModel))
+        await store(.ollama(address: ollamaAddress, model: ollamaModel))
     }
 
-    private func store(_ new: Assistentquelle) async {
+    private func store(_ new: AssistantSource) async {
         guard new != source else { return }
         let hadConsents = !consents.isEmpty
         await run {
@@ -132,11 +132,11 @@ final class AssistantSettingsModel {
         await run {
             let kern = try await self.quelle.kern()
             let checked = try await kern.assistentOllamaPruefen(adresse: self.ollamaAddress)
-            self.ollamaAddress = checked.adresse
-            self.addressHint = checked.hinweis
-            let models = try await kern.assistentOllamaModelle(adresse: checked.adresse)
+            self.ollamaAddress = checked.address
+            self.addressHint = checked.hint
+            let models = try await kern.assistentOllamaModelle(adresse: checked.address)
             self.ollamaModels = models
-            self.modelsFor = checked.adresse
+            self.modelsFor = checked.address
             if !models.contains(self.ollamaModel) { self.ollamaModel = models.first ?? "" }
             self.feedback = models.isEmpty ? .failure("Dieses Ollama kennt noch kein Modell.") : nil
         }

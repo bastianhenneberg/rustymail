@@ -57,9 +57,9 @@ struct MailbilderTests {
 
     @Test func eingebetteteBilderOhneZustimmung() async {
         let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
-        #expect(await bilder.holen("n1", .inline(contentId: "logo@x"))?.inhalt == Data([1, 2, 3]))
+        #expect(await bilder.holen("n1", .inline(contentId: "logo@x"))?.content == Data([1, 2, 3]))
         #expect(await bilder.holen("n1", .abgelehnt) == nil)
-        await attrappe.aendern { $0.fehler["inlineBild:weg"] = .NichtGefunden(was: "weg") }
+        await attrappe.aendern { $0.fehler["inlineBild:weg"] = .NotFound(what: "weg") }
         #expect(await bilder.holen("n1", .inline(contentId: "weg")) == nil)
     }
 }
@@ -68,13 +68,13 @@ struct MailbilderTests {
 struct StapelTests {
     private func mail(
         _ id: String, am: Int64 = 0, ungelesen: Bool = false, vonMir: Bool = false, antwortAuf: String? = nil,
-        faltung: Faltung? = nil, koerper: Koerper = .text(inhalt: "Hallo")
-    ) -> NachrichtAnsicht {
+        faltung: QuoteFold? = nil, koerper: Body = .text(content: "Hallo")
+    ) -> MessageInfo {
         var eine = nachricht(id, ungelesen: ungelesen, koerper: koerper)
-        eine.gesendetAm = am
-        eine.vonMir = vonMir
-        eine.antwortAuf = antwortAuf
-        eine.faltung = faltung
+        eine.sentAt = am
+        eine.fromMe = vonMir
+        eine.replyToId = antwortAuf
+        eine.quoteFold = faltung
         return eine
     }
 
@@ -116,19 +116,19 @@ struct StapelTests {
     }
 
     @Test func vorschauOhneZitate() {
-        #expect(vorschau(.text(inhalt: "Guten Tag,\r\n\r\n> alt\n  passt so.")) == "Guten Tag, passt so.")
-        #expect(vorschau(.text(inhalt: String(repeating: "a", count: 300))).count == 160)
+        #expect(vorschau(.text(content: "Guten Tag,\r\n\r\n> alt\n  passt so.")) == "Guten Tag, passt so.")
+        #expect(vorschau(.text(content: String(repeating: "a", count: 300))).count == 160)
     }
 
     /// Die eigene Antwort kommt später als ihre Nachfolgerin und rückt an ihre Stelle.
     @Test func nachgezogenBehaeltDenKoerperUndSortiert() {
-        let bisher = [mail("1", am: 1, koerper: .text(inhalt: "steht")), mail("3", am: 3)]
-        let frisch = [mail("1", am: 1, ungelesen: true, koerper: .text(inhalt: "neu")), mail("3", am: 3, antwortAuf: "2"), mail("2", am: 2, vonMir: true)]
+        let bisher = [mail("1", am: 1, koerper: .text(content: "steht")), mail("3", am: 3)]
+        let frisch = [mail("1", am: 1, ungelesen: true, koerper: .text(content: "neu")), mail("3", am: 3, antwortAuf: "2"), mail("2", am: 2, vonMir: true)]
         let neu = nachgezogen(bisher, frisch)
         #expect(neu.map(\.id) == ["1", "2", "3"])
-        #expect(vorschau(neu[0].koerper) == "steht")
-        #expect(neu[0].ungelesen)
-        #expect(neu[2].antwortAuf == "2")
+        #expect(vorschau(neu[0].body) == "steht")
+        #expect(neu[0].unread)
+        #expect(neu[2].replyToId == "2")
     }
 
     @Test func anderswoArchiviertBleibtStehen() {
@@ -137,8 +137,8 @@ struct StapelTests {
     }
 
     @Test func sichtbarIstDieGefalteteFassung() async {
-        let faltung = Faltung(ohneVerlauf: "ohne Verlauf", zitierte: 2, ohneSignatur: "ohne Signatur", signaturZeile: "Anna")
-        let eine = mail("1", faltung: faltung, koerper: .text(inhalt: "alles"))
+        let faltung = QuoteFold(withoutQuote: "ohne Verlauf", quotedCount: 2, withoutSignature: "ohne Signatur", signatureLine: "Anna")
+        let eine = mail("1", faltung: faltung, koerper: .text(content: "alles"))
         let gekuerzt = await fassungen([eine, mail("2")])
         #expect(Set(gekuerzt.keys) == ["1"])
         func text(_ stapel: Stapel) -> String { vorschau(sichtbar(eine, gekuerzt["1"], stapel)) }
@@ -152,8 +152,8 @@ struct StapelTests {
     @Test func gefaltetesHtmlWirdNeuZerlegt() async throws {
         let html = "<p>Neu</p>"
         let eine = mail(
-            "1", faltung: Faltung(ohneVerlauf: html, zitierte: 1, ohneSignatur: nil, signaturZeile: nil),
-            koerper: .html(dokument: dokumentAusHtml(html: "<p>Neu</p><blockquote>Alt</blockquote>"), textErsatz: "Neu", html: "<p>Neu</p><blockquote>Alt</blockquote>")
+            "1", faltung: QuoteFold(withoutQuote: html, quotedCount: 1, withoutSignature: nil, signatureLine: nil),
+            koerper: .html(document: documentFromHtml(html: "<p>Neu</p><blockquote>Alt</blockquote>"), textFallback: "Neu", html: "<p>Neu</p><blockquote>Alt</blockquote>")
         )
         let kurz = try #require(await fassungen([eine])["1"]?.ohneVerlauf)
         guard case let .html(_, _, zeigt) = kurz else {
@@ -170,15 +170,15 @@ struct StapelTests {
     }
 }
 
-private func strom(_ ereignisse: [Ereignis]) -> AsyncStream<Ereignis> {
+private func strom(_ ereignisse: [Event]) -> AsyncStream<Event> {
     AsyncStream { fluss in
         for ereignis in ereignisse { fluss.yield(ereignis) }
         fluss.finish()
     }
 }
 
-private func abgleich(_ konto: String, _ ordner: String, geaendert: Bool = false) -> Ereignis {
-    .abgleichFertig(kontoId: konto, ordnerId: ordner, neue: 0, geaendert: geaendert)
+private func abgleich(_ konto: String, _ ordner: String, geaendert: Bool = false) -> Event {
+    .syncFinished(accountId: konto, folderId: ordner, newOnes: 0, changed: geaendert)
 }
 
 @MainActor
@@ -206,7 +206,7 @@ struct GesendetabrufTests {
 struct OffenesGespraechTests {
     let attrappe = Attrappe()
 
-    private func offenes(_ nachrichten: [NachrichtAnsicht]) async -> GespraechModell {
+    private func offenes(_ nachrichten: [MessageInfo]) async -> GespraechModell {
         await attrappe.aendern { $0.nachrichtenJeGespraech["t"] = nachrichten }
         let modell = GespraechModell(quelle: FesteQuelle(attrappe: attrappe), ordnerId: "k/INBOX", threadId: "t")
         await modell.laden()
@@ -245,7 +245,7 @@ struct OffenesGespraechTests {
         #expect(await !attrappe.aufrufe.contains { $0.hasPrefix("nachrichtenGelesenSetzen") })
         await modell.umklappen { $0.offen.umschalten("n2") }
         #expect(await attrappe.aufrufe.last == "nachrichtenGelesenSetzen:n2:true")
-        #expect(modell.nachrichten.allSatisfy { !$0.ungelesen })
+        #expect(modell.nachrichten.allSatisfy { !$0.unread })
     }
 }
 
@@ -257,8 +257,8 @@ struct ImageApprovalTests {
 
     @Test func anApprovedAndConfirmedSenderLoadsAtOnce() async {
         await attrappe.aendern {
-            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
-            $0.imageStates["n2"] = Bilderstand(nachrichtId: "n2", absender: "fake@x.example", freigabe: .nichtBestaetigt)
+            $0.imageStates["n1"] = RemoteContentState(localId: "n1", sender: "shop@x.example", permission: .allowed)
+            $0.imageStates["n2"] = RemoteContentState(localId: "n2", sender: "fake@x.example", permission: .unverified)
         }
         let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
         await bilder.refresh(["n1", "n2", "n3"])
@@ -272,13 +272,13 @@ struct ImageApprovalTests {
 
     @Test func approvingAsksTheCoreAgain() async throws {
         await attrappe.aendern {
-            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .keine)
+            $0.imageStates["n1"] = RemoteContentState(localId: "n1", sender: "shop@x.example", permission: .notAllowed)
         }
         let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
         await bilder.refresh(["n1"])
         #expect(!bilder.allowed("n1"))
         await attrappe.aendern {
-            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
+            $0.imageStates["n1"] = RemoteContentState(localId: "n1", sender: "shop@x.example", permission: .allowed)
         }
         try await bilder.approve("shop@x.example")
         #expect(await attrappe.imageApprovals == ["shop@x.example"])
@@ -289,16 +289,16 @@ struct ImageApprovalTests {
     @Test func revokingKeepsTheOpenMail() async throws {
         await attrappe.aendern {
             $0.imageApprovals = ["shop@x.example"]
-            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
+            $0.imageStates["n1"] = RemoteContentState(localId: "n1", sender: "shop@x.example", permission: .allowed)
         }
         let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
         await bilder.refresh(["n1"])
         await attrappe.aendern {
-            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .keine)
+            $0.imageStates["n1"] = RemoteContentState(localId: "n1", sender: "shop@x.example", permission: .notAllowed)
         }
         try await bilder.revoke("shop@x.example")
         #expect(await attrappe.imageApprovals.isEmpty)
         #expect(bilder.allowed("n1"))
-        #expect(bilder.states["n1"]?.freigabe == .keine)
+        #expect(bilder.states["n1"]?.permission == .notAllowed)
     }
 }

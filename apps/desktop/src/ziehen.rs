@@ -21,7 +21,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{OrdnerAnsicht, Ordnerrolle, ThreadZeile, Verschiebung};
+use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
 
 use crate::rechtsklick::Ziel;
 use crate::{Postfach, Symbol};
@@ -96,10 +96,10 @@ impl Render for Ziehbild {
 /// Der letzte Umzug, solange er sich zurücknehmen lässt.
 pub(crate) struct Zuletzt {
     /// Kommt mit der Antwort des Kerns; bis dahin ist „Rückgängig" aus.
-    quittung: Option<Verschiebung>,
+    quittung: Option<MoveReceipt>,
     /// Die Zeilen, wie sie vorher dastanden — sie kommen beim Zurücknehmen
     /// sofort wieder, nicht erst nach dem Abgleich.
-    zeilen: Vec<ThreadZeile>,
+    zeilen: Vec<ThreadSummary>,
     text: String,
     /// How many conversations were asked for; the receipt may count fewer.
     requested: usize,
@@ -189,7 +189,7 @@ impl Postfach {
         } = self.ziel_zeile(stelle)?;
         let zeile = self.threads.get(stelle)?;
         let beschriftung = match thread_ids.len() {
-            1 => zeile.betreff.clone(),
+            1 => zeile.subject.clone(),
             n => format!("{n} Gespräche"),
         };
         Some(Gezogen {
@@ -206,10 +206,10 @@ impl Postfach {
     pub(crate) fn ablageort(
         &self,
         zeile: Stateful<Div>,
-        ordner: &OrdnerAnsicht,
+        ordner: &FolderInfo,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        if ordner.rolle == Ordnerrolle::Schlummern {
+        if ordner.role == FolderRole::Snoozed {
             return zeile;
         }
         let theme = cx.theme();
@@ -231,7 +231,11 @@ impl Postfach {
     }
 
     /// Nimmt die Zeilen sofort aus der Liste und gibt sie zurück.
-    fn zeilen_herausnehmen(&mut self, ordner_id: &str, thread_ids: &[String]) -> Vec<ThreadZeile> {
+    fn zeilen_herausnehmen(
+        &mut self,
+        ordner_id: &str,
+        thread_ids: &[String],
+    ) -> Vec<ThreadSummary> {
         let mut heraus = Vec::new();
         if self.gewaehlter_ordner.as_deref() == Some(ordner_id) {
             let (weg, bleiben): (Vec<_>, Vec<_>) = std::mem::take(&mut self.threads)
@@ -286,7 +290,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.gespraeche_verschieben(ordner_id, thread_ids, nach)
+                kern.move_threads(ordner_id, thread_ids, nach)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -301,7 +305,7 @@ impl Postfach {
     /// Ist das offene Gespräch nicht dabei, bleibt es offen.
     pub(crate) fn wegraeumen(
         &mut self,
-        ziel: Ordnerrolle,
+        ziel: FolderRole,
         gespraeche: Ziel,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -318,14 +322,14 @@ impl Postfach {
         // Gespräch, das nach dem Archivieren noch offen steht, wirkt wie ein
         // nicht angekommener Klick.
         if let Some(ergebnis) = self.suchergebnis.as_mut() {
-            ergebnis.treffer.retain(|treffer| {
-                !(treffer.ordner_id == ordner_id && thread_ids.contains(&treffer.zeile.thread_id))
+            ergebnis.hits.retain(|treffer| {
+                !(treffer.folder_id == ordner_id && thread_ids.contains(&treffer.row.thread_id))
             });
         }
         let zeilen = self.zeilen_herausnehmen(&ordner_id, &thread_ids);
         let text = match (ziel.clone(), thread_ids.len()) {
-            (Ordnerrolle::Archiv, 1) => "Archiviert".to_owned(),
-            (Ordnerrolle::Archiv, n) => format!("{n} archiviert"),
+            (FolderRole::Archive, 1) => "Archiviert".to_owned(),
+            (FolderRole::Archive, n) => format!("{n} archiviert"),
             (_, 1) => "In den Papierkorb gelegt".to_owned(),
             (_, n) => format!("{n} in den Papierkorb gelegt"),
         };
@@ -337,7 +341,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.gespraeche_wegraeumen(ordner_id, thread_ids, ziel)
+                kern.put_threads_away(ordner_id, thread_ids, ziel)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -392,7 +396,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.schlummern(ordner_id, thread_ids, bis)
+                kern.snooze(ordner_id, thread_ids, bis)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },
@@ -402,7 +406,7 @@ impl Postfach {
 
     fn zuletzt_beginnen(
         &mut self,
-        zeilen: Vec<ThreadZeile>,
+        zeilen: Vec<ThreadSummary>,
         text: String,
         requested: usize,
     ) -> u64 {
@@ -421,7 +425,7 @@ impl Postfach {
     fn zuletzt_quittiert(
         &mut self,
         stand: u64,
-        ergebnis: Result<Verschiebung, String>,
+        ergebnis: Result<MoveReceipt, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -435,13 +439,13 @@ impl Postfach {
                     // The core skips what is gone already: „2 von 3 …“.
                     zuletzt.text = crate::multi_select::partial_text(
                         &zuletzt.text,
-                        quittung.gespraeche as usize,
+                        quittung.threads as usize,
                         zuletzt.requested,
                     );
-                    if quittung.ohne_kennung > 0 {
+                    if quittung.without_id > 0 {
                         zuletzt.text.push_str(&format!(
                             " ({} ohne Message-ID lassen sich nicht zurückholen)",
-                            quittung.ohne_kennung
+                            quittung.without_id
                         ));
                     }
                     zuletzt.quittung = Some(quittung);
@@ -487,7 +491,7 @@ impl Postfach {
         self.ablage._ausblenden = None;
         self.ablage.zuletzt_stand += 1;
 
-        if self.gewaehlter_ordner.as_deref() == Some(quittung.von_ordner_id.as_str()) {
+        if self.gewaehlter_ordner.as_deref() == Some(quittung.from_folder_id.as_str()) {
             for zeile in zuletzt.zeilen {
                 if !self.threads.iter().any(|z| z.thread_id == zeile.thread_id) {
                     self.threads.push(zeile);
@@ -502,7 +506,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                kern.verschieben_rueckgaengig(quittung)
+                kern.undo_move(quittung)
                     .await
                     .map_err(|fehler| fehler.to_string())
             },

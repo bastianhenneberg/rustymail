@@ -9,12 +9,12 @@ import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.umziehen
 import de.rustymail.app.ui.wannLesbar
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.ordnerAnzeigename
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Event
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.folderDisplayName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,14 +26,14 @@ import java.time.Instant
 import java.time.ZonedDateTime
 
 data class GespraechZustand(
-    val nachrichten: List<NachrichtAnsicht> = emptyList(),
+    val nachrichten: List<MessageInfo> = emptyList(),
     val laedt: Boolean = true,
     val markiert: Boolean = false,
     val meldung: String? = null,
     /** Archiviert oder gelöscht: Die Oberfläche geht zurück. */
     val weg: Boolean = false,
     /** Wohin es verschoben werden kann — erst geholt, wenn jemand fragt. */
-    val ordner: List<OrdnerAnsicht> = emptyList(),
+    val ordner: List<FolderInfo> = emptyList(),
     /** Was davon offen steht. */
     val stapel: Stapel = Stapel.anfangs(nachrichten),
     /** Die gekürzten Fassungen, je Nachricht ([Fassungen]). */
@@ -60,10 +60,10 @@ data class Gespraechsort(
 class GespraechViewModel(
     private val quelle: KernQuelle,
     private val ort: Gespraechsort,
-    ereignisse: Flow<Ereignis> = emptyFlow(),
+    ereignisse: Flow<Event> = emptyFlow(),
     /** Das Rückgängig zeigt das Postfach: Dieser Bildschirm geht nach dem Umzug zu. */
     private val melden: (Quittung) -> Unit = {},
-    private val anzeigename: (OrdnerAnsicht) -> String = { ordnerAnzeigename(it.rolle, it.beschriftung) },
+    private val anzeigename: (FolderInfo) -> String = { folderDisplayName(it.role, it.label) },
     falter: Falter = KernFalter(),
 ) : ViewModel() {
     private val ordnerId = ort.ordnerId
@@ -86,7 +86,7 @@ class GespraechViewModel(
         val neu = !zustandFluss.value.markiert
         viewModelScope.launch {
             versuchen {
-                quelle.kern().markieren(ordnerId, threadId, neu)
+                quelle.kern().setFlagged(ordnerId, threadId, neu)
                 zustandFluss.update { it.copy(markiert = neu) }
             }
         }
@@ -95,7 +95,7 @@ class GespraechViewModel(
     fun ungelesen() {
         viewModelScope.launch {
             versuchen {
-                quelle.kern().gelesenSetzen(ordnerId, threadId, false)
+                quelle.kern().setSeen(ordnerId, threadId, false)
                 zustandFluss.update { it.copy(weg = true) }
             }
         }
@@ -109,7 +109,7 @@ class GespraechViewModel(
         umziehen { kern ->
             val jetzt = ZonedDateTime.now()
             val wann = wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)
-            quittung(kern.schlummern(ordnerId, listOf(threadId), bis), "schlummert bis $wann")
+            quittung(kern.snooze(ordnerId, listOf(threadId), bis), "schlummert bis $wann")
         }
 
     /** Die Ordner für „Verschieben nach", mit den Namen wie in der Schublade. */
@@ -119,9 +119,9 @@ class GespraechViewModel(
                 val ordner =
                     quelle
                         .kern()
-                        .ordner(ort.kontoId)
+                        .folders(ort.kontoId)
                         .filter { it.id != ordnerId }
-                        .map { it.copy(beschriftung = anzeigename(it)) }
+                        .map { it.copy(label = anzeigename(it)) }
                 zustandFluss.update { it.copy(ordner = ordner) }
             }
         }
@@ -131,13 +131,13 @@ class GespraechViewModel(
         val name =
             zustandFluss.value.ordner
                 .firstOrNull { it.id == nachOrdnerId }
-                ?.beschriftung ?: "anderswo"
+                ?.label ?: "anderswo"
         umziehen {
-            quittung(it.gespraecheVerschieben(ordnerId, listOf(threadId), nachOrdnerId), "verschoben nach $name")
+            quittung(it.moveThreads(ordnerId, listOf(threadId), nachOrdnerId), "verschoben nach $name")
         }
     }
 
-    private fun umziehen(umzug: suspend (KernInterface) -> Quittung) {
+    private fun umziehen(umzug: suspend (CoreInterface) -> Quittung) {
         viewModelScope.launch {
             versuchen {
                 melden(umzug(quelle.kern()))
@@ -151,7 +151,7 @@ class GespraechViewModel(
     private suspend fun versuchen(arbeit: suspend () -> Unit) {
         try {
             arbeit()
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(meldung = fehler.alsMeldung(), laedt = false) }
         }
     }

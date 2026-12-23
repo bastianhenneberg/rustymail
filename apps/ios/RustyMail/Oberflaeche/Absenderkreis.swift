@@ -6,18 +6,18 @@ import SwiftUI
 ///
 /// Für VoiceOver unsichtbar: Der Name steht daneben, „LS“ davor wäre nur im Weg.
 struct Absenderkreis: View {
-    let bild: Absenderbild?
+    let bild: SenderAvatar?
     /// Smaller in the timeline of a conversation than in the list.
     var diameter: CGFloat = Self.breite
 
     var body: some View {
         ZStack {
             if let bild {
-                Circle().fill(Color(rgb: bild.farbe))
+                Circle().fill(Color(rgb: bild.color))
                 // Feste Grösse: Der Kreis wächst nicht mit der Schrift des Systems.
-                Text(bild.initialen)
+                Text(bild.initials)
                     .font(.system(size: diameter * 0.4, weight: .medium))
-                    .foregroundStyle(Color(rgb: bild.schrift))
+                    .foregroundStyle(Color(rgb: bild.font))
                     .lineLimit(1)
             } else {
                 Circle().fill(.quaternary)

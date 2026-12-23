@@ -1,6 +1,6 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Assistentquelle
+import de.rustymail.core.AssistantSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,15 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AssistantTextsTest {
-    private fun ollama(address: String) = Assistentquelle.Ollama(address, "qwen3:8b")
+    private fun ollama(address: String) = AssistantSource.Ollama(address, "qwen3:8b")
 
     /** Every source names its target; off has none. As on the desktop, „Rechner“ becomes „Gerät“. */
     @Test
     fun the_target_sentence_says_where_the_text_goes() {
-        assertNull(targetSentence(Assistentquelle.Aus))
+        assertNull(targetSentence(AssistantSource.Off))
         assertEquals(
             "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
-            targetSentence(Assistentquelle.Anthropic("claude-sonnet-5-5")),
+            targetSentence(AssistantSource.Anthropic("claude-sonnet-5-5")),
         )
         assertEquals(
             "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter http://100.97.10.160:11434.",
@@ -32,8 +32,8 @@ class AssistantTextsTest {
     /** Claude (subscription) is a computer's; a phone offers and names nothing for it. */
     @Test
     fun claude_subscription_has_no_sentence_on_the_phone() {
-        assertNull(targetSentence(Assistentquelle.ClaudeAbo(null, null)))
-        assertNull(origin(Assistentquelle.ClaudeAbo(null, null)))
+        assertNull(targetSentence(AssistantSource.ClaudeAbo(null, null)))
+        assertNull(origin(AssistantSource.ClaudeAbo(null, null)))
     }
 
     @Test
@@ -57,7 +57,7 @@ class AssistantTextsTest {
     @Test
     fun the_origin_names_the_model() {
         assertEquals("von Ollama qwen3:8b", origin(ollama("http://x:1")))
-        assertEquals("von Claude", origin(Assistentquelle.Anthropic("claude-opus-5-5")))
-        assertNull(origin(Assistentquelle.Aus))
+        assertEquals("von Claude", origin(AssistantSource.Anthropic("claude-opus-5-5")))
+        assertNull(origin(AssistantSource.Off))
     }
 }

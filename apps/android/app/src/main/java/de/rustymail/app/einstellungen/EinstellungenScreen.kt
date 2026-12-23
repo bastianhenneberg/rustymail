@@ -59,8 +59,8 @@ fun EinstellungenScreen(
             Ueberschrift("Konten")
             kernstand.konten.forEach { konto ->
                 ListItem(
-                    headlineContent = { Text(konto.beschriftung) },
-                    supportingContent = { if (konto.adresse != konto.beschriftung) Text(konto.adresse) },
+                    headlineContent = { Text(konto.label) },
+                    supportingContent = { if (konto.address != konto.label) Text(konto.address) },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                     modifier = Modifier.selectable(selected = false, role = Role.Button) { aktionen.konto(konto.id) },
                 )

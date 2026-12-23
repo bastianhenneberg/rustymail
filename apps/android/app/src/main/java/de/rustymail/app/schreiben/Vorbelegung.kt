@@ -1,10 +1,10 @@
 package de.rustymail.app.schreiben
 
 import de.rustymail.app.ui.zitatZeit
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Schreibart
-import de.rustymail.kern.Zitat
+import de.rustymail.core.Address
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.DraftContent
+import de.rustymail.core.Quote
 import java.time.ZoneId
 
 // Was der Desktop in apps/desktop (zitat_einleiten, vorbelegung,
@@ -12,21 +12,21 @@ import java.time.ZoneId
 // selbst, der Kern liefert die Teile (`Zitat`).
 
 /** „Name <adresse>", ein Komma im Namen in Anführungszeichen. */
-internal fun adresseLesbar(adresse: Adresse): String {
+internal fun adresseLesbar(adresse: Address): String {
     val name = adresse.name
     return when {
-        name.isNullOrBlank() || name == adresse.adresse -> adresse.adresse
-        name.contains(',') -> "\"$name\" <${adresse.adresse}>"
-        else -> "$name <${adresse.adresse}>"
+        name.isNullOrBlank() || name == adresse.address -> adresse.address
+        name.contains(',') -> "\"$name\" <${adresse.address}>"
+        else -> "$name <${adresse.address}>"
     }
 }
 
-internal fun adressfeld(adressen: List<Adresse>): String = adressen.joinToString(", ", transform = ::adresseLesbar)
+internal fun adressfeld(adressen: List<Address>): String = adressen.joinToString(", ", transform = ::adresseLesbar)
 
 /** Die Zeile über dem Zitat samt Zitat, für „Nur Text“. */
 internal fun zitatEinleiten(
-    art: Schreibart,
-    zitat: Zitat,
+    art: ComposeKind,
+    zitat: Quote,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String = "${zitatKopf(art, zitat, zone)}\n${zitat.text}"
 
@@ -35,22 +35,22 @@ internal fun zitatEinleiten(
  * weitergeleiteten Nachricht. Formatiert geht sie an `zitat_dokument`.
  */
 internal fun zitatKopf(
-    art: Schreibart,
-    zitat: Zitat,
+    art: ComposeKind,
+    zitat: Quote,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String {
-    val datum = zitatZeit(zitat.gesendetAm, zone)
-    return if (art == Schreibart.WEITERLEITEN) {
+    val datum = zitatZeit(zitat.sentAt, zone)
+    return if (art == ComposeKind.FORWARD) {
         buildString {
             append("---------- Weitergeleitete Nachricht ----------\n")
-            append("Von: ${adresseLesbar(zitat.von)}\n")
+            append("Von: ${adresseLesbar(zitat.from)}\n")
             append("Datum: $datum\n")
-            append("Betreff: ${zitat.betreff}\n")
-            append("An: ${adressfeld(zitat.an)}\n")
-            if (zitat.kopie.isNotEmpty()) append("Kopie: ${adressfeld(zitat.kopie)}\n")
+            append("Betreff: ${zitat.subject}\n")
+            append("An: ${adressfeld(zitat.to)}\n")
+            if (zitat.cc.isNotEmpty()) append("Kopie: ${adressfeld(zitat.cc)}\n")
         }
     } else {
-        "Am $datum schrieb ${adresseLesbar(zitat.von)}:"
+        "Am $datum schrieb ${adresseLesbar(zitat.from)}:"
     }
 }
 
@@ -65,17 +65,17 @@ internal fun vorbelegung(
 
 /** Nichts geschrieben. In einer neuen Mail zählt die Signatur allein nicht. */
 internal fun ohneEigenenText(
-    art: Schreibart,
+    art: ComposeKind,
     text: String,
 ): Boolean {
     val rein = text.trim()
-    return rein.isEmpty() || (art == Schreibart.NEU && rein.startsWith("-- \n"))
+    return rein.isEmpty() || (art == ComposeKind.NEW && rein.startsWith("-- \n"))
 }
 
 /**
  * Nichts eingetragen: kein Kopffeld und kein eigener Text. Wie `leer` im
  * Desktop (apps/desktop/src/entwuerfe.rs) — ein Betreff allein ist Inhalt.
  */
-internal fun ohneInhalt(inhalt: Entwurfsinhalt): Boolean =
-    listOf(inhalt.an, inhalt.kopie, inhalt.blindkopie, inhalt.betreff).all { it.isBlank() } &&
-        ohneEigenenText(inhalt.art, inhalt.text)
+internal fun ohneInhalt(inhalt: DraftContent): Boolean =
+    listOf(inhalt.to, inhalt.cc, inhalt.bcc, inhalt.subject).all { it.isBlank() } &&
+        ohneEigenenText(inhalt.kind, inhalt.text)

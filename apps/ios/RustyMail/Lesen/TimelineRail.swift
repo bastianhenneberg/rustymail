@@ -56,16 +56,16 @@ private struct TimelineRail: View {
 /// The circle of a message in the timeline. Own messages wear a ring in the
 /// colour that means “own or chosen” in this app.
 struct TimelineCircle: View {
-    let message: NachrichtAnsicht
+    let message: MessageInfo
     @Environment(\.farben) private var farben
 
     var body: some View {
         // Initials and colour come from the core, as in the list.
-        Absenderkreis(bild: senderAvatar(person: message.von), diameter: TimelineMetrics.circle)
+        Absenderkreis(bild: senderAvatar(person: message.from), diameter: TimelineMetrics.circle)
             // Opaque behind the circle: the line ends at its edge, not inside a light colour.
             .background(Circle().fill(farben.grund ?? Color(uiColor: .systemBackground)))
             .overlay {
-                if message.vonMir {
+                if message.fromMe {
                     Circle().strokeBorder(farben.ungelesen.opacity(0.55), lineWidth: 2)
                         .padding(-3)
                 }

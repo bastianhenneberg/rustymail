@@ -42,8 +42,8 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.kurzeZeit
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Suchtreffer
-import de.rustymail.kern.Textstueck
+import de.rustymail.core.SearchHit
+import de.rustymail.core.TextPiece
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +98,7 @@ fun SucheScreen(
                 )
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(zustand.treffer, key = { it.ordnerId + "/" + it.zeile.threadId }) { treffer ->
+                items(zustand.treffer, key = { it.folderId + "/" + it.row.threadId }) { treffer ->
                     Treffer(treffer) { aktionen.oeffnen(treffer) }
                     HorizontalDivider()
                 }
@@ -144,37 +144,37 @@ private fun Serversuche(
 
 @Composable
 private fun Treffer(
-    treffer: Suchtreffer,
+    treffer: SearchHit,
     oeffnen: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = oeffnen).padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Absenderkreis(treffer.zeile.absenderbild)
+        Absenderkreis(treffer.row.senderAvatar)
         Column(Modifier.weight(1f)) {
             Row {
                 Text(
-                    treffer.zeile.beteiligte.joinToString(", "),
+                    treffer.row.participants.joinToString(", "),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    kurzeZeit(treffer.zeile.letzteNachrichtAm),
+                    kurzeZeit(treffer.row.lastMessageAt),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                hervorgehoben(treffer.betreff),
+                hervorgehoben(treffer.subject),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (treffer.ausschnitt.isNotEmpty()) {
+            if (treffer.snippet.isNotEmpty()) {
                 Text(
-                    hervorgehoben(treffer.ausschnitt),
+                    hervorgehoben(treffer.snippet),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -182,7 +182,7 @@ private fun Treffer(
                 )
             }
             Text(
-                treffer.ordnerPfad,
+                treffer.folderPath,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -192,11 +192,11 @@ private fun Treffer(
 
 /** Die Stücke des Kerns, Treffer fett — keine Zeichenpositionen über die Grenze. */
 @Composable
-private fun hervorgehoben(stuecke: List<Textstueck>): AnnotatedString {
+private fun hervorgehoben(stuecke: List<TextPiece>): AnnotatedString {
     val stil = zusatzfarben.treffer.copy(fontWeight = FontWeight.Bold)
     return buildAnnotatedString {
         stuecke.forEach { stueck ->
-            if (stueck.hervorgehoben) {
+            if (stueck.highlighted) {
                 withStyle(stil) { append(stueck.text) }
             } else {
                 append(stueck.text)

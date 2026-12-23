@@ -21,7 +21,7 @@ val verifierFassung: String =
         ?: error("rustls-platform-verifier-android fehlt im Cargo.lock")
 
 android {
-    namespace = "de.rustymail.kern"
+    namespace = "de.rustymail.core"
     compileSdk = 37
 
     defaultConfig {

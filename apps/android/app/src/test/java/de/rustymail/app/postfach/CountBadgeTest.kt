@@ -19,7 +19,7 @@ class CountBadgeTest {
 
     @Test
     fun a_conversation_shows_its_count_as_a_badge() {
-        compose.setContent { Zeile(zeile("a").copy(anzahl = 3u), entwurf = false) {} }
+        compose.setContent { Zeile(zeile("a").copy(count = 3u), entwurf = false) {} }
         compose.onNodeWithContentDescription("3 Nachrichten").assertIsDisplayed()
         compose.onNodeWithText("3").assertIsDisplayed()
     }
@@ -27,7 +27,7 @@ class CountBadgeTest {
     /** Counter-check: a single message carries no number. */
     @Test
     fun a_single_message_has_no_badge() {
-        compose.setContent { Zeile(zeile("a").copy(anzahl = 1u), entwurf = false) {} }
+        compose.setContent { Zeile(zeile("a").copy(count = 1u), entwurf = false) {} }
         compose.onAllNodesWithText("1").assertCountEquals(0)
     }
 }

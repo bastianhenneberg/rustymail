@@ -15,8 +15,8 @@ struct Stapel: Equatable {
     var buendelOffen = false
 
     /// Beim Öffnen: die neueste und alle ungelesenen.
-    static func anfangs(_ nachrichten: [NachrichtAnsicht]) -> Stapel {
-        var offen = Set(nachrichten.filter(\.ungelesen).map(\.id))
+    static func anfangs(_ nachrichten: [MessageInfo]) -> Stapel {
+        var offen = Set(nachrichten.filter(\.unread).map(\.id))
         if let letzte = nachrichten.last { offen.insert(letzte.id) }
         return Stapel(offen: offen)
     }
@@ -31,8 +31,8 @@ extension Set {
 
 /// Was im Gespräch untereinander steht.
 enum Eintrag: Identifiable {
-    case offen(NachrichtAnsicht, bezug: String?)
-    case zu(NachrichtAnsicht, bezug: String?)
+    case offen(MessageInfo, bezug: String?)
+    case zu(MessageInfo, bezug: String?)
     case buendel(Int)
 
     var id: String {
@@ -43,7 +43,7 @@ enum Eintrag: Identifiable {
     }
 }
 
-func eintraege(_ nachrichten: [NachrichtAnsicht], _ stapel: Stapel) -> [Eintrag] {
+func eintraege(_ nachrichten: [MessageInfo], _ stapel: Stapel) -> [Eintrag] {
     let gebuendelt: Range<Int>? = stapel.buendelOffen ? nil : buendel(nachrichten.map { stapel.offen.contains($0.id) })
     return nachrichten.enumerated().compactMap { stelle, nachricht -> Eintrag? in
         if let gebuendelt, gebuendelt.contains(stelle) {
@@ -75,21 +75,21 @@ func buendel(_ offen: [Bool]) -> Range<Int>? {
 /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt darüber
 /// ist. Dort versteht es sich von selbst; nötig ist der Hinweis, wo ein
 /// Seitenstrang ansetzt.
-func bezug(_ nachrichten: [NachrichtAnsicht], _ stelle: Int) -> String? {
-    guard let auf = nachrichten[stelle].antwortAuf,
+func bezug(_ nachrichten: [MessageInfo], _ stelle: Int) -> String? {
+    guard let auf = nachrichten[stelle].replyToId,
           let ziel = nachrichten.first(where: { $0.id == auf }),
           stelle == 0 || nachrichten[stelle - 1].id != ziel.id
     else { return nil }
-    return ziel.vonMir ? "auf deine Nachricht" : "auf \(name(ziel.von))"
+    return ziel.fromMe ? "auf deine Nachricht" : "auf \(name(ziel.from))"
 }
 
 /// Worauf „Antworten“ sich bezieht: die letzte offene Nachricht; sind alle zu, die letzte.
-func antwortziel(_ nachrichten: [NachrichtAnsicht], _ stapel: Stapel) -> NachrichtAnsicht? {
+func antwortziel(_ nachrichten: [MessageInfo], _ stapel: Stapel) -> MessageInfo? {
     nachrichten.last { stapel.offen.contains($0.id) } ?? nachrichten.last
 }
 
 /// Der Anfang des Textes für die Zeile einer zugeklappten Nachricht, ohne Zitate.
-func vorschau(_ koerper: Koerper) -> String {
+func vorschau(_ koerper: Body) -> String {
     let text = switch koerper {
     case let .text(inhalt): inhalt
     case let .html(_, textErsatz, _): textErsatz
@@ -108,15 +108,15 @@ func vorschau(_ koerper: Koerper) -> String {
 /// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert oder
 /// gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen, den er
 /// gerade liest.
-func nachgezogen(_ bisher: [NachrichtAnsicht], _ frisch: [NachrichtAnsicht]) -> [NachrichtAnsicht] {
+func nachgezogen(_ bisher: [MessageInfo], _ frisch: [MessageInfo]) -> [MessageInfo] {
     let alte = Dictionary(bisher.map { ($0.id, $0) }, uniquingKeysWith: { erste, _ in erste })
     if !alte.isEmpty, !frisch.contains(where: { alte[$0.id] != nil }) { return bisher }
     return frisch.map { neu in
         guard var steht = alte[neu.id] else { return neu }
-        steht.ungelesen = neu.ungelesen
-        steht.antwortAuf = neu.antwortAuf
-        steht.faltung = neu.faltung
+        steht.unread = neu.unread
+        steht.replyToId = neu.replyToId
+        steht.quoteFold = neu.quoteFold
         return steht
     }
-    .sorted { $0.gesendetAm < $1.gesendetAm }
+    .sorted { $0.sentAt < $1.sentAt }
 }

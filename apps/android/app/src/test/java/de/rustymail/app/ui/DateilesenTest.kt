@@ -38,22 +38,22 @@ class DateilesenTest {
     @Test
     fun foto_aus_der_auswahl_heisst_foto_nicht_nummer() {
         val datei = fotoLesen(kontext, gewaehlt("19", "image/jpeg"))!!
-        assertEquals("Foto.jpg", datei.dateiname)
-        assertEquals(listOf<Byte>(1, 2, 3), datei.inhalt.toList())
+        assertEquals("Foto.jpg", datei.fileName)
+        assertEquals(listOf<Byte>(1, 2, 3), datei.content.toList())
     }
 
     @Test
     fun endung_folgt_dem_medientyp_sonst_dem_namen() {
-        assertEquals("Foto.png", fotoLesen(kontext, gewaehlt("1000000019.png", "image/png"))!!.dateiname)
-        assertEquals("Foto.gif", fotoLesen(kontext, gewaehlt("19", "image/gif"))!!.dateiname)
-        assertEquals("Foto.webp", fotoLesen(kontext, gewaehlt("19.webp", null))!!.dateiname)
-        assertEquals("Foto", fotoLesen(kontext, gewaehlt("19", null))!!.dateiname)
+        assertEquals("Foto.png", fotoLesen(kontext, gewaehlt("1000000019.png", "image/png"))!!.fileName)
+        assertEquals("Foto.gif", fotoLesen(kontext, gewaehlt("19", "image/gif"))!!.fileName)
+        assertEquals("Foto.webp", fotoLesen(kontext, gewaehlt("19.webp", null))!!.fileName)
+        assertEquals("Foto", fotoLesen(kontext, gewaehlt("19", null))!!.fileName)
     }
 
     @Test
     fun eine_datei_behaelt_ihren_namen() {
         // Gegenprobe: Anhänge und „Bild aus Datei“ tragen den echten Namen weiter.
-        assertEquals("Bericht.pdf", dateiLesen(kontext, gewaehlt("Bericht.pdf", "application/pdf"))!!.dateiname)
+        assertEquals("Bericht.pdf", dateiLesen(kontext, gewaehlt("Bericht.pdf", "application/pdf"))!!.fileName)
     }
 
     /** Wie der Medienanbieter hinter der Fotoauswahl: Name und Typ, sonst nichts. */

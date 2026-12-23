@@ -7,8 +7,8 @@ struct EinstellungenBildschirm: View {
     @Environment(AppModell.self) private var app
     let umgebung: Umgebung
     @Environment(\.farben) private var farben
-    @State private var konten: [KontoAnsicht] = []
-    @State private var assistantSource: Assistentquelle?
+    @State private var konten: [AccountInfo] = []
+    @State private var assistantSource: AssistantSource?
 
     var body: some View {
         Form {
@@ -19,9 +19,9 @@ struct EinstellungenBildschirm: View {
                             app.oeffnen(.konto(kontoId: konto.id))
                         } label: {
                             VStack(alignment: .leading) {
-                                Text(konto.beschriftung)
-                                if konto.adresse != konto.beschriftung {
-                                    Text(konto.adresse).font(.caption).foregroundStyle(.secondary)
+                                Text(konto.label)
+                                if konto.address != konto.label {
+                                    Text(konto.address).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }

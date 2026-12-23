@@ -11,10 +11,10 @@ struct PostfachModellTests {
     private func eingerichtet() async -> PostfachModell {
         await attrappe.aendern {
             $0.kontenListe = [konto("k")]
-            $0.ordnerJeKonto["k"] = [ordner("k/Archiv", .archiv, "Archiv"), ordner("k/INBOX", .eingang, "INBOX")]
+            $0.ordnerJeKonto["k"] = [ordner("k/Archiv", .archive, "Archiv"), ordner("k/INBOX", .inbox, "INBOX")]
             $0.zeilenJeOrdner["k/INBOX"] = [zeile("1"), zeile("2")]
         }
-        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.label })
         await modell.laden()
         return modell
     }
@@ -23,7 +23,7 @@ struct PostfachModellTests {
         let modell = await eingerichtet()
         #expect(modell.kontoId == "k")
         #expect(modell.ordnerId == "k/INBOX")
-        #expect(modell.ordner.map(\.rolle) == [.eingang, .archiv])
+        #expect(modell.ordner.map(\.role) == [.inbox, .archive])
         #expect(modell.zeilen.map(\.threadId) == ["1", "2"])
     }
 
@@ -31,7 +31,7 @@ struct PostfachModellTests {
     @Test func entwuerfeVonAnderenGeraetenKommenBeimOeffnen() async {
         let modell = await eingerichtet()
         await attrappe.aendern {
-            $0.ordnerJeKonto["k"]?.append(ordner("k/Drafts", .entwuerfe, "Drafts"))
+            $0.ordnerJeKonto["k"]?.append(ordner("k/Drafts", .drafts, "Drafts"))
             $0.beimServer["k/Drafts"] = [zeile("fern")]
         }
         await modell.kontoWaehlen("k")
@@ -56,7 +56,7 @@ struct PostfachModellTests {
         var quittungen: [Quittung] = []
         await attrappe.aendern {
             $0.kontenListe = [konto("k")]
-            $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .eingang, "INBOX")]
+            $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .inbox, "INBOX")]
             $0.zeilenJeOrdner["k/INBOX"] = [zeile("1"), zeile("2")]
         }
         let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), melden: { quittungen.append($0) })
@@ -65,11 +65,11 @@ struct PostfachModellTests {
         #expect(modell.zeilen.map(\.threadId) == ["2"])
         #expect(quittungen.first?.text == "1 Gespräch archiviert")
         #expect(quittungen.first?.verschiebung != nil)
-        #expect(await attrappe.aufrufe.contains("wegraeumen:archiv"))
+        #expect(await attrappe.aufrufe.contains("wegraeumen:archive"))
     }
 
     @Test func fehlerBringtDieZeileZurueck() async {
-        await attrappe.aendern { $0.fehler["wegraeumen:papierkorb"] = .NichtErreichbar(grund: "offline") }
+        await attrappe.aendern { $0.fehler["wegraeumen:trash"] = .Unreachable(reason: "offline") }
         let modell = await eingerichtet()
         await modell.wegraeumen(["1"], nach: .papierkorb)
         #expect(modell.zeilen.map(\.threadId).contains("1"))
@@ -78,13 +78,13 @@ struct PostfachModellTests {
 
     @Test func ereignisseAendernDieListe() async {
         let modell = await eingerichtet()
-        await modell.verarbeiten(.zeilenGeaendert(ordnerId: "k/INBOX", zeilen: [zeile("3", am: 5_000), zeile("1", betreff: "Neu")]))
-        #expect(modell.zeilen.first { $0.threadId == "1" }?.betreff == "Neu")
+        await modell.verarbeiten(.rowsChanged(folderId: "k/INBOX", rows: [zeile("3", am: 5_000), zeile("1", betreff: "Neu")]))
+        #expect(modell.zeilen.first { $0.threadId == "1" }?.subject == "Neu")
         #expect(modell.zeilen.first?.threadId == "3")
-        await modell.verarbeiten(.zeilenWeg(ordnerId: "k/INBOX", threadIds: ["2"]))
+        await modell.verarbeiten(.rowsGone(folderId: "k/INBOX", threadIds: ["2"]))
         #expect(!modell.zeilen.contains { $0.threadId == "2" })
         // Ein anderer Ordner geht diese Liste nichts an.
-        await modell.verarbeiten(.zeilenWeg(ordnerId: "k/Archiv", threadIds: ["1"]))
+        await modell.verarbeiten(.rowsGone(folderId: "k/Archiv", threadIds: ["1"]))
         #expect(modell.zeilen.contains { $0.threadId == "1" })
     }
 
@@ -99,7 +99,7 @@ struct PostfachModellTests {
     }
 
     @Test func ordnerSortiert() {
-        let liste = sortiert([ordner("a", .papierkorb, "Papierkorb"), ordner("b", .sonstiger, "B"), ordner("c", .eingang, "INBOX"), ordner("d", .sonstiger, "A")])
+        let liste = sortiert([ordner("a", .trash, "Papierkorb"), ordner("b", .other, "B"), ordner("c", .inbox, "INBOX"), ordner("d", .other, "A")])
         #expect(liste.map(\.id) == ["c", "a", "d", "b"])
     }
 }
@@ -149,22 +149,22 @@ struct SchreibenModellTests {
 
     private func antwort() async -> SchreibenModell {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(
-                kontoId: "k", art: .antworten, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: "n1",
-                an: [Adresse(name: "Bob", adresse: "b@x.de")], kopie: [], betreff: "Re: Hallo",
-                zitat: Zitat(von: Adresse(name: "Bob", adresse: "b@x.de"), an: [], kopie: [], betreff: "Hallo", gesendetAm: 0, text: "> alt", dokument: Schreibdokument(bloecke: [])),
-                anhaenge: []
+            $0.vorlage = ComposeTemplate(
+                accountId: "k", kind: .reply, draftId: "e1", signature: "-- \nAnna", htmlSignature: false, formatted: false, referenceLocalId: "n1",
+                to: [Address(name: "Bob", address: "b@x.de")], cc: [], subject: "Re: Hallo",
+                quote: Quote(from: Address(name: "Bob", address: "b@x.de"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> alt", document: ComposeDocument(blocks: [])),
+                attachments: []
             )
         }
-        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .antworten, bezugNachrichtId: "n1"), pause: .milliseconds(10))
+        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .reply, bezugNachrichtId: "n1"), pause: .milliseconds(10))
         await modell.laden()
         return modell
     }
 
     @Test func vorlageFuelltDieMaske() async {
         let modell = await antwort()
-        #expect(modell.inhalt?.an == "Bob <b@x.de>")
-        #expect(modell.inhalt?.betreff == "Re: Hallo")
+        #expect(modell.inhalt?.to == "Bob <b@x.de>")
+        #expect(modell.inhalt?.subject == "Re: Hallo")
         #expect(modell.inhalt?.text.hasPrefix("\n\n-- \nAnna\n\nAm ") == true)
         #expect(modell.inhalt?.text.hasSuffix("> alt") == true)
     }
@@ -173,25 +173,25 @@ struct SchreibenModellTests {
     /// über `mitSignatur` mit (#11448).
     @Test func htmlSignaturGehtUeberDasFeldMit() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: true, formatiert: false, bezugNachrichtId: nil,
-                                        an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
+            $0.vorlage = ComposeTemplate(accountId: "k", kind: .new, draftId: "e1", signature: nil, htmlSignature: true, formatted: false, referenceLocalId: nil,
+                                        to: [], cc: [], subject: "", quote: nil, attachments: [])
         }
-        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
+        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .new, bezugNachrichtId: nil))
         await modell.laden()
-        #expect(modell.inhalt?.mitSignatur == true)
+        #expect(modell.inhalt?.withSignature == true)
         #expect(modell.inhalt?.text == "")
         let ohne = await antwort()
-        #expect(ohne.inhalt?.mitSignatur == false)
+        #expect(ohne.inhalt?.withSignature == false)
     }
 
     /// Eine neue Mail mit nichts als der Signatur ist kein Entwurf. Eine
     /// unberührte Antwort schon — ihr An-Feld ist Inhalt, wie unter Android.
     @Test func unberuehrteNeueMailWirdNichtGesichert() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: nil,
-                                        an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
+            $0.vorlage = ComposeTemplate(accountId: "k", kind: .new, draftId: "e1", signature: "-- \nAnna", htmlSignature: false, formatted: false, referenceLocalId: nil,
+                                        to: [], cc: [], subject: "", quote: nil, attachments: [])
         }
-        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
+        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .new, bezugNachrichtId: nil))
         await modell.laden()
         await modell.sichernOderMelden()
         #expect(await attrappe.gespeichert.isEmpty)
@@ -214,10 +214,10 @@ struct SchreibenModellTests {
 
     @Test func leereNachrichtGehtNichtRaus() async {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: "-- \nAnna", htmlSignatur: false, formatiert: false, bezugNachrichtId: nil,
-                                        an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
+            $0.vorlage = ComposeTemplate(accountId: "k", kind: .new, draftId: "e1", signature: "-- \nAnna", htmlSignature: false, formatted: false, referenceLocalId: nil,
+                                        to: [], cc: [], subject: "", quote: nil, attachments: [])
         }
-        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
+        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .new, bezugNachrichtId: nil))
         await modell.laden()
         await modell.senden()
         #expect(modell.meldung == "Die Nachricht ist leer.")
@@ -235,7 +235,7 @@ struct SchreibenModellTests {
     }
 
     @Test func versandUnklarFragtNach() async {
-        await attrappe.aendern { $0.fehler["entwurfSenden"] = .VersandUnklar(seit: 42) }
+        await attrappe.aendern { $0.fehler["entwurfSenden"] = .SendingUnclear(since: 42) }
         let modell = await antwort()
         modell.aendern { $0.text = "Ja." + $0.text }
         await modell.senden()
@@ -247,7 +247,7 @@ struct SchreibenModellTests {
     }
 
     @Test func ablehnungLaesstDieMaskeOffen() async {
-        await attrappe.aendern { $0.fehler["entwurfSenden"] = .AnmeldungAbgelehnt(grund: "535") }
+        await attrappe.aendern { $0.fehler["entwurfSenden"] = .LoginRejected(reason: "535") }
         let modell = await antwort()
         modell.aendern { $0.text = "Ja." + $0.text }
         await modell.senden()
@@ -264,8 +264,8 @@ struct SchreibenModellTests {
 
     @Test func entwurfFortsetzen() async {
         await attrappe.aendern {
-            $0.entwurf = Entwurf(id: "e9", stand: 7, inhalt: inhalt(an: "b@x.de", text: "Halb"), anhaenge: [], bilder: [],
-                                 verliertFormatierung: false, versandUnklarSeit: nil)
+            $0.entwurf = Draft(id: "e9", state: 7, content: inhalt(an: "b@x.de", text: "Halb"), attachments: [], images: [],
+                                 losesFormatting: false, sendingUnclearSince: nil)
         }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .entwurf(ordnerId: "k/Entwürfe", schluessel: "s"), pause: .milliseconds(10))
         await modell.laden()
@@ -281,13 +281,13 @@ struct SchreibenModellTests {
 struct SucheModellTests {
     let attrappe = Attrappe()
 
-    private func treffer(_ id: String) -> Suchtreffer {
-        Suchtreffer(ordnerId: "k/INBOX", ordnerPfad: "INBOX", zeile: zeile(id), betreff: [], ausschnitt: [])
+    private func treffer(_ id: String) -> SearchHit {
+        SearchHit(folderId: "k/INBOX", folderPath: "INBOX", row: zeile(id), subject: [], snippet: [])
     }
 
     @Test func tippenSuchtLokal() async {
         let eins = treffer("1")
-        await attrappe.aendern { $0.suche = { Suchergebnis(abfrage: $0, treffer: [eins], nurLokal: true, nichtDurchsucht: []) } }
+        await attrappe.aendern { $0.suche = { SearchResult(query: $0, hits: [eins], localOnly: true, notSearchedFolders: []) } }
         let modell = SucheModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k", tipppause: .milliseconds(1))
         modell.eingeben("Rech")
         await modell.abwarten()
@@ -309,7 +309,7 @@ struct SucheModellTests {
     @Test func serversucheAufWunsch() async {
         let zwei = [treffer("1"), treffer("2")]
         await attrappe.aendern {
-            $0.serversuche = { Suchergebnis(abfrage: $0, treffer: zwei, nurLokal: false, nichtDurchsucht: ["k/Spam"]) }
+            $0.serversuche = { SearchResult(query: $0, hits: zwei, localOnly: false, notSearchedFolders: ["k/Spam"]) }
         }
         let modell = SucheModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k", tipppause: .milliseconds(1))
         modell.eingeben("Rechnung")
@@ -337,11 +337,11 @@ struct SucheModellTests {
 struct KontoUndAppTests {
     let attrappe = Attrappe()
 
-    private func einstellungen() throws -> Kontoeinstellungen {
+    private func einstellungen() throws -> AccountSettings {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
-        return Kontoeinstellungen(id: "k", beschriftung: "Arbeit", adresse: "anna@example.org", absendername: nil,
-                                  protokoll: .imap, verbindung: try entwurf(aus: formular).verbindung, signatur: "-- \nAnna")
+        return AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
+                                  protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "-- \nAnna")
     }
 
     /// Formatiert steht die Signatur im Editor (#11456) und geht als Dokument
@@ -353,15 +353,15 @@ struct KontoUndAppTests {
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
         #expect(modell.beschriftung == "Arbeit")
-        #expect(modell.signaturEditor.dokument() == schreibdokumentAusText(text: "-- \nAnna"))
+        #expect(modell.signaturEditor.dokument() == composeDocumentFromText(text: "-- \nAnna"))
         modell.signatureKind = .html
-        modell.signaturEditor.laden(Schreibdokument(bloecke: [Abbildung.leererBlock]), bilder: [:])
+        modell.signaturEditor.laden(ComposeDocument(blocks: [Abbildung.leererBlock]), bilder: [:])
         modell.signaturEditor.geaendert?()
         await modell.speichern()
         #expect(modell.fertig == .gespeichert)
         let gespeichert = await attrappe.signaturDokumente
         #expect(gespeichert.count == 1)
-        #expect(gespeichert.first.map { schreibdokumentAlsText(dokument: $0.dokument) } == "")
+        #expect(gespeichert.first.map { composeDocumentToText(document: $0.dokument) } == "")
         #expect(await !attrappe.aufrufe.contains("signaturSetzen"))
     }
 
@@ -371,7 +371,7 @@ struct KontoUndAppTests {
         let werte = try einstellungen()
         await attrappe.aendern {
             $0.einstellungen = werte
-            $0.signaturStand = Signatur(art: .html, text: "Anna", html: "<b>Anna</b>", bilder: [], textfassung: "Anna", fremdeBilder: 0, hinweise: [])
+            $0.signaturStand = Signature(kind: .html, text: "Anna", html: "<b>Anna</b>", images: [], textVersion: "Anna", remoteImages: 0, hints: [])
         }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
@@ -400,7 +400,7 @@ struct KontoUndAppTests {
     }
 
     @Test func startfehlerWirdGezeigt() async {
-        await attrappe.aendern { $0.fehler["konten"] = .Speicher(grund: "voll") }
+        await attrappe.aendern { $0.fehler["konten"] = .Store(reason: "voll") }
         let app = AppModell(quelle: FesteQuelle(attrappe: attrappe))
         await app.starten()
         #expect(app.startFehler == "Der Speicher auf dem Gerät meldet: voll")

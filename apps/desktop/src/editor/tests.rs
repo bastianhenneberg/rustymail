@@ -2,15 +2,15 @@ use super::*;
 // `gpui_kit::*` bringt ein eigenes `test`-Makro mit; hier gilt das
 // gewöhnliche (siehe die Tests in `main.rs`).
 use core::prelude::v1::test;
-use mail_core::Lauf;
+use mail_core::Run;
 
 fn stand(text: &str, byte: usize) -> Stand {
     Stand {
-        dokument: Schreibdokument {
-            bloecke: vec![Schreibblock::absatz(vec![Lauf::text(text)])],
+        dokument: ComposeDocument {
+            blocks: vec![ComposeBlock::paragraph(vec![Run::text(text)])],
         },
-        anker: Stelle::new(0, byte),
-        kopf: Stelle::new(0, byte),
+        anker: Position::new(0, byte),
+        kopf: Position::new(0, byte),
     }
 }
 
@@ -18,9 +18,9 @@ fn stand(text: &str, byte: usize) -> Stand {
 fn tippen_an_einem_stueck_ist_ein_schritt() {
     let mut verlauf = Verlauf::default();
     verlauf.merken(&stand("", 0), Gruppe::Tippen);
-    verlauf.nachher(Stelle::new(0, 1));
+    verlauf.nachher(Position::new(0, 1));
     verlauf.merken(&stand("a", 1), Gruppe::Tippen);
-    verlauf.nachher(Stelle::new(0, 2));
+    verlauf.nachher(Position::new(0, 2));
     assert_eq!(verlauf.zurueck.len(), 1);
     // Woanders weitergetippt: ein neuer Schritt.
     verlauf.merken(&stand("ab", 0), Gruppe::Tippen);
@@ -46,28 +46,28 @@ fn der_verlauf_ist_begrenzt() {
 
 #[test]
 fn nur_text_laesst_zitatzeichen_stehen() {
-    let mut zitat = Schreibblock::absatz(vec![Lauf {
-        fett: true,
-        ..Lauf::text("alt")
+    let mut zitat = ComposeBlock::paragraph(vec![Run {
+        bold: true,
+        ..Run::text("alt")
     }]);
-    zitat.zitat = 1;
-    let dokument = Schreibdokument {
-        bloecke: vec![Schreibblock::absatz(vec![Lauf::text("neu")]), zitat],
+    zitat.quote = 1;
+    let dokument = ComposeDocument {
+        blocks: vec![ComposeBlock::paragraph(vec![Run::text("neu")]), zitat],
     };
     let klar = klartext(&dokument);
-    assert_eq!(klar.bloecke.len(), 2);
-    assert_eq!(klar.bloecke[1].text(), "> alt");
-    assert!(klar.bloecke.iter().all(|b| b.zitat == 0));
-    assert!(klar.bloecke.iter().flat_map(|b| &b.laeufe).all(|l| !l.fett));
+    assert_eq!(klar.blocks.len(), 2);
+    assert_eq!(klar.blocks[1].text(), "> alt");
+    assert!(klar.blocks.iter().all(|b| b.quote == 0));
+    assert!(klar.blocks.iter().flat_map(|b| &b.runs).all(|l| !l.bold));
 }
 
 #[test]
 fn farben_und_formate() {
-    let block = Schreibblock::absatz(vec![
-        Lauf::text("ab"),
-        Lauf {
-            farbe: Some("#c0392b".into()),
-            ..Lauf::text("rot")
+    let block = ComposeBlock::paragraph(vec![
+        Run::text("ab"),
+        Run {
+            color: Some("#c0392b".into()),
+            ..Run::text("rot")
         },
     ]);
     let bereiche = farbbereiche(&block);

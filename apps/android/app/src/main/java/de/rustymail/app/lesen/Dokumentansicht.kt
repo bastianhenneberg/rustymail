@@ -32,9 +32,9 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.LocalMailFont
 import de.rustymail.app.ui.forMail
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.Abschnitt
-import de.rustymail.kern.Block
-import de.rustymail.kern.Koerper
+import de.rustymail.core.Block
+import de.rustymail.core.Body
+import de.rustymail.core.TextSection
 
 /**
  * Der Textkörper einer Nachricht, schlicht: das flache Dokument des Kerns,
@@ -46,7 +46,7 @@ import de.rustymail.kern.Koerper
  */
 @Composable
 fun Koerperansicht(
-    koerper: Koerper,
+    koerper: Body,
     verweis: (String) -> Unit,
 ) {
     // The plain view names no font: the family chosen for such mails.
@@ -55,18 +55,18 @@ fun Koerperansicht(
 
 @Composable
 private fun Koerper(
-    koerper: Koerper,
+    koerper: Body,
     verweis: (String) -> Unit,
 ) {
     SelectionContainer {
         when (koerper) {
-            is Koerper.Text -> {
-                Text(koerper.inhalt, style = MaterialTheme.typography.bodyLarge)
+            is Body.Text -> {
+                Text(koerper.content, style = MaterialTheme.typography.bodyLarge)
             }
 
-            is Koerper.Html -> {
+            is Body.Html -> {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    koerper.dokument.bloecke.forEach { Blockansicht(it, verweis) }
+                    koerper.document.blocks.forEach { Blockansicht(it, verweis) }
                 }
             }
         }
@@ -79,34 +79,34 @@ private fun Blockansicht(
     verweis: (String) -> Unit,
 ) {
     when (block) {
-        is Block.Absatz -> {
-            Zitiert(block.zitatebene.toInt()) {
-                Text(text(block.abschnitte, verweis), style = MaterialTheme.typography.bodyLarge)
+        is Block.Paragraph -> {
+            Zitiert(block.quoteLevel.toInt()) {
+                Text(text(block.sections, verweis), style = MaterialTheme.typography.bodyLarge)
             }
         }
 
-        is Block.Ueberschrift -> {
+        is Block.Heading -> {
             Text(
-                text(block.abschnitte, verweis),
-                style = with(MaterialTheme.typography) { if (block.stufe <= 2u) titleLarge else titleMedium },
+                text(block.sections, verweis),
+                style = with(MaterialTheme.typography) { if (block.level <= 2u) titleLarge else titleMedium },
             )
         }
 
-        is Block.Listenpunkt -> {
-            Row(Modifier.padding(start = (EINZUG * block.ebene.toInt()).dp)) {
-                Text(block.nummer?.let { "$it." } ?: "•", modifier = Modifier.width(24.dp))
-                Text(text(block.abschnitte, verweis), style = MaterialTheme.typography.bodyLarge)
+        is Block.ListItem -> {
+            Row(Modifier.padding(start = (EINZUG * block.depth.toInt()).dp)) {
+                Text(block.number?.let { "$it." } ?: "•", modifier = Modifier.width(24.dp))
+                Text(text(block.sections, verweis), style = MaterialTheme.typography.bodyLarge)
             }
         }
 
-        is Block.Trennlinie -> {
+        is Block.Divider -> {
             HorizontalDivider()
         }
 
-        is Block.Bild -> {
+        is Block.ComposeImage -> {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                 Text(
-                    "Bild" + if (block.alt.isNotBlank()) ": ${block.alt}" else "",
+                    "Bild" + if (block.old.isNotBlank()) ": ${block.old}" else "",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -114,12 +114,12 @@ private fun Blockansicht(
             }
         }
 
-        is Block.Tabellenzeile -> {
+        is Block.TableRow -> {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                block.zellen.forEach { zelle ->
+                block.cells.forEach { zelle ->
                     Text(
                         zelle,
-                        fontWeight = if (block.kopfzeile) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (block.headerLine) FontWeight.Bold else FontWeight.Normal,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -155,7 +155,7 @@ private fun Zitiert(
 
 @Composable
 private fun text(
-    abschnitte: List<Abschnitt>,
+    abschnitte: List<TextSection>,
     verweis: (String) -> Unit,
 ): AnnotatedString {
     val linkfarbe = zusatzfarben.verweis
@@ -163,10 +163,10 @@ private fun text(
         abschnitte.forEach { abschnitt ->
             val stil =
                 SpanStyle(
-                    fontWeight = if (abschnitt.fett) FontWeight.Bold else null,
-                    fontStyle = if (abschnitt.kursiv) FontStyle.Italic else null,
+                    fontWeight = if (abschnitt.bold) FontWeight.Bold else null,
+                    fontStyle = if (abschnitt.italic) FontStyle.Italic else null,
                 )
-            val ziel = abschnitt.verweis
+            val ziel = abschnitt.link
             if (ziel == null) {
                 withStyle(stil) { append(abschnitt.text) }
             } else {

@@ -5,25 +5,25 @@ import SwiftUI
 /// ausgeblendet ist und je ein Knopf, es zu zeigen. Über der Mail, nicht in
 /// ihr: Bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
 struct Faltleiste: View {
-    let nachricht: NachrichtAnsicht
+    let nachricht: MessageInfo
     let stapel: Stapel
     let umklappen: (@escaping (inout Stapel) -> Void) -> Void
 
     var body: some View {
-        if let faltung = nachricht.faltung {
+        if let faltung = nachricht.quoteFold {
             let verlaufOffen = stapel.verlaufOffen.contains(nachricht.id)
             let signaturOffen = stapel.signaturOffen.contains(nachricht.id)
             // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
-            if let zeile = faltung.signaturZeile, faltung.ohneSignatur != nil, !verlaufOffen {
+            if let zeile = faltung.signatureLine, faltung.withoutSignature != nil, !verlaufOffen {
                 Hinweiszeile(
                     text: "Signatur wie zuvor: \(zeile)",
                     knopf: signaturOffen ? "Signatur kürzen" : "Ganze Signatur",
                     kennung: "signaturUmklappen"
                 ) { umklappen { $0.signaturOffen.umschalten(nachricht.id) } }
             }
-            if faltung.ohneVerlauf != nil {
+            if faltung.withoutQuote != nil {
                 Hinweiszeile(
-                    text: verlaufstext(Int(faltung.zitierte), offen: verlaufOffen),
+                    text: verlaufstext(Int(faltung.quotedCount), offen: verlaufOffen),
                     knopf: verlaufOffen ? "Verlauf ausblenden" : "Verlauf zeigen",
                     kennung: "verlaufUmklappen"
                 ) { umklappen { $0.verlaufOffen.umschalten(nachricht.id) } }

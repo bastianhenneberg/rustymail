@@ -136,7 +136,7 @@ struct GespraechBildschirm: View {
                     }
                     Menu("Verschieben nach", systemImage: "folder") {
                         ForEach(modell.ordner, id: \.id) { ziel in
-                            Button(ziel.beschriftung) {
+                            Button(ziel.label) {
                                 Task { await modell.verschieben(nachOrdnerId: ziel.id) }
                             }
                         }
@@ -162,7 +162,7 @@ struct GespraechBildschirm: View {
                 Button("Antworten", systemImage: "arrowshape.turn.up.left") {
                     // Wie unter Android: Antworten meint die letzte offene Nachricht.
                     if let ziel = antwortziel(modell.nachrichten, modell.stapel) {
-                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .antworten, bezugNachrichtId: ziel.id)
+                        app.schreiben = .vorlage(kontoId: modell.kontoId, art: .reply, bezugNachrichtId: ziel.id)
                     }
                 }
                 .accessibilityIdentifier("antworten")
@@ -196,7 +196,7 @@ struct GespraechBildschirm: View {
         }
     }
 
-    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?, above: Bool, below: Bool) -> some View {
+    private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool) -> some View {
         Nachrichtenkarte(
             nachricht: nachricht,
             bezug: bezug,

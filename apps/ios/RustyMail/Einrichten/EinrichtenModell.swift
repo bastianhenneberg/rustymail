@@ -20,7 +20,7 @@ final class EinrichtenModell {
     private(set) var anbieterMeldung: String?
 
     /// Die Anmeldung im Browser läuft gerade bei diesem Anbieter.
-    private(set) var imBrowser: Anbieter?
+    private(set) var imBrowser: Provider?
 
     private let quelle: any KernQuelle
     private let lauscher: @Sendable () async throws -> any Lauscher
@@ -40,7 +40,7 @@ final class EinrichtenModell {
         meldung = nil
     }
 
-    func protokollWaehlen(_ protokoll: Protokoll) {
+    func protokollWaehlen(_ protokoll: MailProtocol) {
         formular = protokollWechseln(formular, zu: protokoll)
     }
 
@@ -50,7 +50,7 @@ final class EinrichtenModell {
 
     func anlegen() async {
         guard !laeuft else { return }
-        let entwurf: Kontoentwurf
+        let entwurf: NewAccount
         do {
             entwurf = try RustyMail.entwurf(aus: formular)
         } catch {
@@ -62,9 +62,9 @@ final class EinrichtenModell {
         do {
             let kern = try await quelle.kern()
             switch try await kern.entwurfPruefen(entwurf: entwurf, kontoId: nil) {
-            case let .kaputt(grund), let .anmeldungNoetig(grund):
+            case let .broken(grund), let .loginRequired(grund):
                 meldung = grund
-            case .gut, .wacklig, .unbekannt:
+            case .good, .degraded, .unknown:
                 _ = try await kern.kontoAnlegen(entwurf: entwurf)
                 fertig = true
             }
@@ -81,7 +81,7 @@ final class EinrichtenModell {
     /// `browser` kehrt zurück, sobald die Seite auf ``Rueckkehr/adresse``
     /// weiterleitet; bricht der Mensch ab, wirft es `CancellationError` — dann
     /// gibt es keine Meldung.
-    func mitAnbieter(_ anbieter: Anbieter, browser: @MainActor (URL) async throws -> Void) async {
+    func mitAnbieter(_ anbieter: Provider, browser: @MainActor (URL) async throws -> Void) async {
         guard imBrowser == nil, !laeuft else { return }
         imBrowser = anbieter
         anbieterMeldung = nil
@@ -93,7 +93,7 @@ final class EinrichtenModell {
             let beginn = try await kern.anmeldungBeginnen(
                 anbieter: anbieter, umleitung: lauscher.umleitung(anbieter), kontoId: nil
             )
-            guard let seite = URL(string: beginn.adresse) else {
+            guard let seite = URL(string: beginn.address) else {
                 anbieterMeldung = "Die Anmeldeseite hat keine gültige Adresse."
                 return
             }

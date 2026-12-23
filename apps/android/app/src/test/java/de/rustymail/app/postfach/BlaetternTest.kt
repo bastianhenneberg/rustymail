@@ -8,15 +8,15 @@ import de.rustymail.app.ordner
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Nachgeholt
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.ThreadSeite
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.BackfillResult
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Event
+import de.rustymail.core.FolderRole
+import de.rustymail.core.ListFilter
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadPage
+import de.rustymail.core.ThreadSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,12 +32,12 @@ import org.junit.Test
 class BlaetternTest {
     @get:Rule val haupt = Hauptthread()
 
-    private val ereignisse = MutableSharedFlow<Ereignis>(extraBufferCapacity = 8)
+    private val ereignisse = MutableSharedFlow<Event>(extraBufferCapacity = 8)
     private var hier = 200
     private val beimServer = 450
     private var jeNachschub = 200
-    private var sortierung = Sortierung.NEUESTE_ZUERST
-    private var fehler: Fehler? = null
+    private var sortierung = SortOrder.NEWEST_FIRST
+    private var fehler: CoreException? = null
     private var nachgeholt = 0
 
     /** Steht hinter der Stelle in der Marke. */
@@ -47,59 +47,59 @@ class BlaetternTest {
     private var seiteHaengt: CompletableDeferred<Unit>? = null
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun konten() = listOf(konto("k1"))
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accounts() = listOf(konto("k1"))
 
-            override suspend fun ordner(kontoId: String) =
-                listOf(ordner("INBOX", Ordnerrolle.EINGANG), ordner("Sent", Ordnerrolle.GESENDET))
+            override suspend fun folders(accountId: String) =
+                listOf(ordner("INBOX", FolderRole.INBOX), ordner("Sent", FolderRole.SENT))
 
-            override suspend fun gespraechsliste(
-                ordnerId: String,
-                filter: Listenfilter,
-                marke: String?,
-                anzahl: UInt,
-                behalten: String?,
-            ): ThreadSeite {
-                val zeilen = if (filter == Listenfilter.ALLE) (1..hier).map(::mail) else emptyList()
-                val ab = marke?.substringBefore(" ")?.toInt() ?: 0
-                val bis = minOf(zeilen.size, ab + anzahl.toInt())
+            override suspend fun threadList(
+                folderId: String,
+                filter: ListFilter,
+                marker: String?,
+                count: UInt,
+                keep: String?,
+            ): ThreadPage {
+                val zeilen = if (filter == ListFilter.ALL) (1..hier).map(::mail) else emptyList()
+                val ab = marker?.substringBefore(" ")?.toInt() ?: 0
+                val bis = minOf(zeilen.size, ab + count.toInt())
                 val naechste = "$bis $markenart".takeIf { bis < zeilen.size }
-                val seite = ThreadSeite(zeilen.subList(ab, bis), naechste, hier < beimServer)
-                if (marke != null) seiteHaengt?.await()
+                val seite = ThreadPage(zeilen.subList(ab, bis), naechste, hier < beimServer)
+                if (marker != null) seiteHaengt?.await()
                 return seite
             }
 
-            override suspend fun aeltereNachholen(ordnerId: String): Nachgeholt {
+            override suspend fun backfillOlder(folderId: String): BackfillResult {
                 nachgeholt++
                 fehler?.let { throw it }
                 val neue = minOf(jeNachschub, beimServer - hier)
                 hier += neue
-                return Nachgeholt(neue.toUInt(), hier < beimServer)
+                return BackfillResult(neue.toUInt(), hier < beimServer)
             }
 
-            override suspend fun sortierung(ordnerId: String) = sortierung
+            override suspend fun sortOrder(folderId: String) = sortierung
 
-            override suspend fun sortierungSetzen(
-                ordnerId: String,
-                sortierung: Sortierung,
+            override suspend fun setSortOrder(
+                folderId: String,
+                sortOrder: SortOrder,
             ) {
-                this@BlaetternTest.sortierung = sortierung
+                this@BlaetternTest.sortierung = sortOrder
             }
 
-            override suspend fun abgleichen(ordnerId: String) = Unit
+            override suspend fun sync(folderId: String) = Unit
 
-            override suspend fun vorladen(
-                ordnerId: String,
-                anzahl: UInt,
+            override suspend fun preload(
+                folderId: String,
+                count: UInt,
             ) = 0u
 
-            override suspend fun ungelesenZaehlen(kontoId: String) = emptyMap<String, UInt>()
+            override suspend fun countUnread(accountId: String) = emptyMap<String, UInt>()
         }
 
-    private fun mail(nummer: Int): ThreadZeile = zeile("t$nummer", am = 100_000L - nummer)
+    private fun mail(nummer: Int): ThreadSummary = zeile("t$nummer", am = 100_000L - nummer)
 
     private fun TestScope.postfach() =
-        PostfachViewModel(quelle(kern), ereignisse, zeigen = { _, _ -> }, anzeigename = { it.pfad })
+        PostfachViewModel(quelle(kern), ereignisse, zeigen = { _, _ -> }, anzeigename = { it.path })
             .also { testScheduler.advanceUntilIdle() }
 
     private fun TestScope.mehr(postfach: PostfachViewModel) {
@@ -129,7 +129,7 @@ class BlaetternTest {
     fun offline_wartet_bis_der_server_wieder_da_ist() =
         runTest(haupt.dispatcher) {
             hier = 10
-            fehler = Fehler.NichtErreichbar("kein Netz")
+            fehler = CoreException.Unreachable("kein Netz")
             val postfach = postfach()
             mehr(postfach)
             assertEquals(Listenende.OFFLINE, postfach.stand.listenende)
@@ -138,7 +138,7 @@ class BlaetternTest {
             assertEquals("nicht von allein noch einmal", 1, nachgeholt)
 
             fehler = null
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 0u, false))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 0u, false))
             testScheduler.advanceUntilIdle()
             assertEquals(Listenende.LAEDT, postfach.stand.listenende)
             mehr(postfach)
@@ -149,7 +149,7 @@ class BlaetternTest {
     fun ein_fehler_bleibt_stehen_bis_jemand_es_erneut_versucht() =
         runTest(haupt.dispatcher) {
             hier = 10
-            fehler = Fehler.Unerwartet("NO")
+            fehler = CoreException.Unexpected("NO")
             val postfach = postfach()
             mehr(postfach)
             assertEquals(Listenende.FEHLER, postfach.stand.listenende)
@@ -179,11 +179,11 @@ class BlaetternTest {
         runTest(haupt.dispatcher) {
             hier = 10
             val postfach = postfach()
-            postfach.liste.filtern(Listenfilter.UNGELESEN)
+            postfach.liste.filtern(ListFilter.UNREAD)
             testScheduler.advanceUntilIdle()
             mehr(postfach)
-            postfach.liste.filtern(Listenfilter.ALLE)
-            postfach.liste.sortieren(Sortierung.AELTESTE_ZUERST)
+            postfach.liste.filtern(ListFilter.ALL)
+            postfach.liste.sortieren(SortOrder.OLDEST_FIRST)
             testScheduler.advanceUntilIdle()
             mehr(postfach)
             assertEquals(0, nachgeholt)
@@ -199,9 +199,9 @@ class BlaetternTest {
         runTest(haupt.dispatcher) {
             hier = 10
             val postfach = postfach()
-            postfach.liste.filtern(Listenfilter.UNGELESEN)
+            postfach.liste.filtern(ListFilter.UNREAD)
             testScheduler.advanceUntilIdle()
-            postfach.liste.filtern(Listenfilter.ALLE)
+            postfach.liste.filtern(ListFilter.ALL)
             postfach.mehr()
             assertEquals(Nachschub.Wartet, postfach.stand.nachschub)
             testScheduler.advanceUntilIdle()
@@ -234,7 +234,7 @@ class BlaetternTest {
             seiteHaengt = haengt
             mehr(postfach)
             markenart = "neu"
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 1u, true))
             testScheduler.advanceUntilIdle()
             seiteHaengt = null
             mehr(postfach)
@@ -249,7 +249,7 @@ class BlaetternTest {
             val postfach = postfach()
             mehr(postfach)
             mehr(postfach)
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 1u, true))
             testScheduler.advanceUntilIdle()
             assertEquals(150, postfach.stand.zeilen.size)
         }

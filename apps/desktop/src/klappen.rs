@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::*;
-use mail_core::{KontoAnsicht, OrdnerAnsicht, Ordnerrolle};
+use mail_core::{AccountInfo, FolderInfo, FolderRole};
 
 use crate::{Postfach, Symbol, datenverzeichnis};
 
@@ -81,7 +81,7 @@ impl Klappzustand {
     }
 
     /// Entfernte Konten vergessen.
-    fn nur(&mut self, konten: &[KontoAnsicht]) {
+    fn nur(&mut self, konten: &[AccountInfo]) {
         self.je_konto
             .retain(|konto_id, _| konten.iter().any(|konto| konto.id == *konto_id));
     }
@@ -91,7 +91,7 @@ impl Klappzustand {
 /// in `Postfach::ordner`.
 pub(crate) enum Nebenordner {
     Laedt,
-    Da(Vec<OrdnerAnsicht>),
+    Da(Vec<FolderInfo>),
     Fehler,
 }
 
@@ -99,31 +99,31 @@ pub(crate) type Nebenkonten = HashMap<String, Nebenordner>;
 
 /// Was am zugeklappten Konto steht: die ungelesenen Mails im Eingang. Nicht
 /// die Summe aller Ordner, sonst zählte der Junk mit.
-fn eingang_ungelesen(ordner: &[OrdnerAnsicht]) -> u32 {
+fn eingang_ungelesen(ordner: &[FolderInfo]) -> u32 {
     ordner
         .iter()
-        .filter(|ordner| ordner.rolle == Ordnerrolle::Eingang)
-        .map(|ordner| ordner.ungelesen)
+        .filter(|ordner| ordner.role == FolderRole::Inbox)
+        .map(|ordner| ordner.unread)
         .sum()
 }
 
 /// Welcher Ordner aufgeht, wenn die Ordnerliste eines Kontos da ist: der
 /// angeklickte, sonst der Eingang.
-pub(crate) fn zu_oeffnen(ordner: &[OrdnerAnsicht], ziel: Option<&str>) -> Option<String> {
+pub(crate) fn zu_oeffnen(ordner: &[FolderInfo], ziel: Option<&str>) -> Option<String> {
     ordner
         .iter()
         .find(|ordner| Some(ordner.id.as_str()) == ziel)
         .or_else(|| {
             ordner
                 .iter()
-                .find(|ordner| ordner.rolle == Ordnerrolle::Eingang)
+                .find(|ordner| ordner.role == FolderRole::Inbox)
         })
         .map(|ordner| ordner.id.clone())
 }
 
 impl Postfach {
     /// Die Ordner eines Kontos, soweit bekannt.
-    pub(crate) fn ordner_von(&self, konto_id: &str) -> &[OrdnerAnsicht] {
+    pub(crate) fn ordner_von(&self, konto_id: &str) -> &[FolderInfo] {
         if self.gewaehltes_konto.as_deref() == Some(konto_id) && !self.ordner.is_empty() {
             return &self.ordner;
         }
@@ -158,7 +158,7 @@ impl Postfach {
     pub(crate) fn klappknopf(
         &self,
         nummer: usize,
-        konto: &KontoAnsicht,
+        konto: &AccountInfo,
         cx: &mut Context<Self>,
     ) -> Button {
         let offen = self.klappen.offen(&konto.id);
@@ -175,7 +175,7 @@ impl Postfach {
                 .xsmall()
                 .text_color(cx.theme().muted_foreground),
             )
-            .accessibility_label(format!("Ordner von {}", konto.beschriftung))
+            .accessibility_label(format!("Ordner von {}", konto.label))
             .aria_expanded(offen)
             .tooltip(if offen { "Zuklappen" } else { "Aufklappen" })
             .on_click(cx.listener(move |dies, _, window, cx| {
@@ -256,7 +256,7 @@ impl Postfach {
             self.im_kern(
                 window,
                 cx,
-                async move { kern.ordner(konto_id).await },
+                async move { kern.folders(konto_id).await },
                 move |dies, ergebnis, _window, _cx| {
                     let stand = match ergebnis {
                         Ok(ordner) => Nebenordner::Da(ordner),
@@ -286,9 +286,9 @@ impl Postfach {
 
     /// Setzt die Ungelesen-Zahlen eines Kontos, gewählt oder nicht.
     pub(crate) fn zahlen_setzen(&mut self, konto_id: &str, je_ordner: &HashMap<String, u32>) {
-        let setzen = |liste: &mut Vec<OrdnerAnsicht>| {
+        let setzen = |liste: &mut Vec<FolderInfo>| {
             for ordner in liste {
-                ordner.ungelesen = je_ordner.get(&ordner.id).copied().unwrap_or(0);
+                ordner.unread = je_ordner.get(&ordner.id).copied().unwrap_or(0);
             }
         };
         if self.gewaehltes_konto.as_deref() == Some(konto_id) {
@@ -324,28 +324,28 @@ mod tests {
     use super::*;
     // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
     use core::prelude::v1::test;
-    use mail_core::Gesundheit;
+    use mail_core::Health;
 
-    fn konto(id: &str) -> KontoAnsicht {
-        KontoAnsicht {
+    fn konto(id: &str) -> AccountInfo {
+        AccountInfo {
             id: id.into(),
-            beschriftung: id.into(),
-            adresse: format!("{id}@localhost"),
-            absendername: None,
-            gesundheit: Gesundheit::Gut,
-            ungelesen: 0,
+            label: id.into(),
+            address: format!("{id}@localhost"),
+            sender_name: None,
+            health: Health::Good,
+            unread: 0,
         }
     }
 
-    fn ordner(id: &str, rolle: Ordnerrolle, ungelesen: u32) -> OrdnerAnsicht {
-        OrdnerAnsicht {
+    fn ordner(id: &str, rolle: FolderRole, ungelesen: u32) -> FolderInfo {
+        FolderInfo {
             id: id.into(),
-            pfad: id.into(),
-            beschriftung: id.into(),
-            rolle,
-            gesamt: 9,
-            ungelesen,
-            serverrolle: None,
+            path: id.into(),
+            label: id.into(),
+            role: rolle,
+            total: 9,
+            unread: ungelesen,
+            server_role: None,
             parent_id: None,
         }
     }
@@ -411,8 +411,8 @@ mod tests {
     #[test]
     fn am_zugeklappten_konto_zaehlt_nur_der_eingang() {
         let liste = [
-            ordner("k/INBOX", Ordnerrolle::Eingang, 3),
-            ordner("k/Junk", Ordnerrolle::Spam, 40),
+            ordner("k/INBOX", FolderRole::Inbox, 3),
+            ordner("k/Junk", FolderRole::Spam, 40),
         ];
         assert_eq!(eingang_ungelesen(&liste), 3);
         assert_eq!(eingang_ungelesen(&[]), 0);
@@ -421,8 +421,8 @@ mod tests {
     #[test]
     fn der_angeklickte_ordner_geht_vor_dem_eingang() {
         let liste = [
-            ordner("k/Archiv", Ordnerrolle::Archiv, 0),
-            ordner("k/INBOX", Ordnerrolle::Eingang, 0),
+            ordner("k/Archiv", FolderRole::Archive, 0),
+            ordner("k/INBOX", FolderRole::Inbox, 0),
         ];
         let oeffnen = |ziel| zu_oeffnen(&liste, ziel);
         assert_eq!(oeffnen(Some("k/Archiv")).as_deref(), Some("k/Archiv"));

@@ -7,7 +7,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Anbieter, Angemeldet, Rueckweg};
+use mail_core::{LoginResult, LoopbackListener, Provider};
 use tokio::sync::oneshot;
 
 use crate::{Einstellungen, Postfach, leise};
@@ -20,7 +20,7 @@ const WARTEN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 /// Eine laufende Anmeldung im Browser. Fällt sie weg (Abbrechen,
 /// Einstellungen zu, anderes Konto), endet auch das Warten.
 pub(crate) struct Browserlauf {
-    anbieter: Anbieter,
+    anbieter: Provider,
     /// Zum Kopieren, falls sich kein Browser öffnet.
     adresse: Option<String>,
     /// Woran eine späte Antwort erkennt, ob sie noch gemeint ist.
@@ -31,7 +31,7 @@ pub(crate) struct Browserlauf {
 impl Postfach {
     pub(crate) fn im_browser_anmelden(
         &mut self,
-        anbieter: Anbieter,
+        anbieter: Provider,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -61,9 +61,9 @@ impl Postfach {
             cx,
             async move {
                 // Ohne Adresse der App: Der Browser zeigt „Zurück zu RustyMail".
-                let lauscher = Rueckweg::oeffnen(None).map_err(|fehler| fehler.to_string())?;
+                let lauscher = LoopbackListener::open(None).map_err(|fehler| fehler.to_string())?;
                 let beginn = kern
-                    .anmeldung_beginnen(anbieter, lauscher.umleitung(anbieter), konto_id)
+                    .begin_login(anbieter, lauscher.redirect(anbieter), konto_id)
                     .await
                     .map_err(|fehler| fehler.to_string())?;
                 Ok::<_, String>((kern, lauscher, beginn))
@@ -76,14 +76,14 @@ impl Postfach {
                     Ok(fertig) => fertig,
                     Err(grund) => return dies.browser_gescheitert(nummer, grund),
                 };
-                lauf.adresse = Some(beginn.adresse.clone());
-                cx.open_url(&beginn.adresse);
+                lauf.adresse = Some(beginn.address.clone());
+                cx.open_url(&beginn.address);
                 dies.im_kern(
                     window,
                     cx,
                     async move {
                         let rueckkehr = tokio::select! {
-                            rueckkehr = tokio::time::timeout(WARTEN, lauscher.warten(beginn)) => rueckkehr,
+                            rueckkehr = tokio::time::timeout(WARTEN, lauscher.wait(beginn)) => rueckkehr,
                             _ = abgebrochen => return None,
                         };
                         Some(match rueckkehr {
@@ -92,7 +92,7 @@ impl Postfach {
                                 .to_owned()),
                             Ok(Err(fehler)) => Err(format!("Rückkehr aus dem Browser: {fehler}")),
                             Ok(Ok(adresse)) => kern
-                                .anmeldung_abschliessen(adresse)
+                                .finish_login(adresse)
                                 .await
                                 .map_err(|fehler| fehler.to_string()),
                         })
@@ -131,7 +131,7 @@ impl Postfach {
     fn browser_angemeldet(
         &mut self,
         nummer: u64,
-        fertig: Angemeldet,
+        fertig: LoginResult,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -140,11 +140,11 @@ impl Postfach {
         // gibt es trotzdem, also die Liste in jedem Fall neu lesen.
         let gemeint = self.browserlauf(nummer).is_some();
         if gemeint {
-            self.einstellungen_oeffnen(Some(fertig.konto_id.clone()), window, cx);
+            self.einstellungen_oeffnen(Some(fertig.account_id.clone()), window, cx);
             if let Some(einstellungen) = self.einstellungen.as_mut() {
-                einstellungen.pruefung = Some(fertig.gesundheit);
+                einstellungen.pruefung = Some(fertig.health);
                 einstellungen.browser_hinweis = Some(
-                    if fertig.neu {
+                    if fertig.new {
                         "Konto angelegt."
                     } else {
                         "Neu angemeldet."
@@ -153,12 +153,12 @@ impl Postfach {
                 );
             }
         }
-        self.nebenkonten.remove(&fertig.konto_id);
+        self.nebenkonten.remove(&fertig.account_id);
         self.konten_laden(window, cx);
-        if gemeint || self.gewaehltes_konto.as_deref() == Some(fertig.konto_id.as_str()) {
+        if gemeint || self.gewaehltes_konto.as_deref() == Some(fertig.account_id.as_str()) {
             self.gewaehltes_gespraech = None;
             self.threads.clear();
-            self.konto_waehlen(fertig.konto_id, window, cx);
+            self.konto_waehlen(fertig.account_id, window, cx);
         }
     }
 
@@ -176,12 +176,9 @@ impl Postfach {
         let gesperrt = einstellungen.laedt || einstellungen.laeuft;
         let noetig = self.konten.iter().any(|konto| {
             einstellungen.konto_id.as_deref() == Some(konto.id.as_str())
-                && matches!(
-                    konto.gesundheit,
-                    mail_core::Gesundheit::AnmeldungNoetig { .. }
-                )
+                && matches!(konto.health, mail_core::Health::LoginRequired { .. })
         });
-        let knopf = |id: &'static str, text: String, anbieter: Anbieter, betont: bool| {
+        let knopf = |id: &'static str, text: String, anbieter: Provider, betont: bool| {
             Button::new(id)
                 .small()
                 .when(betont, |knopf| knopf.primary())
@@ -234,7 +231,7 @@ impl Postfach {
             }
             (None, Some(anbieter)) => block
                 .child(div().text_sm().whitespace_normal().child(if noetig {
-                    mail_core::anmeldung::ANMELDUNG_NOETIG_TEXT.to_owned()
+                    mail_core::login::LOGIN_REQUIRED_TEXT.to_owned()
                 } else {
                     format!("Angemeldet über {}.", anbieter.name())
                 }))
@@ -250,13 +247,13 @@ impl Postfach {
                     .child(knopf(
                         "browser-google",
                         "Mit Google anmelden".to_owned(),
-                        Anbieter::Google,
+                        Provider::Google,
                         false,
                     ))
                     .child(knopf(
                         "browser-microsoft",
                         "Mit Microsoft anmelden".to_owned(),
-                        Anbieter::Microsoft,
+                        Provider::Microsoft,
                         false,
                     )),
             ),
