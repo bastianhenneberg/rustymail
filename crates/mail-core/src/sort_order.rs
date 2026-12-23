@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 use mail_store::{ListCursor, SenderInfo, ThreadRow, TimeOrder};
 
-use crate::core::{Core, FIRST_WINDOW, parse, store_error};
+use crate::core::{Core, parse, store_error};
 use crate::correspondents;
 use crate::error::{CoreError, Result};
 use crate::info::{ThreadPage, ThreadSummary};
@@ -210,7 +210,7 @@ impl Core {
             .collect::<Result<_>>()?;
         let older_at_server = self
             .store()?
-            .may_have_older(folder_id, FIRST_WINDOW)
+            .may_have_older(folder_id)
             .map_err(store_error)?;
         Ok(ThreadPage {
             rows,

@@ -452,8 +452,15 @@ async fn the_page_says_when_the_server_may_hold_older_mail() {
             .expect("list")
             .older_at_server
     };
-    // JMAP gives no count: a full first window is the sign.
+    // Never synced: nothing is known to be missing.
     assert!(!possible().await);
+    // JMAP gives no count. However many are here, only the server knows.
+    core.store()
+        .expect("store")
+        .connection()
+        .execute("UPDATE folders SET synced_at = 1 WHERE id = ?1", [INBOX])
+        .expect("synced");
+    assert!(possible().await);
     save(&core, &mails[199..]);
     assert!(possible().await);
     // IMAP gives it.

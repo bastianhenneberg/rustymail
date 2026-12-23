@@ -219,24 +219,29 @@ impl Store {
     }
 
     /// Whether the server may hold older mail that is not stored here: the
-    /// first sync only fetches the newest `window`. Once a sync or the backfill
-    /// has reached the end, it is settled (`complete`). Otherwise IMAP
-    /// gives the count at the server; where it is missing (JMAP), a full window
-    /// counts as a sign of it.
-    pub fn may_have_older(&self, folder_id: &str, window: u32) -> Result<bool> {
-        let (complete, server, here): (Option<bool>, Option<u32>, u32) =
+    /// first sync only fetches the newest ones. Once a sync or the backfill
+    /// has reached the end, it is settled (`complete`). Otherwise IMAP gives
+    /// the count at the server. JMAP gives none, and a database from before
+    /// version 14 never recorded `complete`: then nobody knows, and the
+    /// backfill has to ask, which settles it. The number of mails here says
+    /// nothing, archiving one of the first 200 is enough to fall below it.
+    /// A folder that was never synced has nothing to continue from.
+    pub fn may_have_older(&self, folder_id: &str) -> Result<bool> {
+        let (complete, server, synced, here): (Option<bool>, Option<u32>, bool, u32) =
             self.connection().query_row(
                 "SELECT (SELECT complete FROM folders WHERE id = ?1),
                         (SELECT server_count FROM folders WHERE id = ?1),
+                        EXISTS (SELECT 1 FROM folders
+                                WHERE id = ?1 AND synced_at IS NOT NULL),
                         (SELECT count(*) FROM messages WHERE folder_id = ?1)",
                 [folder_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )?;
         Ok(match (complete, server) {
             (Some(true), _) => false,
             (_, Some(server)) => server > here,
             (Some(false), None) => true,
-            (None, None) => here >= window,
+            (None, None) => synced,
         })
     }
 

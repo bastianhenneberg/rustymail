@@ -371,6 +371,43 @@ async fn without_a_count_from_the_server_the_hint_still_ends() {
     assert!(!full.list().await.older_at_server);
 }
 
+/// A database from before version 14 never recorded `complete`, and JMAP gives
+/// no count. One of the first 200 archived since then, and the list claimed
+/// to be at its end: 199 rows on the phone, 600 at the server.
+#[tokio::test]
+async fn an_old_database_asks_the_server_instead_of_guessing() {
+    let old = |server: &mut FolderServer| server.without_count = true;
+    let setup = Setup::with(many(1..=600), old);
+    // Never synced: nothing to continue from.
+    assert!(!setup.list().await.older_at_server);
+    setup.sync().await;
+    setup.sql(
+        "UPDATE folders SET complete = NULL;
+         UPDATE messages SET references_known = 0;",
+    );
+    setup.server.mails.lock().unwrap().retain(|m| uid(m) != 500);
+    setup.sync().await;
+    assert_eq!(setup.here().len(), 199);
+    assert!(setup.list().await.older_at_server);
+
+    // The first round also catches up on the references of the 199.
+    assert_eq!(setup.to_the_end().await, [1, 200, 199]);
+    assert_eq!(setup.list().await.rows.len(), 599);
+    // Settled now, and a sync does not unsettle it.
+    setup.sync().await;
+    assert!(!setup.list().await.older_at_server);
+
+    // A small or empty folder is settled with the first question.
+    for count in [0, 3] {
+        let small = Setup::with(many(1..=count), old);
+        small.sync().await;
+        small.sql("UPDATE folders SET complete = NULL");
+        assert!(small.list().await.older_at_server);
+        assert_eq!(small.to_the_end().await, [0], "{count} mails");
+        assert!(!small.list().await.older_at_server);
+    }
+}
+
 /// The server search stores single old mails, and after a long absence the
 /// full sync fetches only the newest 200. Both leave gaps.
 #[tokio::test]
