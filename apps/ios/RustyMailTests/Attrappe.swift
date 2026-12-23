@@ -468,7 +468,7 @@ actor Attrappe: KernDienst {
         switch quelle {
         case .off: nil
         case .anthropic: "anthropic"
-        case .claudeAbo: "claude_abo"
+        case .claudeSubscription: "claude_abo"
         case let .ollama(adresse, _): "ollama \(adresse)"
         }
     }
