@@ -1,19 +1,18 @@
-//! Die Einstellungsseite „Assistent“ (#11762): woher der Postfachassistent
-//! seine Vorschläge holt, und für welche Konten er Mails lesen darf.
+//! The settings page "Assistent" (#11762): where the mailbox assistant gets
+//! its suggestions, and for which accounts it may read mails.
 //!
-//! Was gespeichert ist, weiss der Kern (`mail_core::assistant`); hier steht
-//! nur, was die Seite gerade zeigt. Der API-Schlüssel geht beim Speichern
-//! in den Tresor und ist danach für die Oberfläche weg: Sie fragt den Kern
-//! nur noch, *ob* einer hinterlegt ist.
+//! What is stored is the core's business (`mail_core::assistant`); here is
+//! only what the page currently shows. The API key goes into the keyring on
+//! save and is gone for the UI after that: it only asks the core *whether*
+//! one is stored.
 //!
-//! Bei jeder Quelle steht, wohin der Mailtext geht (Bastian, 22.12.2026:
-//! „für manche ist es ja auch ein datenschutzrelevantes Thema“). Nur das —
-//! keine Aussagen über Löschfristen oder Training, die hier niemand belegt.
+//! Each source says where the mail text goes (Bastian, 22.12.2026:
+//! "für manche ist es ja auch ein datenschutzrelevantes Thema"). Only that —
+//! no statements about retention or training that nobody here can back up.
 //!
-//! „Claude (Abo)“ (#11753) ruft das installierte `claude` auf; die Seite
-//! zeigt, ob es gefunden wird und angemeldet ist. Weitere Quellen (Codex
-//! #11751, OpenAI-kompatibel #11754) kommen als weitere Variante von
-//! [`SourceChoice`] dazu.
+//! "Claude (Abo)" (#11753) runs the installed `claude`; the page shows
+//! whether it is found and logged in. More sources (Codex #11751,
+//! OpenAI-compatible #11754) come as further variants of [`SourceChoice`].
 
 use std::collections::HashMap;
 
@@ -28,19 +27,19 @@ use mail_core::{AssistantSource, SubscriptionDetection, SubscriptionLogin};
 use crate::settings::{group, labelled, page_header, subline};
 use crate::{Mailbox, Symbol, quiet, timestamp_long};
 
-/// Wo Ollama üblicherweise lauscht.
+/// Where Ollama usually listens.
 pub(crate) const OLLAMA_DEFAULT: &str = "http://127.0.0.1:11434";
 
-/// Die Modelle von Anthropic zur Wahl; das erste ist die Vorgabe
-/// (Bastian, 22.12.2026: „Sonnet 5.5“).
+/// Anthropic's models to choose from; the first one is the default
+/// (Bastian, 22.12.2026: "Sonnet 5.5").
 pub(crate) const CLAUDE_MODELS: [(&str, &str); 3] = [
     ("claude-sonnet-5-5", "Sonnet 5.5"),
     ("claude-opus-5-5", "Opus 5.5"),
     ("claude-haiku-5-5", "Haiku 5.5"),
 ];
 
-/// Die Knopfreihe „Quelle“. Anders als [`Assistentquelle`] ohne Angaben:
-/// Ollama kann gewählt sein, bevor ein Modell feststeht und gespeichert ist.
+/// The button row "Quelle". Unlike [`AssistantSource`], without details:
+/// Ollama can be chosen before a model is settled and stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SourceChoice {
     Off,
@@ -67,9 +66,9 @@ impl SourceChoice {
     }
 }
 
-/// Liegt die Adresse auf diesem Rechner? Nur was ohne Nachschlagen sicher
-/// ist: `localhost`, 127.0.0.0/8 und `::1` (so auch der Kern). Ein Name,
-/// der zufällig hierher zeigt, zählt nicht — lieber einmal zu oft „geht an“.
+/// Is the address on this machine? Only what is certain without a lookup:
+/// `localhost`, 127.0.0.0/8 and `::1` (the core does the same). A name that
+/// happens to point here does not count — better "geht an" once too often.
 pub(crate) fn on_this_machine(address: &str) -> bool {
     match url::Url::parse(address.trim())
         .ok()
@@ -82,8 +81,8 @@ pub(crate) fn on_this_machine(address: &str) -> bool {
     }
 }
 
-/// Der Satz bei der Einwilligung: wohin der Text der Mails geht. Sachlich,
-/// ohne Versprechen über das, was dort damit geschieht.
+/// The sentence at the consent: where the text of the mails goes. Factual,
+/// without promises about what happens to it there.
 pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
     const START: &str = "Der Text der Mails, die du zusammenfassen lässt,";
     match source {
@@ -102,8 +101,8 @@ pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
     }
 }
 
-/// Wer den Vorschlag geschrieben hat, für die Marke über einer
-/// Zusammenfassung (`assistant.rs`).
+/// Who wrote the suggestion, for the label above a summary
+/// (`assistant.rs`).
 pub(crate) fn origin(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
@@ -113,7 +112,7 @@ pub(crate) fn origin(source: &AssistantSource) -> Option<String> {
     }
 }
 
-/// Was nach dem Speichern einer Quelle unten steht.
+/// What is shown at the bottom after a source is saved.
 pub(crate) fn stored_sentence(source: &AssistantSource, reset: bool) -> String {
     let mut sentence = match target_sentence(source) {
         None => "Der Assistent ist aus.".to_owned(),
@@ -125,13 +124,12 @@ pub(crate) fn stored_sentence(source: &AssistantSource, reset: bool) -> String {
     sentence
 }
 
-/// Der Satz vor einem Wechsel, solange Konten eingeschaltet sind.
+/// The sentence before a switch, while accounts are switched on.
 pub(crate) const SWITCH_SENTENCE: &str =
     "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten.";
 
-/// Die Knöpfe der Modellwahl für Claude: die bekannten, und ein anders
-/// gespeichertes Modell zusätzlich mit seinem Namen, damit es nicht
-/// unsichtbar gewählt ist.
+/// The model buttons for Claude: the known ones, plus a differently stored
+/// model with its own name, so that it is not chosen invisibly.
 pub(crate) fn claude_models(stored: Option<&str>) -> Vec<(String, String)> {
     let mut models: Vec<(String, String)> = CLAUDE_MODELS
         .iter()
@@ -143,43 +141,43 @@ pub(crate) fn claude_models(stored: Option<&str>) -> Vec<(String, String)> {
     models
 }
 
-/// Was nach einer Aktion auf der Seite unten steht.
+/// What is shown at the bottom after an action on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Feedback {
     Good(String),
     Error(String),
 }
 
-/// Der Zustand der Seite und, für die Leseansicht, was der Kern zuletzt
-/// über Quelle und Einwilligungen gesagt hat.
+/// The state of the page and, for the reading view, what the core last
+/// said about the source and the consents.
 pub(crate) struct AssistantSettings {
-    /// Was der Kern gespeichert hat.
+    /// What the core has stored.
     pub(crate) source: AssistantSource,
-    /// Was die Knopfreihe zeigt. Weicht nur ab, solange Ollama gewählt,
-    /// aber noch kein Modell gespeichert ist.
+    /// What the button row shows. Differs only while Ollama is chosen but no
+    /// model is stored yet.
     pub(crate) choice: SourceChoice,
-    /// `None`: noch nicht gefragt.
+    /// `None`: not asked yet.
     pub(crate) key_present: Option<bool>,
-    /// „Ändern“ gedrückt: Das Feld steht wieder da.
+    /// "Ändern" pressed: the field is shown again.
     change_key: bool,
     key_field: Entity<InputState>,
     address_field: Entity<InputState>,
-    /// Der Hinweis des Kerns zur Adresse (unverschlüsselt im Netz), oder
-    /// warum es keine Adresse ist.
+    /// The core's hint about the address (unencrypted on the network), or
+    /// why it is not an address.
     address: Result<Option<String>, String>,
-    /// Die Modelle des Ollama unter der Adresse; `None`: noch nicht gefragt.
+    /// The models of the Ollama at the address; `None`: not asked yet.
     models: Option<Result<Vec<String>, String>>,
-    /// Die Adresse, für die `models` gilt.
+    /// The address that `models` applies to.
     models_for: String,
     load_models: bool,
-    /// Claude (Abo): eigener Pfad zum Programm, leer = suchen.
+    /// Claude (Abo): own path to the program, empty = search.
     subscription_path_field: Entity<InputState>,
-    /// Claude (Abo): eigenes Modell, leer = Standardmodell des Programms.
+    /// Claude (Abo): own model, empty = the program's default model.
     subscription_model_field: Entity<InputState>,
-    /// Wo `claude` liegt und ob es angemeldet ist; `None`: noch nicht gefragt.
+    /// Where `claude` is and whether it is logged in; `None`: not asked yet.
     subscription_detection: Option<SubscriptionDetection>,
     check_subscription: bool,
-    /// Je Konto: seit wann eingewilligt (`None`: nicht).
+    /// Per account: since when it has consented (`None`: not).
     pub(crate) consents: HashMap<String, Option<i64>>,
     running: bool,
     feedback: Option<Feedback>,
@@ -229,12 +227,12 @@ impl AssistantSettings {
         }
     }
 
-    /// Ist der Assistent für dieses Konto freigegeben?
+    /// Is the assistant allowed for this account?
     pub(crate) fn consented(&self, account_id: &str) -> bool {
         matches!(self.consents.get(account_id), Some(Some(_)))
     }
 
-    /// Für wie viele Konten der Assistent eingeschaltet ist.
+    /// For how many accounts the assistant is switched on.
     pub(crate) fn allowed(&self) -> usize {
         self.consents
             .values()
@@ -244,8 +242,8 @@ impl AssistantSettings {
 }
 
 impl Mailbox {
-    /// Die Seite wird gezeigt: alles neu lesen, und ist Ollama gewählt,
-    /// gleich dessen Modelle zur Auswahl holen (`/api/tags`, lädt nichts).
+    /// The page is shown: read everything again, and if Ollama is chosen,
+    /// fetch its models to choose from right away (`/api/tags`, loads nothing).
     pub(crate) fn open_assistant_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.assistant.feedback = None;
         self.assistant.models = None;
@@ -253,9 +251,9 @@ impl Mailbox {
         self.assistant_load_and(true, window, cx);
     }
 
-    /// Liest Quelle, ob ein Schlüssel da ist, und die Einwilligungen aller
-    /// Konten. Nach dem Laden der Konten (für den Knopf „Zusammenfassen“)
-    /// und beim Öffnen der Seite.
+    /// Reads the source, whether a key is there, and the consents of all
+    /// accounts. After the accounts are loaded (for the button "Zusammenfassen")
+    /// and when the page opens.
     pub(crate) fn assistant_load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.assistant_load_and(false, window, cx);
     }
@@ -322,8 +320,8 @@ impl Mailbox {
         );
     }
 
-    /// Was der Kern gespeichert hat, auf die Seite: Wahl, und bei Ollama
-    /// die Adresse ins Feld.
+    /// What the core has stored, onto the page: the choice, and for Ollama
+    /// the address into the field.
     fn assistant_adopt_source(
         &mut self,
         source: AssistantSource,
@@ -359,7 +357,7 @@ impl Mailbox {
         self.assistant_address_changed(cx);
     }
 
-    /// Claude (Abo), wie es in den Feldern steht.
+    /// Claude (Abo) as it stands in the fields.
     fn assistant_subscription_from_fields(&self, cx: &App) -> AssistantSource {
         let value = |field: &Entity<InputState>| {
             Some(field.read(cx).value().trim().to_owned()).filter(|value| !value.is_empty())
@@ -370,8 +368,8 @@ impl Mailbox {
         }
     }
 
-    /// Sucht `claude` (eigener Pfad aus dem Feld, sonst die festen Orte und
-    /// dann `PATH`) und fragt, ob es angemeldet ist. Liest keine Mail.
+    /// Looks for `claude` (own path from the field, otherwise the fixed places
+    /// and then `PATH`) and asks whether it is logged in. Reads no mail.
     fn assistant_detect_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -398,16 +396,16 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Speichert Pfad und Modell aus den Feldern und prüft neu.
+    /// Saves path and model from the fields and checks again.
     fn assistant_save_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.assistant_subscription_from_fields(cx);
         self.assistant_configure(source, window, cx);
         self.assistant_detect_subscription(window, cx);
     }
 
-    /// Prüft die Adresse im Feld beim Tippen: Hinweis bei `http://` ins
-    /// Netz, Fehler bei etwas, das keine Adresse ist. Die Modellliste gilt
-    /// dann nicht mehr.
+    /// Checks the address in the field while typing: a hint for `http://` into
+    /// the network, an error for something that is not an address. The model
+    /// list no longer applies then.
     fn assistant_address_changed(&mut self, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -452,7 +450,7 @@ impl Mailbox {
                 self.assistant_configure(source, window, cx);
                 self.assistant_detect_subscription(window, cx);
             }
-            // Gespeichert wird erst mit dem Modell; vorher die Liste holen.
+            // Saved only once there is a model; fetch the list first.
             SourceChoice::Ollama => {
                 if !matches!(self.assistant.source, AssistantSource::Ollama { .. }) {
                     self.assistant_fetch_models(window, cx);
@@ -462,9 +460,9 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Speichert die Quelle. Wechselt dabei das Ziel der Mails, entzieht
-    /// der Kern allen Konten die Einwilligung; deshalb werden sie danach
-    /// neu gelesen.
+    /// Saves the source. If the target of the mails changes with it, the core
+    /// withdraws the consent of all accounts; that is why they are read again
+    /// afterwards.
     fn assistant_configure(
         &mut self,
         source: AssistantSource,
@@ -518,8 +516,8 @@ impl Mailbox {
         );
     }
 
-    /// Fragt das Ollama unter der Adresse im Feld nach seinen Modellen
-    /// (`/api/tags`). Lädt kein Modell.
+    /// Asks the Ollama at the address in the field for its models
+    /// (`/api/tags`). Loads no model.
     fn assistant_fetch_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -554,8 +552,8 @@ impl Mailbox {
             return;
         };
         let key = self.assistant.key_field.read(cx).value().to_string();
-        // Das Feld wird sofort leer, nicht erst nach dem Speichern: Der
-        // Schlüssel soll keinen Augenblick länger im Fenster stehen als nötig.
+        // The field is emptied right away, not only after saving: the key
+        // should not stay in the window a moment longer than needed.
         self.assistant
             .key_field
             .update(cx, |field, cx| field.set_value("", window, cx));
@@ -628,7 +626,7 @@ impl Mailbox {
             |this, (account_id, state), _window, _cx| match state {
                 Ok(since) => {
                     this.assistant.consents.insert(account_id, since);
-                    // „Schalte sie neu ein“ ist damit erledigt.
+                    // That settles "Schalte sie neu ein".
                     this.assistant.feedback = None;
                 }
                 Err(error) => this.assistant.feedback = Some(Feedback::Error(error.to_string())),
@@ -636,8 +634,8 @@ impl Mailbox {
         );
     }
 
-    /// Eine Reihe von Knöpfen für Möglichkeiten, die erst zur Laufzeit
-    /// feststehen (Modelle). Wie [`Mailbox::choice`], nur mit Text.
+    /// A row of buttons for options that are only known at run time
+    /// (models). Like [`Mailbox::choice`], only with text.
     fn assistant_button_row(
         &self,
         id: &'static str,
@@ -847,8 +845,8 @@ impl Mailbox {
         .child(labelled("Modell", model_choice, cx))
     }
 
-    /// Claude (Abo): ob `claude` gefunden wird (mit Pfad), ob es angemeldet
-    /// ist, eigener Pfad und eigenes Modell.
+    /// Claude (Abo): whether `claude` is found (with its path), whether it is
+    /// logged in, own path and own model.
     fn assistant_claude_subscription(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.assistant;
         let theme = cx.theme();
@@ -976,8 +974,8 @@ impl Mailbox {
 
     fn assistant_ollama(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.assistant;
-        // Gewählt ist ein Modell nur für die gespeicherte Adresse. Steht im
-        // Feld eine andere, ist für sie noch nichts gespeichert.
+        // A model is chosen only for the stored address. If the field holds
+        // another one, nothing is stored for it yet.
         let field = page.address_field.read(cx).value().trim().to_owned();
         let stored = match &page.source {
             AssistantSource::Ollama { model, address } if *address == field => Some(model.as_str()),
@@ -1024,8 +1022,8 @@ impl Mailbox {
                 quiet("Frage Ollama nach seinen Modellen …", cx).into_any_element()
             }
             None => match stored {
-                // Gespeichert, aber die Liste noch nicht geholt: das Modell
-                // als einziger Knopf, gewählt.
+                // Stored, but the list not fetched yet: the model as the only
+                // button, chosen.
                 Some(model) => self
                     .assistant_button_row(
                         "assistent-ollama-modell",
@@ -1121,7 +1119,7 @@ impl Mailbox {
         })
     }
 
-    /// Je Konto ein Schalter. Darunter, wenn er an ist, wohin die Mails gehen.
+    /// One switch per account. Below it, when it is on, where the mails go.
     fn assistant_accounts(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.assistant;
         let target = target_sentence(&page.source);
@@ -1174,8 +1172,8 @@ impl Mailbox {
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
-    // überdeckt `#[test]` (#7313).
+    // Not `super::*`: that pulls in `gpui_kit::*`, and its `test` shadows
+    // `#[test]` (#7313).
     use super::{
         SourceChoice, claude_models, on_this_machine, origin, stored_sentence, target_sentence,
     };
@@ -1195,7 +1193,7 @@ mod tests {
         }
     }
 
-    /// Claude per Abo: der Satz aus dem Auftrag, Herkunft und Knopf.
+    /// Claude by subscription: the sentence from the task, origin and button.
     #[test]
     fn claude_subscription_target_origin_and_choice() {
         assert_eq!(
@@ -1247,7 +1245,7 @@ mod tests {
         }
     }
 
-    /// Jede Quelle nennt ihr Ziel; „aus“ hat keins.
+    /// Every source names its target; "aus" has none.
     #[test]
     fn target_sentence_names_where_the_text_goes() {
         assert_eq!(target_sentence(&AssistantSource::Off), None);
@@ -1274,8 +1272,8 @@ mod tests {
         );
     }
 
-    /// Kein Satz verspricht etwas über Speicherdauer oder Training — das
-    /// ist hier nicht belegt (Auftrag #11762).
+    /// No sentence promises anything about retention or training — nothing
+    /// here backs that up (task #11762).
     #[test]
     fn target_sentence_promises_nothing_more() {
         for source in [
@@ -1295,13 +1293,13 @@ mod tests {
                 "tage",
                 "sicher",
             ] {
-                assert!(!sentence.contains(word), "{sentence} enthält {word}");
+                assert!(!sentence.contains(word), "{sentence} contains {word}");
             }
         }
     }
 
-    /// Nach dem Speichern: das Ziel, und ob die Konten neu einzuschalten
-    /// sind.
+    /// After saving: the target, and whether the accounts have to be switched
+    /// on again.
     #[test]
     fn stored_sentence_names_target_and_reset() {
         assert_eq!(
@@ -1352,8 +1350,8 @@ mod tests {
         );
     }
 
-    /// Sonnet 5.5 ist die Vorgabe und steht vorn; ein anders gespeichertes
-    /// Modell bekommt einen eigenen Knopf, ein bekanntes keinen zweiten.
+    /// Sonnet 5.5 is the default and comes first; a differently stored model
+    /// gets its own button, a known one no second one.
     #[test]
     fn claude_models_default_first_and_own_added() {
         let known = claude_models(Some("claude-opus-5-5"));
@@ -1367,11 +1365,11 @@ mod tests {
         assert_eq!(claude_models(None).len(), 3);
     }
 
-    /// Die Vorgabe der Seite ist die des Kerns.
+    /// The page's default is the core's.
     fn mail_ai_default() -> String {
         match AssistantSource::default_value() {
             AssistantSource::Anthropic { model } => model,
-            other => panic!("Vorgabe ist {other:?}"),
+            other => panic!("default is {other:?}"),
         }
     }
 }

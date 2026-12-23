@@ -2,8 +2,8 @@
 //! reply or forward begins.
 //!
 //! Sending puts the HTML signature exactly there
-//! (`mail_core::compose::koerper_formatiert`, split at
-//! `Schreibdokument::zitat_beginn`). The editor draws it at the same place,
+//! (`mail_core::compose::body_formatted`, split at
+//! `ComposeDocument::quote_start`). The editor draws it at the same place,
 //! so what one sees is what goes out — before, the signature stood under the
 //! whole quote in the compose form and went out above it.
 //!
@@ -210,7 +210,7 @@ mod tests {
         let find = |pattern: &str| {
             text.iter()
                 .position(|line| line.contains(pattern))
-                .unwrap_or_else(|| panic!("{pattern} fehlt in {text:?}"))
+                .unwrap_or_else(|| panic!("{pattern} missing in {text:?}"))
         };
         [find(OWN), find(SIGNATURE), find(QUOTE)]
     }
@@ -221,9 +221,9 @@ mod tests {
         let parts = order(&document, true, false);
         let boundary = quote_boundary(&document);
         assert!(boundary > 0 && boundary < document.blocks.len());
-        let slot = parts.iter().position(|t| *t == Part::Slot).expect("Platz");
+        let slot = parts.iter().position(|t| *t == Part::Slot).expect("slot");
         // Everything above the slot is own text, everything below the
-        // fold is the quote — the split of `koerper_formatiert`.
+        // fold is the quote — the split of `body_formatted`.
         for (position, part) in parts.iter().enumerate() {
             if let Part::Block(index) = part {
                 assert_eq!(position < slot, *index < boundary, "{parts:?}");
@@ -278,7 +278,7 @@ mod tests {
                 .contains("Weitergeleitete Nachricht")
         );
         let parts = order(&document, true, false);
-        let slot = parts.iter().position(|t| *t == Part::Slot).expect("Platz");
+        let slot = parts.iter().position(|t| *t == Part::Slot).expect("slot");
         assert_eq!(parts[slot + 2], Part::Block(boundary));
     }
 
@@ -303,7 +303,7 @@ mod tests {
     /// ```
     #[cfg(feature = "test-support")]
     #[test]
-    #[ignore = "braucht GreenMail mit dem Benutzer schreibfenster"]
+    #[ignore = "needs GreenMail with the user schreibfenster"]
     fn the_editor_order_is_the_order_of_the_sent_mail() {
         use std::sync::Arc;
 
@@ -317,7 +317,7 @@ mod tests {
         const ADDRESS: &str = "schreibfenster@localhost";
         let dir = Disposable::new("reihenfolge");
         let core = core(&dir, Arc::new(PocketKeyring::default()));
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let document = reply();
         let in_editor = positions(&as_text(&document, &order(&document, true, false)));
 
@@ -342,13 +342,13 @@ mod tests {
                     secret: ADDRESS.into(),
                 })
                 .await
-                .expect("Konto");
+                .expect("account");
             core.set_html_signature(account_id.clone(), format!("<p><b>{SIGNATURE}</b></p>"))
                 .await
-                .expect("Signatur");
+                .expect("signature");
             let time = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .expect("Uhr")
+                .expect("clock")
                 .as_millis();
             let subject = format!("Reihenfolge {time}");
             let id = format!("reihenfolge-{time}");
@@ -369,23 +369,23 @@ mod tests {
                 },
             )
             .await
-            .expect("Entwurf");
-            core.send_draft(id).await.expect("senden");
+            .expect("draft");
+            core.send_draft(id).await.expect("send");
 
             let inbox = core
                 .folders(account_id)
                 .await
-                .expect("Ordner")
+                .expect("folders")
                 .into_iter()
                 .find(|folder| folder.role == FolderRole::Inbox)
-                .expect("Eingang")
+                .expect("inbox")
                 .id;
             for _ in 0..40 {
-                core.sync(inbox.clone()).await.expect("abgleichen");
+                core.sync(inbox.clone()).await.expect("sync");
                 let line = core
                     .threads(inbox.clone(), None, 50)
                     .await
-                    .expect("Gespräche")
+                    .expect("threads")
                     .rows
                     .into_iter()
                     .find(|line| line.subject == subject);
@@ -393,7 +393,7 @@ mod tests {
                     let messages = core
                         .thread(inbox.clone(), line.thread_id)
                         .await
-                        .expect("Gespräch");
+                        .expect("thread");
                     if let Some(Body::Html { html, .. }) =
                         messages.into_iter().map(|n| n.body).next()
                     {
@@ -402,7 +402,7 @@ mod tests {
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            panic!("die Mail kam nicht an");
+            panic!("the mail did not arrive");
         });
 
         let find = |pattern: &str| {

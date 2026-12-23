@@ -1,17 +1,17 @@
-//! Ziehen und Schlummern in der Gesprächsliste.
+//! Dragging and snoozing in the conversation list.
 //!
-//! - **Auswahl:** Strg-Klick nimmt ein Gespräch dazu oder heraus,
-//!   Umschalt-Klick wählt den Bereich ab dem zuletzt geklickten. Ein
-//!   gewöhnlicher Klick öffnet wie bisher und hebt die Auswahl auf.
-//! - **Ziehen:** Eine Zeile — oder die ganze Auswahl, wenn die Zeile dazu
-//!   gehört — lässt sich auf einen Ordner der Seitenleiste ziehen. Der Ordner
-//!   leuchtet, solange etwas über ihm schwebt.
-//! - **Rückgängig:** Nach dem Ablegen steht unter der Liste „Verschoben nach
-//!   … · Rückgängig"; Strg+Z tut dasselbe. Die Zeilen kommen sofort zurück,
-//!   der Kern holt die Nachrichten beim Server zurück.
-//! - **Schlummern:** Ein Menü mit festen Zeiten und einem Kalender. Die
-//!   Zeiten rechnet die Oberfläche in der Ortszeit des Rechners aus, mit
-//!   Sommer- und Winterzeit; der Kern bekommt nur den Zeitpunkt.
+//! - **Selection:** Ctrl-click adds a conversation or takes it out,
+//!   Shift-click selects the range from the one clicked last. An ordinary
+//!   click opens as before and clears the selection.
+//! - **Dragging:** a row — or the whole selection, if the row belongs to
+//!   it — can be dragged onto a folder in the sidebar. The folder lights up
+//!   while something hovers over it.
+//! - **Undo:** after the drop, "Verschoben nach … · Rückgängig" is shown
+//!   below the list; Ctrl+Z does the same. The rows come back right away,
+//!   the core fetches the messages back at the server.
+//! - **Snooze:** a menu with fixed times and a calendar. The UI computes
+//!   the times in the machine's local time, with summer and winter time;
+//!   the core only gets the point in time.
 
 use std::time::Duration;
 
@@ -26,16 +26,16 @@ use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
 use crate::context_menu::Target;
 use crate::{Mailbox, Symbol};
 
-/// So lange steht „Rückgängig" unter der Liste.
+/// How long "Rückgängig" stays below the list.
 const UNDO_VISIBLE: Duration = Duration::from_secs(15);
 
-/// Ein anderer Ordner desselben Kontos (`<Account>/<Pfad>`).
+/// Another folder of the same account (`<account>/<path>`).
 pub(crate) fn may_file(from: &str, after: &str) -> bool {
     let account = |id: &str| id.split_once('/').map(|(account, _)| account.to_owned());
     from != after && account(from) == account(after)
 }
 
-/// Was beim Ziehen mitfliegt.
+/// What travels along while dragging.
 #[derive(Clone, Debug)]
 pub(crate) struct Dragged {
     pub folder_id: String,
@@ -52,12 +52,12 @@ impl Dragged {
     }
 }
 
-/// Das Bild am Mauszeiger während des Ziehens.
+/// The image at the mouse pointer while dragging.
 pub(crate) struct DragImage {
     label: SharedString,
-    /// Wo in der Zeile gegriffen wurde. GPUI setzt das Bild so, dass dieser
-    /// Punkt unter dem Zeiger bleibt — ohne Ausgleich hinge es links aus der
-    /// Liste heraus.
+    /// Where in the row it was grabbed. GPUI places the image so that this
+    /// point stays under the pointer — without compensating, it would hang
+    /// out of the list to the left.
     handle: Point<Pixels>,
 }
 
@@ -93,12 +93,12 @@ impl Render for DragImage {
     }
 }
 
-/// Der letzte Umzug, solange er sich zurücknehmen lässt.
+/// The latest move, as long as it can be undone.
 pub(crate) struct Latest {
-    /// Kommt mit der Antwort des Kerns; bis dahin ist „Rückgängig" aus.
+    /// Comes with the core's answer; until then "Rückgängig" is off.
     receipt: Option<MoveReceipt>,
-    /// Die Zeilen, wie sie vorher dastanden — sie kommen beim Zurücknehmen
-    /// sofort wieder, nicht erst nach dem Abgleich.
+    /// The rows as they stood before — on undo they come back right away,
+    /// not only after the sync.
     rows: Vec<ThreadSummary>,
     text: String,
     /// How many conversations were asked for; the receipt may count fewer.
@@ -107,23 +107,23 @@ pub(crate) struct Latest {
 
 #[derive(Default)]
 pub(crate) struct Drag {
-    /// Ausgewählte Gespräche (Thread-Kennungen) des gezeigten Ordners.
+    /// Selected conversations (thread ids) of the folder shown.
     pub(crate) selection: Vec<String>,
-    /// Wo ein Umschalt-Klick den Bereich beginnt.
+    /// Where a Shift-click starts the range.
     pub(crate) anchor: Option<String>,
     latest: Option<Latest>,
     last_state: u64,
     _hide: Option<Task<()>>,
-    /// Der Monat, den der Kalender für „Datum wählen…" zeigt (sein Erster),
-    /// solange er offen ist.
+    /// The month the calendar for "Datum wählen…" shows (its first day),
+    /// while it is open.
     calendar: Option<NaiveDate>,
     calendar_day: Option<NaiveDate>,
-    /// Wofür der Kalender schlummert; `None`: Auswahl oder offenes Gespräch.
+    /// What the calendar snoozes; `None`: the selection or the open conversation.
     calendar_target: Option<Target>,
 }
 
 impl Mailbox {
-    /// Ein Klick auf eine Zeile der Gesprächsliste.
+    /// A click on a row of the conversation list.
     pub(crate) fn row_clicked(
         &mut self,
         position: usize,
@@ -170,7 +170,7 @@ impl Mailbox {
             .any(|choice| choice == thread_id)
     }
 
-    /// Die Auswahl, soweit sie im gezeigten Ordner steht, in Listenreihenfolge.
+    /// The selection, as far as it is in the folder shown, in list order.
     pub(crate) fn selection_in_list(&self) -> Vec<String> {
         self.threads
             .iter()
@@ -179,8 +179,8 @@ impl Mailbox {
             .collect()
     }
 
-    /// Was eine Zeile beim Ziehen mitnimmt: die Auswahl, wenn sie dazu
-    /// gehört, sonst nur sich selbst — dieselbe Wahl wie beim Rechtsklick.
+    /// What a row takes along when dragged: the selection, if the row belongs
+    /// to it, otherwise only itself — the same choice as for the right-click.
     pub(crate) fn dragged_for(&self, position: usize) -> Option<Dragged> {
         let Target {
             folder_id,
@@ -198,10 +198,10 @@ impl Mailbox {
         })
     }
 
-    /// Macht eine Ordnerzeile der Seitenleiste zum Ablageort. Nicht für den
-    /// Ordner, aus dem gezogen wird, nicht für die eines anderen Kontos
-    /// (dorthin verschiebt der Kern nichts) und nicht für „Schlummern": Dorthin
-    /// gehört eine Zeit, und die gibt das Schlummern-Menü.
+    /// Makes a folder row of the sidebar a drop target. Not for the folder
+    /// being dragged from, not for those of another account (the core moves
+    /// nothing there) and not for "Schlummern": that needs a time, and the
+    /// snooze menu gives it.
     pub(crate) fn filing_place(
         &self,
         row: Stateful<Div>,
@@ -227,7 +227,7 @@ impl Mailbox {
         }))
     }
 
-    /// Nimmt die Zeilen sofort aus der Liste und gibt sie zurück.
+    /// Takes the rows out of the list right away and returns them.
     fn take_out_rows(&mut self, folder_id: &str, thread_ids: &[String]) -> Vec<ThreadSummary> {
         let mut out = Vec::new();
         if self.selected_folder.as_deref() == Some(folder_id) {
@@ -252,8 +252,8 @@ impl Mailbox {
         out
     }
 
-    /// Gespräche in einen Ordner verschieben — abgelegt nach dem Ziehen oder
-    /// über das Kontextmenü.
+    /// Moves conversations into a folder — dropped after dragging or via the
+    /// context menu.
     pub(crate) fn file(
         &mut self,
         dragged: Target,
@@ -291,11 +291,11 @@ impl Mailbox {
         );
     }
 
-    /// Gespräche ins Archiv oder in den Papierkorb — mit Rückgängig. Den
-    /// Ordner sucht der Kern (`gespraeche_wegraeumen`): erst über die Rolle,
-    /// die der Server nennt, dann über den Namen.
+    /// Conversations into the archive or the trash — with undo. The core
+    /// finds the folder (`put_threads_away`): first by the role the server
+    /// names, then by the name.
     ///
-    /// Ist das offene Gespräch nicht dabei, bleibt es offen.
+    /// If the open conversation is not among them, it stays open.
     pub(crate) fn clear_away(
         &mut self,
         target: FolderRole,
@@ -311,9 +311,9 @@ impl Mailbox {
             thread_ids,
         } = threads;
 
-        // Sofort aus Liste und Suchtreffern und zurück zur Übersicht: Ein
-        // Gespräch, das nach dem Archivieren noch offen steht, wirkt wie ein
-        // nicht angekommener Klick.
+        // Out of the list and the search hits right away, and back to the
+        // overview: a conversation that is still open after archiving looks
+        // like a click that did not arrive.
         if let Some(result) = self.search_result.as_mut() {
             result.hits.retain(|hits| {
                 !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
@@ -342,8 +342,8 @@ impl Mailbox {
         );
     }
 
-    /// Schlummert `target` — ohne Ziel die Auswahl oder, ohne Auswahl, das
-    /// offene Gespräch.
+    /// Snoozes `target` — without a target the selection or, without a
+    /// selection, the open conversation.
     pub(crate) fn snooze_until(
         &mut self,
         until: i64,
@@ -409,7 +409,7 @@ impl Mailbox {
         self.filing.last_state
     }
 
-    /// Die Antwort des Kerns auf Verschieben oder Schlummern.
+    /// The core's answer to a move or a snooze.
     fn last_acknowledged(
         &mut self,
         state: u64,
@@ -438,7 +438,7 @@ impl Mailbox {
                     }
                     latest.receipt = Some(receipt);
                 }
-                // Die Zahlen in der Seitenleiste: Ungelesenes ist umgezogen.
+                // The counts in the sidebar: unread mail has moved.
                 self.refresh_folders(window, cx);
                 let clock = cx.background_executor().timer(UNDO_VISIBLE);
                 self.filing._hide = Some(cx.spawn_in(window, async move |this, cx| {
@@ -453,19 +453,19 @@ impl Mailbox {
                 }));
             }
             Err(reason) => {
-                tracing::warn!(%reason, "Verschieben oder Schlummern fehlgeschlagen");
+                tracing::warn!(%reason, "move or snooze failed");
                 self.hint = Some(reason);
                 if current {
                     self.filing.latest = None;
                 }
-                // Was lokal schon weg war, bringt die Liste aus dem Bestand zurück.
+                // What was already gone locally, the list brings back from the store.
                 self.reload_list(window, cx);
             }
         }
         cx.notify();
     }
 
-    /// Strg+Z oder der Knopf: den letzten Umzug zurücknehmen.
+    /// Ctrl+Z or the button: undo the latest move.
     pub(crate) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -500,17 +500,17 @@ impl Mailbox {
             },
             |this, result, window, cx| {
                 if let Err(reason) = result {
-                    tracing::warn!(%reason, "Rückgängig fehlgeschlagen");
+                    tracing::warn!(%reason, "undo failed");
                     this.hint = Some(reason);
                 }
-                // Die Zurückgeholten tragen beim Server neue Kennungen.
+                // The restored ones carry new ids at the server.
                 this.reload_list(window, cx);
                 this.refresh_folders(window, cx);
             },
         );
     }
 
-    /// Unter der Liste: „Verschoben nach … · Rückgängig".
+    /// Below the list: "Verschoben nach … · Rückgängig".
     pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.filing.latest.as_ref()?;
         let ready = latest.receipt.is_some();
@@ -562,8 +562,8 @@ impl Mailbox {
         )
     }
 
-    /// Der Knopf mit dem Schlummern-Menü. Die Zeiten werden beim Öffnen
-    /// gerechnet, nicht beim Zeichnen — ein Fenster steht auch über Nacht.
+    /// The button with the snooze menu. The times are computed on opening,
+    /// not on drawing — a window stays open overnight too.
     pub(crate) fn snooze_button(
         &self,
         id: &'static str,
@@ -592,9 +592,9 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Der Kalender, solange „Datum wählen…" offen ist. Eigener statt des
-    /// Datumswählers aus gpui-kit: Der kennt kein Deutsch und beginnt die
-    /// Woche am Sonntag.
+    /// The calendar, while "Datum wählen…" is open. Our own instead of
+    /// gpui-kit's date picker: that one knows no German and starts the week
+    /// on Sunday.
     pub(crate) fn calendar_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let month = self.filing.calendar?;
         let day = self.filing.calendar_day;
@@ -737,10 +737,10 @@ impl Mailbox {
     }
 }
 
-/// Die Einträge des Schlummern-Menüs — am Knopf (`target: None`: Auswahl
-/// oder offenes Gespräch) und im Kontextmenü einer Zeile. Die Zeiten werden
-/// beim Öffnen gerechnet, nicht beim Zeichnen — ein Fenster steht auch über
-/// Nacht.
+/// The entries of the snooze menu — at the button (`target: None`: the
+/// selection or the open conversation) and in a row's context menu. The
+/// times are computed on opening, not on drawing — a window stays open
+/// overnight too.
 pub(crate) fn snooze_entries(
     mut menu: PopupMenu,
     mailbox: WeakEntity<Mailbox>,
@@ -821,8 +821,8 @@ fn shift_month(first_one: NaiveDate, by: i32) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(counter.div_euclid(12), counter.rem_euclid(12) as u32 + 1, 1)
 }
 
-/// Die Wochen, die einen Monat zeigen, Montag zuerst — mit den Tagen davor
-/// und danach, damit jede Reihe voll ist.
+/// The weeks that show a month, Monday first — with the days before and
+/// after, so that every row is full.
 fn calendar_weeks(first_one: NaiveDate) -> Vec<[NaiveDate; 7]> {
     let start = first_one - Days::new(u64::from(first_one.weekday().num_days_from_monday()));
     let mut weeks = Vec::new();
@@ -838,7 +838,7 @@ fn calendar_weeks(first_one: NaiveDate) -> Vec<[NaiveDate; 7]> {
     weeks
 }
 
-/// Eine feste Schlummerzeit im Menü.
+/// A fixed snooze time in the menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Suggestion {
     pub name: &'static str,
@@ -846,7 +846,7 @@ pub(crate) struct Suggestion {
     pub until: i64,
 }
 
-/// Wochentag kurz, deutsch — chrono kennt nur Englisch.
+/// Short weekday, in German — chrono only knows English.
 fn weekday(day: Weekday) -> &'static str {
     match day {
         Weekday::Mon => "Mo",
@@ -859,7 +859,7 @@ fn weekday(day: Weekday) -> &'static str {
     }
 }
 
-/// „heute 18:00", „morgen 08:00", „Mo 22.12. 08:00".
+/// "heute 18:00", "morgen 08:00", "Mo 22.12. 08:00".
 fn when_readable<Tz: TimeZone>(until: DateTime<Tz>, now: DateTime<Tz>) -> String
 where
     Tz::Offset: std::fmt::Display,
@@ -877,8 +877,8 @@ where
     }
 }
 
-/// 08:00 Ortszeit an diesem Tag. Fällt die Uhrzeit in eine Zeitumstellung,
-/// gilt die frühere der beiden.
+/// 08:00 local time on this day. If the time falls into a clock change,
+/// the earlier of the two applies.
 fn at_eight(day: NaiveDate) -> Option<DateTime<Local>> {
     by(day, 8, &Local)
 }
@@ -888,10 +888,10 @@ fn by<Tz: TimeZone>(day: NaiveDate, hour: u32, zone: &Tz) -> Option<DateTime<Tz>
         .earliest()
 }
 
-/// Die festen Zeiten:
-/// - **Heute Abend** 18:00 — nur bis 17:00, sonst lohnt es nicht.
+/// The fixed times:
+/// - **Heute Abend** 18:00 — only until 17:00, otherwise it is not worth it.
 /// - **Morgen früh** 08:00.
-/// - **Nächste Woche** Montag 08:00 (auch an einem Montag: der nächste).
+/// - **Nächste Woche** Monday 08:00 (on a Monday too: the next one).
 pub(crate) fn suggestions<Tz: TimeZone>(now: DateTime<Tz>) -> Vec<Suggestion>
 where
     Tz::Offset: std::fmt::Display,
@@ -900,7 +900,7 @@ where
     let today = now.date_naive();
     let mut list = Vec::new();
     let mut also = |name: &'static str, until: Option<DateTime<Tz>>| {
-        // Sonntags ist „nächste Woche" morgen früh — dann nur einmal.
+        // On Sundays "nächste Woche" is tomorrow morning — then only once.
         if let Some(until) = until.filter(|until| *until > now)
             && !list
                 .iter()
@@ -928,7 +928,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    // `gpui_kit::*` bringt ein eigenes `test`-Makro mit — wie in main.rs.
+    // `gpui_kit::*` brings its own `test` macro — as in main.rs.
     use chrono::FixedOffset;
     use core::prelude::v1::test;
 
@@ -950,7 +950,7 @@ mod tests {
         assert_eq!(weeks.len(), 5);
         assert_eq!(weeks[0][0], NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
         assert_eq!(weeks[4][6], NaiveDate::from_ymd_opt(2027, 1, 3).unwrap());
-        // Ein Monat, der am Montag beginnt, hat keine Woche davor.
+        // A month that starts on a Monday has no week before it.
         let march = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
         assert_eq!(calendar_weeks(march)[0][0], march);
         assert_eq!(
@@ -966,7 +966,7 @@ mod tests {
 
     #[test]
     fn in_the_morning_there_is_this_evening() {
-        // Dienstag, 15.12.2026, 10:30
+        // Tuesday, 15.12.2026, 10:30
         let list = suggestions(time("2026-12-15T10:30:00+01:00"));
         let names: Vec<_> = list.iter().map(|v| (v.name, v.when.as_str())).collect();
         assert_eq!(
@@ -985,7 +985,7 @@ mod tests {
 
     #[test]
     fn not_tonight_in_the_evening_and_next_monday_on_mondays() {
-        // Montag, 21.12.2026, 17:05
+        // Monday, 21.12.2026, 17:05
         let list = suggestions(time("2026-12-21T17:05:00+01:00"));
         assert_eq!(
             list.iter().map(|v| v.name).collect::<Vec<_>>(),
@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn on_sundays_next_week_is_tomorrow_morning_and_shows_only_once() {
-        // Sonntag, 20.12.2026, 09:00 — der Montag ist morgen.
+        // Sunday, 20.12.2026, 09:00 — Monday is tomorrow.
         let list = suggestions(time("2026-12-20T09:00:00+01:00"));
         assert_eq!(
             list.iter()
@@ -1011,7 +1011,7 @@ mod tests {
 
     #[test]
     fn across_the_clock_change_it_stays_eight_oclock() {
-        // Freitag vor der Umstellung auf Sommerzeit (29.03.2026).
+        // Friday before the switch to summer time (29.03.2026).
         let zone = chrono_tz_berlin();
         let now = zone
             .from_local_datetime(
@@ -1025,15 +1025,15 @@ mod tests {
             .into_iter()
             .find(|v| v.name == "Nächste Woche")
             .unwrap();
-        // Montag, 30.03.2026, 08:00 Sommerzeit = 06:00 UTC.
+        // Monday, 30.03.2026, 08:00 summer time = 06:00 UTC.
         assert_eq!(
             week.until,
             time("2026-03-30T06:00:00+00:00").timestamp_millis()
         );
     }
 
-    /// Berlin ohne Zeitzonendatenbank: Winterzeit +1, ab dem letzten
-    /// Märzsonntag 02:00 UTC+1 Sommerzeit +2 — genug für den Test.
+    /// Berlin without a time zone database: winter time +1, from the last
+    /// Sunday in March 02:00 UTC+1 summer time +2 — enough for the test.
     fn chrono_tz_berlin() -> Berlin {
         Berlin
     }

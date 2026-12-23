@@ -1,17 +1,16 @@
-//! Formatiert schreiben (#11452): der Editor für Mails und Signaturen.
+//! Formatted writing (#11452): the editor for mails and signatures.
 //!
-//! Das Dokument ist `mail_core::Schreibdokument` — dasselbe Modell, das
-//! Android und iOS bekommen. Bearbeitet wird es mit den reinen Funktionen
-//! aus `mail_core::schreibdokument::bearbeiten`; hier steht nur, was eine
-//! Oberfläche selbst wissen muss: wo die Schreibmarke steht, wie Tasten und
-//! Maus darauf wirken, was zurückgenommen werden kann, und wie das Dokument
-//! auf den Schirm kommt.
+//! The document is `mail_core::ComposeDocument` — the same model Android and
+//! iOS get. It is edited with the pure functions in
+//! `mail_core::compose_document::edit`; here is only what a UI has to know
+//! itself: where the caret is, how keys and mouse act on it, what can be
+//! undone, and how the document gets onto the screen.
 //!
-//! Gezeichnet wird mit dem Editor-Zugang von gpui-base (`editor_host`): Jeder
-//! Absatz geht als `BlockNode` mit einem eigenen Schlüssel hinein, zurück
-//! kommt je Absatz die Geometrie für Treffertest, Schreibmarke und Auswahl.
-//! Listenzeichen und Zitatbalken zeichnet der Editor selbst, damit jede
-//! Zeile genau einem Block des Dokuments entspricht.
+//! Drawing uses gpui-base's editor access (`editor_host`): every paragraph
+//! goes in as a `BlockNode` with its own key, and back comes, per paragraph,
+//! the geometry for hit testing, caret and selection. The editor draws list
+//! markers and quote bars itself, so that every line matches exactly one
+//! block of the document.
 
 mod boundary;
 mod clipboard;
@@ -43,7 +42,7 @@ use mail_core::{
 
 pub(crate) use toolbar::Dropdown;
 
-// Symbole der Werkzeugleiste. Ausgewählt, nicht der ganze Katalog.
+// Toolbar icons. A selection, not the whole catalog.
 gpui_kit::assets::icon_assets!(
     EditorIcons,
     [
@@ -70,7 +69,7 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// Die Symbole der Werkzeugleiste für die Bestandsquelle der App.
+/// The toolbar icons for the app's asset source.
 pub(crate) struct Icons;
 
 impl AssetSource for Icons {
@@ -133,14 +132,14 @@ actions!(
 
 const CONTEXT: &str = "ComposeField";
 
-/// Die Tasten des Editors. Einmal beim Start (`main`).
+/// The editor's keys. Once at startup (`main`).
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys(keys());
 }
 
-/// Die Belegung als Liste. Ohne `App`, damit ein gewöhnlicher Test jede
-/// Bindung einmal erzeugt: `KeyBinding::new` bricht bei einem Kürzel ab,
-/// das GPUI nicht kennt, und zwar erst beim Start der App.
+/// The bindings as a list. Without `App`, so that an ordinary test creates
+/// every binding once: `KeyBinding::new` aborts on a shortcut GPUI does not
+/// know, and only when the app starts.
 pub(crate) fn keys() -> Vec<KeyBinding> {
     let k = Some(CONTEXT);
     #[allow(unused_mut)]
@@ -193,9 +192,9 @@ pub(crate) fn keys() -> Vec<KeyBinding> {
         KeyBinding::new(ctrl!("k"), Link, k),
         KeyBinding::new("escape", Close, Some("ComposeFrame && Dropdown")),
     ];
-    // Auf dem Mac springt man mit Wahl (⌥) über Wörter und mit Befehl (⌘)
-    // an Zeilen- und Textenden. Die Strg-Tasten oben bleiben dort zusätzlich
-    // gültig; was mit `ctrl!` gebunden ist, ist auf dem Mac schon ⌘.
+    // On the Mac, Option (⌥) jumps over words and Command (⌘) to the ends of
+    // lines and text. The Ctrl keys above stay valid there as well; what is
+    // bound with `ctrl!` is already ⌘ on the Mac.
     #[cfg(target_os = "macos")]
     keys.extend([
         KeyBinding::new("alt-left", WordLeft, k),
@@ -216,24 +215,24 @@ pub(crate) fn keys() -> Vec<KeyBinding> {
     keys
 }
 
-/// Was der Editor nach außen meldet.
+/// What the editor reports to the outside.
 pub(crate) enum ComposeEvent {
-    /// Das Dokument hat sich geändert (nicht die Auswahl).
+    /// The document has changed (not the selection).
     Changed,
-    /// Etwas beim Einfügen ging nicht ganz auf (fremde Bilder, Skripte …).
+    /// Something did not quite work out when pasting (foreign images, scripts …).
     Hint(String),
 }
 
 impl EventEmitter<ComposeEvent> for ComposeField {}
 
-/// Größe des Fließtexts im Editor, wie die Mail sie beim Empfänger meist
-/// bekommt. Klein und Groß haben ihre Pixel aus dem Kern.
+/// Size of the body text in the editor, as the mail mostly gets it at the
+/// recipient. Small and large get their pixels from the core.
 const NORMAL: f32 = 14.0;
-/// So weit rückt eine Listenebene ein.
+/// How far one list level indents.
 const INDENT: f32 = 22.0;
-/// So viele Stände nimmt „Zurück" höchstens zurück.
+/// "Zurück" takes back at most this many states.
 const HISTORY_MAX: usize = 200;
-/// Getipptes innerhalb dieser Zeit ist ein Schritt beim Zurücknehmen.
+/// What is typed within this time is one step when undoing.
 const TYPING_GROUP: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, PartialEq)]
@@ -258,8 +257,8 @@ struct History {
 }
 
 impl History {
-    /// Merkt sich `before`, bevor sich etwas ändert — außer es setzt nur das
-    /// Tippen an derselben Stelle fort.
+    /// Saves `before`, before something changes — unless it only continues
+    /// typing at the same position.
     fn save(&mut self, before: &State, group: Group) {
         let now = Instant::now();
         let continuation = matches!(
@@ -291,22 +290,22 @@ impl History {
     }
 }
 
-/// Wo was auf dem Schirm stand, aus dem letzten Bild.
+/// Where what stood on the screen, from the last frame.
 #[derive(Default)]
 pub(super) struct Geometry {
-    /// Je Textblock (Schlüssel: Blocknummer) die Lage seiner Zeichen.
+    /// Per text block (key: block number) the layout of its characters.
     paginate: HashMap<u64, LeafGeometry>,
-    /// Je Block die Zeile, die er einnimmt.
+    /// Per block the line it takes up.
     lines: Vec<Bounds<Pixels>>,
 }
 
-/// Ein gerenderter Block, solange er sich nicht ändert.
+/// A rendered block, as long as it does not change.
 struct Node {
     block: ComposeBlock,
     node: BlockNode,
 }
 
-/// Ein Bild im Text samt Bytes und dem, was GPUI zeichnet.
+/// An image in the text, with its bytes and what GPUI draws.
 #[derive(Clone)]
 struct ImageData {
     image: ComposeImage,
@@ -317,32 +316,32 @@ pub(crate) struct ComposeField {
     document: ComposeDocument,
     anchor: Position,
     header: Position,
-    /// Auf welcher Seite eines weichen Umbruchs die Marke steht.
+    /// Which side of a soft wrap the caret is on.
     page: CaretAffinity,
-    /// So wird als Nächstes getippt (nach Strg+B ohne Auswahl).
+    /// How the next text is typed (after Ctrl+B without a selection).
     tip: Option<TextStyle>,
-    /// Wann die letzte Eingabe kam — für die Messung „Tastendruck bis
-    /// gezeichnet“ (Protokoll `rustymail::editor`, Ebene debug).
+    /// When the last input came — for the measurement "key press to drawn"
+    /// (log `rustymail::editor`, level debug).
     pub(super) input_since: Option<Instant>,
-    /// Wann das Zeichnen nach dieser Eingabe begann.
+    /// When drawing after this input began.
     pub(super) draw_since: Option<Instant>,
-    /// Was die Eingabemethode gerade zusammensetzt.
+    /// What the input method is composing right now.
     flagged: Option<(Position, Position)>,
     history: History,
     images: HashMap<String, ImageData>,
-    /// Content-IDs, die der Gastgeber noch nicht abgelegt hat.
+    /// Content IDs the host has not saved yet.
     new: Vec<String>,
-    /// Die Bilder als Zuordnung für den Zeichner; neu, wenn sich etwas ändert.
+    /// The images as a map for drawing; new whenever something changes.
     image_source: Arc<HashMap<String, Arc<Image>>>,
     geometry: Rc<RefCell<Geometry>>,
     node: RefCell<Vec<Option<Node>>>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
-    /// Senkrechte Bewegung hält die Spalte, auch über kurze Zeilen.
+    /// Vertical movement keeps the column, even across short lines.
     column: Option<Pixels>,
-    /// Beim nächsten Bild die Marke in Sicht bringen.
+    /// Bring the caret into view with the next frame.
     show: bool,
-    /// Die Maus zieht eine Auswahl auf.
+    /// The mouse is dragging out a selection.
     drag: bool,
     plain_text: bool,
     placeholder: SharedString,
@@ -411,7 +410,7 @@ impl ComposeField {
         &self.document
     }
 
-    /// Ersetzt das Dokument; der Verlauf beginnt neu, die Marke steht oben.
+    /// Replaces the document; the history starts over, the caret is at the top.
     pub(crate) fn set_document(&mut self, mut document: ComposeDocument, cx: &mut Context<Self>) {
         if document.blocks.is_empty() {
             document = ComposeDocument::default();
@@ -433,9 +432,9 @@ impl ComposeField {
         self.plain_text
     }
 
-    /// „Nur Text": Formatierung, Listen und Bilder fallen weg, „>" bleibt
-    /// als Zeichen stehen. Zurück zu „Formatiert" wird aus „>" wieder ein
-    /// Zitat. Lässt sich zurücknehmen.
+    /// "Nur Text": formatting, lists and images go away, ">" stays as a
+    /// character. Back to "Formatiert", ">" becomes a quote again. Can be
+    /// undone.
     pub(crate) fn set_plain_text(&mut self, plain_text: bool, cx: &mut Context<Self>) {
         if self.plain_text == plain_text {
             return;
@@ -455,8 +454,8 @@ impl ComposeField {
         cx.notify();
     }
 
-    /// Bilder, die eingefügt und noch nicht beim Entwurf oder der Signatur
-    /// abgelegt sind. Danach gelten sie als abgelegt.
+    /// Images that were inserted and are not yet saved with the draft or the
+    /// signature. After this they count as saved.
     pub(crate) fn take_new_images(&mut self) -> Vec<ComposeImage> {
         std::mem::take(&mut self.new)
             .into_iter()
@@ -464,7 +463,7 @@ impl ComposeField {
             .collect()
     }
 
-    /// Ablegen ging schief: beim nächsten Mal noch einmal.
+    /// Saving failed: try again next time.
     pub(crate) fn return_images(&mut self, images: &[ComposeImage]) {
         for image in images {
             if !self.new.contains(&image.content_id) {
@@ -477,8 +476,8 @@ impl ComposeField {
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Lädt ein gespeichertes Dokument samt seiner Bilder — sie gelten als
-    /// schon abgelegt.
+    /// Loads a saved document with its images — they count as already
+    /// saved.
     pub(crate) fn load(
         &mut self,
         document: ComposeDocument,
@@ -492,7 +491,7 @@ impl ComposeField {
         self.set_document(document, cx);
     }
 
-    /// Bilder, die noch nirgends abgelegt sind (aus eingesetztem HTML).
+    /// Images not saved anywhere yet (from inserted HTML).
     pub(crate) fn images_as_new(&mut self, images: Vec<ComposeImage>) {
         self.images_too(images, true);
     }
@@ -520,7 +519,7 @@ impl ComposeField {
         );
     }
 
-    // ----- Auswahl -------------------------------------------------------
+    // ----- Selection -----------------------------------------------------
 
     fn state(&self) -> State {
         State {
@@ -559,10 +558,10 @@ impl ComposeField {
         self.set_selection(anchor, target, cx);
     }
 
-    // ----- Ändern --------------------------------------------------------
+    // ----- Changing ------------------------------------------------------
 
-    /// Ändert das Dokument: merkt den Stand vorher, setzt die Marke auf das,
-    /// was `change` zurückgibt, und meldet die Änderung.
+    /// Changes the document: saves the state before, puts the caret where
+    /// `change` returns, and reports the change.
     fn change(
         &mut self,
         group: Group,
@@ -573,7 +572,7 @@ impl ComposeField {
         let (from, until) = self.ordered();
         let position = change(&mut self.document, from, until);
         if self.document == before.document {
-            // Nichts geändert (Rückschritt am Anfang): nur die Marke.
+            // Nothing changed (backspace at the start): only the caret.
             self.set_selection(position, position, cx);
             return;
         }
@@ -592,7 +591,7 @@ impl ComposeField {
         cx.notify();
     }
 
-    /// Ändert die Form der Auswahl (Fett, Liste …); die Auswahl bleibt.
+    /// Changes the style of the selection (bold, list …); the selection stays.
     fn styles(
         &mut self,
         cx: &mut Context<Self>,
@@ -614,7 +613,7 @@ impl ComposeField {
         cx.notify();
     }
 
-    /// Text an die Stelle der Auswahl; Zeilenumbrüche teilen den Absatz.
+    /// Text in place of the selection; line breaks split the paragraph.
     fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let markup = match &self.tip {
             Some(tip) => tip.clone(),
@@ -632,8 +631,8 @@ impl ComposeField {
             }
             position
         });
-        // Wer nach Strg+B ohne Auswahl tippt, tippt fett weiter — bis zur
-        // nächsten Bewegung.
+        // Whoever types after Ctrl+B without a selection keeps typing bold —
+        // until the next movement.
         if text.is_empty() {
             self.tip = tip;
         }
@@ -659,7 +658,7 @@ impl ComposeField {
         });
     }
 
-    /// Ist das Merkmal an — für die Werkzeugleiste.
+    /// Whether the feature is on — for the toolbar.
     pub(crate) fn feature_on(&self, feature: StyleFlag) -> bool {
         if !self.has_selection() {
             let tip = self
@@ -788,7 +787,7 @@ impl ComposeField {
         cx.notify();
     }
 
-    /// Ein Bild an die Stelle der Auswahl.
+    /// An image in place of the selection.
     pub(crate) fn insert_image(&mut self, embedded: sd::EmbeddedImage, cx: &mut Context<Self>) {
         if self.plain_text {
             return;
@@ -800,7 +799,7 @@ impl ComposeField {
         });
     }
 
-    /// Ein ganzes Dokument (aus der Zwischenablage) an die Stelle der Auswahl.
+    /// A whole document (from the clipboard) in place of the selection.
     fn insert_document(
         &mut self,
         mut paste: ComposeDocument,
@@ -820,7 +819,7 @@ impl ComposeField {
         });
     }
 
-    /// Der Verweis an der Marke oder um die Auswahl.
+    /// The link at the caret or around the selection.
     pub(crate) fn link_here(&self) -> Option<String> {
         let (from, until) = self.ordered();
         if from == until {
@@ -830,8 +829,8 @@ impl ComposeField {
         markup.link
     }
 
-    /// Setzt (oder mit `None` entfernt) den Verweis. Ohne Auswahl gilt er
-    /// für den Verweis an der Marke — oder das Ziel wird selbst eingefügt.
+    /// Sets (or with `None` removes) the link. Without a selection it applies
+    /// to the link at the caret — or the target itself is inserted.
     pub(crate) fn set_link(&mut self, target: Option<String>, cx: &mut Context<Self>) -> bool {
         if self.plain_text {
             return false;
@@ -866,7 +865,7 @@ impl ComposeField {
         set
     }
 
-    // ----- Bewegung ------------------------------------------------------
+    // ----- Movement ------------------------------------------------------
 
     fn block_text(&self, block: usize) -> Option<&ComposeBlock> {
         self.document.blocks.get(block)
@@ -928,7 +927,7 @@ impl ComposeField {
         let text = block.text();
         let rest = &text[position.byte..];
         let mut positions = rest.char_indices().peekable();
-        // Erst über Trenner, dann über das Wort.
+        // First over separators, then over the word.
         while let Some((_, chars)) = positions.peek() {
             if is_word_char(*chars) {
                 break;
@@ -973,7 +972,7 @@ impl ComposeField {
         Position::new(position.block, start)
     }
 
-    /// Das Wort um die Stelle (Doppelklick).
+    /// The word around the position (double click).
     fn word_at(&self, position: Position) -> (Position, Position) {
         let Some(block) = self.block_text(position.block) else {
             return (position, position);
@@ -1003,7 +1002,7 @@ impl ComposeField {
         )
     }
 
-    /// Wo die Marke auf dem Schirm steht: oben links und Höhe.
+    /// Where the caret is on the screen: top left and height.
     fn mark_place(&self, position: Position) -> Option<(Point<Pixels>, Pixels)> {
         let geometry = self.geometry.borrow();
         let block = self.document.blocks.get(position.block)?;
@@ -1022,8 +1021,8 @@ impl ComposeField {
                     index: position.byte.min(sheet.len()),
                     affinity: self.page,
                 };
-                // Die Schrift steht in der Zeile mittig; ist die Zeile höher
-                // (ein Bild darin), stünde die Marke sonst über dem Text.
+                // The font sits in the middle of the line; if the line is taller
+                // (an image in it), the caret would otherwise float above the text.
                 let height = sheet.caret_height();
                 let place = sheet.position_for_caret(caret);
                 let gap = ((sheet.line_height() - height) / 2.0).max(px(0.0));
@@ -1036,7 +1035,7 @@ impl ComposeField {
         }
     }
 
-    /// Die Stelle unter einem Punkt im Fenster.
+    /// The position under a point in the window.
     fn position_at(&self, dot: Point<Pixels>) -> Position {
         let geometry = self.geometry.borrow();
         let count = self.document.blocks.len().min(geometry.lines.len());
@@ -1058,14 +1057,14 @@ impl ComposeField {
         }
     }
 
-    /// Eine Zeile höher oder tiefer, in derselben Spalte.
+    /// One line up or down, in the same column.
     fn vertical(&mut self, direction: f32, lines: f32) -> Position {
         let Some((place, height)) = self.mark_place(self.header) else {
             return self.header;
         };
         let x = *self.column.get_or_insert(place.x);
-        // Eine halbe Zeile über die Marke hinaus trifft die Zeile darüber
-        // bzw. darunter, auch über Absatzabstände hinweg.
+        // Half a line beyond the caret hits the line above or below, even
+        // across paragraph spacing.
         let line = height.max(px(10.0)) * 1.3;
         let further = line * (lines - 1.0).max(0.0) + line * 0.6;
         let target_y = if direction < 0.0 {
@@ -1074,7 +1073,7 @@ impl ComposeField {
             place.y + height + further
         };
         let target = self.position_at(point(x, target_y));
-        // Ganz oben oder unten: an den Anfang bzw. das Ende.
+        // At the very top or bottom: to the start or the end.
         if target == self.header {
             return if direction < 0.0 {
                 if self.header.block == 0 {
@@ -1091,7 +1090,7 @@ impl ComposeField {
         target
     }
 
-    /// Anfang oder Ende der sichtbaren Zeile, in der die Marke steht.
+    /// Start or end of the visible line the caret is on.
     fn line_margin(&self, to_end: bool) -> Position {
         let position = self.header;
         let Some(block) = self.block_text(position.block) else {
@@ -1120,7 +1119,7 @@ impl ComposeField {
         Position::new(position.block, index.min(length(block)))
     }
 
-    // ----- Aktionen ------------------------------------------------------
+    // ----- Actions -------------------------------------------------------
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
         let target = if self.has_selection() {
@@ -1423,7 +1422,7 @@ impl ComposeField {
         cx.notify();
     }
 
-    // ----- Maus ----------------------------------------------------------
+    // ----- Mouse ---------------------------------------------------------
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus(window, cx);
@@ -1483,10 +1482,10 @@ impl ComposeField {
         self.drag = false;
     }
 
-    // ----- Zeichnen ------------------------------------------------------
+    // ----- Drawing -------------------------------------------------------
 
-    /// Der gerenderte Knoten eines Blocks, aus dem Zwischenspeicher, wenn
-    /// sich der Block nicht geändert hat.
+    /// The rendered node of a block, from the cache if the block has not
+    /// changed.
     fn node(&self, index: usize, block: &ComposeBlock) -> BlockNode {
         let mut store = self.node.borrow_mut();
         if store.len() <= index {
@@ -1539,12 +1538,12 @@ impl ComposeField {
                                 html.clone(),
                             )
                             .image_source(move |uri| image_source_for(&image_source, uri))
-                            // Ohne Handler öffnet `TextView` den Verweis selbst
-                            // — ohne Rückfrage, mit jedem Schema (Bug #1899).
-                            // Im Editor wird geschrieben, nicht gesurft: Ein
-                            // Klick öffnet hier nichts, wie bei den eigenen
-                            // Verweisen oben. Das Original mit Rückfrage steht
-                            // in der Leseansicht.
+                            // Without a handler `TextView` opens the link itself
+                            // — without asking, with any scheme (Bug #1899).
+                            // The editor is for writing, not browsing: a click
+                            // opens nothing here, as with the own links above.
+                            // The original, with the prompt, is in the reading
+                            // view.
                             .on_link_click(|_, _, _, _| {})
                             .selectable(false),
                         )
@@ -1651,8 +1650,8 @@ impl Render for ComposeField {
                     .track_scroll(&self.scroll)
                     .on_scroll(cx.listener(Self::keep_scroll))
                     .track_focus(&self.focus_handle)
-                    // Die Tasten gelten nur hier, nicht im Verweisfeld darüber:
-                    // Enter dort darf keinen Absatz in den Text setzen.
+                    // The keys apply only here, not in the link field above:
+                    // Enter there must not put a paragraph into the text.
                     .key_context(CONTEXT)
                     .on_action(cx.listener(Self::left))
                     .on_action(cx.listener(Self::right))
@@ -1719,7 +1718,7 @@ fn keeps_scroll(delta: Point<Pixels>, max_offset: Point<Pixels>) -> bool {
     max_offset.y > px(0.0) && delta.y.abs() >= delta.x.abs()
 }
 
-/// Der Absatz als Knoten für gpui-base, mit der Blocknummer als Schlüssel.
+/// The paragraph as a node for gpui-base, with the block number as its key.
 fn block_node(block: &ComposeBlock, key: u64) -> BlockNode {
     let mut paragraph = Paragraph::default();
     for run in &block.runs {
@@ -1782,7 +1781,7 @@ fn block_node(block: &ComposeBlock, key: u64) -> BlockNode {
     }
 }
 
-/// Textfarben eines Blocks als Bereiche für gpui-base.
+/// A block's text colors as ranges for gpui-base.
 fn color_ranges(block: &ComposeBlock) -> Vec<(Range<usize>, Hsla)> {
     let mut off = Vec::new();
     for (start, run) in block.runs_with_start() {
@@ -1803,9 +1802,9 @@ fn image_source_for(images: &HashMap<String, Arc<Image>>, uri: &SharedUri) -> Im
     let cid = uri.trim_start_matches("cid:");
     match images.get(cid) {
         Some(image) => ImageSource::Image(image.clone()),
-        // Der Editor holt nichts aus dem Netz: Ein fremdes Bild (aus einer
-        // importierten Signatur) bleibt eine leere Fläche, bis „Bilder
-        // übernehmen“ es einbettet.
+        // The editor fetches nothing from the network: a foreign image (from
+        // an imported signature) stays an empty area until "Bilder übernehmen"
+        // embeds it.
         None => ImageSource::Image(Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()))),
     }
 }
@@ -1827,16 +1826,16 @@ fn is_word_char(chars: char) -> bool {
     chars.is_alphanumeric() || chars == '_'
 }
 
-/// Das Dokument ohne Formatierung, „>" als Zeichen: so sieht „Nur Text" aus.
+/// The document without formatting, ">" as a character: this is how "Nur Text" looks.
 fn to_plain_text(document: &ComposeDocument) -> ComposeDocument {
     ComposeDocument::from_plain_text(&document.as_text())
 }
 
-// ----- Eingabemethode (IME) ----------------------------------------------
+// ----- Input method (IME) ------------------------------------------------
 //
-// Die Plattform zählt in UTF-16 über den ganzen Text. Hier ist das der Text
-// aller Blöcke, je durch einen Zeilenumbruch getrennt; ein bewahrter Block
-// zählt als ein Zeichen.
+// The platform counts in UTF-16 over the whole text. Here that is the text
+// of all blocks, each separated by a line break; a preserved block counts as
+// one character.
 
 impl ComposeField {
     fn block_utf16(&self, block: &ComposeBlock) -> usize {

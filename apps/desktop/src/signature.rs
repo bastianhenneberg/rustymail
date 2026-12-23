@@ -1,14 +1,14 @@
-//! Die HTML-Signatur am Desktop (#11448): Einstellungen je Konto und die
-//! Vorschau in der Schreibmaske.
+//! The HTML signature on the desktop (#11448): settings per account and the
+//! preview in the compose form.
 //!
-//! Geschrieben wird sie im selben Editor wie Mails (#11452). HTML, wie es
-//! aus Outlook, einem Generator oder vom Webdesigner kommt, lässt sich
-//! weiter einsetzen oder aus einer Datei laden; der Kern bereinigt es, und
-//! danach steht es im Editor. Was der Editor nicht darstellen kann (Tabellen,
-//! Layout), bleibt unverändert als Block erhalten — sichtbar umrandet, als
-//! Ganzes löschbar, nie still zerlegt. Was ankommt, zeigt die Vorschau,
-//! gezeichnet mit derselben Originalansicht wie gelesene Mails (`mail_html`)
-//! und immer hell: So sieht sie bei den allermeisten Empfängern aus.
+//! It is written in the same editor as mails (#11452). HTML as it comes from
+//! Outlook, a generator or the web designer can still be pasted or loaded
+//! from a file; the core sanitizes it, and then it is in the editor. What
+//! the editor cannot display (tables, layout) is kept unchanged as a block —
+//! visibly outlined, deletable as a whole, never silently taken apart. The
+//! preview shows what arrives, drawn with the same original view as read
+//! mails (`mail_html`) and always light: that is how it looks for the vast
+//! majority of recipients.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,34 +23,33 @@ use mail_core::{ComposeDocument, ComposeImage, Signature, SignatureKind};
 use crate::editor::{ComposeEvent, ComposeField};
 use crate::{Drawn, Mailbox, allow_images, quiet, tile_image};
 
-/// So breit wird die Vorschau gezeichnet — etwa die Spalte eines
-/// Mailprogramms.
+/// The width the preview is drawn at — about the column of a mail program.
 const PREVIEW_WIDTH: f32 = 560.0;
 
-/// Was der Desktop von den Signaturen weiss.
+/// What the desktop knows about the signatures.
 #[derive(Default)]
 pub(crate) struct Signatures {
-    /// Der letzte Stand aus dem Kern, je Konto.
+    /// The latest state from the core, per account.
     state: HashMap<String, Signature>,
-    /// Die gezeichnete Vorschau, je Konto.
+    /// The drawn preview, per account.
     preview: HashMap<String, Preview>,
 }
 
 struct Preview {
-    /// Für welches HTML und welche Skala gezeichnet.
+    /// Which HTML and which scale it was drawn for.
     for_: (String, u32),
     drawn: Option<Drawn>,
 }
 
-/// Was in den Einstellungen zur Signatur gehört und nicht im Formular steht.
+/// What belongs to the signature in the settings and is not in the form.
 pub(crate) struct SignatureForm {
     pub kind: SignatureKind,
-    /// Die HTML-Signatur im Editor (#11452).
+    /// The HTML signature in the editor (#11452).
     pub editor: Entity<ComposeField>,
-    /// HTML-Quelltext zum Einsetzen; offen nach „HTML einfügen …“.
+    /// HTML source to paste; open after "HTML einfügen …".
     pub source_text: Entity<TextareaState>,
     pub source_text_open: bool,
-    /// Neue Mails dieses Kontos beginnen formatiert (sonst „Nur Text“).
+    /// New mails of this account start formatted (otherwise "Nur Text").
     pub formatted: bool,
     pub running: bool,
     pub hints: Vec<String>,
@@ -96,8 +95,8 @@ impl SignatureForm {
         });
     }
 
-    /// Was beim Speichern in den Kern geht: das Dokument und die Bilder, die
-    /// seit dem letzten Laden dazukamen.
+    /// What goes to the core on save: the document and the images added since
+    /// the last load.
     pub(crate) fn to_save(&self, cx: &mut App) -> (ComposeDocument, Vec<ComposeImage>) {
         self.editor.update(cx, |field, _| {
             (field.document().clone(), field.take_new_images())
@@ -105,20 +104,20 @@ impl SignatureForm {
     }
 }
 
-/// Was eine Aktion in den Einstellungen mit dem Kern tut.
+/// What an action in the settings does with the core.
 enum Action {
-    /// Das Dokument aus dem Editor speichern.
+    /// Save the document from the editor.
     Save,
-    /// HTML (eingesetzt oder aus einer Datei) bereinigen lassen und danach
-    /// im Editor zeigen.
+    /// Have HTML (pasted or from a file) sanitized and then show it in the
+    /// editor.
     Insert(String),
-    /// Fremde Bilder holen und einbetten.
+    /// Fetch foreign images and embed them.
     LoadImages,
 }
 
 impl Mailbox {
-    /// Holt die Signatur eines Kontos aus dem Kern. Danach stehen Formular,
-    /// Vorschau und eine offene Schreibmaske auf dem neuen Stand.
+    /// Fetches an account's signature from the core. Afterwards the form, the
+    /// preview and an open compose form are up to date.
     pub(crate) fn load_signature(
         &mut self,
         account_id: String,
@@ -148,14 +147,14 @@ impl Mailbox {
                     }
                     this.signature_stands(account_id, signature, true, window, cx)
                 }
-                Err(error) => tracing::warn!(%error, "Signatur nicht gelesen"),
+                Err(error) => tracing::warn!(%error, "signature not read"),
             },
         );
     }
 
-    /// Ein neuer Stand aus dem Kern. `form`: auch das HTML-Feld der
-    /// Einstellungen setzen (nach dem Laden und nach dem Übernehmen — dann
-    /// steht dort die bereinigte Fassung).
+    /// A new state from the core. `form`: also set the HTML field of the
+    /// settings (after loading and after adopting — then it holds the
+    /// sanitized version).
     fn signature_stands(
         &mut self,
         account_id: String,
@@ -204,7 +203,7 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Zeichnet die Vorschau, wenn sich HTML oder Skala geändert haben.
+    /// Draws the preview if the HTML or the scale has changed.
     fn request_signature_preview(
         &mut self,
         account_id: String,
@@ -258,11 +257,11 @@ impl Mailbox {
                 width: PREVIEW_WIDTH,
                 scale,
                 images,
-                // Wie beim Empfänger: fast überall hell.
+                // As for the recipient: light almost everywhere.
                 dark: false,
-                // Die Vorschau hat ihren eigenen Rahmen.
+                // The preview has its own frame.
                 margin: 0.0,
-                // Die Vorschau nennt ihre Schrift selbst.
+                // The preview names its font itself.
                 default_font: mail_html::DefaultFont::default(),
             },
         );
@@ -304,7 +303,7 @@ impl Mailbox {
                         let alt = preview.drawn.replace(drawn);
                         allow_images(alt, window, cx);
                     }
-                    // Überholt: inzwischen ein anderes HTML.
+                    // Outdated: a different HTML by now.
                     _ => allow_images(Some(drawn), window, cx),
                 }
                 cx.notify();
@@ -314,7 +313,7 @@ impl Mailbox {
         .detach();
     }
 
-    /// Die gezeichnete Vorschau auf einem weissen Blatt.
+    /// The drawn preview on a white sheet.
     fn signature_preview(&self, account_id: &str, cx: &App) -> AnyElement {
         let sheet = div()
             .w(px(PREVIEW_WIDTH + 24.0))
@@ -324,8 +323,8 @@ impl Mailbox {
             .border_1()
             .border_color(cx.theme().border)
             .bg(gpui_kit::rgb(0xffffff))
-            // Schmaler als die Signatur (die Einstellungen sind es): seitlich
-            // schieben statt abschneiden — sichtbar soll sein, was ankommt.
+            // Narrower than the signature (the settings are): scroll sideways
+            // instead of cutting off — what arrives should be visible.
             .id(SharedString::from(format!(
                 "signatur-vorschau-{account_id}"
             )))
@@ -359,9 +358,9 @@ impl Mailbox {
         sheet.child(surface).into_any_element()
     }
 
-    /// Der Signaturteil der Einstellungen: wie neue Mails beginnen, dann die
-    /// Signatur — Text oder formatiert, formatiert im Editor mit Import und
-    /// Vorschau.
+    /// The signature part of the settings: how new mails start, then the
+    /// signature — text or formatted, formatted in the editor with import and
+    /// preview.
     pub(crate) fn signature_settings(
         &self,
         account_id: Option<&str>,
@@ -560,7 +559,7 @@ impl Mailbox {
         block.into_any_element()
     }
 
-    /// Wählt eine HTML-Datei und setzt sie ein.
+    /// Chooses an HTML file and pastes it.
     fn choose_signature_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -582,7 +581,7 @@ impl Mailbox {
             let seen = cx
                 .background_spawn(async move {
                     match std::fs::metadata(&path) {
-                        // Der Kern lehnt grosse Signaturen ohnehin ab.
+                        // The core rejects large signatures anyway.
                         Ok(data) if data.len() > 8 * 1024 * 1024 => {
                             Err(format!("„{name}“ ist zu groß für eine Signatur."))
                         }
@@ -604,11 +603,11 @@ impl Mailbox {
         .detach();
     }
 
-    /// Speichert, setzt HTML ein oder holt fremde Bilder. Danach steht im
-    /// Editor, was der Kern gespeichert hat.
+    /// Saves, pastes HTML or fetches foreign images. Afterwards the editor
+    /// holds what the core saved.
     ///
-    /// Ein noch nicht angelegtes Konto: Eingesetztes HTML wird nur bereinigt
-    /// und in den Editor gestellt; gespeichert wird mit dem Konto.
+    /// An account not created yet: pasted HTML is only sanitized and put into
+    /// the editor; it is saved together with the account.
     fn signature_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -650,8 +649,8 @@ impl Mailbox {
                     Action::Insert(html) => core.set_html_signature(id, html).await,
                     Action::LoadImages => {
                         async {
-                            // Erst den Stand im Editor sichern, sonst holte es die
-                            // Bilder zu einem älteren.
+                            // Save the state in the editor first, otherwise it
+                            // would fetch the images for an older one.
                             let saved = core
                                 .set_signature_document(id.clone(), document, images)
                                 .await?;
@@ -779,19 +778,19 @@ mod tests {
 
     use crate::{ChannelListener, SystemKeyring, data_dir};
 
-    /// Gibt jedem Konto im ECHTEN Datenverzeichnis eine HTML-Signatur mit
-    /// Logo — so, wie man sie in den Einstellungen einsetzen würde. Ein
-    /// Werkzeug für Bildschirmfotos: Die Dateiauswahl für „Bild einfügen“
-    /// braucht ein Portal, das eine Sitzung ohne Bildschirm nicht hat.
+    /// Gives every account in the REAL data directory an HTML signature with a
+    /// logo — the way one would paste it in the settings. A tool for
+    /// screenshots: the file chooser for "Bild einfügen" needs a portal that a
+    /// session without a screen does not have.
     ///
     /// ```sh
     /// cargo test -p rustymail-desktop --features test-support \
-    ///     -- --ignored demo_signatur --nocapture
+    ///     -- --ignored demo_signature --nocapture
     /// ```
     #[test]
-    #[ignore = "ändert das echte Datenverzeichnis — nur von Hand"]
+    #[ignore = "changes the real data directory — by hand only"]
     fn set_demo_signature() {
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = Core::new(
             CoreConfig {
                 data_dir: data_dir(),
@@ -799,15 +798,15 @@ mod tests {
             Arc::new(SystemKeyring),
             Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern");
+        .expect("core");
         let logo = include_bytes!("../../../crates/mail-core/tests/data/signature-logo.png");
         runtime.block_on(async {
-            for account in core.accounts().await.expect("lesen") {
+            for account in core.accounts().await.expect("read") {
                 let html = r#"<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;border-collapse:collapse"><tr><td style="padding:0 12px 0 0;border-right:2px solid #2E9C7A"><b style="font-size:14px;color:#1F2937">Test Benutzer</b><br><span style="font-size:12px;color:#6B7280">Postfach · RustyMail-Probe</span><br><a href="https://beispiel.de" style="font-size:12px;color:#2E9C7A">beispiel.de</a></td><td style="padding:0 0 0 12px;font-size:12px;color:#6B7280">Tel. 0421 123 456<br>Am Wall 1 · 28195 Bremen</td></tr></table><script>alert(1)</script>"#;
                 let signature = core
                     .set_html_signature(account.id.clone(), html.into())
                     .await
-                    .expect("setzen");
+                    .expect("set");
                 println!("{}: {:?}", account.address, signature.hints);
                 core.insert_signature_image(
                     account.id.clone(),
@@ -818,7 +817,7 @@ mod tests {
                     },
                 )
                 .await
-                .expect("Bild");
+                .expect("image");
             }
         });
     }

@@ -1,13 +1,13 @@
-//! „Zusammenfassen“ in der Leseansicht (#11762): der Knopf in der Leiste
-//! des Gesprächs, die Anzeige, während es läuft, und die fertige
-//! Zusammenfassung oben im Gespräch — über der Verlaufslinie, nicht als
-//! Glied auf ihr.
+//! "Zusammenfassen" in the reading view (#11762): the button in the
+//! conversation's bar, the display while it runs, and the finished summary
+//! at the top of the conversation — above the timeline's line, not as an
+//! item on it.
 //!
-//! Eine Zusammenfassung ist ein Vorschlag: deutlich als solcher markiert,
-//! mit der Quelle, schließbar, und nur im Arbeitsspeicher. Gefragt wird
-//! nur auf Knopfdruck (Bastian, 22.12.2026: „Erst Knopfdruck“), und nur für
-//! ein Konto, das eingewilligt hat — sonst steht ein Hinweis mit dem Weg in
-//! die Einstellungen da, und es geht nichts hinaus.
+//! A summary is a suggestion: clearly marked as one, with its source,
+//! closable, and only in memory. It is asked for only at the push of a
+//! button (Bastian, 22.12.2026: "Erst Knopfdruck"), and only for an account
+//! that has consented — otherwise a hint with the way into the settings is
+//! shown, and nothing goes out.
 
 use std::collections::HashMap;
 
@@ -22,10 +22,10 @@ use crate::assistant_settings::origin;
 use crate::settings::Section;
 use crate::{Mailbox, Symbol, quiet, tool};
 
-/// Was für ein Gespräch angezeigt wird.
+/// What is shown for a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Display {
-    /// Der Auftrag läuft. `ollama`: Das Modell wird vielleicht erst geladen.
+    /// The request is running. `ollama`: the model may still be loading.
     Running {
         origin: String,
         ollama: bool,
@@ -36,33 +36,33 @@ pub(crate) enum Display {
     },
     Error {
         notice: String,
-        /// Lässt sich in den Einstellungen beheben.
+        /// Can be fixed in the settings.
         to_settings: bool,
     },
-    /// Kein Fehler, sondern eine Einstellung: Für dieses Konto ist der
-    /// Assistent nicht eingeschaltet. Mit Weg in die Einstellungen.
+    /// Not an error but a setting: the assistant is not switched on for this
+    /// account. With the way into the settings.
     Hint {
         notice: String,
     },
 }
 
-/// Je Gespräch (Konto, Gespräch) die Anzeige. Nur im Arbeitsspeicher:
-/// Nach dem Beenden ist sie weg, wie im Kern.
+/// The display per conversation (account, conversation). Only in memory:
+/// after quitting it is gone, as in the core.
 #[derive(Default)]
 pub(crate) struct Summaries {
     per: HashMap<(String, String), Display>,
 }
 
-/// Das Konto einer Ordnerkennung (`account/path`).
+/// The account of a folder id (`account/path`).
 pub(crate) fn account_of(folder_id: &str) -> &str {
     folder_id
         .split_once('/')
         .map_or(folder_id, |(account, _)| account)
 }
 
-/// Ein Fehler des Kerns als Satz für die Anzeige, und ob die Einstellungen
-/// helfen. Die Sätze des Kerns sind schon deutsch und enthalten weder
-/// Schlüssel noch Mail; hier wird nur ergänzt, was der Mensch tun kann.
+/// A core error as a sentence for the display, and whether the settings
+/// help. The core's sentences are German already and contain neither key
+/// nor mail; here only what the person can do is added.
 pub(crate) fn error_display(error: &AssistantError) -> Display {
     use AssistantError as F;
     let (notice, to_settings) = match error {
@@ -104,9 +104,9 @@ pub(crate) fn error_display(error: &AssistantError) -> Display {
     }
 }
 
-/// Der Text der Laufanzeige. Bei Ollama ehrlich: Ein vorhandenes, aber
-/// nicht geladenes Modell lädt Ollama beim ersten Aufruf selbst, und ob es
-/// schon geladen ist, fragt RustyMail nicht nach.
+/// The text of the running display. Honest for Ollama: a model that exists
+/// but is not loaded is loaded by Ollama itself on the first call, and
+/// RustyMail does not ask whether it is loaded already.
 pub(crate) fn running_sentence(origin: &str, ollama: bool) -> String {
     let who = origin.strip_prefix("von ").unwrap_or(origin);
     if ollama {
@@ -120,7 +120,7 @@ pub(crate) fn running_sentence(origin: &str, ollama: bool) -> String {
 }
 
 impl Mailbox {
-    /// Das offene Gespräch: Ordner und Gespräch, falls eins offen ist.
+    /// The open conversation: folder and conversation, if one is open.
     fn current_thread(&self) -> Option<(String, String)> {
         Some((self.thread_folder.clone()?, self.selected_thread.clone()?))
     }
@@ -130,9 +130,9 @@ impl Mailbox {
         Some((account_of(&folder).to_owned(), thread))
     }
 
-    /// Der Knopf in der Leiste des Gesprächs. Nur, wenn eine Quelle gewählt
-    /// ist; ohne Einwilligung für das Konto sagt der Hinweis, warum er nichts
-    /// schickt.
+    /// The button in the conversation's bar. Only when a source is chosen;
+    /// without consent for the account, the hint says why it sends
+    /// nothing.
     pub(crate) fn summarize_button(&self, cx: &mut Context<Self>) -> Option<Button> {
         if self.assistant.source == AssistantSource::Off || self.messages.is_empty() {
             return None;
@@ -165,8 +165,8 @@ impl Mailbox {
             return;
         };
         let key = (account_of(&folder).to_owned(), thread.clone());
-        // Ohne Einwilligung fragt die Oberfläche gar nicht erst; der Kern
-        // würde es ebenso ablehnen.
+        // Without consent the UI does not even ask; the core would refuse it
+        // just the same.
         if !self.assistant.consented(&key.0) {
             self.summaries.per.insert(
                 key,
@@ -197,7 +197,7 @@ impl Mailbox {
                     Ok(text) => Display::Done { text, origin },
                     Err(error) => error_display(&error),
                 };
-                // Wurde die Anzeige inzwischen geschlossen, bleibt sie zu.
+                // If the display was closed in the meantime, it stays closed.
                 if let Some(entry) = this.summaries.per.get_mut(&key) {
                     *entry = display;
                 }
@@ -215,12 +215,12 @@ impl Mailbox {
         if let Some(core) = &self.core
             && let Err(error) = core.assistant_forget_state(folder, thread)
         {
-            tracing::warn!(%error, "Assistent: Lage nicht vergessen");
+            tracing::warn!(%error, "assistant state not forgotten");
         }
         cx.notify();
     }
 
-    /// Öffnet die Einstellungen auf der Seite „Assistent“.
+    /// Opens the settings on the page "Assistent".
     fn assistant_show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let account = self
             .summary_key()
@@ -233,7 +233,8 @@ impl Mailbox {
         self.open_assistant_settings(window, cx);
     }
 
-    /// Oben im Gespräch, unter dem Betreff: was gerade läuft oder vorliegt.
+    /// At the top of the conversation, below the subject: what is running or
+    /// ready.
     pub(crate) fn summary_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let display = self
             .summary_key()
@@ -360,8 +361,8 @@ impl Mailbox {
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
-    // überdeckt `#[test]` (#7313).
+    // Not `super::*`: that pulls in `gpui_kit::*`, and its `test` shadows
+    // `#[test]` (#7313).
     use super::{Display, account_of, error_display, running_sentence};
     use mail_core::AssistantError;
 
@@ -378,12 +379,12 @@ mod tests {
                 notice,
                 to_settings,
             } => (notice, to_settings),
-            other => panic!("kein Fehler: {other:?}"),
+            other => panic!("not an error: {other:?}"),
         }
     }
 
-    /// Was sich in den Einstellungen beheben lässt, bekommt den Weg
-    /// dorthin; alles andere nicht.
+    /// What can be fixed in the settings gets the way there; nothing else
+    /// does.
     #[test]
     fn error_with_and_without_a_way_into_settings() {
         let with = [
@@ -410,14 +411,14 @@ mod tests {
         }
     }
 
-    /// Jeder Fehler ist ein ganzer deutscher Satz; die Einwilligung sagt
-    /// dazu, dass nichts hinausging.
+    /// Every error is a whole German sentence; the consent one also says
+    /// that nothing went out.
     #[test]
     fn error_sentences() {
         let (sentence, _) = parsed(error_display(&AssistantError::KeyRejected));
         assert!(sentence.starts_with("Anthropic hat den API-Schlüssel abgelehnt."));
-        // Keine Einwilligung ist kein Fehler, sondern ein Hinweis, und er
-        // sagt, dass nichts hinausging.
+        // No consent is not an error but a hint, and it says that nothing
+        // went out.
         match error_display(&AssistantError::NoConsent {
             account_id: "k1".into(),
         }) {
@@ -425,7 +426,7 @@ mod tests {
                 assert!(notice.ends_with("Es wurde nichts verschickt."), "{notice}");
                 assert!(!notice.contains("k1"));
             }
-            other => panic!("kein Hinweis: {other:?}"),
+            other => panic!("not a hint: {other:?}"),
         }
         let (sentence, _) = parsed(error_display(&AssistantError::TooManyRequests {
             retry_in_s: Some(30),
@@ -440,8 +441,8 @@ mod tests {
         }
     }
 
-    /// Bei Ollama sagt die Anzeige, dass das Laden dauern kann; bei
-    /// Claude nicht.
+    /// For Ollama the display says that loading may take a while; for
+    /// Claude it does not.
     #[test]
     fn running_sentence_says_for_ollama_that_it_may_take_a_while() {
         assert_eq!(

@@ -1,19 +1,19 @@
-//! Die Desktop-Oberfläche: Linux, macOS und Windows aus einem Binary.
+//! The desktop UI: Linux, macOS and Windows from one binary.
 //!
-//! Gezeichnet mit GPUI und den Komponenten aus gpui-kit, ohne WebView. Das
-//! betrifft auch den Mailtext: Was an HTML in einer Nachricht steckt, hat der
-//! Kern zu einem flachen Dokumentmodell zerlegt, und diese App zeichnet es
-//! mit eigenen Mitteln. Ein Browser im Fenster kommt hier nicht hinein, und
-//! zwar nicht nur aus Geschmack: Er brächte eine Skript-Laufzeit und einen
-//! eigenen Netzzugang in die Anzeige fremder Post.
+//! Drawn with GPUI and the components from gpui-kit, without a WebView. That
+//! includes the mail text: whatever HTML a message carries, the core has
+//! broken it down into a flat document model, and this app draws it with
+//! its own means. A browser in the window does not go in here, and not just
+//! as a matter of taste: it would bring a script runtime and its own network
+//! access into the display of foreign mail.
 //!
-//! Die Oberfläche hält keinen Zustand, den der Kern nicht kennt. Sie fragt,
-//! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
-//! auf iOS oder Android anders entschieden werden.
+//! The UI holds no state the core does not know. It asks, displays, and
+//! sends commands — nothing it decides here may be decided differently on
+//! iOS or Android.
 
-/// Das Kürzel zum Binden: `ctrl-…` unter Linux und Windows, `cmd-…` auf dem
-/// Mac. Nicht `secondary-…`: Das löst `KeyBinding::new` in gpui 0.3 nicht
-/// auf, sondern bricht beim Start ab (gemessen am 18.12.2026 auf macOS).
+/// The shortcut for binding: `ctrl-…` on Linux and Windows, `cmd-…` on the
+/// Mac. Not `secondary-…`: `KeyBinding::new` in gpui 0.3 does not resolve
+/// it, it aborts at startup instead (measured on 18.12.2026 on macOS).
 #[cfg(not(target_os = "macos"))]
 macro_rules! ctrl {
     ($t:literal) => {
@@ -27,8 +27,8 @@ macro_rules! ctrl {
     };
 }
 
-/// Dasselbe Kürzel, wie es im Hinweis steht: „Strg+B“ unter Linux und
-/// Windows, „⌘B“ auf dem Mac.
+/// The same shortcut as it appears in the hint: "Strg+B" on Linux and
+/// Windows, "⌘B" on the Mac.
 #[cfg(not(target_os = "macos"))]
 macro_rules! shortcut {
     (shift $t:literal) => {
@@ -106,41 +106,41 @@ use mail_core::{
 
 const SERVICE: &str = "rustymail";
 
-/// Höhe der Kopfleisten über Liste und Lesebereich. Gleich hoch, damit
-/// ihre Unterkanten eine Linie bilden.
+/// Height of the header bars above the list and the reading pane. The same
+/// height, so that their bottom edges form one line.
 const HEADER_HEIGHT: f32 = 52.0;
 
-/// Höhe einer Zeile der Gesprächsliste; alle sind gleich hoch.
+/// Height of a row in the conversation list; all rows are the same height.
 const LINE_HEIGHT: f32 = 60.0;
-/// Platz unter einer waagerecht rollenden Mail für ihre Rollleiste, damit
-/// die Leiste nicht über der letzten Zeile liegt.
+/// Space below a horizontally scrolling mail for its scrollbar, so that the
+/// bar does not lie over the last line.
 const SCROLLBAR: f32 = 12.0;
 
-/// Wie viele der neuesten Mails eines Ordners nach dem Abgleich schon ihren
-/// Text bekommen. Genug für das, was man nach dem Öffnen eines Ordners
-/// anklickt; nicht so viel, dass ein grosser Ordner minutenlang lädt.
+/// How many of a folder's newest mails already get their text after the
+/// sync. Enough for what one clicks after opening a folder; not so many that
+/// a large folder loads for minutes.
 const PRELOAD: u32 = 25;
 
-/// So viele Treffer zeigt die Suche. Wer mehr braucht, tippt ein Wort mehr.
+/// This many hits are shown by the search. Whoever needs more types one more word.
 const SEARCH_HITS: u32 = 100;
 
-/// So viele Nachrichten trägt ein Durchgang des Suchindex-Nachbaus ein.
-/// Klein genug, dass die Datenbank zwischendurch frei ist; jeder Durchgang
-/// ist für sich festgeschrieben.
+/// This many messages are added by one pass of the search index rebuild.
+/// Small enough that the database is free in between; each pass is committed
+/// on its own.
 const REBUILD_STACK: u32 = 200;
 
 actions!(rustymail, [OpenSearch, Undo]);
 
-/// Größe des Absenderbilds im Lesebereich.
+/// Size of the sender avatar in the reading pane.
 const AVATAR: f32 = 36.0;
-/// Mitte des Kreises einer zugeklappten Nachricht (Abstand oben + halber
-/// Kreis): Dort trifft die Linie des Verlaufs auf den Kreis.
+/// Middle of the circle of a collapsed message (top spacing + half the
+/// circle): this is where the timeline's line meets the circle.
 const CARD_CLOSED_MIDDLE: f32 = 12.0 + AVATAR / 2.0;
-/// Dasselbe für eine offene Nachricht.
+/// The same for an open message.
 const CARD_OPEN_MIDDLE: f32 = 16.0 + AVATAR / 2.0;
 
-// Symbole, die gpui-kit nicht von sich aus mitbringt. Ausgewählt, nicht
-// der ganze Katalog: Jedes Symbol landet im Binary.
+// Icons that gpui-kit does not bring on its own. Selected, not the whole
+// catalogue: every icon ends up in the binary.
 gpui_kit::assets::icon_assets!(
     MailIcons,
     [
@@ -178,7 +178,7 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// Erst die eigenen Symbole, dann alles, was gpui-kit selbst braucht.
+/// First the app's own icons, then everything gpui-kit needs itself.
 struct Assets;
 
 impl AssetSource for Assets {
@@ -200,13 +200,13 @@ impl AssetSource for Assets {
     }
 }
 
-/// Ein Symbol aus dem Lucide-Satz.
+/// An icon from the Lucide set.
 type Symbol = gpui_kit::assets::IconName;
 
 fn main() -> std::process::ExitCode {
-    // Wie `fmt::init()`, aber mit dem festen Filter des Kerns: Die Kisten,
-    // die mit dem Server sprechen, melden höchstens `debug`, auch bei
-    // RUST_LOG=trace. Auf `trace` stünde dort die Anmeldung mit Passwort.
+    // Like `fmt::init()`, but with the core's fixed filter: the crates that
+    // talk to the server log at most `debug`, even with RUST_LOG=trace. On
+    // `trace` they would show the login with the password.
     {
         use tracing_subscriber::prelude::*;
         tracing_subscriber::registry()
@@ -218,11 +218,10 @@ fn main() -> std::process::ExitCode {
             .init();
     }
 
-    // Der Kern ist tokio-Code: async-imap, reqwest und die Zeitgeber
-    // erwarten eine tokio-Laufzeit. GPUI hat einen eigenen Ausführer und
-    // kennt tokio nicht. Also läuft der Kern auf einer eigenen Laufzeit im
-    // Hintergrund, und die Oberfläche wartet nur auf das Ergebnis — ein
-    // `JoinHandle` lässt sich in jedem Ausführer abwarten.
+    // The core is tokio code: async-imap, reqwest and the timers expect a
+    // tokio runtime. GPUI has its own executor and does not know tokio. So
+    // the core runs on its own runtime in the background, and the UI only
+    // waits for the result — a `JoinHandle` can be awaited in any executor.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("rustymail-kern")
@@ -234,8 +233,7 @@ fn main() -> std::process::ExitCode {
             std::process::exit(1);
         }
     };
-    // Die Unterbefehle: brauchen kein Fenster, also entscheiden sie sich vor
-    // GPUI.
+    // The subcommands need no window, so they are decided before GPUI.
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
     if command.as_deref() == Some(account_setup::COMMAND.as_ref()) {
@@ -247,27 +245,27 @@ fn main() -> std::process::ExitCode {
     legacy_cleanup::clean_up(&SystemKeyring, Path::new(&data_dir()));
 
     let handle = runtime.handle().clone();
-    // `Core::new` läuft im Hauptfaden; was es an tokio-Teilen anlegt, soll
-    // die Laufzeit oben finden.
+    // `Core::new` runs on the main thread; whatever tokio parts it creates
+    // should find the runtime above.
     let _entered = runtime.enter();
 
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
-        // Wie die App sich in Systembenachrichtigungen nennt. Vor dem
-        // ersten Fenster und der ersten Meldung (siehe GPUI).
+        // What the app calls itself in system notifications. Before the
+        // first window and the first notification (see GPUI).
         cx.set_app_identity("rustymail", "RustyMail");
-        // „/“ nur, wo nicht getippt wird — sonst stünde in keiner Mail mehr
-        // ein Schrägstrich. Esc ausserhalb eines Feldes schliesst die Suche
-        // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
+        // "/" only where nobody is typing — otherwise no mail could contain
+        // a slash any more. Esc outside a field closes the search just as in
+        // the search field (there the field passes it up).
         cx.bind_keys(mailbox_keys());
         cx.bind_keys(drafts::compose_keys());
         editor::bind_keys(cx);
         #[cfg(target_os = "macos")]
         mac_menu(cx);
-        // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
-        // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
-        // System“ fragt hier die Plattform; sobald das Fenster steht,
-        // übernimmt dessen eigenes Erscheinungsbild (`Mailbox::new`).
+        // Before the first window: the choice applies from the first frame,
+        // not only after a flash in the wrong color. "Wie das System" asks
+        // the platform here; once the window stands, its own appearance
+        // takes over (`Mailbox::new`).
         let mode = ColorMode::stored();
         let schema = ColorScheme::read_from(&ColorScheme::file(&data_dir()));
         schema.apply(mode.resolved(cx.window_appearance()), cx);
@@ -284,11 +282,10 @@ fn main() -> std::process::ExitCode {
                 title: Some("RustyMail".into()),
                 ..Default::default()
             }),
-            // Die Fensterkennung muss zum Starter-Eintrag passen
-            // (`StartupWMClass=rustymail`). Ohne sie ordnet der
-            // Compositor das Fenster keinem Programm zu: kein Symbol in
-            // der Leiste, und ein zweiter Start öffnet scheinbar etwas
-            // Fremdes.
+            // The window id must match the launcher entry
+            // (`StartupWMClass=rustymail`). Without it the compositor
+            // assigns the window to no program: no icon in the bar, and a
+            // second launch seems to open something foreign.
             app_id: Some("rustymail".to_owned()),
             ..Default::default()
         };
@@ -301,18 +298,18 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// Hell, Dunkel oder wie das System — die Wahl in den Einstellungen.
+/// Light, dark or like the system — the choice in the settings.
 ///
-/// Sie ist Sache des Geräts, nicht des Kontos, und Sache der Oberfläche,
-/// nicht des Kerns: iOS und Android haben dafür ihre eigenen Wege. Deshalb
-/// steht sie nicht in der Datenbank, sondern als ein Wort in einer Datei
-/// neben ihr ([`ColorMode::file`]).
+/// It is a matter of the device, not the account, and of the UI, not the
+/// core: iOS and Android have their own ways for it. That is why it is not
+/// in the database but stored as one word in a file next to it
+/// ([`ColorMode::file`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum ColorMode {
     Light,
     Dark,
-    /// Folgt dem Erscheinungsbild des Systems, auch wenn es sich ändert.
-    /// Vorgabe: Wer nichts gewählt hat, bekommt, was sein System zeigt.
+    /// Follows the system's appearance, even when it changes. Default:
+    /// whoever has chosen nothing gets what their system shows.
     #[default]
     System,
 }
@@ -332,8 +329,8 @@ impl ColorMode {
         }
     }
 
-    /// Unbekanntes oder Kaputtes ist „Wie das System“ — eine Datei, die
-    /// jemand von Hand bearbeitet hat, soll die App nicht aufhalten.
+    /// Anything unknown or broken is "Wie das System" — a file someone has
+    /// edited by hand should not stop the app.
     fn from_word(word: &str) -> Self {
         match word.trim() {
             "hell" => ColorMode::Light,
@@ -354,15 +351,15 @@ impl ColorMode {
         self.save_to(&Self::file())
     }
 
-    /// Keine Datei (erster Start) heisst: „Wie das System“.
+    /// No file (first start) means "Wie das System".
     fn read_from(target: &Path) -> Self {
         std::fs::read_to_string(target)
             .map(|content| Self::from_word(&content))
             .unwrap_or_default()
     }
 
-    /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt
-    /// die alte Wahl stehen statt einer halben.
+    /// Writes via a temporary file: if writing breaks off, the old choice
+    /// stays instead of half a new one.
     fn save_to(self, target: &Path) -> std::io::Result<()> {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
@@ -372,7 +369,7 @@ impl ColorMode {
         std::fs::rename(temporary, target)
     }
 
-    /// Hell oder dunkel, für dieses Erscheinungsbild des Systems.
+    /// Light or dark, for this system appearance.
     fn resolved(self, system: WindowAppearance) -> ThemeMode {
         match self {
             ColorMode::Light => ThemeMode::Light,
@@ -382,23 +379,23 @@ impl ColorMode {
     }
 }
 
-/// Das Farbschema „Standard“: die Farben eines Mail-Programms statt der
-/// Vorgabe von gpui-kit. Angewandt von [`ColorScheme::apply`].
+/// The color scheme "Standard": the colors of a mail program instead of
+/// gpui-kit's default. Applied by [`ColorScheme::apply`].
 ///
-/// Die Vorgabe ist fast schwarz mit weißen Hauptknöpfen — gebaut für
-/// Werkzeuge, nicht für ein Fenster, in dem man stundenlang liest. Hier:
-/// drei Grautöne, die die Spalten voneinander abheben, und EIN Blau für
-/// alles, was handelt oder gewählt ist. Nichts sonst ist farbig.
+/// The default is almost black with white primary buttons — built for
+/// tools, not for a window one reads in for hours. Here: three shades of
+/// gray that set the columns apart, and ONE blue for everything that acts
+/// or is selected. Nothing else is colored.
 ///
-/// Dunkel: Seitenleiste am dunkelsten, Lesebereich am hellsten. Hell
-/// spiegelt das: Seitenleiste am deutlichsten getönt, Lesebereich weiss —
-/// dort, wo gelesen wird, steht der grösste Abstand zur Schrift. Das Blau
-/// ist im Hellen eine Stufe tiefer (#2563eb statt #3b82f6): Weiss auf dem
-/// helleren Blau erreicht nur 3,7:1, auf dem tieferen 5,2:1.
+/// Dark: sidebar darkest, reading pane lightest. Light mirrors that: sidebar
+/// most clearly tinted, reading pane white — where reading happens, the
+/// contrast to the text is greatest. In light mode the blue is one step
+/// deeper (#2563eb instead of #3b82f6): white on the lighter blue only
+/// reaches 3.7:1, on the deeper one 5.2:1.
 fn set_colors(mode: ThemeMode, cx: &mut App) {
     let color = |rgb: u32| -> Hsla { gpui_kit::rgb(rgb).into() };
-    // Über `update`, nicht `global_mut`: Nur so zieht gpui-kit die
-    // Farbmarken nach, aus denen die Knöpfe gezeichnet werden.
+    // Through `update`, not `global_mut`: only then does gpui-kit catch up
+    // the color tokens the buttons are drawn from.
     match mode {
         ThemeMode::Dark => Theme::update(cx, |theme| {
             let blue = color(0x3b82f6);
@@ -455,24 +452,24 @@ fn set_colors(mode: ThemeMode, cx: &mut App) {
             theme.link = color(0x1d5fd6);
             theme.link_hover = color(0x1e40af);
             theme.ring = blue;
-            // „Konto entfernen“: Die Vorgabe (Rot-600 auf Rosa) liegt unter
-            // 4,5:1. Eine Stufe tiefer liest es sich, ohne lauter zu werden.
+            // "Konto entfernen": the default (red-600 on pink) is below
+            // 4.5:1. One step deeper it reads well without getting louder.
             theme.button_danger_foreground = color(0xb91c1c);
         }),
     }
 }
 
-/// Unter Linux eine Schrift wählen, die echte Fett-Schnitte mitbringt.
+/// On Linux, choose a font that comes with real bold faces.
 ///
-/// GPUI wertet unter Linux die Stärke-Achse variabler Schriften nicht aus
-/// (gpui 0.3, gemessen am 13.12.2026). Adwaita Sans, die Vorgabe unter GNOME
-/// und Omarchy, ist eine solche Schrift: Alle Stärken stecken in einer
-/// Datei, und GPUI zeichnet daraus nur die normale. Fett im Mailtext und
-/// ungelesene Zeilen sähen dann aus wie alles andere — und „ungelesen" ist
-/// eine Information, keine Verzierung.
+/// On Linux GPUI does not evaluate the weight axis of variable fonts
+/// (gpui 0.3, measured on 13.12.2026). Adwaita Sans, the default on GNOME
+/// and Omarchy, is such a font: all weights are in one file, and GPUI draws
+/// only the regular one from it. Bold in the mail text and unread rows would
+/// then look like everything else — and "unread" is information, not
+/// decoration.
 ///
-/// Auf macOS und Windows zeichnet das System die Schrift selbst; dort
-/// besteht das Problem nicht, und die Systemschrift bleibt.
+/// On macOS and Windows the system draws the font itself; the problem does
+/// not exist there, and the system font stays.
 #[cfg(target_os = "linux")]
 fn choose_font_with_bold_face(cx: &mut App) {
     const WITH_BOLD_FACE: [&str; 3] = ["Noto Sans", "Liberation Sans", "DejaVu Sans"];
@@ -483,24 +480,22 @@ fn choose_font_with_bold_face(cx: &mut App) {
         .find(|family| present.iter().any(|name| name == *family))
     {
         Some(family) => {
-            tracing::info!(%family, "Oberflächenschrift mit Fett-Schnitt");
+            tracing::info!(%family, "UI font with bold face");
             Theme::global_mut(cx).font_family = (*family).into();
         }
-        None => tracing::warn!(
-            "keine Schrift mit eigenem Fett-Schnitt gefunden — Fettdruck kann fehlen"
-        ),
+        None => tracing::warn!("no font with its own bold face found — bold text may be missing"),
     }
 }
 
-/// Die Tasten des Postfachs. Als Liste ohne `App`, damit ein Test jede
-/// Bindung einmal erzeugt (siehe `editor::keys`).
+/// The keys of the mailbox. As a list without `App`, so that a test creates
+/// every binding once (see `editor::keys`).
 fn mailbox_keys() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(ctrl!("f"), OpenSearch, Some("Mailbox")),
         KeyBinding::new("/", OpenSearch, Some("Mailbox && !Input && !ComposeField")),
         KeyBinding::new("escape", Escape, Some("Mailbox && !Input && !ComposeField")),
-        // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
-        // letzten Umzug.
+        // In an input field Ctrl+Z undoes the text, otherwise the latest
+        // move.
         KeyBinding::new(ctrl!("z"), Undo, Some("Mailbox && !Input && !ComposeField")),
         // Multi-select (#11780): Delete for the selection or the open one,
         // Ctrl+A for the whole list.
@@ -520,11 +515,11 @@ fn mailbox_keys() -> Vec<KeyBinding> {
 #[cfg(target_os = "macos")]
 actions!(rustymail, [Quit]);
 
-/// Auf dem Mac gehört zu jeder App ein Menü in der Leiste oben und ⌘Q zum
-/// Beenden. Schliesst man dort das letzte Fenster, läuft eine App sonst
-/// weiter, ohne dass etwas von ihr zu sehen ist — hier gibt es nur das eine
-/// Fenster, also endet sie mit ihm. Unter Linux und Windows endet GPUI von
-/// selbst mit dem letzten Fenster.
+/// On the Mac every app has a menu in the bar at the top and ⌘Q to quit.
+/// When the last window is closed there, an app otherwise keeps running
+/// without anything of it being visible — here there is only the one
+/// window, so the app ends with it. On Linux and Windows GPUI ends by itself
+/// with the last window.
 #[cfg(target_os = "macos")]
 fn mac_menu(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -542,10 +537,11 @@ fn mac_menu(cx: &mut App) {
     .detach();
 }
 
-/// Zugangsdaten auf dem Desktop: Apple Keychain, Windows Credential Manager,
-/// oder der Secret Service über D-Bus. Welcher es ist, entscheidet `keyring`
-/// anhand des Betriebssystems. Auf Windows gilt die Umsetzung in `keyring_store.rs`:
-/// Dort passt ein langes Token nicht in einen Eintrag (Bug #1841).
+/// Credentials on the desktop: Apple Keychain, Windows Credential Manager,
+/// or the Secret Service over D-Bus. Which one is decided by `keyring`
+/// based on the operating system. On Windows the implementation in
+/// `keyring_store.rs` applies: there a long token does not fit into one
+/// entry (Bug #1841).
 struct SystemKeyring;
 
 #[cfg(not(windows))]
@@ -553,7 +549,7 @@ impl Keyring for SystemKeyring {
     fn read(&self, id: String) -> mail_core::Result<Option<String>> {
         match entry(&id)?.get_password() {
             Ok(secret) => Ok(Some(secret)),
-            // „Nicht da" ist kein Fehler: Beim ersten Start ist nichts da.
+            // "Not there" is not an error: at the first start nothing is there.
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(mail_core::CoreError::Store {
                 reason: format!("Tresor nicht lesbar: {error}"),
@@ -586,23 +582,23 @@ fn entry(id: &str) -> mail_core::Result<keyring::Entry> {
     })
 }
 
-/// Ereignisse aus dem Kern. Der Rückruf kommt aus einem fremden Thread, und
-/// GPUI will Änderungen am Zustand im eigenen Faden — also ein Kanal, den
-/// eine Aufgabe der Oberfläche ausliest (`Mailbox::core_reports`), statt
-/// eines Zugriffs auf den Zustand von aussen.
+/// Events from the core. The callback comes from a foreign thread, and GPUI
+/// wants changes to the state on its own thread — so a channel that a task
+/// of the UI reads (`Mailbox::core_reports`), instead of access to the state
+/// from outside.
 struct ChannelListener(tokio::sync::mpsc::UnboundedSender<Event>);
 
 impl EventListener for ChannelListener {
     fn on_event(&self, event: Event) {
-        tracing::debug!(?event, "Kern meldet");
-        // Ist das Fenster zu, hört niemand mehr zu — kein Fehler.
+        tracing::debug!(?event, "core reports");
+        // If the window is closed, nobody is listening any more — not an error.
         let _ = self.0.send(event);
     }
 }
 
-/// Die Eingabefelder eines Kontos — zum Anlegen wie zum Bearbeiten. Jedes
-/// ist ein eigener Zustand in GPUI (Schreibmarke, Auswahl, Rückgängig);
-/// gelesen wird erst beim Speichern.
+/// The input fields of an account — for creating as for editing. Each is
+/// its own state in GPUI (cursor, selection, undo); they are only read when
+/// saving.
 struct Fields {
     label: Entity<InputState>,
     sender_name: Entity<InputState>,
@@ -614,7 +610,7 @@ struct Fields {
     smtp_host: Entity<InputState>,
     smtp_port: Entity<InputState>,
     jmap_session: Entity<InputState>,
-    /// Mehrzeilig, deshalb ein anderer Feldtyp als die übrigen.
+    /// Multi-line, hence a different field type than the others.
     signature: Entity<TextareaState>,
 }
 
@@ -635,9 +631,9 @@ impl Fields {
             host: field("", false),
             port: field("993", false),
             username: field("", false),
-            // Nicht nur Kosmetik: ein Passwort, das im Klartext im Fenster
-            // steht, landet in jedem Screenshot und auf jedem Bildschirm,
-            // über den jemand hinwegsieht.
+            // Not just cosmetics: a password shown in plain text in the
+            // window ends up in every screenshot and on every screen someone
+            // glances over.
             password: field("", true),
             smtp_host: field("", false),
             smtp_port: field("", false),
@@ -672,9 +668,9 @@ impl Fields {
         }
     }
 
-    /// Leer für ein neues Konto. Auch das Passwort: Es aus der Oberfläche zu
-    /// nehmen, sobald es im Tresor liegt, heisst, es nicht ohne Grund für die
-    /// Laufzeit des Fensters im Speicher zu halten.
+    /// Empty for a new account. The password too: taking it out of the UI as
+    /// soon as it is in the keyring means not keeping it in memory for the
+    /// lifetime of the window without reason.
     fn clear(&self, window: &mut Window, cx: &mut App) {
         self.set(
             [
@@ -696,9 +692,8 @@ impl Fields {
             .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
-    /// Mit dem gespeicherten Stand eines Kontos füllen. Das Passwort bleibt
-    /// leer — der Kern gibt es nicht heraus, und leer heisst beim Speichern:
-    /// unverändert.
+    /// Fill with the saved state of an account. The password stays empty —
+    /// the core does not hand it out, and empty means unchanged when saving.
     fn fill(&self, account: &AccountSettings, window: &mut Window, cx: &mut App) {
         let connection = &account.connection;
         self.set(
@@ -738,11 +733,11 @@ impl Fields {
     }
 }
 
-/// Was im Formular steht, als Text. Getrennt von den Feldern, damit die
-/// Prüfung ohne Fenster auskommt.
+/// What the form contains, as text. Separate from the fields, so that the
+/// validation works without a window.
 struct Form {
     protocol: MailProtocol,
-    /// Beim Lesen über IMAP; JMAP ist immer HTTPS.
+    /// When reading over IMAP; JMAP is always HTTPS.
     tls_mode: TlsMode,
     label: String,
     sender_name: String,
@@ -757,7 +752,7 @@ struct Form {
 }
 
 impl Form {
-    /// Der Port, wenn das Feld leer ist: 993 für IMAP, 443 für JMAP.
+    /// The port if the field is empty: 993 for IMAP, 443 for JMAP.
     fn default_port(protocol: MailProtocol) -> u16 {
         match protocol {
             MailProtocol::Imap => 993,
@@ -797,20 +792,20 @@ impl Form {
             address: self.address.trim().to_owned(),
             protocol: self.protocol,
             connection: ConnectionSettings {
-                // Im Formular Passwort, ausser das Konto hatte schon XOAUTH2:
-                // Ein Bearbeiten soll die Anmeldung nicht still umstellen.
+                // In the form a password, unless the account already had
+                // XOAUTH2: an edit should not silently switch the login.
                 auth_method,
-                // Setzt `settings_draft`, wenn das Konto einen hat.
+                // Set by `settings_draft` if the account has one.
                 provider: None,
                 host: self.host.trim().to_owned(),
-                // Der Benutzername ist meistens die Adresse — aber nicht
-                // immer, deshalb ein eigenes Feld mit Vorbelegung.
+                // The username is usually the address — but not always,
+                // hence a field of its own with a prefill.
                 username: without_empty(&self.username)
                     .unwrap_or_else(|| self.address.trim().to_owned()),
                 port,
                 tls_mode: if jmap { TlsMode::Tls } else { self.tls_mode },
-                // JMAP sendet über HTTP, IMAP-Konten über SMTP — das jeweils
-                // andere Feld wird nicht mitgespeichert.
+                // JMAP sends over HTTP, IMAP accounts over SMTP — the other
+                // field is not saved along.
                 jmap_session: if jmap {
                     without_empty(&self.jmap_session)
                 } else {
@@ -828,28 +823,28 @@ impl Form {
     }
 }
 
-/// Die Einstellungsansicht. `account_id: None` heisst: neues Konto.
+/// The settings view. `account_id: None` means: new account.
 struct Settings {
     account_id: Option<String>,
     protocol: MailProtocol,
-    /// TLS oder STARTTLS beim Lesen (IMAP).
+    /// TLS or STARTTLS when reading (IMAP).
     tls_mode: TlsMode,
     auth_method: AuthMethod,
-    /// Gesetzt bei einem Konto, das sich im Browser anmeldet. Server und
-    /// Passwort zeigt das Formular dann nicht.
+    /// Set for an account that logs in in the browser. The form then does
+    /// not show server and password.
     provider: Option<Provider>,
     browser: Option<browser_login::BrowserRun>,
     browser_hint: Option<String>,
-    /// Lädt gerade die gespeicherten Werte — dann ist das Formular noch
-    /// nicht das des Kontos und darf nicht gespeichert werden.
+    /// Currently loading the saved values — then the form is not yet the
+    /// account's and must not be saved.
     loading: bool,
     running: bool,
     check_running: bool,
     check: Option<Health>,
-    /// Der erste Klick auf „Entfernen" fragt nur nach.
+    /// The first click on "Entfernen" only asks.
     remove_question: bool,
     hint: Option<String>,
-    /// Welche Seite der Einstellungen offen ist (#11742).
+    /// Which page of the settings is open (#11742).
     section: settings::Section,
 }
 
@@ -874,13 +869,13 @@ impl Settings {
     }
 }
 
-/// Was nach dem Senden neu gelesen wird: Liste und offenes Gespräch.
+/// What is read again after sending: the list and the open conversation.
 type Reloaded = Result<(Option<list_options::List>, Option<Vec<MessageInfo>>), String>;
 
-/// Die offene Schreibmaske: Antwort, Weiterleitung oder neue Mail.
+/// The open compose form: reply, forward or new mail.
 ///
-/// Es gibt höchstens eine. Eine zweite Maske neben der ersten wäre ein
-/// eigenes Fenster — das kommt, wenn jemand es braucht, nicht vorher.
+/// There is at most one. A second form next to the first would be a window
+/// of its own — that comes when someone needs it, not before.
 struct ComposeForm {
     account_id: String,
     kind: ComposeKind,
@@ -889,12 +884,12 @@ struct ComposeForm {
     cc: Entity<InputState>,
     bcc: Entity<InputState>,
     subject: Entity<InputState>,
-    /// Der Text: formatiert oder „Nur Text" (#11452).
+    /// The text: formatted or "Nur Text" (#11452).
     text: Entity<editor::ComposeField>,
-    /// Was mitgeht. Nur zur Anzeige — die Dateien selbst liegen beim Entwurf
-    /// im Kern, sobald es ihn gibt. Gelesen werden sie beim Anhängen und
-    /// nicht beim Senden: Wer die Datei danach verschiebt, schickt trotzdem
-    /// die, die er gesehen hat.
+    /// What goes along. Only for display — the files themselves are with the
+    /// draft in the core as soon as it exists. They are read when attaching,
+    /// not when sending: whoever moves the file afterwards still sends the
+    /// one they saw.
     attachments: Vec<AttachmentInfo>,
     draft: drafts::DraftState,
     /// Cc and Bcc only on request, each on its own, like Thunderbird and
@@ -903,9 +898,9 @@ struct ComposeForm {
     show_cc: bool,
     show_bcc: bool,
     running: bool,
-    /// Das Konto hat eine HTML-Signatur: Die Maske zeigt sie unter dem Text.
+    /// The account has an HTML signature: the form shows it below the text.
     html_signature: bool,
-    /// Sie geht mit dieser Mail mit (`DraftContent::with_signature`).
+    /// It goes along with this mail (`DraftContent::with_signature`).
     with_signature: bool,
 }
 
@@ -922,7 +917,7 @@ impl ComposeForm {
             .as_ref()
             .map(|quote| introduce_quote(template.kind, quote));
         let text = drafts::prefill(template.signature.as_deref(), quote_text.as_deref());
-        // Formatiert: das Original als Dokument, eine Zitatebene tiefer.
+        // Formatted: the original as a document, one quote level deeper.
         let document = (!plain_text).then(|| match &template.quote {
             Some(quote) => mail_core::compose_document::quote_document(
                 template.kind != ComposeKind::Forward,
@@ -944,8 +939,8 @@ impl ComposeForm {
             with_signature: template.html_signature,
             document,
         };
-        // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
-        // schreibt, muss erst sagen, an wen.
+        // Whoever replies writes right away. Whoever forwards or writes a
+        // new mail must first say to whom.
         let text_first = matches!(template.kind, ComposeKind::Reply | ComposeKind::ReplyAll);
         Self::build(
             content,
@@ -958,8 +953,8 @@ impl ComposeForm {
         )
     }
 
-    /// Einen Entwurf weiterschreiben. Steht schon ein Empfänger da, geht es
-    /// im Text weiter.
+    /// Continue writing a draft. If a recipient is already there, it goes on
+    /// in the text.
     fn from_draft(draft: mail_core::Draft, window: &mut Window, cx: &mut Context<Mailbox>) -> Self {
         let state = drafts::DraftState::off(&draft);
         let text_first = !draft.content.to.trim().is_empty();
@@ -1002,9 +997,9 @@ impl ComposeForm {
         let cc = field(content.cc, "", window, cx);
         let bcc = field(content.bcc, "sieht sonst niemand", window, cx);
         let subject = field(content.subject, "", window, cx);
-        // Die Schreibmarke steht am Anfang — über Signatur und Zitat, wo man
-        // zu schreiben anfängt. Ohne Dokument ist es ein Entwurf in „Nur
-        // Text“ (oder von vor #11452).
+        // The cursor is at the start — above signature and quote, where one
+        // starts writing. Without a document it is a draft in "Nur Text" (or
+        // from before #11452).
         let plain_text = content.document.is_none();
         let document = content
             .document
@@ -1041,8 +1036,8 @@ impl ComposeForm {
             attachments,
             draft,
             running: false,
-            // Steht fest, sobald die Signatur des Kontos gelesen ist
-            // (`load_signature`); ein Entwurf mit Signatur zeigt sie sofort.
+            // Settled as soon as the account's signature is read
+            // (`load_signature`); a draft with a signature shows it at once.
             html_signature: with_signature,
             with_signature,
         };
@@ -1051,9 +1046,8 @@ impl ComposeForm {
     }
 }
 
-/// Liest die gewählten Dateien. Was zu groß ist, wird gar nicht erst
-/// gelesen — eine 4-GB-Datei soll nicht im Speicher landen, nur um dann
-/// abgelehnt zu werden.
+/// Reads the chosen files. Whatever is too large is not even read — a 4 GB
+/// file should not end up in memory only to be rejected then.
 fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
     let mut files = Vec::new();
     let mut error = Vec::new();
@@ -1074,8 +1068,8 @@ fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
         match std::fs::read(path) {
             Ok(content) => files.push(DraftFile {
                 file_name: name,
-                // Den Typ rät der Kern aus der Endung — eine Stelle für alle
-                // drei Oberflächen.
+                // The core guesses the type from the extension — one place
+                // for all three UIs.
                 media_type: None,
                 content,
             }),
@@ -1085,7 +1079,7 @@ fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
     (files, error)
 }
 
-/// Adressen so, wie man sie in ein Feld tippen würde.
+/// Addresses as one would type them into a field.
 fn address_field(addresses: &[Address]) -> String {
     addresses
         .iter()
@@ -1097,7 +1091,7 @@ fn address_field(addresses: &[Address]) -> String {
 fn address_readable(address: &Address) -> String {
     match &address.name {
         Some(name) if !name.trim().is_empty() && name != &address.address => {
-            // Ein Komma im Namen bräche das Feld an der falschen Stelle auf.
+            // A comma in the name would split the field at the wrong place.
             if name.contains(',') {
                 format!("\"{name}\" <{}>", address.address)
             } else {
@@ -1108,13 +1102,13 @@ fn address_readable(address: &Address) -> String {
     }
 }
 
-/// Die Zeile über dem Zitat samt Zitat, für „Nur Text“.
+/// The line above the quote together with the quote, for "Nur Text".
 fn introduce_quote(kind: ComposeKind, quote: &mail_core::Quote) -> String {
     format!("{}\n{}", quote_header(kind, quote), quote.text)
 }
 
-/// Die Zeile über dem Zitat. Das Datum formatiert die Oberfläche, nicht der
-/// Kern — siehe `mail_core::Zitat`.
+/// The line above the quote. The UI formats the date, not the core — see
+/// `mail_core::Quote`.
 fn quote_header(kind: ComposeKind, quote: &mail_core::Quote) -> String {
     use chrono::{Local, TimeZone};
     let date = Local
@@ -1139,31 +1133,31 @@ fn quote_header(kind: ComposeKind, quote: &mail_core::Quote) -> String {
     }
 }
 
-/// Die Originalansicht einer Nachricht: angefordert, gezeichnet, verortet.
+/// The original view of a message: requested, drawn, located.
 struct Original {
-    /// Wofür zuletzt angefordert: Breite, Skalierung, Zahl der Bilder,
-    /// dunkle Oberfläche. Ändert sich eins davon, wird neu gezeichnet.
+    /// What it was last requested for: width, scale, number of images, dark
+    /// UI. If one of them changes, it is drawn again.
     requested: (f32, f32, usize, bool),
-    /// Wann zum ersten Mal angefordert — für die Messung „bis sichtbar“.
+    /// When first requested — for the measurement "until visible".
     since: Instant,
     drawn: Option<Drawn>,
-    /// Wo die Darstellung zuletzt auf dem Schirm stand. Ein Klick kommt in
-    /// Fensterkoordinaten; der Treffertest braucht sie relativ zur Mail.
+    /// Where the rendering last stood on the screen. A click comes in window
+    /// coordinates; the hit test needs them relative to the mail.
     surface: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// Was schon einmal geholt werden sollte. Ein Bild, das nicht kommt
-    /// (404, kaputt), fehlt nach jedem Neuzeichnen wieder — ohne diese
-    /// Liste würde es dann jedes Mal neu angefragt, und bei einem
-    /// Zählpixel hiesse das: jedes Mal eine neue Lesebestätigung.
+    /// What was already meant to be fetched once. An image that does not
+    /// come (404, broken) is missing again after every redraw — without this
+    /// list it would be requested anew each time, and for a tracking pixel
+    /// that would mean: a new read receipt each time.
     tried: HashSet<String>,
-    /// Was zuletzt unter dem Mauszeiger lag (Zeigerform, Linkziel).
+    /// What was last under the mouse pointer (pointer shape, link target).
     pointer: mail_html::HitTarget,
-    /// Waagerechte Rolle, wenn die Mail breiter ist als die Spalte (#11530).
+    /// Horizontal scroll when the mail is wider than the column (#11530).
     role: ScrollHandle,
 }
 
 impl Original {
-    /// Ist die Zeichnung breiter als die Spalte, für die sie bestellt wurde?
-    /// Dann rollt die Mail waagerecht.
+    /// Is the drawing wider than the column it was ordered for? Then the
+    /// mail scrolls horizontally.
     fn too_wide(&self) -> bool {
         let column = self.requested.0;
         column >= 1.0
@@ -1173,7 +1167,7 @@ impl Original {
                 .is_some_and(|drawn| drawn.width > column + 0.5)
     }
 
-    /// Um so viel ist die Mail waagerecht gerollt (Punkte, ≥ 0).
+    /// This is how far the mail is scrolled horizontally (points, ≥ 0).
     fn scrolled(&self) -> f32 {
         if self.too_wide() {
             -f32::from(self.role.offset().x)
@@ -1185,29 +1179,30 @@ impl Original {
 
 struct Drawn {
     height: f32,
-    /// Logische Breite der Zeichnung: die Spalte, oder mehr, wenn die Mail
-    /// breiter ist.
+    /// Logical width of the drawing: the column, or more if the mail is
+    /// wider.
     width: f32,
-    /// Oberkante, Breite, Höhe (logisch) und das Bild jeder Kachel.
+    /// Top edge, width, height (logical) and the image of each tile.
     tiles: Vec<(f32, f32, f32, Arc<RenderImage>)>,
-    /// Was das HTML laden wollte und nicht bekam.
+    /// What the HTML wanted to load and did not get.
     missing_sources: Vec<String>,
-    /// Farbe unten links im letzten Streifen, als `0xRRGGBB`: der Grund, auf
-    /// dem die Mail endet. Mit ihm wird die Fläche darunter gefüllt.
+    /// Color at the bottom left of the last strip, as `0xRRGGBB`: the
+    /// background the mail ends on. The surface below is filled with it.
     reason: Option<u32>,
 }
 
 struct Mailbox {
     runtime: tokio::runtime::Handle,
     core: Option<Arc<Core>>,
-    /// Zählt die begonnenen Browser-Anmeldungen (`BrowserRun::index`).
+    /// Counts the browser logins started (`BrowserRun::index`).
     browser_runs: u64,
     accounts: Vec<AccountInfo>,
     selected_account: Option<String>,
-    /// Die Ordner des gewählten Kontos; die der übrigen: `other_accounts`.
+    /// The folders of the selected account; those of the others:
+    /// `other_accounts`.
     folder: Vec<FolderInfo>,
     other_accounts: sidebar_collapse::OtherAccounts,
-    /// Welche Konten der Seitenleiste offen sind (`sidebar_collapse.rs`).
+    /// Which accounts in the sidebar are open (`sidebar_collapse.rs`).
     sidebar_collapse: sidebar_collapse::CollapseState,
     selected_folder: Option<String>,
     threads: Vec<ThreadSummary>,
@@ -1215,137 +1210,137 @@ struct Mailbox {
     messages: Vec<MessageInfo>,
     thread_loading: bool,
     compose: Option<ComposeForm>,
-    /// Welche Nachrichten des offenen Gesprächs ausgeklappt sind. Ältere
-    /// stehen zugeklappt als eine Zeile da — ein Verlauf mit zwölf Mails
-    /// soll nicht zwölf Bildschirme lang sein.
+    /// Which messages of the open conversation are expanded. Older ones are
+    /// collapsed to one row — a timeline with twelve mails should not be
+    /// twelve screens long.
     expanded: HashSet<String>,
-    /// Nachrichten, deren Zitate eingeblendet sind.
+    /// Messages whose quotes are shown.
     quotes_open: HashSet<String>,
-    /// Nachrichten, deren zitierter Verlauf gezeigt wird. Ausgeblendet ist
-    /// er nur, wo der Kern ihn im Gespräch belegt hat (`thread_with.rs`).
+    /// Messages whose quoted history is shown. It is hidden only where the
+    /// core has found it in the conversation (`thread.rs`).
     history_open: HashSet<String>,
-    /// Nachrichten, deren wiederholte Signatur ganz gezeigt wird.
+    /// Messages whose repeated signature is shown in full.
     signature_open: HashSet<String>,
-    /// Ältere gelesene Nachrichten stehen gebündelt als „N ältere“, bis
-    /// jemand das Bündel öffnet.
+    /// Older read messages are bundled as "N ältere" until someone opens
+    /// the bundle.
     bundle_open: bool,
     /// Which way the conversation runs, oldest or newest on top (#11775).
     time_order: timeline::TimeOrder,
-    /// Bildlauf der Leseansicht: beim Öffnen dorthin, wo man weiterliest
-    /// (`history::scroll_target_for`).
+    /// Scrolling of the reading view: on opening, to where one reads on
+    /// (`timeline::scroll_target_for`).
     timeline_scroll: ScrollHandle,
-    /// Wohin die Leseansicht rollt (Kind der Spalte), bis jemand selbst
-    /// rollt oder klickt. Es wird bei jedem Zeichnen neu angefordert: Die
-    /// Originale wachsen erst, wenn Blitz sie gezeichnet hat, und vorher
-    /// liesse sich nicht weit genug rollen.
+    /// Where the reading view scrolls to (child of the column), until
+    /// someone scrolls or clicks themselves. It is requested again on every
+    /// draw: the originals only grow once Blitz has drawn them, and before
+    /// that one could not scroll far enough.
     scroll_target: Option<usize>,
-    /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
-    /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
-    /// der Eingang doppelt so spät da (gemessen in
+    /// "Gesendet" waits for the end of the first inbox sync. Both share one
+    /// IMAP connection; if "Gesendet" went first, the inbox would arrive
+    /// twice as late (measured in
     /// `mail-core/tests/sent_against_greenmail.rs`).
     sent_due: bool,
-    /// Die gefalteten Fassungen als Dokument für die schlichte Ansicht, je
-    /// Nachricht: ohne Verlauf, ohne Verlauf und Signatur. Einmal beim
-    /// Eintreffen zerlegt, nicht bei jedem Zeichnen.
+    /// The folded versions as a document for the plain view, per message:
+    /// without history, without history and signature. Broken down once on
+    /// arrival, not on every draw.
     folded: HashMap<String, (Option<MailDocument>, Option<MailDocument>)>,
-    /// Geladene Bilder, je Nachricht und Quelle.
+    /// Loaded images, per message and source.
     images: HashMap<(String, String), Arc<Image>>,
-    /// Nachrichten, deren externe Bilder laden dürfen: angeklickt, oder
-    /// der Absender ist freigegeben.
+    /// Messages whose remote images may load: clicked, or the sender is
+    /// allowed.
     remote_images: HashSet<String>,
-    /// Absender, deren Bilder ohne Nachfrage laden (`remote_content.rs`).
+    /// Senders whose images load without asking (`remote_content.rs`).
     remote_content_permissions: remote_content::RemoteContentPermissions,
-    /// Ein angeklickter Verweis, der auf Bestätigung wartet.
+    /// A clicked link waiting for confirmation.
     link_question: Option<link::Prompt>,
-    /// Die Originalansicht, in der gerade Text markiert ist.
+    /// The original view in which text is currently selected.
     selection_original: Option<String>,
-    /// Ein Mausdruck in einer Originalansicht, solange er hält.
+    /// A mouse press in an original view, as long as it lasts.
     drag: Option<text_selection::Drag>,
-    /// Das Ziel des Verweises unter dem Mauszeiger, unten eingeblendet.
+    /// The target of the link under the mouse pointer, shown at the bottom.
     pointer_target: Option<String>,
-    /// HTML-Mails in der Originalansicht (Blitz, so wie der Absender sie
-    /// gemeint hat). Aus: die schlichte Ansicht aus dem flachen Dokument.
+    /// HTML mails in the original view (Blitz, as the sender meant them).
+    /// Off: the plain view from the flat document.
     original_view: bool,
-    /// Zeichnet die Originalansicht auf einem eigenen Faden.
+    /// Draws the original view on its own thread.
     painter: mail_html::Renderer,
-    /// Gezeichnete Originalansichten, je Nachricht.
+    /// Drawn original views, per message.
     originals: HashMap<String, Original>,
     loading: bool,
     fields: Fields,
-    /// Der Signaturteil der Einstellungen (#11448).
+    /// The signature part of the settings (#11448).
     signature_form: signature::SignatureForm,
     signatures: signature::Signatures,
-    /// Offen, wenn die Einstellungen gezeigt werden. Sie ersetzen dann
-    /// Gesprächsliste und Lesespalte.
+    /// Open when the settings are shown. They then replace the conversation
+    /// list and the reading column.
     settings: Option<Settings>,
     hint: Option<String>,
-    /// Hell, Dunkel oder wie das System.
+    /// Light, dark or like the system.
     color_mode: ColorMode,
     color_scheme: ColorScheme,
-    /// Die Schrift für Mails ohne Schriftangabe (`mail_font.rs`).
+    /// The font for mails without a font of their own (`mail_font.rs`).
     mail_font: mail_html::DefaultFont,
-    /// Die Breiten von Ordnerleiste und Liste (`pane_widths.rs`), dazu die
-    /// Fensterbreite, die `render` zuletzt gemessen hat, und ob gerade
-    /// eine Trennlinie gezogen wird.
+    /// The widths of the folder sidebar and the list (`pane_widths.rs`),
+    /// plus the window width `render` last measured, and whether a divider
+    /// is being dragged right now.
     pane_widths: pane_widths::PaneWidths,
     window_width: f32,
     drags: bool,
-    /// Die Schriftauswahl der Einstellungen, angelegt beim ersten Öffnen
-    /// (die Liste der Schriften braucht einen Suchlauf), samt Abo.
+    /// The font choice of the settings, created on first opening (the list
+    /// of fonts needs a scan), with its subscription.
     font_choice: Option<(Entity<mail_font::FontChoice>, Subscription)>,
-    /// Systembenachrichtigung bei neuer Post, an oder aus.
+    /// System notification for new mail, on or off.
     notifications: notification::Notifications,
-    /// Der Postfachassistent: Einstellungsseite und was der Kern über
-    /// Quelle und Einwilligungen gesagt hat (`assistant_settings.rs`).
+    /// The mailbox assistant: settings page and what the core said about
+    /// source and consents (`assistant_settings.rs`).
     assistant: assistant_settings::AssistantSettings,
-    /// „Zusammenfassen“ je Gespräch, nur im Arbeitsspeicher (`assistant.rs`).
+    /// "Zusammenfassen" per conversation, only in memory (`assistant.rs`).
     summaries: assistant::Summaries,
-    /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
-    /// Klick (`notification.rs`).
+    /// New mail that is about to notify, and shown notifications for the
+    /// click (`notification.rs`).
     mail_notifications: notification::MailNotifications,
-    /// Die Uhr, nach der wartende Post sich meldet.
+    /// The timer after which waiting mail notifies.
     _notify_timer: Option<Task<()>>,
-    /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
-    /// „Wie das System“.
+    /// Listens to the window's appearance — only takes effect with
+    /// "Wie das System".
     _appearance: Subscription,
-    /// Hält das gewählte Konto frisch, ohne Klick (Klingel und Takt im
-    /// Kern). Wird ersetzt, wenn ein anderes Konto gewählt wird; die alte
-    /// endet dabei von selbst.
+    /// Keeps the selected account fresh without a click (bell and tick in
+    /// the core). Replaced when another account is selected; the old one
+    /// ends by itself then.
     watching: Option<Arc<mail_core::Watch>>,
-    /// Filter und Sortierung der Gesprächsliste (`list_options.rs`).
+    /// Filter and sorting of the conversation list (`list_options.rs`).
     list_options: list_options::ListOptions,
-    /// Bildlauf der Gesprächsliste. Gemerkt, damit neue Post oben die
-    /// Zeilen, die man gerade ansieht, nicht wegschiebt.
+    /// Scrolling of the conversation list. Saved so that new mail at the top
+    /// does not push away the rows one is looking at.
     list_scroll: UniformListScrollHandle,
-    /// Kommt das Fenster wieder nach vorn, wird sofort abgeglichen statt
-    /// auf den nächsten Takt zu warten.
+    /// When the window comes to the front again, it syncs at once instead of
+    /// waiting for the next tick.
     _window_active: Subscription,
-    /// Zählt, wie oft das offene Gespräch gelesen oder eine Gelesen-Flagge
-    /// gesetzt wurde. Eine Antwort des Kerns, die zu einem älteren Stand
-    /// gehört, darf den neueren nicht überschreiben.
+    /// Counts how often the open conversation was read or a seen flag was
+    /// set. An answer from the core that belongs to an older state must not
+    /// overwrite the newer one.
     thread_state: u64,
-    /// Während das Gespräch noch lud, kam Post in seinen Ordner: danach
-    /// einmal nachladen.
+    /// While the conversation was still loading, mail came into its folder:
+    /// reload once afterwards.
     thread_again: bool,
-    /// Bildlauf der Trefferliste, aus demselben Grund gemerkt wie
+    /// Scrolling of the hit list, saved for the same reason as
     /// `list_scroll`.
     hits_scroll: UniformListScrollHandle,
-    /// Das Suchfeld über der Gesprächsliste.
+    /// The search field above the conversation list.
     search_field: Entity<InputState>,
-    /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
-    /// Treffer statt des Ordners.
+    /// Set as long as something is in the search field: then the list shows
+    /// hits instead of the folder.
     search_result: Option<SearchResult>,
-    /// Die Eingabe, nach der gerade beim Server gesucht wird — solange
-    /// gesetzt, steht statt des Knopfs „Suche auf dem Server …“ da.
+    /// The input currently being searched for on the server — while set,
+    /// it stands in place of the button "Suche auf dem Server …".
     server_search: Option<String>,
-    /// Der Ordner, aus dem das offene Gespräch stammt. Meist der gewählte;
-    /// ein Suchtreffer kann aus jedem Ordner des Kontos kommen.
+    /// The folder the open conversation comes from. Usually the selected
+    /// one; a search hit can come from any folder of the account.
     thread_folder: Option<String>,
-    /// Der Fokus des Fensters selbst, damit Strg+F, „/“ und Esc auch
-    /// ankommen, wenn kein Feld den Fokus hat.
+    /// The focus of the window itself, so that Ctrl+F, "/" and Esc also
+    /// arrive when no field has the focus.
     focus_handle: FocusHandle,
     _search: Subscription,
-    /// Auswahl, Ziehen, Rückgängig, Schlummern (`drag.rs`).
+    /// Selection, dragging, undo, snooze (`drag.rs`).
     filing: drag::Drag,
 }
 
@@ -1360,9 +1355,8 @@ impl Mailbox {
             Arc::new(ChannelListener(notifications_in)),
         );
 
-        // Ohne Kern gibt es keine App — aber ein Fenster mit der Begründung
-        // ist besser als ein Absturz beim Start, bei dem niemand die Meldung
-        // sieht.
+        // Without a core there is no app — but a window with the reason is
+        // better than a crash at startup where nobody sees the notice.
         let (core, hint) = match core {
             Ok(core) => {
                 #[cfg(feature = "test-support")]
@@ -1382,8 +1376,8 @@ impl Mailbox {
         let search = cx.subscribe_in(&search_field, window, |this, _field, event, window, cx| {
             match event {
                 InputEvent::Change => this.run_search(window, cx),
-                // Enter heisst: auch beim Server. Nur dann, nicht je Taste —
-                // bei IMAP ist das ein Befehl je Ordner.
+                // Enter means: on the server too. Only then, not per key —
+                // with IMAP that is one command per folder.
                 InputEvent::PressEnter { .. } => this.search_on_server(window, cx),
                 _ => {}
             }
@@ -1449,11 +1443,12 @@ impl Mailbox {
             mail_notifications: Default::default(),
             _notify_timer: None,
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
-                // Das Fenster meldet sich auch ohne echten Wechsel (beim
-                // Start mehrmals). Neu gefärbt wird nur, wenn sich etwas ändert.
+                // The window reports even without a real change (several
+                // times at startup). Colors are only redone when something
+                // changes.
                 let mode = this.color_mode.resolved(window.appearance());
                 if this.color_mode == ColorMode::System && cx.theme().mode != mode {
-                    tracing::info!(?mode, "System wechselt die Darstellung");
+                    tracing::info!(?mode, "system changes the appearance");
                     this.color_scheme.apply(mode, cx);
                 }
             }),
@@ -1461,9 +1456,9 @@ impl Mailbox {
             list_scroll: UniformListScrollHandle::new(),
             _window_active: cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    // Wer hinsieht, sieht die neue Post in der Liste.
+                    // Whoever looks sees the new mail in the list.
                     this.mail_notifications.discard();
-                    // Was ohne Netz nicht kam, noch einmal versuchen.
+                    // Try again what did not come without network.
                     this.load_other_accounts(window, cx);
                 }
                 if window.is_window_active()
@@ -1492,8 +1487,8 @@ impl Mailbox {
         });
         mailbox.listen_for_notifications(notices, window, cx);
         Self::answer_notification(window, cx);
-        // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
-        // unter Linux das verlässlichere (gpui-kit #104).
+        // At startup there was no window yet; on Linux its appearance is
+        // the more reliable one (gpui-kit #104).
         if mailbox.color_mode == ColorMode::System {
             let mode = mailbox.color_mode.resolved(window.appearance());
             mailbox.color_scheme.apply(mode, cx);
@@ -1503,13 +1498,14 @@ impl Mailbox {
         mailbox
     }
 
-    /// Trägt im Hintergrund in den Suchindex nach, was dort fehlt — auf
-    /// Geräten mit Bestand von vor dem Index einmal alles, sonst nichts.
+    /// Fills in, in the background, what is missing from the search index —
+    /// on devices with mail from before the index everything once, otherwise
+    /// nothing.
     ///
-    /// Stapelweise, jeder Stapel für sich festgeschrieben: Wird die App
-    /// mittendrin beendet, macht der nächste Start beim Rest weiter. Die
-    /// Oberfläche wartet nicht darauf; was noch fehlt, findet die Suche bis
-    /// dahin nur über Betreff und Absender.
+    /// In batches, each batch committed on its own: if the app is quit
+    /// midway, the next start continues with the rest. The UI does not wait
+    /// for it; until then the search finds what is still missing only by
+    /// subject and sender.
     fn rebuild_search(&self) {
         let Some(core) = self.core.clone() else {
             return;
@@ -1522,28 +1518,28 @@ impl Mailbox {
                     Ok(0) => break,
                     Ok(count) => total += u64::from(count),
                     Err(error) => {
-                        tracing::warn!(%error, "Suchindex: Nachbau abgebrochen");
+                        tracing::warn!(%error, "search index: rebuild aborted");
                         return;
                     }
                 }
-                // Zwischen zwei Stapeln die Datenbank freigeben — Liste und
-                // Lesen sollen nicht hinter dem Nachbau anstehen.
+                // Free the database between two batches — the list and
+                // reading should not queue behind the rebuild.
                 tokio::task::yield_now().await;
             }
             if total > 0 {
                 tracing::info!(
                     count = total,
                     ms = begin.elapsed().as_millis() as u64,
-                    "Suchindex nachgetragen"
+                    "search index filled in"
                 );
             }
         });
     }
 
-    /// Sucht, was im Suchfeld steht, im gewählten Konto. Bei jedem
-    /// Tastendruck — die Suche im eigenen Bestand braucht Millisekunden.
-    /// Antworten kommen in beliebiger Reihenfolge zurück; es zählt nur die,
-    /// die zur jetzigen Eingabe passt.
+    /// Searches the selected account for what is in the search field. On
+    /// every keystroke — searching the local store takes milliseconds.
+    /// Answers come back in any order; only the one that matches the current
+    /// input counts.
     fn run_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.search_field.read(cx).value().to_string();
         let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
@@ -1560,15 +1556,15 @@ impl Mailbox {
             async move { core.search(account, input, SEARCH_HITS).await },
             |this, result, _window, cx| match result {
                 Ok(result) => {
-                    // Die Antwort des Servers auf dieselbe Eingabe ist schon
-                    // da: Die lokale weiss weniger.
+                    // The server's answer to the same input is already
+                    // there: the local one knows less.
                     let already_on_server = this.search_result.as_ref().is_some_and(|existing| {
                         !existing.local_only && existing.query == result.query
                     });
                     if !already_on_server
                         && this.search_field.read(cx).value().as_ref() == result.query.as_str()
                     {
-                        // Eine andere Eingabe ist eine andere Liste: von oben.
+                        // A different input is a different list: from the top.
                         this.hits_scroll
                             .0
                             .borrow()
@@ -1579,16 +1575,16 @@ impl Mailbox {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "Suche fehlgeschlagen");
+                    tracing::warn!(%error, "search failed");
                     this.hint = Some(error.to_string());
                 }
             },
         );
     }
 
-    /// „Auch auf dem Server suchen“: findet, was hier nicht liegt, und legt
-    /// es ab. Die Antwort kommt über dieselbe Trefferliste; sie gilt nur,
-    /// wenn im Feld noch dasselbe steht.
+    /// "Auch auf dem Server suchen": finds what is not stored here, and
+    /// stores it. The answer comes through the same hit list; it only counts
+    /// if the field still holds the same input.
     fn search_on_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.search_field.read(cx).value().to_string();
         let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
@@ -1616,7 +1612,7 @@ impl Mailbox {
                             tracing::info!(
                                 hits = result.hits.len(),
                                 not_searched = result.not_searched_folders.len(),
-                                "Suche auf dem Server"
+                                "search on the server"
                             );
                             let old_result = this
                                 .search_result
@@ -1629,7 +1625,7 @@ impl Mailbox {
                         }
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Suche auf dem Server fehlgeschlagen");
+                        tracing::warn!(%error, "search on the server failed");
                         this.server_search = None;
                         this.hint = Some(format!("Suche auf dem Server: {error}"));
                     }
@@ -1639,10 +1635,9 @@ impl Mailbox {
         );
     }
 
-    /// Dieselbe Suche still noch einmal, weil sich der Bestand geändert hat.
-    /// Neue Treffer kommen nach ihrem Datum dazu, verschwundene fallen raus,
-    /// die übrigen bleiben, wo sie stehen — und was man gerade ansieht,
-    /// rutscht nicht weg.
+    /// The same search again, quietly, because the stored mail has changed.
+    /// New hits are added by their date, vanished ones drop out, the others
+    /// stay where they are — and what one is looking at does not slide away.
     fn reload_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(account), Some(query)) = (
             self.core.clone(),
@@ -1662,11 +1657,11 @@ impl Mailbox {
                 let mut new = match result {
                     Ok(new) => new,
                     Err(error) => {
-                        tracing::warn!(%error, "Suche nicht nachgezogen");
+                        tracing::warn!(%error, "search not caught up");
                         return;
                     }
                 };
-                // Inzwischen weitergetippt, Suche zu oder anderes Konto?
+                // Typed on meanwhile, search closed or another account?
                 if this.selected_account.as_deref() != Some(asked.as_str())
                     || this.search_field.read(cx).value().as_ref() != new.query.as_str()
                 {
@@ -1675,9 +1670,9 @@ impl Mailbox {
                 let Some(old_result) = this.search_result.take() else {
                     return;
                 };
-                // War schon beim Server gesucht, bleibt das so: Die Funde,
-                // die der eigene Index nicht trifft (Teilwort, Körper fehlt),
-                // fielen sonst beim nächsten Abgleich wieder heraus.
+                // If the server was already searched, it stays that way: the
+                // finds the local index does not match (partial word, body
+                // missing) would otherwise drop out again at the next sync.
                 if !old_result.local_only {
                     let missing: Vec<SearchHit> = old_result
                         .hits
@@ -1690,7 +1685,7 @@ impl Mailbox {
                     new.not_searched_folders = old_result.not_searched_folders.clone();
                 }
                 new.hits = merge_hits(&old_result.hits, new.hits);
-                tracing::info!(count = new.hits.len(), "Suche nachgezogen");
+                tracing::info!(count = new.hits.len(), "search caught up");
                 this.hits_without_shifting(&old_result.hits, &new.hits);
                 this.search_result = Some(new);
                 cx.notify();
@@ -1698,8 +1693,8 @@ impl Mailbox {
         );
     }
 
-    /// Hält den obersten sichtbaren Treffer an seiner Stelle auf dem Schirm.
-    /// Ganz oben bleibt es oben, wie in der Gesprächsliste.
+    /// Keeps the topmost visible hit at its position on the screen. At the
+    /// very top it stays at the top, as in the conversation list.
     fn hits_without_shifting(&self, old_result: &[SearchHit], new: &[SearchHit]) {
         let status = self.hits_scroll.0.borrow();
         let offset = status.base_handle.offset();
@@ -1718,7 +1713,7 @@ impl Mailbox {
         }
     }
 
-    /// Strg+F oder „/“: ins Suchfeld, vorhandenen Text markiert.
+    /// Ctrl+F or "/": into the search field, existing text selected.
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() || self.compose.is_some() {
             return;
@@ -1729,9 +1724,9 @@ impl Mailbox {
         });
     }
 
-    /// Esc: Suchfeld leeren, zurück zur Liste des gewählten Ordners. Ein
-    /// Gespräch aus einem anderen Ordner schliesst mit — es gehört nicht zu
-    /// der Liste, die jetzt wieder dasteht.
+    /// Esc: clear the search field, back to the list of the selected folder.
+    /// A conversation from another folder closes too — it does not belong to
+    /// the list that is now back.
     fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_result.is_none() && self.search_field.read(cx).value().is_empty() {
             return;
@@ -1746,8 +1741,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// An oder aus, sofort und für das nächste Mal. Wie bei der Darstellung:
-    /// Geht das Speichern nicht, gilt die Wahl bis zum Beenden.
+    /// On or off, at once and for next time. As with the appearance: if
+    /// saving fails, the choice applies until the app quits.
     fn choose_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
         self.notifications = notification::Notifications { on };
         if !on {
@@ -1757,7 +1752,7 @@ impl Mailbox {
             .notifications
             .save_to(&notification::Notifications::file(&data_dir()))
         {
-            tracing::warn!(%error, "Benachrichtigungen nicht gespeichert");
+            tracing::warn!(%error, "notifications not saved");
             self.hint = Some(format!(
                 "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}"
             ));
@@ -1765,10 +1760,10 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Neue Post meldet sich als Systembenachrichtigung — nur wenn das
-    /// Fenster nicht vorn ist (sonst sieht man sie in der Liste) und nur,
-    /// wenn es in den Einstellungen an ist. Sie wartet kurz, damit ein Schub
-    /// eine Meldung wird (`notification::COLLECT`).
+    /// New mail shows up as a system notification — only when the window is
+    /// not in front (otherwise one sees it in the list) and only when it is
+    /// on in the settings. It waits briefly, so that a burst becomes one
+    /// notification (`notification::COLLECT`).
     fn new_mail(
         &mut self,
         account_id: String,
@@ -1793,8 +1788,8 @@ impl Mailbox {
         }
     }
 
-    /// Die Uhr ist abgelaufen: je Konto eine Meldung. Kam das Fenster
-    /// inzwischen nach vorn, hat `discard` die Warteschlange schon geleert.
+    /// The timer has run out: one notification per account. If the window
+    /// came to the front meanwhile, `discard` has already emptied the queue.
     fn notify_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._notify_timer = None;
         if !self.notifications.on || window.is_window_active() {
@@ -1813,7 +1808,7 @@ impl Mailbox {
             let (heading, text) = notification::notice(account.as_deref(), &notified.messages);
             tracing::info!(
                 count = notified.messages.len(),
-                "Systembenachrichtigung: neue Post"
+                "system notification: new mail"
             );
             cx.show_system_notification(SystemNotification {
                 tag: id.into(),
@@ -1824,10 +1819,10 @@ impl Mailbox {
         }
     }
 
-    /// Ein Klick auf die Benachrichtigung öffnet, worum es ging: bei einer
-    /// Nachricht das Gespräch, bei mehreren den Eingang — und bittet, das
-    /// Fenster nach vorn zu holen. Ob der Compositor das ohne frische
-    /// Eingabe im Fenster erlaubt, entscheidet er (siehe GPUI `activate`).
+    /// A click on the notification opens what it was about: for one message
+    /// the conversation, for several the inbox — and asks to bring the
+    /// window to the front. Whether the compositor allows that without fresh
+    /// input in the window is its decision (see GPUI `activate`).
     fn answer_notification(window: &mut Window, cx: &mut Context<Self>) {
         let itself = cx.weak_entity();
         let window_handle = window.window_handle();
@@ -1844,18 +1839,15 @@ impl Mailbox {
 
     fn notification_clicked(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(notified) = self.mail_notifications.clicked(id) else {
-            tracing::info!(%id, "Benachrichtigung angeklickt, aber nicht mehr bekannt");
+            tracing::info!(%id, "notification clicked, but no longer known");
             return;
         };
-        tracing::info!(
-            count = notified.messages.len(),
-            "Benachrichtigung angeklickt"
-        );
+        tracing::info!(count = notified.messages.len(), "notification clicked");
         if self.settings.is_some() {
             self.close_settings(cx);
         }
         if self.selected_account.as_deref() != Some(notified.account_id.as_str()) {
-            // Ein anderes Konto: Wählen öffnet dessen Eingang.
+            // Another account: selecting it opens its inbox.
             self.collapse_account(&notified.account_id, true, window, cx);
             return self.choose_account(notified.account_id, window, cx);
         }
@@ -1869,15 +1861,15 @@ impl Mailbox {
         }
     }
 
-    /// Die Wahl aus den Einstellungen: sofort anwenden, dann merken. Kann
-    /// sie nicht gespeichert werden, gilt sie trotzdem bis zum Beenden —
-    /// und der Hinweis sagt, dass sie danach weg ist.
+    /// The choice from the settings: apply at once, then save. If it cannot
+    /// be saved, it still applies until the app quits — and the hint says
+    /// that it is gone afterwards.
     fn choose_color_mode(&mut self, mode: ColorMode, window: &mut Window, cx: &mut Context<Self>) {
         self.color_mode = mode;
         self.color_scheme
             .apply(mode.resolved(window.appearance()), cx);
         if let Err(error) = mode.save() {
-            tracing::warn!(%error, "Darstellung nicht gespeichert");
+            tracing::warn!(%error, "appearance not saved");
             self.hint = Some(format!(
                 "Darstellung gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
@@ -1901,8 +1893,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Das Farbschema aus den Einstellungen (#11628), wie die Darstellung:
-    /// sofort anwenden, dann merken.
+    /// The color scheme from the settings (#11628), like the appearance:
+    /// apply at once, then save.
     fn choose_color_scheme(
         &mut self,
         schema: ColorScheme,
@@ -1912,7 +1904,7 @@ impl Mailbox {
         self.color_scheme = schema;
         schema.apply(self.color_mode.resolved(window.appearance()), cx);
         if let Err(error) = schema.save_to(&ColorScheme::file(&data_dir())) {
-            tracing::warn!(%error, "Farbschema nicht gespeichert");
+            tracing::warn!(%error, "color scheme not saved");
             self.hint = Some(format!(
                 "Farbschema gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
@@ -1920,8 +1912,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Die Schriftwahl aus den Einstellungen (#11585): sofort anwenden — die
-    /// offenen Originale werden neu angefordert —, dann merken.
+    /// The font choice from the settings (#11585): apply at once — the open
+    /// originals are requested again —, then save.
     fn choose_mail_font(&mut self, default: mail_html::DefaultFont, cx: &mut Context<Self>) {
         if self.mail_font == default {
             return;
@@ -1931,7 +1923,7 @@ impl Mailbox {
             original.requested = Default::default();
         }
         if let Err(error) = mail_font::save_to(&self.mail_font, &mail_font::file(&data_dir())) {
-            tracing::warn!(%error, "Mailschrift nicht gespeichert");
+            tracing::warn!(%error, "mail font not saved");
             self.hint = Some(format!(
                 "Schrift gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
@@ -1955,10 +1947,9 @@ impl Mailbox {
         self.font_choice = Some((selection, subscription));
     }
 
-    /// Liest die Ereignisse des Kerns im Faden der Oberfläche. Kommen mehrere
-    /// auf einmal (der Beobachter gleicht oft mehrere Ordner hintereinander
-    /// ab), werden sie zusammen behandelt — eine Liste liest man einmal neu,
-    /// nicht fünfmal.
+    /// Reads the core's events on the UI thread. If several come at once
+    /// (the watcher often syncs several folders in a row), they are handled
+    /// together — a list is read again once, not five times.
     fn listen_for_notifications(
         &mut self,
         mut notices: tokio::sync::mpsc::UnboundedReceiver<Event>,
@@ -1982,11 +1973,10 @@ impl Mailbox {
         .detach();
     }
 
-    /// Hat ein Abgleich etwas verändert — gleich ob vom Beobachter oder vom
-    /// eigenen Ordnerwechsel —, ziehen Zähler, Liste, das offene Gespräch
-    /// und eine offene Suche nach. Ohne Änderung
-    /// passiert nichts: Der Takt läuft jede Minute, und eine Liste, die jede
-    /// Minute neu gesetzt wird, flackert.
+    /// If a sync changed something — whether from the watcher or from our
+    /// own folder switch —, the counts, the list, the open conversation and
+    /// an open search catch up. Without a change nothing happens: the tick
+    /// runs every minute, and a list that is reset every minute flickers.
     fn core_reports(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
         let mut counter: Vec<String> = Vec::new();
         let mut list = false;
@@ -2049,9 +2039,9 @@ impl Mailbox {
         }
     }
 
-    /// Ein Abgleich bringt nur Kopfzeilen. Passt eine neue Mail allein über
-    /// ihren Text zur offenen Suche, findet sie sich erst, wenn der Text da
-    /// ist — also holen und dann noch einmal suchen.
+    /// A sync only brings headers. If a new mail matches the open search
+    /// only through its text, it is only found once the text is there — so
+    /// fetch it and then search again.
     fn fetch_texts_for_search(
         &mut self,
         folder: Vec<String>,
@@ -2069,7 +2059,7 @@ impl Mailbox {
                 for folder_id in folder {
                     match core.preload(folder_id, PRELOAD).await {
                         Ok(count) => fetched += count,
-                        Err(error) => tracing::warn!(%error, "Vorladen fehlgeschlagen"),
+                        Err(error) => tracing::warn!(%error, "preload failed"),
                     }
                 }
                 fetched
@@ -2082,13 +2072,13 @@ impl Mailbox {
         );
     }
 
-    /// Das offene Gespräch still nachziehen. Neue Nachrichten kommen
-    /// zugeklappt und ungelesen dazu; nichts wird dabei als gelesen gesetzt.
-    /// Was schon dasteht, bleibt unangetastet — aufgeklappte Karten,
-    /// Zitate, Bilder, Originalansicht, Bildlauf.
+    /// Quietly catch up the open conversation. New messages are added
+    /// collapsed and unread; nothing is set as seen along the way. What is
+    /// already there stays untouched — expanded cards, quotes, images,
+    /// original view, scrolling.
     fn reload_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Lädt es noch, war dessen Anfrage vielleicht schon vor der neuen
-        // Post durch: danach noch einmal.
+        // If it is still loading, its request may have gone through before
+        // the new mail: once more afterwards.
         if self.thread_loading {
             self.thread_again = true;
             return;
@@ -2104,8 +2094,8 @@ impl Mailbox {
             cx,
             async move { core.thread(folder_id, thread_id).await },
             move |this, result, window, cx| {
-                // Inzwischen geschlossen, ein anderes Gespräch, eine neuere Anfrage oder
-                // eine gesetzte Flagge (die fragt selbst noch einmal).
+                // Closed meanwhile, another conversation, a newer request or
+                // a flag set (that one asks again itself).
                 let is_open = this
                     .thread_reference()
                     .map(|(_, folder_id, thread_id)| (folder_id, thread_id));
@@ -2115,7 +2105,7 @@ impl Mailbox {
                 let fresh = match result {
                     Ok(fresh) => fresh,
                     Err(error) => {
-                        tracing::warn!(%error, "Gespräch nicht nachgezogen");
+                        tracing::warn!(%error, "conversation not caught up");
                         return;
                     }
                 };
@@ -2125,7 +2115,7 @@ impl Mailbox {
                     .map(|message| (message.id.clone(), message.quote_fold.clone()))
                     .collect();
                 let new_items = catch_up_messages(&mut this.messages, fresh);
-                // Hat sich eine Faltung geändert, zeichnet ihr Original neu.
+                // If a fold has changed, its original is redrawn.
                 let changed: Vec<String> = this
                     .messages
                     .iter()
@@ -2141,7 +2131,7 @@ impl Mailbox {
                 }
                 this.folded = folded_documents(&this.messages);
                 if !new_items.is_empty() {
-                    tracing::info!(count = new_items.len(), "Gespräch nachgezogen");
+                    tracing::info!(count = new_items.len(), "conversation caught up");
                 }
                 this.load_inline_images(&new_items, window, cx);
                 this.fetch_image_state(window, cx);
@@ -2150,8 +2140,8 @@ impl Mailbox {
         );
     }
 
-    /// Inline-Bilder stecken in der Mail selbst und verraten niemandem
-    /// etwas: Die werden gleich geholt.
+    /// Inline images are inside the mail itself and give nothing away to
+    /// anyone: they are fetched right away.
     fn load_inline_images(
         &mut self,
         message_ids: &[String],
@@ -2174,14 +2164,14 @@ impl Mailbox {
         }
     }
 
-    /// Die Gesprächsliste still aus dem Bestand neu lesen: kein „lädt…",
-    /// keine geleerte Liste. Die Zeilen werden getauscht, die Liste bleibt
-    /// dieselbe — Auswahl (über die Kennung) und Bildlaufstelle bleiben.
+    /// Quietly read the conversation list again from the store: no
+    /// "lädt…", no emptied list. The rows are swapped, the list stays the
+    /// same — selection (by id) and scroll position stay.
     fn reload_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(folder)) = (self.core.clone(), self.selected_folder.clone()) else {
             return;
         };
-        // Läuft gerade ein Ordnerwechsel, liest der die Liste ohnehin.
+        // If a folder switch is running, it reads the list anyway.
         if self.loading {
             return;
         }
@@ -2201,20 +2191,21 @@ impl Mailbox {
                 }
                 match list {
                     Ok(list) => {
-                        tracing::info!(count = list.page.rows.len(), "Gesprächsliste nachgezogen");
+                        tracing::info!(count = list.page.rows.len(), "conversation list caught up");
                         this.insert_on_top_without_shifting(&list.page.rows);
                         this.adopt_list(list);
                         cx.notify();
                     }
-                    Err(error) => tracing::warn!(%error, "Liste nicht nachgezogen"),
+                    Err(error) => tracing::warn!(%error, "list not caught up"),
                 }
             },
         );
     }
 
-    /// Kommen oben Zeilen dazu, während weiter unten gelesen wird, rückt der
-    /// Bildlauf um genau diese Zeilen nach: Was man ansah, bleibt stehen.
-    /// Ganz oben bleibt es oben — dort will man die neue Post sehen.
+    /// If rows are added at the top while one reads further down, the
+    /// scrolling moves by exactly those rows: what one was looking at stays.
+    /// At the very top it stays at the top — there one wants to see the new
+    /// mail.
     fn insert_on_top_without_shifting(&self, new: &[ThreadSummary]) {
         let Some(first_old) = self.threads.first() else {
             return;
@@ -2233,12 +2224,11 @@ impl Mailbox {
             .set_offset(point(offset.x, offset.y - px(LINE_HEIGHT) * also as f32));
     }
 
-    /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
-    /// Oberfläche zurück.
+    /// Sends work to the core and brings the result back to the UI thread.
     ///
-    /// Die Arbeit läuft auf der tokio-Laufzeit, das Abwarten in GPUI. Ist das
-    /// Fenster inzwischen zu, verfällt das Ergebnis still — es gibt niemanden
-    /// mehr, dem man es zeigen könnte.
+    /// The work runs on the tokio runtime, the waiting in GPUI. If the window
+    /// has been closed meanwhile, the result quietly lapses — there is nobody
+    /// left to show it to.
     fn in_core<T, F>(
         &self,
         window: &mut Window,
@@ -2255,10 +2245,10 @@ impl Mailbox {
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(value) => done(this, value, window, cx),
-                    // Eine Panik im Kern bringt nicht das Fenster um — sie
-                    // wird gezeigt wie jeder andere Fehler.
+                    // A panic in the core does not kill the window — it is
+                    // shown like any other error.
                     Err(error) => {
-                        tracing::error!(%error, "Kernaufgabe abgebrochen");
+                        tracing::error!(%error, "core task aborted");
                         this.hint = Some(format!("Interner Fehler: {error}"));
                         this.loading = false;
                         this.thread_loading = false;
@@ -2292,16 +2282,15 @@ impl Mailbox {
                     if let Some(id) = only {
                         this.choose_account(id, window, cx);
                     }
-                    // Ohne Konto gibt es nichts anderes zu tun.
+                    // Without an account there is nothing else to do.
                     if none && this.settings.is_none() {
                         this.open_settings(None, window, cx);
                     }
                     this.sync_other_accounts(window, cx);
                     this.assistant_load(window, cx);
                 }
-                // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
-                // die bei einem Fehlschlag leer bleibt, sieht aus wie ein
-                // Postfach ohne Post.
+                // Errors are shown, not swallowed. A UI that stays empty on a
+                // failure looks like a mailbox without mail.
                 Err(reason) => this.hint = Some(reason),
             },
         );
@@ -2311,7 +2300,7 @@ impl Mailbox {
         self.choose_account_with(id, None, window, cx)
     }
 
-    /// Wählt ein Konto und öffnet `target`, ohne Angabe den Eingang.
+    /// Selects an account and opens `target`, or the inbox if none is given.
     fn choose_account_with(
         &mut self,
         id: String,
@@ -2325,8 +2314,8 @@ impl Mailbox {
         self.show_account(&id);
         self.folders_aside();
         if self.selected_account.as_ref() != Some(&id) {
-            // Die Ordner des alten Kontos können sichtbar bleiben; keiner
-            // davon ist jetzt noch der offene.
+            // The folders of the old account may stay visible; none of them
+            // is the open one any more.
             self.selected_folder =
                 sidebar_collapse::to_open(self.folders_of(&id), target.as_deref());
             self.threads.clear();
@@ -2335,11 +2324,11 @@ impl Mailbox {
         self.selected_account = Some(id.clone());
         let before = self.selected_folder.clone();
         let asked = id.clone();
-        // Treffer aus dem vorigen Konto gehören nicht zum neuen.
+        // Hits from the previous account do not belong to the new one.
         self.end_search(window, cx);
-        // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
-        // langsame Leitung braucht Sekunden, und eine Oberfläche, die dabei
-        // unverändert aussieht, wirkt kaputt.
+        // Make it visible THAT something is running. A folder list over a
+        // slow line takes seconds, and a UI that looks unchanged meanwhile
+        // seems broken.
         self.loading = true;
         self.hint = None;
         cx.notify();
@@ -2349,8 +2338,8 @@ impl Mailbox {
             cx,
             async move { core.folders(id).await.map_err(|error| error.to_string()) },
             move |this, result, window, cx| match result {
-                // Inzwischen ein anderes Konto gewählt: Die Liste gehört in
-                // die Seitenleiste, öffnen darf sie nichts mehr.
+                // Another account selected meanwhile: the list belongs in the
+                // sidebar, it may not open anything any more.
                 _ if this.selected_account.as_ref() != Some(&asked) => {
                     if let Ok(folder) = result {
                         this.other_accounts
@@ -2358,11 +2347,10 @@ impl Mailbox {
                     }
                 }
                 Ok(folder) => {
-                    tracing::info!(count = folder.len(), "Ordnerliste da");
-                    // Den Eingang gleich öffnen. Niemand startet ein
-                    // Mailprogramm, um danach den Eingang anzuklicken. Hat
-                    // während des Ladens jemand selbst einen Ordner geöffnet,
-                    // bleibt es dabei.
+                    tracing::info!(count = folder.len(), "folder list arrived");
+                    // Open the inbox right away. Nobody starts a mail program
+                    // to click the inbox afterwards. If someone opened a
+                    // folder themselves while loading, that stays.
                     let opened_by_itself = this.selected_folder != before;
                     let open = (!opened_by_itself)
                         .then(|| sidebar_collapse::to_open(&folder, target.as_deref()))
@@ -2381,7 +2369,7 @@ impl Mailbox {
                     this.watch(window, cx);
                 }
                 Err(reason) => {
-                    tracing::warn!(%reason, "Ordnerliste fehlgeschlagen");
+                    tracing::warn!(%reason, "folder list failed");
                     this.loading = false;
                     this.hint = Some(reason);
                 }
@@ -2389,10 +2377,10 @@ impl Mailbox {
         );
     }
 
-    /// „Gesendet“ einmal im Hintergrund abgleichen: Daraus kommen die
-    /// eigenen Antworten eines Gesprächs. Danach hält ihn der Beobachter
-    /// aktuell. Ein Fehler hier kostet nur die eigenen Antworten — er wird
-    /// protokolliert, nicht gezeigt.
+    /// Sync "Gesendet" once in the background: the own replies of a
+    /// conversation come from there. After that the watcher keeps it up to
+    /// date. An error here only costs the own replies — it is logged, not
+    /// shown.
     fn sync_sent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
@@ -2403,14 +2391,14 @@ impl Mailbox {
             async move { core.sync_sent(account).await },
             |_this, result, _window, _cx| {
                 if let Err(error) = result {
-                    tracing::warn!(%error, "Gesendet nicht abgeglichen");
+                    tracing::warn!(%error, "sent folder not synced");
                 }
             },
         );
     }
 
-    /// Den Beobachter für das gewählte Konto starten. Der alte (anderes
-    /// Konto) endet, sobald er ersetzt ist.
+    /// Start the watcher for the selected account. The old one (other
+    /// account) ends as soon as it is replaced.
     fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
@@ -2423,13 +2411,13 @@ impl Mailbox {
             async move { core.watch(account).await },
             move |this, result, _window, _cx| match result {
                 Ok(watching) => {
-                    // Inzwischen ein anderes Konto? Dann fällt diese gleich.
+                    // Another account meanwhile? Then this one drops at once.
                     if this.selected_account.as_deref() == Some(asked.as_str()) {
                         watching.show_folder(this.selected_folder.clone());
                         this.watching = Some(watching);
                     }
                 }
-                Err(error) => tracing::warn!(%error, "Beobachter nicht gestartet"),
+                Err(error) => tracing::warn!(%error, "watcher not started"),
             },
         );
     }
@@ -2441,8 +2429,8 @@ impl Mailbox {
         if let Some(watching) = &self.watching {
             watching.show_folder(Some(id.clone()));
         }
-        // Ein anderer Ordner beginnt oben; der Bildlauf ist jetzt gemerkt
-        // und fiele sonst nicht mehr mit der geleerten Liste weg.
+        // Another folder starts at the top; the scrolling is now saved and
+        // would otherwise no longer go away with the emptied list.
         self.list_scroll
             .0
             .borrow()
@@ -2451,16 +2439,16 @@ impl Mailbox {
         self.selected_folder = Some(id.clone());
         self.threads.clear();
         self.list_options.new_folder();
-        // Wer einen Ordner anklickt, will ihn sehen, nicht die Suche.
+        // Whoever clicks a folder wants to see it, not the search.
         self.end_search(window, cx);
         self.loading = true;
         self.hint = None;
         cx.notify();
 
-        // Zuerst, was schon da ist: Die Liste aus der Datenbank braucht eine
-        // Millisekunde, der Abgleich mit dem Server eine Zehntelsekunde bis
-        // Sekunden. Wer auf den Server wartet, bevor er etwas zeigt, macht
-        // jeden Ordnerwechsel so langsam wie die Leitung.
+        // First what is already there: the list from the database takes a
+        // millisecond, the sync with the server a tenth of a second to
+        // seconds. Whoever waits for the server before showing anything
+        // makes every folder switch as slow as the line.
         let from_stock = core.clone();
         let request = self.list_request(id.clone());
         self.in_core(
@@ -2473,15 +2461,18 @@ impl Mailbox {
             {
                 let request = request.clone();
                 move |this, list, _window, cx| {
-                    // Inzwischen ein anderer Ordner oder Filter gewählt? Dann
-                    // gehört diese Liste nicht mehr auf den Schirm.
+                    // Another folder or filter chosen meanwhile? Then this
+                    // list no longer belongs on the screen.
                     if !this.request_is_current(&request) {
                         return;
                     }
                     if let Ok(list) = list {
-                        tracing::info!(count = list.page.rows.len(), "Gesprächsliste da (Bestand)");
-                        // Leer heisst hier nicht „keine Post", sondern „noch
-                        // nie abgeglichen" — dann bleibt „lädt…" stehen.
+                        tracing::info!(
+                            count = list.page.rows.len(),
+                            "conversation list from store"
+                        );
+                        // Empty here does not mean "no mail" but "never synced
+                        // yet" — then "lädt…" stays.
                         this.loading = list.page.rows.is_empty();
                         this.adopt_list(list);
                         cx.notify();
@@ -2490,8 +2481,8 @@ impl Mailbox {
             },
         );
 
-        // Dann abgleichen, im Hintergrund, und die Liste ein zweites Mal aus
-        // der Datenbank lesen. Neue Post taucht so einfach auf.
+        // Then sync, in the background, and read the list a second time from
+        // the database. That way new mail simply shows up.
         let sync_folder = id.clone();
         let asked = request.clone();
         self.in_core(
@@ -2499,9 +2490,8 @@ impl Mailbox {
             cx,
             async move {
                 let sync = core.sync(sync_folder).await.map_err(|f| f.to_string());
-                // Ist der Abgleich gescheitert, die Liste trotzdem aus der
-                // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
-                // nichts.
+                // If the sync failed, still show the list from the database.
+                // What arrived last time is more than nothing.
                 let list = request.read(&core).await.map_err(|f| f.to_string());
                 (sync, list)
             },
@@ -2510,35 +2500,35 @@ impl Mailbox {
                     return;
                 }
                 match sync {
-                    // Der Abgleich hat neue Post gebracht oder alte als
-                    // gelesen gemeldet — die Zahlen an den Ordnern ziehen nach,
-                    // und die Texte der neuesten Mails werden vorgeladen.
+                    // The sync brought new mail or reported old mail as
+                    // seen — the counts at the folders catch up, and the texts
+                    // of the newest mails are preloaded.
                     Ok(_) => {
                         this.refresh_folders(window, cx);
                         this.preload(id.clone(), window, cx);
                     }
                     Err(reason) => {
-                        tracing::warn!(%reason, "Abgleich fehlgeschlagen");
+                        tracing::warn!(%reason, "sync failed");
                         this.hint = Some(reason);
                     }
                 }
-                // Erst jetzt „Gesendet“: Der Eingang ist da.
+                // Only now "Gesendet": the inbox is there.
                 if std::mem::take(&mut this.sent_due) {
                     this.sync_sent(window, cx);
                 }
                 this.loading = false;
                 match list {
-                    // Während des Abgleichs wurde gefiltert, sortiert oder
-                    // weitergeblättert.
+                    // During the sync the list was filtered, sorted or paged
+                    // further.
                     Ok(_) if !this.request_is_current(&asked) || this.request_too_short(&asked) => {
                         this.reload_list(window, cx)
                     }
                     Ok(list) => {
-                        tracing::info!(count = list.page.rows.len(), "Gesprächsliste da");
+                        tracing::info!(count = list.page.rows.len(), "conversation list arrived");
                         this.adopt_list(list);
                     }
                     Err(reason) => {
-                        tracing::warn!(%reason, "Gesprächsliste fehlgeschlagen");
+                        tracing::warn!(%reason, "conversation list failed");
                         this.hint = Some(reason);
                     }
                 }
@@ -2547,9 +2537,9 @@ impl Mailbox {
         );
     }
 
-    /// Die Texte der neuesten Mails eines Ordners im Hintergrund holen.
-    /// Wer dann eine öffnet, wartet nicht auf den Server. Scheitert das, ist
-    /// nichts verloren: Beim Öffnen wird ohnehin nachgeholt.
+    /// Fetch the texts of a folder's newest mails in the background. Whoever
+    /// then opens one does not wait for the server. If that fails, nothing
+    /// is lost: opening fetches it anyway.
     fn preload(&mut self, folder_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -2561,15 +2551,15 @@ impl Mailbox {
             |this, result, window, cx| match result {
                 Ok(0) => {}
                 Ok(count) => {
-                    tracing::info!(count, "Texte vorgeladen");
-                    // An wen ein Entwurf von anderswo geht, steht erst in
-                    // seinem Text. Ebenso das Absenderbild von Gesendetem und
-                    // von Mails, deren Name beim Abgleich nicht ankam. Nicht
-                    // nach der Rolle des Ordners fragen: Ohne SPECIAL-USE hat
-                    // „Sent“ keine.
+                    tracing::info!(count, "texts preloaded");
+                    // Whom a draft from elsewhere goes to is only in its
+                    // text. Likewise the sender avatar of sent mail and of
+                    // mails whose name did not arrive with the sync. Do not
+                    // ask for the folder's role: without SPECIAL-USE "Sent"
+                    // has none.
                     this.reload_list(window, cx);
                 }
-                Err(error) => tracing::warn!(%error, "Vorladen fehlgeschlagen"),
+                Err(error) => tracing::warn!(%error, "preload failed"),
             },
         );
     }
@@ -2581,8 +2571,8 @@ impl Mailbox {
         self.open_thread(folder_id, thread_id, window, cx);
     }
 
-    /// Öffnet ein Gespräch aus einem bestimmten Ordner — für Suchtreffer,
-    /// die aus jedem Ordner des Kontos kommen können.
+    /// Opens a conversation from a given folder — for search hits, which can
+    /// come from any folder of the account.
     fn open_thread(
         &mut self,
         folder_id: String,
@@ -2593,8 +2583,8 @@ impl Mailbox {
         let Some(core) = self.core.clone() else {
             return;
         };
-        // Eine offene Maske steht, wo das Gespräch erscheinen soll. Sie geht
-        // in die Entwürfe; nur während des Sendens bleibt sie.
+        // An open form stands where the conversation should appear. It goes
+        // into the drafts; only while sending does it stay.
         if self.row_is_form(&thread_id) || !self.close_compose(window, cx) {
             return;
         }
@@ -2619,12 +2609,12 @@ impl Mailbox {
         self.drag = None;
         self.pointer_target = None;
         self.thread_loading = true;
-        // Was noch unterwegs ist, gehört zum vorigen Stand.
+        // Whatever is still on its way belongs to the previous state.
         self.thread_state += 1;
         self.thread_again = false;
         self.hint = None;
         cx.notify();
-        tracing::info!(%thread_id, "Gespräch angefragt");
+        tracing::info!(%thread_id, "conversation requested");
 
         self.in_core(
             window,
@@ -2647,10 +2637,10 @@ impl Mailbox {
         self.thread_loading = false;
         match result {
             Ok(messages) => {
-                tracing::info!(count = messages.len(), "Gespräch da");
+                tracing::info!(count = messages.len(), "conversation arrived");
                 self.expanded = timeline::open_on_opening(&messages, &self.expanded);
-                // Dorthin rollen, wo man weiterliest. Kind 0 der Spalte ist
-                // der Betreff, danach kommen die Glieder.
+                // Scroll to where one reads on. Child 0 of the column is the
+                // subject, the items come after it.
                 let bundled = (!self.bundle_open)
                     .then(|| bundle(&messages, &self.expanded))
                     .flatten();
@@ -2668,18 +2658,17 @@ impl Mailbox {
                 self.load_inline_images(&all, window, cx);
                 self.fetch_image_state(window, cx);
 
-                // Geöffnet heisst gelesen — aber nur, was vorher ungelesen
-                // war. Sonst landet bei jedem Öffnen ein überflüssiger
-                // Auftrag in der Warteschlange. Und nur, was hier ankam:
-                // Kam seit der Anfrage noch etwas dazu, hat es niemand
-                // gesehen.
+                // Opened means seen — but only what was unread before.
+                // Otherwise every opening puts a needless job in the queue.
+                // And only what arrived here: if something was added since
+                // the request, nobody has seen it.
                 self.messages_seen(unread_ids, window, cx);
                 if std::mem::take(&mut self.thread_again) {
                     self.reload_thread(window, cx);
                 }
             }
             Err(reason) => {
-                tracing::warn!(%reason, "Gespräch fehlgeschlagen");
+                tracing::warn!(%reason, "conversation failed");
                 self.hint = Some(reason);
             }
         }
@@ -2687,9 +2676,9 @@ impl Mailbox {
 
     fn current_line(&self) -> Option<&ThreadSummary> {
         let id = self.selected_thread.as_deref()?;
-        // Aus der Liste, wenn es aus dem gewählten Ordner stammt und dort
-        // steht; sonst aus den Suchtreffern — die Liste zeigt nur die
-        // neuesten Gespräche, ein Treffer kann älter sein.
+        // From the list if it comes from the selected folder and is listed
+        // there; otherwise from the search hits — the list only shows the
+        // newest conversations, a hit can be older.
         let in_list = (self.thread_folder.is_none() || self.thread_folder == self.selected_folder)
             .then(|| self.threads.iter().find(|row| row.thread_id == id))
             .flatten();
@@ -2703,16 +2692,16 @@ impl Mailbox {
             })
     }
 
-    /// Der Betreff des offenen Gesprächs. Fällt seine Zeile aus Liste und
-    /// Treffern (anderswo gelöscht oder verschoben), bleibt der Text stehen
-    /// — dann auch mit Überschrift.
+    /// The subject of the open conversation. If its row drops out of the
+    /// list and the hits (deleted or moved elsewhere), the text stays —
+    /// then with a heading too.
     fn thread_subject(&self) -> Option<&str> {
         self.current_line()
             .map(|row| row.subject.as_str())
             .or_else(|| self.messages.last().map(|n| n.subject.as_str()))
     }
 
-    /// Der Suchtreffer, dessen Gespräch offen ist.
+    /// The search hit whose conversation is open.
     fn search_hit_open(&self) -> Option<&SearchHit> {
         let id = self.selected_thread.as_deref()?;
         let folder = self.thread_folder.as_deref()?;
@@ -2723,8 +2712,8 @@ impl Mailbox {
             .find(|hits| hits.row.thread_id == id && hits.folder_id == folder)
     }
 
-    /// Die Zeilen eines Gesprächs in Liste UND Suchtreffern — eine Flagge,
-    /// die man setzt, soll an beiden Stellen sofort stimmen.
+    /// The rows of a conversation in the list AND the search hits — a flag
+    /// one sets should be right in both places at once.
     fn rows_of(&mut self, folder_id: &str, thread_id: &str) -> Vec<&mut ThreadSummary> {
         let in_list = self.selected_folder.as_deref() == Some(folder_id);
         let mut rows: Vec<&mut ThreadSummary> = Vec::new();
@@ -2753,8 +2742,8 @@ impl Mailbox {
         rows
     }
 
-    /// Kern, Ordner und Gespräch — die drei braucht jede Aktion an einem
-    /// geöffneten Gespräch.
+    /// Core, folder and conversation — every action on an opened
+    /// conversation needs these three.
     fn thread_reference(&self) -> Option<(Arc<Core>, String, String)> {
         Some((
             self.core.clone()?,
@@ -2773,8 +2762,9 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Öffnet die Schreibmaske. Ohne Bezug eine neue Mail aus dem gewählten
-    /// Konto, mit Bezug eine Antwort oder Weiterleitung auf diese Nachricht.
+    /// Opens the compose form. Without a reference a new mail from the
+    /// selected account, with a reference a reply to or forward of that
+    /// message.
     fn open_compose(
         &mut self,
         kind: ComposeKind,
@@ -2803,7 +2793,7 @@ impl Mailbox {
             },
             |this, result, window, cx| match result {
                 Ok(template) => {
-                    // Ein zweiter Klick, während die Vorlage unterwegs war.
+                    // A second click while the template was on its way.
                     if this.close_compose(window, cx) {
                         let account_id = template.account_id.clone();
                         this.compose = Some(ComposeForm::from_template(template, to, window, cx));
@@ -2815,9 +2805,9 @@ impl Mailbox {
         );
     }
 
-    /// Die Dateiauswahl des Systems, mehrere auf einmal. Gelesen wird auf
-    /// der Kern-Laufzeit, nicht im Fenster: Eine große Datei von einem
-    /// Netzlaufwerk soll die Oberfläche nicht einfrieren.
+    /// The system's file picker, several at once. Reading happens on the
+    /// core runtime, not in the window: a large file from a network drive
+    /// should not freeze the UI.
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -2825,7 +2815,7 @@ impl Mailbox {
             multiple: true,
             prompt: Some("Anhängen".into()),
         });
-        // Das Fenster der Auswahl gehört zu dieser Maske, nicht zur nächsten.
+        // The picker window belongs to this form, not to the next one.
         let meant = self
             .compose
             .as_ref()
@@ -2833,10 +2823,10 @@ impl Mailbox {
         cx.spawn_in(window, async move |this, cx| {
             let paths = match selection.await {
                 Ok(Ok(Some(paths))) => paths,
-                // Abgebrochen.
+                // Cancelled.
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
-                    tracing::warn!(%error, "Dateiauswahl");
+                    tracing::warn!(%error, "file picker");
                     this.update(cx, |this, cx| {
                         this.hint = Some(format!("Die Dateiauswahl ging nicht auf: {error}"));
                         cx.notify();
@@ -2885,7 +2875,8 @@ impl Mailbox {
         }
         let account_id = compose_form.account_id.clone();
         self.hint = None;
-        // Gesendet wird der Entwurf. Stürzt die App dabei ab, ist er noch da.
+        // The draft is what gets sent. If the app crashes meanwhile, it is
+        // still there.
         let Some(draft_id) = self.draft_for_sending(cx) else {
             return;
         };
@@ -2894,9 +2885,9 @@ impl Mailbox {
         }
         cx.notify();
 
-        // Danach abgleichen und neu lesen: Liste UND offenes Gespräch. Sonst
-        // steht die eigene Antwort zwar im Verlauf, die Liste zählt aber
-        // weiter eine Nachricht zu wenig.
+        // Then sync and read again: the list AND the open conversation.
+        // Otherwise the own reply is in the timeline, but the list still
+        // counts one message too few.
         let folder = self.selected_folder.clone();
         let thread = self.selected_thread.clone();
         let request = folder.clone().map(|id| self.list_request(id));
@@ -2921,10 +2912,9 @@ impl Mailbox {
             },
             move |this, result: Reloaded, window, cx| match result {
                 Ok((list, history)) => {
-                    tracing::info!("Mail gesendet");
-                    // Die Maske erst NACH dem Erfolg schliessen. Wer sie
-                    // vorher schliesst, verliert den Text, wenn der Server
-                    // ablehnt.
+                    tracing::info!("mail sent");
+                    // Close the form only AFTER success. Whoever closes it
+                    // before loses the text if the server rejects it.
                     this.compose = None;
                     this.hint = Some("Gesendet.".to_owned());
                     if let (Some(list), Some(request)) = (list, asked)
@@ -2936,15 +2926,15 @@ impl Mailbox {
                     if let Some(messages) = history {
                         this.thread_ready(Ok(messages), window, cx);
                     }
-                    // Die Kopie des Entwurfs beim Server ist überholt.
+                    // The draft's copy on the server is outdated.
                     this.drafts_to_server(account_id, window, cx);
                 }
                 Err(reason) => {
-                    tracing::warn!(%reason, "Senden fehlgeschlagen");
+                    tracing::warn!(%reason, "sending failed");
                     if let Some(compose_form) = this.compose.as_mut() {
                         compose_form.running = false;
                     }
-                    // Was währenddessen getippt wurde, ist noch ungesichert.
+                    // What was typed meanwhile is not saved yet.
                     this.after_failed_send(window, cx);
                     this.hint = Some(reason);
                 }
@@ -2952,8 +2942,8 @@ impl Mailbox {
         );
     }
 
-    /// Einzelne Nachrichten des offenen Gesprächs als gelesen merken. Das
-    /// Gespräch selbst bleibt ungelesen, solange noch eine es ist.
+    /// Mark single messages of the open conversation as seen. The
+    /// conversation itself stays unread as long as one of them still is.
     fn messages_seen(
         &mut self,
         message_ids: Vec<String>,
@@ -2989,8 +2979,8 @@ impl Mailbox {
         );
     }
 
-    /// Wie `flag_set` — und das offene Gespräch noch einmal lesen:
-    /// Ein Nachladen, das sich mit der Flagge überschnitt, wurde verworfen.
+    /// Like `flag_set` — and read the open conversation once more: a reload
+    /// that overlapped with the flag was discarded.
     fn seen_set(
         &mut self,
         result: Result<(), String>,
@@ -3001,8 +2991,8 @@ impl Mailbox {
         self.reload_thread(window, cx);
     }
 
-    /// Gelesen oder ungelesen — für das offene Gespräch (Werkzeugleiste)
-    /// oder das, auf das ein Rechtsklick zeigt.
+    /// Seen or unread — for the open conversation (toolbar) or the one a
+    /// right-click points at.
     fn set_seen(
         &mut self,
         seen: bool,
@@ -3020,8 +3010,8 @@ impl Mailbox {
             }
             self.thread_state += 1;
         }
-        // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
-        // Kern hat lokal schon geschrieben.
+        // Update the list right away so the dot switches at once — the core
+        // has already written locally.
         let context_menu::Target {
             folder_id,
             thread_ids,
@@ -3119,10 +3109,10 @@ impl Mailbox {
         cx: &mut Context<Self>,
     ) {
         match result {
-            // Gelesen oder nicht ändert die Zahl an den Ordnern.
+            // Seen or not changes the count at the folders.
             Ok(()) => self.refresh_folders(window, cx),
             Err(reason) => {
-                tracing::warn!(%reason, "Flagge nicht gesetzt");
+                tracing::warn!(%reason, "flag not set");
                 self.hint = Some(reason);
                 // Some may have gone through (#11780): show the real state,
                 // not the one the list assumed.
@@ -3132,8 +3122,8 @@ impl Mailbox {
         }
     }
 
-    /// Die Zahlen an den Ordnern nachziehen — aus der eigenen Datenbank,
-    /// nicht vom Server. Die Ordnerliste selbst bleibt, wie sie ist.
+    /// Catch up the counts at the folders — from the local database, not
+    /// from the server. The folder list itself stays as it is.
     fn refresh_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(account) = self.selected_account.clone() {
             self.refresh_counts(account, window, cx);
@@ -3158,15 +3148,15 @@ impl Mailbox {
         );
     }
 
-    /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
-    /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
-    /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
-    /// Ein Verweis wird nicht sofort geöffnet. Erst steht das echte Ziel da
-    /// — der sichtbare Text eines Verweises sagt nichts darüber, wohin er
-    /// führt, und genau davon lebt jede Phishing-Mail.
+    /// No opening in the browser yet: that is a step outside, and it must be
+    /// explicitly wanted. Until then at least it becomes visible WHERE a link
+    /// leads — with mail from strangers that is the more important half.
+    /// A link is not opened right away. First the real target is shown —
+    /// the visible text of a link says nothing about where it leads, and
+    /// every phishing mail lives on exactly that.
     ///
-    /// `text` ist, was der Verweis sichtbar zeigt — nennt er eine andere
-    /// Domain als die, zu der er führt, warnt die Rückfrage.
+    /// `text` is what the link visibly shows — if it names a different
+    /// domain than the one it leads to, the prompt warns.
     fn link_clicked(
         &mut self,
         target: String,
@@ -3180,7 +3170,7 @@ impl Mailbox {
             self.open_compose(ComposeKind::New, None, Some(address), window, cx);
         } else if small.starts_with("https://") || small.starts_with("http://") {
             self.link_question = Some(link::Prompt::new(target, text.as_deref()));
-            // Damit Esc die Rückfrage schliesst.
+            // So that Esc closes the prompt.
             window.focus(&self.focus_handle, cx);
         } else {
             self.hint = Some(format!("„{target}“ wird nicht geöffnet."));
@@ -3188,8 +3178,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Eine Karte auf- oder zuklappen. Aufgeklappt heisst gelesen — nur
-    /// diese Nachricht, nicht die anderen neuen daneben.
+    /// Expand or collapse a card. Expanded means seen — only this message,
+    /// not the other new ones next to it.
     fn expand(&mut self, message_id: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.expanded.remove(&message_id) {
             self.expanded.insert(message_id.clone());
@@ -3204,7 +3194,7 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Zeigt oder verbirgt den zitierten Verlauf einer Nachricht.
+    /// Shows or hides the quoted history of a message.
     fn toggle_history(&mut self, message_id: String, cx: &mut Context<Self>) {
         if !self.history_open.remove(&message_id) {
             self.history_open.insert(message_id.clone());
@@ -3213,7 +3203,7 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Zeigt die wiederholte Signatur ganz oder wieder als eine Zeile.
+    /// Shows the repeated signature in full or again as one line.
     fn toggle_signature(&mut self, message_id: String, cx: &mut Context<Self>) {
         if !self.signature_open.remove(&message_id) {
             self.signature_open.insert(message_id.clone());
@@ -3222,16 +3212,16 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Die Originalansicht beim nächsten Zeichnen neu anfordern — mit der
-    /// Fassung, die dann gilt.
+    /// Request the original view again on the next draw — with the version
+    /// that applies then.
     fn redraw(&mut self, message_id: &str) {
         if let Some(original) = self.originals.get_mut(message_id) {
             original.requested = (0.0, 0.0, 0, false);
         }
     }
 
-    /// Was von einer Nachricht zu sehen ist: ohne belegten Verlauf, ohne
-    /// wiederholte Signatur — je nachdem, was aufgeklappt ist. `None`: alles.
+    /// What of a message is visible: without the found history, without the
+    /// repeated signature — depending on what is expanded. `None`: all.
     fn version<'a>(&self, message: &'a MessageInfo) -> Option<&'a str> {
         let quote_fold = message.quote_fold.as_ref()?;
         if self.history_open.contains(&message.id) {
@@ -3244,7 +3234,7 @@ impl Mailbox {
             .or(quote_fold.without_quote.as_deref())
     }
 
-    /// Dasselbe als Dokument für die schlichte Ansicht.
+    /// The same as a document for the plain view.
     fn version_document(&self, message: &MessageInfo) -> Option<&MailDocument> {
         let quote_fold = message.quote_fold.as_ref()?;
         if self.history_open.contains(&message.id) {
@@ -3266,7 +3256,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Ein Bild holen: `cid:` aus der Mail, alles andere vom fremden Server.
+    /// Fetch an image: `cid:` from the mail, everything else from the
+    /// foreign server.
     fn load_image(
         &mut self,
         message_id: String,
@@ -3298,16 +3289,16 @@ impl Mailbox {
                         this.images
                             .insert(key, Arc::new(Image::from_bytes(format, content.content)));
                     }
-                    None => tracing::debug!(ty = %content.media_type, "Bildformat unbekannt"),
+                    None => tracing::debug!(ty = %content.media_type, "unknown image format"),
                 },
-                Err(reason) => tracing::warn!(%reason, "Bild nicht ladbar"),
+                Err(reason) => tracing::warn!(%reason, "image not loadable"),
             },
         );
     }
 
-    /// Fremde Bildadressen einer Nachricht: die aus dem flachen Dokument
-    /// und die, nach denen die Originalansicht gefragt hat (dort kommen
-    /// Hintergrundbilder aus CSS dazu, die das Dokument nicht kennt).
+    /// Remote image addresses of a message: those from the flat document and
+    /// those the original view asked for (there, background images from CSS
+    /// are added, which the document does not know).
     fn foreign_image_sources(&self, message: &MessageInfo) -> Vec<String> {
         let mut sources: Vec<String> = image_sources(message)
             .into_iter()
@@ -3327,8 +3318,8 @@ impl Mailbox {
         sources
     }
 
-    /// Die Originalansicht für eine Breite anfordern — aus dem Messen der
-    /// Fläche heraus, also bei jeder Breitenänderung des Fensters.
+    /// Request the original view for a width — from measuring the surface,
+    /// so on every width change of the window.
     fn request_original(
         &mut self,
         message_id: String,
@@ -3348,8 +3339,8 @@ impl Mailbox {
             return;
         };
 
-        // Originale von Nachrichten, die nicht mehr offen sind, freigeben —
-        // ein Newsletter belegt schnell zweistellige Megabyte an Pixeln.
+        // Release originals of messages that are no longer open — a
+        // newsletter quickly takes up tens of megabytes of pixels.
         let is_open: HashSet<&str> = self.messages.iter().map(|n| n.id.as_str()).collect();
         let gone: Vec<String> = self
             .originals
@@ -3364,8 +3355,8 @@ impl Mailbox {
             self.painter.forget(id);
         }
 
-        // Nur Bilder, die schon geladen sind: `cid:` immer, fremde nur nach
-        // Zustimmung — ins `images`-Fach kommen sie ohnehin nur dann.
+        // Only images that are already loaded: `cid:` always, remote ones
+        // only after consent — they only get into `images` then anyway.
         let images: HashMap<String, Arc<Vec<u8>>> = self
             .images
             .iter()
@@ -3397,7 +3388,7 @@ impl Mailbox {
             original_job(html, width, scale, images, dark, &self.mail_font),
         );
         cx.spawn_in(window, async move |this, cx| {
-            // Abgebrochen heisst: ein neuerer Auftrag hat diesen überholt.
+            // Cancelled means: a newer job has overtaken this one.
             let Ok(appearance) = receiving.await else {
                 return;
             };
@@ -3463,17 +3454,17 @@ impl Mailbox {
             draw_ms = duration.as_millis() as u64,
             since_request_ms = since.elapsed().as_millis() as u64,
             first_time,
-            "Originalansicht gezeichnet"
+            "original view drawn"
         );
 
-        // Was das HTML wollte und wir haben dürfen: `cid:` aus der Mail,
-        // fremde nur, wenn sie für diese Nachricht erlaubt wurden.
+        // What the HTML wanted and we may have: `cid:` from the mail, remote
+        // ones only if they were allowed for this message.
         let allowed = self.remote_images.contains(&message_id);
         let mut fetch = Vec::new();
         for source in missing_sources {
             let foreign = !source.starts_with("cid:");
-            // `blob:`, `file:`, relative Pfade: Das lädt niemand, auch nach
-            // Zustimmung nicht — der Rahmen bleibt (#11546).
+            // `blob:`, `file:`, relative paths: nobody loads those, not even
+            // after consent — the frame stays (#11546).
             if foreign && !from_the_network(&source) {
                 continue;
             }
@@ -3509,8 +3500,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Öffnen legt den Anhang in den Zwischenspeicher und übergibt ihn dem
-    /// System; Speichern legt ihn in den Download-Ordner.
+    /// Opening puts the attachment into the cache and hands it to the
+    /// system; saving puts it into the download folder.
     fn fetch_attachment(
         &mut self,
         attachment: AttachmentInfo,
@@ -3556,15 +3547,14 @@ impl Mailbox {
         );
     }
 
-    /// Öffnet die Einstellungen — für ein Konto oder, mit `None`, für ein
-    /// neues.
+    /// Opens the settings — for an account or, with `None`, for a new one.
     fn open_settings(
         &mut self,
         account_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Wird gerade gesendet, bleibt die Maske dahinter stehen.
+        // If a mail is being sent, the form stays behind.
         self.close_compose(window, cx);
         self.settings = Some(Settings::new(account_id.clone()));
         self.create_font_choice(window, cx);
@@ -3595,8 +3585,8 @@ impl Mailbox {
                 settings.loading = false;
                 match result {
                     Ok(account) => {
-                        // Inzwischen ein anderes Konto gewählt? Dann gehört
-                        // die Antwort nicht mehr in dieses Formular.
+                        // Another account chosen meanwhile? Then the answer
+                        // no longer belongs in this form.
                         if settings.account_id.as_deref() != Some(account.id.as_str()) {
                             return;
                         }
@@ -3617,9 +3607,9 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// IMAP oder JMAP. Steht im Portfeld noch der Standardport des anderen
-    /// Protokolls, wird er mitgetauscht — einen eigenen Port lässt das
-    /// Umschalten stehen.
+    /// IMAP or JMAP. If the port field still holds the standard port of the
+    /// other protocol, it is swapped too — switching leaves a custom port as
+    /// it is.
     fn choose_protocol(
         &mut self,
         protocol: MailProtocol,
@@ -3642,9 +3632,9 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// TLS oder STARTTLS beim Lesen. Steht im Portfeld noch der übliche
-    /// Port der anderen Art (993 / 143), wird er mitgetauscht — einen
-    /// eigenen Port lässt die Wahl stehen.
+    /// TLS or STARTTLS when reading. If the port field still holds the usual
+    /// port of the other kind (993 / 143), it is swapped too — the choice
+    /// leaves a custom port as it is.
     fn choose_tls_mode(&mut self, tls_mode: TlsMode, window: &mut Window, cx: &mut Context<Self>) {
         let Some(settings) = self.settings.as_mut() else {
             return;
@@ -3686,8 +3676,8 @@ impl Mailbox {
         }
     }
 
-    /// Prüft, was im Formular steht — vor dem Speichern. Bei einem
-    /// bestehenden Konto gilt ein leeres Passwortfeld als „das gespeicherte".
+    /// Checks what the form holds — before saving. For an existing account
+    /// an empty password field counts as "the saved one".
     fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -3770,8 +3760,8 @@ impl Mailbox {
                 core.set_signature(id.clone(), Some(signature))
                     .await
                     .map_err(|error| error.to_string())?;
-                // Die Klartext-Signatur bleibt in jedem Fall gespeichert;
-                // welche gilt, entscheidet die Art.
+                // The plain-text signature stays saved in any case; the kind
+                // decides which one applies.
                 match signature_kind {
                     mail_core::SignatureKind::Html => core
                         .set_signature_document(id.clone(), signature_document, signature_images)
@@ -3786,8 +3776,8 @@ impl Mailbox {
                 core.set_compose_format(id.clone(), formatted)
                     .await
                     .map_err(|error| error.to_string())?;
-                // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
-                // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
+                // Check right away and save the result: otherwise an account
+                // just checked successfully would show as "nicht geprüft".
                 let health = core
                     .check_connection(id.clone())
                     .await
@@ -3806,17 +3796,17 @@ impl Mailbox {
                         settings.account_id = Some(id.clone());
                         settings.hint =
                             Some(if was_new { "Angelegt." } else { "Gespeichert." }.to_owned());
-                        // Das Passwort liegt jetzt im Tresor und hat im Feld
-                        // nichts mehr verloren.
+                        // The password is now in the keyring and has no
+                        // business in the field any more.
                         this.fields
                             .password
                             .update(cx, |field, cx| field.set_value("", window, cx));
-                        // Der Server kann ein anderer sein.
+                        // The server may be a different one.
                         this.other_accounts.remove(&id);
                         this.load_accounts(window, cx);
                         this.load_signature(id.clone(), window, cx);
-                        // Neues Konto oder das offene: Ordner neu lesen. Der
-                        // Server kann sich geändert haben.
+                        // New account or the open one: read the folders
+                        // again. The server may have changed.
                         if was_new || this.selected_account.as_deref() == Some(id.as_str()) {
                             this.selected_thread = None;
                             this.threads.clear();
@@ -3872,7 +3862,7 @@ impl Render for Mailbox {
             .key_context("Mailbox")
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
+                // First Esc closes the prompt before a link.
                 if this.link_question.take().is_some() {
                     cx.notify();
                 } else if !this.filing.selection.is_empty() {
@@ -3902,7 +3892,7 @@ impl Render for Mailbox {
             )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            // Die Einstellungen haben ihre eigene Navigation (#11742).
+            // The settings have their own navigation (#11742).
             .when(self.settings.is_none(), |row| {
                 row.child(self.column_accounts(cx))
             })
@@ -3923,13 +3913,14 @@ impl Render for Mailbox {
 }
 
 impl Mailbox {
-    /// Die Seitenleiste: oben „Neue E-Mail", darunter je Konto seine
-    /// Ordner, unten die Einstellungen. Systemordner zuerst und in fester
-    /// Reihenfolge — ein Posteingang, der je nach Anbieter mal oben und mal
-    /// zwischen „Junk" und „Archiv" steht, muss man jedes Mal suchen.
+    /// The sidebar: "Neue E-Mail" at the top, below it each account's
+    /// folders, the settings at the bottom. System folders first and in a
+    /// fixed order — an inbox that sits at the top with one provider and
+    /// between "Junk" and "Archiv" with another has to be searched for every
+    /// time.
     fn column_accounts(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_open = self.settings.is_some();
-        // Dann steht rechts kein Ordner, und keiner ist hervorgehoben.
+        // Then no folder is on the right, and none is highlighted.
         let without_folders = is_open;
         let mut list = v_flex().gap_4().px_2().pb_3();
 
@@ -3948,8 +3939,8 @@ impl Mailbox {
             let broken = log_in || matches!(account.health, Health::Broken { .. });
 
             let expanded = self.sidebar_collapse.is_open(&account.id);
-            // Sein offener Ordner ist nicht zu sehen: Dann zeigt der Kopf,
-            // in welchem Konto man ist.
+            // Its open folder is not visible: then the header shows which
+            // account one is in.
             let here = chosen && !expanded && !without_folders;
             let unread = if expanded {
                 0
@@ -4016,8 +4007,8 @@ impl Mailbox {
 
             let mut group = v_flex().gap_px().child(header);
             if log_in {
-                // Das Konto steht still, bis jemand etwas tut — das gehört
-                // dorthin, wo man hinsieht, nicht nur in die Einstellungen.
+                // The account stands still until someone does something —
+                // that belongs where one looks, not only in the settings.
                 let id = account.id.clone();
                 group = group.child(
                     h_flex().px_2().pb_1().child(
@@ -4047,8 +4038,8 @@ impl Mailbox {
                 for (folder, level) in folder_tree::tree(&strip) {
                     let folder_open = !without_folders
                         && self.selected_folder.as_deref() == Some(folder.id.as_str());
-                    // Entwürfe zählt man, gelesen oder nicht; überall sonst
-                    // zählt, was noch keiner angesehen hat.
+                    // Drafts are counted, seen or not; everywhere else what
+                    // counts is what nobody has looked at yet.
                     let num = match folder.role {
                         FolderRole::Drafts => folder.total,
                         FolderRole::Sent | FolderRole::Trash => 0,
@@ -4133,7 +4124,7 @@ impl Mailbox {
             .child(self.divider(pane_widths::Edge::Sidebar, cx))
     }
 
-    /// Eine Zeile der Seitenleiste: Symbol, Name, rechts die Zahl.
+    /// A row of the sidebar: icon, name, the count on the right.
     fn page_row(
         &self,
         id: ElementId,
@@ -4178,11 +4169,11 @@ impl Mailbox {
             })
     }
 
-    /// Die Gesprächsliste. Hier entscheidet sich, ob die App schnell ist: Ein
-    /// Ordner mit 40.000 Nachrichten darf keine 40.000 Zeilen bauen, sondern
-    /// nur die sichtbaren. `uniform_list` tut genau das — alle Zeilen sind
-    /// gleich hoch, also rechnet die Liste aus der Bildlaufposition aus,
-    /// welche zu bauen sind.
+    /// The conversation list. This is where it is decided whether the app is
+    /// fast: a folder with 40,000 messages must not build 40,000 rows, only
+    /// the visible ones. `uniform_list` does exactly that — all rows are the
+    /// same height, so the list works out from the scroll position which
+    /// ones to build.
     fn column_threads(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let folder = self
             .selected_folder
@@ -4326,15 +4317,15 @@ impl Mailbox {
             .into_any_element(),
         };
 
-        // Ungezogen wächst die Liste mit dem Fenster, in Grenzen
-        // (`pane_widths.rs`); gezogen hat sie die Breite, die man ihr gab.
+        // Never dragged, the list grows with the window, within limits
+        // (`pane_widths.rs`); once dragged it has the width it was given.
         v_flex()
             .w(px(self.widths().list))
             .h_full()
             .flex_shrink_0()
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
-            // Bei einer Auswahl tritt ihre Leiste an die Stelle des Kopfs —
-            // gleich hoch, damit keine Zeile unter dem Zeiger wegrutscht.
+            // With a selection, its bar takes the place of the header — the
+            // same height, so that no row slides away under the pointer.
             .child(match self.selection_bar(cx) {
                 Some(selection) => selection,
                 None => header.into_any_element(),
@@ -4347,8 +4338,8 @@ impl Mailbox {
             .child(self.divider(pane_widths::Edge::List, cx))
     }
 
-    /// Unter den Treffern: der Knopf für die Suche beim Server, solange nur
-    /// hier gesucht ist; danach, was sie ergeben hat.
+    /// Below the hits: the button for the search on the server, as long as
+    /// only the local store was searched; afterwards, what it found.
     fn server_search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let sidebar = h_flex()
             .flex_shrink_0()
@@ -4407,9 +4398,9 @@ impl Mailbox {
         sidebar.child(quiet(text, cx)).into_any_element()
     }
 
-    /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
-    /// Ordner, in dem das Gespräch liegt, und ein Ausschnitt um den ersten
-    /// Treffer im Text.
+    /// A row of the search hits: subject with highlighted words, the folder
+    /// the conversation is in, and a snippet around the first hit in the
+    /// text.
     fn hit_row(&self, position: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(hits) = self
             .search_result
@@ -4539,8 +4530,8 @@ impl Mailbox {
                     this.open_thread(folder_id.clone(), thread_id.clone(), window, cx)
                 })
             })
-            // Ein Treffer ist immer genau ein Gespräch: Die Auswahl gilt nur
-            // in der Liste.
+            // A hit is always exactly one conversation: the selection only
+            // applies in the list.
             .context_menu(Self::build_context_menu(
                 cx.entity().downgrade(),
                 context_menu::Target::single(folder_id, thread_id),
@@ -4558,10 +4549,9 @@ impl Mailbox {
         let circle = self.sender_or_check(position, thread.sender_avatar.as_ref(), selected, cx);
         let theme = cx.theme();
 
-        // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
-        // Fettdruck allein ist für manche Leute kein Unterschied. Die Spalte
-        // bleibt auch ohne Punkt frei, damit die Betreffs untereinander
-        // anfangen.
+        // Unread is shown by a dot in a column of its own, not only by bold:
+        // bold alone is no difference for some people. The column stays free
+        // even without a dot, so that the subjects start below each other.
         let dot = div().w(px(8.0)).flex_shrink_0().when(thread.unread, |dot| {
             dot.h(px(8.0)).rounded_full().bg(theme.list_active_border)
         });
@@ -4604,7 +4594,7 @@ impl Mailbox {
                                     .child(thread.subject.clone()),
                             )
                             .child(match thread.snoozed_until {
-                                // Was schläft, zeigt, wann es wiederkommt.
+                                // What is snoozed shows when it comes back.
                                 Some(until) => h_flex()
                                     .flex_shrink_0()
                                     .gap_1()
@@ -4659,8 +4649,8 @@ impl Mailbox {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.row_clicked(position, event, window, cx)
             }));
-        // Rechtsklick: Aktionen für diese Zeile (oder die Auswahl, zu der
-        // sie gehört), nicht für das offene Gespräch.
+        // Right-click: actions for this row (or the selection it belongs
+        // to), not for the open conversation.
         match self.target_row(position) {
             Some(target) => row
                 .context_menu(Self::build_context_menu(cx.entity().downgrade(), target))
@@ -4669,14 +4659,13 @@ impl Mailbox {
         }
     }
 
-    /// Die geöffnete Post: oben die Werkzeugleiste, darunter der Betreff
-    /// und die Nachrichten, älteste zuerst — ein Verlauf liest sich von oben
-    /// nach unten.
+    /// The opened mail: the toolbar at the top, below it the subject and
+    /// the messages, oldest first — a timeline reads from top to bottom.
     ///
-    /// Die Spalte füllt, was neben der Liste frei ist, und wächst mit dem
-    /// Fenster — so wie in Outlook oder Thunderbird. Eine feste Höchstbreite
-    /// liess sie auf einem breiten Schirm schmal stehen, während daneben
-    /// Platz lag (Bastian, 14.12.2026).
+    /// The column fills what is free next to the list and grows with the
+    /// window — as in Outlook or Thunderbird. A fixed maximum width left it
+    /// narrow on a wide screen while there was room next to it (Bastian,
+    /// 14.12.2026).
     fn column_thread(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // With the open one in a selection, the toolbar acts on all of them
         // (#11780) and shows their state.
@@ -4692,10 +4681,10 @@ impl Mailbox {
         };
         let subject = self.thread_subject().unwrap_or_default().to_owned();
 
-        // Antworten in der Leiste meint die letzte aufgeklappte Nachricht —
-        // wer auf eine andere antworten will, nimmt die Knöpfe an ihr. Nicht
-        // einfach die letzte: Die kann gerade erst gekommen sein, und dann
-        // ginge die Antwort an jemanden, dessen Mail niemand gelesen hat.
+        // Reply in the bar means the last expanded message — whoever wants
+        // to reply to another one uses the buttons on it. Not simply the
+        // last one: it may have only just arrived, and then the reply would
+        // go to someone whose mail nobody has read.
         let last = reply_target(&self.messages, &self.expanded);
         let last_id = last.map(|message| message.id.clone());
         let several = last.is_some_and(|message| message.to.len() + message.cc.len() > 1);
@@ -4810,9 +4799,9 @@ impl Mailbox {
                     .on_click(cx.listener(|this, _, _window, cx| this.back(cx))),
             );
 
-        // Kein Innenabstand an der Spalte: Die Originalansicht einer Mail
-        // reicht bis an die Kanten (wie in Outlook und Thunderbird). Den
-        // Abstand tragen Betreff, Köpfe und Texte selbst.
+        // No padding on the column: the original view of a mail reaches to
+        // the edges (as in Outlook and Thunderbird). Subject, headers and
+        // texts carry the spacing themselves.
         // The message shown at the bottom: the newest, or with the newest
         // on top the oldest (#11775).
         let shown_below = match self.time_order {
@@ -4824,10 +4813,10 @@ impl Mailbox {
                 self.expanded.contains(&last.id)
                     && matches!(last.body, mail_core::Body::Html { .. })
             });
-        // Die Glieder sind unmittelbare Kinder der rollenden Spalte, damit
-        // `timeline_scroll` zu einem von ihnen rollen kann. Kind 0 ist der
-        // Betreff, darunter eine Zusammenfassung (`assistant.rs`) — über der
-        // Linie, nicht als Glied auf ihr.
+        // The items are direct children of the scrolling column, so that
+        // `timeline_scroll` can scroll to one of them. Child 0 is the
+        // subject, below it a summary (`assistant.rs`) — above the line, not
+        // as an item on it.
         let mut content: Vec<AnyElement> = vec![
             div()
                 .px_8()
@@ -4848,9 +4837,9 @@ impl Mailbox {
                         if self.thread_loading {
                             "lädt…"
                         } else {
-                            // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
-                            // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
-                            // Benutzer auf etwas warten, das nie kommt.
+                            // Not "lädt…": an empty result is a finding, not an
+                            // intermediate state. Showing "lädt…" here forever makes
+                            // the user wait for something that never comes.
                             "Keine Nachrichten in diesem Gespräch."
                         },
                         cx,
@@ -4859,8 +4848,8 @@ impl Mailbox {
             );
         }
 
-        // Ein Verlauf von oben nach unten (#11760, `history.rs`): eine Linie
-        // durch die Absenderkreise, eine Zeile je neuem Tag.
+        // A timeline from top to bottom (#11760, `timeline.rs`): a line
+        // through the sender circles, a row for each new day.
         let bundled = (!self.bundle_open)
             .then(|| bundle(&self.messages, &self.expanded))
             .flatten();
@@ -4940,10 +4929,10 @@ impl Mailbox {
                     .track_scroll(&self.timeline_scroll)
                     .pt_6()
                     .when(!ends_in_original, |column| column.pb_10())
-                    // Ein Druck ausserhalb jeder Originalansicht beginnt
-                    // vielleicht eine Auswahl in der schlichten: Die
-                    // Markierung im Original geht dann.
-                    // Wer selbst rollt oder klickt, bestimmt, wo es steht.
+                    // A press outside every original view may start a
+                    // selection in the plain one: the selection in the
+                    // original goes away then.
+                    // Whoever scrolls or clicks decides where it stands.
                     .on_scroll(cx.listener(|this, _: &ScrollEvent, _window, _cx| {
                         this.scroll_target = None;
                     }))
@@ -4971,7 +4960,7 @@ impl Mailbox {
                         ))
                     }),
             )
-            // Unter der Rückfrage stünde die Statuszeile nur im Weg.
+            // Below the prompt the status row would only be in the way.
             .when_some(
                 self.pointer_target
                     .clone()
@@ -4983,10 +4972,9 @@ impl Mailbox {
             })
     }
 
-    /// „3 ältere Nachrichten“: gelesene zwischen der ersten und den letzten
-    /// beiden. Die Linie des Verlaufs setzt hier aus, drei Punkte stehen
-    /// für das, was dazwischen liegt. Ein Klick löst das Bündel für dieses
-    /// Gespräch auf.
+    /// "3 ältere Nachrichten": read ones between the first and the last two.
+    /// The timeline's line breaks here, three dots stand for what lies in
+    /// between. A click dissolves the bundle for this conversation.
     fn bundle_row(&self, count: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let dot = || {
@@ -5032,7 +5020,7 @@ impl Mailbox {
         div().child(row)
     }
 
-    /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
+    /// A collapsed message: sender, start of the text, time.
     fn card_closed(&self, position: usize, message: &MessageInfo, cx: &mut Context<Self>) -> Div {
         let id = message.id.clone();
         let preview: String = message
@@ -5046,8 +5034,8 @@ impl Mailbox {
             .take(160)
             .collect();
         let theme = cx.theme();
-        // Ungelesen wie in der Liste: ein Punkt, nicht nur Fettdruck. Er
-        // steht am Rand, damit die Absender untereinander bleiben.
+        // Unread as in the list: a dot, not only bold. It sits at the edge,
+        // so that the senders stay below each other.
         let dot = h_flex()
             .absolute()
             .left(px(14.0))
@@ -5111,7 +5099,7 @@ impl Mailbox {
         div().child(row)
     }
 
-    /// Eine ausgeklappte Nachricht. Ein Klick auf den Kopf klappt sie zu.
+    /// An expanded message. A click on the header collapses it.
     fn card_open(
         &self,
         position: usize,
@@ -5132,9 +5120,9 @@ impl Mailbox {
             recipients.push(format!("Kopie {}", address_field(&message.cc)));
         }
 
-        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
-        // Form vorliegt, hat der Kern entschieden. Der Umschalter steht im
-        // Kopf bei Datum und Knöpfen, nicht über der Mail.
+        // Text mails stay text, HTML mails are drawn. Which form it is, the
+        // core has decided. The toggle sits in the header with date and
+        // buttons, not above the mail.
         let is_html = matches!(message.body, mail_core::Body::Html { .. });
         let in_original = is_html && self.original_view;
         let view_button = Button::new(("ansicht", position))
@@ -5150,9 +5138,9 @@ impl Mailbox {
                 cx.notify();
             }));
 
-        // Wird die Spalte zu schmal für Name, Datum und Knöpfe nebeneinander,
-        // rutschen Datum und Knöpfe in eine eigene Zeile, statt den Namen auf
-        // nichts zu drücken.
+        // If the column gets too narrow for name, date and buttons side by
+        // side, date and buttons slip into a row of their own instead of
+        // squeezing the name to nothing.
         let header = h_flex()
             .flex_wrap()
             .gap_3()
@@ -5169,9 +5157,9 @@ impl Mailbox {
                         h_flex()
                             .gap_2()
                             .items_baseline()
-                            // Kürzen statt überlaufen: In einer schmalen
-                            // Spalte schöbe sich der Name sonst unter Datum
-                            // und Knöpfe.
+                            // Truncate instead of overflowing: in a narrow
+                            // column the name would otherwise slide under
+                            // date and buttons.
                             .child(
                                 div()
                                     .min_w_0()
@@ -5226,19 +5214,19 @@ impl Mailbox {
                     .child(self.message_buttons(position, message, cx)),
             );
 
-        // Aufbau wie die Leseansicht von Outlook und Thunderbird: oben der
-        // Kopf (Absender, Empfänger, Datum, Knöpfe, Anhänge) mit Abstand zum
-        // Rand, darunter die Mail. Ihre Originalansicht reicht bis an die
-        // Kanten der Spalte — kein Blatt, keine Rundung —, ihr eigener
-        // Hintergrund ist die Fläche. Text und schlichte Ansicht stehen
-        // unter dem Namen, nicht unter dem Bild: So bildet die linke Kante
-        // des Textes eine Linie über alle Nachrichten.
+        // Laid out like the reading view of Outlook and Thunderbird: at the
+        // top the header (sender, recipients, date, buttons, attachments)
+        // with spacing to the edge, below it the mail. Its original view
+        // reaches to the edges of the column — no sheet, no rounding —, its
+        // own background is the surface. Text and plain view stand below the
+        // name, not below the avatar: that way the left edge of the text
+        // forms one line across all messages.
         let indented = || div().px_8().pl(px(32.0 + AVATAR + 12.0));
         let mut preamble = v_flex().gap_3();
         let mut preamble_empty = true;
 
-        // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
-        // sonst steht zwölfmal dasselbe untereinander.
+        // Subject only if it differs from the conversation's subject —
+        // otherwise the same thing stands twelve times below each other.
         if self.thread_subject() != Some(message.subject.as_str()) {
             preamble_empty = false;
             preamble = preamble.child(
@@ -5249,8 +5237,8 @@ impl Mailbox {
             );
         }
 
-        // Anhänge gehören zum Kopf (Outlook): Unter einer langen Mail sähe
-        // sie niemand.
+        // Attachments belong to the header (Outlook): below a long mail
+        // nobody would see them.
         if !message.attachments.is_empty() {
             let mut attachment_row = h_flex().gap_2().flex_wrap();
             for (index, attachment) in message.attachments.iter().enumerate() {
@@ -5352,17 +5340,17 @@ impl Mailbox {
                 card.child(indented().pb_3().child(preamble))
             })
             .children(images_bar)
-            // Über der Mail, wie die Bilderleiste: Dort steht sie auf dem
-            // Grund der App und nicht auf dem fremden der Mail, und bei
-            // aufgeklapptem Verlauf bleibt „ausblenden“ in Reichweite.
+            // Above the mail, like the images bar: there it stands on the
+            // app's background and not on the mail's foreign one, and with
+            // the history expanded "ausblenden" stays within reach.
             .children(fold_row);
         let own = message.from_me.then(|| own_reason(cx));
         let line = theme.border;
 
-        // Im Original reicht die Mail bis an die Kanten und deckt die Spalte
-        // der Linie: Die Linie läuft durch den Kopf bis an die Mail und setzt
-        // unter ihr wieder an. Text und schlichte Ansicht lassen die Spalte
-        // frei, dort läuft sie durch.
+        // In the original the mail reaches to the edges and covers the
+        // line's column: the line runs through the header down to the mail
+        // and starts again below it. Text and plain view leave the column
+        // free, there it runs through.
         if !in_original {
             return timeline::rail(
                 v_flex()
@@ -5384,19 +5372,20 @@ impl Mailbox {
                 true,
                 line,
             ))
-            // Endet das Gespräch mit dieser Mail im Original, reicht ihr
-            // Grund bis an den unteren Rand der Spalte (Outlook, Thunderbird)
-            // — sonst endete eine kurze Mail als Fläche mitten in der Spalte,
-            // und die Ansicht läse wieder wie eine Karte. Antworten steht im
-            // Kopf und in der Werkzeugleiste, nicht noch einmal darunter.
+            // If the conversation ends with this mail in the original, its
+            // background reaches to the bottom edge of the column (Outlook,
+            // Thunderbird) — otherwise a short mail would end as a surface in
+            // the middle of the column, and the view would read like a card
+            // again. Reply is in the header and the toolbar, not once more
+            // below.
             .when(is_last, |card| card.flex_1())
             .child(mail)
             .when(!is_last, |card| card.pb_4())
     }
 
-    /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt
-    /// darüber ist. Dort versteht es sich von selbst; ein Hinweis an jeder
-    /// Zeile wäre Lärm. Nötig ist er, wo ein Seitenstrang beginnt.
+    /// Whom a message replies to — only if it is not the one directly above.
+    /// There it goes without saying; a hint on every row would be noise. It
+    /// is needed where a side branch begins.
     fn reference(&self, position: usize, message: &MessageInfo) -> Option<String> {
         let reference = message.reply_to_id.as_deref()?;
         if position > 0
@@ -5415,9 +5404,9 @@ impl Mailbox {
         })
     }
 
-    /// Über einer offenen Nachricht, gebaut wie die Bilderleiste: was
-    /// ausgeblendet ist und je ein Knopf, es zu zeigen. Nur, was der Kern
-    /// als belegt gefaltet hat (`thread_with.rs`).
+    /// Above an open message, built like the images bar: what is hidden and
+    /// a button each to show it. Only what the core has folded as found
+    /// (`thread.rs`).
     fn fold_bar(
         &self,
         position: usize,
@@ -5454,7 +5443,7 @@ impl Mailbox {
                         })),
                 )
             });
-        // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
+        // With the history open the mail is shown in full, signature included.
         let signature = quote_fold
             .signature_line
             .as_ref()
@@ -5500,7 +5489,7 @@ impl Mailbox {
         Some(sidebar)
     }
 
-    /// Ein Klappknopf für zitierte Zeilen.
+    /// A fold button for quoted lines.
     fn quote_button(
         &self,
         message: usize,
@@ -5528,13 +5517,13 @@ impl Mailbox {
             })
             .on_click(cx.listener(move |this, _, _window, cx| this.toggle_quotes(id.clone(), cx)))
             .into_any_element();
-        // In einer Zeile für sich, links — sonst streckt die Spalte den
-        // Knopf und die Beschriftung steht mitten im Text.
+        // In a row of its own, on the left — otherwise the column stretches
+        // the button and the label stands in the middle of the text.
         h_flex().child(button).into_any_element()
     }
 
-    /// Eine Textmail. Zitierte Zeilen („> …") sind eingeklappt, Adressen im
-    /// Text anklickbar.
+    /// A text mail. Quoted lines ("> …") are collapsed, addresses in the
+    /// text are clickable.
     fn draw_text(
         &self,
         message: usize,
@@ -5578,9 +5567,9 @@ impl Mailbox {
         column
     }
 
-    /// Antworten, Allen antworten, Weiterleiten als Symbole im Kopf JEDER
-    /// Nachricht, nicht nur der letzten. Wer auf die dritte von fünf
-    /// antwortet, meint die dritte.
+    /// Reply, reply all, forward as icons in the header of EVERY message,
+    /// not only the last one. Whoever replies to the third of five means the
+    /// third.
     fn message_buttons(
         &self,
         position: usize,
@@ -5599,8 +5588,8 @@ impl Mailbox {
                     this.open_compose(kind, Some(id.clone()), None, window, cx)
                 }))
         };
-        // „Allen antworten" nur, wenn es mehr als einen gibt, dem man
-        // antworten kann. Sonst ist es derselbe Knopf zweimal.
+        // "Allen antworten" only if there is more than one person to reply
+        // to. Otherwise it is the same button twice.
         let several = message.to.len() + message.cc.len() > 1;
         h_flex()
             .child(button(
@@ -5628,8 +5617,8 @@ impl Mailbox {
             ))
     }
 
-    /// Die Schreibmaske. Steht dort, wo sonst das Gespräch steht: Man
-    /// schreibt eine Mail nach der anderen, nicht drei nebeneinander.
+    /// The compose form. Stands where the conversation otherwise stands: one
+    /// writes one mail after the other, not three side by side.
     fn column_compose(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(compose_form) = &self.compose else {
             return div().into_any_element();
@@ -5666,7 +5655,7 @@ impl Mailbox {
                     .child(title),
             )
             .children(compose_form.draft.display().map(|display| {
-                // Gescheitert muss auffallen; der Grund steht unten in der Maske.
+                // Failure must stand out; the reason is at the bottom of the form.
                 match display {
                     drafts::Display::Stored => quiet(
                         match compose_form.draft.saved_at() {
@@ -5855,18 +5844,18 @@ impl Mailbox {
             .into_any_element()
     }
 
-    /// Zeichnet ein Dokument mit den Mitteln von GPUI.
+    /// Draws a document with GPUI's means.
     ///
-    /// Die Zuordnung ist bewusst schlicht: Absatz, Überschrift, Listenpunkt,
-    /// Zitat, Trennlinie, Bild, Tabellenzeile. Mehr kennt das Dokumentmodell
-    /// nicht, und mehr braucht eine Mail nicht. Was ein Newsletter an
-    /// Spaltenlayout mitbringt, wird zu einer Folge von Blöcken — lesbar,
-    /// wenn auch nicht pixelgleich. Das ist der bewusste Preis dafür, keinen
-    /// Browser im Fenster zu haben.
-    /// Die Originalansicht: gerasterte Kacheln untereinander, darüber eine
-    /// unsichtbare Messfläche. Ändert sich die Breite der Spalte, fordert
-    /// die Messung neu an; bis das neue Bild da ist, steht das alte.
-    /// Die Farbe, mit der die gezeichnete Mail unten endet — ihr Grund.
+    /// The mapping is deliberately plain: paragraph, heading, list item,
+    /// quote, divider, image, table row. The document model knows no more,
+    /// and a mail needs no more. Whatever column layout a newsletter brings
+    /// becomes a sequence of blocks — readable, if not pixel-identical. That
+    /// is the deliberate price for not having a browser in the window.
+    /// The original view: rasterized tiles below each other, above them an
+    /// invisible measuring surface. If the column's width changes, the
+    /// measurement requests anew; until the new image is there, the old one
+    /// stays.
+    /// The color the drawn mail ends with at the bottom — its background.
     fn reason_of_the_mail(&self, message_id: &str) -> Option<Rgba> {
         self.originals
             .get(message_id)?
@@ -5903,8 +5892,8 @@ impl Mailbox {
                 surface.set(bounds);
                 let width = f32::from(bounds.size.width).floor();
                 let scale = window.scale_factor();
-                // Nach einem Wechsel Hell/Dunkel neu zeichnen: Eine Mail mit
-                // eigener dunkler Fassung sieht dann anders aus.
+                // Redraw after a light/dark switch: a mail with its own dark
+                // version looks different then.
                 let dark = app.theme().is_dark();
                 if width >= 1.0 && requested != Some((width, scale, images, dark)) {
                     window.defer(app, move |window, app| {
@@ -5916,8 +5905,8 @@ impl Mailbox {
                 }
             },
             {
-                // Bewegung und Loslassen im ganzen Fenster: Wer markiert,
-                // zieht oft über den Rand der Mail hinaus.
+                // Movement and release in the whole window: whoever selects
+                // often drags beyond the edge of the mail.
                 let this = mouse.clone();
                 let id = mouse_id.clone();
                 move |_, _, window, _app| {
@@ -5957,7 +5946,7 @@ impl Mailbox {
             .w_full()
             .overflow_hidden()
             .child(measurement)
-            // Hand über Verweisen, Schreibmarke über Text (#734).
+            // Hand over links, text cursor over text (#734).
             .when(pointer.is_some_and(|place| place.link.is_some()), |f| {
                 f.cursor_pointer()
             })
@@ -5971,10 +5960,10 @@ impl Mailbox {
                     this.original_mouse_down(id.clone(), event, window, cx)
                 }),
             );
-        // Die Mail füllt die Spalte bis an die Kanten, auf ihrem eigenen
-        // Hintergrund (#11523, früher ein abgerundetes Blatt mit Rand: „lenkt
-        // ab“). Im Dunkeln steht eine helle Mail damit als helle Fläche unter
-        // dem dunklen Kopf — wie in Outlook und Thunderbird.
+        // The mail fills the column to the edges, on its own background
+        // (#11523, formerly a rounded sheet with a border: "lenkt ab"). In
+        // the dark a light mail thus stands as a light surface below the dark
+        // header — as in Outlook and Thunderbird.
         surface = match drawn {
             Some(drawn) => {
                 let tiles = drawn.tiles.iter().map(|(top, width, height, image)| {
@@ -5986,11 +5975,11 @@ impl Mailbox {
                         .h(px(*height))
                 });
                 match original.filter(|original| original.too_wide()) {
-                    // Breiter als die Spalte (feste 600 Punkte, schmales
-                    // Fenster): waagerecht rollen wie Thunderbird, statt
-                    // abzuschneiden. Das Mausrad bleibt bei der Spalte; die
-                    // Mail rollt mit der Leiste, waagerechtem Wischen oder
-                    // Umschalt+Rad.
+                    // Wider than the column (fixed 600 points, narrow
+                    // window): scroll horizontally like Thunderbird instead
+                    // of cutting off. The mouse wheel stays with the column;
+                    // the mail scrolls with the bar, horizontal swiping or
+                    // Shift+wheel.
                     Some(original) => surface
                         .h(px(drawn.height + SCROLLBAR))
                         .child(
@@ -6034,8 +6023,8 @@ impl Mailbox {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut column = v_flex().gap_1p5().text_sm();
-        // Wie viele Blöcke in Folge zitiert sind — für die Beschriftung des
-        // Klappknopfs, der an Stelle des ersten steht.
+        // How many blocks in a row are quoted — for the label of the fold
+        // button that stands in place of the first one.
         let mut quote_since: Option<usize> = None;
 
         for (position, block) in document.blocks.iter().enumerate() {
@@ -6069,10 +6058,9 @@ impl Mailbox {
                 } => {
                     let paragraph = self.body_text(id, sections, cx);
                     if *quote_level > 0 {
-                        // Zitate werden eingerückt UND mit einem Strich
-                        // versehen: Einrückung allein geht beim Überfliegen
-                        // unter, und bei vierfach gestapelten Verläufen
-                        // bleibt sonst kein Platz mehr.
+                        // Quotes are indented AND given a bar: indentation
+                        // alone gets lost when skimming, and with fourfold
+                        // stacked histories there is otherwise no room left.
                         div()
                             .ml(px(10.0 * (*quote_level as f32)))
                             .pl_2()
@@ -6123,9 +6111,9 @@ impl Mailbox {
                     source,
                     old: old_result,
                 } => {
-                    // `cid:`-Bilder kommen aus der Mail selbst und sind
-                    // gleich da. Externe nur, wenn sie für diese Nachricht
-                    // erlaubt wurden — sonst bleibt der Platzhalter.
+                    // `cid:` images come from the mail itself and are there
+                    // right away. Remote ones only if they were allowed for
+                    // this message — otherwise the placeholder stays.
                     match self.images.get(&(message_id.to_owned(), source.clone())) {
                         Some(image) => img(ImageSource::Image(image.clone()))
                             .max_w(px(640.0))
@@ -6153,9 +6141,9 @@ impl Mailbox {
         column
     }
 
-    /// Ein Absatz mit fett, kursiv und Verweisen. GPUI zeichnet ihn als
-    /// EINEN Text mit Hervorhebungen über Bereiche — das hält Zeilenumbruch
-    /// und Auswahl über die Abschnittsgrenzen hinweg richtig.
+    /// A paragraph with bold, italic and links. GPUI draws it as ONE text
+    /// with highlights over ranges — that keeps line wrapping and selection
+    /// right across the section boundaries.
     fn body_text(
         &self,
         id: ElementId,
@@ -6201,7 +6189,7 @@ impl Mailbox {
             )
     }
 
-    /// Rechts, wenn nichts geöffnet ist.
+    /// On the right, when nothing is open.
     fn column_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("spalte-leer")
@@ -6227,20 +6215,20 @@ impl Mailbox {
     }
 }
 
-/// Ein Absatz als ein Text: der Text selbst, seine Hervorhebungen und die
-/// Bereiche, die auf etwas verweisen.
+/// A paragraph as one text: the text itself, its highlights and the ranges
+/// that link to something.
 type Composed = (
     String,
     Vec<(Range<usize>, HighlightStyle)>,
     Vec<(Range<usize>, String)>,
 );
 
-/// Fügt die Abschnitte eines Absatzes zu einem Text zusammen und merkt sich,
-/// welcher Bereich wie hervorgehoben ist und wohin er verweist.
+/// Joins the sections of a paragraph into one text and records which range
+/// is highlighted how and where it links to.
 ///
-/// Die Bereiche zählen in BYTES, nicht in Zeichen — so rechnet GPUI. Mit
-/// Umlauten im Text liegt eine Zählung in Zeichen sonst mitten in einem
-/// Zeichen, und der Text lässt sich nicht mehr zeichnen.
+/// The ranges count in BYTES, not in characters — that is how GPUI counts.
+/// With umlauts in the text, a count in characters would otherwise land in
+/// the middle of a character, and the text can no longer be drawn.
 fn compose_parts(sections: &[TextSection], link_color: Hsla) -> Composed {
     let mut text = String::new();
     let mut highlights = Vec::new();
@@ -6278,12 +6266,12 @@ fn compose_parts(sections: &[TextSection], link_color: Hsla) -> Composed {
     (text, highlights, links)
 }
 
-/// Alle Bildquellen einer HTML-Nachricht.
-/// Ein fremdes Bild, das sich aus dem Netz holen liesse. Nur das zählt als
-/// „externes Bild nicht geladen": Outlook mobil schickt etwa
-/// `blob:outlook-mobile-compose:///…` — ein Verweis in den Speicher des
-/// Telefons, das die Mail geschrieben hat. Den lädt kein Programm, und
-/// „Bilder laden" würde etwas versprechen, das nicht kommt (#11546).
+/// All image sources of an HTML message.
+/// A remote image that could be fetched from the network. Only that counts
+/// as "external image not loaded": Outlook mobile, for example, sends
+/// `blob:outlook-mobile-compose:///…` — a link into the memory of the phone
+/// that wrote the mail. No program loads that, and "Bilder laden" would
+/// promise something that does not come (#11546).
 fn from_the_network(source: &str) -> bool {
     let small = source.trim_start().to_ascii_lowercase();
     small.starts_with("https://") || small.starts_with("http://")
@@ -6305,9 +6293,9 @@ fn image_sources(message: &MessageInfo) -> Vec<String> {
     }
 }
 
-/// Eine Kachel aus der Originalansicht als Bild für GPUI. GPUI will BGRA,
-/// vello liefert RGBA — also die Kanäle tauschen. Die Pixel sind deckend,
-/// vormultipliziert oder nicht macht damit keinen Unterschied.
+/// A tile from the original view as an image for GPUI. GPUI wants BGRA,
+/// vello delivers RGBA — so swap the channels. The pixels are opaque, so
+/// premultiplied or not makes no difference.
 fn tile_image(tile: &mail_html::Tile) -> Arc<RenderImage> {
     let mut bgra = tile.rgba.clone();
     for pixel in bgra.as_chunks_mut::<4>().0 {
@@ -6318,9 +6306,9 @@ fn tile_image(tile: &mail_html::Tile) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
-/// Die Bilder einer alten Darstellung aus dem Grafikspeicher nehmen. GPUI
-/// hält jedes `RenderImage` im Atlas, bis man es ausdrücklich freigibt —
-/// sonst wächst er bei jedem Ziehen am Fenster um eine ganze Mail.
+/// Take the images of an old rendering out of graphics memory. GPUI keeps
+/// every `RenderImage` in the atlas until it is released explicitly —
+/// otherwise the atlas grows by a whole mail with every drag on the window.
 fn allow_images(drawn: Option<Drawn>, window: &mut Window, cx: &mut App) {
     for (_, _, _, image) in drawn.into_iter().flat_map(|drawn| drawn.tiles) {
         cx.drop_image(image, Some(window));
@@ -6340,15 +6328,15 @@ fn image_format(media_type: &str) -> Option<ImageFormat> {
     })
 }
 
-/// Text in Gruppen zerlegen: zusammenhängende zitierte Zeilen („> …") und
-/// alles dazwischen. Leere Zeilen am Rand einer Gruppe fallen weg.
+/// Split text into groups: contiguous quoted lines ("> …") and everything
+/// in between. Empty lines at the edge of a group are dropped.
 fn line_groups(text: &str) -> Vec<(bool, Vec<&str>)> {
     let mut groups: Vec<(bool, Vec<&str>)> = Vec::new();
     for row in text.trim_end().lines() {
         let quote = row.trim_start().starts_with('>');
         match groups.last_mut() {
             Some((kind, rows)) if *kind == quote => rows.push(row),
-            // Eine leere Zeile mitten im Zitat beendet es nicht.
+            // An empty line in the middle of a quote does not end it.
             Some((true, rows)) if row.trim().is_empty() => rows.push(row),
             _ => groups.push((quote, vec![row])),
         }
@@ -6365,7 +6353,7 @@ fn line_groups(text: &str) -> Vec<(bool, Vec<&str>)> {
     groups
 }
 
-/// Adressen in einem Text als Verweise markieren.
+/// Mark addresses in a text as links.
 fn find_links(text: &str) -> Vec<TextSection> {
     let mut sections = Vec::new();
     let mut rest = text;
@@ -6386,7 +6374,7 @@ fn find_links(text: &str) -> Vec<TextSection> {
         let mut length = tail
             .find(|chars: char| chars.is_whitespace() || matches!(chars, '<' | '>' | '"'))
             .unwrap_or(tail.len());
-        // Satzzeichen am Ende gehören zum Satz, nicht zur Adresse.
+        // Punctuation at the end belongs to the sentence, not the address.
         while length > 0 && tail[..length].ends_with(['.', ',', ';', ':', ')', '!', '?']) {
             length -= 1;
         }
@@ -6419,22 +6407,21 @@ fn find_links(text: &str) -> Vec<TextSection> {
     sections
 }
 
-/// Zieht ein offenes Gespräch auf den Stand des Kerns nach und nennt die
-/// Nachrichten, die dazukamen.
+/// Catches an open conversation up to the core's state and names the
+/// messages that were added.
 ///
-/// Neue kommen ans Ende, auch wenn ihr Datum älter ist: Dazwischen
-/// geschoben würden sie den Text, der gerade gelesen wird, verrücken. Beim
-/// nächsten Öffnen stehen sie nach Datum. Von vorhandenen ändert sich nur
-/// die Flagge — der Körper einer Mail ändert sich nicht.
+/// New ones go to the end, even if their date is older: pushed in between,
+/// they would shift the text being read. On the next opening they are in
+/// date order. Of existing ones only the flag changes — the body of a mail
+/// does not change.
 ///
-/// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert
-/// oder gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen,
-/// den er gerade liest.
-/// Welche zugeklappten Nachrichten als „N ältere“ zusammengefasst stehen:
-/// in einer Strecke zugeklappter Nachrichten nach der ersten alle bis auf
-/// die letzten beiden — und nur, wenn es mindestens zwei sind. Die erste
-/// bleibt sichtbar (wie fing es an?), die letzten beiden vor dem Offenen
-/// auch (worauf antwortet das?).
+/// If nothing of what is shown is in the folder any more (archived or
+/// deleted elsewhere), it stays: nobody has the text they are reading
+/// pulled away.
+/// Which collapsed messages are grouped as "N ältere": in a run of
+/// collapsed messages after the first, all but the last two — and only if
+/// there are at least two. The first stays visible (how did it start?), the
+/// last two before the open one too (what does it reply to?).
 fn bundle(messages: &[MessageInfo], expanded: &HashSet<String>) -> Option<std::ops::Range<usize>> {
     let mut start = None;
     for (position, message) in messages.iter().enumerate().skip(1) {
@@ -6454,8 +6441,8 @@ fn bundle(messages: &[MessageInfo], expanded: &HashSet<String>) -> Option<std::o
     (messages.len() - begin >= 4).then(|| begin..messages.len() - 2)
 }
 
-/// Die gefalteten Fassungen einer HTML-Mail als Dokument (schlichte
-/// Ansicht): ohne Verlauf, ohne Verlauf und Signatur.
+/// The folded versions of an HTML mail as a document (plain view): without
+/// history, without history and signature.
 fn folded_documents(
     messages: &[MessageInfo],
 ) -> HashMap<String, (Option<MailDocument>, Option<MailDocument>)> {
@@ -6491,8 +6478,8 @@ fn catch_up_messages(is_open: &mut Vec<MessageInfo>, fresh: Vec<MessageInfo>) ->
         {
             Some(old_ones) => {
                 old_ones.unread = message.unread;
-                // Eine neue Nachricht kann belegen, was vorher nicht belegt
-                // war; die Faltung rechnet der Kern über das ganze Gespräch.
+                // A new message can prove what was not proven before; the
+                // core computes the fold over the whole conversation.
                 old_ones.quote_fold = message.quote_fold;
                 old_ones.reply_to_id = message.reply_to_id;
             }
@@ -6502,14 +6489,14 @@ fn catch_up_messages(is_open: &mut Vec<MessageInfo>, fresh: Vec<MessageInfo>) ->
             }
         }
     }
-    // Eigene Antworten aus „Gesendet“ kommen oft erst nach, sind aber älter
-    // als die letzte Nachricht. Stabil: Gleiche Zeiten behalten ihre Folge.
+    // Own replies from "Gesendet" often arrive later, but are older than the
+    // last message. Stable: equal times keep their order.
     is_open.sort_by_key(|message| message.sent_at);
     new_items
 }
 
-/// Worauf „Antworten“ sich bezieht: die letzte aufgeklappte Nachricht; sind
-/// alle zu, die letzte.
+/// What "Antworten" refers to: the last expanded message; if all are
+/// collapsed, the last one.
 fn reply_target<'a>(
     messages: &'a [MessageInfo],
     expanded: &HashSet<String>,
@@ -6521,21 +6508,21 @@ fn reply_target<'a>(
         .or_else(|| messages.last())
 }
 
-/// Derselbe Treffer: dasselbe Gespräch im selben Ordner.
+/// The same hit: the same conversation in the same folder.
 fn same_hit(a: &SearchHit, b: &SearchHit) -> bool {
     a.folder_id == b.folder_id && a.row.thread_id == b.row.thread_id
 }
 
-/// Führt eine offene Trefferliste mit einer neuen Suche zusammen: Inhalt
-/// aus der neuen, Reihenfolge der schon gezeigten aus der alten. Neue
-/// Treffer kommen nach Datum dazu — frische Post also oben.
+/// Merges an open hit list with a new search: content from the new one, the
+/// order of those already shown from the old one. New hits are added by
+/// date — so fresh mail at the top.
 fn merge_hits(old_result: &[SearchHit], new: Vec<SearchHit>) -> Vec<SearchHit> {
     let (mut known, also): (Vec<_>, Vec<_>) = new
         .into_iter()
         .partition(|hits| old_result.iter().any(|old_hit| same_hit(old_hit, hits)));
 
-    // Das Datum, unter dem ein Treffer dort steht, wo er steht. Kam in sein
-    // Gespräch gerade Post, ist sein eigenes jünger als sein Platz.
+    // The date under which a hit stands where it stands. If mail just came
+    // into its conversation, its own date is newer than its place.
     let mut list: Vec<(i64, SearchHit)> = Vec::with_capacity(known.len() + also.len());
     for old_hit in old_result {
         if let Some(position) = known.iter().position(|t| same_hit(old_hit, t)) {
@@ -6553,14 +6540,14 @@ fn merge_hits(old_result: &[SearchHit], new: Vec<SearchHit>) -> Vec<SearchHit> {
     list.into_iter().map(|(_, hits)| hits).collect()
 }
 
-/// Um wie viele Zeilen der Treffer an der Stelle `topmost` gewandert ist.
-/// Gibt es ihn nicht mehr, zählt der nächste darunter, der noch da ist.
+/// By how many rows the hit at position `topmost` has moved. If it no
+/// longer exists, the next one below that is still there counts.
 fn rows_moved(old_result: &[SearchHit], new: &[SearchHit], topmost: usize) -> isize {
     (topmost..old_result.len())
         .find_map(|position| {
             new.iter()
                 .position(|hits| same_hit(hits, &old_result[position]))
-                // Der nächste rückt an die Stelle des verschwundenen.
+                // The next one moves into the place of the vanished one.
                 .map(|now| now as isize - topmost as isize)
         })
         .unwrap_or(0)
@@ -6574,7 +6561,7 @@ fn name_or_address(address: &Address) -> String {
         .unwrap_or_else(|| address.address.clone())
 }
 
-/// Das volle Datum für den Kopf einer geöffneten Nachricht.
+/// The full date for the header of an opened message.
 fn timestamp_long(milliseconds: i64) -> String {
     use chrono::{Local, TimeZone};
     Local
@@ -6584,7 +6571,7 @@ fn timestamp_long(milliseconds: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Der Download-Ordner aus `user-dirs.dirs`, sonst `~/Downloads`.
+/// The download folder from `user-dirs.dirs`, otherwise `~/Downloads`.
 fn download_dir() -> PathBuf {
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
     let config = std::env::var("XDG_CONFIG_HOME")
@@ -6608,8 +6595,8 @@ fn download_dir() -> PathBuf {
     home.join("Downloads")
 }
 
-/// Geöffnete Anhänge. Auf dem Mac unter `~/Library/Caches`, wo das System
-/// selbst aufräumen darf.
+/// Opened attachments. On the Mac under `~/Library/Caches`, where the
+/// system may clean up by itself.
 fn cache() -> PathBuf {
     std::env::var("XDG_CACHE_HOME")
         .map(|basis| PathBuf::from(basis).join("rustymail"))
@@ -6624,7 +6611,7 @@ fn cache() -> PathBuf {
         .join("anhaenge")
 }
 
-/// Ein Ordnername aus einer Kennung, die Schrägstriche enthält.
+/// A folder name from an id that contains slashes.
 fn folder_name(id: &str) -> String {
     id.chars()
         .map(|chars| {
@@ -6638,8 +6625,8 @@ fn folder_name(id: &str) -> String {
         .collect()
 }
 
-/// „datei.pdf" — oder „datei (2).pdf", wenn es die schon gibt. Nichts wird
-/// überschrieben.
+/// "datei.pdf" — or "datei (2).pdf" if that already exists. Nothing is
+/// overwritten.
 fn free_name(folder: &Path, file_name: &str) -> PathBuf {
     let first_one = folder.join(file_name);
     if !first_one.exists() {
@@ -6655,9 +6642,9 @@ fn free_name(folder: &Path, file_name: &str) -> PathBuf {
         .unwrap_or(first_one)
 }
 
-/// Systemordner heißen bei jedem Anbieter anders („Sent Items", „Gesendete
-/// Objekte", „[Gmail]/Sent Mail"). Die App nennt sie einheitlich; nur
-/// eigene Ordner behalten ihren Namen.
+/// System folders are named differently by every provider ("Sent Items",
+/// "Gesendete Objekte", "[Gmail]/Sent Mail"). The app names them uniformly;
+/// only custom folders keep their name.
 fn folder_display_name(folder: &FolderInfo) -> String {
     mail_core::folder_display_name(folder.role.clone(), folder.label.clone())
 }
@@ -6688,15 +6675,15 @@ fn folder_rank(role: &FolderRole) -> u8 {
     }
 }
 
-/// Ein Knopf nur mit Symbol, für Werkzeugleisten. Die Beschriftung steht im
-/// Hinweis, der beim Darüberfahren erscheint.
+/// A button with only an icon, for toolbars. The label is in the tooltip
+/// that appears on hover.
 fn tool(id: impl Into<ElementId>, symbol: Symbol, hint: &'static str) -> Button {
     Button::new(id).ghost().small().icon(symbol).tooltip(hint)
 }
 
-/// Das Absenderbild: Initialen im Kreis. Die Farbe folgt aus dem Namen, damit
-/// derselbe Absender im ganzen Verlauf dieselbe hat und zwei verschiedene
-/// sich auf einen Blick unterscheiden.
+/// The sender avatar: initials in a circle. The color follows from the name,
+/// so that the same sender has the same one throughout the timeline and two
+/// different ones can be told apart at a glance.
 fn sender_avatar(name: &str, size: f32, dark: bool) -> Div {
     let initials: String = name
         .split(|chars: char| chars.is_whitespace() || chars == '.' || chars == '@')
@@ -6715,8 +6702,8 @@ fn sender_avatar(name: &str, size: f32, dark: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        // Dunkel: tiefer Kreis, helle Schrift. Hell umgekehrt — ein
-        // blasser Kreis mit kräftiger Schrift im selben Ton.
+        // Dark: deep circle, light text. Light the other way round — a pale
+        // circle with strong text in the same hue.
         .when(dark, |image| {
             image
                 .bg(hsla(tone, 0.38, 0.30, 1.0))
@@ -6732,14 +6719,14 @@ fn sender_avatar(name: &str, size: f32, dark: bool) -> Div {
         .child(initials)
 }
 
-/// Ein senkrechter Strich zwischen Gruppen einer Werkzeugleiste.
+/// A vertical bar between groups of a toolbar.
 fn separator_line(cx: &App) -> Div {
     div().mx_1().w(px(1.0)).h(px(18.0)).bg(cx.theme().border)
 }
 
-/// Textstücke aus der Suche als ein Text mit Hervorhebungen. Die Bereiche
-/// rechnet erst die Oberfläche aus — in Bytes, wie GPUI sie will; über die
-/// Grenze zum Kern gehen nur Stücke.
+/// Text pieces from the search as one text with highlights. Only the UI
+/// computes the ranges — in bytes, as GPUI wants them; only pieces cross
+/// the boundary to the core.
 fn highlighted(pieces: &[TextPiece], style: HighlightStyle) -> StyledText {
     let mut text = String::new();
     let mut ranges = Vec::new();
@@ -6753,9 +6740,9 @@ fn highlighted(pieces: &[TextPiece], style: HighlightStyle) -> StyledText {
     StyledText::new(text).with_highlights(ranges)
 }
 
-/// Wie viele Nachrichten ein Gespräch hat, gleich hinter den Namen
-/// (#11760) — samt den eigenen Antworten, so viele, wie die Leseansicht
-/// zeigt. Bei einer einzelnen steht nichts.
+/// How many messages a conversation has, right after the names (#11760) —
+/// including the own replies, as many as the reading view shows. For a
+/// single one nothing is shown.
 fn count_badge(count: u32, theme: &Theme) -> Div {
     div()
         .flex_shrink_0()
@@ -6772,8 +6759,8 @@ fn count_badge(count: u32, theme: &Theme) -> Div {
         .child(count.to_string())
 }
 
-/// Der Kreis einer Nachricht im Verlauf. Eigene tragen einen Ring in der
-/// Farbe, die in dieser App „eigen oder gewählt“ heisst.
+/// The circle of a message in the timeline. Own ones carry a ring in the
+/// color that means "own or selected" in this app.
 fn timeline_circle(message: &MessageInfo, cx: &App) -> Div {
     let circle = sender_avatar(
         &name_or_address(&message.from),
@@ -6789,7 +6776,8 @@ fn timeline_circle(message: &MessageInfo, cx: &App) -> Div {
     }
 }
 
-/// Der Grund eigener Nachrichten im Verlauf: ein Hauch der Farbe von „Du“.
+/// The background of own messages in the timeline: a hint of the color of
+/// "Du".
 fn own_reason(cx: &App) -> Hsla {
     let theme = cx.theme();
     theme
@@ -6797,8 +6785,8 @@ fn own_reason(cx: &App) -> Hsla {
         .opacity(if theme.is_dark() { 0.07 } else { 0.045 })
 }
 
-/// „Du“ an eigenen Nachrichten — in der Farbe, die in dieser App „eigen
-/// oder gewählt“ heisst.
+/// "Du" on own messages — in the color that means "own or selected" in this
+/// app.
 fn you_mark(cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -6813,7 +6801,7 @@ fn you_mark(cx: &App) -> Div {
         .child("Du")
 }
 
-/// „↩ auf Jana Albrecht“: wo ein Seitenstrang ansetzt.
+/// "↩ auf Jana Albrecht": where a side branch starts.
 fn reference_mark(text: String, cx: &App) -> Div {
     h_flex()
         .flex_shrink_0()
@@ -6832,7 +6820,7 @@ fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Lange Adressen kürzen, damit eine Zeile eine Zeile bleibt.
+/// Shorten long addresses, so that a line stays one line.
 fn short(text: &str) -> String {
     if text.chars().count() <= 48 {
         return text.to_owned();
@@ -6841,7 +6829,7 @@ fn short(text: &str) -> String {
     format!("{begin}…")
 }
 
-/// Bytes so schreiben, wie ein Mensch sie liest.
+/// Write bytes the way a human reads them.
 fn size_readable(bytes: u64) -> String {
     match bytes {
         0..=999 => format!("{bytes} B"),
@@ -6850,9 +6838,9 @@ fn size_readable(bytes: u64) -> String {
     }
 }
 
-/// Unix-Millisekunden als lokale Zeit. Heute nur die Uhrzeit, in diesem Jahr
-/// Tag und Monat, davor das ganze Datum — so hält eine dichte Liste mehr
-/// Zeilen, ohne Information zu verlieren.
+/// Unix milliseconds as local time. Today only the time of day, this year
+/// day and month, before that the full date — that way a dense list holds
+/// more rows without losing information.
 fn timestamp(milliseconds: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
 
@@ -6870,10 +6858,10 @@ fn timestamp(milliseconds: i64) -> String {
     }
 }
 
-/// Ein Listenpunkt der schlichten Ansicht: Zeichen, daneben der Text.
+/// A list item of the plain view: the marker, next to it the text.
 ///
-/// `min_w_0` ist der Punkt: Ohne es wird ein Kind einer Flex-Zeile nie
-/// schmaler als sein Text in EINER Zeile, und der läuft rechts hinaus.
+/// `min_w_0` is the point: without it a child of a flex row never gets
+/// narrower than its text on ONE line, and that runs out on the right.
 fn list_row(chars: String, level: f32, text: impl IntoElement) -> Div {
     h_flex()
         .items_start()
@@ -6883,12 +6871,12 @@ fn list_row(chars: String, level: f32, text: impl IntoElement) -> Div {
         .child(div().flex_1().min_w_0().child(text))
 }
 
-/// Bis zu so vielen Zeichen behält eine Tabellenzelle ihre eigene Breite.
+/// Up to this many characters a table cell keeps its own width.
 const SHORT_CELL: usize = 24;
 
-/// Eine Tabellenzeile der schlichten Ansicht. Kurze Zellen („40 €“) bleiben,
-/// wie breit sie sind; lange teilen sich den Rest und brechen darin um. Passt
-/// auch das nicht nebeneinander, rutschen Zellen in die nächste Zeile.
+/// A table row of the plain view. Short cells ("40 €") stay as wide as they
+/// are; long ones share the rest and wrap within it. If even that does not
+/// fit side by side, cells slip into the next line.
 fn table_row(cells: &[String], header_row: bool) -> Div {
     let mut row = h_flex().items_start().flex_wrap().gap_x_3();
     for cell in cells {
@@ -6910,7 +6898,7 @@ fn table_row(cells: &[String], header_row: bool) -> Div {
     row
 }
 
-/// Der Auftrag an den Zeichner für die Originalansicht einer Mail.
+/// The job for the renderer for the original view of a mail.
 fn original_job(
     html: String,
     width: f32,
@@ -6925,21 +6913,21 @@ fn original_job(
         scale,
         images,
         dark,
-        // Abstand zur Kante der Spalte wie im Webmailer (#11580).
+        // Spacing to the column's edge as in the webmailer (#11580).
         margin: mail_html::MARGIN,
-        // Die Wahl aus den Einstellungen (#11585).
+        // The choice from the settings (#11585).
         default_font: mail_font.clone(),
     }
 }
 
-/// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
-/// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
-/// Kern es als Parameter nimmt und nie selbst bestimmt.
+/// Where the local database lives. On the desktop the app may choose;
+/// on mobile the platform assigns the directory, which is why the core takes
+/// it as a parameter and never determines it itself.
 ///
-/// Auf dem Mac gehört das nach `~/Library/Application Support` — dort sucht
-/// Time Machine, und dort räumt ein Nutzer auf, der eine App entfernt. Ein
-/// gesetztes `XDG_DATA_HOME` gilt auch dort, damit Prüfläufe ihr eigenes
-/// Verzeichnis bekommen.
+/// On the Mac it belongs in `~/Library/Application Support` — Time Machine
+/// looks there, and a user who removes an app cleans up there. A set
+/// `XDG_DATA_HOME` applies there too, so that test runs get their own
+/// directory.
 fn data_dir() -> String {
     std::env::var("XDG_DATA_HOME")
         .map(|basis| format!("{basis}/rustymail"))
@@ -6959,15 +6947,15 @@ mod stored_before_r4;
 #[cfg(test)]
 mod tests {
     use super::*;
-    // `gpui_kit::*` bringt ein eigenes `test`-Makro mit (für Prüfungen im
-    // Fenster). Über `super::*` überdeckt es hier das gewöhnliche `#[test]`,
-    // und der Bau scheitert an einer Rekursionsgrenze statt an einer
-    // verständlichen Meldung.
+    // `gpui_kit::*` brings its own `test` macro (for tests in a window).
+    // Through `super::*` it shadows the ordinary `#[test]` here, and the
+    // build fails at a recursion limit instead of with an understandable
+    // message.
     use core::prelude::v1::test;
 
-    /// Jede Taste lässt sich binden. `KeyBinding::new` bricht bei einem
-    /// Kürzel ab, das GPUI nicht kennt — sonst erst beim Start der App, auf
-    /// dem Mac erst dort (`secondary-f`, 18.12.2026).
+    /// Every key can be bound. `KeyBinding::new` aborts on a shortcut GPUI
+    /// does not know — otherwise only at app startup, on the Mac only there
+    /// (`secondary-f`, 18.12.2026).
     #[test]
     fn every_key_can_be_bound() {
         assert_eq!(mailbox_keys().len(), 6);
@@ -6990,8 +6978,8 @@ mod tests {
         );
     }
 
-    /// Outlook mobil schickt seine Signatur als `blob:`-Verweis (#11546).
-    /// Der ist kein „externes Bild", das sich nach Zustimmung laden liesse.
+    /// Outlook mobile sends its signature as a `blob:` link (#11546). That is
+    /// not an "external image" that could be loaded after consent.
     #[test]
     fn only_http_images_count_as_loadable_from_the_network() {
         for source in ["https://x.de/a.png", "HTTP://x.de/a.png", " http://x.de/a"] {
@@ -7009,8 +6997,8 @@ mod tests {
         }
     }
 
-    /// Die Schriftwahl aus den Einstellungen geht mit jedem Auftrag an den
-    /// Zeichner (#11585).
+    /// The font choice from the settings goes with every job to the renderer
+    /// (#11585).
     #[test]
     fn original_job_carries_the_mail_font() {
         let default = mail_html::DefaultFont {
@@ -7034,7 +7022,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("rustymail-farbmodus-{}", std::process::id()));
         let file = folder.join("tief").join("darstellung");
-        // Erster Start: nichts gespeichert.
+        // First start: nothing saved.
         assert_eq!(ColorMode::read_from(&file), ColorMode::System);
         for (mode, _) in ColorMode::ALL {
             mode.save_to(&file).unwrap();
@@ -7095,12 +7083,12 @@ mod tests {
 
     #[test]
     fn between_the_first_and_the_last_two_it_bundles() {
-        // 1 zu · 2 3 4 5 gebündelt · 6 7 zu · 8 offen
+        // 1 collapsed · 2 3 4 5 bundled · 6 7 collapsed · 8 open
         assert_eq!(bundle(&thread_with(8), &is_open(&["8"])), Some(1..5));
     }
 
-    /// Gegenprobe: Zwei oder drei Zugeklappte sind schneller gelesen als
-    /// ein Bündel aufgemacht.
+    /// Counter-check: two or three collapsed ones are read faster than a
+    /// bundle is opened.
     #[test]
     fn short_stretches_stay_single() {
         assert_eq!(bundle(&thread_with(4), &is_open(&["4"])), None);
@@ -7108,8 +7096,8 @@ mod tests {
         assert_eq!(bundle(&thread_with(6), &is_open(&["6"])), Some(1..3));
     }
 
-    /// Eine offene (ungelesene) Nachricht in der Mitte teilt die Strecke:
-    /// Sie bleibt sichtbar, gebündelt wird nur davor.
+    /// An open (unread) message in the middle splits the run: it stays
+    /// visible, only what comes before it is bundled.
     #[test]
     fn an_open_message_breaks_the_bundle() {
         let messages = thread_with(10);
@@ -7132,8 +7120,8 @@ mod tests {
         assert_eq!(ids(&is_open), ["1", "2", "3"]);
     }
 
-    /// Die Faltung rechnet der Kern über das ganze Gespräch; kommt eine
-    /// Nachricht dazu, kann sich die einer alten ändern.
+    /// The core computes the fold over the whole conversation; when a
+    /// message is added, the fold of an old one can change.
     #[test]
     fn a_new_fold_replaces_the_old() {
         let mut is_open = vec![message("1", false)];
@@ -7153,7 +7141,7 @@ mod tests {
     #[test]
     fn a_new_message_arrives_unread_at_the_end_of_the_open_thread() {
         let mut is_open = vec![message("1", false), message("3", false)];
-        // Der Kern sortiert nach Datum: „2“ trägt ein älteres als „3“.
+        // The core sorts by date: "2" carries an older one than "3".
         let new_items = catch_up_messages(
             &mut is_open,
             vec![message("1", false), message("2", true), message("3", false)],
@@ -7163,7 +7151,7 @@ mod tests {
         assert!(is_open[2].unread);
         assert!(!is_open[0].unread && !is_open[1].unread);
 
-        // Ein zweites Mal dasselbe: nichts Neues, nichts verrückt.
+        // The same a second time: nothing new, nothing shifted.
         let fresh = is_open.clone();
         assert!(catch_up_messages(&mut is_open, fresh).is_empty());
         assert_eq!(ids(&is_open), ["1", "3", "2"]);
@@ -7176,7 +7164,7 @@ mod tests {
         assert_eq!(ids(&is_open), ["2"]);
         assert!(!is_open[0].unread);
 
-        // Das ganze Gespräch ist weg: Der Text unter dem Blick bleibt.
+        // The whole conversation is gone: the text being looked at stays.
         assert!(catch_up_messages(&mut is_open, Vec::new()).is_empty());
         assert_eq!(ids(&is_open), ["2"]);
     }
@@ -7222,8 +7210,8 @@ mod tests {
     #[test]
     fn new_hits_by_date_existing_ones_stay() {
         let old_result = [hits("a", 50), hits("b", 40), hits("c", 30)];
-        // „c“ bekam eine Antwort und stünde jetzt vorn, „neu“ ist frisch,
-        // „alt“ wurde nachträglich gefunden, „b“ ist gelöscht.
+        // "c" got a reply and would now be in front, "neu" is fresh, "alt"
+        // was found afterwards, "b" is deleted.
         let list = merge_hits(
             &old_result,
             vec![
@@ -7234,7 +7222,7 @@ mod tests {
             ],
         );
         assert_eq!(threads(&list), ["neu", "a", "alt", "c"]);
-        assert_eq!(list[3].row.last_message_at, 60, "Inhalt ist der neue");
+        assert_eq!(list[3].row.last_message_at, 60, "content is the new one");
     }
 
     #[test]
@@ -7253,7 +7241,7 @@ mod tests {
         assert_eq!(rows_moved(&old_result, &add_on_top, 1), 1);
         let a_gone = [hits("b", 40), hits("c", 30)];
         assert_eq!(rows_moved(&old_result, &a_gone, 1), -1);
-        // Der oberste selbst ist weg: „c“ rückt an seine Stelle.
+        // The topmost itself is gone: "c" moves into its place.
         let b_gone = [hits("a", 50), hits("c", 30)];
         assert_eq!(rows_moved(&old_result, &b_gone, 1), 0);
         assert_eq!(rows_moved(&old_result, &[], 1), 0);
@@ -7268,9 +7256,9 @@ mod tests {
         }
     }
 
-    /// GPUI rechnet Bereiche in Bytes. Mit Umlauten vor einer Hervorhebung
-    /// liegt eine Zählung in Zeichen mitten in einem Zeichen — dann zeichnet
-    /// der Text nicht, oder die Hervorhebung sitzt verschoben.
+    /// GPUI counts ranges in bytes. With umlauts before a highlight, a count
+    /// in characters lands in the middle of a character — then the text does
+    /// not draw, or the highlight is shifted.
     #[test]
     fn ranges_count_in_bytes_even_after_umlauts() {
         let color = Hsla::default();
@@ -7285,7 +7273,7 @@ mod tests {
         );
 
         assert_eq!(text, "Grüße an Jürgen — hier: Übersicht");
-        assert_eq!(highlights.len(), 2, "fett und Verweis, sonst nichts");
+        assert_eq!(highlights.len(), 2, "bold and link, nothing else");
         assert_eq!(&text[highlights[0].0.clone()], "Jürgen");
         assert_eq!(highlights[0].1.font_weight, Some(FontWeight::BOLD));
         assert_eq!(links.len(), 1);
@@ -7303,17 +7291,17 @@ mod tests {
         assert!(links.is_empty());
     }
 
-    /// Legt ein Konto gegen den lokalen GreenMail-Container an — im ECHTEN
-    /// Datenverzeichnis und im ECHTEN Schlüsselbund, damit die App beim
-    /// nächsten Start etwas zu zeigen hat.
+    /// Creates an account against the local GreenMail container — in the
+    /// REAL data directory and the REAL keyring, so that the app has
+    /// something to show at the next start.
     ///
-    /// Das ist kein Prüfpunkt, sondern ein Werkzeug: Ein Fenster lässt sich
-    /// von hier aus nicht anklicken, und ein Konto, das schon da ist, macht
-    /// den Weg ohne Klick sichtbar.
+    /// This is not a check but a tool: a window cannot be clicked from here,
+    /// and an account that is already there makes the path visible without
+    /// a click.
     ///
     /// ```sh
     /// cargo test -p rustymail-desktop --features test-support \
-    ///     -- --ignored demo_konto --nocapture
+    ///     -- --ignored create_demo_account --nocapture
     /// ```
     fn form(protocol: MailProtocol) -> Form {
         Form {
@@ -7337,13 +7325,13 @@ mod tests {
         let mut imap = form(MailProtocol::Imap);
         imap.tls_mode = TlsMode::Starttls;
         imap.port = "3143".into();
-        let draft = imap.to_draft(AuthMethod::Password).expect("Entwurf");
+        let draft = imap.to_draft(AuthMethod::Password).expect("draft");
         assert_eq!(draft.connection.tls_mode, TlsMode::Starttls);
         assert_eq!(draft.connection.port, 3143);
 
         let mut jmap = form(MailProtocol::Jmap);
         jmap.tls_mode = TlsMode::Starttls;
-        let draft = jmap.to_draft(AuthMethod::Password).expect("Entwurf");
+        let draft = jmap.to_draft(AuthMethod::Password).expect("draft");
         assert_eq!(draft.connection.tls_mode, TlsMode::Tls);
     }
 
@@ -7351,11 +7339,11 @@ mod tests {
     fn jmap_accounts_carry_no_smtp_values_and_take_443() {
         let draft = form(MailProtocol::Jmap)
             .to_draft(AuthMethod::Password)
-            .expect("Entwurf");
+            .expect("draft");
         assert_eq!(draft.connection.port, 443);
         assert_eq!(draft.connection.smtp_host, None);
         assert_eq!(draft.connection.smtp_port, None);
-        assert_eq!(draft.sender_name, None, "ein leerer Name ist keiner");
+        assert_eq!(draft.sender_name, None, "an empty name is no name");
         assert_eq!(draft.connection.username, "post@beispiel.de");
     }
 
@@ -7363,7 +7351,7 @@ mod tests {
     fn imap_accounts_keep_smtp_and_take_993() {
         let draft = form(MailProtocol::Imap)
             .to_draft(AuthMethod::Password)
-            .expect("Entwurf");
+            .expect("draft");
         assert_eq!(draft.connection.port, 993);
         assert_eq!(
             draft.connection.smtp_host.as_deref(),
@@ -7410,19 +7398,19 @@ mod tests {
     #[test]
     fn saving_overwrites_nothing() {
         let folder = std::env::temp_dir().join(format!("rustymail-test-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).expect("ordner");
+        std::fs::create_dir_all(&folder).expect("folder");
         assert_eq!(free_name(&folder, "a.pdf"), folder.join("a.pdf"));
-        std::fs::write(folder.join("a.pdf"), b"x").expect("schreiben");
+        std::fs::write(folder.join("a.pdf"), b"x").expect("write");
         assert_eq!(free_name(&folder, "a.pdf"), folder.join("a (2).pdf"));
-        std::fs::write(folder.join("a (2).pdf"), b"x").expect("schreiben");
+        std::fs::write(folder.join("a (2).pdf"), b"x").expect("write");
         assert_eq!(free_name(&folder, "a.pdf"), folder.join("a (3).pdf"));
         std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]
-    #[ignore = "legt ein echtes Konto an — nur von Hand"]
+    #[ignore = "creates a real account — by hand only"]
     fn create_demo_account_against_greenmail() {
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = Core::new(
             CoreConfig {
                 data_dir: data_dir(),
@@ -7430,16 +7418,16 @@ mod tests {
             Arc::new(SystemKeyring),
             Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern");
+        .expect("core");
 
         runtime.block_on(async {
-            // Vorhandene zuerst weg, sonst sammeln sich bei jedem Lauf neue.
-            for account in core.accounts().await.expect("lesen") {
-                core.remove_account(account.id).await.expect("entfernen");
+            // Existing ones go first, otherwise new ones pile up with every run.
+            for account in core.accounts().await.expect("read") {
+                core.remove_account(account.id).await.expect("remove");
             }
 
-            // Jede Biene hat ihren eigenen GreenMail-Benutzer; ohne Angabe
-            // der gemeinsame `test`.
+            // Every bee has its own GreenMail user; if none is given, the
+            // shared `test`.
             let username =
                 std::env::var("RUSTYMAIL_DEMO_BENUTZER").unwrap_or_else(|_| "test".to_owned());
             let id = core
@@ -7462,23 +7450,23 @@ mod tests {
                     secret: "geheim".into(),
                 })
                 .await
-                .expect("anlegen");
+                .expect("create");
 
-            println!("Konto {id} angelegt");
+            println!("account {id} created");
         });
     }
 
-    /// Geht die Kette der Oberfläche gegen das ECHTE Datenverzeichnis durch:
-    /// Konten → Ordner → Abgleich → Gespräche → Gespräch öffnen.
+    /// Walks the UI's chain against the REAL data directory: accounts →
+    /// folders → sync → conversations → open a conversation.
     ///
-    /// Ein Fenster lässt sich von hier aus nicht verlässlich anklicken (der
-    /// Zeiger rechnet in einem anderen Koordinatenraum als der Compositor).
-    /// Dieser Test ersetzt den Klick, nicht die Augen: Er prüft, ob der Kern
-    /// mit DIESER Datenbank dieselben Antworten gibt wie im Testverzeichnis.
+    /// A window cannot be clicked reliably from here (the pointer counts in
+    /// a different coordinate space than the compositor). This test replaces
+    /// the click, not the eyes: it checks whether the core gives the same
+    /// answers with THIS database as in the test directory.
     #[test]
-    #[ignore = "braucht Container und angelegtes Demo-Konto"]
+    #[ignore = "needs the container and a created demo account"]
     fn the_ui_chain_against_the_real_directory() {
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = Core::new(
             CoreConfig {
                 data_dir: data_dir(),
@@ -7486,78 +7474,78 @@ mod tests {
             Arc::new(SystemKeyring),
             Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern");
+        .expect("core");
 
         runtime.block_on(async {
-            let accounts = core.accounts().await.expect("Konten");
-            assert_eq!(accounts.len(), 1, "erst `demo_konto…` laufen lassen");
+            let accounts = core.accounts().await.expect("accounts");
+            assert_eq!(accounts.len(), 1, "run `create_demo_account…` first");
 
-            let folder = core.folders(accounts[0].id.clone()).await.expect("Ordner");
+            let folder = core.folders(accounts[0].id.clone()).await.expect("folders");
             let inbox = folder
                 .iter()
                 .find(|o| o.role == FolderRole::Inbox)
-                .expect("Eingang");
-            println!("Ordnerkennung: {}", inbox.id);
+                .expect("inbox");
+            println!("folder id: {}", inbox.id);
 
-            core.sync(inbox.id.clone()).await.expect("Abgleich");
+            core.sync(inbox.id.clone()).await.expect("sync");
 
             let page = core
                 .threads(inbox.id.clone(), None, 100)
                 .await
-                .expect("Gespräche");
-            println!("Gespräche: {}", page.rows.len());
+                .expect("conversations");
+            println!("conversations: {}", page.rows.len());
             for row in &page.rows {
-                println!("  thread_id={:?} betreff={:?}", row.thread_id, row.subject);
+                println!("  thread_id={:?} subject={:?}", row.thread_id, row.subject);
             }
 
-            let strand = page.rows.first().expect("mindestens ein Gespräch");
+            let strand = page.rows.first().expect("at least one conversation");
             let messages = core
                 .thread(inbox.id.clone(), strand.thread_id.clone())
                 .await
-                .expect("Gespräch");
-            println!("Nachrichten im ersten Gespräch: {}", messages.len());
+                .expect("conversation");
+            println!("messages in the first conversation: {}", messages.len());
 
             assert!(
                 !messages.is_empty(),
-                "Das Gespräch {:?} im Ordner {:?} liefert nichts",
+                "conversation {:?} in folder {:?} returns nothing",
                 strand.thread_id,
                 inbox.id
             );
         });
     }
 
-    /// Prüft den ECHTEN Tresor des Betriebssystems, nicht eine Nachbildung.
+    /// Checks the operating system's REAL keyring, not an imitation.
     ///
-    /// `#[ignore]`, weil dafür ein Schlüsselbund-Dienst laufen muss — auf
-    /// einem Bau-Server ohne Sitzung gibt es keinen, und ein Test, der dort
-    /// rot ist, wird irgendwann abgeschaltet statt gelesen. Von Hand:
+    /// `#[ignore]`, because it needs a running keyring service — a build
+    /// server without a session has none, and a test that is red there gets
+    /// switched off at some point instead of read. By hand:
     ///
     /// ```sh
     /// cargo test -p rustymail-desktop -- --ignored --nocapture
     /// ```
     #[test]
-    #[ignore = "braucht einen laufenden Schlüsselbund-Dienst"]
+    #[ignore = "needs a running keyring service"]
     fn the_real_keyring_writes_reads_and_deletes() {
         let keyring_store = SystemKeyring;
         let id = "probe:rustymail:test".to_owned();
 
-        // Vorher sauber, auch wenn ein voriger Lauf abgebrochen ist.
-        keyring_store.delete(id.clone()).expect("vorher aufräumen");
-        assert_eq!(keyring_store.read(id.clone()).expect("lesen"), None);
+        // Clean beforehand, even if a previous run was aborted.
+        keyring_store.delete(id.clone()).expect("clean up before");
+        assert_eq!(keyring_store.read(id.clone()).expect("read"), None);
 
         keyring_store
             .write(id.clone(), "geheim".to_owned())
-            .expect("schreiben");
+            .expect("write");
         assert_eq!(
-            keyring_store.read(id.clone()).expect("lesen"),
+            keyring_store.read(id.clone()).expect("read"),
             Some("geheim".to_owned())
         );
 
-        keyring_store.delete(id.clone()).expect("löschen");
+        keyring_store.delete(id.clone()).expect("delete");
         assert_eq!(
-            keyring_store.read(id).expect("lesen"),
+            keyring_store.read(id).expect("read"),
             None,
-            "Der Eintrag ist nach dem Löschen noch da"
+            "the entry is still there after deleting"
         );
     }
 }

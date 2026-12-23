@@ -1,10 +1,10 @@
-//! Entwürfe in der Oberfläche: wann gesichert wird, und wie aus einer Zeile
-//! im Ordner „Entwürfe" wieder eine Schreibmaske wird.
+//! Drafts in the UI: when they are saved, and how a row in the folder
+//! "Entwürfe" becomes a compose form again.
 //!
-//! Auf dieses Gerät nach jeder Pause im Tippen, spätestens alle paar
-//! Sekunden; zum Server erst, wenn länger Ruhe ist oder die Maske zugeht.
-//! Jede Fassung dort ist eine neue Nachricht, und die alte wird gelöscht —
-//! das soll nicht im Takt der Tastatur geschehen.
+//! To this device after every pause in typing, at the latest every few
+//! seconds; to the server only after a longer quiet spell or when the form
+//! closes. Every version there is a new message, and the old one is deleted —
+//! that should not happen at the pace of the keyboard.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,44 +53,44 @@ pub(crate) fn header_row(label: &'static str, cx: &App) -> Div {
         .child(div().w(px(64.0)).flex_shrink_0().child(quiet(label, cx)))
 }
 
-/// So lange ruht die Tastatur, bevor gesichert wird.
+/// How long the keyboard rests before saving.
 const PAUSE: Duration = Duration::from_millis(800);
-/// Wer ohne Pause tippt, wird trotzdem so oft gesichert.
+/// Whoever types without a pause is still saved this often.
 const LATEST: Duration = Duration::from_secs(5);
-/// So lange Ruhe, bevor der Entwurf zum Server geht.
+/// How long it stays quiet before the draft goes to the server.
 const PAUSE_SERVER: Duration = Duration::from_secs(10);
 
-/// Was die Maske über ihren Entwurf weiss.
+/// What the compose form knows about its draft.
 pub(crate) struct DraftState {
     pub id: String,
-    /// Die letzte vergebene Zahl (`Core::save_draft`).
+    /// The last number handed out (`Core::save_draft`).
     state: i64,
-    /// Der höchste Stand, dessen Sicherung der Kern bestätigt hat. Erst wenn
-    /// er `state` erreicht, ist gesichert, was zuletzt losgeschickt wurde.
+    /// The highest state whose save the core has confirmed. Only when it
+    /// reaches `state` is what was sent off last saved.
     confirmed: i64,
-    /// Was zuletzt gesichert wurde, am Anfang die Vorbelegung: Eine Antwort,
-    /// in der niemand etwas geschrieben hat, ist kein Entwurf. `None` nach
-    /// einem Fehler — dann gilt alles als ungesichert.
+    /// What was saved last, at the start the prefill: a reply nobody has
+    /// written anything in is not a draft. `None` after an error — then
+    /// everything counts as unsaved.
     saved: Option<DraftContent>,
-    /// Ob es ihn im Kern schon gibt.
+    /// Whether it already exists in the core.
     created: bool,
-    /// Dateien werden gerade gelesen. Jetzt zu senden hiesse: ohne sie.
+    /// Files are being read. Sending now would mean: without them.
     pub hangs_on: bool,
-    /// Zählt die Änderungen an den Anhängen. Eine ältere Antwort des Kerns
-    /// darf die neuere Liste nicht überschreiben.
+    /// Counts the changes to the attachments. An older answer from the core
+    /// must not overwrite the newer list.
     attachment_state: u64,
     unsaved_since: Option<Instant>,
     /// When the device last confirmed a save, as "HH:MM" for the header.
     saved_at: Option<String>,
-    /// Warum die letzte Sicherung scheiterte — der Hinweis, wie er unten in
-    /// der Maske steht.
+    /// Why the last save failed — the hint as it stands at the bottom of the
+    /// form.
     error: Option<String>,
-    /// Der Stand, dessen Sicherung scheiterte.
+    /// The state whose save failed.
     error_state: i64,
-    /// Ein früherer Versand brach ab, und ob die Mail draussen ist, steht
-    /// nicht fest (Bug #1851): Zeitpunkt des Versuchs. Die Maske fragt.
+    /// An earlier send broke off, and whether the mail is out is not certain
+    /// (Bug #1851): time of the attempt. The form asks.
     pub sending_unclear_since: Option<i64>,
-    /// Wird eine Uhr ersetzt, läuft die alte nicht mehr ab.
+    /// When a timer is replaced, the old one no longer runs out.
     _pause: Option<Task<()>>,
     _pause_server: Option<Task<()>>,
     _fields: Vec<Subscription>,
@@ -117,7 +117,7 @@ impl DraftState {
         }
     }
 
-    /// Für die Kopfzeile der Maske.
+    /// For the header of the form.
     pub(crate) fn display(&self) -> Option<Display> {
         if self.error.is_some() {
             return Some(Display::NotSaved);
@@ -134,20 +134,20 @@ impl DraftState {
         self.saved_at.as_deref()
     }
 
-    /// Seit der letzten Sicherung getippt?
+    /// Typed since the last save?
     fn unsaved(&self) -> bool {
         self.unsaved_since.is_some()
     }
 
-    /// Eine Eingabe. Gibt zurück, seit wann ungesichert ist, und ob erst
-    /// seit eben — dann ändert sich die Anzeige.
+    /// An input. Returns since when it is unsaved, and whether only since
+    /// just now — then the display changes.
     fn changed(&mut self, now: Instant) -> (Instant, bool) {
         let new = self.unsaved_since.is_none();
         (*self.unsaved_since.get_or_insert(now), new)
     }
 
-    /// Die Pause ist vorbei. Der Stand für den Kern, oder `None`, wenn schon
-    /// gesichert ist, was in der Maske steht.
+    /// The pause is over. The state for the core, or `None` if what is in
+    /// the form is already saved.
     fn save_starts(&mut self, content: &DraftContent) -> Option<i64> {
         self.unsaved_since = None;
         if self.saved.as_ref() == Some(content) {
@@ -158,8 +158,8 @@ impl DraftState {
         Some(self.state)
     }
 
-    /// Der Kern hat geantwortet — auf `state`, mit dem `content` von damals.
-    /// Die Antworten können sich überholen.
+    /// The core has answered — to `state`, with the `content` of that time.
+    /// The answers can overtake each other.
     fn save_back(&mut self, state: i64, content: DraftContent, error: Option<String>) {
         match error {
             None => {
@@ -168,15 +168,15 @@ impl DraftState {
                 if state > self.error_state {
                     self.error = None;
                 }
-                // Der zuletzt losgeschickte ist gesichert — auch wenn ein
-                // älterer dazwischen scheiterte und `saved` leerte.
+                // The one sent off last is saved — even if an older one
+                // failed in between and emptied `saved`.
                 if state == self.state {
                     self.saved = Some(content);
                     self.saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
                 }
             }
-            // Ein neuerer liegt schon: Der Kern behält den höheren Stand,
-            // dieser Fehler hat nichts verloren.
+            // A newer one is already stored: the core keeps the higher
+            // state, this error lost nothing.
             Some(_) if state <= self.confirmed => {}
             Some(error) => {
                 self.saved = None;
@@ -187,7 +187,7 @@ impl DraftState {
     }
 }
 
-/// Was die Kopfzeile der Maske über den Entwurf sagt.
+/// What the header of the form says about the draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Display {
     Stored,
@@ -204,8 +204,8 @@ impl Display {
 }
 
 impl ComposeForm {
-    /// Ab hier zählt jede Eingabe. Was jetzt in den Feldern steht, gilt als
-    /// Vorbelegung.
+    /// From here on every input counts. What is in the fields now counts as
+    /// the prefill.
     pub(crate) fn watch(&mut self, window: &mut Window, cx: &mut Context<Mailbox>) {
         self.draft.saved = Some(self.content(cx));
         let mut fields: Vec<Subscription> = [&self.to, &self.cc, &self.bcc, &self.subject]
@@ -261,7 +261,7 @@ impl ComposeForm {
 }
 
 impl Mailbox {
-    /// Das Textfeld der Maske mit dem Schalter „Formatiert / Nur Text“.
+    /// The text field of the form with the switch "Formatiert / Nur Text".
     /// The editor fills the compose form below the header (#11800): one
     /// scroll, the editor's own. A fixed box inside a scrolling column
     /// scrolled twice, and the caret followed only the inner one.
@@ -304,16 +304,16 @@ impl Mailbox {
     }
 }
 
-/// Nichts geschrieben. In einer neuen Mail zählt auch die Signatur allein
-/// nicht; in einer Antwort steht darunter noch das Zitat.
+/// Nothing written. In a new mail the signature alone does not count either;
+/// in a reply the quote is still below it.
 pub(crate) fn without_own_text(kind: ComposeKind, text: &str) -> bool {
     let text = text.trim();
     text.is_empty() || (kind == ComposeKind::New && text.starts_with("-- \n"))
 }
 
-/// Womit das Textfeld beginnt. Oben bleibt Platz zum Schreiben, darunter die
-/// Signatur, bei Antworten zuletzt das Zitat — über ihm, weil der eigene
-/// Text dort steht und die Signatur zu ihm gehört.
+/// What the text field starts with. Room to write at the top, below it the
+/// signature, in replies the quote last — the signature above the quote,
+/// because the own text is there and the signature belongs to it.
 pub(crate) fn prefill(signature: Option<&str>, quote: Option<&str>) -> String {
     signature
         .into_iter()
@@ -329,7 +329,7 @@ impl Mailbox {
             .any(|folder| folder.id == folder_id && folder.role == FolderRole::Drafts)
     }
 
-    /// Zeigt die Liste gerade den Ordner „Entwürfe"?
+    /// Is the list showing the folder "Entwürfe" right now?
     pub(crate) fn drafts_chosen(&self) -> bool {
         self.selected_folder
             .as_deref()
@@ -348,13 +348,13 @@ impl Mailbox {
             .filter(|compose_form| compose_form.draft.id == draft_id)
     }
 
-    /// Nach jeder Eingabe in der Maske.
+    /// After every input in the form.
     pub(crate) fn draft_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(compose_form) = self.compose.as_mut() else {
             return;
         };
         let (since, new) = compose_form.draft.changed(Instant::now());
-        // „Entwurf gespeichert“ stimmt ab jetzt nicht mehr.
+        // "Entwurf gespeichert" is no longer true from now on.
         if new {
             cx.notify();
         }
@@ -367,9 +367,10 @@ impl Mailbox {
         }));
     }
 
-    /// Das Senden scheiterte, die Maske bleibt. Gesichert wurde davor; neu
-    /// zu sichern ist nur, was währenddessen getippt wurde. Sonst bliebe
-    /// „Entwurf gespeichert“ eine Pause lang weg, obwohl alles liegt.
+    /// Sending failed, the form stays. It was saved before; only what was
+    /// typed in the meantime needs saving again. Otherwise
+    /// "Entwurf gespeichert" would be gone for a pause, although everything
+    /// is stored.
     pub(crate) fn after_failed_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .compose
@@ -380,12 +381,12 @@ impl Mailbox {
         }
     }
 
-    /// Sichert auf dieses Gerät, im Hintergrund.
+    /// Saves to this device, in the background.
     fn save_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(compose_form)) = (self.core.clone(), self.compose.as_mut()) else {
             return;
         };
-        // Beim Senden ist schon gesichert; scheitert es, geht es hier weiter.
+        // When sending it is already saved; if sending fails, it goes on here.
         if compose_form.running {
             return;
         }
@@ -394,7 +395,7 @@ impl Mailbox {
             cx.notify();
             return;
         };
-        // Bilder im Text liegen beim Entwurf, nicht im Dokument.
+        // Images in the text are stored with the draft, not in the document.
         let images = compose_form
             .text
             .update(cx, |field, _| field.take_new_images());
@@ -404,10 +405,9 @@ impl Mailbox {
         let then = content.clone();
         let attachment_state = compose_form.draft.attachment_state;
         let asked = id.clone();
-        // Bug #1852: Einmal fehlte „Entwurf gespeichert“, nicht nachstellbar.
-        // Die Dauer bis zur Antwort steht im Protokoll, damit das nächste
-        // Mal zu sehen ist, ob die Antwort spät kam oder nur nicht gezeichnet
-        // wurde.
+        // Bug #1852: once "Entwurf gespeichert" was missing, not reproducible.
+        // The time until the answer goes into the log, so that next time one
+        // can see whether the answer came late or was only not drawn.
         let dispatched = Instant::now();
         self.in_core(
             window,
@@ -428,10 +428,10 @@ impl Mailbox {
                     state,
                     duration_ms = dispatched.elapsed().as_millis() as u64,
                     success = result.is_ok(),
-                    "Sicherung zurück"
+                    "save answered"
                 );
                 let Some(compose_form) = this.compose_form_with(&asked) else {
-                    tracing::debug!(draft = %asked, "Sicherung zurück, Maske schon zu");
+                    tracing::debug!(draft = %asked, "save answered, form already closed");
                     return;
                 };
                 let hint = result
@@ -451,19 +451,19 @@ impl Mailbox {
                             this.reload_list(window, cx);
                         }
                     }
-                    Err(error) => tracing::error!(%error, state, "Entwurf nicht gesichert"),
+                    Err(error) => tracing::error!(%error, state, "draft not saved"),
                 }
                 this.refresh_error_hint(before, after);
             },
         );
     }
 
-    /// Sichert sofort und wartet darauf — vor allem, was die Maske schliesst
-    /// oder auf ihrem Entwurf aufbaut. Ohne Netz, ein Schreibvorgang in der
-    /// Datenbank; und nur so ist sicher, dass der Text liegt, BEVOR die
-    /// Maske ihn loslässt.
+    /// Saves right away and waits for it — above all for whatever closes the
+    /// form or builds on its draft. No network, one write in the database;
+    /// and only this way is it certain that the text is stored BEFORE the
+    /// form lets go of it.
     ///
-    /// `create`: auch, wenn sich nichts geändert hat.
+    /// `create`: even if nothing has changed.
     fn save_draft_now(&mut self, create: bool, cx: &mut Context<Self>) -> bool {
         let (Some(core), Some(compose_form)) = (self.core.clone(), self.compose.as_mut()) else {
             return true;
@@ -514,7 +514,7 @@ impl Mailbox {
                 true
             }
             Err(error) => {
-                tracing::error!(%error, state, "Entwurf nicht gesichert");
+                tracing::error!(%error, state, "draft not saved");
                 false
             }
         };
@@ -523,9 +523,9 @@ impl Mailbox {
         ok
     }
 
-    /// Der Hinweis unten in der Maske folgt dem Fehler der Sicherung: Ein
-    /// neuer steht dort, und einen, den eine spätere Sicherung erledigt hat,
-    /// nimmt sie wieder weg — sofern dort nicht längst etwas anderes steht.
+    /// The hint at the bottom of the form follows the save error: a new one
+    /// is shown there, and one that a later save has settled is taken away
+    /// again — unless something else has long since replaced it.
     fn refresh_error_hint(&mut self, before: Option<String>, after: Option<String>) {
         if after == before {
             return;
@@ -555,9 +555,9 @@ impl Mailbox {
         }));
     }
 
-    /// Bringt die Entwürfe des Kontos zum Server. Scheitert das, ist nichts
-    /// verloren und nichts zu melden: Der Text liegt hier, und jeder
-    /// Abgleich versucht es wieder.
+    /// Brings the account's drafts to the server. If that fails, nothing is
+    /// lost and there is nothing to report: the text is stored here, and
+    /// every sync tries again.
     pub(crate) fn drafts_to_server(
         &mut self,
         account_id: String,
@@ -567,8 +567,8 @@ impl Mailbox {
         let Some(core) = self.core.clone() else {
             return;
         };
-        // Hat der Server noch keinen solchen Ordner, legt der Kern ihn jetzt
-        // an; dann muss er auch in die Seitenleiste.
+        // If the server has no such folder yet, the core creates it now; then
+        // it has to go into the sidebar as well.
         let folder_missing = self.selected_account.as_deref() == Some(account_id.as_str())
             && !self.folder.is_empty()
             && !self
@@ -597,14 +597,14 @@ impl Mailbox {
                         this.reload_list(window, cx);
                     }
                 }
-                Err(error) => tracing::warn!(%error, "Entwürfe noch nicht beim Server"),
+                Err(error) => tracing::warn!(%error, "drafts not on the server yet"),
             },
         );
     }
 
-    /// Legt die offene Maske weg. Was darin steht, liegt danach in
-    /// „Entwürfe" — ohne Rückfrage. `false`, wenn die Maske offen bleiben
-    /// muss: Es wird gerade gesendet, oder das Sichern scheiterte.
+    /// Puts the open form away. What is in it is then in "Entwürfe" —
+    /// without asking. `false` if the form has to stay open: it is being
+    /// sent right now, or saving failed.
     /// Opens the Cc (`cc`) or Bcc row and puts the cursor there.
     pub(crate) fn show_header_row(
         &mut self,
@@ -654,9 +654,9 @@ impl Mailbox {
         true
     }
 
-    /// Das Fenster geht zu. Nur sichern; zum Server bringt es der nächste
-    /// Start. Geht das Sichern schief, bleibt das Fenster einmal offen und
-    /// zeigt warum — beim zweiten Mal geht es zu, sonst käme man nie heraus.
+    /// The window closes. Only save; the next start brings it to the server.
+    /// If saving fails, the window stays open once and shows why — the second
+    /// time it closes, otherwise one would never get out.
     pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(compose_form) = self.compose.as_ref() else {
             return true;
@@ -668,7 +668,7 @@ impl Mailbox {
             || already_warned
     }
 
-    /// Nicht während des Sendens: Die Mail ginge trotzdem hinaus.
+    /// Not while sending: the mail would go out anyway.
     pub(crate) fn discard_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sending() {
             return;
@@ -679,8 +679,8 @@ impl Mailbox {
         self.hint = None;
         cx.notify();
         let account_id = compose_form.account_id.clone();
-        // Auch ohne angelegten Entwurf: Eine Sicherung kann noch unterwegs
-        // sein, und die soll ihn nicht nachträglich wieder anlegen.
+        // Even without a created draft: a save may still be on its way, and
+        // it must not create the draft again afterwards.
         self.in_core(
             window,
             cx,
@@ -699,8 +699,8 @@ impl Mailbox {
         );
     }
 
-    /// Vor dem Senden: Was in der Maske steht, muss im Entwurf stehen, denn
-    /// der wird gesendet. `None`, wenn es nicht losgehen kann.
+    /// Before sending: what is in the form has to be in the draft, because
+    /// that is what is sent. `None` if it cannot go.
     pub(crate) fn draft_for_sending(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if !self.save_draft_now(true, cx) {
             return None;
@@ -708,9 +708,9 @@ impl Mailbox {
         Some(self.compose.as_ref()?.draft.id.clone())
     }
 
-    /// Hängt Dateien an. Der Entwurf wird dafür angelegt, falls es ihn noch
-    /// nicht gibt — auch wer die Maske währenddessen schliesst, findet sie
-    /// danach in „Entwürfe".
+    /// Attaches files. The draft is created for this if it does not exist
+    /// yet — even whoever closes the form meanwhile finds them in "Entwürfe"
+    /// afterwards.
     pub(crate) fn attach_files(
         &mut self,
         paths: Vec<std::path::PathBuf>,
@@ -766,7 +766,7 @@ impl Mailbox {
         );
     }
 
-    /// Nimmt einen Anhang heraus, auch einen weitergeleiteten.
+    /// Removes an attachment, a forwarded one too.
     pub(crate) fn remove_attachment(
         &mut self,
         position: usize,
@@ -785,8 +785,8 @@ impl Mailbox {
         if self.sending() {
             return;
         }
-        // Vor dem ersten Sichern tragen die Anhänge einer Weiterleitung noch
-        // die Kennung des Originals; danach an derselben Stelle die eigene.
+        // Before the first save the attachments of a forward still carry the
+        // original's ID; afterwards, at the same position, their own.
         if !self.save_draft_now(true, cx) {
             return;
         }
@@ -821,8 +821,8 @@ impl Mailbox {
         );
     }
 
-    /// Öffnet eine Zeile aus „Entwürfe" zum Weiterschreiben — statt sie als
-    /// Gespräch zu zeigen.
+    /// Opens a row from "Entwürfe" to go on writing — instead of showing it
+    /// as a thread.
     pub(crate) fn open_draft(
         &mut self,
         core: Arc<Core>,
@@ -838,7 +838,7 @@ impl Mailbox {
             cx,
             async move { core.open_draft(folder_id, key).await },
             |this, result, window, cx| match result {
-                // Inzwischen eine andere Maske? Dann gilt die.
+                // Another form in the meantime? Then that one wins.
                 Ok(_) if this.compose.is_some() => {}
                 Ok(draft) => {
                     if draft.loses_formatting {
@@ -851,15 +851,15 @@ impl Mailbox {
                     let account_id = draft.content.account_id.clone();
                     this.compose = Some(ComposeForm::from_draft(draft, window, cx));
                     this.load_signature(account_id, window, cx);
-                    // Ein fremder ist jetzt ein eigener und hat damit eine
-                    // neue Kennung in der Liste.
+                    // A foreign one is now an own one and so has a new ID
+                    // in the list.
                     if this.drafts_chosen() {
                         this.reload_list(window, cx);
                     }
                 }
                 Err(error) => {
                     this.hint = Some(error.to_string());
-                    // Anderswo gesendet oder gelöscht: Die Zeile ist veraltet.
+                    // Sent or deleted elsewhere: the row is out of date.
                     if this.drafts_chosen() {
                         this.reload_list(window, cx);
                     }
@@ -868,9 +868,9 @@ impl Mailbox {
         );
     }
 
-    /// Über der Maske, wenn ein früherer Versand abbrach: Die Person
-    /// entscheidet — „Trotzdem senden“ oder „Als gesendet behandeln“. Der
-    /// Kern sendet so einen Entwurf nicht noch einmal von sich aus.
+    /// Above the form when an earlier send broke off: the person decides —
+    /// "Trotzdem senden" or "Als gesendet behandeln". The core does not send
+    /// such a draft again on its own.
     pub(crate) fn sending_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let compose_form = self.compose.as_ref()?;
         let since = compose_form.draft.sending_unclear_since?;
@@ -938,7 +938,7 @@ impl Mailbox {
                     }
                     this.drafts_to_server(account_id, window, cx);
                 }
-                // „Trotzdem senden“: ausdrücklich gewollt, also gleich los.
+                // "Trotzdem senden": explicitly wanted, so go right away.
                 Ok(()) => {
                     if let Some(compose_form) = this.compose_form_with(&asked) {
                         compose_form.draft.sending_unclear_since = None;
@@ -950,7 +950,7 @@ impl Mailbox {
         );
     }
 
-    /// Gehört diese Zeile der Liste zur offenen Maske?
+    /// Does this row of the list belong to the open form?
     pub(crate) fn row_is_form(&self, thread_id: &str) -> bool {
         self.compose.as_ref().is_some_and(|compose_form| {
             thread_id.strip_prefix("entwurf:") == Some(compose_form.draft.id.as_str())
@@ -959,8 +959,8 @@ impl Mailbox {
 }
 
 impl DraftState {
-    /// Ein im Hintergrund gesicherter Stand kann noch unterwegs sein; dann
-    /// wird vor dem Schliessen lieber noch einmal gesichert.
+    /// A state saved in the background may still be on its way; then it is
+    /// better to save once more before closing.
     fn state_present(&self) -> bool {
         self.created || self.state == 0
     }
@@ -978,7 +978,7 @@ impl DraftState {
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
+    // Not `super::*`: it contains GPUI's own `test`.
     use super::{
         ComposeKind, Display, DraftContent, DraftState, Instant, prefill, without_own_text,
     };
@@ -998,35 +998,35 @@ mod tests {
         }
     }
 
-    /// Bug #1852: Wann „Entwurf gespeichert“ steht — in der Reihenfolge,
-    /// in der `draft_changed` und `save_draft` den Stand ändern.
+    /// Bug #1852: when "Entwurf gespeichert" shows — in the order in which
+    /// `draft_changed` and `save_draft` change the state.
     #[test]
     fn the_display_follows_saving_a_new_mail() {
         let mut state = DraftState::new("e".into());
-        // Maske offen, Vorbelegung gemerkt: nichts gesichert, nichts gezeigt.
+        // Form open, prefill saved: nothing saved, nothing shown.
         state.saved = Some(content(""));
         assert_eq!(state.display(), None);
-        // Getippt.
+        // Typed.
         state.unsaved_since = Some(Instant::now());
         assert_eq!(state.display(), None);
-        // Pause vorbei, Sicherung unterwegs: noch nicht angelegt.
+        // Pause over, save on its way: not created yet.
         state.unsaved_since = None;
         state.saved = Some(content("Hallo"));
         assert_eq!(state.display(), None);
-        // Antwort da.
+        // Answer is in.
         state.created = true;
         assert_eq!(state.display(), Some(Display::Stored));
-        // Weitergetippt: weg, bis die nächste Sicherung beginnt.
+        // Typed on: gone until the next save begins.
         state.unsaved_since = Some(Instant::now());
         assert_eq!(state.display(), None);
         state.unsaved_since = None;
         assert_eq!(state.display(), Some(Display::Stored));
-        // Fehler beim Sichern: nicht behaupten, es sei gesichert.
+        // Error while saving: do not claim it is saved.
         state.saved = None;
         assert_eq!(state.display(), None);
     }
 
-    /// Eine Maske, deren erste Sicherung bestätigt ist.
+    /// A form whose first save is confirmed.
     fn saved_with(text: &str) -> DraftState {
         let mut state = DraftState::new("e".into());
         state.saved = Some(content(""));
@@ -1037,9 +1037,9 @@ mod tests {
         state
     }
 
-    /// Bug #1852, Lücke 1: Scheitert die Sicherung, steht das in der
-    /// Kopfzeile — der Hinweis unten liegt unter dem Textfeld und ist ohne
-    /// Scrollen nicht zu sehen. Gelingt eine spätere, ist er weg.
+    /// Bug #1852, gap 1: if the save fails, the header says so — the hint at
+    /// the bottom is below the text field and cannot be seen without
+    /// scrolling. If a later one succeeds, it is gone.
     #[test]
     fn a_failed_save_stays_in_the_header_until_a_later_one_succeeds() {
         let mut state = saved_with("Hallo");
@@ -1047,7 +1047,7 @@ mod tests {
         let second = state.save_starts(&content("Hallo Welt")).unwrap();
         state.save_back(second, content("Hallo Welt"), Some("voll".into()));
         assert_eq!(state.display(), Some(Display::NotSaved));
-        // Weitergetippt: ungesichert bleibt ungesichert.
+        // Typed on: unsaved stays unsaved.
         state.changed(Instant::now());
         assert_eq!(state.display(), Some(Display::NotSaved));
         let third = state.save_starts(&content("Hallo Welt!")).unwrap();
@@ -1055,9 +1055,9 @@ mod tests {
         assert_eq!(state.display(), Some(Display::Stored));
     }
 
-    /// Bug #1852, Lücke 4: Die Antworten überholen sich. Kommt der Fehler
-    /// eines älteren Stands nach dem Erfolg des neueren, ist der Entwurf
-    /// trotzdem gesichert — der Kern hält den höheren Stand.
+    /// Bug #1852, gap 4: the answers overtake each other. If the error of an
+    /// older state comes after the success of the newer one, the draft is
+    /// still saved — the core keeps the higher state.
     #[test]
     fn a_late_error_of_an_older_state_does_not_take_the_display_away() {
         let mut state = saved_with("A");
@@ -1068,13 +1068,13 @@ mod tests {
         state.save_back(new, content("ABC"), None);
         state.save_back(old_save, content("AB"), Some("gesperrt".into()));
         assert_eq!(state.display(), Some(Display::Stored));
-        // Und nichts gilt als ungesichert: Dieselbe Eingabe sichert nicht neu.
+        // And nothing counts as unsaved: the same input does not save again.
         assert_eq!(state.save_starts(&content("ABC")), None);
     }
 
-    /// Lücke 4, andersherum: Der ältere scheitert zuerst, der neuere ist noch
-    /// unterwegs und gelingt dann. Gesichert ist der neuere — die Anzeige
-    /// kommt zurück, ohne dass noch einmal getippt wird.
+    /// Gap 4, the other way round: the older one fails first, the newer one
+    /// is still on its way and then succeeds. The newer one is saved — the
+    /// display comes back without typing again.
     #[test]
     fn success_of_the_newer_state_restores_the_display_after_an_error() {
         let mut state = saved_with("A");
@@ -1089,9 +1089,9 @@ mod tests {
         assert_eq!(state.save_starts(&content("ABC")), None);
     }
 
-    /// Lücke 4, dritter Fall: Ein später Erfolg eines älteren Stands sagt
-    /// nichts über den neueren. Solange dessen Antwort fehlt, steht nicht
-    /// „gespeichert"; scheitert er, steht „nicht gesichert".
+    /// Gap 4, third case: a late success of an older state says nothing about
+    /// the newer one. As long as its answer is missing, "gespeichert" does
+    /// not show; if it fails, "nicht gesichert" shows.
     #[test]
     fn a_late_success_of_an_older_state_claims_nothing_about_the_newer() {
         let mut state = saved_with("A");
@@ -1103,13 +1103,13 @@ mod tests {
         assert_eq!(state.display(), None);
         state.save_back(new, content("ABC"), Some("voll".into()));
         assert_eq!(state.display(), Some(Display::NotSaved));
-        // Der neuere ist nicht gesichert: Er wird beim nächsten Mal wieder versucht.
+        // The newer one is not saved: it is tried again next time.
         assert_eq!(state.save_starts(&content("ABC")), Some(new + 1));
     }
 
-    /// Lücke 3: Die erste Eingabe nach einer Sicherung meldet, dass sich die
-    /// Anzeige ändert — sonst steht „gespeichert" beim Tippen weiter, bis
-    /// irgendetwas anderes neu zeichnet. Weitere Eingaben melden nichts.
+    /// Gap 3: the first input after a save reports that the display changes —
+    /// otherwise "gespeichert" stays while typing, until something else
+    /// redraws. Further inputs report nothing.
     #[test]
     fn the_first_input_after_saving_changes_the_display() {
         let mut state = saved_with("A");
@@ -1120,10 +1120,10 @@ mod tests {
         assert!(!new);
     }
 
-    /// Lücke 2 (Senden läuft): `save_draft` kehrt dann vorher zurück,
-    /// der Stand bleibt ungesichert, bis das Senden scheitert und
-    /// `draft_changed` neu sichert. Was der Stand dabei tun muss: die
-    /// alte Zeit behalten, damit SPAETESTENS gleich greift.
+    /// Gap 2 (sending in progress): `save_draft` returns early then, the
+    /// state stays unsaved until sending fails and `draft_changed` saves
+    /// again. What the state has to do meanwhile: keep the old time, so
+    /// that `LATEST` applies right away.
     #[test]
     fn typed_while_sending_stays_unsaved_with_the_first_time() {
         let mut state = saved_with("A");
@@ -1133,12 +1133,12 @@ mod tests {
         assert_eq!((since, new), (early, false));
         assert_eq!(state.display(), None);
         assert!(state.unsaved());
-        // Senden gescheitert, Pause vorbei: Was getippt wurde, geht in den Kern.
+        // Sending failed, pause over: what was typed goes to the core.
         assert!(state.save_starts(&content("A und mehr")).is_some());
     }
 
-    /// Lücke 2, andersherum: Nichts getippt, während gesendet wurde. Nach
-    /// dem Scheitern ist nichts ungesichert — die Anzeige bleibt stehen.
+    /// Gap 2, the other way round: nothing typed while sending. After the
+    /// failure nothing is unsaved — the display stays.
     #[test]
     fn without_input_while_sending_the_display_stays_after_failure() {
         let state = saved_with("A");
@@ -1159,7 +1159,7 @@ mod tests {
         assert!(without_own_text(ComposeKind::New, "\n\n-- \nBastian"));
         assert!(without_own_text(ComposeKind::Reply, " \n"));
         assert!(!without_own_text(ComposeKind::New, "Hallo\n\n-- \nBastian"));
-        // Darunter steht das Zitat; das war schon immer erlaubt.
+        // The quote is below it; that was always allowed.
         assert!(!without_own_text(ComposeKind::Reply, "\n\n-- \nB\n\n> x"));
     }
 }

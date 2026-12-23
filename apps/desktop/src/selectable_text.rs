@@ -1,14 +1,14 @@
-//! Ein Absatz der schlichten Ansicht, den man markieren kann (Idee #733).
+//! A paragraph of the plain view that can be selected (idea #733).
 //!
-//! GPUI's `InteractiveText` kennt Klicks auf Bereiche, aber keine Auswahl.
-//! Die Auswahl über mehrere Absätze hinweg führt gpui-base fensterweit
-//! (`TextSelection`): Die Wurzel hängt die Ebene dafür ein und bindet Strg+C
-//! an „markierten Text kopieren". Dieses Element nimmt daran teil wie
-//! `gpui_base::SelectableText` — und kann zusätzlich, was `InteractiveText`
-//! konnte: Verweise anklicken, mit Handzeiger darüber (Idee #734).
+//! GPUI's `InteractiveText` knows clicks on ranges, but no selection. The
+//! selection across several paragraphs is kept window-wide by gpui-base
+//! (`TextSelection`): the root hooks in the layer for it and binds Ctrl+C to
+//! "copy selected text". This element takes part in it like
+//! `gpui_base::SelectableText`, and in addition can do what `InteractiveText`
+//! could: click links, with a hand pointer over them (idea #734).
 //!
-//! Ein Klick auf einen Verweis zählt nur, wenn danach nichts markiert ist:
-//! Wer in einem Verweis zu ziehen beginnt, will markieren, nicht öffnen.
+//! A click on a link only counts if nothing is selected afterwards: whoever
+//! starts dragging inside a link wants to select, not open.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -53,16 +53,16 @@ impl SelectableText {
         }
     }
 
-    /// Stellung in der Lesereihenfolge: bestimmt, in welcher Folge markierte
-    /// Absätze beim Kopieren aneinandergehängt werden.
+    /// Position in the reading order: determines in which order selected
+    /// paragraphs are joined when copying.
     pub(crate) fn order(mut self, order: u64) -> Self {
         self.order = order;
         self
     }
 
-    /// Die Bereiche, die Verweise sind; `click` bekommt die Nummer des
-    /// angeklickten, `hover` die des Verweises unter dem Zeiger (oder
-    /// nichts, wenn er einen verlässt).
+    /// The ranges that are links; `click` gets the number of the clicked
+    /// one, `hover` that of the link under the pointer (or nothing when the
+    /// pointer leaves one).
     pub(crate) fn links(
         mut self,
         pane_widths: Vec<Range<usize>>,
@@ -76,9 +76,9 @@ impl SelectableText {
     }
 }
 
-/// Die Lesereihenfolge aus der Kennung eines Absatzes
-/// (`block-{message}-{block}` oder `text-{message}-{group}`): erst die
-/// Nachricht, dann der Absatz darin.
+/// The reading order from a paragraph's id (`block-{message}-{block}` or
+/// `text-{message}-{group}`): first the message, then the paragraph within
+/// it.
 pub(crate) fn order_from(id: &ElementId) -> u64 {
     let text = id.to_string();
     let mut counts = text.rsplit('-').filter_map(|part| part.parse::<u64>().ok());
@@ -87,18 +87,18 @@ pub(crate) fn order_from(id: &ElementId) -> u64 {
     message * 1_000_000 + paragraph
 }
 
-/// Welcher Verweis an einer Stelle des Textes liegt.
+/// Which link lies at a position in the text.
 fn link_at(layout: &TextLayout, links: &[Range<usize>], position: Point<Pixels>) -> Option<usize> {
     let index = layout.index_for_position(position).ok()?;
     links.iter().position(|range| range.contains(&index))
 }
 
-/// Was dieses Element zwischen den Bildern behält.
+/// What this element keeps between frames.
 struct Keep {
     handle: TextSelectionHandle,
-    // Ein Ziehen ändert die Auswahl ohne eigenes Bild.
+    // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
-    /// Der Verweis unter dem Zeiger, zuletzt gemeldet.
+    /// The link under the pointer, as last reported.
     over: Rc<Cell<Option<usize>>>,
 }
 
@@ -127,7 +127,7 @@ impl Element for SelectableText {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let status = window.with_element_state(
-            global_id.expect("Lesetext braucht eine feste Kennung"),
+            global_id.expect("selectable text needs a fixed id"),
             |keep: Option<Keep>, window| {
                 let keep = keep.unwrap_or_else(|| {
                     let handle = TextSelectionHandle::new(self.text.to_string(), cx);
@@ -204,8 +204,8 @@ impl Element for SelectableText {
             cx,
         );
 
-        // Der Zeiger: Hand über einem Verweis, sonst die Schreibmarke — hier
-        // lässt sich markieren.
+        // The pointer: a hand over a link, otherwise the text cursor; text
+        // can be selected here.
         let under_pointer = hitbox
             .is_hovered(window)
             .then(|| link_at(&layout, &self.links, window.mouse_position()))
@@ -269,7 +269,7 @@ impl Element for SelectableText {
     }
 }
 
-/// Die Hervorhebung hinter markiertem Text, Zeile für Zeile.
+/// The highlight behind selected text, line by line.
 fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
     let (Some(start), Some(end)) = (
         layout.position_for_index(range.start),
@@ -305,7 +305,7 @@ fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
+    // Not `super::*`: it contains GPUI's own `test`.
     use super::order_from;
     use gpui_kit::{ElementId, SharedString};
 

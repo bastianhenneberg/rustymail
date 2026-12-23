@@ -1,17 +1,17 @@
-//! `rustymail account-set_up <file>`: ein Konto ohne Fenster anlegen.
+//! `rustymail konto-einrichten <datei>`: create an account without a window.
 //!
-//! Dasselbe Ergebnis wie „+ Konto hinzufügen“, auf demselben Weg: Die Datei
-//! füllt das [`Form`], und danach laufen dieselben Aufrufe im Kern wie
-//! beim Knopf „Speichern“ (`Mailbox::save_settings`). Gebraucht
-//! werden nur das Datenverzeichnis und der Tresor des Systems, kein Display.
+//! The same result as "+ Konto hinzufügen", the same way: the file fills the
+//! [`Form`], and then the same calls into the core run as for the button
+//! "Speichern" (`Mailbox::save_settings`). All it needs is the data directory
+//! and the system keyring, no display.
 //!
-//! Anders als im Formular ist die Prüfung der Verbindung hier Pflicht: Hier
-//! sitzt niemand, der ein falsch geschriebenes Passwort gleich verbessert.
-//! Scheitert sie, entsteht nichts.
+//! Unlike in the form, checking the connection is mandatory here: nobody is
+//! sitting here to fix a mistyped password right away. If the check fails,
+//! nothing is created.
 //!
-//! **Das Passwort steht nie in einer Ausgabe.** Meldungen über die Datei
-//! nennen deshalb Zeilennummern, nie den Inhalt einer Zeile, und was sonst
-//! hinausgeht (auch Antworten des Servers), läuft durch [`without_secret`].
+//! **The password never appears in any output.** Notices about the file
+//! therefore give line numbers, never the content of a line, and everything
+//! else that goes out (server answers too) passes through [`without_secret`].
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -41,7 +41,7 @@ const KEYS: [&str; 12] = [
     "passwort",
 ];
 
-/// Der ganze Unterbefehl. `args` ist, was nach seinem Namen kommt.
+/// The whole subcommand. `args` is what comes after its name.
 pub(crate) fn run(
     mut args: impl Iterator<Item = std::ffi::OsString>,
     runtime: &tokio::runtime::Runtime,
@@ -50,7 +50,7 @@ pub(crate) fn run(
         eprintln!("Aufruf: rustymail {COMMAND} <datei>");
         return ExitCode::from(2);
     };
-    // Erst die Datei: Taugt sie nicht, wird die Datenbank gar nicht geöffnet.
+    // The file first: if it is no good, the database is not even opened.
     let result = read_form(Path::new(&file)).and_then(|form| {
         let dir = data_dir();
         println!("Datenverzeichnis: {dir}");
@@ -78,8 +78,8 @@ fn read_form(path: &Path) -> Result<Form, String> {
     form_from(&read_protected(path)?)
 }
 
-/// Liest die Datei, wenn nur ihr Besitzer sie lesen kann. Geprüft wird die
-/// geöffnete Datei, nicht der Pfad: Dazwischen könnte sie jemand tauschen.
+/// Reads the file if only its owner can read it. The opened file is checked,
+/// not the path: someone could swap it in between.
 pub(crate) fn read_protected(path: &Path) -> Result<String, String> {
     let mut file = File::open(path)
         .map_err(|error| format!("{} ist nicht lesbar: {error}", path.display()))?;
@@ -110,16 +110,16 @@ fn check_permissions(file: &File, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Ohne Unix-Rechte lässt sich nicht prüfen, wer mitliest — dann lieber gar
-/// nicht als ungeprüft.
+/// Without Unix permissions there is no way to check who else can read it;
+/// then rather not at all than unchecked.
 #[cfg(not(unix))]
 fn check_permissions(_file: &File, _path: &Path) -> Result<(), String> {
     Err("Den Befehl gibt es nur unter Linux und macOS.".to_owned())
 }
 
-/// `key=value` je Zeile; Leerzeilen und Zeilen mit `#` zählen nicht.
-/// Das Passwort gilt buchstäblich ab dem Gleichheitszeichen, auch mit
-/// Leerzeichen am Rand. Meldungen nennen nie den Inhalt einer Zeile.
+/// `key=value` per line; empty lines and lines with `#` do not count.
+/// The password is taken literally from the equals sign on, spaces at the
+/// edges included. Notices never give the content of a line.
 pub(crate) fn read_values<'a>(
     text: &'a str,
     allowed: &[&'static str],
@@ -170,7 +170,7 @@ fn form_from(text: &str) -> Result<Form, String> {
         "starttls" => TlsMode::Starttls,
         _ => return Err("verschluesselung muss tls oder starttls sein.".to_owned()),
     };
-    // Wie im Formular: Wer STARTTLS wählt, bekommt 143 vorgelegt.
+    // As in the form: choosing STARTTLS suggests 143.
     let port = match (value("port").trim(), protocol, tls_mode) {
         ("", MailProtocol::Imap, TlsMode::Starttls) => "143",
         (port, ..) => port,
@@ -192,7 +192,7 @@ fn form_from(text: &str) -> Result<Form, String> {
     })
 }
 
-/// Prüfen, anlegen, melden. Der Fehlertext ist frei vom Passwort.
+/// Check, create, report. The error text is free of the password.
 async fn set_up(core: &Core, form: &Form) -> Result<String, String> {
     create(core, form)
         .await
@@ -230,8 +230,8 @@ async fn create(core: &Core, form: &Form) -> Result<String, String> {
     }
 
     let id = core.create_account(draft).await.map_err(text)?;
-    // Ab hier gibt es das Konto. Was noch folgt, sind die Vorgaben, die das
-    // Formular für ein neues Konto mitspeichert.
+    // From here on the account exists. What follows are the defaults the
+    // form also saves for a new account.
     let health = set_defaults(core, &id).await.map_err(|error| {
         format!("Konto {address} ist angelegt ({id}), aber unvollständig: {error}")
     })?;
@@ -255,8 +255,8 @@ async fn set_defaults(core: &Core, id: &str) -> mail_core::Result<Health> {
     core.check_connection(id.to_owned()).await
 }
 
-/// Der Riegel hinter allem anderen: Ein Server darf in seiner Absage
-/// wiederholen, was man ihm geschickt hat.
+/// The bolt behind everything else: a server may repeat in its refusal what
+/// was sent to it.
 pub(crate) fn without_secret(text: &str, secret: &str) -> String {
     if secret.is_empty() {
         return text.to_owned();
@@ -271,7 +271,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    /// Kommt sonst nirgends vor: Steht es in einer Meldung, ist es das Leck.
+    /// Appears nowhere else: if it is in a notice, that is the leak.
     const SECRET: &str = "Wm7-streng=geheim";
 
     const FILE: &str = "\
@@ -284,14 +284,14 @@ pub(crate) mod tests {
         port=1\n\
         passwort=Wm7-streng=geheim\n";
 
-    /// Ein eigenes Verzeichnis, das mit dem Test wieder geht.
+    /// A directory of its own that goes away with the test.
     pub(crate) struct Disposable(pub(crate) PathBuf);
 
     impl Disposable {
         pub(crate) fn new(name: &str) -> Self {
             let path =
                 std::env::temp_dir().join(format!("rustymail-konto-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&path).expect("verzeichnis");
+            std::fs::create_dir_all(&path).expect("directory");
             Self(path)
         }
     }
@@ -307,16 +307,16 @@ pub(crate) mod tests {
 
     impl Keyring for PocketKeyring {
         fn read(&self, id: String) -> mail_core::Result<Option<String>> {
-            Ok(self.0.lock().expect("sperre").get(&id).cloned())
+            Ok(self.0.lock().expect("lock").get(&id).cloned())
         }
 
         fn write(&self, id: String, secret: String) -> mail_core::Result<()> {
-            self.0.lock().expect("sperre").insert(id, secret);
+            self.0.lock().expect("lock").insert(id, secret);
             Ok(())
         }
 
         fn delete(&self, id: String) -> mail_core::Result<()> {
-            self.0.lock().expect("sperre").remove(&id);
+            self.0.lock().expect("lock").remove(&id);
             Ok(())
         }
     }
@@ -329,15 +329,15 @@ pub(crate) mod tests {
             keyring_store,
             Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern")
+        .expect("core")
     }
 
-    /// Die Meldung eines Fehlschlags — nachdem geprüft ist, dass sie nichts
-    /// verrät. Auch kein Stück: „geheim“ allein wäre schon zu viel.
+    /// The notice of a failure, after checking that it gives nothing away.
+    /// Not even a piece: "geheim" alone would already be too much.
     fn refusal<T>(result: Result<T, String>) -> String {
-        let reason = result.err().expect("hätte scheitern müssen");
+        let reason = result.err().expect("should have failed");
         for piece in [SECRET, "Wm7", "streng", "geheim"] {
-            assert!(!reason.contains(piece), "Passwort in der Meldung: {reason}");
+            assert!(!reason.contains(piece), "password in the notice: {reason}");
         }
         reason
     }
@@ -349,18 +349,18 @@ pub(crate) mod tests {
 
         let dir = Disposable::new("rechte");
         let path = dir.0.join("konto");
-        std::fs::write(&path, FILE).expect("schreiben");
+        std::fs::write(&path, FILE).expect("write");
         for permissions in [0o644, 0o640, 0o604, 0o700, 0o400] {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(permissions))
-                .expect("rechte");
+                .expect("permissions");
             let reason = refusal(read_form(&path));
             assert!(
                 reason.contains(&format!("die Rechte {permissions:o}")),
                 "{permissions:o}: {reason}"
             );
         }
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("rechte");
-        assert_eq!(read_form(&path).expect("lesbar").password, SECRET);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("mode");
+        assert_eq!(read_form(&path).expect("readable").password, SECRET);
 
         refusal(read_form(&dir.0));
         refusal(read_form(&dir.0.join("gibt-es-nicht")));
@@ -369,9 +369,9 @@ pub(crate) mod tests {
     #[test]
     fn the_file_fills_the_form() {
         let draft = form_from(FILE)
-            .expect("lesbar")
+            .expect("readable")
             .to_draft(AuthMethod::Password)
-            .expect("Entwurf");
+            .expect("draft");
         assert_eq!(draft.address, "probe@example.org");
         assert_eq!(draft.label, "Probe");
         assert_eq!(draft.protocol, MailProtocol::Jmap);
@@ -387,9 +387,9 @@ pub(crate) mod tests {
                 "adresse=a@b.de\nprotokoll=imap\nhost=b.de\nverschluesselung={tls_mode}\npasswort=x\n"
             );
             let draft = form_from(&text)
-                .expect("lesbar")
+                .expect("readable")
                 .to_draft(AuthMethod::Password)
-                .expect("Entwurf");
+                .expect("draft");
             assert_eq!(draft.connection.port, port, "{tls_mode}");
         }
     }
@@ -413,8 +413,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// Verrutscht das Passwort in eine falsche Zeile, darf die Meldung
-    /// darüber es nicht zeigen.
+    /// If the password slips into a wrong line, the notice about it must not
+    /// show it.
     #[test]
     fn a_broken_file_does_not_reveal_the_password() {
         for extra in [
@@ -432,48 +432,51 @@ pub(crate) mod tests {
     fn if_the_connection_fails_nothing_is_created() {
         let dir = Disposable::new("netz");
         let keyring_store = Arc::new(PocketKeyring::default());
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = core(&dir, keyring_store.clone());
 
-        let form = form_from(FILE).expect("lesbar");
+        let form = form_from(FILE).expect("readable");
         let reason = refusal(runtime.block_on(set_up(&core, &form)));
         assert!(reason.contains("nichts angelegt"), "{reason}");
 
-        // Der Port trägt das Passwort: `to_draft` nennt den Wert.
+        // The port carries the password: `to_draft` names the value.
         let shifted =
-            form_from(&FILE.replace("port=1", &format!("port={SECRET}"))).expect("lesbar");
+            form_from(&FILE.replace("port=1", &format!("port={SECRET}"))).expect("readable");
         let reason = refusal(runtime.block_on(set_up(&core, &shifted)));
         assert!(reason.contains("kein Port"), "{reason}");
 
         assert!(
             runtime
                 .block_on(core.accounts())
-                .expect("Konten")
+                .expect("accounts")
                 .is_empty()
         );
-        assert!(keyring_store.0.lock().expect("sperre").is_empty());
+        assert!(keyring_store.0.lock().expect("lock").is_empty());
     }
 
     #[test]
     fn an_existing_account_stays_as_it_is() {
         let dir = Disposable::new("doppelt");
         let keyring_store = Arc::new(PocketKeyring::default());
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = core(&dir, keyring_store.clone());
 
-        let mut form = form_from(FILE).expect("lesbar");
+        let mut form = form_from(FILE).expect("readable");
         form.address = "Probe@Example.org".to_owned();
         form.password = "das alte".to_owned();
-        let draft = form.to_draft(AuthMethod::Password).expect("Entwurf");
+        let draft = form.to_draft(AuthMethod::Password).expect("draft");
         runtime
             .block_on(core.create_account(draft))
-            .expect("anlegen");
-        let before = keyring_store.0.lock().expect("sperre").clone();
+            .expect("create");
+        let before = keyring_store.0.lock().expect("lock").clone();
 
-        let new = form_from(FILE).expect("lesbar");
+        let new = form_from(FILE).expect("readable");
         let reason = refusal(runtime.block_on(set_up(&core, &new)));
         assert!(reason.contains("gibt es schon"), "{reason}");
-        assert_eq!(*keyring_store.0.lock().expect("sperre"), before);
-        assert_eq!(runtime.block_on(core.accounts()).expect("Konten").len(), 1);
+        assert_eq!(*keyring_store.0.lock().expect("lock"), before);
+        assert_eq!(
+            runtime.block_on(core.accounts()).expect("accounts").len(),
+            1
+        );
     }
 }

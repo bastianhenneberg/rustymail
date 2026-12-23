@@ -1,15 +1,15 @@
-//! Die Einstellungen (#11742): links die Bereiche, rechts je Bereich eine
-//! Seite mit Überschrift, Gruppen und kurzen Erklärungen.
+//! The settings (#11742): the sections on the left, on the right one page per
+//! section with a heading, groups and short explanations.
 //!
-//! Was für ein Konto gilt, steht auf der Seite dieses Kontos. Was für das
-//! Programm auf diesem Gerät gilt — Darstellung, Lesen, Benachrichtigungen —,
-//! hat je eine eigene Seite. Vorher stand beides untereinander in einer
-//! schmalen Spalte neben dem Kontoformular, und man musste suchen, ob eine
-//! Einstellung zum Konto gehört oder zum Gerät.
+//! What applies to an account is on that account's page. What applies to the
+//! program on this device (appearance, reading, notifications) has a page of
+//! its own each. Before, both stood one below the other in a narrow column
+//! next to the account form, and one had to search whether a setting belonged
+//! to the account or to the device.
 //!
-//! Die Einstellungen ersetzen beim Öffnen das ganze Fenster: Die
-//! Ordnerleiste daneben war eine zweite Navigation, die mit dieser hier nichts
-//! zu tun hatte. Zurück geht es oben links, wo sonst „Neue E-Mail“ steht.
+//! When opened, the settings replace the whole window: the folder sidebar
+//! next to them was a second navigation that had nothing to do with this one.
+//! The way back is at the top left, where "Neue E-Mail" usually is.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
@@ -22,8 +22,8 @@ use mail_core::{AuthMethod, Health, MailProtocol, TlsMode};
 
 use crate::{ColorMode, ColorScheme, Form, Mailbox, Settings, Symbol, mail_font, quiet};
 
-/// Welche Seite rechts steht. Ein Konto ist kein eigener Bereich, sondern
-/// `Account` mit der `account_id` der Einstellungen — `None` heisst: neues Konto.
+/// Which page is on the right. An account is not a section of its own but
+/// `Account` with the settings' `account_id`; `None` means a new account.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum Section {
     #[default]
@@ -31,13 +31,13 @@ pub(crate) enum Section {
     Appearance,
     Reading,
     Notifications,
-    /// Der Postfachassistent (`assistant_settings.rs`).
+    /// The mailbox assistant (`assistant_settings.rs`).
     Assistant,
 }
 
 impl Section {
-    /// Die Bereiche, die für das ganze Programm gelten, in der Reihenfolge
-    /// der Navigation.
+    /// The sections that apply to the whole program, in the order of the
+    /// navigation.
     const GENERAL: [(Section, Symbol, &'static str); 4] = [
         (Section::Appearance, Symbol::Palette, "Darstellung"),
         (Section::Reading, Symbol::BookOpen, "Lesen"),
@@ -46,7 +46,7 @@ impl Section {
     ];
 }
 
-/// Wie es einem Konto geht, in Worten und als Ton für den Punkt davor.
+/// How an account is doing, in words and as a tone for the dot in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Good,
@@ -65,7 +65,7 @@ fn account_state(health: &Health) -> (&'static str, Tone) {
     }
 }
 
-/// Kopf einer Seite: Titel, darunter ein Satz, worum es geht.
+/// Header of a page: title, below it one sentence on what it is about.
 pub(crate) fn page_header(
     title: impl Into<SharedString>,
     subline: impl IntoElement,
@@ -92,8 +92,8 @@ pub(crate) fn subline(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Eine Gruppe auf einer Seite: Überschrift, auf Wunsch eine Erklärung,
-/// darunter die Bedienelemente. Gruppen trennt eine Linie.
+/// A group on a page: heading, optionally an explanation, below it the
+/// controls. A line separates groups.
 pub(crate) fn group(title: &'static str, explanation: Option<&'static str>, cx: &App) -> Div {
     v_flex()
         .gap_3()
@@ -116,7 +116,7 @@ pub(crate) fn group(title: &'static str, explanation: Option<&'static str>, cx: 
         )
 }
 
-/// Ein Eingabefeld mit Beschriftung darüber.
+/// An input field with a label above it.
 fn field(label: impl Into<SharedString>, status: &Entity<InputState>, cx: &App) -> Div {
     v_flex()
         .gap_1()
@@ -131,7 +131,7 @@ fn field(label: impl Into<SharedString>, status: &Entity<InputState>, cx: &App) 
         .child(Input::new(status).small())
 }
 
-/// Beschriftung über einer Auswahl, wie bei einem Feld.
+/// A label above a select, as for a field.
 pub(crate) fn labelled(label: &'static str, content: impl IntoElement, cx: &App) -> Div {
     v_flex()
         .gap_1()
@@ -145,7 +145,7 @@ pub(crate) fn labelled(label: &'static str, content: impl IntoElement, cx: &App)
         .child(content)
 }
 
-/// Der farbige Punkt vor einem Kontozustand.
+/// The colored dot in front of an account state.
 fn state_dot(tone: Tone, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -161,10 +161,10 @@ fn state_dot(tone: Tone, cx: &App) -> Div {
 }
 
 impl Mailbox {
-    /// Eine Seite wählen. Ein Klick auf das Konto, dessen Formular schon
-    /// offen ist (oder auf „Konto hinzufügen“, während das neue offen ist),
-    /// lädt nicht neu — sonst wäre eine halb getippte Änderung weg, nur weil
-    /// man kurz bei der Darstellung nachgesehen hat.
+    /// Choose a page. A click on the account whose form is already open (or
+    /// on "Konto hinzufügen" while the new one is open) does not reload;
+    /// otherwise a half-typed change would be lost just because one briefly
+    /// looked at the appearance.
     fn show_account_settings(
         &mut self,
         account_id: Option<String>,
@@ -187,8 +187,8 @@ impl Mailbox {
         }
     }
 
-    /// Eine Auswahl aus wenigen festen Möglichkeiten als Knopfreihe —
-    /// gewählt ist primär, der Rest umrandet, wie bei der Signatur.
+    /// A choice among a few fixed options as a row of buttons: the chosen
+    /// one is primary, the rest outlined, as for the signature.
     pub(crate) fn choice<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
@@ -239,8 +239,8 @@ impl Mailbox {
                     .min_w_0()
                     .child(
                         div()
-                            // Je Seite eine eigene Kennung: Eine andere Seite
-                            // beginnt oben, nicht bei der Scrollhöhe der vorigen.
+                            // An id of its own per page: another page starts at
+                            // the top, not at the scroll position of the previous one.
                             .id(SharedString::from(format!(
                                 "einstellungen-seite-{:?}-{}",
                                 settings.section,
@@ -255,8 +255,8 @@ impl Mailbox {
             .into_any_element()
     }
 
-    /// Links: zurück zur Post, die Konten, die allgemeinen Bereiche. Sieht aus
-    /// wie die Ordnerleiste, damit man sich nicht umgewöhnen muss.
+    /// Left: back to the mail, the accounts, the general sections. Looks like
+    /// the folder sidebar, so nobody has to get used to something new.
     fn settings_navigation(&self, settings: &Settings, cx: &mut Context<Self>) -> impl IntoElement {
         let to_account = settings.section == Section::Account;
         let group_header = |text: &'static str, cx: &App| {
@@ -358,9 +358,8 @@ impl Mailbox {
             )
     }
 
-    /// Ein Konto: Absender, Server, Signatur, Entfernen. Speichern und
-    /// Prüfen stehen in einer Leiste unter der Seite, damit sie nicht erst
-    /// nach dem Scrollen auftauchen.
+    /// An account: sender, server, signature, removal. Save and check sit in
+    /// a bar below the page, so they do not only show up after scrolling.
     fn page_account(
         &self,
         settings: &Settings,
@@ -378,7 +377,7 @@ impl Mailbox {
             .as_deref()
             .and_then(|id| self.accounts.iter().find(|account| account.id == id));
 
-        // Kopf: Name des Kontos, darunter Adresse und Zustand.
+        // Header: name of the account, below it address and state.
         let header = match account {
             Some(account) => {
                 let (status, tone) = account_state(&account.health);
@@ -462,8 +461,8 @@ impl Mailbox {
                 )),
         );
 
-        // Bei einem im Browser angemeldeten Konto gehören Server und Zugang
-        // dem Anbieter; hier gäbe es nur etwas kaputtzumachen.
+        // For an account logged in through the browser, server and access
+        // belong to the provider; there would only be something to break here.
         if settings.provider.is_none() {
             let mut server = group(
                 "Server und Anmeldung",
@@ -547,7 +546,7 @@ impl Mailbox {
 
         page = page.child(group("Schreiben und Signatur", None, cx).child(signature_block));
 
-        // Entfernen, mit Rückfrage
+        // Remove, with a confirmation prompt
         if let Some(account_id) = settings.account_id.clone() {
             let mut danger = group(
                 "Konto entfernen",
@@ -604,7 +603,7 @@ impl Mailbox {
             page = page.child(danger);
         }
 
-        // Die Leiste unten: Speichern, Prüfen, und was dabei herauskam.
+        // The bar at the bottom: save, check, and what came of it.
         let theme = cx.theme();
         let result: Option<AnyElement> = match &settings.check {
             Some(Health::Good) => Some(
@@ -832,13 +831,13 @@ impl Mailbox {
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
-    // überdeckt `#[test]` (#7313).
+    // Not `super::*`: that brings in `gpui_kit::*`, and its `test` shadows
+    // `#[test]` (#7313).
     use super::{Tone, account_state};
     use mail_core::Health;
 
-    /// Jeder Zustand hat ein eigenes Wort, und alles, was den Abgleich
-    /// anhält, ist rot — das Warnzeichen in der Navigation hängt daran.
+    /// Every state has its own word, and everything that stops the sync is
+    /// red; the warning sign in the navigation depends on it.
     #[test]
     fn every_account_state_has_word_and_tone() {
         let reason = || "x".to_owned();

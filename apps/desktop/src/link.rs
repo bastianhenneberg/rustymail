@@ -1,22 +1,22 @@
-//! Die Rückfrage vor dem Öffnen eines Verweises (Idee #735).
+//! The prompt before a link opens (idea #735).
 //!
-//! Sie liegt als Schicht über dem Lesebereich, nicht oben im Gespräch: In
-//! einem weit gescrollten Newsletter läge sie dort ausserhalb des Bildes, und
-//! der Klick schiene nichts zu tun.
+//! It lies as a layer over the reading pane, not at the top of the
+//! conversation: in a newsletter scrolled far down it would be out of view
+//! there, and the click would seem to do nothing.
 //!
-//! Gezeigt wird das echte Ziel, der Rechner hervorgehoben und in ASCII
-//! (`xn--…` statt kyrillischer Buchstaben, die wie lateinische aussehen).
-//! Gewarnt wird, wenn der sichtbare Text eine andere Domain nennt als die, zu
-//! der der Verweis führt („www.sparkasse.de“, der nach
-//! `sparkasse.de.example.com` geht), und wenn vor dem Rechner eine Domain
-//! als Benutzername steht (`https://sparkasse.de@example.com/`).
+//! It shows the real target, with the host highlighted and in ASCII
+//! (`xn--…` instead of Cyrillic letters that look like Latin ones).
+//! It warns when the visible text names a different domain than the one the
+//! link leads to ("www.sparkasse.de" that goes to
+//! `sparkasse.de.example.com`), and when a domain stands as a username
+//! before the host (`https://sparkasse.de@example.com/`).
 //!
-//! Verglichen wird die **registrierbare Domain** (eTLD+1): `login.bank.de`
-//! und `www.bank.de` sind dieselbe, `bank.de.example.com` und `bamk.de` sind
-//! es nicht. Ohne die Public Suffix List: Die zweistufigen Endungen stehen
-//! als kurze Liste unten. Fehlt dort eine, vergleicht die Prüfung bei Adressen
-//! unter genau dieser Endung zu grob — das Ziel steht trotzdem immer
-//! vollständig da.
+//! What is compared is the **registrable domain** (eTLD+1): `login.bank.de`
+//! and `www.bank.de` are the same, `bank.de.example.com` and `bamk.de` are
+//! not. Without the Public Suffix List: the two-level suffixes are a short
+//! list below. If one is missing there, the check is too coarse for
+//! addresses under exactly that suffix — the target is still always shown
+//! in full.
 
 use std::ops::Range;
 
@@ -27,26 +27,26 @@ use gpui_kit::*;
 
 use crate::{Mailbox, Symbol};
 
-/// Ein angeklickter Verweis, der auf Bestätigung wartet.
+/// A clicked link waiting for confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Prompt {
-    /// Das Ziel, wie es in der Mail steht — das wird geöffnet.
+    /// The target as it stands in the mail — that is what gets opened.
     pub target: String,
-    /// Das Ziel zum Anzeigen: der Rechner in ASCII.
+    /// The target for display: the host in ASCII.
     pub display: String,
-    /// Wo in `display` der Rechner steht.
+    /// Where in `display` the host is.
     pub host_position: Option<Range<usize>>,
     pub warnings: Vec<Warning>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Warning {
-    /// Der Linktext nennt eine Domain, das Ziel liegt woanders.
+    /// The link text names a domain, the target is elsewhere.
     ForeignDomain { named: String, target: String },
-    /// Vor dem Rechner steht etwas mit `@` — ein Browser öffnet den Teil
-    /// dahinter. Mit einer Domain darin ist das fast immer eine Täuschung.
+    /// Something with `@` stands before the host — a browser opens the part
+    /// after it. With a domain in it, that is almost always a deception.
     LocalPart { username: String, target: String },
-    /// Der Rechner enthält Zeichen ausserhalb von ASCII.
+    /// The host contains characters outside ASCII.
     Idn { host: String },
 }
 
@@ -118,25 +118,25 @@ impl Prompt {
     }
 }
 
-/// Eine `http(s)`-Adresse in ihren Teilen.
+/// An `http(s)` address in its parts.
 #[derive(Debug, PartialEq, Eq)]
 struct AddressParts {
     /// `https://`
     schema: String,
     username: Option<String>,
-    /// Klein, in ASCII (`xn--…` für Sonderzeichen).
+    /// Lowercase, in ASCII (`xn--…` for special characters).
     host: String,
-    /// Port, Pfad, Abfrage, Anker — so, wie der Browser sie aufruft.
+    /// Port, path, query, fragment — just as the browser requests them.
     rest: String,
-    /// Der Rechner ist ein internationalisierter Name (`xn--`).
+    /// The host is an internationalized name (`xn--`).
     idn: bool,
 }
 
-/// Zerlegt mit `url` (WHATWG-Regeln), nicht von Hand: An einer
-/// Sicherheitsstelle muss die Prüfung denselben Rechner sehen, den der
-/// Browser öffnet — auch bei `\` statt `/`, Tabs in der Adresse,
-/// Prozentkodierung oder Zahlenformen von IP-Adressen. Den Rechner liefert
-/// `url` schon klein und in ASCII (IDNA über `idna`).
+/// Parsed with `url` (WHATWG rules), not by hand: at a security-relevant
+/// point the check has to see the same host the browser opens — also with
+/// `\` instead of `/`, tabs in the address, percent-encoding or numeric
+/// forms of IP addresses. `url` already returns the host lowercase and in
+/// ASCII (IDNA via `idna`).
 fn parse(address: &str) -> Option<AddressParts> {
     let url = url::Url::parse(address.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -161,17 +161,17 @@ fn parse(address: &str) -> Option<AddressParts> {
     })
 }
 
-/// Ein Rechnername klein und in ASCII (`bücher.de` → `xn--bcher-kva.de`),
-/// nach UTS #46 über `idna` — wie im Browser. Was `idna` ablehnt, bleibt
-/// klein geschrieben stehen.
+/// A host name lowercase and in ASCII (`bücher.de` → `xn--bcher-kva.de`),
+/// per UTS #46 via `idna` — as in the browser. What `idna` rejects is left
+/// as it is, in lowercase.
 fn as_ascii(host: &str) -> String {
     idna::domain_to_ascii(host).unwrap_or_else(|_| host.to_lowercase())
 }
 
-/// Zweistufige öffentliche Endungen, unter denen man selbst registriert
-/// (`example.co.uk`). Bewusst kurz und bewusst **ohne Public Suffix List**:
-/// Fehlt eine Endung, vergleicht die Prüfung darunter zu grob; das Ziel
-/// steht in der Rückfrage trotzdem immer vollständig da.
+/// Two-level public suffixes under which one registers a domain
+/// (`example.co.uk`). Deliberately short and deliberately **without the
+/// Public Suffix List**: if a suffix is missing, the check is too coarse
+/// under it; the prompt still always shows the target in full.
 const TWO_STEP: &[&str] = &[
     "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "com.au",
     "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp", "ac.jp",
@@ -179,9 +179,9 @@ const TWO_STEP: &[&str] = &[
     "com.sg", "com.hk", "co.kr", "com.ar", "com.pl", "co.il", "com.ua", "co.id", "com.my",
 ];
 
-/// Die registrierbare Domain (eTLD+1) eines Rechners in ASCII:
+/// The registrable domain (eTLD+1) of a host in ASCII:
 /// `login.bank.de` → `bank.de`, `shop.example.co.uk` → `example.co.uk`.
-/// Eine IP-Adresse ist sie selbst.
+/// An IP address is its own.
 fn registrable(host: &str) -> String {
     let host = as_ascii(host.trim_end_matches('.'));
     let is_ip = host.starts_with('[')
@@ -206,14 +206,14 @@ fn registrable(host: &str) -> String {
     marks[n.saturating_sub(depth)..].join(".")
 }
 
-/// Endungen, die im Linktext eher eine Datei meinen als eine Domain.
+/// Extensions that in a link text more likely mean a file than a domain.
 const FILE_EXTENSIONS: &[&str] = &[
     "pdf", "jpg", "jpeg", "png", "gif", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
     "html", "htm", "php", "ics", "vcf", "eml",
 ];
 
-/// Die erste Domain, die ein Text nennt: als Adresse (`https://…`), als
-/// Mailadresse (`info@bank.de`) oder nackt (`www.bank.de`, `bank.de`) — in
+/// The first domain a text names: as an address (`https://…`), as a mail
+/// address (`info@bank.de`) or bare (`www.bank.de`, `bank.de`) — in
 /// ASCII.
 pub(crate) fn domain_in_text(text: &str) -> Option<String> {
     text.split_whitespace().find_map(|word| {
@@ -239,14 +239,14 @@ pub(crate) fn domain_in_text(text: &str) -> Option<String> {
     })
 }
 
-/// Die Schicht über dem Lesebereich. Ein Klick daneben oder Esc schliesst.
+/// The layer over the reading pane. A click beside it or Esc closes it.
 pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyElement {
     let theme = cx.theme();
     let target = question.target.clone();
     let copy_target = question.target.clone();
     let warned = !question.warnings.is_empty();
 
-    // Das Ziel mit hervorgehobenem Rechner.
+    // The target with the host highlighted.
     let mut row = div()
         .text_sm()
         .whitespace_normal()
@@ -274,8 +274,8 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
             .text_color(theme.danger)
             .text_sm()
             .child(Icon::new(Symbol::OctagonAlert).small())
-            // `min_w_0`: Sonst misst GPUI das Flex-Kind an seinem längsten
-            // Wort und lässt den Text rechts aus der Karte laufen.
+            // `min_w_0`: otherwise GPUI measures the flex child by its longest
+            // word and lets the text run out of the card on the right.
             .child(
                 div()
                     .flex_1()
@@ -363,12 +363,12 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
         .into_any_element()
 }
 
-/// Unten links das Ziel des Verweises unter dem Zeiger — wie in jedem
-/// Browser und Mailprogramm, und aus demselben Grund wie die Rückfrage:
-/// Man sieht vor dem Klick, wohin er führt (#734).
+/// Bottom left, the target of the link under the pointer — as in every
+/// browser and mail program, and for the same reason as the prompt: you
+/// see before the click where it leads (#734).
 pub(crate) fn status_row(target: String, cx: &mut Context<Mailbox>) -> AnyElement {
     let theme = cx.theme();
-    // Auch hier der Rechner in ASCII.
+    // Here too the host in ASCII.
     let target = Prompt::new(target, None).display;
     div()
         .absolute()
@@ -392,7 +392,7 @@ pub(crate) fn status_row(target: String, cx: &mut Context<Mailbox>) -> AnyElemen
 
 #[cfg(test)]
 mod tests {
-    // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
+    // Not `super::*`: it contains GPUI's own `test`.
     use super::{Prompt, Warning, as_ascii, domain_in_text, parse, registrable};
 
     fn host(address: &str) -> Option<String> {
@@ -412,15 +412,15 @@ mod tests {
         assert_eq!(host("javascript:alert(1)"), None);
     }
 
-    /// `idna` kodiert nach RFC 3492 — hier mitgeprüft, weil die Anzeige
-    /// in der Rückfrage davon abhängt.
+    /// `idna` encodes per RFC 3492 — checked here as well, because the
+    /// display in the prompt depends on it.
     #[test]
     fn punycode_per_rfc_3492() {
         assert_eq!(as_ascii("bücher.de"), "xn--bcher-kva.de");
         assert_eq!(as_ascii("MÜNCHEN.de"), "xn--mnchen-3ya.de");
-        // „pаypal“ mit kyrillischem а (U+0430).
+        // "pаypal" with a Cyrillic а (U+0430).
         assert_eq!(as_ascii("p\u{430}ypal.com"), "xn--pypal-4ve.com");
-        // Beispiel (A) aus RFC 3492, 7.1 (Arabisch).
+        // Example (A) from RFC 3492, 7.1 (Arabic).
         assert_eq!(
             as_ascii(
                 "\u{644}\u{64A}\u{647}\u{645}\u{627}\u{628}\u{62A}\u{643}\u{644}\u{645}\u{648}\u{634}\u{639}\u{631}\u{628}\u{64A}\u{61F}"
@@ -429,20 +429,20 @@ mod tests {
         );
     }
 
-    /// Was ein Browser aus einer verbogenen Adresse macht, sieht auch die
-    /// Prüfung.
+    /// What a browser makes of a mangled address, the check sees as
+    /// well.
     #[test]
     fn parsed_like_the_browser() {
-        // Rückwärtsstrich gilt bei http(s) als Schrägstrich.
+        // For http(s) a backslash counts as a slash.
         assert_eq!(
             host("https://evil.com\\@sparkasse.de/").as_deref(),
             Some("evil.com")
         );
-        // Zahlenform einer IP-Adresse.
+        // Numeric form of an IP address.
         assert_eq!(host("http://0x7f.1/").as_deref(), Some("127.0.0.1"));
-        // Tab und Zeilenumbruch fallen weg.
+        // Tab and line break are dropped.
         assert_eq!(host("https://bank\t.de/").as_deref(), Some("bank.de"));
-        // Kennwort im Benutzerteil.
+        // Password in the user part.
         let parts = parse("https://a.de:geheim@evil.com/").unwrap();
         assert_eq!(parts.username.as_deref(), Some("a.de:geheim"));
     }
@@ -473,7 +473,7 @@ mod tests {
         }
     }
 
-    /// Die Verweis-Sicherheit: Wann gewarnt wird und wann nicht.
+    /// Link safety: when it warns and when it does not.
     #[test]
     fn link_safety() {
         let question = |target: &str, text: Option<&str>| Prompt::new(target.to_owned(), text);
@@ -483,24 +483,24 @@ mod tests {
                 .iter()
                 .any(|warning| matches!(warning, Warning::ForeignDomain { .. }))
         };
-        // Dieselbe registrierbare Domain: keine Warnung.
+        // Same registrable domain: no warning.
         assert!(!foreign("https://www.sparkasse.de/a", "sparkasse.de"));
         assert!(!foreign("https://login.sparkasse.de/a", "www.sparkasse.de"));
         assert!(!foreign("https://sparkasse.de/a", "Jetzt anmelden"));
         assert!(!foreign("https://shop.example.co.uk/", "www.example.co.uk"));
-        // Die Domain im Text als Unterdomain einer fremden.
+        // The domain in the text as a subdomain of a foreign one.
         assert!(foreign(
             "https://sparkasse.de.evil.com/login",
             "www.sparkasse.de"
         ));
-        // Ein vertauschtes Zeichen.
+        // One swapped character.
         assert!(foreign("https://paypa1.com/", "paypal.com"));
-        // Gleiches Ende ohne Domaingrenze.
+        // Same ending without a domain boundary.
         assert!(foreign("https://meinesparkasse.de/", "sparkasse.de"));
-        // Fremde Endung unter einer zweistufigen.
+        // A foreign domain under a two-level suffix.
         assert!(foreign("https://evil.co.uk/", "example.co.uk"));
 
-        // Benutzerteil vor dem Rechner.
+        // User part before the host.
         let username = question("https://sparkasse.de@evil.com/", None);
         assert_eq!(
             username.warnings,
@@ -514,7 +514,7 @@ mod tests {
             "https://sparkasse.de"
         ));
 
-        // IDN: kyrillisches а in „paypal“. Angezeigt in ASCII, gewarnt.
+        // IDN: Cyrillic а in "paypal". Shown in ASCII, warned.
         let idn = question("https://p\u{430}ypal.com/konto", Some("paypal.com"));
         assert_eq!(idn.display, "https://xn--pypal-4ve.com/konto");
         assert_eq!(
@@ -525,7 +525,7 @@ mod tests {
             host: "xn--pypal-4ve.com".to_owned()
         }));
         assert!(foreign("https://p\u{430}ypal.com/konto", "paypal.com"));
-        // Dieselbe Umlautdomain im Text und im Ziel: nur der IDN-Hinweis.
+        // The same umlaut domain in text and target: only the IDN hint.
         let umlaut = question("https://bücher.de/", Some("bücher.de"));
         assert_eq!(
             umlaut.warnings,
@@ -534,21 +534,21 @@ mod tests {
             }]
         );
 
-        // Ein harmloser Verweis: Anzeige wie Ziel, nichts zu warnen.
+        // A harmless link: display same as target, nothing to warn about.
         let harmless = question("https://example.org/a?b=1#c", Some("Mehr lesen"));
         assert_eq!(harmless.display, "https://example.org/a?b=1#c");
         assert!(harmless.warnings.is_empty());
     }
 
-    /// Ab der Stelle `begin` bis zum Ende des Ausdrucks: bis zum `;` oder
-    /// `,` auf derselben Klammerebene oder bis zur Klammer, die den
-    /// Ausdruck umschliesst (`.child(…html(…).…)`).
+    /// From position `begin` to the end of the expression: up to the `;` or
+    /// `,` on the same bracket level, or up to the bracket that encloses the
+    /// expression (`.child(…html(…).…)`).
     fn expression(source: &str, begin: usize) -> &str {
         let mut depth = 0i32;
         let mut comment = false;
         let mut before = ' ';
         for (position, chars) in source[begin..].char_indices() {
-            // Zeilenkommentare zählen nicht: Ein Komma darin beendet nichts.
+            // Line comments do not count: a comma in them ends nothing.
             if comment {
                 comment = chars != '\n';
                 before = ' ';
@@ -575,8 +575,8 @@ mod tests {
     }
 
     fn sources(folder: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(folder).expect("Quellordner") {
-            let path = entry.expect("Eintrag").path();
+        for entry in std::fs::read_dir(folder).expect("source folder") {
+            let path = entry.expect("entry").path();
             if path.is_dir() {
                 sources(&path, files);
             } else if path.extension().is_some_and(|extension| extension == "rs") {
@@ -585,15 +585,15 @@ mod tests {
         }
     }
 
-    /// Bug #1899: Ein `TextView` (oder Rich-Text-Kontext) ohne
-    /// `on_link_click` öffnet einen angeklickten Verweis selbst über
-    /// `App::open_url` — ohne Rückfrage und mit jedem Schema (`file:`,
-    /// `javascript:` …). So war es im übernommenen Zitat der Schreibmaske.
-    /// Jede Stelle, die Mail-HTML oder -Text zeichnet, muss Klicks selbst
-    /// behandeln: über die Rückfrage oder gar nicht.
+    /// Bug #1899: a `TextView` (or rich text context) without
+    /// `on_link_click` opens a clicked link itself via `App::open_url` —
+    /// without a prompt and with any scheme (`file:`, `javascript:` …). That
+    /// is how it was in the quote carried over into the `ComposeForm`.
+    /// Every place that draws mail HTML or text has to handle clicks itself:
+    /// through the prompt or not at all.
     #[test]
     fn no_link_opens_without_its_own_click() {
-        // Zerlegt, damit dieser Test sich nicht selbst findet.
+        // Split up so that this test does not find itself.
         let starts = [
             concat!("TextView", "::"),
             concat!("RenderContext", "::"),
@@ -609,7 +609,7 @@ mod tests {
         let mut found = 0;
         let mut is_open = Vec::new();
         for file in &files {
-            let source = std::fs::read_to_string(file).expect("Quelle lesbar");
+            let source = std::fs::read_to_string(file).expect("source readable");
             for start in starts {
                 for (begin, _) in source.match_indices(start) {
                     found += 1;
@@ -620,11 +620,11 @@ mod tests {
                 }
             }
         }
-        // Findet der Test nichts mehr, prüft er nichts mehr.
-        assert!(found >= 2, "nur {found} Stellen gefunden");
+        // If the test no longer finds anything, it no longer checks anything.
+        assert!(found >= 2, "only {found} places found");
         assert!(
             is_open.is_empty(),
-            "Verweise ohne eigenen Klickweg: {is_open:?}"
+            "links without their own click handling: {is_open:?}"
         );
     }
 }

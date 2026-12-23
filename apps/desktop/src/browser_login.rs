@@ -1,7 +1,7 @@
-//! „Mit Google anmelden", „Mit Microsoft anmelden", „Neu anmelden".
+//! "Mit Google anmelden", "Mit Microsoft anmelden", "Neu anmelden".
 //!
-//! Der Ablauf: Lauscher aufstellen, Anmelde-Adresse vom Kern holen, Browser
-//! öffnen, auf die Rückkehr warten, dem Kern ihre Adresse geben.
+//! The flow: set up the listener, fetch the login address from the core, open
+//! the browser, wait for the return, give its address to the core.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
@@ -12,18 +12,18 @@ use tokio::sync::oneshot;
 
 use crate::{Mailbox, Settings, quiet};
 
-/// So lange wartet die App auf den Browser. Passwort suchen, zweiter Faktor,
-/// Zustimmung lesen — das dauert. Der Kern vergisst die Anmeldung ebenfalls
-/// nach einer Viertelstunde.
+/// How long the app waits for the browser. Finding the password, a second
+/// factor, reading the consent: that takes time. The core also forgets the
+/// login after a quarter of an hour.
 const WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-/// Eine laufende Anmeldung im Browser. Fällt sie weg (Abbrechen,
-/// Einstellungen zu, anderes Konto), endet auch das Warten.
+/// A login running in the browser. If it is dropped (cancel, settings
+/// closed, another account), the waiting ends too.
 pub(crate) struct BrowserRun {
     provider: Provider,
-    /// Zum Kopieren, falls sich kein Browser öffnet.
+    /// For copying, in case no browser opens.
     address: Option<String>,
-    /// Woran eine späte Antwort erkennt, ob sie noch gemeint ist.
+    /// How a late answer tells whether it is still meant.
     index: u64,
     _cancel: oneshot::Sender<()>,
 }
@@ -60,7 +60,7 @@ impl Mailbox {
             window,
             cx,
             async move {
-                // Ohne Adresse der App: Der Browser zeigt „Zurück zu RustyMail".
+                // Without an app address: the browser shows "Zurück zu RustyMail".
                 let listener = LoopbackListener::open(None).map_err(|error| error.to_string())?;
                 let begin = core
                     .begin_login(provider, listener.redirect(provider), account_id)
@@ -136,8 +136,8 @@ impl Mailbox {
         cx: &mut Context<Self>,
     ) {
         window.activate_window();
-        // Wer inzwischen woanders ist, wird nicht zurückgeholt. Das Konto
-        // gibt es trotzdem, also die Liste in jedem Fall neu lesen.
+        // Whoever is elsewhere by now is not pulled back. The account exists
+        // anyway, so read the list again in any case.
         let meant = self.browser_run(index).is_some();
         if meant {
             self.open_settings(Some(done.account_id.clone()), window, cx);
@@ -162,8 +162,8 @@ impl Mailbox {
         }
     }
 
-    /// Der Teil der Einstellungen über dem Formular: bei einem neuen Konto
-    /// beide Anbieter, bei einem im Browser angemeldeten „Neu anmelden".
+    /// The part of the settings above the form: for a new account both
+    /// providers, for one logged in through the browser "Neu anmelden".
     pub(crate) fn browser_block(
         &self,
         settings: &Settings,
@@ -271,9 +271,9 @@ impl Mailbox {
     }
 }
 
-/// Stellt den Anbieter „Google" auf einen nachgeahmten Dienst um, wenn
-/// `RUSTYMAIL_TEST_OAUTH` gesetzt ist (siehe `docs/oauth_testanbieter.py`).
-/// Im ausgelieferten Programm gibt es diese Funktion nicht.
+/// Switches the provider "Google" to a fake service when
+/// `RUSTYMAIL_TEST_OAUTH` is set (see `docs/oauth_testanbieter.py`).
+/// The shipped program does not have this function.
 #[cfg(feature = "test-support")]
 pub(crate) fn test_provider(core: &mail_core::Core) {
     let Ok(service) = std::env::var("RUSTYMAIL_TEST_OAUTH") else {
@@ -288,6 +288,6 @@ pub(crate) fn test_provider(core: &mail_core::Core) {
         profile.username = std::env::var("RUSTYMAIL_TEST_OAUTH_BENUTZER").ok();
     });
     if let Err(error) = replaced {
-        tracing::error!(%error, "Testanbieter nicht eingesetzt");
+        tracing::error!(%error, "test provider not set up");
     }
 }

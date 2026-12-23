@@ -1,11 +1,11 @@
-//! Kopieren und Einfügen.
+//! Copy and paste.
 //!
-//! Was der Editor kopiert, trägt neben dem Text das Dokument als HTML in den
-//! Metadaten der Zwischenablage; innerhalb von RustyMail kommt es so mit
-//! Formatierung wieder an. Von außen liest GPUI unter Wayland nur
-//! `text/plain` — HTML aus dem Browser oder einem anderen Mailprogramm holt
-//! `wl-paste`, mit Zeitgrenze und außerhalb des UI-Fadens. Fehlt es, bleibt
-//! es still beim Text (einmal im Protokoll vermerkt).
+//! What the editor copies carries, besides the text, the document as HTML in
+//! the clipboard metadata; within RustyMail it arrives again with its
+//! formatting. From outside, GPUI under Wayland only reads `text/plain` —
+//! HTML from the browser or another mail program is fetched by `wl-paste`,
+//! with a time limit and off the UI thread. If it is missing, pasting quietly
+//! stays with the text (noted once in the log).
 
 use std::io::Read as _;
 use std::process::{Command, Stdio};
@@ -18,9 +18,9 @@ use mail_core::{ComposeDocument, DraftFile};
 
 use super::{ComposeEvent, ComposeField, Copy, Cut, Group, Paste, PasteAsText};
 
-/// So lange darf `wl-paste` brauchen. Danach gilt, was GPUI als Text hat.
+/// How long `wl-paste` may take. After that, what GPUI has as text applies.
 const TIME_LIMIT: Duration = Duration::from_millis(500);
-/// Kennzeichen in den Metadaten: Das HTML stammt aus diesem Editor.
+/// Marker in the metadata: the HTML comes from this editor.
 const OWN_TEXT: &str = "rustymail-dokument:";
 
 static MISSING_REPORTED: AtomicBool = AtomicBool::new(false);
@@ -69,15 +69,15 @@ impl ComposeField {
         let Some(entry) = cx.read_from_clipboard() else {
             return;
         };
-        // Aus diesem Editor: das Dokument aus den Metadaten.
+        // From this editor: the document from the metadata.
         if !plain_text
             && !self.plain_text
             && let Some(html) = entry
                 .metadata()
                 .and_then(|data| data.strip_prefix(OWN_TEXT))
         {
-            // Seine Bilder kennt dieser Editor schon; ihre Bytes stehen nicht
-            // in der Zwischenablage.
+            // This editor already knows its images; their bytes are not in
+            // the clipboard.
             self.insert_document(sd::from_html(html), Vec::new(), cx);
             return;
         }
@@ -92,7 +92,7 @@ impl ComposeField {
             }
             return;
         }
-        // Von außen: HTML, wenn es das gibt — sonst Bild oder Text.
+        // From outside: HTML if there is any, otherwise an image or text.
         let html = cx.background_spawn(async move { read_html() });
         cx.spawn_in(window, async move |field, cx| {
             let html = html.await;
@@ -145,8 +145,8 @@ impl ComposeField {
     }
 }
 
-/// Das HTML in der Zwischenablage, über `wl-paste`. `None`, wenn keins da
-/// ist, das Programm fehlt oder es länger als `TIME_LIMIT` braucht.
+/// The HTML in the clipboard, via `wl-paste`. `None` if there is none, the
+/// program is missing or it takes longer than `TIME_LIMIT`.
 fn read_html() -> Option<String> {
     std::env::var_os("WAYLAND_DISPLAY")?;
     let mut kind = match Command::new("wl-paste")
@@ -159,7 +159,7 @@ fn read_html() -> Option<String> {
         Ok(kind) => kind,
         Err(error) => {
             if !MISSING_REPORTED.swap(true, Ordering::Relaxed) {
-                tracing::info!(%error, "wl-paste fehlt — Einfügen nimmt nur Text und Bilder");
+                tracing::info!(%error, "wl-paste missing, pasting takes only text and images");
             }
             return None;
         }
@@ -184,7 +184,7 @@ fn read_html() -> Option<String> {
             _ => {
                 let _ = kind.kill();
                 let _ = kind.wait();
-                tracing::debug!("wl-paste brauchte zu lange — eingefügt wird der Text");
+                tracing::debug!("wl-paste took too long, pasting the text");
                 return None;
             }
         }

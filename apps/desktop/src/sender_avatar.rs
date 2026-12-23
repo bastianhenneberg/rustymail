@@ -1,13 +1,12 @@
-//! Der Kreis vor einer Mailzeile: die Initialen des Absenders auf seiner
-//! Farbe. Beides rechnet der Kern (`mail_core::Absenderbild`), hier wird nur
-//! gezeichnet.
+//! The circle in front of a mail row: the sender's initials on their color.
+//! The core computes both (`mail_core::SenderAvatar`); this only draws them.
 
 use gpui_kit::component::{Icon, Sizable as _, Theme};
 use gpui_kit::{Div, FontWeight, ParentElement as _, Styled as _, div, px, rgb};
 use mail_core::SenderAvatar;
 
-/// Ohne Bild — der Empfänger ist noch nicht bekannt — steht eine Person in
-/// einem unbunten Kreis. So fangen die Zeilen trotzdem untereinander an.
+/// Without an avatar (the recipient is not known yet) a person icon sits in a
+/// grey circle. That way the rows still start one below the other.
 pub(crate) fn sender_circle(image: Option<&SenderAvatar>, theme: &Theme) -> Div {
     let circle = div()
         .size(px(34.0))

@@ -1,17 +1,18 @@
-//! Die Gesprächsliste filtern und sortieren (#11664).
+//! Filtering and sorting the conversation list (#11664).
 //!
-//! - **Menü:** Ein Knopf im Kopf der Mittelspalte, darin Filter und
-//!   Sortierung. Er ist eingefärbt, solange eines von beiden nicht die
-//!   Vorgabe ist.
-//! - **Filter:** Steht als Chip mit X unter dem Suchfeld; ein Klick darauf
-//!   oder Esc hebt ihn auf. Er gilt, bis ein Ordner gewählt wird.
-//! - **Sortierung:** Merkt sich der Kern je Ordner. Weicht sie von „Neueste
-//!   zuerst" ab, steht auch sie als Chip da: Wer die Wahl vergessen hat, hält
-//!   die Liste sonst für falsch sortiert. Das X setzt diesen Ordner zurück.
-//! - **Suche:** Sie geht über alle Ordner und kennt den Filter nicht. Danach
-//!   steht die Liste wieder so da wie vorher, mit Filter.
+//! - **Menu:** A button in the header of the middle column, with filter and
+//!   sorting in it. It is tinted as long as either of them is not the
+//!   default.
+//! - **Filter:** Shown as a chip with an X below the search field; a click
+//!   on it or Esc removes it. It applies until a folder is selected.
+//! - **Sorting:** The core remembers it per folder. If it differs from
+//!   "Neueste zuerst", it is shown as a chip too: whoever forgot the choice
+//!   would otherwise think the list is sorted wrong. The X resets this
+//!   folder.
+//! - **Search:** It goes across all folders and does not know the filter.
+//!   Afterwards the list is back as it was, with the filter.
 //!
-//! Gerechnet wird im Kern (`mail_core::sorting`).
+//! The work is done in the core (`mail_core::sort_order`).
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -23,10 +24,10 @@ use mail_core::{Core, ListFilter, SortOrder, ThreadPage, ThreadSummary};
 use crate::paging::Paging;
 use crate::{Mailbox, Symbol};
 
-/// So viele Zeilen hat eine Seite; weiter geht es in `paging.rs`.
+/// This many rows make a page; it continues in `paging.rs`.
 pub(crate) const ROWS: u32 = 100;
 
-/// Was über der Liste steht und sich dort mit einem Klick zurücknehmen lässt.
+/// What is shown above the list and can be undone there with one click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Chip {
     Filter(ListFilter),
@@ -36,22 +37,22 @@ enum Chip {
 #[derive(Default)]
 pub(crate) struct ListOptions {
     pub filter: ListFilter,
-    /// Wie die gezeigte Liste sortiert ist — kommt mit ihr aus dem Kern.
+    /// How the shown list is sorted — comes with it from the core.
     sorting: SortOrder,
-    /// Zählt jede Wahl. Eine Antwort des Kerns auf eine frühere darf die
-    /// neuere nicht überschreiben.
+    /// Counts every choice. An answer of the core to an earlier one must not
+    /// overwrite the newer one.
     state: u32,
     pub older_on_server: bool,
     pub paging: Paging,
-    /// Das offene Gespräch, wenn die Liste es nicht mehr zeigt: Wer beim
-    /// Lesen filtert, liest weiter, und Stern und „Gelesen" in der Leiste
-    /// müssen dabei stimmen.
+    /// The open conversation when the list no longer shows it: whoever
+    /// filters while reading keeps reading, and the star and "Gelesen" in the
+    /// toolbar must still be right.
     pub outside: Option<ThreadSummary>,
 }
 
 impl ListOptions {
-    /// Ein anderer Ordner beginnt ohne Filter; seine Sortierung kommt mit
-    /// der Liste.
+    /// Another folder starts without a filter; its sorting comes with the
+    /// list.
     pub(crate) fn new_folder(&mut self) {
         *self = Self {
             state: self.state + 1,
@@ -67,7 +68,7 @@ impl ListOptions {
         self.chips().is_empty()
     }
 
-    /// Alles, was von „Alle, neueste zuerst" abweicht.
+    /// Everything that differs from "Alle, neueste zuerst".
     fn chips(&self) -> Vec<Chip> {
         let filter = self.filtered().then_some(Chip::Filter(self.filter));
         let sorting =
@@ -75,8 +76,9 @@ impl ListOptions {
         filter.into_iter().chain(sorting).collect()
     }
 
-    /// Ordnet zurückgeholte Zeilen ein, bis der Kern die Liste neu liest.
-    /// Nach Absender kann das nur er; dort stehen sie so lange am Ende.
+    /// Puts rows that were brought back in place until the core reads the
+    /// list again. By sender only the core can do that; there they stay at
+    /// the end until then.
     pub(crate) fn sort_into(&self, rows: &mut [ThreadSummary]) {
         match self.sorting {
             SortOrder::NewestFirst => {
@@ -88,15 +90,15 @@ impl ListOptions {
     }
 }
 
-/// Welche Liste gelesen werden soll, festgehalten im Augenblick der Frage.
+/// Which list is to be read, captured at the moment of the request.
 #[derive(Clone)]
 pub(crate) struct ListRequest {
     folder_id: String,
     drafts: bool,
     filter: ListFilter,
     keep: Option<String>,
-    /// So viele Zeilen wie schon dastehen: Sonst spränge die Liste bei jedem
-    /// Abgleich auf die erste Seite zurück.
+    /// As many rows as are already shown: otherwise the list would jump back
+    /// to the first page on every sync.
     pub count: u32,
     state: u32,
 }
@@ -107,14 +109,14 @@ pub(crate) struct List {
 }
 
 impl ListRequest {
-    /// Die Seite nach `mark`.
+    /// The page after `mark`.
     pub(crate) async fn page(self, core: &Core, mark: String) -> mail_core::Result<ThreadPage> {
         core.thread_list(self.folder_id, self.filter, Some(mark), ROWS, self.keep)
             .await
     }
 
-    /// Im Ordner „Entwürfe" eine Zeile je Entwurf statt je Gespräch, samt
-    /// denen, die nur auf diesem Gerät liegen.
+    /// In the folder "Entwürfe" one row per draft instead of per
+    /// conversation, including those that only exist on this device.
     pub(crate) async fn read(self, core: &Core) -> mail_core::Result<List> {
         if self.drafts {
             return Ok(List {
@@ -151,7 +153,7 @@ fn sort_name(sorting: SortOrder) -> &'static str {
     }
 }
 
-/// Was dasteht, wenn die Liste leer ist.
+/// What is shown when the list is empty.
 pub(crate) fn empty_hint(filter: ListFilter, folder: &str) -> String {
     match filter {
         ListFilter::All => "Keine Nachrichten in diesem Ordner.".to_owned(),
@@ -163,8 +165,8 @@ pub(crate) fn empty_hint(filter: ListFilter, folder: &str) -> String {
 
 impl Mailbox {
     pub(crate) fn list_request(&self, folder_id: String) -> ListRequest {
-        // Nur was schon in der Liste steht: Ein Filter soll nichts zeigen,
-        // was ihm nie entsprochen hat.
+        // Only what is already in the list: a filter should show nothing that
+        // never matched it.
         let keep = self
             .selected_thread
             .clone()
@@ -179,13 +181,13 @@ impl Mailbox {
         }
     }
 
-    /// Seit der Frage wurde weitergeblättert: Die Antwort nähme Zeilen weg,
-    /// die schon dastehen.
+    /// Paged further since the request: the answer would take away rows that
+    /// are already shown.
     pub(crate) fn request_too_short(&self, request: &ListRequest) -> bool {
         (request.count as usize) < self.threads.len()
     }
 
-    /// Ob die Antwort darauf noch die ist, die gezeigt werden soll.
+    /// Whether the answer to it is still the one to be shown.
     pub(crate) fn request_is_current(&self, request: &ListRequest) -> bool {
         self.selected_folder.as_deref() == Some(request.folder_id.as_str())
             && self.list_options.state == request.state
@@ -225,7 +227,7 @@ impl Mailbox {
         }
     }
 
-    /// Liest die Liste nach einer Wahl neu, von oben.
+    /// Reads the list again after a choice, from the top.
     fn apply_choice(
         &mut self,
         save: Option<SortOrder>,
@@ -266,7 +268,7 @@ impl Mailbox {
                             .set_offset(point(px(0.0), px(0.0)));
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Liste nicht gefiltert oder sortiert");
+                        tracing::warn!(%error, "list not filtered or sorted");
                         this.hint = Some(error.to_string());
                     }
                 }
@@ -275,8 +277,8 @@ impl Mailbox {
         );
     }
 
-    /// Der Knopf im Kopf der Mittelspalte. Entwürfe sind eine eigene, kurze
-    /// Liste und haben ihn nicht.
+    /// The button in the header of the middle column. Drafts are a short
+    /// list of their own and do not have it.
     pub(crate) fn list_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let folder = self.selected_folder.as_deref()?;
         if self.is_drafts(folder) {
@@ -337,14 +339,14 @@ impl Mailbox {
         )
     }
 
-    /// Unter dem Suchfeld: aktiver Filter und abweichende Sortierung mit X,
-    /// und was die Liste nicht wissen kann.
+    /// Below the search field: the active filter and a differing sorting with
+    /// an X, and what the list cannot know.
     pub(crate) fn filter_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chips = self.list_options.chips();
         if chips.is_empty() {
             return None;
         }
-        // Solange geladen wird, steht noch nicht fest, was fehlt.
+        // While loading, it is not yet clear what is missing.
         let incomplete = self.list_options.older_on_server && !self.loading;
         let chips = chips.into_iter().map(|chip| {
             let (id, name, hint) = match chip {
@@ -389,7 +391,7 @@ impl Mailbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
+    // See `main.rs`: otherwise `gpui_kit::*` shadows `#[test]`.
     use core::prelude::v1::test;
 
     #[test]
@@ -437,8 +439,8 @@ mod tests {
         );
     }
 
-    /// Der Filter gilt bis zum nächsten Ordner, und eine Antwort auf die
-    /// Frage davor gilt danach nicht mehr.
+    /// The filter applies until the next folder, and an answer to the request
+    /// before that no longer applies afterwards.
     #[test]
     fn another_folder_starts_without_filter() {
         let mut choice = ListOptions {

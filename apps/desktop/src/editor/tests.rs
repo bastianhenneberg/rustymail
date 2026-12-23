@@ -1,6 +1,6 @@
 use super::*;
-// `gpui_kit::*` bringt ein eigenes `test`-Makro mit; hier gilt das
-// gewöhnliche (siehe die Tests in `main.rs`).
+// `gpui_kit::*` brings its own `test` macro; the ordinary one applies here
+// (see the tests in `main.rs`).
 use core::prelude::v1::test;
 use mail_core::Run;
 
@@ -22,13 +22,13 @@ fn typing_in_one_go_is_one_step() {
     history.save(&state("a", 1), Group::Typing);
     history.after(Position::new(0, 2));
     assert_eq!(history.back.len(), 1);
-    // Woanders weitergetippt: ein neuer Schritt.
+    // Typing on somewhere else: a new step.
     history.save(&state("ab", 0), Group::Typing);
     assert_eq!(history.back.len(), 2);
-    // Löschen nach Tippen: ein neuer Schritt.
+    // Deleting after typing: a new step.
     history.save(&state("xab", 1), Group::Delete);
     assert_eq!(history.back.len(), 3);
-    // Formatieren ist immer ein eigener Schritt.
+    // Formatting is always a step of its own.
     history.save(&state("ab", 0), Group::Other);
     history.save(&state("ab", 0), Group::Other);
     assert_eq!(history.back.len(), 5);

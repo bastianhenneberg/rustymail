@@ -1,12 +1,12 @@
-//! Ein Gespräch als Verlauf (#11760): oben die älteste Nachricht, unten die
-//! neueste, verbunden durch eine Linie, die durch die Absenderkreise läuft.
-//! Wer will, dreht das um (#11775, [`TimeOrder`]): oben die neueste.
-//! Wechselt der Tag, steht eine Zeile mit dem Datum auf der Linie; die
-//! Nachrichten tragen dann nur noch die Uhrzeit.
+//! A conversation as a timeline (#11760): the oldest message on top, the
+//! newest at the bottom, joined by a line that runs through the sender
+//! circles. Whoever wants turns that around (#11775, [`TimeOrder`]): the
+//! newest on top. When the day changes, a row with the date stands on the
+//! line; the messages then only carry the time of day.
 //!
-//! Hier steht, WAS in welcher Reihenfolge gezeigt wird und was offen ist —
-//! als reine Funktionen, damit es ohne Fenster prüfbar bleibt. `main.rs`
-//! zeichnet die Karten selbst und ruft für die Linie `rail`.
+//! This is WHAT is shown in which order and what is open — as pure
+//! functions, so that it stays testable without a window. `main.rs` draws
+//! the cards itself and calls `rail` for the line.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -18,11 +18,11 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::MessageInfo;
 
-/// Wo die Linie steht: Mitte des Absenderkreises (Rand 32 px + halber Kreis).
+/// Where the line stands: middle of the sender circle (margin 32 px + half a circle).
 pub(crate) const LINE_X: f32 = 32.0 + crate::AVATAR / 2.0;
-/// Wie breit sie ist.
+/// How wide it is.
 const LINE_WIDTH: f32 = 2.0;
-/// Höhe der Tageszeile; die Linie hat dort ihren Punkt in der Mitte.
+/// Height of the day row; the line has its dot in the middle of it.
 const DAY_ROW: f32 = 32.0;
 
 /// Which way a conversation runs from top to bottom (#11775). A choice per
@@ -72,19 +72,19 @@ impl TimeOrder {
     }
 }
 
-/// Ein Glied des Verlaufs, von oben nach unten.
+/// An item of the timeline, from top to bottom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
-    /// Ein neuer Tag beginnt; der Zeitpunkt der ersten Nachricht darin.
+    /// A new day begins; the time of the first message in it.
     Day(i64),
-    /// Zusammengefasste ältere Nachrichten (Stellen in `messages`).
+    /// Older messages folded together (positions in `messages`).
     Bundle(Range<usize>),
-    /// Eine Nachricht, offen oder zu (Stelle in `messages`).
+    /// A message, open or closed (position in `messages`).
     Card(usize),
 }
 
-/// Die Glieder, wie sie untereinander stehen. `bundled` ist der Bereich,
-/// den `bundle` zusammenfasst, oder `None`. `order` says which way they
+/// The items as they stand one below the other. `bundled` is the range
+/// that `bundle` folds together, or `None`. `order` says which way they
 /// run: newest first walks the messages backwards, so a day line still
 /// stands above its day (now above its newest message) and the bundle of
 /// older messages ends up below the newer ones.
@@ -103,8 +103,8 @@ pub(crate) fn items(
         if let Some(range) = &bundled
             && range.contains(&position)
         {
-            // Das Bündel steht an der Stelle der Nachricht darin, die zuerst
-            // drankommt. It hides its days, so the card after it always gets
+            // The bundle stands at the position of the message in it that comes
+            // first. It hides its days, so the card after it always gets
             // its day line — otherwise it would stand under the day line of
             // a day it does not belong to (#11775).
             let first_shown = match order {
@@ -127,9 +127,9 @@ pub(crate) fn items(
     items
 }
 
-/// Was beim Öffnen offen ist: die neueste und die ungelesenen Nachrichten,
-/// dazu, was jemand schon aufgeklappt hat und noch da ist. Was man kennt,
-/// ist eine Zeile; was neu ist, liest man (Bastian, 19.12.2026).
+/// What is open on opening: the newest and the unread messages, plus what
+/// someone has already expanded and is still there. What you know is a
+/// row; what is new, you read (Bastian, 19.12.2026).
 pub(crate) fn open_on_opening(
     messages: &[MessageInfo],
     so_far: &HashSet<String>,
@@ -151,9 +151,10 @@ pub(crate) fn open_on_opening(
     is_open
 }
 
-/// Wohin die Ansicht beim Öffnen rollt (Stelle in `items`): zur ersten
-/// ungelesenen Nachricht, sonst zur neuesten — dort, wo man weiterliest.
-/// Steht direkt darüber ihr Tag, zu dem, damit das Datum mit im Bild ist.
+/// Where the view rolls to on opening (position in `items`): to the first
+/// unread message, otherwise to the newest — where you go on reading. If
+/// its day stands right above it, to the day, so that the date is in view
+/// too.
 ///
 /// "First" in the order shown: with the newest on top that is the topmost
 /// unread one, so nothing unread sits above the place the view rolls to.
@@ -185,8 +186,8 @@ fn day_of(milliseconds: i64) -> Option<NaiveDate> {
         .map(|time| time.date_naive())
 }
 
-/// „Heute“, „Gestern“, „Montag, 21. Dezember“; in einem anderen Jahr mit
-/// Jahreszahl.
+/// "Heute", "Gestern", "Montag, 21. Dezember"; in another year with the
+/// year.
 pub(crate) fn day_name(milliseconds: i64) -> String {
     let Some(date) = day_of(milliseconds) else {
         return String::new();
@@ -233,7 +234,7 @@ fn day_name_at(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
-/// Nur die Uhrzeit — das Datum steht in der Tageszeile darüber.
+/// Only the time of day — the date is in the day row above.
 pub(crate) fn time_of_day(milliseconds: i64) -> String {
     Local
         .timestamp_millis_opt(milliseconds)
@@ -242,10 +243,10 @@ pub(crate) fn time_of_day(milliseconds: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Die Linie hinter einem Glied: von oben bis zur Mitte des Kreises
-/// (`middle`, von oben gemessen) und von dort bis unten. Am ersten Glied
-/// fehlt das obere Stück, am letzten das untere. Sie liegt unter dem Inhalt;
-/// der Kreis deckt sie zu und wird so zum Punkt auf der Linie.
+/// The line behind an item: from the top to the middle of the circle
+/// (`middle`, measured from the top) and from there to the bottom. The
+/// first item lacks the upper piece, the last one the lower. It lies under
+/// the content; the circle covers it and so becomes the dot on the line.
 pub(crate) fn rail(item: Div, middle: f32, top: bool, bottom: bool, color: impl Into<Hsla>) -> Div {
     let color = color.into();
     let piece = || {
@@ -255,7 +256,7 @@ pub(crate) fn rail(item: Div, middle: f32, top: bool, bottom: bool, color: impl 
             .w(px(LINE_WIDTH))
             .bg(color)
     };
-    // Die Kinder des Glieds kommen nach der Linie und malen über sie.
+    // The item's children come after the line and paint over it.
     div()
         .relative()
         .when(top, |frame| frame.child(piece().top_0().h(px(middle))))
@@ -265,8 +266,8 @@ pub(crate) fn rail(item: Div, middle: f32, top: bool, bottom: bool, color: impl 
         .child(item)
 }
 
-/// Die Zeile eines neuen Tages: ein Punkt auf der Linie, daneben das Datum
-/// in der Spalte, in der die Namen stehen.
+/// The row of a new day: a dot on the line, next to it the date in the
+/// column where the names are.
 pub(crate) fn day_row(milliseconds: i64, cx: &App) -> Div {
     let theme = cx.theme();
     h_flex()
@@ -296,22 +297,22 @@ pub(crate) fn day_row(milliseconds: i64, cx: &App) -> Div {
         )
 }
 
-/// Wo die Linie an einer Tageszeile ihren Punkt hat.
+/// Where the line has its dot on a day row.
 pub(crate) const DAY_ROW_MIDDLE: f32 = DAY_ROW / 2.0;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
+    // See `main.rs`: otherwise `gpui_kit::*` shadows `#[test]`.
     use core::prelude::v1::test;
     use mail_core::Address;
 
-    /// `hour` Uhr UTC am `day` im Dezember. Um die Mittagszeit, damit
-    /// jede Zeitzone denselben Tag sieht.
+    /// `hour` o'clock UTC on `day` in December. Around noon, so that every
+    /// time zone sees the same day.
     fn on(day: u32, hour: u32) -> i64 {
         NaiveDate::from_ymd_opt(2026, 12, day)
             .and_then(|date| date.and_hms_opt(hour, 0, 0))
-            .expect("Zeitpunkt")
+            .expect("timestamp")
             .and_utc()
             .timestamp_millis()
     }
@@ -363,10 +364,10 @@ mod tests {
         );
     }
 
-    /// Das Bündel verschluckt auch die Tage darin. Danach steht immer der
-    /// Tag der nächsten sichtbaren Nachricht (#11775) — vorher nur, wenn er
-    /// sich von dem der letzten gebündelten unterschied, und dann stand die
-    /// Nachricht unter dem Datum eines anderen Tages.
+    /// The bundle swallows the days inside it too. After it there is always
+    /// the day of the next visible message (#11775) — before, only when it
+    /// differed from that of the last bundled one, and then the message
+    /// stood under the date of another day.
     #[test]
     fn after_the_bundle_the_next_card_always_gets_its_day() {
         let thread_with = [
@@ -422,7 +423,7 @@ mod tests {
         );
     }
 
-    /// Die Reihenfolge bleibt die des Kerns: älteste oben, neueste unten.
+    /// The order stays the core's: oldest on top, newest at the bottom.
     #[test]
     fn the_cards_stand_in_the_order_of_the_core() {
         let thread_with: Vec<_> = (0u32..6)
@@ -452,8 +453,8 @@ mod tests {
         );
     }
 
-    /// Was jemand aufgeklappt hat, bleibt offen; was es nicht mehr gibt,
-    /// fällt heraus.
+    /// What someone has expanded stays open; what no longer exists drops
+    /// out.
     #[test]
     fn expanded_stays_vanished_drops_out() {
         let thread_with = [
@@ -475,7 +476,7 @@ mod tests {
             message("3", on(20, 13), true),
         ];
         let items = items(&thread_with, None, TimeOrder::OldestFirst);
-        // Tag 19 · 1 · Tag 20 · 2 · 3
+        // Day 19 · 1 · Day 20 · 2 · 3
         assert_eq!(scroll_target_for(&thread_with, &items), Some(2));
     }
 
@@ -487,7 +488,7 @@ mod tests {
             message("3", on(20, 14), false),
         ];
         let items = items(&thread_with, None, TimeOrder::OldestFirst);
-        // Am selben Tag steht kein Tag direkt darüber: die Karte selbst.
+        // On the same day no day stands right above it: the card itself.
         assert_eq!(scroll_target_for(&thread_with, &items), Some(3));
         assert_eq!(scroll_target_for(&[], &[]), None);
     }
@@ -586,7 +587,7 @@ mod tests {
             message("4", on(21, 12), false),
         ];
         let items = items(&thread_with, None, TimeOrder::NewestFirst);
-        // Tag 21 · 4 · Tag 20 · 3 · 2 · Tag 19 · 1
+        // Day 21 · 4 · Day 20 · 3 · 2 · Day 19 · 1
         assert_eq!(scroll_target_for(&thread_with, &items), Some(2));
     }
 
@@ -619,8 +620,8 @@ mod tests {
 
     #[test]
     fn days_are_named_as_people_say_them() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 22).expect("Datum");
-        let day = |j, m, t| NaiveDate::from_ymd_opt(j, m, t).expect("Datum");
+        let today = NaiveDate::from_ymd_opt(2026, 12, 22).expect("date");
+        let day = |j, m, t| NaiveDate::from_ymd_opt(j, m, t).expect("date");
         assert_eq!(day_name_at(day(2026, 12, 22), today), "Heute");
         assert_eq!(day_name_at(day(2026, 12, 21), today), "Gestern");
         assert_eq!(

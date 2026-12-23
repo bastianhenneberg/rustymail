@@ -1,11 +1,11 @@
-//! Die Schrift für Mails ohne Schriftangabe — die Wahl in den Einstellungen
-//! (#11585), wie in Thunderbird unter „Allgemein > Schriften“: eine Gattung
-//! (Vorgabe serifenlos, wie Thunderbird), auf Wunsch eine bestimmte Schrift.
+//! The font for mails that name no font: the choice in the settings (#11585),
+//! as in Thunderbird under "Allgemein > Schriften": a generic family (default
+//! sans-serif, as in Thunderbird) and, if wanted, a specific font.
 //!
-//! Wie die Darstellung Sache des Geräts und der Oberfläche, nicht des Kontos
-//! und nicht des Kerns: eine kleine Datei neben der Datenbank, keine
-//! Wanderung. Erste Zeile die Gattung (`serifenlos`/`serif`), zweite die
-//! Schrift — leer heisst „Systemstandard“.
+//! Like the appearance, this belongs to the device and the UI, not to the
+//! account and not to the core: a small file next to the database, no
+//! migration. First line the family (`serifenlos`/`serif`), second the font;
+//! empty means "Systemstandard".
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::{App, AppContext, Entity, SharedString, Window};
 use mail_html::{DefaultFont, GenericFamily};
 
-/// Der erste Eintrag der Schriftauswahl: keine bestimmte Schrift.
+/// The first entry of the font choice: no specific font.
 pub(crate) const SYSTEM_DEFAULT: &str = "Systemstandard";
 
 pub(crate) type FontChoice = SelectState<SearchableVec<SharedString>>;
@@ -24,8 +24,8 @@ pub(crate) fn file(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("mailschrift")
 }
 
-/// Keine Datei (erster Start) oder Unlesbares heisst: die Vorgabe,
-/// serifenlos und ohne bestimmte Schrift.
+/// No file (first start) or anything unreadable means the default:
+/// sans-serif and no specific font.
 pub(crate) fn read_from(target: &Path) -> DefaultFont {
     let Ok(content) = std::fs::read_to_string(target) else {
         return DefaultFont::default();
@@ -46,8 +46,8 @@ pub(crate) fn read_from(target: &Path) -> DefaultFont {
     }
 }
 
-/// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt die
-/// alte Wahl stehen statt einer halben.
+/// Writes through a temporary file: if writing breaks off, the old choice
+/// stays instead of half a new one.
 pub(crate) fn save_to(default: &DefaultFont, target: &Path) -> std::io::Result<()> {
     if let Some(folder) = target.parent() {
         std::fs::create_dir_all(folder)?;
@@ -62,8 +62,8 @@ pub(crate) fn save_to(default: &DefaultFont, target: &Path) -> std::io::Result<(
     std::fs::rename(temporary, target)
 }
 
-/// Die Auswahl der installierten Schriften, „Systemstandard“ vorn, die
-/// gespeicherte Schrift gewählt.
+/// The choice of installed fonts, "Systemstandard" first, the saved font
+/// selected.
 pub(crate) fn selection(
     default: &DefaultFont,
     window: &mut Window,
@@ -91,7 +91,7 @@ pub(crate) fn selection(
     })
 }
 
-/// Was die Auswahl meldet, als Schrift: „Systemstandard“ ist keine.
+/// What the choice reports, as a font: "Systemstandard" is none.
 pub(crate) fn font_from_choice(value: Option<&SharedString>) -> Option<String> {
     value
         .map(SharedString::to_string)
@@ -107,7 +107,7 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("rustymail-mailschrift-{}", std::process::id()));
         let target = file(folder.join("tief").to_str().unwrap());
-        // Erster Start: nichts gespeichert, also wie Thunderbird.
+        // First start: nothing saved, so as in Thunderbird.
         assert_eq!(read_from(&target), DefaultFont::default());
         assert_eq!(read_from(&target).generic_family, GenericFamily::SansSerif);
         for default in [

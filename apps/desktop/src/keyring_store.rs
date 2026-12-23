@@ -1,48 +1,47 @@
-//! Geheimnisse, die nicht in einen Eintrag des Windows Credential Manager
-//! passen (Bug #1841).
+//! Secrets that do not fit into one entry of the Windows Credential Manager
+//! (Bug #1841).
 //!
-//! Ein Eintrag dort fasst höchstens 2560 Byte (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
-//! `keyring` legt ein Passwort als UTF-16 ab — damit passen nur 1280 Zeichen,
-//! und ein Refresh-Token von Microsoft kann länger sein. Passt es nicht,
-//! scheitert die Anmeldung, oder beim Erneuern bleibt das alte Token liegen,
-//! bis es abläuft.
+//! An entry there holds at most 2560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`).
+//! `keyring` stores a password as UTF-16 — so only 1280 characters fit, and
+//! a refresh token from Microsoft can be longer. If it does not fit, the
+//! login fails, or on renewal the old token stays behind until it expires.
 //!
-//! Deshalb hier:
+//! Hence, here:
 //!
-//! - **UTF-8-Bytes statt UTF-16** (`set_secret`): doppelt so viel Platz.
-//! - **Reicht auch das nicht, auf mehrere Einträge verteilt.** Der Haupteintrag
-//!   sagt dann, wie viele Teile es sind und zu welcher Fassung sie gehören.
-//!   Neue Teile werden unter einer neuen Fassung abgelegt, BEVOR der
-//!   Haupteintrag auf sie zeigt; erst danach gehen die alten. Bricht es
-//!   dazwischen ab, gilt die alte Fassung vollständig weiter.
-//! - **Alte Einträge bleiben lesbar.** Was `set_password` als UTF-16 abgelegt
-//!   hat, trägt die Kennung unten nicht und wird als UTF-16 gelesen.
+//! - **UTF-8 bytes instead of UTF-16** (`set_secret`): twice as much room.
+//! - **If even that is not enough, spread over several entries.** The main
+//!   entry then says how many parts there are and which version they belong
+//!   to. New parts are stored under a new version BEFORE the main entry
+//!   points to them; only after that do the old ones go. If it breaks off in
+//!   between, the old version stays valid in full.
+//! - **Old entries stay readable.** What `set_password` stored as UTF-16 does
+//!   not carry the marker below and is read as UTF-16.
 //!
-//! Die Logik steht ohne `cfg`, damit sie auf jedem System getestet wird. Nur
-//! welcher Tresor sie benutzt, steht unter `cfg(windows)` am Ende.
+//! The logic has no `cfg`, so that it is tested on every system. Only which
+//! keyring uses it is under `cfg(windows)` at the end.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-/// So viel fasst ein Eintrag im Windows Credential Manager.
+/// This is how much an entry in the Windows Credential Manager holds.
 pub(crate) const ENTRY_MAX: usize = 2560;
 
-/// Damit beginnt jeder Eintrag in diesem Format. Als UTF-16LE gelesen ist es
-/// U+FFFE, ein Nicht-Zeichen — ein altes, mit `set_password` abgelegtes
-/// Geheimnis beginnt nie so.
+/// Every entry in this format starts with this. Read as UTF-16LE it is
+/// U+FFFE, a noncharacter — an old secret stored with `set_password` never
+/// starts like that.
 const MARKER: [u8; 2] = [0xFE, 0xFF];
 const WHOLE: u8 = b'G';
 const PARTS: u8 = b'T';
 
-/// Der rohe Speicher: Bytes unter einem Namen. Auf Windows ein Eintrag im
-/// Credential Manager, im Test eine Tabelle.
+/// The raw store: bytes under a name. On Windows an entry in the Credential
+/// Manager, in the test a table.
 pub(crate) trait RawStore {
-    /// `Ok(None)`: Es gibt keinen Eintrag dieses Namens.
+    /// `Ok(None)`: there is no entry of this name.
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
     fn write(&self, name: &str, content: &[u8]) -> Result<(), String>;
-    /// Einen fehlenden zu löschen, ist kein Fehler.
+    /// Deleting a missing one is not an error.
     fn delete(&self, name: &str) -> Result<(), String>;
 }
 
-/// Was im Haupteintrag steht.
+/// What is in the main entry.
 #[derive(Debug, PartialEq, Eq)]
 enum Header {
     Whole(Vec<u8>),
@@ -50,7 +49,7 @@ enum Header {
         version: String,
         count: usize,
     },
-    /// Von `set_password`: UTF-16LE.
+    /// From `set_password`: UTF-16LE.
     Legacy(String),
 }
 
@@ -91,11 +90,10 @@ fn part_name(name: &str, version: &str, position: usize) -> String {
     format!("{name}#teil.{version}.{position}")
 }
 
-/// Ein Tresor über einem `RawStore`, der Geheimnisse beliebiger Länge
-/// fasst.
+/// A keyring on top of a `RawStore` that holds secrets of any length.
 pub(crate) struct Distributed<S> {
     pub store: S,
-    /// Wie viel ein Eintrag fasst. Nur der Test setzt etwas anderes.
+    /// How much an entry holds. Only the test sets something else.
     pub max: usize,
 }
 
@@ -142,8 +140,8 @@ impl<S: RawStore> Distributed<S> {
             entry.extend_from_slice(bytes);
             self.store.write(name, &entry)?;
         } else {
-            // Eine neue Fassung je Schreiben: Die Teile der alten bleiben
-            // gültig, bis der Kopf auf die neuen zeigt.
+            // A new version per write: the parts of the old one stay valid
+            // until the header points to the new ones.
             let version = format!(
                 "{:x}",
                 std::time::SystemTime::now()
@@ -161,10 +159,10 @@ impl<S: RawStore> Distributed<S> {
             header.extend_from_slice(format!("{version}:{}", pieces.len()).as_bytes());
             self.store.write(name, &header)?;
         }
-        // Erst jetzt: Vorher zeigte der Kopf noch auf sie.
+        // Only now: before, the header still pointed to them.
         for part in old_parts {
             if let Err(error) = self.store.delete(&part) {
-                tracing::warn!(%error, "alter Teil eines Geheimnisses blieb liegen");
+                tracing::warn!(%error, "old part of a secret left behind");
             }
         }
         Ok(())
@@ -179,7 +177,7 @@ impl<S: RawStore> Distributed<S> {
         Ok(())
     }
 
-    /// Die Namen der Teile, auf die der Kopf gerade zeigt.
+    /// The names of the parts the header currently points to.
     fn parts(&self, name: &str) -> Vec<String> {
         match self
             .store
@@ -196,8 +194,8 @@ impl<S: RawStore> Distributed<S> {
     }
 }
 
-/// Der Tresor des Systems als `RawStore`, über `set_secret` und
-/// `get_secret`. Die gibt es auf jedem System; benutzt wird er auf Windows.
+/// The system's keyring as a `RawStore`, through `set_secret` and
+/// `get_secret`. Those exist on every system; it is used on Windows.
 pub(crate) struct SystemStore {
     pub service: &'static str,
 }
@@ -229,9 +227,9 @@ fn entry(service: &str, name: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, name).map_err(|error| format!("kein Tresor erreichbar: {error}"))
 }
 
-/// Auf Windows: der `SystemKeyring` über `Distributed`. Sonst gilt die
-/// Umsetzung in `main.rs` — Schlüsselbund und Secret Service kennen die
-/// Grenze nicht.
+/// On Windows: the `SystemKeyring` through `Distributed`. Otherwise the
+/// implementation in `main.rs` applies — Keychain and Secret
+/// Service do not know the limit.
 #[cfg(windows)]
 impl mail_core::Keyring for crate::SystemKeyring {
     fn read(&self, id: String) -> mail_core::Result<Option<String>> {
@@ -273,12 +271,12 @@ mod tests {
 
     use super::*;
 
-    /// Wie der Credential Manager: Was über die Grenze geht, wird abgelehnt
-    /// (`TooLong`), nicht abgeschnitten.
+    /// Like the Credential Manager: what goes over the limit is rejected
+    /// (`TooLong`), not cut off.
     #[derive(Default)]
     struct Table {
         entries: RefCell<BTreeMap<String, Vec<u8>>>,
-        /// Ab diesem Schreibvorgang scheitert jeder — ein Abbruch mittendrin.
+        /// From this write on, every one fails — an abort halfway through.
         fails_from: Option<usize>,
         written: RefCell<usize>,
     }
@@ -310,7 +308,7 @@ mod tests {
         }
     }
 
-    /// So legt `set_password` des Windows-Speichers ab.
+    /// This is how `set_password` of the Windows store stores it.
     fn like_set_password(text: &str) -> Vec<u8> {
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
@@ -323,7 +321,7 @@ mod tests {
 
     #[test]
     fn as_before_only_1280_chars_fit() {
-        // Der Fehler aus #1841, nachgestellt: UTF-16 über der Grenze.
+        // The bug from #1841, reproduced: UTF-16 over the limit.
         let table = Table::default();
         assert!(table.write("t", &like_set_password(&token(1280))).is_ok());
         assert!(table.write("t", &like_set_password(&token(1281))).is_err());
@@ -334,25 +332,25 @@ mod tests {
         let keyring_store = Distributed::new(Table::default());
         for length in [0, 1, 1280, 1281, 2557, 2558, 2560, 2561, 5120, 12_000] {
             let secret = token(length);
-            keyring_store.write("t", &secret).expect("schreiben");
+            keyring_store.write("t", &secret).expect("write");
             assert_eq!(
-                keyring_store.read("t").expect("lesen").as_deref(),
+                keyring_store.read("t").expect("read").as_deref(),
                 Some(secret.as_str()),
-                "Länge {length}"
+                "length {length}"
             );
         }
-        // Nach dem letzten (12 000 Byte) genau Kopf + 5 Teile — die Teile
-        // der früheren Fassungen sind weg.
+        // After the last one (12 000 bytes) exactly header + 5 parts — the
+        // parts of the earlier versions are gone.
         assert_eq!(keyring_store.store.entries.borrow().len(), 1 + 5);
     }
 
     #[test]
     fn up_to_2557_bytes_it_stays_one_entry() {
         let keyring_store = Distributed::new(Table::default());
-        keyring_store.write("t", &token(2557)).expect("schreiben");
+        keyring_store.write("t", &token(2557)).expect("write");
         assert_eq!(keyring_store.store.entries.borrow().len(), 1);
-        keyring_store.write("t", &token(2558)).expect("schreiben");
-        // Kopf und ein Teil.
+        keyring_store.write("t", &token(2558)).expect("write");
+        // Header and one part.
         assert_eq!(keyring_store.store.entries.borrow().len(), 2);
     }
 
@@ -363,9 +361,9 @@ mod tests {
             max: 7,
         };
         let secret = "äöüß€😀 Grüße";
-        keyring_store.write("t", secret).expect("schreiben");
+        keyring_store.write("t", secret).expect("write");
         assert_eq!(
-            keyring_store.read("t").expect("lesen").as_deref(),
+            keyring_store.read("t").expect("read").as_deref(),
             Some(secret)
         );
     }
@@ -376,15 +374,15 @@ mod tests {
         keyring_store
             .store
             .write("t", &like_set_password("geheim-äöü"))
-            .expect("alt");
+            .expect("old");
         assert_eq!(
-            keyring_store.read("t").expect("lesen").as_deref(),
+            keyring_store.read("t").expect("read").as_deref(),
             Some("geheim-äöü")
         );
-        // Wer neu schreibt, schreibt im neuen Format.
-        keyring_store.write("t", "neu").expect("schreiben");
+        // Whoever writes anew writes in the new format.
+        keyring_store.write("t", "neu").expect("write");
         assert_eq!(
-            keyring_store.read("t").expect("lesen").as_deref(),
+            keyring_store.read("t").expect("read").as_deref(),
             Some("neu")
         );
     }
@@ -392,10 +390,10 @@ mod tests {
     #[test]
     fn delete_takes_all_parts() {
         let keyring_store = Distributed::new(Table::default());
-        keyring_store.write("t", &token(6000)).expect("schreiben");
-        keyring_store.write("anderes", "bleibt").expect("schreiben");
-        keyring_store.delete("t").expect("löschen");
-        assert_eq!(keyring_store.read("t").expect("lesen"), None);
+        keyring_store.write("t", &token(6000)).expect("write");
+        keyring_store.write("anderes", "bleibt").expect("write");
+        keyring_store.delete("t").expect("delete");
+        assert_eq!(keyring_store.read("t").expect("read"), None);
         let names: Vec<String> = keyring_store
             .store
             .entries
@@ -410,8 +408,8 @@ mod tests {
     fn an_abort_while_writing_leaves_the_old_version_whole() {
         let alt = token(6000);
         let keyring_store = Distributed::new(Table::default());
-        keyring_store.write("t", &alt).expect("schreiben");
-        // Neue Fassung: zwei Teile gehen noch, dann bricht es ab.
+        keyring_store.write("t", &alt).expect("write");
+        // New version: two parts still go through, then it breaks off.
         let keyring_store = Distributed::new(Table {
             entries: RefCell::new(keyring_store.store.entries.take()),
             fails_from: Some(2),
@@ -419,37 +417,37 @@ mod tests {
         });
         assert!(keyring_store.write("t", &token(7000)).is_err());
         assert_eq!(
-            keyring_store.read("t").expect("lesen").as_deref(),
+            keyring_store.read("t").expect("read").as_deref(),
             Some(alt.as_str())
         );
     }
 
-    /// Derselbe Weg wie auf Windows, gegen den ECHTEN Tresor dieses Systems
-    /// (Secret Service): `set_secret`, Aufteilen, Löschen. Von Hand:
+    /// The same path as on Windows, against the REAL keyring of this system
+    /// (Secret Service): `set_secret`, splitting, deleting. By hand:
     ///
     /// ```sh
-    /// cargo test -p rustymail-desktop -- --ignored --nocapture tresor
+    /// cargo test -p rustymail-desktop -- --ignored --nocapture keyring_store
     /// ```
     #[test]
-    #[ignore = "braucht einen laufenden Schlüsselbund-Dienst"]
+    #[ignore = "needs a running keyring service"]
     fn distributed_against_the_real_keyring() {
         let keyring_store = Distributed::new(SystemStore {
             service: crate::SERVICE,
         });
         let name = "probe:rustymail:verteilt";
-        keyring_store.delete(name).expect("vorher aufräumen");
+        keyring_store.delete(name).expect("clean up first");
         let long = token(6000);
-        keyring_store.write(name, &long).expect("schreiben");
+        keyring_store.write(name, &long).expect("write");
         assert_eq!(
-            keyring_store.read(name).expect("lesen").as_deref(),
+            keyring_store.read(name).expect("read").as_deref(),
             Some(long.as_str())
         );
-        keyring_store.write(name, "kurz").expect("überschreiben");
+        keyring_store.write(name, "kurz").expect("overwrite");
         assert_eq!(
-            keyring_store.read(name).expect("lesen").as_deref(),
+            keyring_store.read(name).expect("read").as_deref(),
             Some("kurz")
         );
-        keyring_store.delete(name).expect("löschen");
-        assert_eq!(keyring_store.read(name).expect("lesen"), None);
+        keyring_store.delete(name).expect("delete");
+        assert_eq!(keyring_store.read(name).expect("read"), None);
     }
 }

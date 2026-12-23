@@ -1,17 +1,17 @@
-//! Das Kontextmenü an einem Gespräch der Liste (Rechtsklick, Umschalt+F10).
+//! The context menu on a thread of the list (right click, Shift+F10).
 //!
-//! **Wofür es gilt.** Für das angeklickte Gespräch — nicht für das, das
-//! gerade offen ist. Gehört das angeklickte zur Auswahl, gilt es für die
-//! ganze Auswahl (wie in Thunderbird und Outlook). Dieselbe Regel nimmt das
-//! Ziehen (`dragged_for`): Was man greift, ist, was man bewegt.
+//! **What it applies to.** The clicked thread — not the one that is open
+//! right now. If the clicked one belongs to the selection, it applies to the
+//! whole selection (as in Thunderbird and Outlook). Dragging follows the
+//! same rule (`dragged_for`): what you grab is what you move.
 //!
-//! **Was es anbietet.** Nur, was das Konto kann. Archiv, Spam und Papierkorb
-//! werden nach derselben Regel gesucht wie beim Wegräumen im Kern
-//! (`mail_core::ordner_fuer_rolle`): Fehlt der Ordner, ist der Eintrag aus.
-//! Antworten und Weiterleiten gibt es nur für ein einzelnes Gespräch.
+//! **What it offers.** Only what the account can do. Archive, spam and trash
+//! are looked up by the same rule as when clearing away in the core
+//! (`mail_core::folder_info_for_role`): if the folder is missing, the entry
+//! is off. Reply and forward exist only for a single thread.
 //!
-//! Tastenkürzel stehen keine daneben: Für diese Aktionen gibt es (noch)
-//! keine.
+//! No shortcuts are shown next to the entries: there are none (yet) for
+//! these actions.
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
@@ -20,7 +20,7 @@ use mail_core::{ComposeKind, FolderInfo, FolderRole};
 
 use crate::{Mailbox, Symbol};
 
-/// Die Gespräche, auf die eine Aktion wirkt — alle aus einem Ordner.
+/// The threads an action acts on — all from one folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
     pub folder_id: String,
@@ -35,17 +35,17 @@ impl Target {
         }
     }
 
-    /// Ob das Gespräch `thread_id` aus `folder_id` dazugehört.
+    /// Whether the thread `thread_id` from `folder_id` belongs to it.
     pub(crate) fn contains(&self, folder_id: &str, thread_id: &str) -> bool {
         self.folder_id == folder_id && self.thread_ids.iter().any(|id| id == thread_id)
     }
 }
 
-/// Worauf ein Rechtsklick (oder ein Griff zum Ziehen) wirkt: die Auswahl,
-/// wenn das Angeklickte dazugehört, sonst nur das Angeklickte. Welches
-/// Gespräch gerade offen ist, spielt keine Rolle.
+/// What a right click (or a grab for dragging) acts on: the selection if the
+/// clicked one belongs to it, otherwise only the clicked one. Which thread
+/// is open right now does not matter.
 ///
-/// `selection` in Listenreihenfolge, wie `selection_in_list` sie liefert.
+/// `selection` in list order, as `selection_in_list` returns it.
 pub(crate) fn choose_target(clicked: &str, selection: Vec<String>) -> Vec<String> {
     if selection.iter().any(|choice| choice == clicked) {
         selection
@@ -54,32 +54,31 @@ pub(crate) fn choose_target(clicked: &str, selection: Vec<String>) -> Vec<String
     }
 }
 
-/// Was das Menü über sein Ziel wissen muss, gelesen beim Öffnen.
+/// What the menu needs to know about its target, read when it opens.
 /// Also read by the selection bar (`multi_select.rs`).
 #[derive(Debug, Default)]
 pub(crate) struct State {
-    /// Eines der Gespräche ist ungelesen → „Als gelesen markieren".
+    /// One of the threads is unread → "Als gelesen markieren".
     pub(crate) unread: bool,
-    /// Alle sind markiert → „Markierung entfernen".
+    /// All are flagged → "Markierung entfernen".
     pub(crate) flagged: bool,
     pub(crate) archive: Option<String>,
-    /// Kennung und Anzeigename — der Name steht in der Quittung.
+    /// Id and display name — the name appears in the confirmation.
     pub(crate) spam: Option<(String, String)>,
     pub(crate) trash: Option<String>,
-    /// Wohin „Verschieben nach" führen kann: (Kennung, Anzeigename).
+    /// Where "Verschieben nach" can lead: (id, display name).
     pub(crate) filing_places: Vec<(String, String)>,
 }
 
-/// Der Ordner zur Rolle — außer es ist der, aus dem das Ziel kommt.
+/// The folder for the role — unless it is the one the target comes from.
 fn elsewhere(folder: &[FolderInfo], role: FolderRole, from: &str) -> Option<String> {
     mail_core::folder_info_for_role(folder, role)
         .map(|found| found.id.clone())
         .filter(|id| id != from)
 }
 
-/// Die Ordner eines Kontos, in die ein Gespräch aus `from` verschoben werden
-/// kann: derselbe Konto, nicht `from` selbst und nicht „Schlummern" (dorthin
-/// gehört eine Zeit).
+/// The folders of an account a thread from `from` can be moved to: the same
+/// account, not `from` itself and not "Schlummern" (that one needs a time).
 fn filing_places(folder: &[FolderInfo], from: &str) -> Vec<(String, String)> {
     folder
         .iter()
@@ -90,7 +89,7 @@ fn filing_places(folder: &[FolderInfo], from: &str) -> Vec<(String, String)> {
 }
 
 impl Mailbox {
-    /// Das Ziel eines Rechtsklicks auf die Zeile `position` der Liste.
+    /// The target of a right click on row `position` of the list.
     pub(crate) fn target_row(&self, position: usize) -> Option<Target> {
         let folder_id = self.selected_folder.clone()?;
         let row = self.threads.get(position)?;
@@ -100,13 +99,13 @@ impl Mailbox {
         })
     }
 
-    /// Das offene Gespräch — für die Werkzeugleiste darüber.
+    /// The open thread — for the toolbar above it.
     pub(crate) fn target_open(&self) -> Option<Target> {
         let (_, folder_id, thread_id) = self.thread_reference()?;
         Some(Target::single(folder_id, thread_id))
     }
 
-    /// Ist das offene Gespräch Teil des Ziels?
+    /// Is the open thread part of the target?
     pub(crate) fn open_in_target(&self, target: &Target) -> bool {
         self.thread_reference()
             .is_some_and(|(_, folder, thread)| target.contains(&folder, &thread))
@@ -127,8 +126,8 @@ impl Mailbox {
             )
             .filter(|row| target.thread_ids.contains(&row.thread_id))
             .collect();
-        // Die Ordner des gewählten Kontos — ein Ziel aus einem anderen
-        // findet hier nichts, dann bleiben die Einträge aus.
+        // The folders of the selected account — a target from another one
+        // finds nothing here, so the entries stay off.
         let folder: &[FolderInfo] = if target_in_account(&self.folder, &target.folder_id) {
             &self.folder
         } else {
@@ -150,9 +149,9 @@ impl Mailbox {
         }
     }
 
-    /// Antworten oder Weiterleiten auf ein Gespräch, das nicht offen sein
-    /// muss. Ist es offen, gilt dieselbe Nachricht wie in der Leiste; sonst
-    /// die jüngste.
+    /// Reply to or forward a thread that does not have to be open. If it is
+    /// open, the same message as in the toolbar applies; otherwise the
+    /// newest.
     pub(crate) fn reply_to(
         &mut self,
         kind: ComposeKind,
@@ -190,8 +189,8 @@ impl Mailbox {
         );
     }
 
-    /// Das Menü für `target`. Der Zustand (gelesen, markiert, Ordner) wird
-    /// beim Öffnen gelesen, nicht beim Zeichnen der Zeile.
+    /// The menu for `target`. The state (read, flagged, folders) is read when
+    /// it opens, not when the row is drawn.
     pub(crate) fn build_context_menu(
         mailbox: WeakEntity<Mailbox>,
         target: Target,
@@ -208,14 +207,14 @@ impl Mailbox {
     }
 }
 
-/// Ob `folder_id` zum Konto gehört, dessen Ordner `folder` sind.
+/// Whether `folder_id` belongs to the account whose folders are `folder`.
 fn target_in_account(folder: &[FolderInfo], folder_id: &str) -> bool {
     folder.first().is_some_and(|first_one| {
         crate::drag::may_file(&first_one.id, folder_id) || first_one.id == folder_id
     })
 }
 
-/// Ein Eintrag, der auf `mailbox` etwas tut.
+/// An entry that does something on `mailbox`.
 fn entry(
     label: impl Into<SharedString>,
     symbol: Symbol,
@@ -388,20 +387,21 @@ fn build_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
+    // See `main.rs`: otherwise `gpui_kit::*` shadows `#[test]`.
     use core::prelude::v1::test;
 
     fn ids(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    /// Ohne Auswahl wirkt der Rechtsklick nur auf das Angeklickte.
+    /// Without a selection the right click acts only on the clicked one.
     #[test]
     fn without_selection_only_the_clicked_one() {
         assert_eq!(choose_target("b", Vec::new()), ids(&["b"]));
     }
 
-    /// Gehört das Angeklickte zur Auswahl, gilt die ganze Auswahl.
+    /// If the clicked one belongs to the selection, the whole selection
+    /// applies.
     #[test]
     fn clicked_inside_the_selection_takes_the_selection() {
         assert_eq!(
@@ -410,15 +410,14 @@ mod tests {
         );
     }
 
-    /// Außerhalb der Auswahl angeklickt: nur dieses — die Auswahl wird
-    /// nicht mitgerissen.
+    /// Clicked outside the selection: only this one — the selection is not
+    /// dragged along.
     #[test]
     fn clicked_outside_the_selection_only_the_clicked_one() {
         assert_eq!(choose_target("d", ids(&["a", "b"])), ids(&["d"]));
     }
 
-    /// Das geöffnete Gespräch ist nicht das Ziel, wenn ein anderes
-    /// angeklickt wurde.
+    /// The opened thread is not the target if another one was clicked.
     #[test]
     fn the_opened_one_is_not_the_target() {
         let target = Target {
@@ -427,7 +426,7 @@ mod tests {
         };
         assert!(!target.contains("k/INBOX", "offen"));
         assert!(target.contains("k/INBOX", "angeklickt"));
-        // Derselbe Thread in einem anderen Ordner ist ein anderes Gespräch.
+        // The same thread in another folder is a different thread.
         assert!(!target.contains("k/Archive", "angeklickt"));
     }
 
@@ -445,9 +444,9 @@ mod tests {
         }
     }
 
-    /// Gmail hat kein Archiv, nur „Alle Nachrichten" (`\All`). Die Leiste
-    /// archiviert dorthin, also ist „Archivieren" im Menü auch an — nur
-    /// nicht in „Alle Nachrichten" selbst.
+    /// Gmail has no archive, only "Alle Nachrichten" (`\All`). The toolbar
+    /// archives there, so "Archivieren" in the menu is on too — just not in
+    /// "Alle Nachrichten" itself.
     #[test]
     fn archive_at_gmail_covers_all_messages() {
         let gmail = [
@@ -467,7 +466,7 @@ mod tests {
         );
     }
 
-    /// Kein Archiv-Ordner → Archivieren aus; im Archiv selbst auch.
+    /// No archive folder → "Archivieren" off; in the archive itself as well.
     #[test]
     fn archive_only_when_the_account_has_one() {
         let without = [folder("k/INBOX", FolderRole::Inbox)];
@@ -483,8 +482,8 @@ mod tests {
         assert_eq!(elsewhere(&with, FolderRole::Archive, "k/Archive"), None);
     }
 
-    /// „Verschieben nach" bietet weder den eigenen Ordner noch „Schlummern"
-    /// noch Ordner eines anderen Kontos an.
+    /// "Verschieben nach" offers neither the own folder nor "Schlummern" nor
+    /// folders of another account.
     #[test]
     fn filing_places_without_own_and_snooze() {
         let list = [

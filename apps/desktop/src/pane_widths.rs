@@ -1,15 +1,15 @@
-//! Die Breiten der Ordnerleiste und der Mail-Liste (#11748): an der
-//! Trennlinie mit der Maus gezogen, ein Doppelklick stellt die Vorgabe
-//! wieder her. Die Leseansicht nimmt den Rest.
+//! The widths of the folder sidebar and the mail list (#11748): dragged with
+//! the mouse at the divider, a double click restores the default. The
+//! reading view takes the rest.
 //!
-//! Wie die Darstellung Sache des Geräts, nicht des Kontos und nicht des
-//! Kerns: eine kleine Datei neben der Datenbank, keine Wanderung. Je Zeile
-//! ein Rand und seine Breite in Punkten (`sidebar 260`). Fehlt eine Zeile,
-//! gilt dort die Vorgabe.
+//! Like the appearance, this belongs to the device, not to the account and
+//! not to the core: a small file next to the database, no migration. One
+//! edge and its width in points per line (`leiste 260`). If a line is
+//! missing, the default applies there.
 //!
-//! Gespeichert wird der Wunsch, nicht was gerade passt: Wird das Fenster
-//! schmaler, rücken beide Spalten zusammen (`PaneWidths::widths`), und
-//! wird es wieder breit, stehen sie wie zuvor.
+//! What is saved is the wish, not what fits right now: if the window gets
+//! narrower, both columns move closer (`PaneWidths::widths`), and when it
+//! gets wide again, they stand as before.
 
 use std::path::{Path, PathBuf};
 
@@ -27,36 +27,35 @@ pub(crate) const SIDEBAR_MIN: f32 = 180.0;
 pub(crate) const SIDEBAR_MAX: f32 = 400.0;
 pub(crate) const LIST_MIN: f32 = 280.0;
 pub(crate) const LIST_MAX: f32 = 700.0;
-/// So schmal wird die Leseansicht durch Ziehen nie. Nur ein Fenster, in
-/// dem selbst die schmalsten Spalten keinen Platz dafür lassen, gibt ihr
-/// weniger.
+/// Dragging never makes the reading view narrower than this. Only a window
+/// in which even the narrowest columns leave no room for it gives it less.
 pub(crate) const READING_MIN: f32 = 400.0;
 
-/// Ohne gezogene Breite wächst die Liste mit dem Fenster, wie vor #11748:
-/// Auf einem breiten Schirm passen längere Betreffs, auf einem schmalen
-/// bleibt dem Lesen genug Platz.
+/// Without a dragged width the list grows with the window, as before #11748:
+/// on a wide screen longer subjects fit, on a narrow one enough room is left
+/// for reading.
 const LIST_SHARE: f32 = 0.26;
 const LIST_DEFAULT_MIN: f32 = 340.0;
 const LIST_DEFAULT_MAX: f32 = 540.0;
 
-/// Welche Trennlinie gezogen wird — zugleich die Last des Ziehens, an der
-/// GPUI die beiden auseinanderhält.
+/// Which divider is being dragged — also the payload of the drag, by which
+/// GPUI tells the two apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Edge {
-    /// Rechts der Ordnerleiste.
+    /// Right of the folder sidebar.
     Sidebar,
-    /// Rechts der Mail-Liste (auch der Suchtreffer).
+    /// Right of the mail list (also of the search hits).
     List,
 }
 
-/// Die gewünschten Breiten. `None` ist die Vorgabe.
+/// The wanted widths. `None` is the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PaneWidths {
     pub(crate) sidebar: Option<f32>,
     pub(crate) list: Option<f32>,
 }
 
-/// Was in einem Fenster gegebener Breite tatsächlich gezeichnet wird.
+/// What is actually drawn in a window of a given width.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Widths {
     pub(crate) sidebar: f32,
@@ -64,12 +63,12 @@ pub(crate) struct Widths {
 }
 
 impl PaneWidths {
-    /// Die Breiten für ein Fenster von `window` Punkten.
+    /// The widths for a window of `window` points.
     ///
-    /// Bleiben der Leseansicht keine `READING_MIN`, geben beide Spalten
-    /// anteilig an dem ab, was sie über ihrem Mindestmaß haben — bis
-    /// beide beim Mindestmaß sind. Abgeschnitten wird nichts: Die Spalten
-    /// passen immer, nur die Leseansicht wird dann schmaler.
+    /// If the reading view is left less than `READING_MIN`, both columns give
+    /// up a proportional share of what they have above their minimum — until
+    /// both are at their minimum. Nothing is cut off: the columns always fit,
+    /// only the reading view gets narrower then.
     pub(crate) fn widths(&self, window: f32) -> Widths {
         let mut sidebar = self
             .sidebar
@@ -90,17 +89,17 @@ impl PaneWidths {
                 list -= play_list * share;
             }
         }
-        // Ganze Punkte: Eine Trennlinie auf halbem Punkt wird unscharf.
+        // Whole points: a divider on a half point gets blurry.
         Widths {
             sidebar: sidebar.round(),
             list: list.round(),
         }
     }
 
-    /// Der Zeiger steht beim Ziehen von `edge` bei `x` (vom linken
-    /// Fensterrand). Die neue Breite bleibt in ihren Grenzen und lässt
-    /// der Leseansicht `READING_MIN`, soweit das Fenster es hergibt; die
-    /// andere Spalte bleibt, wie sie ist.
+    /// While `edge` is dragged, the pointer is at `x` (from the left edge of
+    /// the window). The new width stays within its bounds and leaves the
+    /// reading view `READING_MIN`, as far as the window allows; the other
+    /// column stays as it is.
     pub(crate) fn drag(&mut self, edge: Edge, x: f32, window: f32) {
         let now = self.widths(window);
         match edge {
@@ -116,7 +115,7 @@ impl PaneWidths {
         }
     }
 
-    /// Der Doppelklick auf die Trennlinie.
+    /// The double click on the divider.
     pub(crate) fn reset(&mut self, edge: Edge) {
         match edge {
             Edge::Sidebar => self.sidebar = None,
@@ -133,8 +132,8 @@ pub(crate) fn file(data_dir: &str) -> PathBuf {
     Path::new(data_dir).join("bereiche")
 }
 
-/// Keine Datei (erster Start) oder Unlesbares heisst: die Vorgabe. Eine
-/// Zeile, die jemand von Hand verdorben hat, kostet nur ihren Rand.
+/// No file (first start) or something unreadable means: the default. A line
+/// someone broke by hand only costs its edge.
 pub(crate) fn read_from(target: &Path) -> PaneWidths {
     let mut pane_widths = PaneWidths::default();
     let Ok(content) = std::fs::read_to_string(target) else {
@@ -157,8 +156,8 @@ pub(crate) fn read_from(target: &Path) -> PaneWidths {
     pane_widths
 }
 
-/// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleiben die
-/// alten Breiten stehen statt halber.
+/// Writes through a temporary file: if writing breaks off, the old widths
+/// remain instead of half of them.
 pub(crate) fn save_to(pane_widths: &PaneWidths, target: &Path) -> std::io::Result<()> {
     if let Some(folder) = target.parent() {
         std::fs::create_dir_all(folder)?;
@@ -175,7 +174,8 @@ pub(crate) fn save_to(pane_widths: &PaneWidths, target: &Path) -> std::io::Resul
     std::fs::rename(temporary, target)
 }
 
-/// Was beim Ziehen am Zeiger hängt: nichts. Die Spalte selbst folgt ihm.
+/// What hangs on the pointer while dragging: nothing. The column itself
+/// follows it.
 pub(crate) struct DragImage;
 
 impl Render for DragImage {
@@ -185,18 +185,18 @@ impl Render for DragImage {
 }
 
 impl Mailbox {
-    /// Die Breiten im Fenster, wie `render` es zuletzt gemessen hat.
+    /// The widths in the window, as `render` last measured it.
     pub(crate) fn widths(&self) -> Widths {
         self.pane_widths.widths(self.window_width)
     }
 
-    /// Die Trennlinie am rechten Rand einer Spalte. Die Spalte muss sie als
-    /// letztes Kind tragen und hat selbst keinen rechten Rahmen: Die
-    /// Haarlinie der Trennlinie ist ihr Rand.
+    /// The divider at the right edge of a column. The column must carry it as
+    /// its last child and has no right border of its own: the hairline of
+    /// the divider is its border.
     ///
-    /// Gezeichnet von gpui-kit (Spaltenzeiger, Haarlinie, beim Anfassen die
-    /// Pille in Farben des Schemas); was das Ziehen verändert, führt das
-    /// Postfach selbst (`follow_drag`).
+    /// Drawn by gpui-kit (column cursor, hairline, when grabbed the pill in
+    /// the colors of the scheme); what dragging changes is handled by the
+    /// `Mailbox` itself (`follow_drag`).
     pub(crate) fn divider(&self, edge: Edge, cx: &mut Context<Self>) -> impl IntoElement {
         let id = match edge {
             Edge::Sidebar => "trennlinie-leiste",
@@ -211,9 +211,9 @@ impl Mailbox {
             }))
     }
 
-    /// Für die Wurzel des Fensters: folgt dem Zeiger, solange eine
-    /// Trennlinie gezogen wird, und merkt die Breiten beim Loslassen —
-    /// auch wenn der Zeiger dabei über keiner Spalte mehr steht.
+    /// For the root of the window: follows the pointer while a divider is
+    /// dragged, and saves the widths on release — even if the pointer is no
+    /// longer over any column by then.
     pub(crate) fn follow_drag(&self, root: Div, cx: &mut Context<Self>) -> Div {
         let root = root.on_drag_move(cx.listener(
             |this, event: &DragMoveEvent<Edge>, _window, cx| {
@@ -250,7 +250,7 @@ impl Mailbox {
     fn save_pane_widths(&mut self, cx: &mut Context<Self>) {
         self.drags = false;
         if let Err(error) = save_to(&self.pane_widths, &file(&data_dir())) {
-            tracing::warn!(%error, "Spaltenbreiten nicht gespeichert");
+            tracing::warn!(%error, "pane widths not saved");
             self.hint = Some(format!(
                 "Spaltenbreite gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
@@ -266,7 +266,7 @@ mod tests {
         SIDEBAR_MIN, Widths, file, read_from, save_to,
     };
 
-    // `gpui_kit::*` bringt ein Makro `test` mit (siehe main.rs).
+    // `gpui_kit::*` brings along a macro `test` (see main.rs).
     use core::prelude::v1::test;
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -280,7 +280,7 @@ mod tests {
     fn without_file_everything_stands_as_before_dragging() {
         let pane_widths = read_from(&folder("leer").join("bereiche"));
         assert_eq!(pane_widths, PaneWidths::default());
-        // Die Liste wie bisher: 26 % des Fensters, zwischen 340 und 540.
+        // The list as before: 26 % of the window, between 340 and 540.
         assert_eq!(
             pane_widths.widths(1280.0),
             Widths {
@@ -306,24 +306,24 @@ mod tests {
             },
             PaneWidths::default(),
         ] {
-            save_to(&pane_widths, &target).expect("gespeichert");
+            save_to(&pane_widths, &target).expect("saved");
             assert_eq!(read_from(&target), pane_widths);
         }
         assert!(
             !target.with_extension("neu").exists(),
-            "Zwischendatei blieb"
+            "temporary file was left behind"
         );
     }
 
     #[test]
     fn broken_lines_only_cost_their_edge() {
         let target = folder("kaputt").join("bereiche");
-        std::fs::create_dir_all(target.parent().expect("ordner")).expect("ordner");
+        std::fs::create_dir_all(target.parent().expect("folder")).expect("folder");
         std::fs::write(
             &target,
             "leiste breit\nliste 420\nliste\nfoo 3\nleiste NaN\n",
         )
-        .expect("geschrieben");
+        .expect("written");
         assert_eq!(
             read_from(&target),
             PaneWidths {
@@ -343,7 +343,7 @@ mod tests {
         pane_widths.drag(Edge::Sidebar, 300.4, 1920.0);
         assert_eq!(pane_widths.sidebar, Some(300.0));
 
-        // Die Liste misst ab der Leiste.
+        // The list measures from the sidebar.
         pane_widths.drag(Edge::List, 300.0 + 100.0, 1920.0);
         assert_eq!(pane_widths.list, Some(LIST_MIN));
         pane_widths.drag(Edge::List, 300.0 + 2000.0, 1920.0);
@@ -355,12 +355,12 @@ mod tests {
     #[test]
     fn dragging_leaves_the_reading_view_its_room() {
         let mut pane_widths = PaneWidths::default();
-        // 1280: Leiste 232, Liste höchstens 1280 - 400 - 232 = 648.
+        // 1280: sidebar 232, list at most 1280 - 400 - 232 = 648.
         pane_widths.drag(Edge::List, 1200.0, 1280.0);
         assert_eq!(pane_widths.list, Some(648.0));
         let widths = pane_widths.widths(1280.0);
         assert_eq!(1280.0 - widths.sidebar - widths.list, READING_MIN);
-        // Und die Leiste darf die Liste dann nicht verdrängen.
+        // And the sidebar must not push the list aside then.
         pane_widths.drag(Edge::Sidebar, 380.0, 1280.0);
         assert_eq!(pane_widths.sidebar, Some(SIDEBAR_DEFAULT));
         assert_eq!(pane_widths.widths(1280.0).list, 648.0);
@@ -379,12 +379,12 @@ mod tests {
                 list: LIST_MAX
             }
         );
-        // 1280: 220 + 420 Spiel, 220 zu viel → je ein gutes Drittel.
+        // 1280: 220 + 420 of play, 220 too much → a good third from each.
         let widths = pane_widths.widths(1280.0);
         assert_eq!(widths.sidebar + widths.list + READING_MIN, 1280.0);
         assert!(widths.sidebar > SIDEBAR_MIN && widths.list > LIST_MIN);
         assert!(widths.list - LIST_MIN > widths.sidebar - SIDEBAR_MIN);
-        // Ganz schmal: beide beim Mindestmaß, nichts darunter.
+        // Very narrow: both at their minimum, nothing below.
         assert_eq!(
             pane_widths.widths(700.0),
             Widths {
@@ -392,7 +392,7 @@ mod tests {
                 list: LIST_MIN
             }
         );
-        // Wieder breit: der Wunsch steht noch.
+        // Wide again: the wish still stands.
         assert_eq!(pane_widths.widths(1920.0).list, LIST_MAX);
     }
 

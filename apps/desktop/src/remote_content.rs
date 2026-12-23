@@ -1,9 +1,9 @@
-//! Externe Bilder eines Absenders ohne Nachfrage laden (#11657): die Leiste
-//! über der Mail und die Liste in den Einstellungen.
+//! Loading a sender's remote images without asking (#11657): the bar above
+//! the mail and the list in the settings.
 //!
-//! Ob die Freigabe für eine Nachricht gilt, entscheidet der Kern
-//! (`mail_core::remote_content`) — er weiss, ob der Absender echt ist. Hier
-//! wird nur danach gehandelt, und geladen wird wie nach einem Klick
+//! Whether the permission applies to a message is decided by the core
+//! (`mail_core::remote_content`); it knows whether the sender is genuine. This
+//! module only acts on that, and loads as if after a click
 //! (`Mailbox::allow_remote_images`).
 
 use std::collections::HashMap;
@@ -18,9 +18,9 @@ use crate::{Mailbox, Symbol, from_the_network, quiet, tool};
 
 #[derive(Default)]
 pub(crate) struct RemoteContentPermissions {
-    /// Was der Kern über die Nachrichten des offenen Gesprächs sagt.
+    /// What the core says about the messages of the open thread.
     state: HashMap<String, RemoteContentState>,
-    /// Die freigegebenen Absender, für die Einstellungen.
+    /// The allowed senders, for the settings.
     sender: Vec<String>,
 }
 
@@ -31,9 +31,9 @@ impl RemoteContentPermissions {
 }
 
 impl Mailbox {
-    /// Fragt den Kern nach den Nachrichten des offenen Gesprächs und lädt die
-    /// Bilder, die ohne Nachfrage laden dürfen. Nach dem Öffnen, nach dem
-    /// Nachziehen und nach jeder Änderung einer Freigabe.
+    /// Asks the core about the messages of the open thread and loads the
+    /// images that may load without asking. After opening, after catching up
+    /// and after every change to a permission.
     pub(crate) fn fetch_image_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -49,8 +49,8 @@ impl Mailbox {
                         this.image_state_ready(state, window, cx);
                     }
                 }
-                // Ohne Auskunft bleiben fremde Bilder aus; „Bilder laden" geht.
-                Err(error) => tracing::warn!(%error, "Bilderfreigaben nicht gelesen"),
+                // Without an answer, remote images stay off; "Bilder laden" works.
+                Err(error) => tracing::warn!(%error, "remote content permissions not read"),
             },
         );
     }
@@ -61,7 +61,7 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Inzwischen kann ein anderes Gespräch offen sein.
+        // Another thread may be open by now.
         let id = state.local_id.clone();
         if !self.messages.iter().any(|message| message.id == id) {
             return;
@@ -79,8 +79,8 @@ impl Mailbox {
         }
     }
 
-    /// Das Gegenstück zu `allow_remote_images`: Die Mail steht wieder ohne
-    /// fremde Bilder da, und die Leiste bietet sie an.
+    /// The counterpart to `allow_remote_images`: the mail is shown without
+    /// remote images again, and the bar offers them.
     fn block_remote_images(&mut self, message_id: &str, cx: &mut Context<Self>) {
         self.remote_images.remove(message_id);
         self.images
@@ -92,8 +92,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Gibt einen Absender frei oder nimmt es zurück, und zieht das offene
-    /// Gespräch und die Einstellungen nach.
+    /// Allows a sender or takes it back, and catches up the open thread and
+    /// the settings.
     fn change_remote_content(
         &mut self,
         sender: String,
@@ -116,7 +116,7 @@ impl Mailbox {
             },
             |this, result, window, cx| {
                 if let Err(error) = result {
-                    tracing::warn!(%error, "Bilderfreigabe nicht gespeichert");
+                    tracing::warn!(%error, "remote content permission not saved");
                     this.hint = Some(error.to_string());
                     return;
                 }
@@ -126,7 +126,7 @@ impl Mailbox {
         );
     }
 
-    /// Die Liste für die Einstellungen.
+    /// The list for the settings.
     pub(crate) fn read_remote_content_permissions(
         &mut self,
         window: &mut Window,
@@ -141,14 +141,14 @@ impl Mailbox {
             async move { core.remote_content_permissions().await },
             |this, result, _window, _cx| match result {
                 Ok(sender) => this.remote_content_permissions.sender = sender,
-                Err(error) => tracing::warn!(%error, "Bilderfreigaben nicht gelesen"),
+                Err(error) => tracing::warn!(%error, "remote content permissions not read"),
             },
         );
     }
 
-    /// Über einer Mail mit externen Bildern. Inline-Bilder zählen nicht. Die
-    /// Leiste geht über die ganze Breite, wie die Inhaltsleiste in
-    /// Thunderbird und Outlook.
+    /// Above a mail with remote images. Inline images do not count. The bar
+    /// spans the full width, like the content bar in Thunderbird and
+    /// Outlook.
     pub(crate) fn images_bar(
         &self,
         position: usize,
@@ -239,8 +239,8 @@ impl Mailbox {
         Some(bar.child(buttons))
     }
 
-    /// Die Liste in den Einstellungen unter „Lesen“. Gilt für alle Konten
-    /// auf diesem Gerät, deshalb nicht im Formular eines Kontos.
+    /// The list in the settings under "Lesen". Applies to all accounts on
+    /// this device, so it is not in an account's form.
     pub(crate) fn show_remote_content_permissions(&self, cx: &mut Context<Self>) -> Div {
         let mut section = v_flex().gap_1();
         for (index, sender) in self.remote_content_permissions.sender.iter().enumerate() {
@@ -276,7 +276,7 @@ impl Mailbox {
         ))
     }
 
-    /// Ein anderes Gespräch: Was für das vorige galt, gilt nicht mehr.
+    /// Another thread: what applied to the previous one no longer applies.
     pub(crate) fn clear_image_state(&mut self) {
         self.remote_content_permissions.state.clear();
     }

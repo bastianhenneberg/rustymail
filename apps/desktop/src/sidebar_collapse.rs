@@ -1,15 +1,15 @@
-//! Auf- und Zuklappen der Konten in der Seitenleiste (#11696).
+//! Expanding and collapsing the accounts in the sidebar (#11696).
 //!
-//! Jedes Konto klappt über den Pfeil an seinem Kopf, gleich welches gewählt
-//! ist; mehrere können zugleich offen sein. Ein Klick auf den Kopf wählt das
-//! Konto und klappt es auf, zu geht es nur über den Pfeil.
+//! Every account collapses through the arrow at its header, no matter which
+//! one is selected; several can be open at once. A click on the header
+//! selects the account and expands it; it only closes through the arrow.
 //!
-//! Der Zustand ist Sache des Geräts und der Oberfläche und steht deshalb wie
-//! Hell/Dunkel in einer Datei neben der Datenbank ([`CollapseState::file`]),
-//! je Konto eine Zeile `auf <Kennung>` oder `closed <Kennung>`. Beides steht da,
-//! nicht nur das Offene: Wählt die App ein Konto von selbst (beim Start das
-//! einzige), klappt sie eines auf, das noch nie angefasst wurde, aber keines,
-//! das jemand zugeklappt hat.
+//! The state belongs to the device and the interface and is therefore kept,
+//! like light/dark, in a file next to the database ([`CollapseState::file`]),
+//! one line `auf <id>` or `zu <id>` per account. Both are written, not just
+//! the open ones: if the app selects an account by itself (at start the only
+//! one), it expands one that was never touched, but none that someone
+//! collapsed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -31,8 +31,8 @@ impl CollapseState {
         Path::new(dir).join("seitenleiste")
     }
 
-    /// Keine Datei heisst: noch nichts geklappt. Zeilen, die keiner versteht,
-    /// werden übergangen.
+    /// No file means: nothing collapsed or expanded yet. Lines nobody
+    /// understands are skipped.
     pub(crate) fn read_from(target: &Path) -> Self {
         let content = std::fs::read_to_string(target).unwrap_or_default();
         let per_account = content
@@ -50,7 +50,7 @@ impl CollapseState {
         Self { per_account }
     }
 
-    /// Über eine Zwischendatei, wie `ColorMode::save_to`.
+    /// Through a temporary file, like `ColorMode::save_to`.
     pub(crate) fn save_to(&self, target: &Path) -> std::io::Result<()> {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
@@ -67,30 +67,30 @@ impl CollapseState {
         std::fs::rename(temporary, target)
     }
 
-    /// Nie angefasst ist zu.
+    /// Never touched means closed.
     pub(crate) fn is_open(&self, account_id: &str) -> bool {
         self.per_account.get(account_id).copied().unwrap_or(false)
     }
 
-    /// `true`, wenn sich etwas geändert hat und gespeichert werden will.
+    /// `true` if something changed and wants to be saved.
     fn set(&mut self, account_id: &str, is_open: bool) -> bool {
         self.per_account.insert(account_id.to_owned(), is_open) != Some(is_open)
     }
 
-    /// Die App hat das Konto gewählt, nicht der Mensch.
+    /// The app selected the account, not the person.
     fn default_open(&mut self, account_id: &str) -> bool {
         !self.per_account.contains_key(account_id) && self.set(account_id, true)
     }
 
-    /// Entfernte Konten vergessen.
+    /// Forget removed accounts.
     fn only(&mut self, accounts: &[AccountInfo]) {
         self.per_account
             .retain(|account_id, _| accounts.iter().any(|account| account.id == *account_id));
     }
 }
 
-/// Die Ordner eines Kontos, das nicht gewählt ist. Die des gewählten stehen
-/// in `Mailbox::folder`.
+/// The folders of an account that is not selected. Those of the selected one
+/// are in `Mailbox::folder`.
 pub(crate) enum OtherFolders {
     Loading,
     Ready(Vec<FolderInfo>),
@@ -99,8 +99,8 @@ pub(crate) enum OtherFolders {
 
 pub(crate) type OtherAccounts = HashMap<String, OtherFolders>;
 
-/// Was am zugeklappten Konto steht: die ungelesenen Mails im Eingang. Nicht
-/// die Summe aller Ordner, sonst zählte der Junk mit.
+/// What is shown at a collapsed account: the unread mails in the inbox. Not
+/// the sum of all folders, otherwise the junk would count too.
 fn inbox_unread(folder: &[FolderInfo]) -> u32 {
     folder
         .iter()
@@ -109,8 +109,8 @@ fn inbox_unread(folder: &[FolderInfo]) -> u32 {
         .sum()
 }
 
-/// Welcher Ordner aufgeht, wenn die Ordnerliste eines Kontos da ist: der
-/// angeklickte, sonst der Eingang.
+/// Which folder opens once an account's folder list is there: the clicked
+/// one, otherwise the inbox.
 pub(crate) fn to_open(folder: &[FolderInfo], target: Option<&str>) -> Option<String> {
     folder
         .iter()
@@ -124,7 +124,7 @@ pub(crate) fn to_open(folder: &[FolderInfo], target: Option<&str>) -> Option<Str
 }
 
 impl Mailbox {
-    /// Die Ordner eines Kontos, soweit bekannt.
+    /// The folders of an account, as far as known.
     pub(crate) fn folders_of(&self, account_id: &str) -> &[FolderInfo] {
         if self.selected_account.as_deref() == Some(account_id) && !self.folder.is_empty() {
             return &self.folder;
@@ -135,12 +135,12 @@ impl Mailbox {
         }
     }
 
-    /// Die Zahl am zugeklappten Konto.
+    /// The number at a collapsed account.
     pub(crate) fn account_unread(&self, account_id: &str) -> u32 {
         inbox_unread(self.folders_of(account_id))
     }
 
-    /// Was unter einem offenen Konto steht, solange es keine Ordner zeigt.
+    /// What is shown under an open account while it shows no folders.
     pub(crate) fn folder_placeholder(&self, account_id: &str) -> Option<&'static str> {
         if !self.folders_of(account_id).is_empty() {
             return None;
@@ -155,8 +155,8 @@ impl Mailbox {
         }
     }
 
-    /// Der Pfeil am Kontokopf. Ein Knopf, damit er auch mit Tab und
-    /// Leertaste geht.
+    /// The arrow at the account header. A button, so that it also works with
+    /// Tab and Space.
     pub(crate) fn collapse_button(
         &self,
         index: usize,
@@ -181,7 +181,8 @@ impl Mailbox {
             .aria_expanded(is_open)
             .tooltip(if is_open { "Zuklappen" } else { "Aufklappen" })
             .on_click(cx.listener(move |this, _, window, cx| {
-                // Sonst nähme der Kopf darunter denselben Klick und wählte.
+                // Otherwise the header below would take the same click and
+                // select.
                 cx.stop_propagation();
                 let is_open = !this.sidebar_collapse.is_open(&id);
                 this.collapse_account(&id, is_open, window, cx)
@@ -199,14 +200,15 @@ impl Mailbox {
             self.save_collapse_state();
         }
         if is_open {
-            // Kam die Ordnerliste vorhin nicht, ist das der neue Versuch.
+            // If the folder list did not come earlier, this is the new
+            // attempt.
             self.load_other_accounts(window, cx);
         }
         cx.notify();
     }
 
-    /// Ein Konto, das die App von selbst wählt, zeigt seine Ordner, ausser
-    /// jemand hat es zugeklappt.
+    /// An account the app selects by itself shows its folders, unless
+    /// someone collapsed it.
     pub(crate) fn show_account(&mut self, account_id: &str) {
         if self.sidebar_collapse.default_open(account_id) {
             self.save_collapse_state();
@@ -218,14 +220,15 @@ impl Mailbox {
             .sidebar_collapse
             .save_to(&CollapseState::file(&data_dir()))
         {
-            tracing::warn!(%error, "Seitenleiste nicht gespeichert");
+            tracing::warn!(%error, "sidebar not saved");
             self.hint = Some(format!(
                 "Seitenleiste gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
     }
 
-    /// Nach jedem Lesen der Kontenliste: Entfernte vergessen, Fehlendes holen.
+    /// After every read of the account list: forget removed ones, fetch
+    /// missing ones.
     pub(crate) fn sync_other_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_collapse.only(&self.accounts);
         let accounts = &self.accounts;
@@ -234,11 +237,11 @@ impl Mailbox {
         self.load_other_accounts(window, cx);
     }
 
-    /// Holt die Ordnerlisten der nicht gewählten Konten, die noch fehlen oder
-    /// beim letzten Mal nicht kamen — auch die der zugeklappten, denn an
-    /// ihnen steht eine Zahl. Je Konto eine eigene Verbindung, das gewählte
-    /// wartet also nicht. Ein Fehler steht beim Konto, nicht über der Liste
-    /// des gewählten.
+    /// Fetches the folder lists of the accounts not selected that are still
+    /// missing or did not come last time — also those of the collapsed ones,
+    /// because a number is shown at them. One connection of its own per
+    /// account, so the selected one does not wait. An error is shown at the
+    /// account, not above the list of the selected one.
     pub(crate) fn load_other_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
@@ -268,11 +271,12 @@ impl Mailbox {
                     let state = match result {
                         Ok(folder) => OtherFolders::Ready(folder),
                         Err(error) => {
-                            tracing::warn!(%error, "Ordnerliste eines Kontos fehlgeschlagen");
+                            tracing::warn!(%error, "folder list of an account failed");
                             OtherFolders::Error
                         }
                     };
-                    // Inzwischen entfernt oder vom Wählen schon versorgt?
+                    // Removed in the meantime, or already supplied by
+                    // selecting?
                     if let Some(room @ OtherFolders::Loading) = this.other_accounts.get_mut(&asked)
                     {
                         *room = state;
@@ -282,7 +286,7 @@ impl Mailbox {
         }
     }
 
-    /// Das gewählte Konto wechselt: Die Ordner des alten bleiben stehen.
+    /// The selected account changes: the folders of the old one stay.
     pub(crate) fn folders_aside(&mut self) {
         let folder = std::mem::take(&mut self.folder);
         if let Some(account_id) = self.selected_account.clone()
@@ -293,7 +297,7 @@ impl Mailbox {
         }
     }
 
-    /// Setzt die Ungelesen-Zahlen eines Kontos, gewählt oder nicht.
+    /// Sets the unread counts of an account, selected or not.
     pub(crate) fn set_counts(&mut self, account_id: &str, per_folder: &HashMap<String, u32>) {
         let set = |list: &mut Vec<FolderInfo>| {
             for folder in list {
@@ -308,8 +312,8 @@ impl Mailbox {
         }
     }
 
-    /// Ein Klick auf einen Ordner der Seitenleiste. Gehört er zu einem
-    /// anderen Konto, wird das gewählt und gleich dieser Ordner geöffnet.
+    /// A click on a folder of the sidebar. If it belongs to another account,
+    /// that account is selected and this folder opened right away.
     pub(crate) fn folder_clicked(
         &mut self,
         account_id: String,
@@ -331,7 +335,7 @@ impl Mailbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
+    // See `main.rs`: otherwise `gpui_kit::*` shadows `#[test]`.
     use core::prelude::v1::test;
     use mail_core::Health;
 
@@ -364,20 +368,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustymail-klappen-{}", std::process::id()));
         let file = CollapseState::file(&dir.to_string_lossy());
 
-        // Erster Start: keine Datei, kein Verzeichnis.
+        // First start: no file, no directory.
         assert_eq!(CollapseState::read_from(&file), CollapseState::default());
 
         let mut sidebar_collapse = CollapseState::default();
         sidebar_collapse.set("a", true);
         sidebar_collapse.set("b", true);
         sidebar_collapse.set("c", false);
-        sidebar_collapse.save_to(&file).expect("speichern");
+        sidebar_collapse.save_to(&file).expect("save");
         let seen = CollapseState::read_from(&file);
         assert_eq!(seen, sidebar_collapse);
         assert!(seen.is_open("a") && seen.is_open("b") && !seen.is_open("c"));
 
-        // Kaputte Zeilen halten die heilen nicht auf.
-        std::fs::write(&file, "Unsinn\nvielleicht a\n\nauf b\n").expect("schreiben");
+        // Broken lines do not hold up the intact ones.
+        std::fs::write(&file, "Unsinn\nvielleicht a\n\nauf b\n").expect("write");
         let seen = CollapseState::read_from(&file);
         assert!(!seen.is_open("a") && seen.is_open("b"));
 
@@ -387,11 +391,11 @@ mod tests {
     #[test]
     fn accounts_collapse_independently() {
         let mut sidebar_collapse = CollapseState::default();
-        assert!(!sidebar_collapse.is_open("a"), "nie angefasst ist zu");
+        assert!(!sidebar_collapse.is_open("a"), "never touched means closed");
         assert!(sidebar_collapse.set("a", true));
         assert!(sidebar_collapse.set("b", true));
         assert!(sidebar_collapse.is_open("a") && sidebar_collapse.is_open("b"));
-        assert!(!sidebar_collapse.set("a", true), "nichts geändert");
+        assert!(!sidebar_collapse.set("a", true), "nothing changed");
         assert!(sidebar_collapse.set("a", false));
         assert!(!sidebar_collapse.is_open("a") && sidebar_collapse.is_open("b"));
     }
@@ -435,7 +439,7 @@ mod tests {
         let open = |target| to_open(&list, target);
         assert_eq!(open(Some("k/Archiv")).as_deref(), Some("k/Archiv"));
         assert_eq!(open(None).as_deref(), Some("k/INBOX"));
-        // Inzwischen beim Server gelöscht: der Eingang statt nichts.
+        // Deleted at the server in the meantime: the inbox instead of nothing.
         assert_eq!(open(Some("k/weg")).as_deref(), Some("k/INBOX"));
         assert_eq!(to_open(&[], None), None);
     }

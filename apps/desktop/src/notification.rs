@@ -1,22 +1,23 @@
-//! Systembenachrichtigung bei neuer Post.
+//! System notification for new mail.
 //!
-//! Der Kern sagt, WAS neu ist (`Ereignis::NeuePost`, nur wirklich neue,
-//! ungelesene Post im Eingang). Hier steht, OB und WIE es sich meldet: nur
-//! wenn das Fenster nicht vorn ist und nur wenn es in den Einstellungen an
-//! ist.
+//! The core says WHAT is new (`Event::NewMail`, only truly new, unread mail
+//! in the inbox). This module decides WHETHER and HOW it is announced: only
+//! when the window is not in front and only when it is switched on in the
+//! settings.
 //!
-//! **Ein Schub, eine Meldung.** Neue Post wartet kurz ([`COLLECT`]): Was in
-//! der Zeit ankommt — der Server meldet drei Mails oft als drei Abgleiche
-//! binnen einer Sekunde —, wird zu „3 neue Nachrichten“. Was später kommt,
-//! bekommt eine eigene Meldung. Eine Meldung zu ERSETZEN ginge über die
-//! Kennung (`SystemNotification::tag`), aber GPUIs Linux-Umsetzung tut das
-//! nicht (kein `replaces_id`, `dismiss` ist leer): Kumulierte Meldungen
-//! stapelten sich dort als „1“, „2“, „3 neue Nachrichten“.
+//! **One batch, one notification.** New mail waits briefly ([`COLLECT`]):
+//! whatever arrives in that time (the server often reports three mails as
+//! three syncs within one second) becomes "3 neue Nachrichten". Whatever
+//! comes later gets its own notification. REPLACING a notification would go
+//! through its id (`SystemNotification::tag`), but GPUI's Linux
+//! implementation does not do that (no `replaces_id`, `dismiss` is empty):
+//! cumulative notifications would pile up there as "1", "2", "3 neue
+//! Nachrichten".
 //!
-//! Gezeigt wird über GPUI (`App::show_system_notification`): unter Linux
-//! die freedesktop-Benachrichtigungen über D-Bus (notify-rust, das GPUI
-//! selbst mitbringt), unter macOS und Windows GPUIs eigene Umsetzung. Geprüft
-//! ist nur Linux.
+//! Shown through GPUI (`App::show_system_notification`): on Linux the
+//! freedesktop notifications over D-Bus (notify-rust, which GPUI brings
+//! itself), on macOS and Windows GPUI's own implementation. Only Linux is
+//! tested.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -24,18 +25,18 @@ use std::time::Duration;
 
 use mail_core::NewMessage;
 
-/// Wie viele Nachrichten eine Sammelmeldung einzeln nennt.
+/// How many messages a combined notification names one by one.
 const MAX_NAMED: usize = 3;
 
-/// So lange sammelt sich neue Post, bevor sie sich meldet.
+/// How long new mail collects before it is announced.
 pub(crate) const COLLECT: Duration = Duration::from_millis(1500);
 
-/// So viele gezeigte Meldungen merkt sich die App für den Klick. Ältere
-/// öffnen beim Klick nichts mehr — der Benachrichtigungsdienst hat sie
-/// meist längst weggeräumt.
+/// How many shown notifications the app remembers for the click. Older ones
+/// open nothing when clicked; the notification service has usually cleared
+/// them away long ago.
 const REMEMBERED_MAX: usize = 50;
 
-/// Was eine gezeigte Meldung beim Klick öffnet.
+/// What a shown notification opens when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notified {
     pub(crate) account_id: String,
@@ -43,7 +44,7 @@ pub(crate) struct Notified {
     pub(crate) messages: Vec<NewMessage>,
 }
 
-/// Wartende und gezeigte Meldungen.
+/// Waiting and shown notifications.
 #[derive(Default)]
 pub(crate) struct MailNotifications {
     waiting: Vec<Notified>,
@@ -52,8 +53,8 @@ pub(crate) struct MailNotifications {
 }
 
 impl MailNotifications {
-    /// Merkt neue Post vor. `true`, wenn vorher nichts wartete — dann muss
-    /// jemand die Uhr stellen.
+    /// Schedules new mail. `true` if nothing was waiting before; then someone
+    /// has to set the timer.
     pub(crate) fn schedule(
         &mut self,
         account_id: String,
@@ -76,13 +77,13 @@ impl MailNotifications {
         first
     }
 
-    /// Das Fenster kam nach vorn, oder es ist aus: Was wartet, hat sich
-    /// erledigt.
+    /// The window came to the front, or notifications are off: whatever is
+    /// waiting is done with.
     pub(crate) fn discard(&mut self) {
         self.waiting.clear();
     }
 
-    /// Die Uhr ist abgelaufen: je Konto eine Meldung, mit ihrer Kennung.
+    /// The timer has run out: one notification per account, with its id.
     pub(crate) fn due(&mut self) -> Vec<(String, Notified)> {
         let due: Vec<(String, Notified)> = std::mem::take(&mut self.waiting)
             .into_iter()
@@ -99,7 +100,7 @@ impl MailNotifications {
         due
     }
 
-    /// Was die angeklickte Meldung öffnet — einmal.
+    /// What the clicked notification opens, once.
     pub(crate) fn clicked(&mut self, id: &str) -> Option<Notified> {
         let position = self
             .notified
@@ -109,16 +110,16 @@ impl MailNotifications {
     }
 }
 
-/// Die Wahl in den Einstellungen. Wie die Darstellung Sache des Geräts,
-/// nicht des Kontos: ein Wort in einer Datei neben der Datenbank.
+/// The choice in the settings. Like the appearance, it belongs to the device,
+/// not the account: one word in a file next to the database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Notifications {
     pub(crate) on: bool,
 }
 
 impl Default for Notifications {
-    /// Vorgabe: an. Wer ein Mailprogramm offen hat, will wissen, wenn Post
-    /// kommt.
+    /// Default: on. Whoever has a mail program open wants to know when mail
+    /// arrives.
     fn default() -> Self {
         Self { on: true }
     }
@@ -129,7 +130,7 @@ impl Notifications {
         Path::new(data_dir).join("benachrichtigungen")
     }
 
-    /// Keine Datei, oder etwas Unbekanntes darin: an.
+    /// No file, or something unknown in it: on.
     pub(crate) fn read_from(target: &Path) -> Self {
         let on = std::fs::read_to_string(target)
             .map(|content| content.trim() != "aus")
@@ -137,7 +138,7 @@ impl Notifications {
         Self { on }
     }
 
-    /// Über eine Zwischendatei, wie die Darstellung.
+    /// Through a temporary file, like the appearance.
     pub(crate) fn save_to(self, target: &Path) -> std::io::Result<()> {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
@@ -148,9 +149,9 @@ impl Notifications {
     }
 }
 
-/// Überschrift und Text. Eine Nachricht: Absender und Betreff. Mehrere:
-/// „3 neue Nachrichten“ und die ersten einzeln. `account` nur, wenn es mehr
-/// als ein Konto gibt — sonst ist es überflüssig.
+/// Heading and text. One message: sender and subject. Several:
+/// "3 neue Nachrichten" and the first ones by name. `account` only if there
+/// is more than one account; otherwise it is redundant.
 pub(crate) fn notice(account: Option<&str>, new_items: &[NewMessage]) -> (String, String) {
     let subject = |new: &NewMessage| {
         if new.subject.trim().is_empty() {
@@ -226,10 +227,10 @@ mod tests {
             .map(|(_, notified)| (notified.account_id.as_str(), notified.messages.len()))
             .collect();
         assert_eq!(count, [("k1", 2), ("k2", 1)]);
-        assert_ne!(due[0].0, due[1].0, "jede Meldung ihre Kennung");
-        assert!(notices.due().is_empty(), "danach wartet nichts mehr");
+        assert_ne!(due[0].0, due[1].0, "each notification has its own id");
+        assert!(notices.due().is_empty(), "nothing waits afterwards");
 
-        // Der nächste Schub stellt die Uhr wieder.
+        // The next batch sets the timer again.
         assert!(notices.schedule("k1".into(), "k1/INBOX".into(), vec![new("d", "D")]));
     }
 
@@ -258,16 +259,12 @@ mod tests {
             std::process::id()
         ));
         let file = Notifications::file(&folder.join("tief").to_string_lossy());
-        assert!(Notifications::read_from(&file).on, "ohne Datei: an");
-        Notifications { on: false }
-            .save_to(&file)
-            .expect("speichern");
+        assert!(Notifications::read_from(&file).on, "without a file: on");
+        Notifications { on: false }.save_to(&file).expect("save");
         assert!(!Notifications::read_from(&file).on);
-        Notifications { on: true }
-            .save_to(&file)
-            .expect("speichern");
+        Notifications { on: true }.save_to(&file).expect("save");
         assert!(Notifications::read_from(&file).on);
         assert!(!file.with_extension("neu").exists());
-        std::fs::remove_dir_all(&folder).expect("aufräumen");
+        std::fs::remove_dir_all(&folder).expect("clean up");
     }
 }

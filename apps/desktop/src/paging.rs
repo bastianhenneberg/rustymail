@@ -1,14 +1,14 @@
-//! Die Gesprächsliste bis zur ältesten Mail des Ordners (#11666, #11667).
+//! The thread list down to the oldest mail of the folder (#11666, #11667).
 //!
-//! - **Auf diesem Gerät:** Kommt das Ende in Sicht, hängt sich die nächste
-//!   Seite an, in jeder Sortierung und mit jedem Filter.
-//! - **Vom Server:** Ist hier alles gezeigt und der Server hat Älteres, holt
-//!   die Liste in „Neueste zuerst" ohne Filter selbst nach. Sonst steht oben
-//!   beim Hinweis ein Knopf: Bei „Älteste zuerst" gehört das Nachgeholte an
-//!   den Anfang, und ein Filter, der nichts findet, zöge sonst den ganzen
-//!   Ordner herunter.
-//! - **Bringt ein Nachschub keine Zeile** (alles gehörte zu Gesprächen, die
-//!   schon dastehen), geht es erst auf Knopfdruck weiter.
+//! - **On this device:** when the end comes into sight, the next page is
+//!   appended, in every sort order and with every filter.
+//! - **From the server:** when everything here is shown and the server has
+//!   older mail, the list backfills by itself in "Neueste zuerst" without a
+//!   filter. Otherwise a button sits up by the hint: with "Älteste zuerst"
+//!   the backfilled mail belongs at the top, and a filter that finds nothing
+//!   would otherwise pull down the whole folder.
+//! - **If a backfill brings no row** (everything belonged to threads already
+//!   shown), it only goes on at the press of a button.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::spinner::Spinner;
@@ -19,19 +19,19 @@ use mail_core::CoreError;
 use crate::list_options::ROWS;
 use crate::{Mailbox, quiet};
 
-/// So viele Zeilen vor dem Ende beginnt das Nachladen.
+/// Loading more starts this many rows before the end.
 const LEAD: usize = 20;
 
-/// Wie es um den Nachschub vom Server steht.
+/// The state of the backfill from the server.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 enum Supply {
-    /// Die Liste ist noch nicht gelesen. Was dasteht, gehört zur alten Wahl
-    /// und sagt nichts über das Ende der neuen.
+    /// The list is not read yet. What is shown belongs to the old choice
+    /// and says nothing about the end of the new one.
     #[default]
     Waiting,
     Ready,
     Running,
-    /// Der letzte brachte keine neue Zeile.
+    /// The last one brought no new row.
     OnButtonPress,
     Offline,
     Error(String),
@@ -39,17 +39,17 @@ enum Supply {
 
 #[derive(Default)]
 pub(crate) struct Paging {
-    /// Die Marke für die nächste Seite auf diesem Gerät.
+    /// The cursor for the next page on this device.
     more_mark: Option<String>,
-    /// Eine Seite aus dem Bestand ist unterwegs.
+    /// A page from the local contents is on its way.
     page_loading: bool,
     supply: Supply,
-    /// Es kam schon etwas dazu. Erst dann ist das Ende eine Nachricht wert —
-    /// unter drei Mails sagt es nichts.
+    /// Something has already been added. Only then is the end worth a notice;
+    /// under three mails it says nothing.
     paged: bool,
 }
 
-/// Was unter der letzten Zeile steht.
+/// What stands below the last row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ListEnd {
     Loading,
@@ -60,7 +60,7 @@ enum ListEnd {
 }
 
 impl Paging {
-    /// `itself`: Die Liste darf am Ende von allein nachholen.
+    /// `itself`: the list may backfill by itself at the end.
     fn end(&self, itself: bool, older_on_server: bool) -> Option<ListEnd> {
         if self.more_mark.is_some() || !itself {
             return None;
@@ -76,7 +76,7 @@ impl Paging {
         }
     }
 
-    /// Die Liste ist gelesen.
+    /// The list has been read.
     pub(crate) fn list_ready(&mut self, more_mark: Option<String>) {
         self.more_mark = more_mark;
         if self.supply == Supply::Waiting {
@@ -84,7 +84,7 @@ impl Paging {
         }
     }
 
-    /// Ein Abgleich ist gelungen, der Server also wieder da.
+    /// A sync succeeded, so the server is back.
     pub(crate) fn reachable_again(&mut self) {
         if self.supply == Supply::Offline {
             self.supply = Supply::Ready;
@@ -105,13 +105,13 @@ impl Mailbox {
         )
     }
 
-    /// Die Zeilen der Liste samt der am Ende.
+    /// The rows of the list, including the one at the end.
     pub(crate) fn list_length(&self) -> usize {
         self.threads.len() + usize::from(self.list_end().is_some())
     }
 
-    /// Die Liste hat die Zeilen bis `until` gezeichnet. Kommt das Ende in
-    /// Sicht, geht es weiter.
+    /// The list has drawn the rows up to `until`. When the end comes into
+    /// sight, it goes on.
     pub(crate) fn end_in_sight(
         &mut self,
         until: usize,
@@ -128,7 +128,7 @@ impl Mailbox {
         if !local && !from_server {
             return;
         }
-        // Nicht mitten im Zeichnen.
+        // Not in the middle of drawing.
         cx.defer_in(window, move |this, window, cx| {
             if local {
                 this.next_page(window, cx);
@@ -158,13 +158,13 @@ impl Mailbox {
             cx,
             async move { request.page(&core, from_mark).await },
             move |this, page, _window, cx| {
-                // Gehört sie noch zu dieser Liste?
+                // Does it still belong to this list?
                 if !this.request_is_current(&asked) {
                     return;
                 }
                 this.list_options.paging.page_loading = false;
-                // Inzwischen neu gelesen, und sie endet woanders: Angehängt
-                // fehlten dazwischen Zeilen. Das Zeichnen fragt noch einmal.
+                // Read again in the meantime, and it ends elsewhere: appended,
+                // rows in between would be missing. Drawing asks again.
                 if this.list_options.paging.more_mark.as_ref() != Some(&mark) {
                     cx.notify();
                     return;
@@ -181,10 +181,10 @@ impl Mailbox {
                         this.threads.extend(new_items);
                         this.list_options.paging.more_mark = page.next_cursor;
                         this.list_options.paging.paged = true;
-                        tracing::info!(count = this.threads.len(), "Gesprächsliste geblättert");
+                        tracing::info!(count = this.threads.len(), "thread list paged");
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Nächste Seite nicht gelesen");
+                        tracing::warn!(%error, "next page not read");
                         this.list_options.paging.more_mark = None;
                         this.hint = Some(error.to_string());
                     }
@@ -194,8 +194,8 @@ impl Mailbox {
         );
     }
 
-    /// Die nächsten älteren Mails vom Server, danach die Liste neu: Eine alte
-    /// Mail kann auch zu einem Gespräch gehören, das schon dasteht.
+    /// The next older mails from the server, then the list anew: an old mail
+    /// can also belong to a thread that is already shown.
     fn fetch_older(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(core), Some(folder_id)) = (self.core.clone(), self.selected_folder.clone())
         else {
@@ -218,7 +218,7 @@ impl Mailbox {
                 match result {
                     Ok(_) => this.after_fetching(window, cx),
                     Err(error) => {
-                        tracing::warn!(%error, "Ältere Mails nicht geholt");
+                        tracing::warn!(%error, "older mails not fetched");
                         this.list_options.paging.supply = match error {
                             CoreError::Unreachable { .. } => Supply::Offline,
                             other => Supply::Error(other.to_string()),
@@ -256,7 +256,7 @@ impl Mailbox {
                         if this.threads.len() <= before {
                             this.list_options.paging.supply = Supply::OnButtonPress;
                         }
-                        // Auch Ungelesenes kann dabei sein.
+                        // There may be unread mail among them.
                         this.refresh_folders(window, cx);
                     }
                     Err(error) => {
@@ -268,7 +268,7 @@ impl Mailbox {
         );
     }
 
-    /// Die Zeile unter der letzten, so hoch wie alle anderen.
+    /// The row below the last one, as tall as all the others.
     pub(crate) fn end_row(&self, height: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
         let row = h_flex()
             .id("listenende")
@@ -306,7 +306,7 @@ impl Mailbox {
             .on_click(cx.listener(|this, _, window, cx| this.fetch_older(window, cx)))
     }
 
-    /// Unter den Chips, wenn die Liste nicht von selbst nachholt.
+    /// Below the chips, when the list does not backfill by itself.
     pub(crate) fn backfill_hint(&self, cx: &mut Context<Self>) -> AnyElement {
         let (text, label) = match &self.list_options.paging.supply {
             Supply::Running => (None, "Ältere werden geholt …"),
@@ -327,7 +327,7 @@ impl Mailbox {
     }
 }
 
-/// Was schiefging, in einer Zeile; ganz steht es im Hinweis unter dem Zeiger.
+/// What went wrong, in one line; in full it is in the tooltip under the pointer.
 fn error_text(reason: &str, cx: &App) -> Stateful<Div> {
     let text: SharedString = format!("Nicht geholt: {reason}").into();
     div()
@@ -345,7 +345,7 @@ fn error_text(reason: &str, cx: &App) -> Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
+    // See `main.rs`: `gpui_kit::*` would otherwise shadow `#[test]`.
     use core::prelude::v1::test;
 
     fn with(supply: Supply) -> Paging {
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(paging.end(true, true), Some(ListEnd::Loading));
     }
 
-    /// Sonst holte das Ende der alten, gefilterten Liste sofort nach.
+    /// Otherwise the end of the old, filtered list would backfill at once.
     #[test]
     fn nothing_starts_before_the_first_list() {
         let mut paging = Paging::default();
@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(paging.end(true, true), Some(ListEnd::Loading));
     }
 
-    /// Mit Filter oder anderer Sortierung holt die Liste nie selbst.
+    /// With a filter or another sort order the list never fetches by itself.
     #[test]
     fn without_default_nothing_stands_at_the_end() {
         for supply in [Supply::Ready, Supply::Running, Supply::Offline] {

@@ -1,11 +1,11 @@
-//! `rustymail account-password <file>`: das Passwort eines bestehenden Kontos
-//! erneuern, ohne Fenster.
+//! `rustymail konto-passwort <datei>`: renew the password of an existing
+//! account, without a window.
 //!
-//! Derselbe Weg wie „Neues Passwort“ im Formular: `Core::konto_bearbeiten`
-//! mit einem Geheimnis und sonst unveränderten Angaben. Wie bei
-//! [`account_setup`](crate::konto_einrichten) ist die Prüfung der
-//! Verbindung Pflicht: Meldet sich das Konto mit dem neuen Passwort nicht an,
-//! bleibt das alte stehen. Und auch hier steht das Passwort in keiner Ausgabe.
+//! The same way as "Neues Passwort" in the form: `Core::edit_account` with a
+//! secret and otherwise unchanged details. As with
+//! [`account_setup`](crate::account_setup), checking the connection is
+//! mandatory: if the account does not log in with the new password, the old
+//! one stays. And here too the password appears in no output.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,13 +18,13 @@ use crate::{ChannelListener, SystemKeyring, data_dir};
 
 pub(crate) const COMMAND: &str = "konto-passwort";
 
-/// Ohne `Debug`: So kann niemand das Passwort nebenbei ausgeben.
+/// Without `Debug`: that way nobody can print the password in passing.
 struct Job {
     address: String,
     password: String,
 }
 
-/// Der ganze Unterbefehl. `args` ist, was nach seinem Namen kommt.
+/// The whole subcommand. `args` is what comes after its name.
 pub(crate) fn run(
     mut args: impl Iterator<Item = std::ffi::OsString>,
     runtime: &tokio::runtime::Runtime,
@@ -33,7 +33,7 @@ pub(crate) fn run(
         eprintln!("Aufruf: rustymail {COMMAND} <datei>");
         return ExitCode::from(2);
     };
-    // Erst die Datei: Taugt sie nicht, wird die Datenbank gar nicht geöffnet.
+    // The file first: if it is no good, the database is not even opened.
     let result = read_protected(Path::new(&file))
         .and_then(|text| job_from(&text))
         .and_then(|job| {
@@ -76,7 +76,7 @@ fn job_from(text: &str) -> Result<Job, String> {
     })
 }
 
-/// Prüfen, speichern, melden. Der Fehlertext ist frei vom Passwort.
+/// Check, save, report. The error text is free of the password.
 async fn renew(core: &Core, job: &Job) -> Result<String, String> {
     set(core, job)
         .await
@@ -146,7 +146,7 @@ async fn set(core: &Core, job: &Job) -> Result<String, String> {
         secret: Some(job.password.clone()),
     };
     core.edit_account(id.clone(), change).await.map_err(text)?;
-    // Jetzt mit dem, was wirklich im Schlüsselbund steht.
+    // Now with what is really in the keyring.
     let health = core
         .check_connection(id.clone())
         .await
@@ -169,19 +169,19 @@ mod tests {
     use crate::account_setup::tests::{Disposable, PocketKeyring, core};
     use mail_core::{ConnectionSettings, MailProtocol, TlsMode};
 
-    /// Kommt sonst nirgends vor: Steht es in einer Meldung, ist es das Leck.
+    /// Appears nowhere else: if it is in a notice, that is the leak.
     const SECRET: &str = "Qx9-frisch=gesetzt";
 
     fn refusal<T>(result: Result<T, String>) -> String {
-        let reason = result.err().expect("hätte scheitern müssen");
+        let reason = result.err().expect("should have failed");
         for piece in [SECRET, "Qx9", "frisch"] {
-            assert!(!reason.contains(piece), "Passwort in der Meldung: {reason}");
+            assert!(!reason.contains(piece), "password in the notice: {reason}");
         }
         reason
     }
 
     fn job(address: &str) -> Job {
-        job_from(&format!("adresse={address}\npasswort={SECRET}\n")).expect("lesbar")
+        job_from(&format!("adresse={address}\npasswort={SECRET}\n")).expect("readable")
     }
 
     fn stock(host: &str, port: u16, username: &str, secret: &str) -> NewAccount {
@@ -230,23 +230,23 @@ mod tests {
     fn if_login_fails_the_old_password_stays() {
         let dir = Disposable::new("passwort-netz");
         let keyring_store = Arc::new(PocketKeyring::default());
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = core(&dir, keyring_store.clone());
         runtime
             .block_on(core.create_account(stock("127.0.0.1", 1, "probe", "das alte")))
-            .expect("anlegen");
-        let before = keyring_store.0.lock().expect("sperre").clone();
+            .expect("create");
+        let before = keyring_store.0.lock().expect("lock").clone();
 
         let reason = refusal(runtime.block_on(renew(&core, &job("Probe@Example.org"))));
         assert!(reason.contains("nichts geändert"), "{reason}");
-        assert_eq!(*keyring_store.0.lock().expect("sperre"), before);
+        assert_eq!(*keyring_store.0.lock().expect("lock"), before);
     }
 
     #[test]
     fn without_a_unique_password_account_nothing_changes() {
         let dir = Disposable::new("passwort-wahl");
         let keyring_store = Arc::new(PocketKeyring::default());
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = core(&dir, keyring_store.clone());
 
         let reason = refusal(runtime.block_on(renew(&core, &job("probe@example.org"))));
@@ -254,40 +254,42 @@ mod tests {
         assert!(
             runtime
                 .block_on(core.accounts())
-                .expect("Konten")
+                .expect("accounts")
                 .is_empty()
         );
 
         let mut token = stock("127.0.0.1", 1, "probe", "ein Token");
         token.connection.auth_method = AuthMethod::XOauth2;
-        runtime.block_on(core.create_account(token)).expect("eins");
-        let before = keyring_store.0.lock().expect("sperre").clone();
+        runtime.block_on(core.create_account(token)).expect("one");
+        let before = keyring_store.0.lock().expect("lock").clone();
         let reason = refusal(runtime.block_on(renew(&core, &job("probe@example.org"))));
         assert!(reason.contains("nicht mit einem Passwort"), "{reason}");
 
         runtime
             .block_on(core.create_account(stock("127.0.0.1", 1, "probe", "das alte")))
-            .expect("zwei");
+            .expect("two");
         let reason = refusal(runtime.block_on(renew(&core, &job("probe@example.org"))));
         assert!(reason.contains("mehrfach"), "{reason}");
-        assert!(before.iter().all(|(id, secret)| {
-            keyring_store.0.lock().expect("sperre").get(id) == Some(secret)
-        }));
+        assert!(
+            before.iter().all(|(id, secret)| {
+                keyring_store.0.lock().expect("lock").get(id) == Some(secret)
+            })
+        );
     }
 
-    /// Der ganze Weg gegen einen eigenen GreenMail mit dem Benutzer
-    /// `erneuert`, dessen Passwort [`SECRET`] ist. Die Ports
-    /// stehen in `RUSTYMAIL_GREENMAIL_IMAPS` und `RUSTYMAIL_GREENMAIL_SMTPS`:
-    /// Die Prüfung meldet sich auch beim Postausgang an.
+    /// The whole way against a GreenMail of its own with the user
+    /// `erneuert`, whose password is [`SECRET`]. The ports are in
+    /// `RUSTYMAIL_GREENMAIL_IMAPS` and `RUSTYMAIL_GREENMAIL_SMTPS`: the check
+    /// also logs in to the outgoing server.
     #[cfg(feature = "test-support")]
     #[test]
-    #[ignore = "braucht einen GreenMail mit dem Benutzer erneuert"]
+    #[ignore = "needs a GreenMail with the user erneuert"]
     fn the_new_password_replaces_the_old_and_nothing_else() {
         let port =
-            |name: &str| -> u16 { std::env::var(name).expect("Port").parse().expect("Zahl") };
+            |name: &str| -> u16 { std::env::var(name).expect("port").parse().expect("number") };
         let dir = Disposable::new("passwort-echt");
         let keyring_store = Arc::new(PocketKeyring::default());
-        let runtime = tokio::runtime::Runtime::new().expect("Laufzeit");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let core = core(&dir, keyring_store.clone());
         let mut draft = stock(
             "localhost",
@@ -299,20 +301,20 @@ mod tests {
         draft.connection.smtp_port = Some(port("RUSTYMAIL_GREENMAIL_SMTPS"));
         let id = runtime
             .block_on(core.create_account(draft))
-            .expect("anlegen");
+            .expect("create");
         let settings = || {
             let all = runtime
                 .block_on(core.account_settings(id.clone()))
-                .expect("Einstellungen");
+                .expect("settings");
             format!("{all:?}")
         };
         let before = settings();
         assert_ne!(
             runtime
                 .block_on(core.check_connection(id.clone()))
-                .expect("prüfbar"),
+                .expect("checkable"),
             mail_core::Health::Good,
-            "das alte Passwort darf hier nicht gelten"
+            "the old password must not work here"
         );
 
         let mut wrong = job("probe@example.org");
@@ -323,7 +325,7 @@ mod tests {
             keyring_store
                 .0
                 .lock()
-                .expect("sperre")
+                .expect("lock")
                 .values()
                 .cloned()
                 .collect()
@@ -332,9 +334,9 @@ mod tests {
 
         let notice = runtime
             .block_on(renew(&core, &job("probe@example.org")))
-            .expect("erneuert");
+            .expect("renewed");
         assert!(notice.contains("Passwort erneuert"), "{notice}");
-        assert!(!notice.contains("Qx9"), "Passwort in der Meldung");
+        assert!(!notice.contains("Qx9"), "password in the notice");
         assert_eq!(values(&keyring_store), [SECRET]);
         assert_eq!(settings(), before);
     }

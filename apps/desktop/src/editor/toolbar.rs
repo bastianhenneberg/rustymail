@@ -1,5 +1,5 @@
-//! Die Werkzeugleiste über dem Text und was sie aufklappt: Verweis,
-//! Textfarbe, Größe, Absatzart.
+//! The toolbar above the text and what it opens: link, text color, size,
+//! paragraph format.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -13,7 +13,7 @@ use super::{ComposeEvent, ComposeField};
 
 type Symbol = gpui_kit::assets::IconName;
 
-/// Was unter der Leiste aufgeklappt ist.
+/// What is open below the toolbar.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dropdown {
     Link,
@@ -22,7 +22,7 @@ pub(crate) enum Dropdown {
     Paragraph,
 }
 
-/// Eine kleine Palette, die in jedem Mailprogramm gleich aussieht.
+/// A small palette that looks the same in every mail program.
 const COLORS: [(&str, &str); 8] = [
     ("Schwarz", "#000000"),
     ("Grau", "#666666"),
@@ -81,7 +81,7 @@ impl ComposeField {
         cx.notify();
     }
 
-    /// Bild aus einer Datei.
+    /// An image from a file.
     pub(crate) fn choose_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -160,7 +160,7 @@ impl ComposeField {
             .w_full()
             .border_b_1()
             .border_color(cx.theme().border)
-            // Ein Klick auf die Leiste nimmt dem Text nicht den Fokus.
+            // A click on the toolbar does not take the focus from the text.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();

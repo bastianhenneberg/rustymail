@@ -1,48 +1,46 @@
-//! Räumt beim Start weg, was die frühere Anbindung an ein lokales nanohive
-//! hinterlassen hat (#11755).
+//! On start, clears away what the former link to a local nanohive left behind
+//! (#11755).
 //!
-//! **Stand 22.12.2026.** An diesem Tag hat Bastian entschieden: Auf
-//! Arbeitsplätzen läuft RustyMail allein, ohne lokales nanohive. Der Befehl
-//! `rustymail nanohive-set_up` ist seither weg. Was er angelegt hat, liegt
-//! auf manchen Rechnern noch: den Schlüssel `nanohive:zugang` im
-//! Schlüsselbund und die Datei `<Datenverzeichnis>/nanohive` mit dem Pfad des
-//! Sockets. Ein Zugangsschlüssel, den kein Programm mehr benutzt, soll nicht im
-//! Schlüsselbund liegen bleiben.
+//! **As of 22.12.2026.** On that day Bastian decided: on workstations RustyMail
+//! runs alone, without a local nanohive. The command `rustymail nanohive-einrichten`
+//! has been gone since. What it created is still on some machines: the key
+//! `nanohive:zugang` in the keyring and the file `<data directory>/nanohive`
+//! with the path of the socket. An access key that no program uses any more
+//! should not stay in the keyring.
 //!
-//! **Diese Datei kann weg, sobald keine Installation mehr den Stand vor dem
-//! 22.12.2026 hat.**
+//! **This file can go once no installation is still at the state before
+//! 22.12.2026.**
 //!
-//! Der Schlüsselbund wird nur gefragt, wenn die Datei da ist. Ohne sie gibt es
-//! nichts zu tun, und auf dem Mac fragt dann auch kein Dialog nach. Nichts
-//! hier bricht den Start ab: Scheitert etwas, steht es im Protokoll, und der
-//! nächste Start versucht es wieder.
+//! The keyring is only asked if the file is there. Without it there is nothing
+//! to do, and on the Mac no dialog asks either. Nothing here aborts the start:
+//! if something fails, it is in the log, and the next start tries again.
 
 use std::path::{Path, PathBuf};
 
 use mail_core::Keyring;
 
-/// Unter diesem Namen lag der Schlüssel im Tresor.
+/// The key was stored in the keyring under this name.
 const KEY_ID: &str = "nanohive:zugang";
 
 fn place_file(dir: &Path) -> PathBuf {
     dir.join("nanohive")
 }
 
-/// Erst der Schlüssel, dann die Datei: Bleibt der Schlüssel stehen, bleibt
-/// auch die Datei, und der nächste Start fragt wieder.
+/// First the key, then the file: if the key stays, the file stays too, and
+/// the next start asks again.
 pub(crate) fn clean_up(keyring_store: &dyn Keyring, dir: &Path) {
     let place = place_file(dir);
     if std::fs::symlink_metadata(&place).is_err() {
         return;
     }
     if let Err(error) = keyring_store.delete(KEY_ID.to_owned()) {
-        tracing::warn!(%error, "Alter nanohive-Schlüssel nicht gelöscht, nächster Start versucht es wieder");
+        tracing::warn!(%error, "old nanohive key not deleted, next start tries again");
         return;
     }
     match std::fs::remove_file(&place) {
-        Ok(()) => tracing::info!("Reste der alten nanohive-Anbindung entfernt"),
+        Ok(()) => tracing::info!("leftovers of the old nanohive link removed"),
         Err(error) => {
-            tracing::warn!(%error, file = %place.display(), "Alte nanohive-Datei nicht gelöscht")
+            tracing::warn!(%error, file = %place.display(), "old nanohive file not deleted")
         }
     }
 }
@@ -52,7 +50,7 @@ mod tests {
     use super::*;
     use crate::account_setup::tests::{Disposable, PocketKeyring};
 
-    /// Was sonst im Datenverzeichnis und im Schlüsselbund liegt.
+    /// What else is in the data directory and the keyring.
     const ACCOUNT: &str = "konto:1:imap";
 
     fn old_state(name: &str) -> (Disposable, PocketKeyring) {
@@ -60,12 +58,13 @@ mod tests {
         let keyring_store = PocketKeyring::default();
         keyring_store
             .write(KEY_ID.to_owned(), "nh_nur-ein-test".to_owned())
-            .expect("Tresor");
+            .expect("keyring");
         keyring_store
             .write(ACCOUNT.to_owned(), "geheim".to_owned())
-            .expect("Tresor");
-        std::fs::write(place_file(&dir.0), "/run/nanohive-app/nanohive.sock\n").expect("Ort");
-        std::fs::write(dir.0.join("mail.db"), "Mails").expect("Mails");
+            .expect("keyring");
+        std::fs::write(place_file(&dir.0), "/run/nanohive-app/nanohive.sock\n")
+            .expect("place file");
+        std::fs::write(dir.0.join("mail.db"), "Mails").expect("mails");
         (dir, keyring_store)
     }
 
@@ -85,7 +84,7 @@ mod tests {
             "Mails"
         );
 
-        // Beim nächsten Start: nichts mehr da, nichts passiert.
+        // On the next start: nothing left, nothing happens.
         clean_up(&keyring_store, &dir.0);
         assert_eq!(
             keyring_store.read(ACCOUNT.to_owned()).unwrap().as_deref(),
@@ -93,15 +92,15 @@ mod tests {
         );
     }
 
-    /// Ohne Datei bleibt der Schlüsselbund ungefragt.
+    /// Without the file the keyring is not asked.
     #[test]
     fn without_file_no_reach_into_the_keyring() {
         let (dir, keyring_store) = old_state("ohne-datei");
-        std::fs::remove_file(place_file(&dir.0)).expect("weg");
+        std::fs::remove_file(place_file(&dir.0)).expect("remove");
         clean_up(&Plain(keyring_store), &dir.0);
     }
 
-    /// Ein Schlüsselbund, der nichts löschen lässt (gesperrt, abgelehnt).
+    /// A keyring that lets nothing be deleted (locked, refused).
     struct Plain(PocketKeyring);
 
     impl Keyring for Plain {
@@ -112,11 +111,11 @@ mod tests {
             self.0.write(id, secret)
         }
         fn delete(&self, _: String) -> mail_core::Result<()> {
-            panic!("Der Schlüsselbund wurde gefragt");
+            panic!("the keyring was asked");
         }
     }
 
-    /// Verweigert der Schlüsselbund, bleibt die Datei, und der Start geht weiter.
+    /// If the keyring refuses, the file stays and the start goes on.
     #[test]
     fn if_the_keyring_refuses_the_file_stays() {
         struct Blocked(PocketKeyring);

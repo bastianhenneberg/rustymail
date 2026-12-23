@@ -5,7 +5,7 @@
 //!   selects or deselects the row, like Ctrl-click; a click elsewhere opens
 //!   the conversation as before.
 //! - **Selection bar:** While something is selected it takes the place of
-//!   the list header: close, „N ausgewählt“, then every action for all of
+//!   the list header: close, "N ausgewählt", then every action for all of
 //!   them at once: archive, delete, move, spam, read/unread, flag, snooze.
 //! - **Toolbar:** The toolbar above an open conversation acts on the whole
 //!   selection when the open conversation belongs to it, the same rule as
@@ -13,9 +13,9 @@
 //! - **Keys:** Delete moves the selection (or the open conversation) to the
 //!   trash, Ctrl+A selects the whole list.
 //! - **Errors:** Moving goes through the core in one call with one receipt,
-//!   so „Rückgängig“ brings all of them back. Read and flag go thread by
+//!   so "Rückgängig" brings all of them back. Read and flag go thread by
 //!   thread; a failure in one does not stop the others, and the app says
-//!   „N von M …“ at the end.
+//!   "N von M …" at the end.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::DropdownMenu;
@@ -83,7 +83,7 @@ impl BatchOutcome {
     }
 
     /// The notice for the user, `None` when all went through. A single
-    /// conversation just gets its reason; several get „2 von 3 …“.
+    /// conversation just gets its reason; several get "2 von 3 …".
     pub(crate) fn notice(&self, what: &str) -> Option<String> {
         let reason = self.first_error.as_deref()?;
         Some(if self.total == 1 {
@@ -95,8 +95,8 @@ impl BatchOutcome {
 }
 
 /// The text after a move when the core found fewer conversations than were
-/// asked for (the others were gone already): „3 archiviert“ becomes
-/// „2 von 3 archiviert“. Unchanged when all were moved.
+/// asked for (the others were gone already): "3 archiviert" becomes
+/// "2 von 3 archiviert". Unchanged when all were moved.
 pub(crate) fn partial_text(text: &str, moved: usize, requested: usize) -> String {
     if moved >= requested {
         return text.to_owned();
@@ -453,7 +453,7 @@ mod tests {
         );
     }
 
-    /// One conversation: just the reason, no „0 von 1“.
+    /// One conversation: just the reason, no "0 von 1".
     #[test]
     fn single_failure_is_just_the_reason() {
         let outcome = BatchOutcome::from_results([Err("nicht erreichbar".to_owned())]);
@@ -463,7 +463,7 @@ mod tests {
         );
     }
 
-    /// Fewer moved than asked for: „2 von 3 …“.
+    /// Fewer moved than asked for: "2 von 3 …".
     #[test]
     fn partial_move_counts_moved_and_requested() {
         assert_eq!(partial_text("3 archiviert", 2, 3), "2 von 3 archiviert");

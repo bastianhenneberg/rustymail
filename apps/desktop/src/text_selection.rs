@@ -1,19 +1,19 @@
-//! Markieren, Kopieren und der Mauszeiger in der Originalansicht (Ideen
-//! #733 und #734).
+//! Selecting, copying and the mouse pointer in the original view (ideas
+//! #733 and #734).
 //!
-//! Die Originalansicht ist ein Bild in Kacheln; was dort Text ist, weiss nur
-//! der Zeichner-Faden (Blitz). Maustaste, Ziehen und Überfahren gehen deshalb
-//! als Punkte in Dokument-Koordinaten an ihn, er setzt die Auswahl und
-//! rastert die betroffenen Kacheln neu. Die schlichte Ansicht markiert über
-//! die fensterweite Auswahl von gpui-base (`selectable_text.rs`); beide schliessen
-//! sich aus — wer in der einen beginnt, hebt die andere auf.
+//! The original view is an image in tiles; only the renderer thread (Blitz)
+//! knows what is text there. Mouse button, dragging and hovering therefore go
+//! to it as points in document coordinates; it sets the selection and
+//! rasterizes the affected tiles again. The plain view selects through the
+//! window-wide selection of gpui-base (`selectable_text.rs`); the two exclude
+//! each other: starting in one clears the other.
 
 use gpui_kit::base::TextSelection;
 use gpui_kit::*;
 
 use crate::{Mailbox, tile_image};
 
-/// Ein Druck auf die Maustaste in einer Originalansicht, solange er hält.
+/// A press of the mouse button in an original view, while it lasts.
 pub(crate) struct Drag {
     pub message_id: String,
     pub begin: Point<Pixels>,
@@ -21,13 +21,13 @@ pub(crate) struct Drag {
     pub moved: bool,
 }
 
-/// Ab so viel Bewegung ist ein Druck kein Klick mehr, sondern ein Ziehen.
+/// From this much movement on, a press is no longer a click but a drag.
 const DRAG_THRESHOLD: f32 = 3.0;
 
 impl Mailbox {
-    /// Eine Fensterstelle in Punkten relativ zur Darstellung der Nachricht,
-    /// auf die Fläche begrenzt — beim Ziehen über den Rand hinaus zählt die
-    /// nächste Stelle am Rand.
+    /// A window position in points relative to the rendered message, clamped
+    /// to the surface: when dragging past the edge, the nearest position on
+    /// the edge counts.
     fn position_in_original(
         &self,
         message_id: &str,
@@ -35,8 +35,8 @@ impl Mailbox {
     ) -> Option<(f32, f32)> {
         let original = self.originals.get(message_id)?;
         let surface = original.surface.get();
-        // Rollt die Mail waagerecht, ist sie breiter als die Fläche, und der
-        // gerollte Teil liegt links ausserhalb.
+        // If the mail scrolls horizontally, it is wider than the surface, and
+        // the scrolled part lies outside on the left.
         let width = original
             .drawn
             .as_ref()
@@ -52,7 +52,7 @@ impl Mailbox {
         Some((x, y))
     }
 
-    /// Liegt eine Fensterstelle in irgendeiner Originalansicht?
+    /// Is a window position inside any original view?
     pub(crate) fn in_an_original(&self, position: Point<Pixels>) -> bool {
         self.originals
             .values()
@@ -69,7 +69,7 @@ impl Mailbox {
         let Some((x, y)) = self.position_in_original(&message_id, event.position) else {
             return;
         };
-        // Tastatur zu uns: Strg+C soll hier ankommen.
+        // Keyboard to us: Ctrl+C should arrive here.
         window.focus(&self.focus_handle, cx);
         TextSelection::clear(window, cx);
         self.clear_original_selection(Some(&message_id), window, cx);
@@ -87,9 +87,9 @@ impl Mailbox {
         self.refresh_selection(message_id, receiving, window, cx);
     }
 
-    /// Die Maus bewegt sich irgendwo im Fenster. Mit gedrückter Taste aus
-    /// dieser Nachricht heraus: Auswahl erweitern. Sonst, über der Fläche:
-    /// fragen, was darunter liegt (Zeiger und Linkziel).
+    /// The mouse moves somewhere in the window. With the button held, started
+    /// in this message: extend the selection. Otherwise, over the surface:
+    /// ask what lies below (pointer and link target).
     pub(crate) fn original_mouse_moved(
         &mut self,
         message_id: String,
@@ -125,7 +125,7 @@ impl Mailbox {
             return;
         };
         if !original.surface.get().contains(&event.position) {
-            // Hinaus: Was hier galt, gilt nicht mehr.
+            // Out: what applied here no longer applies.
             if original.pointer != mail_html::HitTarget::default() {
                 self.set_pointer(&message_id, mail_html::HitTarget::default(), cx);
             }
@@ -136,7 +136,7 @@ impl Mailbox {
         };
         let receiving = self.painter.hit_target(message_id.clone(), x, y);
         cx.spawn_in(window, async move |this, cx| {
-            // Abgebrochen: eine neuere Frage hat diese überholt.
+            // Cancelled: a newer question has overtaken this one.
             let Ok(place) = receiving.await else {
                 return;
             };
@@ -171,8 +171,8 @@ impl Mailbox {
         cx.notify();
     }
 
-    /// Maustaste los. Ohne Ziehen und als einfacher Klick: ein Verweis an
-    /// der Stelle geht wie in der schlichten Ansicht über die Rückfrage.
+    /// Mouse button released. Without dragging and as a single click: a link
+    /// at the position goes through the prompt, as in the plain view.
     pub(crate) fn original_mouse_up(
         &mut self,
         message_id: String,
@@ -207,7 +207,7 @@ impl Mailbox {
         .detach();
     }
 
-    /// Die neu gerasterten Kacheln einsetzen, sobald sie da sind.
+    /// Put in the newly rasterized tiles as soon as they are there.
     fn refresh_selection(
         &mut self,
         message_id: String,
@@ -247,9 +247,9 @@ impl Mailbox {
                     return;
                 };
                 for (top, image) in tiles {
-                    // Nur eine Kachel mit derselben Oberkante ersetzen: Ist
-                    // inzwischen in anderer Breite neu gezeichnet worden,
-                    // passt die Auffrischung nicht mehr.
+                    // Only replace a tile with the same top edge: if it has
+                    // been redrawn at another width in the meantime, the
+                    // refresh no longer fits.
                     match drawn
                         .tiles
                         .iter_mut()
@@ -269,7 +269,7 @@ impl Mailbox {
         .detach();
     }
 
-    /// Markierungen in Originalansichten aufheben, ausser in einer.
+    /// Clear selections in original views, except in one.
     pub(crate) fn clear_original_selection(
         &mut self,
         except: Option<&str>,
@@ -288,8 +288,8 @@ impl Mailbox {
         self.refresh_selection(message_id, receiving, window, cx);
     }
 
-    /// Strg+C oder „Kopieren“ im Kontextmenü: der markierte Text der
-    /// schlichten Ansicht, sonst der einer Originalansicht.
+    /// Ctrl+C or "Kopieren" in the context menu: the selected text of the
+    /// plain view, otherwise that of an original view.
     pub(crate) fn copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = TextSelection::selected_text(window, cx);
         if !text.trim().is_empty() {
@@ -308,9 +308,9 @@ impl Mailbox {
         .detach();
     }
 
-    /// Die Kopier-Aktion: Liegt die Auswahl in einer Originalansicht, ist
-    /// sie unsere. Sonst geht sie weiter an die Wurzel, die die
-    /// fensterweite Auswahl kopiert.
+    /// The copy action: if the selection is in an original view, it is ours.
+    /// Otherwise it goes on to the root, which copies the window-wide
+    /// selection.
     pub(crate) fn copy_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selection_original.is_some() && !TextSelection::has_selection(window, cx) {
             self.copy(window, cx);
