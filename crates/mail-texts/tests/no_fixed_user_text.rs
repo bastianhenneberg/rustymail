@@ -21,19 +21,21 @@
 use std::path::{Path, PathBuf};
 
 /// Checked: no user text may be a literal here.
-const CONVERTED: &[&str] = &["crates/mail-core/src"];
+const CONVERTED: &[&str] = &[
+    "crates/mail-core/src",
+    "crates/mail-proto/src",
+    "crates/mail-ai/src",
+    "crates/mail-assistant/src",
+    "crates/mail-html/src",
+    "crates/mail-sync/src",
+    "crates/mail-store/src",
+];
 
 /// Not converted yet, with the step that converts it.
 const PENDING: &[(&str, &str)] = &[
     ("apps/desktop/src", "I2"),
     ("apps/android/app/src/main", "I3"),
     ("apps/ios/RustyMail", "I4"),
-    ("crates/mail-proto/src", "I5"),
-    ("crates/mail-ai/src", "I5"),
-    ("crates/mail-assistant/src", "I5"),
-    ("crates/mail-html/src", "I5"),
-    ("crates/mail-sync/src", "I5"),
-    ("crates/mail-store/src", "I5"),
 ];
 
 /// Fewer files than this means the walk has broken (an empty walk finds
