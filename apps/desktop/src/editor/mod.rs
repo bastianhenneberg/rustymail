@@ -14,6 +14,7 @@
 //! Zeile genau einem Block des Dokuments entspricht.
 
 mod ablage;
+mod boundary;
 mod flaeche;
 mod leiste;
 
@@ -349,6 +350,10 @@ pub(crate) struct Schreibfeld {
     pub(crate) ausklapp: Option<Ausklapp>,
     /// The second toolbar row ("Aa"): the formats one needs now and then.
     pub(crate) more_formats: bool,
+    /// Shown at the quote boundary: the signature in the compose form.
+    boundary_slot: Option<AnyView>,
+    /// The quote below the boundary is folded away.
+    quote_folded: bool,
     verweisfeld: Entity<InputState>,
     _abos: Vec<Subscription>,
 }
@@ -388,6 +393,8 @@ impl Schreibfeld {
             platzhalter: "Nachricht".into(),
             ausklapp: None,
             more_formats: false,
+            boundary_slot: None,
+            quote_folded: false,
             verweisfeld,
             _abos: abos,
         };
@@ -543,6 +550,7 @@ impl Schreibfeld {
     fn auswahl_setzen(&mut self, anker: Stelle, kopf: Stelle, cx: &mut Context<Self>) {
         self.anker = begrenzen(&self.dokument, anker);
         self.kopf = begrenzen(&self.dokument, kopf);
+        self.unfold_for(self.anker.block.max(self.kopf.block));
         self.tipp = None;
         self.markiert = None;
         self.zeigen = true;
@@ -1626,15 +1634,17 @@ impl Render for Schreibfeld {
             self.zeichnen_seit = Some(Instant::now());
         }
         let zeilen = self.zeilen(window, cx);
+        // Own text, signature, quote: the order of the sent mail (#11800).
+        let (kinder, extra) = self.arrange(zeilen, cx);
         let geometrie = self.geometrie.clone();
         let spalte = v_flex()
             .w_full()
             .gap(px(2.0))
             .text_size(px(NORMAL))
             .on_children_prepainted(move |grenzen, _, _| {
-                geometrie.borrow_mut().zeilen = grenzen;
+                geometrie.borrow_mut().zeilen = boundary::rows_only(grenzen, &extra);
             })
-            .children(zeilen);
+            .children(kinder);
         let kontext = if self.ausklapp.is_some() {
             "Schreibrahmen Ausklapp"
         } else {

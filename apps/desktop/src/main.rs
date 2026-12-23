@@ -1024,6 +1024,7 @@ impl Schreibmaske {
                     .default_value(wert)
             })
         };
+        let art = inhalt.art;
         let show_cc = !inhalt.kopie.is_empty();
         let show_bcc = !inhalt.blindkopie.is_empty();
         let mit_signatur = inhalt.mit_signatur;
@@ -1039,6 +1040,16 @@ impl Schreibmaske {
             .dokument
             .unwrap_or_else(|| mail_core::Schreibdokument::aus_klartext(&inhalt.text));
         let text = cx.new(|cx| editor::Schreibfeld::new(dokument, bilder, nur_text, window, cx));
+        // The signature stands where it goes out: between the own text and
+        // the quote (#11800). A reply opens with the quote folded, as in
+        // Gmail; a forward shows what it forwards.
+        let postfach = cx.entity();
+        let platz = cx.new(|cx| signatur::SignaturePlace::new(postfach, cx));
+        let falten = matches!(art, Schreibart::Antworten | Schreibart::AllenAntworten);
+        text.update(cx, |feld, cx| {
+            feld.set_boundary_slot(Some(platz.into()), cx);
+            feld.fold_quote(falten, cx);
+        });
         if text_zuerst {
             let fokus = text.read(cx).focus_handle(cx);
             window.focus(&fokus, cx);
@@ -5896,7 +5907,6 @@ impl Postfach {
                 .px_6()
                 .py_4()
                 .child(self.schreibfeld_in_maske(maske, cx))
-                .children(self.signatur_in_maske(cx))
                 .children(self.hinweis.clone().map(|hinweis| leise(hinweis, cx))),
         );
 
