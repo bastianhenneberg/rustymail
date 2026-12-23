@@ -106,7 +106,11 @@ impl Element for Flaeche {
                 versatz.y = versatz.y.min(px(0.0)).max(-scroll.max_offset().y);
                 if versatz != scroll.offset() {
                     scroll.set_offset(versatz);
-                    window.refresh();
+                    // Not `window.refresh()`: it does nothing while the window
+                    // draws, and this is the middle of drawing. The new offset
+                    // then only showed with the next input, one step behind
+                    // the caret (#1978). This asks for the next frame.
+                    window.request_animation_frame();
                 }
             }
         }
