@@ -56,11 +56,24 @@ fn folder(path: &str, role: Option<&str>) -> mail_proto::Folder {
 }
 
 /// Knows only its folders. The bodies are already in the store.
-struct FolderServer(Vec<mail_proto::Folder>);
+struct FolderServer {
+    folders: Vec<mail_proto::Folder>,
+    /// A move finds no server; otherwise it panics.
+    unreachable: bool,
+}
+
+impl FolderServer {
+    fn new(folders: Vec<mail_proto::Folder>) -> Self {
+        Self {
+            folders,
+            unreachable: false,
+        }
+    }
+}
 
 impl Default for FolderServer {
     fn default() -> Self {
-        Self(vec![
+        Self::new(vec![
             folder("INBOX", None),
             folder("Rechnungen", None),
             folder("Privat", None),
@@ -74,7 +87,7 @@ impl Default for FolderServer {
 #[async_trait::async_trait]
 impl mail_proto::AccountBackend for FolderServer {
     async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
-        Ok(self.0.clone())
+        Ok(self.folders.clone())
     }
     async fn headers(
         &self,
@@ -97,6 +110,9 @@ impl mail_proto::AccountBackend for FolderServer {
         Ok(())
     }
     async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
+        if self.unreachable {
+            return Err(mail_proto::ProtocolError::Unreachable("Test".into()));
+        }
         panic!("the assistant moves nothing");
     }
     async fn append(
@@ -367,7 +383,7 @@ impl Setup {
         self.core
             .saved_backends()
             .expect("connections")
-            .insert(self.account.clone(), Arc::new(FolderServer(folders)));
+            .insert(self.account.clone(), Arc::new(FolderServer::new(folders)));
     }
 
     async fn suggest_folder(&self) -> Result<Option<FolderSuggestion>, AssistantError> {
@@ -629,9 +645,16 @@ async fn a_folder_suggestion_moves_nothing() {
     };
     assert_eq!(state(), (1, 0, 0));
 
-    // The counter-check: a move would show. Without a server, so that the job
-    // stays in the queue.
-    setup.core.saved_backends().unwrap().clear();
+    // The counter-check: a move would show. The server cannot be reached, so
+    // that the job stays in the queue. Not by taking the connection away: the
+    // core would build a new one, to a real address.
+    setup.core.saved_backends().unwrap().insert(
+        setup.account.clone(),
+        Arc::new(FolderServer {
+            unreachable: true,
+            ..FolderServer::default()
+        }),
+    );
     setup
         .core
         .move_threads(setup.inbox.clone(), vec![THREAD.into()], target.clone())
