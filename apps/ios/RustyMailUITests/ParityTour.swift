@@ -165,8 +165,9 @@ final class ParityTour: XCTestCase {
         let account = app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS %@", Self.account.adresse)).firstMatch
         warten(account, 10, "Das Konto")
         account.tap()
-        warten(app.descendants(matching: .any)["signaturArt"].firstMatch, 10, "Die Art der Signatur")
-        for _ in 0..<2 { app.collectionViews.firstMatch.swipeUp() }
+        let kind = app.descendants(matching: .any)["signaturArt"].firstMatch
+        warten(kind, 10, "Die Art der Signatur")
+        reveal(kind, app)
         sleep(1)
         picture("107-signatur-art", app)
         back(app)

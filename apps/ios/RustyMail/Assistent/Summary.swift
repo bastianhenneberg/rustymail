@@ -175,6 +175,8 @@ struct SummaryCard: View {
                 closeButton
             }
         }
+        // A container of its own, so the button inside keeps its identifier.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("zusammenfassungHinweis")
     }
 
