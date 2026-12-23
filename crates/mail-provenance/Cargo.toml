@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# Keine Abhängigkeiten, und das soll so bleiben: nanohive-mail holt diese
-# Kiste aus unserem Repo, und die Regel soll überall gleich bauen.
+# No dependencies, and it should stay that way: nanohive-mail takes this
+# crate from our repository, and the rule should build the same everywhere.
 [dependencies]

@@ -1,36 +1,36 @@
-//! Absenderprüfung: Was eine Mail über ihre Herkunft beweisen kann.
+//! Sender verification: what a mail can prove about where it comes from.
 //!
-//! `trust.rs` ist wortgleich `src/trust.rs` aus nanohive-mail, Stand `3fee141`
-//! (dort MIT oder Apache-2.0, hier MIT). Die Regel wurde dort mehrmals umgangen
-//! und nachgebessert; eine zweite Fassung liefe auseinander. Deshalb hier
-//! unverändert und englisch, und Änderungen nur zusammen mit neuen Tests.
-//! Nur hier steht `stalwart.rs`: der Beweis aus den Zeilen von Stalwart, für
-//! Aufrufer, die diesen Schreiber ausdrücklich nennen. Er liest die Zeilen
-//! selbst und strenger; beide Fassungen hält [`Headers`] nebeneinander.
+//! `trust.rs` is word for word `src/trust.rs` from nanohive-mail, state `3fee141`
+//! (MIT or Apache-2.0 there, MIT here). The rule was bypassed and patched there
+//! several times; a second version would drift apart. So it stays unchanged
+//! here, and changes only come together with new tests.
+//! `stalwart.rs` exists only here: the proof from the lines Stalwart
+//! writes, for callers that name this writer explicitly. It reads the lines
+//! itself and more strictly; [`Headers`] keeps both readings side by side.
 //!
-//! **Nicht mit `mail_core::bilderfreigabe` zusammenlegen.** Dort lädt bei einem
-//! Irrtum ein Zählpixel, hier läse ein Fremder mit. Deshalb genügt hier kein
-//! `dkim=pass`, ein fehlender Kopf beweist nichts, und der Name des eigenen
-//! Servers (`receiver`) ist Pflicht.
+//! **Do not merge with `mail_core::bilderfreigabe`.** There, a mistake loads a
+//! tracking pixel; here, a stranger would read along. That is why `dkim=pass`
+//! is not enough here, a missing header proves nothing, and the name of the own
+//! server (`receiver`) is required.
 
 mod stalwart;
 mod trust;
 
-pub use stalwart::Schreiber;
+pub use stalwart::Writer;
 
-/// Die Kopfzeilen einer Mail. Alles aus `trust.rs` gilt unverändert, dazu
-/// kommt [`Headers::prove_by`].
+/// The header of a mail. Everything from `trust.rs` applies unchanged, plus
+/// [`Headers::prove_by`].
 pub struct Headers {
-    gelesen: trust::Headers,
-    /// `None`, wenn die Zeilen des Servers nicht streng zu lesen waren.
-    streng: Option<stalwart::Felder>,
+    parsed: trust::Headers,
+    /// `None` if the server's lines could not be read strictly.
+    strict: Option<stalwart::Fields>,
 }
 
 impl Headers {
     pub fn of(raw: &[u8]) -> Self {
         Self {
-            gelesen: trust::Headers::of(raw),
-            streng: stalwart::felder(raw),
+            parsed: trust::Headers::of(raw),
+            strict: stalwart::fields(raw),
         }
     }
 }
@@ -39,6 +39,6 @@ impl std::ops::Deref for Headers {
     type Target = trust::Headers;
 
     fn deref(&self) -> &trust::Headers {
-        &self.gelesen
+        &self.parsed
     }
 }

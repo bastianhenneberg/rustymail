@@ -1,9 +1,9 @@
-# Prüfkiste für mail-provenance: Gegenleser, Property-Tests und Fuzz-Ziele.
-# Eigener Workspace, damit weder `cargo test --workspace` noch mail-provenance
-# selbst proptest oder libfuzzer kennen.
+# Test crate for mail-provenance: cross reader, property tests and fuzz targets.
+# Its own workspace, so that neither `cargo test --workspace` nor
+# mail-provenance itself know proptest or libfuzzer.
 #
 #   cargo test --manifest-path crates/mail-provenance/fuzz/Cargo.toml
-#   cd crates/mail-provenance && RUSTC_BOOTSTRAP=1 cargo fuzz run gegenleser
+#   cd crates/mail-provenance && RUSTC_BOOTSTRAP=1 cargo fuzz run cross_reader
 [package]
 name = "mail-provenance-fuzz"
 version = "0.0.0"
@@ -24,15 +24,15 @@ mail-provenance = { path = ".." }
 proptest = "1"
 
 [[bin]]
-name = "gegenleser"
-path = "fuzz_targets/gegenleser.rs"
+name = "cross_reader"
+path = "fuzz_targets/cross_reader.rs"
 test = false
 doc = false
 bench = false
 
 [[bin]]
-name = "absenderteil"
-path = "fuzz_targets/absenderteil.rs"
+name = "sender_part"
+path = "fuzz_targets/sender_part.rs"
 test = false
 doc = false
 bench = false

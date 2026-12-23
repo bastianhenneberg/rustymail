@@ -1,137 +1,137 @@
-//! Der Beweis aus den Zeilen von Stalwart.
+//! The proof from the lines Stalwart writes.
 //!
-//! Stalwart schreibt `dmarc` als letztes Ergebnis, hinter Werte, die der
-//! Absender wählt, und die ganze Zeile **unter** sein eigenes `Received`.
-//! `prove` in `trust.rs` lässt beides nicht gelten, und das bleibt so: Es gibt
-//! Server, die solche Werte roh abschreiben. Hier gilt nur die Form, die
-//! Stalwart 1.2.4 nachweislich schreibt (gemessen am 21.12.2026, `proben/`):
+//! Stalwart writes `dmarc` as the last result, after values the sender
+//! chooses, and the whole line **below** its own `Received`. `prove` in
+//! `trust.rs` accepts neither, and that stays so: there are servers that copy
+//! such values raw. Here only the form counts that Stalwart 1.2.4 is shown to
+//! write (measured on 21.12.2026, `samples/`):
 //!
-//! - In HELO, Domains und Selektoren fehlen `( ) ; = " \`, Leerzeichen und
-//!   Steuerzeichen. MAIL FROM und `header.i` stehen sonst in
-//!   Anführungszeichen, mit `\` vor `"` und `\`.
-//! - Über Port 25 stehen oben genau: `Delivered-To`, `X-Spam-Status`,
+//! - HELO, domains and selectors contain none of `( ) ; = " \`, spaces or
+//!   control characters. MAIL FROM and `header.i` are otherwise quoted, with
+//!   `\` before `"` and `\`.
+//! - Over port 25 exactly these stand on top: `Delivered-To`, `X-Spam-Status`,
 //!   `Received`, `Authentication-Results`, `Received-SPF`.
 //!
-//! Jede Abweichung heißt: kein Beweis. Gelesen wird Zeichen für Zeichen nach
-//! RFC 8601, Abschnitt 2.2, nie nach Teilstrings gesucht. Schon die Zeilen
-//! liest [`felder`] selbst: `trust::Headers::of` übergeht, was kein Feld ist,
-//! und gleicht fremde Zeichen an.
+//! Every deviation means: no proof. Reading goes character by character
+//! following RFC 8601, section 2.2, never by searching for substrings. Even the
+//! lines are read by [`fields`] itself: `trust::Headers::of` skips what is not a
+//! field and normalizes foreign characters.
 //!
-//! **Voraussetzungen am Server kann keine Mail zeigen** (alle im README unter
-//! `--empfangsserver`). Die wichtigsten:
+//! **No mail can show the server's preconditions** (all in nanohive-mail's
+//! README under its option `--empfangsserver`). The most important ones:
 //!
-//! 1. Der Server schreibt `Authentication-Results` und `Received-SPF` auf jedem
-//!    Port, der Fremde annimmt (Vorgabe: nur Port 25). Sonst rücken die Zeilen
-//!    des Absenders an deren Stelle.
-//! 2. **Jede Domain mit Konten auf dem Server signiert mit DKIM.** Bei
-//!    angemeldeten Absendern (465, 587, JMAP) schreibt Stalwart in der Vorgabe
-//!    weder `Received` noch Ergebnisse; wer ein Konto hat, kann beide selbst
-//!    mitbringen. Nur die `DKIM-Signature`, die der Server darübersetzt,
-//!    verrät es. Der Absender kann sie nicht verhindern: Ihr Fehlen hängt nur
-//!    an der Domain und ihrem Schlüssel (`proben-dkim/`).
+//! 1. The server writes `Authentication-Results` and `Received-SPF` on every
+//!    port that accepts strangers (default: only port 25). Otherwise the
+//!    sender's lines move into their place.
+//! 2. **Every domain with accounts on the server signs with DKIM.** For
+//!    authenticated senders (465, 587, JMAP) Stalwart by default writes
+//!    neither `Received` nor results; whoever has an account can bring both
+//!    along. Only the `DKIM-Signature` the server puts above gives it away. The
+//!    sender cannot prevent it: whether it is missing depends only on the
+//!    domain and its key (`samples-dkim/`).
 //!
-//! **Das Restrisiko:** Hat eine Domain keinen aktiven Schlüssel (nie angelegt,
-//! gelöscht, stillgelegt), kann jedes ihrer Konten sich als beliebiger Absender
-//! ausgeben, und keine Mail zeigt das. Wer eine Domain anlegt oder Schlüssel
-//! wechselt, muss es prüfen. Schriebe der Server sein `Received` auch bei
-//! angemeldeten Absendern (`addReceivedHeader`), entfiele das Risiko
-//! (`proben-angemeldet/`); so ist er nicht eingestellt.
+//! **The remaining risk:** if a domain has no active key (never created,
+//! deleted, disabled), each of its accounts can pose as any sender, and no mail
+//! shows it. Whoever creates a domain or rotates keys must check this. If the
+//! server wrote its `Received` for authenticated senders too
+//! (`addReceivedHeader`), the risk would go away (`samples-authenticated/`); it
+//! is not configured that way.
 
 use crate::{Headers, trust};
 
-/// Was Stalwart bei der Zustellung über das eigene `Received` setzt. Steht
-/// dort etwas anderes, kam die Mail nicht über Port 25 herein: `Return-Path`
-/// und `DKIM-Signature` gehören zu angemeldeten Absendern.
-const UEBER_RECEIVED: [&str; 3] = ["delivered-to", "x-original-to", "x-spam-status"];
+/// What Stalwart puts above its own `Received` on delivery. If something else
+/// stands there, the mail did not come in over port 25: `Return-Path` and
+/// `DKIM-Signature` belong to authenticated senders.
+const ABOVE_RECEIVED: [&str; 3] = ["delivered-to", "x-original-to", "x-spam-status"];
 
-/// Ein Server, dessen `Authentication-Results` gemessen sind.
+/// A server whose `Authentication-Results` have been measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Schreiber {
+pub enum Writer {
     Stalwart,
 }
 
-impl Schreiber {
-    /// Der Schreiber mit diesem Namen, wie ihn eine Einstellung nennt.
-    pub fn aus_name(name: &str) -> Option<Self> {
+impl Writer {
+    /// The writer with this name, as a setting names it.
+    pub fn from_name(name: &str) -> Option<Self> {
         (name == "stalwart").then_some(Self::Stalwart)
     }
 }
 
-/// Name in Kleinbuchstaben und Wert auf einer Zeile, das oberste Feld zuerst.
-pub(crate) type Felder = Vec<(String, String)>;
+/// Name in lower case and value on one line, the topmost field first.
+pub(crate) type Fields = Vec<(String, String)>;
 
-/// Die Felder von oben bis zum ersten `Received-SPF`; darunter schreibt der
-/// Absender. `None`, sobald bis dahin etwas nicht nach RFC 5322, Abschnitt 2.2,
-/// dasteht: Bytes, die kein UTF-8 sind, eine Zeile, die weder Feld noch
-/// Fortsetzung ist, oder ein Feldname, der nicht aus sichtbarem ASCII besteht.
-/// Leerraum sind nur Leerzeichen und Tab, alles andere gehört zum Wert.
-pub(crate) fn felder(roh: &[u8]) -> Option<Felder> {
-    const LEERRAUM: [char; 2] = [' ', '\t'];
-    let mut felder = Felder::new();
-    for zeile in roh.split(|byte| *byte == b'\n') {
-        let zeile = std::str::from_utf8(zeile.strip_suffix(b"\r").unwrap_or(zeile)).ok()?;
-        if zeile.is_empty() {
+/// The fields from the top down to the first `Received-SPF`; below it, the
+/// sender writes. `None` as soon as something up to there does not follow RFC
+/// 5322, section 2.2: bytes that are not UTF-8, a line that is neither field
+/// nor continuation, or a field name not made of visible ASCII. Whitespace is
+/// only space and tab, everything else belongs to the value.
+pub(crate) fn fields(raw: &[u8]) -> Option<Fields> {
+    const WHITESPACE: [char; 2] = [' ', '\t'];
+    let mut fields = Fields::new();
+    for line in raw.split(|byte| *byte == b'\n') {
+        let line = std::str::from_utf8(line.strip_suffix(b"\r").unwrap_or(line)).ok()?;
+        if line.is_empty() {
             break;
         }
-        if zeile.starts_with(LEERRAUM) {
-            let (_, wert) = felder.last_mut()?;
-            wert.push(' ');
-            wert.push_str(zeile.trim_matches(LEERRAUM));
+        if line.starts_with(WHITESPACE) {
+            let (_, value) = fields.last_mut()?;
+            value.push(' ');
+            value.push_str(line.trim_matches(WHITESPACE));
             continue;
         }
-        let (name, wert) = zeile.split_once(':')?;
+        let (name, value) = line.split_once(':')?;
         if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_graphic()) {
             return None;
         }
         let name = name.to_ascii_lowercase();
-        let zuletzt = name == "received-spf";
-        felder.push((name, wert.trim_matches(LEERRAUM).to_owned()));
-        if zuletzt {
+        let last = name == "received-spf";
+        fields.push((name, value.trim_matches(WHITESPACE).to_owned()));
+        if last {
             break;
         }
     }
-    Some(felder)
+    Some(fields)
 }
 
 impl Headers {
-    /// Wie [`prove`](trust::Headers::prove), für einen ausdrücklich genannten Schreiber:
-    /// ob `receiver` per DMARC bewiesen hat, dass die Mail von `domain`
-    /// kommt. Die Voraussetzungen stehen im Kopf von `stalwart.rs`.
-    pub fn prove_by(&self, schreiber: Schreiber, receiver: &str, domain: &str) -> bool {
-        match schreiber {
-            Schreiber::Stalwart => self.von_stalwart(receiver, domain).is_some(),
+    /// Like [`prove`](trust::Headers::prove), for an explicitly named writer:
+    /// whether `receiver` proved by DMARC that the mail comes from `domain`.
+    /// The preconditions are at the top of `stalwart.rs`.
+    pub fn prove_by(&self, writer: Writer, receiver: &str, domain: &str) -> bool {
+        match writer {
+            Writer::Stalwart => self.proven_by_stalwart(receiver, domain).is_some(),
         }
     }
 
-    fn von_stalwart(&self, receiver: &str, domain: &str) -> Option<()> {
-        let mut felder = self
-            .streng
+    fn proven_by_stalwart(&self, receiver: &str, domain: &str) -> Option<()> {
+        let mut fields = self
+            .strict
             .as_ref()?
             .iter()
-            .skip_while(|(name, _)| UEBER_RECEIVED.contains(&name.as_str()));
-        // Unmittelbar untereinander: Weiter unten schreibt der Absender.
-        let mut naechstes = |gesucht: &str| {
-            let (name, wert) = felder.next()?;
-            (name == gesucht).then_some(wert.as_str())
+            .skip_while(|(name, _)| ABOVE_RECEIVED.contains(&name.as_str()));
+        // Directly one below the other: further down, the sender writes.
+        let mut next = |wanted: &str| {
+            let (name, value) = fields.next()?;
+            (name == wanted).then_some(value.as_str())
         };
-        angenommen(naechstes("received")?, receiver)?;
-        let ergebnisse = naechstes("authentication-results")?;
-        // Danach muss wieder der Server schreiben. Eine Fortsetzungszeile am
-        // Anfang der Mail hinge sonst an den Ergebnissen.
-        naechstes("received-spf")?;
-        let bewiesen = Leser(ergebnisse).domain_mit_pass(receiver)?;
-        (!domain.is_empty() && bewiesen.eq_ignore_ascii_case(domain)).then_some(())
+        accepted(next("received")?, receiver)?;
+        let results = next("authentication-results")?;
+        // After it the server must write again. Otherwise a continuation line
+        // at the start of the mail would hang on the results.
+        next("received-spf")?;
+        let proven = Reader(results).domain_with_pass(receiver)?;
+        (!domain.is_empty() && proven.eq_ignore_ascii_case(domain)).then_some(())
     }
 }
 
-/// Ob Stalwart unter dem Namen `receiver` die Mail von einem fremden Server
-/// annahm. Es gelten nur `ESMTP` und `ESMTPS`. Ein `A` am Ende (`ESMTPA`,
-/// `ESMTPSA`, nach RFC 6531 auch `UTF8SMTPA`, `UTF8SMTPSA`) heißt, dass jemand
-/// angemeldet war: Dann stammt alles darunter von diesem Absender.
-fn angenommen(received: &str, receiver: &str) -> Option<()> {
-    // Der Name nach `from` steht roh da. `Hop::of` in `trust.rs` lässt nur Zeilen mit einem
-    // einzigen `by` durch, also ist es das des Servers.
-    if !trust::nennt_genau_einen_server(received) {
+/// Whether Stalwart, under the name `receiver`, accepted the mail from a
+/// foreign server. Only `ESMTP` and `ESMTPS` count. An `A` at the end
+/// (`ESMTPA`, `ESMTPSA`, after RFC 6531 also `UTF8SMTPA`, `UTF8SMTPSA`) means
+/// someone was logged in: then everything below comes from that sender.
+fn accepted(received: &str, receiver: &str) -> Option<()> {
+    // The name after `from` stands there raw. `Hop::of` in `trust.rs` only lets
+    // lines with a single `by` through, so this is the server's.
+    if !trust::names_exactly_one_server(received) {
         return None;
     }
     let (_, server) = received.rsplit_once(" by ")?;
@@ -146,128 +146,128 @@ fn angenommen(received: &str, receiver: &str) -> Option<()> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(())
 }
 
-/// Ein Ergebnis: Verfahren, Urteil, ob ein Kommentar folgt, Eigenschaften.
-struct Ergebnis<'a> {
-    verfahren: &'a str,
-    urteil: &'a str,
-    kommentar: bool,
-    werte: Vec<(&'a str, &'a str)>,
+/// One result: method, result value, whether a comment follows, properties.
+struct AuthResult<'a> {
+    method: &'a str,
+    result: &'a str,
+    has_comment: bool,
+    properties: Vec<(&'a str, &'a str)>,
 }
 
-impl Ergebnis<'_> {
-    /// Ob es `verfahren` ist und genau diese Eigenschaften nennt.
-    fn ist(&self, verfahren: &str, namen: &[&str]) -> bool {
-        self.verfahren == verfahren
+impl AuthResult<'_> {
+    /// Whether it is `method` and names exactly these properties.
+    fn is(&self, method: &str, names: &[&str]) -> bool {
+        self.method == method
             && self
-                .werte
+                .properties
                 .iter()
                 .map(|(name, _)| *name)
-                .eq(namen.iter().copied())
+                .eq(names.iter().copied())
     }
 }
 
-/// Der ungelesene Rest einer Zeile.
-struct Leser<'a>(&'a str);
+/// The unread rest of a line.
+struct Reader<'a>(&'a str);
 
-impl<'a> Leser<'a> {
-    /// Die Domain, für die DMARC bestand, wenn die Zeile von vorn bis hinten
-    /// die Form von Stalwart hat: `dkim` beliebig oft, `spf` für HELO, `spf`
-    /// für MAIL FROM, `iprev`, `dmarc`.
-    fn domain_mit_pass(mut self, receiver: &str) -> Option<&'a str> {
-        self.nimm(receiver)?;
-        let mut ergebnisse = Vec::new();
+impl<'a> Reader<'a> {
+    /// The domain for which DMARC passed, if the line has Stalwart's form from
+    /// start to end: `dkim` any number of times, `spf` for HELO, `spf` for
+    /// MAIL FROM, `iprev`, `dmarc`.
+    fn domain_with_pass(mut self, receiver: &str) -> Option<&'a str> {
+        self.take(receiver)?;
+        let mut results = Vec::new();
         while !self.0.is_empty() {
-            self.nimm("; ")?;
-            ergebnisse.push(self.ergebnis()?);
+            self.take("; ")?;
+            results.push(self.result()?);
         }
-        let [dkim @ .., helo, mailfrom, iprev, dmarc] = ergebnisse.as_slice() else {
+        let [dkim @ .., helo, mailfrom, iprev, dmarc] = results.as_slice() else {
             return None;
         };
-        let dkim_passt = dkim.iter().all(|e| {
-            // Ohne Werte, wenn die Signatur nicht zu lesen war.
-            e.ist("dkim", &[])
-                || e.ist("dkim", &["header.d", "header.s", "header.b"])
-                || e.ist("dkim", &["header.i", "header.s", "header.b"])
+        let dkim_fits = dkim.iter().all(|e| {
+            // Without properties if the signature could not be read.
+            e.is("dkim", &[])
+                || e.is("dkim", &["header.d", "header.s", "header.b"])
+                || e.is("dkim", &["header.i", "header.s", "header.b"])
         });
-        let passt = dkim_passt
-            && helo.ist("spf", &["smtp.helo"])
-            && mailfrom.ist("spf", &["smtp.mailfrom"])
-            && iprev.ist("iprev", &["policy.iprev"])
-            && dmarc.ist("dmarc", &["header.from", "policy.dmarc"])
-            && dmarc.urteil == "pass"
-            && !dmarc.kommentar;
-        passt.then(|| dmarc.werte[0].1)
+        let fits = dkim_fits
+            && helo.is("spf", &["smtp.helo"])
+            && mailfrom.is("spf", &["smtp.mailfrom"])
+            && iprev.is("iprev", &["policy.iprev"])
+            && dmarc.is("dmarc", &["header.from", "policy.dmarc"])
+            && dmarc.result == "pass"
+            && !dmarc.has_comment;
+        fits.then(|| dmarc.properties[0].1)
     }
 
-    fn ergebnis(&mut self) -> Option<Ergebnis<'a>> {
-        let verfahren = self.name()?;
-        self.nimm("=")?;
-        let urteil = self.name()?;
-        let kommentar = self.0.starts_with(" (");
-        if kommentar {
-            self.nimm(" (")?;
-            self.kommentar()?;
+    fn result(&mut self) -> Option<AuthResult<'a>> {
+        let method = self.name()?;
+        self.take("=")?;
+        let result = self.name()?;
+        let has_comment = self.0.starts_with(" (");
+        if has_comment {
+            self.take(" (")?;
+            self.comment()?;
         }
-        let mut werte = Vec::new();
-        while self.nimm(" ").is_some() {
+        let mut properties = Vec::new();
+        while self.take(" ").is_some() {
             let name = self.name()?;
-            self.nimm("=")?;
-            // Diesen Wert zitiert Stalwart nie. Mit Escapes gelesen, wäre er
-            // nicht die Domain, die dasteht.
+            self.take("=")?;
+            // Stalwart never quotes this value. Read with escapes, it would
+            // not be the domain that stands there.
             if name == "header.from" && self.0.starts_with('"') {
                 return None;
             }
-            werte.push((name, self.wert()?));
+            properties.push((name, self.value()?));
         }
-        Some(Ergebnis {
-            verfahren,
-            urteil,
-            kommentar,
-            werte,
+        Some(AuthResult {
+            method,
+            result,
+            has_comment,
+            properties,
         })
     }
 
-    fn nimm(&mut self, erwartet: &str) -> Option<()> {
-        self.0 = self.0.strip_prefix(erwartet)?;
+    fn take(&mut self, expected: &str) -> Option<()> {
+        self.0 = self.0.strip_prefix(expected)?;
         Some(())
     }
 
-    /// Die nächsten Zeichen, solange `gilt`.
-    fn solange(&mut self, gilt: impl Fn(char) -> bool) -> &'a str {
-        let ende = self.0.find(|z| !gilt(z)).unwrap_or(self.0.len());
-        let (gelesen, rest) = self.0.split_at(ende);
+    /// The next characters, as long as `holds`.
+    fn take_while(&mut self, holds: impl Fn(char) -> bool) -> &'a str {
+        let end = self.0.find(|c| !holds(c)).unwrap_or(self.0.len());
+        let (read, rest) = self.0.split_at(end);
         self.0 = rest;
-        gelesen
+        read
     }
 
     fn name(&mut self) -> Option<&'a str> {
-        let name = self.solange(|z| z.is_ascii_lowercase() || z.is_ascii_digit() || z == '.');
+        let name = self.take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.');
         (!name.is_empty()).then_some(name)
     }
 
-    /// Hinter der öffnenden Klammer. Stalwart schachtelt nicht und maskiert
-    /// bei diesen Verfahren nichts.
-    fn kommentar(&mut self) -> Option<()> {
-        self.solange(|z| !"()\\\";=".contains(z) && !z.is_control());
-        self.nimm(")")
+    /// After the opening parenthesis. Stalwart does not nest and escapes
+    /// nothing for these methods.
+    fn comment(&mut self) -> Option<()> {
+        self.take_while(|c| !"()\\\";=".contains(c) && !c.is_control());
+        self.take(")")
     }
 
-    fn wert(&mut self) -> Option<&'a str> {
-        if self.nimm("\"").is_none() {
-            // Nur das Leerzeichen trennt. Andere Leerzeichen aus Unicode lässt
-            // Stalwart stehen, sie gehören zum Wert.
-            let wert = self.solange(|z| !" ()\\\";=".contains(z) && !z.is_control());
-            return (!wert.is_empty()).then_some(wert);
+    fn value(&mut self) -> Option<&'a str> {
+        if self.take("\"").is_none() {
+            // Only the space separates. Stalwart leaves other Unicode spaces
+            // in place; they belong to the value.
+            let value = self.take_while(|c| !" ()\\\";=".contains(c) && !c.is_control());
+            return (!value.is_empty()).then_some(value);
         }
-        let anfang = self.0;
+        let start = self.0;
         loop {
-            self.solange(|z| z != '"' && z != '\\' && !z.is_control());
-            if self.nimm("\"").is_some() {
-                return Some(&anfang[..anfang.len() - self.0.len() - 1]);
+            self.take_while(|c| c != '"' && c != '\\' && !c.is_control());
+            if self.take("\"").is_some() {
+                return Some(&start[..start.len() - self.0.len() - 1]);
             }
-            self.nimm("\\")?;
-            if self.nimm("\"").is_none() {
-                self.nimm("\\")?;
+            self.take("\\")?;
+            if self.take("\"").is_none() {
+                self.take("\\")?;
             }
         }
     }

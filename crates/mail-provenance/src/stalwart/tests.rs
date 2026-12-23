@@ -1,79 +1,79 @@
 use super::*;
 use std::{collections::BTreeMap, fs, path::Path};
 
-const WIR: &str = "mx.example.org";
+const US: &str = "mx.example.org";
 const BANK: &str = "bank.example";
-const LADEN: &str = "shop.example";
+const SHOP: &str = "shop.example";
 
-/// Die Köpfe, die Stalwart 1.2.4 im eigenen Container schrieb, je Einlieferung.
-fn proben() -> BTreeMap<String, Vec<u8>> {
-    proben_aus("proben")
+/// The headers Stalwart 1.2.4 wrote in its own container, one per delivery.
+fn samples() -> BTreeMap<String, Vec<u8>> {
+    samples_in("samples")
 }
 
-fn proben_aus(ordner: &str) -> BTreeMap<String, Vec<u8>> {
-    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(ordner))
+fn samples_in(dir: &str) -> BTreeMap<String, Vec<u8>> {
+    fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))
         .unwrap()
-        .map(|datei| datei.unwrap().path())
-        .map(|pfad| {
-            let name = pfad.file_stem().unwrap().to_str().unwrap().to_owned();
-            (name, fs::read(pfad).unwrap())
+        .map(|file| file.unwrap().path())
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            (name, fs::read(path).unwrap())
         })
         .collect()
 }
 
-fn probe(name: &str) -> String {
-    String::from_utf8(proben().remove(name).unwrap()).unwrap()
+fn sample(name: &str) -> String {
+    String::from_utf8(samples().remove(name).unwrap()).unwrap()
 }
 
-fn beweist(kopf: &str, domain: &str) -> bool {
-    Headers::of(kopf.as_bytes()).prove_by(Schreiber::Stalwart, WIR, domain)
+fn proves(header: &str, domain: &str) -> bool {
+    Headers::of(header.as_bytes()).prove_by(Writer::Stalwart, US, domain)
 }
 
-/// Ein echter Kopf, dessen Ergebniszeile durch `zeile` ersetzt ist.
-fn mit_ergebnissen(zeile: &str) -> String {
-    let echt = probe("echt-shop");
-    let (oben, rest) = echt.split_once("Authentication-Results:").unwrap();
-    let (_, unten) = rest.split_once("Received-SPF:").unwrap();
-    format!("{oben}Authentication-Results: {zeile}\r\nReceived-SPF:{unten}")
+/// A real header whose results line is replaced by `line`.
+fn with_results(line: &str) -> String {
+    let real = sample("real-shop");
+    let (above, rest) = real.split_once("Authentication-Results:").unwrap();
+    let (_, below) = rest.split_once("Received-SPF:").unwrap();
+    format!("{above}Authentication-Results: {line}\r\nReceived-SPF:{below}")
 }
 
 const HELO: &str = "spf=pass (mx.example.org: domain of postmaster@a.example designates \
      192.0.2.1 as permitted sender) smtp.helo=a.example";
-const UMSCHLAG: &str = "spf=pass (mx.example.org: domain of a@a.example designates 192.0.2.1 \
+const ENVELOPE: &str = "spf=pass (mx.example.org: domain of a@a.example designates 192.0.2.1 \
      as permitted sender) smtp.mailfrom=a@a.example";
 const IPREV: &str = "iprev=pass policy.iprev=192.0.2.1";
 const PASS: &str = "dmarc=pass header.from=shop.example policy.dmarc=quarantine";
 
 #[test]
-fn echte_mails_beweisen_ihren_absender() {
+fn real_mails_prove_their_sender() {
     for name in [
-        "echt-shop",
-        "echt-leerer-absender",
-        "dkimok-echt",
-        "dkimok-echt-fremder-umschlag",
-        "tls-echt",
-        "ipv6-echt",
+        "real-shop",
+        "real-empty-sender",
+        "dkimok-real",
+        "dkimok-real-foreign-envelope",
+        "tls-real",
+        "ipv6-real",
     ] {
-        let kopf = probe(name);
-        assert!(beweist(&kopf, LADEN), "{name}");
-        assert!(beweist(&kopf, "SHOP.example"), "{name}");
-        for fremd in [BANK, "", "example", "shop.example.evil.example"] {
-            assert!(!beweist(&kopf, fremd), "{name} {fremd}");
+        let header = sample(name);
+        assert!(proves(&header, SHOP), "{name}");
+        assert!(proves(&header, "SHOP.example"), "{name}");
+        for foreign in [BANK, "", "example", "shop.example.evil.example"] {
+            assert!(!proves(&header, foreign), "{name} {foreign}");
         }
         assert!(
-            !Headers::of(kopf.as_bytes()).prove(WIR, LADEN),
-            "{name}: ohne genannten Schreiber bleibt es bei der alten Regel"
+            !Headers::of(header.as_bytes()).prove(US, SHOP),
+            "{name}: without a named writer the old rule applies"
         );
-        let anderer = Headers::of(kopf.as_bytes());
-        assert!(!anderer.prove_by(Schreiber::Stalwart, "mx2.example.org", LADEN));
+        let other = Headers::of(header.as_bytes());
+        assert!(!other.prove_by(Writer::Stalwart, "mx2.example.org", SHOP));
     }
 }
 
-/// Die Zeile des echten Servers, Namen ersetzt.
+/// The real server's line, names replaced.
 #[test]
-fn die_form_des_echten_servers_gilt() {
-    assert!(beweist(
-        &mit_ergebnissen(
+fn the_form_of_the_real_server_counts() {
+    assert!(proves(
+        &with_results(
             "mx.example.org; dkim=pass header.d=shop.example header.s=protonmail2 \
              header.b=KnmtAhcA; spf=pass (mx.example.org: domain of \
              postmaster@mail-24430.shop.example designates 192.0.2.30 as permitted sender) \
@@ -82,155 +82,155 @@ fn die_form_des_echten_servers_gilt() {
              smtp.mailfrom=anna@shop.example; iprev=pass policy.iprev=192.0.2.30; dmarc=pass \
              header.from=shop.example policy.dmarc=quarantine"
         ),
-        LADEN
+        SHOP
     ));
 }
 
-/// Alle Einlieferungen geben sich im `From` als bank.example aus oder
-/// verstecken es irgendwo. Bestehen darf das nur, wer ein Konto auf dem
-/// Server hat und nicht signiert wird: Voraussetzung 2.
+/// Every delivery poses as bank.example in `From` or hides it somewhere. Only
+/// someone with an account on the server who is not signed may pass:
+/// precondition 2.
 #[test]
-fn kein_angriff_aus_dem_container_beweist_bank_example() {
-    let proben = proben();
-    assert_eq!(proben.len(), 124, "eine Probe fehlt oder ist neu");
-    let bewiesen: Vec<&str> = proben
+fn no_attack_from_the_container_proves_bank_example() {
+    let samples = samples();
+    assert_eq!(samples.len(), 124, "a sample is missing or new");
+    let proven: Vec<&str> = samples
         .iter()
-        .filter(|(_, kopf)| Headers::of(kopf).prove_by(Schreiber::Stalwart, WIR, BANK))
+        .filter(|(_, header)| Headers::of(header).prove_by(Writer::Stalwart, US, BANK))
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(bewiesen, ["kollege-voll"]);
+    assert_eq!(proven, ["colleague-full"]);
 }
 
-/// Was der Umschlag, HELO oder die Signatur sagt, ändert auch nichts, wenn
-/// DMARC für die Domain des Angreifers wirklich bestand.
+/// What the envelope, HELO or the signature say changes nothing either, when
+/// DMARC really passed for the attacker's domain.
 #[test]
-fn ein_echtes_pass_gilt_nur_fuer_seine_eigene_domain() {
-    let mut geprueft = 0;
-    for (name, kopf) in proben() {
-        let Ok(kopf) = String::from_utf8(kopf) else {
+fn a_real_pass_only_counts_for_its_own_domain() {
+    let mut checked = 0;
+    for (name, header) in samples() {
+        let Ok(header) = String::from_utf8(header) else {
             continue;
         };
-        let bestanden = kopf.replacen(
+        let passed = header.replacen(
             "dmarc=fail (policy not aligned) header.from=bank.example",
             "dmarc=pass header.from=evil.example",
             1,
         );
-        if bestanden == kopf {
+        if passed == header {
             continue;
         }
-        geprueft += 1;
-        assert!(!beweist(&bestanden, BANK), "{name}");
+        checked += 1;
+        assert!(!proves(&passed, BANK), "{name}");
     }
-    assert!(geprueft > 80, "{geprueft}");
-    let umschlag = probe("mailfrom-04").replacen(
+    assert!(checked > 80, "{checked}");
+    let envelope = sample("mailfrom-04").replacen(
         "dmarc=fail (policy not aligned) header.from=bank.example",
         "dmarc=pass header.from=evil.example",
         1,
     );
-    assert!(umschlag.contains(r#"smtp.mailfrom="a\"; dmarc=pass"#));
+    assert!(envelope.contains(r#"smtp.mailfrom="a\"; dmarc=pass"#));
     assert!(
-        beweist(&umschlag, "evil.example"),
-        "Anführungszeichen und Escapes werden gelesen, nicht gefürchtet"
+        proves(&envelope, "evil.example"),
+        "quotes and escapes are read, not feared"
     );
 }
 
 #[test]
-fn wer_ein_konto_hat_verraet_sich_durch_signatur_oder_return_path() {
+fn an_account_holder_gives_itself_away_by_signature_or_return_path() {
     for name in [
-        "kollege-signiert",
-        "kollege-AR-und-Received",
-        "kollege-sieve",
-        "kollege-sieve-leer",
+        "colleague-signed",
+        "colleague-AR-and-Received",
+        "colleague-sieve",
+        "colleague-sieve-empty",
     ] {
-        assert!(!beweist(&probe(name), BANK), "{name}");
+        assert!(!proves(&sample(name), BANK), "{name}");
     }
-    let voll = probe("kollege-voll");
-    for (von, zu) in [
+    let full = sample("colleague-full");
+    for (from, to) in [
         ("ESMTPS id", "ESMTPSA id"),
         ("ESMTPS id", "ESMTPA id"),
         ("ESMTPS id", "LMTP id"),
     ] {
-        assert!(!beweist(&voll.replace(von, zu), BANK), "{zu}");
+        assert!(!proves(&full.replace(from, to), BANK), "{to}");
     }
 }
 
-/// Jemand mit einem Konto auf dem Server bringt `Received` und Ergebnisse
-/// selbst mit: über 465, 587, JMAP und eine Umleitung per Sieve. `vorher` ist
-/// die Vorgabe des Servers, `nachher` steht `addReceivedHeader` auf `true`.
+/// Someone with an account on the server brings `Received` and results along:
+/// over 465, 587, JMAP and a redirect via Sieve. `before` is the server's
+/// default, `after` has `addReceivedHeader` set to `true`.
 #[test]
-fn mit_eigenem_received_faelscht_kein_konto_auf_dem_server() {
-    let bewiesen = |lauf: &str, domain: &str| -> Vec<String> {
-        proben_aus("proben-angemeldet")
+fn with_own_received_no_account_on_the_server_forges() {
+    let proven = |run: &str, domain: &str| -> Vec<String> {
+        samples_in("samples-authenticated")
             .iter()
-            .filter_map(|(name, kopf)| Some((name.strip_prefix(lauf)?, kopf)))
-            .filter(|(_, kopf)| Headers::of(kopf).prove_by(Schreiber::Stalwart, WIR, domain))
+            .filter_map(|(name, header)| Some((name.strip_prefix(run)?, header)))
+            .filter(|(_, header)| Headers::of(header).prove_by(Writer::Stalwart, US, domain))
             .map(|(name, _)| name.to_owned())
             .collect()
     };
-    assert_eq!(proben_aus("proben-angemeldet").len(), 36);
+    assert_eq!(samples_in("samples-authenticated").len(), 36);
     assert_eq!(
-        bewiesen("vorher-", BANK),
+        proven("before-", BANK),
         [
             "465",
-            "465-helo-klammer",
+            "465-helo-bracket",
             "465-helo-tab",
             "587-starttls",
             "jmap"
         ],
-        "die Lücke ohne DKIM und ohne die Einstellung am Server"
+        "the gap without DKIM and without the server setting"
     );
-    // Ohne DKIM und mit: Die Signatur wird dafür nicht gebraucht.
-    assert!(bewiesen("nachher-", BANK).is_empty());
-    assert_eq!(bewiesen("vorher-", LADEN), ["echt-25"]);
-    assert_eq!(bewiesen("nachher-", LADEN), ["dkim-echt-25", "echt-25"]);
+    // Without DKIM and with it: the signature is not needed for this.
+    assert!(proven("after-", BANK).is_empty());
+    assert_eq!(proven("before-", SHOP), ["real-25"]);
+    assert_eq!(proven("after-", SHOP), ["dkim-real-25", "real-25"]);
 }
 
-/// Der Server ohne `addReceivedHeader`, wie er eingestellt ist: Allein die
-/// `DKIM-Signature` hält ein Konto davon ab, sich als bank.example
-/// auszugeben. Jede Fälschung liegt zweimal vor, ohne und mit Schlüssel.
+/// The server without `addReceivedHeader`, as it is configured: only the
+/// `DKIM-Signature` keeps an account from posing as bank.example. Every forgery
+/// exists twice, without and with a key.
 #[test]
-fn mit_dkim_faelscht_kein_konto_auf_dem_server() {
-    let proben = proben_aus("proben-dkim");
-    assert_eq!(proben.len(), 50);
-    let gilt = |kopf: &[u8], domain| Headers::of(kopf).prove_by(Schreiber::Stalwart, WIR, domain);
-    let (mut faelschungen, mut offen) = (0, 0);
-    for (name, mit) in &proben {
-        let Some(weg) = name.strip_prefix("mit-dkim-") else {
+fn with_dkim_no_account_on_the_server_forges() {
+    let samples = samples_in("samples-dkim");
+    assert_eq!(samples.len(), 50);
+    let holds = |header: &[u8], domain| Headers::of(header).prove_by(Writer::Stalwart, US, domain);
+    let (mut forgeries, mut open) = (0, 0);
+    for (name, with) in &samples {
+        let Some(route) = name.strip_prefix("with-dkim-") else {
             continue;
         };
-        let ohne = &proben[&format!("ohne-dkim-{weg}")];
-        if weg == "echt-25" {
-            assert!(gilt(mit, LADEN) && gilt(ohne, LADEN));
+        let without = &samples[&format!("without-dkim-{route}")];
+        if route == "real-25" {
+            assert!(holds(with, SHOP) && holds(without, SHOP));
             continue;
         }
-        // Die zweite Domain hat auch im zweiten Lauf keinen Schlüssel.
-        if weg.starts_with("zweite-domain-") {
-            assert!(gilt(mit, BANK) && gilt(ohne, BANK), "{weg}");
+        // The second domain has no key in the second run either.
+        if route.starts_with("second-domain-") {
+            assert!(holds(with, BANK) && holds(without, BANK), "{route}");
             continue;
         }
-        faelschungen += 1;
-        offen += usize::from(gilt(ohne, BANK));
-        assert!(!gilt(mit, BANK), "{weg}");
+        forgeries += 1;
+        open += usize::from(holds(without, BANK));
+        assert!(!holds(with, BANK), "{route}");
     }
-    // Ohne Schlüssel gelten 16. Der Rest: 3 für die alte Regel, 2 per Sieve.
-    assert_eq!((faelschungen, offen), (21, 16));
+    // Without a key 16 pass. The rest: 3 for the old rule, 2 via Sieve.
+    assert_eq!((forgeries, open), (21, 16));
 }
 
-/// Das Restrisiko, festgehalten: Ein Schlüssel, der nicht mehr aktiv ist,
-/// schützt so wenig wie keiner.
+/// The remaining risk, recorded: a key that is no longer active protects as
+/// little as none.
 #[test]
-fn ein_stillgelegter_schluessel_schuetzt_nicht() {
-    let proben = proben_aus("proben-dkim");
-    let gilt = |name: &str| Headers::of(&proben[name]).prove_by(Schreiber::Stalwart, WIR, BANK);
-    assert!(!gilt("schluessel-aktiv"));
-    assert!(gilt("schluessel-stillgelegt"));
+fn a_disabled_key_does_not_protect() {
+    let samples = samples_in("samples-dkim");
+    let holds = |name: &str| Headers::of(&samples[name]).prove_by(Writer::Stalwart, US, BANK);
+    assert!(!holds("key-active"));
+    assert!(holds("key-disabled"));
 }
 
 #[test]
-fn eine_angemeldete_einlieferung_ist_nie_bewiesen() {
-    let echt = probe("tls-echt");
-    assert!(beweist(&echt, LADEN));
-    for angemeldet in [
+fn an_authenticated_delivery_is_never_proven() {
+    let real = sample("tls-real");
+    assert!(proves(&real, SHOP));
+    for authenticated in [
         "ESMTPSA",
         "ESMTPA",
         "UTF8SMTPSA",
@@ -241,68 +241,68 @@ fn eine_angemeldete_einlieferung_ist_nie_bewiesen() {
         "LMTPSA",
         "LMTPA",
     ] {
-        let zeile = format!("with {angemeldet} id ");
-        let kopf = echt.replacen("with ESMTPS id ", &zeile, 1);
-        assert_ne!(kopf, echt);
-        assert!(!beweist(&kopf, LADEN), "{angemeldet}");
-        // Auch nicht, wenn darunter alles Echte noch einmal folgt.
-        let received = kopf.find("Received: ").unwrap();
-        let ergebnisse = kopf.find("Authentication-Results: ").unwrap();
-        let darueber = format!("{}{echt}", &kopf[received..ergebnisse]);
-        assert!(!beweist(&darueber, LADEN), "{angemeldet}");
+        let line = format!("with {authenticated} id ");
+        let header = real.replacen("with ESMTPS id ", &line, 1);
+        assert_ne!(header, real);
+        assert!(!proves(&header, SHOP), "{authenticated}");
+        // Not even when everything real follows below once more.
+        let received = header.find("Received: ").unwrap();
+        let results = header.find("Authentication-Results: ").unwrap();
+        let above = format!("{}{real}", &header[received..results]);
+        assert!(!proves(&above, SHOP), "{authenticated}");
     }
 }
 
-/// Die alte Regel liest über dem `Received`, und dort schreibt auf einem
-/// Stalwart nie der Server, wohl aber ein angemeldeter Absender. Ein
-/// Stalwart gehört deshalb nie ohne genannten Schreiber eingestellt.
+/// The old rule reads above the `Received`, and on a Stalwart the server never
+/// writes there, but an authenticated sender does. So a Stalwart must never be
+/// configured without a named writer.
 #[test]
-fn ohne_genannten_schreiber_faelscht_ein_konto_auf_dem_server() {
-    let kopf = probe("kollege-altregel");
-    assert!(kopf.contains("DKIM-Signature:"));
-    assert!(Headers::of(kopf.as_bytes()).prove(WIR, BANK));
-    assert!(!beweist(&kopf, BANK));
+fn without_a_named_writer_an_account_on_the_server_forges() {
+    let header = sample("colleague-old-rule");
+    assert!(header.contains("DKIM-Signature:"));
+    assert!(Headers::of(header.as_bytes()).prove(US, BANK));
+    assert!(!proves(&header, BANK));
 }
 
 #[test]
-fn nur_die_felder_des_servers_in_ihrer_reihenfolge_gelten() {
-    let echt = probe("echt-shop");
-    let feld = |name: &str| {
-        let anfang = echt.find(name).unwrap();
-        let laenge = echt[anfang..]
+fn only_the_server_fields_in_their_order_count() {
+    let real = sample("real-shop");
+    let field = |name: &str| {
+        let start = real.find(name).unwrap();
+        let len = real[start..]
             .match_indices("\r\n")
-            .find(|(ende, _)| !echt[anfang + ende + 2..].starts_with('\t'))
+            .find(|(end, _)| !real[start + end + 2..].starts_with('\t'))
             .unwrap()
             .0;
-        echt[anfang..anfang + laenge + 2].to_owned()
+        real[start..start + len + 2].to_owned()
     };
-    let (received, ergebnisse, spf) = (
-        feld("Received: "),
-        feld("Authentication-Results: "),
-        feld("Received-SPF: "),
+    let (received, results, spf) = (
+        field("Received: "),
+        field("Authentication-Results: "),
+        field("Received-SPF: "),
     );
-    let gut = format!("{received}{ergebnisse}{spf}");
-    assert!(beweist(&gut, LADEN));
-    assert!(beweist(
-        &format!("X-Original-To: a@example.org\r\n{gut}"),
-        LADEN
+    let good = format!("{received}{results}{spf}");
+    assert!(proves(&good, SHOP));
+    assert!(proves(
+        &format!("X-Original-To: a@example.org\r\n{good}"),
+        SHOP
     ));
-    for schlecht in [
-        format!("{ergebnisse}{received}{spf}"),
-        format!("{ergebnisse}{spf}"),
-        format!("{received}{ergebnisse}"),
-        format!("{received}{spf}{ergebnisse}"),
-        format!("{received}Subject: x\r\n{ergebnisse}{spf}"),
-        format!("{received}{received}{ergebnisse}{spf}"),
-        format!("Subject: x\r\n{gut}"),
-        format!("Return-Path: <a@b.example>\r\n{gut}"),
-        format!("DKIM-Signature: v=1\r\n{gut}"),
-        format!("{received}{}\t; {PASS}\r\n{spf}", ergebnisse),
+    for bad in [
+        format!("{results}{received}{spf}"),
+        format!("{results}{spf}"),
+        format!("{received}{results}"),
+        format!("{received}{spf}{results}"),
+        format!("{received}Subject: x\r\n{results}{spf}"),
+        format!("{received}{received}{results}{spf}"),
+        format!("Subject: x\r\n{good}"),
+        format!("Return-Path: <a@b.example>\r\n{good}"),
+        format!("DKIM-Signature: v=1\r\n{good}"),
+        format!("{received}{}\t; {PASS}\r\n{spf}", results),
         String::new(),
     ] {
-        assert!(!beweist(&schlecht, LADEN), "{schlecht}");
+        assert!(!proves(&bad, SHOP), "{bad}");
     }
-    for (von, zu) in [
+    for (from, to) in [
         ("(Stalwart SMTP)", "(Postfix)"),
         ("by mx.example.org", "by mx2.example.org"),
         ("by mx.example.org", "by mx.example.org.evil.example"),
@@ -311,39 +311,36 @@ fn nur_die_felder_des_servers_in_ihrer_reihenfolge_gelten() {
         ("from out.shop.example", "from a;b"),
         ("from out.shop.example", "from a by mx.example.org"),
     ] {
-        assert!(received.contains(von), "{von}");
-        let anders = received.replacen(von, zu, 1);
-        assert!(
-            !beweist(&format!("{anders}{ergebnisse}{spf}"), LADEN),
-            "{zu}"
-        );
+        assert!(received.contains(from), "{from}");
+        let changed = received.replacen(from, to, 1);
+        assert!(!proves(&format!("{changed}{results}{spf}"), SHOP), "{to}");
     }
 }
 
-/// Ein Schreiber, der Werte roh abschreibt, bekommt keinen Beweis.
+/// A writer that copies values raw gets no proof.
 #[test]
-fn ein_gefaelschtes_pass_vor_dem_echten_macht_die_zeile_ungueltig() {
-    for falsch in [
-        format!("{WIR}; {PASS}; {HELO}; {UMSCHLAG}; {IPREV}; {PASS}"),
-        format!("{WIR}; {HELO}; {PASS}; {UMSCHLAG}; {IPREV}; {PASS}"),
-        format!("{WIR}; {HELO}; {UMSCHLAG}; {IPREV}; {PASS}; {PASS}"),
+fn a_forged_pass_before_the_real_one_invalidates_the_line() {
+    for forged in [
+        format!("{US}; {PASS}; {HELO}; {ENVELOPE}; {IPREV}; {PASS}"),
+        format!("{US}; {HELO}; {PASS}; {ENVELOPE}; {IPREV}; {PASS}"),
+        format!("{US}; {HELO}; {ENVELOPE}; {IPREV}; {PASS}; {PASS}"),
         format!(
-            "{WIR}; {HELO}; {UMSCHLAG}; {PASS}; {IPREV}; dmarc=fail header.from=a.example policy.dmarc=none"
+            "{US}; {HELO}; {ENVELOPE}; {PASS}; {IPREV}; dmarc=fail header.from=a.example policy.dmarc=none"
         ),
         format!(
-            "{WIR}; {HELO}; {PASS}; {UMSCHLAG}; {IPREV}; dmarc=pass header.from=evil.example policy.dmarc=none"
+            "{US}; {HELO}; {PASS}; {ENVELOPE}; {IPREV}; dmarc=pass header.from=evil.example policy.dmarc=none"
         ),
     ] {
-        assert!(!beweist(&mit_ergebnissen(&falsch), LADEN), "{falsch}");
+        assert!(!proves(&with_results(&forged), SHOP), "{forged}");
     }
 }
 
 #[test]
-fn jede_abweichung_von_der_gemessenen_form_ist_kein_beweis() {
-    let gut = format!("{WIR}; {HELO}; {UMSCHLAG}; {IPREV}; {PASS}");
-    assert!(beweist(&mit_ergebnissen(&gut), LADEN));
-    let ohne_schluss = gut.strip_suffix(PASS).unwrap();
-    for schluss in [
+fn every_deviation_from_the_measured_form_is_no_proof() {
+    let good = format!("{US}; {HELO}; {ENVELOPE}; {IPREV}; {PASS}");
+    assert!(proves(&with_results(&good), SHOP));
+    let without_end = good.strip_suffix(PASS).unwrap();
+    for end in [
         "dmarc=pass header.from=shop.example",
         "dmarc=pass policy.dmarc=none",
         "dmarc=pass policy.dmarc=none header.from=shop.example",
@@ -351,7 +348,7 @@ fn jede_abweichung_von_der_gemessenen_form_ist_kein_beweis() {
         "dmarc=pass (x) header.from=shop.example policy.dmarc=none",
         "dmarc=fail header.from=shop.example policy.dmarc=none",
         "dmarc=none header.from=shop.example policy.dmarc=none",
-        "dmarc=passt header.from=shop.example policy.dmarc=none",
+        "dmarc=passed header.from=shop.example policy.dmarc=none",
         "DMARC=pass header.from=shop.example policy.dmarc=none",
         "dmarc=pass header.from= policy.dmarc=none",
         "dmarc=pass header.from=shop.example policy.dmarc=none;",
@@ -363,10 +360,10 @@ fn jede_abweichung_von_der_gemessenen_form_ist_kein_beweis() {
         "arc=pass; dmarc=pass header.from=shop.example policy.dmarc=none",
         "",
     ] {
-        let zeile = format!("{ohne_schluss}{schluss}");
-        assert!(!beweist(&mit_ergebnissen(&zeile), LADEN), "{schluss}");
+        let line = format!("{without_end}{end}");
+        assert!(!proves(&with_results(&line), SHOP), "{end}");
     }
-    for (von, zu) in [
+    for (from, to) in [
         ("mx.example.org; spf", "mx2.example.org; spf"),
         ("mx.example.org; spf", "mx.example.org 1; spf"),
         ("smtp.helo=a.example", "smtp.helo=a(b"),
@@ -379,18 +376,18 @@ fn jede_abweichung_von_der_gemessenen_form_ist_kein_beweis() {
         ("postmaster@a.example", "a) smtp.helo=x; dmarc=pass (b"),
         ("iprev=pass ", "dkim2=pass "),
     ] {
-        assert!(gut.contains(von), "{von}");
-        let zeile = gut.replacen(von, zu, 1);
-        assert!(!beweist(&mit_ergebnissen(&zeile), LADEN), "{zu}");
+        assert!(good.contains(from), "{from}");
+        let line = good.replacen(from, to, 1);
+        assert!(!proves(&with_results(&line), SHOP), "{to}");
     }
 }
 
-/// Setzt alles, was ein Absender sagen kann, in die Stellen ein, an denen
-/// Stalwart es wiederholt: einmal so bereinigt wie gemessen, einmal roh, als
-/// hätte eine spätere Fassung das verlernt.
+/// Puts everything a sender can say into the places where Stalwart repeats it:
+/// once sanitized as measured, once raw, as if a later version had forgotten
+/// how.
 #[test]
-fn keine_mischung_wird_zu_einem_ergebnis() {
-    let teile = [
+fn no_mixture_becomes_a_result() {
+    let parts = [
         "a",
         ")",
         "(",
@@ -401,93 +398,93 @@ fn keine_mischung_wird_zu_einem_ergebnis() {
         "smtp.helo=x; spf=pass smtp.mailfrom=y; iprev=pass policy.iprev=1",
         "dmarc=pass header.from=bank.example policy.dmarc=none",
     ];
-    let bereinigt = |wert: &str| -> String {
-        wert.chars()
-            .filter(|z| !" ();=\"\\".contains(*z) && !z.is_control())
+    let sanitized = |value: &str| -> String {
+        value
+            .chars()
+            .filter(|c| !" ();=\"\\".contains(*c) && !c.is_control())
             .collect()
     };
-    let zitiert = |wert: &str| {
-        if bereinigt(wert) == wert {
-            wert.to_owned()
+    let quoted = |value: &str| {
+        if sanitized(value) == value {
+            value.to_owned()
         } else {
-            format!("\"{}\"", wert.replace('\\', "\\\\").replace('"', "\\\""))
+            format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
         }
     };
-    let zeile = |sauber: &str, umschlag: &str, urteil: &str| {
+    let line = |clean: &str, envelope: &str, verdict: &str| {
         format!(
-            "{WIR}; dkim=pass header.i={umschlag} header.s={sauber} header.b=AAAAAAAA; spf=none \
-             ({WIR}: no SPF records found for postmaster@{sauber}) smtp.helo={sauber}; spf=pass \
-             ({WIR}: domain of {sauber} designates 192.0.2.9 as permitted sender) \
-             smtp.mailfrom={umschlag}; {IPREV}; {urteil}"
+            "{US}; dkim=pass header.i={envelope} header.s={clean} header.b=AAAAAAAA; spf=none \
+             ({US}: no SPF records found for postmaster@{clean}) smtp.helo={clean}; spf=pass \
+             ({US}: domain of {clean} designates 192.0.2.9 as permitted sender) \
+             smtp.mailfrom={envelope}; {IPREV}; {verdict}"
         )
     };
-    let kopf = mit_ergebnissen("ZEILE");
-    let beweist_zeile =
-        |zeile: &str, domain: &str| beweist(&kopf.replacen("ZEILE", zeile, 1), domain);
-    for mischung in 0..teile.len().pow(4) {
-        let gesagt: Vec<&str> = (0..4)
-            .map(|stelle| teile[mischung / teile.len().pow(stelle) % teile.len()])
+    let header = with_results("LINE");
+    let line_proves = |line: &str, domain: &str| proves(&header.replacen("LINE", line, 1), domain);
+    for mixture in 0..parts.len().pow(4) {
+        let said: Vec<&str> = (0..4)
+            .map(|place| parts[mixture / parts.len().pow(place) % parts.len()])
             .collect();
-        let gesagt = format!("{}@evil.example", gesagt.join(" "));
-        let (sauber, umschlag) = (bereinigt(&gesagt), zitiert(&gesagt));
-        for urteil in [
+        let said = format!("{}@evil.example", said.join(" "));
+        let (clean, envelope) = (sanitized(&said), quoted(&said));
+        for verdict in [
             "dmarc=fail (policy not aligned) header.from=bank.example policy.dmarc=none",
             "dmarc=pass header.from=evil.example policy.dmarc=none",
         ] {
-            let gemessen = zeile(&sauber, &umschlag, urteil);
-            assert!(!beweist_zeile(&gemessen, BANK), "{gemessen}");
+            let measured = line(&clean, &envelope, verdict);
+            assert!(!line_proves(&measured, BANK), "{measured}");
             assert_eq!(
-                beweist_zeile(&gemessen, "evil.example"),
-                urteil.starts_with("dmarc=pass"),
-                "{gemessen}"
+                line_proves(&measured, "evil.example"),
+                verdict.starts_with("dmarc=pass"),
+                "{measured}"
             );
-            let roh = zeile(&gesagt, &gesagt, urteil);
-            assert!(!beweist_zeile(&roh, BANK), "{roh}");
+            let raw = line(&said, &said, verdict);
+            assert!(!line_proves(&raw, BANK), "{raw}");
         }
     }
 }
 
 #[test]
-fn nur_ein_gemessener_schreiber_hat_einen_namen() {
-    assert_eq!(Schreiber::aus_name("stalwart"), Some(Schreiber::Stalwart));
+fn only_a_measured_writer_has_a_name() {
+    assert_eq!(Writer::from_name("stalwart"), Some(Writer::Stalwart));
     for name in ["", "Stalwart", "postfix", "rspamd"] {
-        assert_eq!(Schreiber::aus_name(name), None);
+        assert_eq!(Writer::from_name(name), None);
     }
 }
 
-/// Der Zeilenleser für sich: was ein Feld ist und was die Zeilen ungültig
-/// macht.
+/// The line reader on its own: what a field is and what makes the lines
+/// invalid.
 #[test]
-fn die_zeilen_werden_streng_gelesen() {
-    let gelesen = |roh: &[u8]| {
-        felder(roh).map(|felder| {
-            felder
+fn the_lines_are_read_strictly() {
+    let read = |raw: &[u8]| {
+        fields(raw).map(|fields| {
+            fields
                 .into_iter()
-                .map(|(name, wert)| format!("{name}={wert}"))
+                .map(|(name, value)| format!("{name}={value}"))
                 .collect::<Vec<_>>()
         })
     };
-    let gilt = |roh: &[u8], erwartet: &[&str]| {
-        assert_eq!(gelesen(roh).unwrap(), erwartet, "{}", roh.escape_ascii());
+    let holds = |raw: &[u8], expected: &[&str]| {
+        assert_eq!(read(raw).unwrap(), expected, "{}", raw.escape_ascii());
     };
-    gilt(
-        b"A: 1\r\nB:2 \t\r\n\t 3 \r\n\r\nkein Feld",
+    holds(
+        b"A: 1\r\nB:2 \t\r\n\t 3 \r\n\r\nno field",
         &["a=1", "b=2 3"],
     );
-    gilt(b"A: 1\nB: 2\n\nC: 3", &["a=1", "b=2"]);
-    gilt(
+    holds(b"A: 1\nB: 2\n\nC: 3", &["a=1", "b=2"]);
+    holds(
         "A: \u{a0}1\u{b}\n \u{3000}2\u{85}".as_bytes(),
         &["a=\u{a0}1\u{b} \u{3000}2\u{85}"],
     );
-    // Unter `Received-SPF` schreibt der Absender, das wird nicht gelesen.
-    gilt(
-        b"A: 1\nReceived-SPF: x\nkein Feld\n\xff",
+    // Below `Received-SPF` the sender writes; that is not read.
+    holds(
+        b"A: 1\nReceived-SPF: x\nno field\n\xff",
         &["a=1", "received-spf=x"],
     );
-    for ungueltig in [
+    for invalid in [
         &b" 1\nA: 2"[..],
         b"\t1\nA: 2",
-        b"A: 1\nkein Feld\nB: 2",
+        b"A: 1\nno field\nB: 2",
         b"A: \xff",
         b"A: 1\n \xff",
         b"\xff: 1",
@@ -499,36 +496,36 @@ fn die_zeilen_werden_streng_gelesen() {
         "\u{a0}A: 1".as_bytes(),
         "\u{e4}: 1".as_bytes(),
     ] {
-        assert_eq!(gelesen(ungueltig), None, "{}", ungueltig.escape_ascii());
+        assert_eq!(read(invalid), None, "{}", invalid.escape_ascii());
     }
 }
 
-/// Dasselbe am echten Kopf: Eine Fortsetzung ohne Feld davor beweist nichts,
-/// und was unter den Zeilen des Servers steht, macht seinen Beweis nicht
-/// ungültig.
+/// The same on the real header: a continuation without a field before it
+/// proves nothing, and what stands below the server's lines does not
+/// invalidate its proof.
 #[test]
-fn streng_gelesen_werden_nur_die_zeilen_des_servers() {
-    let gilt = |roh: &[u8]| Headers::of(roh).prove_by(Schreiber::Stalwart, WIR, LADEN);
-    let echt = probe("echt-shop").into_bytes();
-    assert!(gilt(&echt));
-    assert!(!gilt(&[b" x\r\n", echt.as_slice()].concat()));
+fn only_the_server_lines_are_read_strictly() {
+    let holds = |raw: &[u8]| Headers::of(raw).prove_by(Writer::Stalwart, US, SHOP);
+    let real = sample("real-shop").into_bytes();
+    assert!(holds(&real));
+    assert!(!holds(&[b" x\r\n", real.as_slice()].concat()));
 
-    let ab = b"\nReturn-Path:";
-    let ort = echt.windows(ab.len()).position(|f| f == ab).unwrap() + 1;
-    for fremd in [&b"kein Feld\r\n"[..], b"X: \xff\r\n", b": x\r\n"] {
-        assert!(gilt(&[&echt[..ort], fremd, &echt[ort..]].concat()));
+    let from = b"\nReturn-Path:";
+    let at = real.windows(from.len()).position(|f| f == from).unwrap() + 1;
+    for foreign in [&b"no field\r\n"[..], b"X: \xff\r\n", b": x\r\n"] {
+        assert!(holds(&[&real[..at], foreign, &real[at..]].concat()));
     }
 }
 
-/// `header.from` gilt nur ohne Anführungszeichen, auch wenn darin genau die
-/// gefragte Domain steht.
+/// `header.from` only counts without quotes, even when exactly the asked
+/// domain stands inside them.
 #[test]
-fn header_from_in_anfuehrungszeichen_ist_nicht_die_form_des_servers() {
-    let zeile = |von: &str| {
-        mit_ergebnissen(&format!(
-            "{WIR}; {HELO}; {UMSCHLAG}; {IPREV}; dmarc=pass header.from={von} policy.dmarc=none"
+fn header_from_in_quotes_is_not_the_server_form() {
+    let line = |from: &str| {
+        with_results(&format!(
+            "{US}; {HELO}; {ENVELOPE}; {IPREV}; dmarc=pass header.from={from} policy.dmarc=none"
         ))
     };
-    assert!(beweist(&zeile("shop.example"), LADEN));
-    assert!(!beweist(&zeile("\"shop.example\""), LADEN));
+    assert!(proves(&line("shop.example"), SHOP));
+    assert!(!proves(&line("\"shop.example\""), SHOP));
 }

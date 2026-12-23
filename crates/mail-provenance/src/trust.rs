@@ -194,8 +194,14 @@ fn without_comments(value: &str) -> Option<String> {
     (depth == 0).then_some(kept)
 }
 
-/// Nur hier, nicht in nanohive-mail: `stalwart.rs` braucht [`Hop::of`].
-pub(crate) fn nennt_genau_einen_server(received: &str) -> bool {
+// This file, except the one function right below, is word for word `src/trust.rs`
+// of nanohive-mail at `3fee141`, its tests included (see `lib.rs`). Do not rename,
+// translate or reformat it, not in the English rename (#11774, R3–R5) either: a
+// second version would drift apart from the one nanohive-mail keeps fixing.
+// Changes only together with nanohive-mail.
+
+/// Only here, not in nanohive-mail: `stalwart.rs` needs [`Hop::of`].
+pub(crate) fn names_exactly_one_server(received: &str) -> bool {
     Hop::of(received).is_some()
 }
 
