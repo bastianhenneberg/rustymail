@@ -22,8 +22,8 @@
 use mail_parser::MessageParser;
 use mail_proto::{Flagge, Fundort, Kontobackend, Protokollfehler};
 use mail_store::{
-    Entwurfsbild, Entwurfsdateiinhalt, Entwurfsfelder, Entwurfskopf, Entwurfskopie, Entwurfszeile,
-    Gespeichert,
+    DraftImage, DraftFileContent, DraftFields, DraftHeader, DraftCopy, DraftRow,
+    Saved,
 };
 
 use crate::absenderbild::Absenderbild;
@@ -109,7 +109,7 @@ impl Kern {
             .filter(|text| !text.trim().is_empty());
         let da = self
             .speicher()?
-            .signatur_schreiben(&konto_id, signatur.as_deref())
+            .write_signature(&konto_id, signatur.as_deref())
             .map_err(speicherfehler)?;
         if !da {
             return Err(Fehler::NichtGefunden {
@@ -133,26 +133,26 @@ impl Kern {
     ) -> Ergebnis<Vec<AnhangAnsicht>> {
         let gespeichert = self
             .speicher()?
-            .entwurf_schreiben(
-                &Entwurfskopf {
+            .write_draft(
+                &DraftHeader {
                     id: &entwurf_id,
-                    konto_id: &inhalt.konto_id,
-                    art: art_als_text(inhalt.art),
-                    bezug_nachricht_id: inhalt
+                    account_id: &inhalt.konto_id,
+                    kind: art_als_text(inhalt.art),
+                    reference_id: inhalt
                         .bezug_nachricht_id
                         .as_deref()
                         .filter(|_| inhalt.art != Schreibart::Neu),
                 },
-                &Entwurfsfelder {
-                    an: inhalt.an,
-                    kopie: inhalt.kopie,
-                    blindkopie: inhalt.blindkopie,
-                    betreff: inhalt.betreff,
+                &DraftFields {
+                    to: inhalt.an,
+                    cc: inhalt.kopie,
+                    bcc: inhalt.blindkopie,
+                    subject: inhalt.betreff,
                     text: match &inhalt.dokument {
                         Some(dokument) => dokument.als_text(),
                         None => inhalt.text,
                     },
-                    mit_signatur: inhalt.mit_signatur,
+                    with_signature: inhalt.mit_signatur,
                     html: inhalt
                         .dokument
                         .as_ref()
@@ -165,7 +165,7 @@ impl Kern {
         // Der Text ist sicher. Fehlt das Original, bleibt der Bezug offen;
         // spätestens beim Senden wird er noch einmal verlangt. Hier ohne
         // Netz: Die Oberfläche wartet beim Schliessen auf diesen Aufruf.
-        if gespeichert == Gespeichert::Neu
+        if gespeichert == Saved::New
             && let Err(fehler) = self.bezug_uebernehmen(&entwurf_id, false).await
         {
             tracing::warn!(%entwurf_id, %fehler, "Bezug des Entwurfs nicht übernommen");
@@ -185,13 +185,13 @@ impl Kern {
         let mut speicher = self.speicher()?;
         beilagen.extend(als_beilagen(
             speicher
-                .entwurf_dateiinhalte(&entwurf_id)
+                .draft_file_contents(&entwurf_id)
                 .map_err(speicherfehler)?,
         ));
         schreiben::groesse_pruefen(&beilagen)?;
         beilagen.truncate(neue);
         let da = speicher
-            .entwurf_dateien_dazu(&entwurf_id, &als_dateien(beilagen), jetzt_ms())
+            .add_draft_files(&entwurf_id, &als_dateien(beilagen), jetzt_ms())
             .map_err(speicherfehler)?;
         drop(speicher);
         if !da {
@@ -209,18 +209,18 @@ impl Kern {
         entwurf_id: String,
         bilder: Vec<Bild>,
     ) -> Ergebnis<()> {
-        let zeilen: Vec<Entwurfsbild> = bilder
+        let zeilen: Vec<DraftImage> = bilder
             .into_iter()
-            .map(|bild| Entwurfsbild {
+            .map(|bild| DraftImage {
                 content_id: bild.content_id,
-                dateiname: crate::anhang::dateiname_sicher(&bild.dateiname),
-                medientyp: bild.medientyp,
-                inhalt: bild.inhalt,
+                filename: crate::anhang::dateiname_sicher(&bild.dateiname),
+                media_type: bild.medientyp,
+                content: bild.inhalt,
             })
             .collect();
         let da = self
             .speicher()?
-            .entwurf_bilder_dazu(&entwurf_id, &zeilen)
+            .add_draft_images(&entwurf_id, &zeilen)
             .map_err(speicherfehler)?;
         if !da {
             return Err(nicht_da(&entwurf_id));
@@ -234,7 +234,7 @@ impl Kern {
         anhang_id: String,
     ) -> Ergebnis<Vec<AnhangAnsicht>> {
         self.speicher()?
-            .entwurf_datei_entfernen(&entwurf_id, &anhang_id, jetzt_ms())
+            .remove_draft_file(&entwurf_id, &anhang_id, jetzt_ms())
             .map_err(speicherfehler)?;
         self.entwurf_anhaenge(&entwurf_id)
     }
@@ -249,9 +249,9 @@ impl Kern {
         let (konto_id, _pfad) = zerlege(&ordner_id)?;
         let speicher = self.speicher()?;
         let eigene = speicher
-            .konto(&konto_id)
+            .account(&konto_id)
             .map_err(speicherfehler)?
-            .map(|konto| konto.adresse)
+            .map(|konto| konto.address)
             .unwrap_or_default();
         let bild = |an: &[Adresse]| Absenderbild::fuer_empfaenger(an, &eigene);
         let zeile =
@@ -273,45 +273,45 @@ impl Kern {
                 absenderbild,
             };
         let mut zeilen: Vec<ThreadZeile> = speicher
-            .entwuerfe_offene(&konto_id)
+            .pending_drafts(&konto_id)
             .map_err(speicherfehler)?
             .into_iter()
             .map(|entwurf| {
                 zeile(
                     format!("{EIGENER}{}", entwurf.id),
-                    entwurf.felder.betreff,
-                    vec![empfaenger_kurz(&entwurf.felder.an)],
-                    entwurf.geaendert_am,
-                    entwurf.hat_anhang,
-                    if entwurf.versand.is_some() {
+                    entwurf.fields.subject,
+                    vec![empfaenger_kurz(&entwurf.fields.to)],
+                    entwurf.changed_at,
+                    entwurf.has_attachment,
+                    if entwurf.submission.is_some() {
                         VERSAND_UNKLAR.to_owned()
                     } else {
                         String::new()
                     },
-                    bild(&schreiben::adressen_soweit_gueltig(&entwurf.felder.an)),
+                    bild(&schreiben::adressen_soweit_gueltig(&entwurf.fields.to)),
                 )
             })
             .collect();
         for fremd in speicher
-            .serverentwuerfe(&ordner_id)
+            .server_drafts(&ordner_id)
             .map_err(speicherfehler)?
         {
             // Die Empfänger stehen nur in der Rohfassung. Bis sie geholt ist,
             // bleibt die Zeile ohne — der Absender ist man selbst.
             let an = speicher
-                .rohfassung(&fremd.nachricht_id)
+                .raw_message(&fremd.local_id)
                 .map_err(speicherfehler)?
                 .and_then(|(_, roh)| roh)
                 .and_then(|roh| schreiben::beteiligte(&roh))
                 .map(|(_, an, _)| an);
             zeilen.push(zeile(
-                fremd.nachricht_id,
-                fremd.betreff,
+                fremd.local_id,
+                fremd.subject,
                 an.iter()
                     .map(|an| empfaenger_kurz(&schreiben::adressen_als_feld(an)))
                     .collect(),
-                fremd.gesendet_am,
-                fremd.hat_anhang,
+                fremd.sent_at,
+                fremd.has_attachment,
                 String::new(),
                 bild(an.as_deref().unwrap_or_default()),
             ));
@@ -338,14 +338,14 @@ impl Kern {
         let nachricht_id = {
             let speicher = self.speicher()?;
             if speicher
-                .rohfassung(&schluessel)
+                .raw_message(&schluessel)
                 .map_err(speicherfehler)?
                 .is_some()
             {
                 schluessel
             } else {
                 speicher
-                    .nachrichten_im_thread(&ordner_id, &schluessel)
+                    .messages_in_thread(&ordner_id, &schluessel)
                     .map_err(speicherfehler)?
                     .pop()
                     .map(|nachricht| nachricht.id)
@@ -358,7 +358,7 @@ impl Kern {
         }
         let eigener = self
             .speicher()?
-            .entwurf_zu_kopie(&ordner_id, &kennung)
+            .draft_for_copy(&ordner_id, &kennung)
             .map_err(speicherfehler)?;
         if let Some(id) = eigener {
             return self.entwurf_ansicht(&id, false);
@@ -366,7 +366,7 @@ impl Kern {
 
         let fehlt = self
             .speicher()?
-            .rohfassung(&nachricht_id)
+            .raw_message(&nachricht_id)
             .map_err(speicherfehler)?
             .is_none_or(|(_, roh)| roh.is_none());
         if fehlt {
@@ -387,18 +387,18 @@ impl Kern {
         let mut speicher = self.speicher()?;
         // Ein zweiter Klick, während der Text noch unterwegs war.
         let schon = speicher
-            .entwurf_zu_kopie(&ordner_id, &kennung)
+            .draft_for_copy(&ordner_id, &kennung)
             .map_err(speicherfehler)?;
         let id = match schon {
             Some(schon) => schon,
             None => {
                 speicher
-                    .entwurf_uebernehmen(
-                        &Entwurfskopf {
+                    .adopt_draft(
+                        &DraftHeader {
                             id: &id,
-                            konto_id: &konto_id,
-                            art: art_als_text(gelesen.art),
-                            bezug_nachricht_id: None,
+                            account_id: &konto_id,
+                            kind: art_als_text(gelesen.art),
+                            reference_id: None,
                         },
                         &gelesen.felder,
                         gelesen.antwort_auf.as_deref(),
@@ -421,7 +421,7 @@ impl Kern {
     /// sofort weg, beim Server nach dem nächsten `entwuerfe_abgleichen`.
     pub async fn entwurf_verwerfen(&self, entwurf_id: String) -> Ergebnis<()> {
         self.speicher()?
-            .entwurf_beenden(&entwurf_id, jetzt_ms())
+            .finish_draft(&entwurf_id, jetzt_ms())
             .map_err(speicherfehler)
     }
 
@@ -454,7 +454,7 @@ impl Kern {
         }
         let hochzuladen = self
             .speicher()?
-            .entwuerfe_hochzuladende(konto_id)
+            .drafts_to_upload(konto_id)
             .map_err(speicherfehler)?;
 
         if !hochzuladen.is_empty() {
@@ -482,17 +482,17 @@ impl Kern {
         // Erst hier lesen: Das Hochladen hat gerade welche überholt.
         let ueberholte = self
             .speicher()?
-            .entwurf_kopien_ueberholte(konto_id)
+            .outdated_draft_copies(konto_id)
             .map_err(speicherfehler)?;
         if !ueberholte.is_empty() {
             let backend = self.backend(konto_id)?;
             for kopie in ueberholte {
-                let (_konto, pfad) = zerlege(&kopie.ordner_id)?;
+                let (_konto, pfad) = zerlege(&kopie.folder_id)?;
                 let geloescht = kopie_loeschen(backend.as_ref(), &pfad, &kopie).await;
                 let mut speicher = self.speicher()?;
                 match geloescht {
                     Ok(()) => speicher
-                        .entwurf_kopie_weg(kopie.id)
+                        .draft_copy_gone(kopie.id)
                         .map_err(speicherfehler)?,
                     Err(fehler) => {
                         tracing::warn!(kopie = kopie.id, %fehler, "Alte Fassung nicht gelöscht");
@@ -500,7 +500,7 @@ impl Kern {
                         // Tag offline ist, soll danach keine Reste behalten.
                         if !matches!(fehler, Protokollfehler::NichtErreichbar(_)) {
                             speicher
-                                .entwurf_kopie_gescheitert(kopie.id)
+                                .draft_copy_failed(kopie.id)
                                 .map_err(speicherfehler)?;
                         }
                         erster_fehler.get_or_insert(fehler.into());
@@ -526,34 +526,34 @@ impl Kern {
         let (entwurf, beilagen) = {
             let speicher = self.speicher()?;
             let Some(entwurf) = speicher
-                .entwurf(id)
+                .draft(id)
                 .map_err(speicherfehler)?
-                .filter(|entwurf| entwurf.zustand == "offen")
+                .filter(|entwurf| entwurf.state == "offen")
             else {
                 return Ok(());
             };
-            let dateien = speicher.entwurf_dateiinhalte(id).map_err(speicherfehler)?;
+            let dateien = speicher.draft_file_contents(id).map_err(speicherfehler)?;
             (entwurf, als_beilagen(dateien))
         };
         let konto = self.konto_zeile(konto_id)?;
-        let signatur = self.signaturteil(konto_id, entwurf.felder.mit_signatur)?;
+        let signatur = self.signaturteil(konto_id, entwurf.fields.with_signature)?;
         let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
         let jetzt = jetzt_ms();
         let message_id = format!("entwurf.{id}.{}@rustymail", uuid::Uuid::new_v4().simple());
-        let kette = kette_lesen(&entwurf.kette_json);
+        let kette = kette_lesen(&entwurf.chain_json);
         let roh = schreiben::bauen_mit_kennung(
             &schreiben::Ausgang {
-                von_name: konto.absendername.as_deref(),
-                von_adresse: &konto.adresse,
-                an: &schreiben::adressen_soweit_gueltig(&entwurf.felder.an),
-                kopie: &schreiben::adressen_soweit_gueltig(&entwurf.felder.kopie),
-                blindkopie: &schreiben::adressen_soweit_gueltig(&entwurf.felder.blindkopie),
-                betreff: &entwurf.felder.betreff,
-                text: &entwurf.felder.text,
-                bezug: entwurf.antwort_auf.as_deref(),
+                von_name: konto.sender_name.as_deref(),
+                von_adresse: &konto.address,
+                an: &schreiben::adressen_soweit_gueltig(&entwurf.fields.to),
+                kopie: &schreiben::adressen_soweit_gueltig(&entwurf.fields.cc),
+                blindkopie: &schreiben::adressen_soweit_gueltig(&entwurf.fields.bcc),
+                betreff: &entwurf.fields.subject,
+                text: &entwurf.fields.text,
+                bezug: entwurf.in_reply_to.as_deref(),
                 references: &kette,
                 beilagen: &beilagen,
-                gesendet_am: entwurf.geaendert_am,
+                gesendet_am: entwurf.changed_at,
                 // Dieselbe Form wie beim Versand: Wer den Entwurf in einem
                 // anderen Programm öffnet, sieht die Signatur mit Logo.
                 signatur: signatur.as_ref(),
@@ -576,7 +576,7 @@ impl Kern {
         };
         let kopie = self
             .speicher()?
-            .entwurf_kopie_vormerken(id, &format!("{konto_id}/{pfad}"), &message_id)
+            .schedule_draft_copy(id, &format!("{konto_id}/{pfad}"), &message_id)
             .map_err(speicherfehler)?;
         let fundort = backend
             .anhaengen_und_finden(
@@ -588,16 +588,16 @@ impl Kern {
             )
             .await?;
         self.speicher()?
-            .entwurf_kopie_liegt(
+            .draft_copy_stored(
                 kopie,
-                entwurf.aenderung,
+                entwurf.revision,
                 fundort.as_ref().map(|ort| ort.kennung.as_str()),
                 fundort.as_ref().and_then(|ort| ort.uidvalidity),
             )
             .map_err(speicherfehler)?;
         tracing::info!(
             entwurf = id,
-            fassung = entwurf.aenderung,
+            fassung = entwurf.revision,
             "Entwurf abgelegt"
         );
         Ok(())
@@ -609,36 +609,36 @@ impl Kern {
     pub(crate) async fn bezug_uebernehmen(&self, id: &str, netz: bool) -> Ergebnis<()> {
         let entwurf = self.entwurf_zeile(id)?;
         let Some(nachricht_id) = entwurf
-            .bezug_nachricht_id
+            .reference_id
             .as_deref()
-            .filter(|_| entwurf.bezug_offen)
+            .filter(|_| entwurf.reference_pending)
         else {
             return Ok(());
         };
         let liegt_hier = || -> Ergebnis<bool> {
             Ok(self
                 .speicher()?
-                .rohfassung(nachricht_id)
+                .raw_message(nachricht_id)
                 .map_err(speicherfehler)?
                 .is_some_and(|(_, roh)| roh.is_some()))
         };
         if !netz && !liegt_hier()? {
             return Ok(());
         }
-        let (antwort_auf, kette, beilagen) = match art_aus_text(&entwurf.art) {
+        let (antwort_auf, kette, beilagen) = match art_aus_text(&entwurf.kind) {
             Schreibart::Weiterleiten => {
                 let roh = self
-                    .rohfassung_lesen(&entwurf.konto_id, nachricht_id)
+                    .rohfassung_lesen(&entwurf.account_id, nachricht_id)
                     .await?;
                 (None, Vec::new(), schreiben::beilagen(&roh))
             }
             _ => {
-                let kopf = self.bezug_lesen(&entwurf.konto_id, nachricht_id).await?;
+                let kopf = self.bezug_lesen(&entwurf.account_id, nachricht_id).await?;
                 (kopf.message_id, kopf.references, Vec::new())
             }
         };
         self.speicher()?
-            .entwurf_bezug_schreiben(
+            .write_draft_reference(
                 id,
                 antwort_auf.as_deref(),
                 &kette_schreiben(&kette),
@@ -649,25 +649,25 @@ impl Kern {
 
     /// Ein Entwurf, der noch lebt. `verschwunden` zählt dazu: Seine Maske
     /// kann hier noch offen sein.
-    pub(crate) fn entwurf_zeile(&self, id: &str) -> Ergebnis<Entwurfszeile> {
+    pub(crate) fn entwurf_zeile(&self, id: &str) -> Ergebnis<DraftRow> {
         self.speicher()?
-            .entwurf(id)
+            .draft(id)
             .map_err(speicherfehler)?
-            .filter(|entwurf| entwurf.zustand != "beendet")
+            .filter(|entwurf| entwurf.state != "beendet")
             .ok_or_else(|| nicht_da(id))
     }
 
     fn entwurf_anhaenge(&self, id: &str) -> Ergebnis<Vec<AnhangAnsicht>> {
         Ok(self
             .speicher()?
-            .entwurf_dateien(id)
+            .draft_files(id)
             .map_err(speicherfehler)?
             .into_iter()
             .map(|datei| AnhangAnsicht {
                 id: datei.id,
-                dateiname: datei.dateiname,
-                medientyp: datei.medientyp,
-                groesse: datei.groesse,
+                dateiname: datei.filename,
+                medientyp: datei.media_type,
+                groesse: datei.size,
                 inline: false,
                 content_id: None,
             })
@@ -678,9 +678,9 @@ impl Kern {
     /// zeigt. Bei „Nur Text“ nichts.
     pub(crate) fn dokument_und_bilder(
         &self,
-        entwurf: &Entwurfszeile,
+        entwurf: &DraftRow,
     ) -> Ergebnis<(Option<Schreibdokument>, Vec<Bild>)> {
-        let Some(html) = entwurf.felder.html.as_deref() else {
+        let Some(html) = entwurf.fields.html.as_deref() else {
             return Ok((None, Vec::new()));
         };
         let dokument = schreibdokument::aus_html(html);
@@ -691,15 +691,15 @@ impl Kern {
             .collect();
         let bilder = self
             .speicher()?
-            .entwurf_bilder(&entwurf.id)
+            .draft_images(&entwurf.id)
             .map_err(speicherfehler)?
             .into_iter()
             .filter(|bild| benutzt.contains(bild.content_id.as_str()))
             .map(|bild| Bild {
                 content_id: bild.content_id,
-                dateiname: bild.dateiname,
-                medientyp: bild.medientyp,
-                inhalt: bild.inhalt,
+                dateiname: bild.filename,
+                medientyp: bild.media_type,
+                inhalt: bild.content,
             })
             .collect();
         Ok((Some(dokument), bilder))
@@ -710,23 +710,23 @@ impl Kern {
         let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
         Ok(Entwurf {
             id: entwurf.id,
-            stand: entwurf.stand,
+            stand: entwurf.version,
             inhalt: Entwurfsinhalt {
-                konto_id: entwurf.konto_id,
-                art: art_aus_text(&entwurf.art),
-                bezug_nachricht_id: entwurf.bezug_nachricht_id,
-                an: entwurf.felder.an,
-                kopie: entwurf.felder.kopie,
-                blindkopie: entwurf.felder.blindkopie,
-                betreff: entwurf.felder.betreff,
-                text: entwurf.felder.text,
-                mit_signatur: entwurf.felder.mit_signatur,
+                konto_id: entwurf.account_id,
+                art: art_aus_text(&entwurf.kind),
+                bezug_nachricht_id: entwurf.reference_id,
+                an: entwurf.fields.to,
+                kopie: entwurf.fields.cc,
+                blindkopie: entwurf.fields.bcc,
+                betreff: entwurf.fields.subject,
+                text: entwurf.fields.text,
+                mit_signatur: entwurf.fields.with_signature,
                 dokument,
             },
             anhaenge: self.entwurf_anhaenge(id)?,
             bilder,
             verliert_formatierung,
-            versand_unklar_seit: entwurf.versand.map(|versand| versand.am),
+            versand_unklar_seit: entwurf.submission.map(|versand| versand.at),
         })
     }
 }
@@ -734,9 +734,9 @@ impl Kern {
 async fn kopie_loeschen(
     backend: &dyn Kontobackend,
     pfad: &str,
-    kopie: &Entwurfskopie,
+    kopie: &DraftCopy,
 ) -> Result<(), Protokollfehler> {
-    if let Some(kennung) = &kopie.kennung {
+    if let Some(kennung) = &kopie.remote_id {
         let fundort = Fundort {
             kennung: kennung.clone(),
             uidvalidity: kopie.uidvalidity,
@@ -748,7 +748,7 @@ async fn kopie_loeschen(
     // Wir wissen nicht (mehr), wo sie liegt. Eine eigene findet sich über
     // ihre Message-Id. Eine fremde bleibt liegen: lieber ein alter Entwurf
     // zu viel als eine gelöschte fremde Mail.
-    if let Some(message_id) = &kopie.eigene_message_id {
+    if let Some(message_id) = &kopie.own_message_id {
         for fundort in backend.nach_message_id(pfad, message_id).await?.fundorte() {
             backend.endgueltig_loeschen(pfad, &fundort).await?;
         }
@@ -759,11 +759,11 @@ async fn kopie_loeschen(
 /// Was aus der Rohfassung eines fremden Entwurfs wird.
 struct Gelesen {
     art: Schreibart,
-    felder: Entwurfsfelder,
+    felder: DraftFields,
     antwort_auf: Option<String>,
     kette: Vec<String>,
     beilagen: Vec<Beilage>,
-    bilder: Vec<Entwurfsbild>,
+    bilder: Vec<DraftImage>,
     gesendet_am: i64,
 }
 
@@ -811,13 +811,13 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
         } else {
             Schreibart::Neu
         },
-        felder: Entwurfsfelder {
-            an: schreiben::adressen_als_feld(&kopf.an),
-            kopie: schreiben::adressen_als_feld(&kopf.kopie),
-            blindkopie: schreiben::adressen_als_feld(&koerper::adressen(nachricht.bcc())),
-            betreff: kopf.betreff,
+        felder: DraftFields {
+            to: schreiben::adressen_als_feld(&kopf.an),
+            cc: schreiben::adressen_als_feld(&kopf.kopie),
+            bcc: schreiben::adressen_als_feld(&koerper::adressen(nachricht.bcc())),
+            subject: kopf.betreff,
             text,
-            mit_signatur,
+            with_signature: mit_signatur,
             html: dokument.as_ref().map(schreibdokument::als_html_koerper),
         },
         antwort_auf,
@@ -828,11 +828,11 @@ fn entwurf_lesen(roh: &[u8]) -> Option<Gelesen> {
         beilagen: schreiben::beilagen_ausser(roh, &cids),
         bilder: schreiben::inline_bilder(roh, &cids)
             .into_iter()
-            .map(|bild| Entwurfsbild {
+            .map(|bild| DraftImage {
                 content_id: bild.content_id,
-                dateiname: bild.dateiname,
-                medientyp: bild.medientyp,
-                inhalt: bild.inhalt,
+                filename: bild.dateiname,
+                media_type: bild.medientyp,
+                content: bild.inhalt,
             })
             .collect(),
         gesendet_am: if kopf.gesendet_am > 0 {
@@ -872,29 +872,29 @@ fn empfaenger_kurz(feld: &str) -> String {
     }
 }
 
-fn als_dateien(beilagen: Vec<Beilage>) -> Vec<(String, Entwurfsdateiinhalt)> {
+fn als_dateien(beilagen: Vec<Beilage>) -> Vec<(String, DraftFileContent)> {
     beilagen
         .into_iter()
         .map(|beilage| {
             (
                 uuid::Uuid::new_v4().to_string(),
-                Entwurfsdateiinhalt {
-                    dateiname: beilage.dateiname,
-                    medientyp: beilage.medientyp,
-                    inhalt: beilage.inhalt,
+                DraftFileContent {
+                    filename: beilage.dateiname,
+                    media_type: beilage.medientyp,
+                    content: beilage.inhalt,
                 },
             )
         })
         .collect()
 }
 
-pub(crate) fn als_beilagen(dateien: Vec<Entwurfsdateiinhalt>) -> Vec<Beilage> {
+pub(crate) fn als_beilagen(dateien: Vec<DraftFileContent>) -> Vec<Beilage> {
     dateien
         .into_iter()
         .map(|datei| Beilage {
-            dateiname: datei.dateiname,
-            medientyp: datei.medientyp,
-            inhalt: datei.inhalt,
+            dateiname: datei.filename,
+            medientyp: datei.media_type,
+            inhalt: datei.content,
         })
         .collect()
 }
@@ -1009,31 +1009,31 @@ mod tests {
         let id = format!("{ordner_id}/{uid}");
         let mut speicher = kern.speicher().expect("Speicher");
         speicher
-            .ordner_sichern(&ordner_id, konto_id, pfad, '/')
+            .save_folder(&ordner_id, konto_id, pfad, '/')
             .expect("Ordner");
         speicher
-            .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+            .write_messages(&[mail_store::MessageRow {
                 id: id.clone(),
-                konto_id: konto_id.into(),
-                ordner_id,
-                server_kennung: uid.into(),
+                account_id: konto_id.into(),
+                folder_id: ordner_id,
+                server_id: uid.into(),
                 message_id: Some(format!("m{uid}@beispiel.de")),
-                thread_schluessel: format!("t{uid}"),
-                betreff: "Frage".into(),
-                betreff_normalisiert: "frage".into(),
-                von_name: None,
-                von_adresse: "kunde@beispiel.de".into(),
-                gesendet_am: 1_797_000_000_000,
-                groesse: 1,
-                flaggen: String::new(),
-                gelesen: true,
-                markiert: false,
-                hat_anhang: false,
-                empfaenger: None,
+                thread_key: format!("t{uid}"),
+                subject: "Frage".into(),
+                subject_normalized: "frage".into(),
+                from_name: None,
+                from_address: "kunde@beispiel.de".into(),
+                sent_at: 1_797_000_000_000,
+                size: 1,
+                flags: String::new(),
+                seen: true,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
             }])
             .expect("Nachricht");
         speicher
-            .koerper_schreiben(&id, None, None, roh.replace('\n', "\r\n").as_bytes())
+            .write_body(&id, None, None, roh.replace('\n', "\r\n").as_bytes())
             .expect("Körper");
         id
     }
@@ -1131,13 +1131,13 @@ mod tests {
         }
         kern.speicher()
             .expect("Speicher")
-            .nachricht_vergessen(&original)
+            .forget_message(&original)
             .expect("archiviert");
 
         let antwort = kern.entwurf_zeile("a").expect("Antwort");
-        assert_eq!(antwort.antwort_auf.as_deref(), Some("m1@beispiel.de"));
-        assert_eq!(kette_lesen(&antwort.kette_json), ["m0@beispiel.de"]);
-        assert!(!antwort.hat_anhang, "wer antwortet, schickt nichts zurück");
+        assert_eq!(antwort.in_reply_to.as_deref(), Some("m1@beispiel.de"));
+        assert_eq!(kette_lesen(&antwort.chain_json), ["m0@beispiel.de"]);
+        assert!(!antwort.has_attachment, "wer antwortet, schickt nichts zurück");
         // Die Anhänge des Originals, einmal — auch nach einem zweiten Versuch.
         kern.bezug_uebernehmen("w", true)
             .await
@@ -1163,7 +1163,7 @@ mod tests {
         )
         .await
         .expect("speichern");
-        assert_eq!(kern.entwurf_zeile("a").expect("da").felder.text, "Antwort");
+        assert_eq!(kern.entwurf_zeile("a").expect("da").fields.text, "Antwort");
         // Gesendet wird so nicht: Beim Empfänger wäre es ein neues Gespräch.
         assert!(matches!(
             kern.entwurf_senden("a".into()).await,
@@ -1210,13 +1210,13 @@ mod tests {
                 .any(|lauf| lauf.fett && lauf.text == "Tag")
         );
         let zeile = kern.entwurf_zeile(&offen.id).expect("Zeile");
-        assert_eq!(zeile.antwort_auf.as_deref(), Some("m1@beispiel.de"));
+        assert_eq!(zeile.in_reply_to.as_deref(), Some("m1@beispiel.de"));
 
         // Öffnen allein ändert nichts, und ein zweites Mal ist derselbe.
         assert!(
             kern.speicher()
                 .expect("Speicher")
-                .entwuerfe_hochzuladende(&konto_id)
+                .drafts_to_upload(&konto_id)
                 .expect("offene")
                 .is_empty()
         );
@@ -1257,9 +1257,9 @@ mod tests {
         assert!(String::from_utf8_lossy(&roh).contains("Message-ID: <entwurf.e.1@rustymail>"));
         let gelesen = entwurf_lesen(&roh).expect("lesen");
         assert_eq!(gelesen.felder.text, text);
-        assert_eq!(gelesen.felder.betreff, "Übersicht");
-        assert_eq!(gelesen.felder.an, "Max <max@beispiel.de>");
-        assert_eq!(gelesen.felder.blindkopie, "chef@beispiel.de");
+        assert_eq!(gelesen.felder.subject, "Übersicht");
+        assert_eq!(gelesen.felder.to, "Max <max@beispiel.de>");
+        assert_eq!(gelesen.felder.bcc, "chef@beispiel.de");
         assert_eq!(gelesen.antwort_auf.as_deref(), Some("m1@beispiel.de"));
         assert!(gelesen.felder.html.is_none());
     }
@@ -1494,7 +1494,7 @@ mod tests {
         // das Logo kein Anhang.
         let gelesen = entwurf_lesen(&roh).expect("lesen");
         assert_eq!(gelesen.felder.text, text);
-        assert!(gelesen.felder.mit_signatur);
+        assert!(gelesen.felder.with_signature);
         assert!(
             gelesen.felder.html.is_none(),
             "die eigene Signatur ist keine Formatierung"
@@ -1575,15 +1575,15 @@ mod tests {
         let zeile = kern.entwurf_zeile(entwurf_id).expect("Zeile");
         let (dokument, bilder) = kern.dokument_and_bilder_fuer_test(&zeile);
         let signatur = kern
-            .signaturteil(&zeile.konto_id, zeile.felder.mit_signatur)
+            .signaturteil(&zeile.account_id, zeile.fields.with_signature)
             .expect("Signatur");
         let beilagen = als_beilagen(
             kern.speicher()
                 .expect("Speicher")
-                .entwurf_dateiinhalte(entwurf_id)
+                .draft_file_contents(entwurf_id)
                 .expect("Dateien"),
         );
-        let an = schreiben::adressen_soweit_gueltig(&zeile.felder.an);
+        let an = schreiben::adressen_soweit_gueltig(&zeile.fields.to);
         schreiben::bauen_mit_kennung(
             &schreiben::Ausgang {
                 von_name: None,
@@ -1591,8 +1591,8 @@ mod tests {
                 an: &an,
                 kopie: &[],
                 blindkopie: &[],
-                betreff: &zeile.felder.betreff,
-                text: &zeile.felder.text,
+                betreff: &zeile.fields.subject,
+                text: &zeile.fields.text,
                 bezug: None,
                 references: &[],
                 beilagen: &beilagen,
@@ -1609,7 +1609,7 @@ mod tests {
     impl Kern {
         fn dokument_and_bilder_fuer_test(
             &self,
-            zeile: &Entwurfszeile,
+            zeile: &DraftRow,
         ) -> (Option<Schreibdokument>, Vec<Bild>) {
             self.dokument_und_bilder(zeile).expect("Dokument")
         }
@@ -1743,7 +1743,7 @@ mod tests {
         // Vom Server wieder öffnen: dasselbe Dokument, ohne Signatur darin,
         // das Bild als Bild, das Logo gar nicht, die PDF als Anhang.
         let gelesen = entwurf_lesen(&roh).expect("lesen");
-        assert!(gelesen.felder.mit_signatur);
+        assert!(gelesen.felder.with_signature);
         let html = gelesen.felder.html.as_deref().expect("formatiert");
         assert_eq!(schreibdokument::aus_html(html), dokument);
         assert!(

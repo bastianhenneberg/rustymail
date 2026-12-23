@@ -97,7 +97,7 @@ impl Assistentquelle {
         }
     }
 
-    fn als_zeile(&self) -> Option<mail_store::Quellzeile> {
+    fn als_zeile(&self) -> Option<mail_store::SourceRow> {
         let (art, adresse, modell) = match self {
             Self::Aus => return None,
             Self::Anthropic { modell } => (ART_ANTHROPIC, None, Some(modell.clone())),
@@ -108,11 +108,11 @@ impl Assistentquelle {
             // die Quelle zu finden ist.
             Self::ClaudeAbo { pfad, modell } => (ART_CLAUDE_ABO, pfad.clone(), modell.clone()),
         };
-        Some(mail_store::Quellzeile {
-            kennung: self.kennung()?.to_owned(),
-            art: art.into(),
-            adresse,
-            modell,
+        Some(mail_store::SourceRow {
+            id: self.kennung()?.to_owned(),
+            kind: art.into(),
+            address: adresse,
+            model: modell,
         })
     }
 
@@ -134,18 +134,18 @@ impl Assistentquelle {
     }
 
     /// Eine Art, die diese Fassung nicht kennt, ist „aus“.
-    fn aus_zeile(zeile: mail_store::Quellzeile) -> Self {
-        if zeile.art == ART_CLAUDE_ABO {
+    fn aus_zeile(zeile: mail_store::SourceRow) -> Self {
+        if zeile.kind == ART_CLAUDE_ABO {
             return Self::ClaudeAbo {
-                pfad: zeile.adresse,
-                modell: zeile.modell,
+                pfad: zeile.address,
+                modell: zeile.model,
             };
         }
-        let modell = zeile.modell.unwrap_or_default();
-        match zeile.art.as_str() {
+        let modell = zeile.model.unwrap_or_default();
+        match zeile.kind.as_str() {
             ART_ANTHROPIC => Self::Anthropic { modell },
             ART_OLLAMA => Self::Ollama {
-                adresse: zeile.adresse.unwrap_or_default(),
+                adresse: zeile.address.unwrap_or_default(),
                 modell,
             },
             _ => Self::Aus,
@@ -530,7 +530,7 @@ impl Kern {
         Ok(self
             .speicher()
             .map_err(mailfehler)?
-            .assistent_gewaehlt()
+            .selected_assistant()
             .map_err(speicherfehler)?
             .map_or(Assistentquelle::Aus, Assistentquelle::aus_zeile))
     }
@@ -591,16 +591,16 @@ impl Kern {
         // aber nie gelten sie für ein Ziel, für das niemand eingewilligt hat.
         if vorher.ziel() != quelle.ziel() {
             speicher
-                .assistent_einwilligungen_entziehen()
+                .revoke_all_assistant_consents()
                 .map_err(speicherfehler)?;
         }
         if let Some(zeile) = quelle.als_zeile() {
             speicher
-                .assistent_quelle_sichern(&zeile)
+                .save_assistant_source(&zeile)
                 .map_err(speicherfehler)?;
         }
         speicher
-            .assistent_waehlen(quelle.kennung())
+            .select_assistant(quelle.kennung())
             .map_err(speicherfehler)?;
         Ok(quelle)
     }
@@ -683,7 +683,7 @@ impl Kern {
     pub fn assistent_einwilligung(&self, konto_id: String) -> Result<Option<i64>, Assistentfehler> {
         self.speicher()
             .map_err(mailfehler)?
-            .assistent_einwilligung(&konto_id)
+            .assistant_consent(&konto_id)
             .map_err(speicherfehler)
     }
 
@@ -696,9 +696,9 @@ impl Kern {
         {
             let speicher = self.speicher().map_err(mailfehler)?;
             if ja {
-                speicher.assistent_einwilligen(&konto_id, jetzt_ms())
+                speicher.grant_assistant_consent(&konto_id, jetzt_ms())
             } else {
-                speicher.assistent_einwilligung_entziehen(&konto_id)
+                speicher.revoke_assistant_consent(&konto_id)
             }
             .map_err(speicherfehler)?;
         }

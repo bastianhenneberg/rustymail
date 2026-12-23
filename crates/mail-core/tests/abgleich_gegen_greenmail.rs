@@ -198,10 +198,10 @@ fn in_der_datenbank(
     ordner_id: &str,
     kennung: &str,
 ) -> (Option<(bool, bool)>, usize) {
-    let speicher = mail_store::Speicher::oeffnen(&verzeichnis.path().join("postfach.sqlite3"))
+    let speicher = mail_store::Store::open(&verzeichnis.path().join("postfach.sqlite3"))
         .expect("Datenbank");
     let zeile = speicher
-        .verbindung()
+        .connection()
         .query_row(
             "SELECT gelesen, markiert FROM nachrichten
              WHERE ordner_id = ?1 AND server_kennung = ?2",
@@ -210,7 +210,7 @@ fn in_der_datenbank(
         )
         .ok();
     let anzahl = speicher
-        .server_kennungen(ordner_id)
+        .server_ids(ordner_id)
         .expect("Kennungen")
         .len();
     (zeile, anzahl)

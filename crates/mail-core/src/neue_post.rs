@@ -135,10 +135,10 @@ impl Kern {
                 .into_iter()
                 .filter(|neu| {
                     let anderswo = speicher
-                        .message_id_anderswo(&neu.nachricht_id)
+                        .message_id_elsewhere(&neu.nachricht_id)
                         .unwrap_or(false);
                     let selbst = speicher
-                        .message_id_von(&neu.nachricht_id)
+                        .message_id_of(&neu.nachricht_id)
                         .ok()
                         .flatten()
                         .is_some_and(|id| self.postbuch.war_selbst_eingeraeumt(&id));

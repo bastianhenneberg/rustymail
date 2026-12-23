@@ -4,35 +4,35 @@
 
 use rusqlite::params;
 
-use crate::{Ergebnis, Speicher};
+use crate::{Result, Store};
 
-impl Speicher {
+impl Store {
     /// Zweimal freigeben ist einmal freigeben.
-    pub fn bilderfreigabe_setzen(&self, absender: &str) -> Ergebnis<()> {
-        self.verbindung().execute(
+    pub fn set_remote_content(&self, sender: &str) -> Result<()> {
+        self.connection().execute(
             "INSERT INTO bilderfreigaben (absender, seit) VALUES (?1, unixepoch() * 1000)
              ON CONFLICT (absender) DO NOTHING",
-            params![absender],
+            params![sender],
         )?;
         Ok(())
     }
 
-    pub fn bilderfreigabe_entfernen(&self, absender: &str) -> Ergebnis<()> {
-        self.verbindung().execute(
+    pub fn remove_remote_content(&self, sender: &str) -> Result<()> {
+        self.connection().execute(
             "DELETE FROM bilderfreigaben WHERE absender = ?1",
-            params![absender],
+            params![sender],
         )?;
         Ok(())
     }
 
     /// Alle freigegebenen Absender, nach dem Alphabet.
-    pub fn bilderfreigaben(&self) -> Ergebnis<Vec<String>> {
-        let mut abfrage = self
-            .verbindung()
+    pub fn remote_content(&self) -> Result<Vec<String>> {
+        let mut query = self
+            .connection()
             .prepare("SELECT absender FROM bilderfreigaben ORDER BY absender")?;
-        let zeilen = abfrage
-            .query_map([], |zeile| zeile.get(0))?
+        let rows = query
+            .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(zeilen)
+        Ok(rows)
     }
 }

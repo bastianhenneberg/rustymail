@@ -88,15 +88,15 @@ impl Aufbau {
         }
     }
 
-    fn speicher(&self) -> mail_store::Speicher {
-        mail_store::Speicher::oeffnen(&self.verzeichnis.path().join("postfach.sqlite3"))
+    fn speicher(&self) -> mail_store::Store {
+        mail_store::Store::open(&self.verzeichnis.path().join("postfach.sqlite3"))
             .expect("Datenbank")
     }
 
     fn uids(&self, ordner: &str) -> Vec<u32> {
         let mut uids: Vec<u32> = self
             .speicher()
-            .server_kennungen(ordner)
+            .server_ids(ordner)
             .expect("Kennungen")
             .iter()
             .map(|uid| uid.parse().unwrap())
@@ -256,7 +256,7 @@ async fn nach_neuer_uidvalidity_kommt_wieder_alles() {
     let speicher = aufbau.speicher();
     let echte = speicher.uidvalidity(&ordner).expect("lesen").expect("da");
     speicher
-        .uidvalidity_merken(&ordner, echte ^ 1)
+        .save_uidvalidity(&ordner, echte ^ 1)
         .expect("verstellen");
     let schub = aufbau
         .kern
@@ -309,7 +309,7 @@ async fn messung_nachholen() {
         let datei = aufbau.verzeichnis.path().join("postfach.sqlite3");
         aufbau
             .speicher()
-            .verbindung()
+            .connection()
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .ok();
         println!(

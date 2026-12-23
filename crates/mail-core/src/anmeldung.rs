@@ -218,7 +218,7 @@ impl Kern {
                         grund: format!(
                             "Im Browser wurde {} angemeldet, dieses Konto gehört aber zu {}. \
                              Bitte mit {1} anmelden — oder für {0} ein neues Konto hinzufügen.",
-                            person.adresse, zeile.adresse
+                            person.adresse, zeile.address
                         ),
                     });
                 }
@@ -378,12 +378,12 @@ impl Kern {
     fn tresorplatz(&self, konto_id: &str) -> Ergebnis<String> {
         Ok(self
             .konto_zeile(konto_id)?
-            .tresor_kennung
+            .keyring_id
             .unwrap_or_else(|| tresor_kennung(konto_id)))
     }
 
     fn konto_mit(&self, anbieter: Anbieter, benutzer: &str) -> Ergebnis<Option<String>> {
-        let zeilen = self.speicher()?.konten().map_err(speicherfehler)?;
+        let zeilen = self.speicher()?.accounts().map_err(speicherfehler)?;
         Ok(zeilen
             .into_iter()
             .find(|zeile| {
@@ -464,7 +464,7 @@ impl Kern {
         stand.zugriff = None;
         let gemerkt = self.speicher().and_then(|speicher| {
             speicher
-                .gesundheit_merken(konto_id, ANMELDUNG_NOETIG, jetzt_ms())
+                .save_health(konto_id, ANMELDUNG_NOETIG, jetzt_ms())
                 .map_err(speicherfehler)
         });
         if let Err(fehler) = gemerkt {

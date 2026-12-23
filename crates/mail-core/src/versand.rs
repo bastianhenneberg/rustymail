@@ -23,7 +23,7 @@
 //! Versuch in Ruhe — er ist kein abgebrochener, sondern ein laufender.
 
 use mail_proto::Kontobackend;
-use mail_store::Versand;
+use mail_store::Submission;
 
 use crate::entwurf::{EIGENER, als_beilagen, kette_lesen, nicht_da};
 use crate::fehler::{Ergebnis, Fehler};
@@ -113,16 +113,16 @@ impl Kern {
 
         self.bezug_uebernehmen(&entwurf_id, true).await?;
         let entwurf = self.entwurf_zeile(&entwurf_id)?;
-        if let Some(versand) = &entwurf.versand {
-            return match self.nachsehen(&entwurf.konto_id, versand).await? {
+        if let Some(versand) = &entwurf.submission {
+            return match self.nachsehen(&entwurf.account_id, versand).await? {
                 Befund::Gesendet => self.als_gesendet_beenden(&entwurf_id),
-                Befund::Unklar => Err(Fehler::VersandUnklar { seit: versand.am }),
+                Befund::Unklar => Err(Fehler::VersandUnklar { seit: versand.at }),
             };
         }
 
-        let an = schreiben::adressen_lesen(&entwurf.felder.an)?;
-        let kopie = schreiben::adressen_lesen(&entwurf.felder.kopie)?;
-        let blindkopie = schreiben::adressen_lesen(&entwurf.felder.blindkopie)?;
+        let an = schreiben::adressen_lesen(&entwurf.fields.to)?;
+        let kopie = schreiben::adressen_lesen(&entwurf.fields.cc)?;
+        let blindkopie = schreiben::adressen_lesen(&entwurf.fields.bcc)?;
         if an.is_empty() && kopie.is_empty() && blindkopie.is_empty() {
             return Err(Fehler::Eingabe {
                 grund: "Die Mail hat noch keinen Empfänger.".into(),
@@ -130,20 +130,20 @@ impl Kern {
         }
         let beilagen = als_beilagen(
             self.speicher()?
-                .entwurf_dateiinhalte(&entwurf_id)
+                .draft_file_contents(&entwurf_id)
                 .map_err(speicherfehler)?,
         );
         schreiben::groesse_pruefen(&beilagen)?;
-        let konto = self.konto_zeile(&entwurf.konto_id)?;
-        let kette = kette_lesen(&entwurf.kette_json);
-        let signatur = self.signaturteil(&entwurf.konto_id, entwurf.felder.mit_signatur)?;
+        let konto = self.konto_zeile(&entwurf.account_id)?;
+        let kette = kette_lesen(&entwurf.chain_json);
+        let signatur = self.signaturteil(&entwurf.account_id, entwurf.fields.with_signature)?;
         let (dokument, bilder) = self.dokument_und_bilder(&entwurf)?;
 
         let am = jetzt_ms();
         let kennung = kennung(&entwurf_id, am);
         if !self
             .speicher()?
-            .entwurf_versand_vormerken(&entwurf_id, &kennung, am)
+            .schedule_draft_submission(&entwurf_id, &kennung, am)
             .map_err(speicherfehler)?
         {
             return Err(nicht_da(&entwurf_id));
@@ -154,14 +154,14 @@ impl Kern {
             .einliefern_als(
                 &konto,
                 &schreiben::Ausgang {
-                    von_name: konto.absendername.as_deref(),
-                    von_adresse: &konto.adresse,
+                    von_name: konto.sender_name.as_deref(),
+                    von_adresse: &konto.address,
                     an: &an,
                     kopie: &kopie,
                     blindkopie: &blindkopie,
-                    betreff: &entwurf.felder.betreff,
-                    text: &entwurf.felder.text,
-                    bezug: entwurf.antwort_auf.as_deref(),
+                    betreff: &entwurf.fields.subject,
+                    text: &entwurf.fields.text,
+                    bezug: entwurf.in_reply_to.as_deref(),
                     references: &kette,
                     beilagen: &beilagen,
                     gesendet_am: am,
@@ -182,7 +182,7 @@ impl Kern {
             // Der Server hat abgelehnt oder war nicht da: Die Person sieht
             // den Fehler und sendet, wenn sie will, selbst noch einmal.
             self.speicher()?
-                .entwurf_versand_vergessen(&entwurf_id)
+                .forget_draft_submission(&entwurf_id)
                 .map_err(speicherfehler)?;
             return Err(fehler);
         }
@@ -208,7 +208,7 @@ impl Kern {
             self.als_gesendet_beenden(&entwurf_id)
         } else {
             self.speicher()?
-                .entwurf_versand_vergessen(&entwurf_id)
+                .forget_draft_submission(&entwurf_id)
                 .map_err(speicherfehler)
         }
     }
@@ -244,7 +244,7 @@ impl Kern {
     ) -> Ergebnis<Vec<String>> {
         let offen = self
             .speicher()?
-            .entwuerfe_im_versand(konto_id)
+            .drafts_in_submission(konto_id)
             .map_err(speicherfehler)?;
         let mut beendet = Vec::new();
         for (id, versand) in offen {
@@ -257,9 +257,9 @@ impl Kern {
             // kann er zu Ende gegangen sein.
             let noch = self
                 .speicher()?
-                .entwurf(&id)
+                .draft(&id)
                 .map_err(speicherfehler)?
-                .and_then(|zeile| zeile.versand);
+                .and_then(|zeile| zeile.submission);
             if noch.as_ref() != Some(&versand) {
                 continue;
             }
@@ -275,7 +275,7 @@ impl Kern {
     /// Liegt die Mail dieses Versuchs in „Gesendet"? Gmail und Microsoft
     /// legen selbst ab, alle anderen tut es der Kern — in beiden Fällen
     /// unter der Message-Id des Versuchs.
-    async fn nachsehen(&self, konto_id: &str, versand: &Versand) -> Ergebnis<Befund> {
+    async fn nachsehen(&self, konto_id: &str, versand: &Submission) -> Ergebnis<Befund> {
         let backend = self.backend(konto_id)?;
         let ordner = backend.ordner().await?;
         let Some(gesendet) = gesendet_ordner(&ordner) else {
@@ -296,7 +296,7 @@ impl Kern {
         // die Mail in „Gesendet".
         let beendet = self.speicher().and_then(|mut speicher| {
             speicher
-                .entwurf_beenden(entwurf_id, jetzt_ms())
+                .finish_draft(entwurf_id, jetzt_ms())
                 .map_err(speicherfehler)
         });
         if let Err(fehler) = beendet {

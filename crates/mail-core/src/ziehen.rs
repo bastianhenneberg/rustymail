@@ -139,7 +139,7 @@ impl Kern {
             let speicher = self.speicher()?;
             for thread_id in &thread_ids {
                 let nachrichten = speicher
-                    .nachrichten_im_thread(&ordner_id, thread_id)
+                    .messages_in_thread(&ordner_id, thread_id)
                     .map_err(speicherfehler)?;
                 if nachrichten.is_empty() {
                     continue;
@@ -151,10 +151,10 @@ impl Kern {
                         nach_ordner_id: nach_ordner_id.clone(),
                     };
                     speicher
-                        .auftrag_anlegen(&konto_id, "verschieben", &auftrag_text(&auftrag)?)
+                        .create_job(&konto_id, "verschieben", &auftrag_text(&auftrag)?)
                         .map_err(speicherfehler)?;
                     speicher
-                        .nachricht_vergessen(&nachricht.id)
+                        .forget_message(&nachricht.id)
                         .map_err(speicherfehler)?;
                     match nachricht.message_id {
                         Some(message_id) if !message_id.is_empty() => {
@@ -234,7 +234,7 @@ impl Kern {
             for message_id in &verschiebung.message_ids {
                 if verschiebung.geschlummert {
                     speicher
-                        .schlummer_vergessen(&konto_id, message_id)
+                        .forget_snooze(&konto_id, message_id)
                         .map_err(speicherfehler)?;
                 }
                 let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
@@ -245,12 +245,12 @@ impl Kern {
                     schluesselwort_weg: verschiebung.schluesselwort.clone(),
                 };
                 speicher
-                    .auftrag_anlegen(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
+                    .create_job(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
                     .map_err(speicherfehler)?;
                 // Was davon schon im Ziel abgeglichen war, ist dort nicht
                 // mehr — sonst stünde es kurz an beiden Stellen.
                 speicher
-                    .nachrichten_mit_message_id_vergessen(&verschiebung.nach_ordner_id, message_id)
+                    .forget_messages_with_message_id(&verschiebung.nach_ordner_id, message_id)
                     .map_err(speicherfehler)?;
             }
         }
@@ -460,32 +460,32 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&eingang, &konto, "INBOX", '/')
+                .save_folder(&eingang, &konto, "INBOX", '/')
                 .expect("Ordner");
             let zeilen: Vec<_> = ["a", "b"]
                 .iter()
                 .enumerate()
-                .map(|(nummer, thread)| mail_store::Nachrichtenzeile {
+                .map(|(nummer, thread)| mail_store::MessageRow {
                     id: format!("{eingang}/{}", nummer + 1),
-                    konto_id: konto.clone(),
-                    ordner_id: eingang.clone(),
-                    server_kennung: (nummer + 1).to_string(),
+                    account_id: konto.clone(),
+                    folder_id: eingang.clone(),
+                    server_id: (nummer + 1).to_string(),
                     message_id: Some(format!("{thread}@beispiel.de")),
-                    thread_schluessel: (*thread).into(),
-                    betreff: (*thread).into(),
-                    betreff_normalisiert: (*thread).into(),
-                    von_name: None,
-                    von_adresse: "kunde@beispiel.de".into(),
-                    gesendet_am: 1,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: false,
-                    markiert: false,
-                    hat_anhang: false,
-                    empfaenger: None,
+                    thread_key: (*thread).into(),
+                    subject: (*thread).into(),
+                    subject_normalized: (*thread).into(),
+                    from_name: None,
+                    from_address: "kunde@beispiel.de".into(),
+                    sent_at: 1,
+                    size: 1,
+                    flags: String::new(),
+                    seen: false,
+                    flagged: false,
+                    has_attachment: false,
+                    recipients: None,
                 })
                 .collect();
-            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            speicher.write_messages(&zeilen).expect("schreiben");
         }
         let server = Arc::new(Namensserver::default());
         kern.gemerkte_backends()

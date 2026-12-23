@@ -64,7 +64,7 @@ impl Kern {
         };
         let weitere_beim_server = self
             .speicher()?
-            .aeltere_moeglich(&ordner_id, ERSTES_FENSTER)
+            .may_have_older(&ordner_id, ERSTES_FENSTER)
             .map_err(speicherfehler)?;
         tracing::info!(%ordner_id, neue, weitere_beim_server, "Ältere nachgeholt");
         Ok(Nachgeholt {
@@ -78,7 +78,7 @@ impl Kern {
     fn bestand(&self, ordner_id: &str) -> Ergebnis<u32> {
         Ok(self
             .speicher()?
-            .server_kennungen(ordner_id)
+            .server_ids(ordner_id)
             .map_err(speicherfehler)?
             .len() as u32)
     }
@@ -89,17 +89,17 @@ impl Kern {
         let (konto_id, pfad) = zerlege(ordner_id)?;
         let (mut bekannte, mut ohne_bezuege, uidvalidity) = {
             let speicher = self.speicher()?;
-            let stand = speicher.ordnerstand(ordner_id).map_err(speicherfehler)?;
+            let stand = speicher.folder_sync_state(ordner_id).map_err(speicherfehler)?;
             let Some(stand) = stand.filter(abgleich::stand_traegt) else {
                 return Ok(None);
             };
             let bekannte: HashSet<String> = speicher
-                .server_kennungen(ordner_id)
+                .server_ids(ordner_id)
                 .map_err(speicherfehler)?
                 .into_iter()
                 .collect();
             let ohne_bezuege: HashSet<String> = speicher
-                .ohne_bezuege(ordner_id)
+                .without_references(ordner_id)
                 .map_err(speicherfehler)?
                 .into_iter()
                 .collect();
@@ -139,7 +139,7 @@ impl Kern {
             abgleich::einordnen(&mut speicher, &konto_id, ordner_id, neue, jetzt_ms())
                 .map_err(speicherfehler)?;
             speicher
-                .vollstaendig_merken(ordner_id, schub.vollstaendig && alles_erledigt)
+                .save_complete(ordner_id, schub.vollstaendig && alles_erledigt)
                 .map_err(speicherfehler)?;
             // Auf einem Gerät von vor #11666 bringt die erste Runde nur die
             // Bezüge der neuesten Mails — danach weiter, bis etwas Älteres
@@ -158,11 +158,11 @@ impl Kern {
     fn wartende_umzuege(&self, konto_id: &str, ordner_id: &str) -> Ergebnis<Vec<String>> {
         let auftraege = self
             .speicher()?
-            .auftraege(konto_id, u32::MAX)
+            .jobs(konto_id, u32::MAX)
             .map_err(speicherfehler)?;
         Ok(auftraege
             .iter()
-            .filter_map(|auftrag| serde_json::from_str(&auftrag.nutzlast_json).ok())
+            .filter_map(|auftrag| serde_json::from_str(&auftrag.payload_json).ok())
             .filter_map(|operation| match operation {
                 mail_sync::AusstehendeOperation::Verschieben { nachricht_id, .. } => nachricht_id
                     .strip_prefix(ordner_id)

@@ -255,16 +255,16 @@ impl Aufbau {
         .expect("Kern");
         kern.speicher()
             .expect("Speicher")
-            .konto_schreiben(&mail_store::KontoZeile {
+            .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
-                beschriftung: "Ich".into(),
-                adresse: "ich@x.de".into(),
-                protokoll: "imap".into(),
-                zugang_json: None,
-                tresor_kennung: None,
-                zuletzt_geprueft_am: None,
-                gesundheit: None,
-                absendername: None,
+                label: "Ich".into(),
+                address: "ich@x.de".into(),
+                protocol: "imap".into(),
+                server_access_json: None,
+                keyring_id: None,
+                last_checked_at: None,
+                health: None,
+                sender_name: None,
             })
             .expect("Konto");
         let mut server = Ordnerserver {
@@ -320,7 +320,7 @@ impl Aufbau {
     fn hier(&self) -> Vec<u32> {
         let speicher = self.kern.speicher().expect("Speicher");
         let mut uids: Vec<u32> = speicher
-            .server_kennungen(EINGANG)
+            .server_ids(EINGANG)
             .expect("Kennungen")
             .iter()
             .map(|kennung| kennung.parse().unwrap())
@@ -340,7 +340,7 @@ impl Aufbau {
         self.kern
             .speicher()
             .expect("Speicher")
-            .verbindung()
+            .connection()
             .execute_batch(befehl)
             .expect("SQL");
     }
@@ -513,14 +513,14 @@ async fn weggeraeumtes_kommt_nicht_zurueck() {
     {
         let speicher = aufbau.kern.speicher().expect("Speicher");
         speicher
-            .auftrag_anlegen(
+            .create_job(
                 "k1",
                 "verschieben",
                 &serde_json::to_string(&auftrag).unwrap(),
             )
             .expect("Auftrag");
         speicher
-            .nachricht_vergessen(&format!("{EINGANG}/200"))
+            .forget_message(&format!("{EINGANG}/200"))
             .expect("weg");
     }
     assert_eq!(aufbau.nachholen().await.neue, 50);
@@ -613,7 +613,7 @@ async fn jede_mail_wird_einmal_nach_ihrem_anhang_gefragt() {
         let speicher = aufbau.kern.speicher().expect("Speicher");
         let zahl = "SELECT count(*) FROM nachrichten WHERE hat_anhang = 1";
         let zahl: u32 = speicher
-            .verbindung()
+            .connection()
             .query_row(zahl, [], |zeile| zeile.get(0))
             .expect("Zahl");
         zahl
@@ -633,7 +633,7 @@ async fn jede_mail_wird_einmal_nach_ihrem_anhang_gefragt() {
         .kern
         .speicher()
         .expect("Speicher")
-        .verbindung()
+        .connection()
         .execute(
             "UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0",
             [],

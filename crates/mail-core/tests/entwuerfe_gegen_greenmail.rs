@@ -374,9 +374,9 @@ async fn ein_abbruch_mitten_im_ablegen_hinterlaesst_keine_doppelten() {
         .await
         .expect("speichern");
     let message_id = "entwurf.e.abbruch@rustymail";
-    mail_store::Speicher::oeffnen(&g.verzeichnis.path().join("postfach.sqlite3"))
+    mail_store::Store::open(&g.verzeichnis.path().join("postfach.sqlite3"))
         .expect("Datenbank")
-        .entwurf_kopie_vormerken("e", &g.entwuerfe, message_id)
+        .schedule_draft_copy("e", &g.entwuerfe, message_id)
         .expect("vormerken");
     server()
         .anhaengen(

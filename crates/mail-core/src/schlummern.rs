@@ -111,7 +111,7 @@ impl Kern {
             }
         }
         let wort = if am_server {
-            mail_store::schluesselwort_fuer(bis)
+            mail_store::keyword_for(bis)
         } else {
             tracing::info!("der Server behält keine eigenen Schlüsselwörter — Weckzeit nur lokal");
             String::new()
@@ -135,7 +135,7 @@ impl Kern {
             let mut gespraeche = Vec::new();
             for thread_id in &thread_ids {
                 let nachrichten = speicher
-                    .nachrichten_im_thread(&ordner_id, thread_id)
+                    .messages_in_thread(&ordner_id, thread_id)
                     .map_err(speicherfehler)?;
                 if nachrichten
                     .iter()
@@ -157,21 +157,21 @@ impl Kern {
                 for nachricht in nachrichten {
                     let message_id = nachricht.message_id.clone().unwrap_or_default();
                     let alt = speicher
-                        .schlummer_eintrag(&konto_id, &message_id)
+                        .snooze_entry(&konto_id, &message_id)
                         .map_err(speicherfehler)?;
 
                     // Erneut geschlummert: das alte Wort muss weg, sonst
                     // trägt die Nachricht zwei Zeiten.
                     if let Some(alt) = alt
-                        .filter(|alt| !alt.schluesselwort.is_empty() && alt.schluesselwort != wort)
+                        .filter(|alt| !alt.keyword.is_empty() && alt.keyword != wort)
                     {
                         let weg = mail_sync::AusstehendeOperation::FlaggeSetzen {
                             nachricht_id: nachricht.id.clone(),
-                            flagge: alt.schluesselwort,
+                            flagge: alt.keyword,
                             gesetzt: false,
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "flagge", &auftrag_text(&weg)?)
+                            .create_job(&konto_id, "flagge", &auftrag_text(&weg)?)
                             .map_err(speicherfehler)?;
                     }
                     if !wort.is_empty() {
@@ -181,7 +181,7 @@ impl Kern {
                             gesetzt: true,
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "flagge", &auftrag_text(&setzen)?)
+                            .create_job(&konto_id, "flagge", &auftrag_text(&setzen)?)
                             .map_err(speicherfehler)?;
                     }
 
@@ -191,21 +191,21 @@ impl Kern {
                             nach_ordner_id: schlummer_id.clone(),
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "verschieben", &auftrag_text(&umzug)?)
+                            .create_job(&konto_id, "verschieben", &auftrag_text(&umzug)?)
                             .map_err(speicherfehler)?;
                         speicher
-                            .nachricht_vergessen(&nachricht.id)
+                            .forget_message(&nachricht.id)
                             .map_err(speicherfehler)?;
                     }
 
                     speicher
-                        .schlummern_merken(&mail_store::Schlummerzeile {
-                            konto_id: konto_id.clone(),
+                        .save_snooze(&mail_store::SnoozeRow {
+                            account_id: konto_id.clone(),
                             message_id: message_id.clone(),
-                            thread_schluessel: thread_id.clone(),
-                            bis,
-                            schluesselwort: wort.clone(),
-                            geweckt_am: None,
+                            thread_key: thread_id.clone(),
+                            until: bis,
+                            keyword: wort.clone(),
+                            woken_at: None,
                         })
                         .map_err(speicherfehler)?;
                     quittung.message_ids.push(message_id);
@@ -257,7 +257,7 @@ impl Kern {
                 self.abgleichen(schlummer_id.clone()).await?;
                 let neu = self
                     .speicher()?
-                    .schlummer_aus_ordner_uebernehmen(&konto_id, &schlummer_id)
+                    .adopt_snoozes_from_folder(&konto_id, &schlummer_id)
                     .map_err(speicherfehler)?;
                 if neu > 0 {
                     tracing::info!(neu, "geschlummert von einem anderen Gerät");
@@ -269,10 +269,10 @@ impl Kern {
         let faellig = {
             let speicher = self.speicher()?;
             speicher
-                .schlummer_aufraeumen(jetzt)
+                .clean_up_snoozes(jetzt)
                 .map_err(speicherfehler)?;
             speicher
-                .schlummer_faellig(&konto_id, jetzt)
+                .due_snoozes(&konto_id, jetzt)
                 .map_err(speicherfehler)?
         };
         if faellig.is_empty() {
@@ -301,7 +301,7 @@ impl Kern {
         let neueste: HashMap<String, String> = match &schlummer_id {
             Some(schlummer_id) => self
                 .speicher()?
-                .neueste_je_thread(schlummer_id, &faellig)
+                .newest_per_thread(schlummer_id, &faellig)
                 .map_err(speicherfehler)?,
             None => HashMap::new(),
         };
@@ -310,28 +310,28 @@ impl Kern {
         {
             let speicher = self.speicher()?;
             for eintrag in &faellig {
-                gespraeche.insert(eintrag.thread_schluessel.clone());
+                gespraeche.insert(eintrag.thread_key.clone());
                 if let Some(schlummer_id) = &schlummer_id {
                     let ungelesen = neueste
-                        .get(&eintrag.thread_schluessel)
+                        .get(&eintrag.thread_key)
                         .is_none_or(|neueste| *neueste == eintrag.message_id);
                     let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
                         message_id: eintrag.message_id.clone(),
                         von_ordner_id: schlummer_id.clone(),
                         nach_ordner_id: eingang.clone(),
                         ungelesen,
-                        schluesselwort_weg: Some(eintrag.schluesselwort.clone())
+                        schluesselwort_weg: Some(eintrag.keyword.clone())
                             .filter(|wort| !wort.is_empty()),
                     };
                     speicher
-                        .auftrag_anlegen(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
+                        .create_job(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
                         .map_err(speicherfehler)?;
                     speicher
-                        .nachrichten_mit_message_id_vergessen(schlummer_id, &eintrag.message_id)
+                        .forget_messages_with_message_id(schlummer_id, &eintrag.message_id)
                         .map_err(speicherfehler)?;
                 }
                 speicher
-                    .schlummer_geweckt(&konto_id, &eintrag.message_id, jetzt)
+                    .snooze_woken(&konto_id, &eintrag.message_id, jetzt)
                     .map_err(speicherfehler)?;
             }
         }
@@ -367,7 +367,7 @@ impl Kern {
     /// Plattform, die sich einen Wecker stellen will.
     pub async fn naechste_weckzeit(&self, konto_id: String) -> Ergebnis<Option<i64>> {
         self.speicher()?
-            .naechste_weckzeit(&konto_id)
+            .next_wake_at(&konto_id)
             .map_err(speicherfehler)
     }
 }
@@ -688,10 +688,10 @@ mod tests {
         let eintrag = a
             .speicher()
             .unwrap()
-            .schlummer_eintrag(&konto_a, "angebot@beispiel.de")
+            .snooze_entry(&konto_a, "angebot@beispiel.de")
             .unwrap()
             .expect("die Zeit liegt hier");
-        assert_eq!(eintrag.schluesselwort, "");
+        assert_eq!(eintrag.keyword, "");
 
         // Gerät B sieht ein Gespräch in „Schlummern", aber keine Zeit — es
         // lässt es liegen, statt zu raten.
@@ -721,7 +721,7 @@ mod tests {
 
         let quittung = schlummern_bald(&a, &konto_a).await;
         let wort = quittung.schluesselwort.clone().expect("Wort gesetzt");
-        assert!(wort.starts_with(mail_store::SCHLUMMER_PRAEFIX));
+        assert!(wort.starts_with(mail_store::SNOOZE_PREFIX));
         assert_eq!(
             server.wo(),
             [("Schlummern".to_owned(), vec![Flagge::Eigen(wort.clone())])]
@@ -732,10 +732,10 @@ mod tests {
         let bei_b = b
             .speicher()
             .unwrap()
-            .schlummer_eintrag(&konto_b, "angebot@beispiel.de")
+            .snooze_entry(&konto_b, "angebot@beispiel.de")
             .unwrap()
             .expect("B kennt die Zeit");
-        assert_eq!(bei_b.schluesselwort, wort);
+        assert_eq!(bei_b.keyword, wort);
 
         // A weckt — das Wort kommt dabei weg.
         bis_es_faellig_ist().await;

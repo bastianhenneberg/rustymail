@@ -61,12 +61,12 @@ impl Kern {
     /// Reihenfolge. Nach jeder Änderung einer Freigabe neu fragen.
     pub async fn bilderstand(&self, nachricht_ids: Vec<String>) -> Ergebnis<Vec<Bilderstand>> {
         let speicher = self.speicher()?;
-        let freigegeben = speicher.bilderfreigaben().map_err(speicherfehler)?;
+        let freigegeben = speicher.remote_content().map_err(speicherfehler)?;
         nachricht_ids
             .into_iter()
             .map(|nachricht_id| {
                 let rohdaten = speicher
-                    .rohfassung(&nachricht_id)
+                    .raw_message(&nachricht_id)
                     .map_err(speicherfehler)?
                     .and_then(|(_, rohdaten)| rohdaten)
                     .unwrap_or_default();
@@ -96,20 +96,20 @@ impl Kern {
             });
         }
         self.speicher()?
-            .bilderfreigabe_setzen(&absender)
+            .set_remote_content(&absender)
             .map_err(speicherfehler)
     }
 
     /// Wieder bei jeder Mail fragen.
     pub async fn bilderfreigabe_entfernen(&self, absender: String) -> Ergebnis<()> {
         self.speicher()?
-            .bilderfreigabe_entfernen(&schreibweise(&absender))
+            .remove_remote_content(&schreibweise(&absender))
             .map_err(speicherfehler)
     }
 
     /// Alle freigegebenen Absender, nach dem Alphabet — für die Einstellungen.
     pub async fn bilderfreigaben(&self) -> Ergebnis<Vec<String>> {
-        self.speicher()?.bilderfreigaben().map_err(speicherfehler)
+        self.speicher()?.remote_content().map_err(speicherfehler)
     }
 }
 

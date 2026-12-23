@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 pub(crate) use mail_proto::rolle::ordner_mit_rolle;
 use mail_proto::{Kontobackend, Zugang};
-use mail_store::{KontoZeile, Speicher};
+use mail_store::{AccountRow, Store};
 use mail_sync::threading;
 
 use crate::abgleich;
@@ -57,7 +57,7 @@ pub struct Einrichtung {
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct Kern {
-    speicher: Mutex<Speicher>,
+    speicher: Mutex<Store>,
     /// Ein Backend je Konto, wiederverwendet. Beide Protokolle sind darauf
     /// gebaut: IMAP hält seine angemeldete Verbindung, JMAP seine Sitzung
     /// und seine offenen HTTPS-Verbindungen. Wer für jede Anfrage ein neues
@@ -99,14 +99,14 @@ impl Kern {
         })?;
 
         let speicher =
-            Speicher::oeffnen(&verzeichnis.join("postfach.sqlite3")).map_err(|fehler| {
+            Store::open(&verzeichnis.join("postfach.sqlite3")).map_err(|fehler| {
                 Fehler::Speicher {
                     grund: fehler.to_string(),
                 }
             })?;
 
         if let Err(fehler) =
-            speicher.entwuerfe_aufraeumen(jetzt_ms() - crate::entwurf::RIEGEL_BLEIBT_MS)
+            speicher.clean_up_drafts(jetzt_ms() - crate::entwurf::RIEGEL_BLEIBT_MS)
         {
             tracing::warn!(%fehler, "Alte Entwürfe nicht aufgeräumt");
         }
@@ -131,7 +131,7 @@ impl Kern {
     pub async fn konten(&self) -> Ergebnis<Vec<KontoAnsicht>> {
         let zeilen = self
             .speicher()?
-            .konten()
+            .accounts()
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -166,25 +166,25 @@ impl Kern {
                 grund: format!("Verbindungsdaten nicht schreibbar: {fehler}"),
             })?;
 
-        let zeile = KontoZeile {
+        let zeile = AccountRow {
             id: id.clone(),
-            beschriftung: if entwurf.beschriftung.trim().is_empty() {
+            label: if entwurf.beschriftung.trim().is_empty() {
                 entwurf.adresse.clone()
             } else {
                 entwurf.beschriftung.clone()
             },
-            adresse: entwurf.adresse.clone(),
-            protokoll: entwurf.protokoll.als_text().to_owned(),
-            zugang_json: Some(zugang_json),
-            tresor_kennung: Some(kennung.clone()),
-            zuletzt_geprueft_am: None,
-            gesundheit: None,
-            absendername: name_oder_nichts(entwurf.absendername.clone()),
+            address: entwurf.adresse.clone(),
+            protocol: entwurf.protokoll.als_text().to_owned(),
+            server_access_json: Some(zugang_json),
+            keyring_id: Some(kennung.clone()),
+            last_checked_at: None,
+            health: None,
+            sender_name: name_oder_nichts(entwurf.absendername.clone()),
         };
 
         let geschrieben = self.speicher().and_then(|speicher| {
             speicher
-                .konto_schreiben(&zeile)
+                .write_account(&zeile)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })
@@ -204,14 +204,14 @@ impl Kern {
         let verbindung = verbindungsdaten_lesen(&zeile)?;
         Ok(Kontoeinstellungen {
             id: zeile.id,
-            beschriftung: zeile.beschriftung,
-            adresse: zeile.adresse,
-            absendername: zeile.absendername,
-            protokoll: Protokoll::aus_text(&zeile.protokoll),
+            beschriftung: zeile.label,
+            adresse: zeile.address,
+            absendername: zeile.sender_name,
+            protokoll: Protokoll::aus_text(&zeile.protocol),
             verbindung,
             signatur: self
                 .speicher()?
-                .signatur(&konto_id)
+                .signature(&konto_id)
                 .map_err(speicherfehler)?,
         })
     }
@@ -254,7 +254,7 @@ impl Kern {
             aenderung.geheimnis = None;
         }
         let neues_protokoll = aenderung.protokoll.als_text();
-        let server_gewechselt = alt.protokoll != neues_protokoll
+        let server_gewechselt = alt.protocol != neues_protokoll
             || alte_verbindung.as_ref().is_none_or(|vorher| {
                 vorher.host != aenderung.verbindung.host
                     || vorher.port != aenderung.verbindung.port
@@ -263,7 +263,7 @@ impl Kern {
             });
 
         let kennung = alt
-            .tresor_kennung
+            .keyring_id
             .clone()
             .unwrap_or_else(|| tresor_kennung(&konto_id));
         let neues_geheimnis = aenderung
@@ -283,31 +283,31 @@ impl Kern {
             serde_json::to_string(&aenderung.verbindung).map_err(|fehler| Fehler::Speicher {
                 grund: format!("Verbindungsdaten nicht schreibbar: {fehler}"),
             })?;
-        let zeile = KontoZeile {
+        let zeile = AccountRow {
             id: konto_id.clone(),
-            beschriftung: if aenderung.beschriftung.trim().is_empty() {
+            label: if aenderung.beschriftung.trim().is_empty() {
                 adresse.clone()
             } else {
                 aenderung.beschriftung.trim().to_owned()
             },
-            adresse,
-            protokoll: neues_protokoll.to_owned(),
-            zugang_json: Some(zugang_json),
-            tresor_kennung: Some(kennung.clone()),
+            address: adresse,
+            protocol: neues_protokoll.to_owned(),
+            server_access_json: Some(zugang_json),
+            keyring_id: Some(kennung.clone()),
             // Nach einer Änderung weiss niemand, ob es noch geht.
-            zuletzt_geprueft_am: None,
-            gesundheit: None,
-            absendername: name_oder_nichts(aenderung.absendername),
+            last_checked_at: None,
+            health: None,
+            sender_name: name_oder_nichts(aenderung.absendername),
         };
 
         let geschrieben = self.speicher().and_then(|speicher| {
-            let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
+            let speicherfehler = |fehler: mail_store::StoreError| Fehler::Speicher {
                 grund: fehler.to_string(),
             };
-            speicher.konto_schreiben(&zeile).map_err(speicherfehler)?;
+            speicher.write_account(&zeile).map_err(speicherfehler)?;
             if server_gewechselt {
                 speicher
-                    .konto_bestand_leeren(&konto_id)
+                    .clear_account_contents(&konto_id)
                     .map_err(speicherfehler)?;
             }
             Ok(())
@@ -362,7 +362,7 @@ impl Kern {
             }
         };
         self.speicher()?
-            .gesundheit_merken(&konto_id, &merken, jetzt_ms())
+            .save_health(&konto_id, &merken, jetzt_ms())
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -409,16 +409,16 @@ impl Kern {
         self.backend_vergessen(&konto_id);
         let kennung = self
             .speicher()?
-            .konto(&konto_id)
+            .account(&konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
-            .and_then(|zeile| zeile.tresor_kennung)
+            .and_then(|zeile| zeile.keyring_id)
             .unwrap_or_else(|| tresor_kennung(&konto_id));
 
         let geloescht = self
             .speicher()?
-            .konto_loeschen(&konto_id)
+            .delete_account(&konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -455,7 +455,7 @@ impl Kern {
         }
         let lokal = self
             .speicher()?
-            .ungelesen_je_ordner(&konto_id)
+            .unread_per_folder(&konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -509,7 +509,7 @@ impl Kern {
         let (konto_id, pfad) = zerlege(&ordner_id)?;
         let fehlende = self
             .speicher()?
-            .ohne_koerper(&ordner_id, anzahl)
+            .without_body(&ordner_id, anzahl)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -535,7 +535,7 @@ impl Kern {
         konto_id: String,
     ) -> Ergebnis<std::collections::HashMap<String, u32>> {
         self.speicher()?
-            .ungelesen_je_ordner(&konto_id)
+            .unread_per_folder(&konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })
@@ -593,7 +593,7 @@ impl Kern {
         for (stelle, (quelle, quellpfad)) in quellen.iter().enumerate() {
             let gefunden = self
                 .speicher()?
-                .nachrichten_im_thread(quelle, &thread_id)
+                .messages_in_thread(quelle, &thread_id)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
@@ -603,8 +603,8 @@ impl Kern {
             // sonst steht die ganze Oberfläche, solange ein Server trödelt.
             let fehlende: Vec<(String, String)> = gefunden
                 .iter()
-                .filter(|zeile| !zeile.koerper_geholt)
-                .map(|zeile| (zeile.id.clone(), zeile.server_kennung.clone()))
+                .filter(|zeile| !zeile.body_fetched)
+                .map(|zeile| (zeile.id.clone(), zeile.server_id.clone()))
                 .collect();
 
             if !fehlende.is_empty() {
@@ -627,12 +627,12 @@ impl Kern {
             // Noch einmal lesen — jetzt mit Körpern.
             zeilen.extend(
                 self.speicher()?
-                    .nachrichten_im_thread(quelle, &thread_id)
+                    .messages_in_thread(quelle, &thread_id)
                     .map_err(|fehler| Fehler::Speicher {
                         grund: fehler.to_string(),
                     })?
                     .into_iter()
-                    .filter(|zeile| stelle == 0 || zeile.koerper_geholt),
+                    .filter(|zeile| stelle == 0 || zeile.body_fetched),
             );
         }
 
@@ -645,14 +645,14 @@ impl Kern {
                 .as_ref()
                 .is_none_or(|kennung| gesehen.insert(kennung.clone()))
         });
-        zeilen.sort_by_key(|zeile| zeile.gesendet_am);
+        zeilen.sort_by_key(|zeile| zeile.sent_at);
 
         let speicher = self.speicher()?;
         let eigene_adresse = speicher
-            .konto(&konto_id)
+            .account(&konto_id)
             .ok()
             .flatten()
-            .map(|konto| konto.adresse.trim().to_lowercase());
+            .map(|konto| konto.address.trim().to_lowercase());
         let nach_message_id: std::collections::HashMap<String, String> = zeilen
             .iter()
             .filter_map(|zeile| {
@@ -664,7 +664,7 @@ impl Kern {
         let mut ansichten = Vec::with_capacity(zeilen.len());
         for zeile in zeilen {
             let anhaenge = speicher
-                .anhaenge(&zeile.id)
+                .attachments(&zeile.id)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
@@ -673,7 +673,7 @@ impl Kern {
             // Rohfassung, die mit dem Körper abgelegt wurde. Fehlt sie, bleibt
             // es beim Absender aus den Kopfzeilen des Abgleichs.
             let rohdaten = speicher
-                .rohfassung(&zeile.id)
+                .raw_message(&zeile.id)
                 .ok()
                 .flatten()
                 .and_then(|(_, rohdaten)| rohdaten);
@@ -705,7 +705,7 @@ impl Kern {
                 .filter(|adresse| !adresse.adresse.is_empty())
                 .unwrap_or(Adresse {
                     name: None,
-                    adresse: zeile.von_adresse,
+                    adresse: zeile.from_address,
                 });
             let von_mir = eigene_adresse
                 .as_deref()
@@ -714,13 +714,13 @@ impl Kern {
             ansichten.push(NachrichtAnsicht {
                 id: zeile.id,
                 thread_id: thread_id.clone(),
-                betreff: zeile.betreff,
+                betreff: zeile.subject,
                 von,
                 an,
                 kopie,
                 blindkopie: Vec::new(),
-                gesendet_am: zeile.gesendet_am,
-                ungelesen: !zeile.gelesen,
+                gesendet_am: zeile.sent_at,
+                ungelesen: !zeile.seen,
                 koerper: koerper::als_koerper(zeile.text, html),
                 anhaenge: anhaenge
                     .into_iter()
@@ -729,9 +729,9 @@ impl Kern {
                     .filter(|anhang| !anhang.inline)
                     .map(|anhang| crate::ansicht::AnhangAnsicht {
                         id: anhang.id,
-                        dateiname: anhang.dateiname,
-                        medientyp: anhang.medientyp,
-                        groesse: anhang.groesse as u64,
+                        dateiname: anhang.filename,
+                        medientyp: anhang.media_type,
+                        groesse: anhang.size as u64,
                         inline: anhang.inline,
                         content_id: anhang.content_id,
                     })
@@ -775,7 +775,7 @@ impl Kern {
             Some(_) => None,
             None => self
                 .speicher()?
-                .signatur(&konto_id)
+                .signature(&konto_id)
                 .map_err(speicherfehler)?
                 .and_then(|text| schreiben::signaturblock(&text)),
         };
@@ -784,7 +784,7 @@ impl Kern {
                 signatur,
                 html_signatur,
                 formatiert,
-                ..schreiben::vorlage(art, &konto_id, &konto.adresse, None)
+                ..schreiben::vorlage(art, &konto_id, &konto.address, None)
             });
         };
         let kopf = self.bezug_lesen(&konto_id, &nachricht_id).await?;
@@ -792,7 +792,7 @@ impl Kern {
             signatur,
             html_signatur,
             formatiert,
-            ..schreiben::vorlage(art, &konto_id, &konto.adresse, Some((&nachricht_id, &kopf)))
+            ..schreiben::vorlage(art, &konto_id, &konto.address, Some((&nachricht_id, &kopf)))
         })
     }
 
@@ -845,8 +845,8 @@ impl Kern {
 
         let signatur = self.signaturteil(&auftrag.konto_id, true)?;
         let ausgang = schreiben::Ausgang {
-            von_name: konto.absendername.as_deref(),
-            von_adresse: &konto.adresse,
+            von_name: konto.sender_name.as_deref(),
+            von_adresse: &konto.address,
             an: &an,
             kopie: &kopie,
             blindkopie: &blindkopie,
@@ -873,7 +873,7 @@ impl Kern {
     /// Kopie ablegen. Auch `entwurf_senden` geht hier durch.
     pub(crate) async fn einliefern(
         &self,
-        konto: &KontoZeile,
+        konto: &AccountRow,
         ausgang: &schreiben::Ausgang<'_>,
     ) -> Ergebnis<()> {
         let (_, kennung) = schreiben::bauen(ausgang, false);
@@ -885,7 +885,7 @@ impl Kern {
     /// (siehe `versand.rs`).
     pub(crate) async fn einliefern_als(
         &self,
-        konto: &KontoZeile,
+        konto: &AccountRow,
         ausgang: &schreiben::Ausgang<'_>,
         kennung: &str,
     ) -> Ergebnis<()> {
@@ -904,7 +904,7 @@ impl Kern {
 
         let backend = self.backend(&konto.id)?;
         backend
-            .senden(&versand, &konto.adresse, &empfaenger)
+            .senden(&versand, &konto.address, &empfaenger)
             .await?;
         crate::versand::haken(kennung, crate::versand::Sendestelle::Eingeliefert)?;
 
@@ -949,7 +949,7 @@ impl Kern {
         let (konto_id, _pfad) = zerlege(&ordner_id)?;
         let neueste = self
             .speicher()?
-            .nachrichten_im_thread(&ordner_id, &thread_id)
+            .messages_in_thread(&ordner_id, &thread_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
@@ -1075,7 +1075,7 @@ impl Kern {
     pub async fn offene_auftraege(&self, konto_id: String) -> Ergebnis<u32> {
         let offen = self
             .speicher()?
-            .auftraege(&konto_id, 1000)
+            .jobs(&konto_id, 1000)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -1091,7 +1091,7 @@ impl Kern {
     pub async fn warteschlange_abarbeiten(&self, konto_id: String) -> Ergebnis<u32> {
         let auftraege = self
             .speicher()?
-            .auftraege(&konto_id, 100)
+            .jobs(&konto_id, 100)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -1107,7 +1107,7 @@ impl Kern {
             match self.auftrag_ausfuehren(backend.as_ref(), &auftrag).await {
                 Ok(()) => {
                     self.speicher()?
-                        .auftrag_erledigt(auftrag.id)
+                        .job_done(auftrag.id)
                         .map_err(|fehler| Fehler::Speicher {
                             grund: fehler.to_string(),
                         })?;
@@ -1116,7 +1116,7 @@ impl Kern {
                 Err(fehler) => {
                     tracing::warn!(auftrag = auftrag.id, %fehler, "Auftrag gescheitert");
                     self.speicher()?
-                        .auftrag_gescheitert(auftrag.id, &fehler.to_string())
+                        .job_failed(auftrag.id, &fehler.to_string())
                         .map_err(|fehler| Fehler::Speicher {
                             grund: fehler.to_string(),
                         })?;
@@ -1156,7 +1156,7 @@ impl Kern {
     ) -> Ergebnis<Suchergebnis> {
         let zeilen = self
             .speicher()?
-            .suchen(&konto_id, &abfrage, anzahl.max(1))
+            .search_messages(&konto_id, &abfrage, anzahl.max(1))
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
@@ -1223,7 +1223,7 @@ impl Kern {
     /// wird nur zum Lesen und Schreiben genommen, nicht fürs Zerlegen.
     pub async fn suche_nachtragen(&self, anzahl: u32) -> Ergebnis<u32> {
         let anzahl = anzahl.max(1);
-        let speicherfehler = |fehler: mail_store::Speicherfehler| Fehler::Speicher {
+        let speicherfehler = |fehler: mail_store::StoreError| Fehler::Speicher {
             grund: fehler.to_string(),
         };
 
@@ -1234,7 +1234,7 @@ impl Kern {
 
         let kopfzeilen = self
             .speicher()?
-            .suche_kopfzeilen_nachtragen(anzahl)
+            .fill_in_search_headers(anzahl)
             .map_err(speicherfehler)?;
         if kopfzeilen > 0 {
             return Ok(kopfzeilen as u32);
@@ -1242,7 +1242,7 @@ impl Kern {
 
         let offen = self
             .speicher()?
-            .suche_offene_koerper(anzahl)
+            .bodies_pending_search(anzahl)
             .map_err(speicherfehler)?;
         let mut fertig = Vec::with_capacity(offen.len());
         for (nachricht_id, rohdaten) in &offen {
@@ -1256,8 +1256,8 @@ impl Kern {
         let speicher = self.speicher()?;
         for (nachricht_id, indextext) in &fertig {
             match indextext {
-                Some((an, text)) => speicher.suchtext_koerper(nachricht_id, an, text),
-                None => speicher.suchtext_ohne_koerper(nachricht_id),
+                Some((an, text)) => speicher.set_search_body(nachricht_id, an, text),
+                None => speicher.set_search_without_body(nachricht_id),
             }
             .map_err(speicherfehler)?;
         }
@@ -1315,9 +1315,9 @@ impl Kern {
         // bisher vollständig.
         let (stand, bekannte) = {
             let speicher = self.speicher()?;
-            let stand = speicher.ordnerstand(&ordner_id).map_err(speicherfehler)?;
+            let stand = speicher.folder_sync_state(&ordner_id).map_err(speicherfehler)?;
             let bekannte = speicher
-                .server_kennungen(&ordner_id)
+                .server_ids(&ordner_id)
                 .map_err(speicherfehler)?;
             (stand, bekannte)
         };
@@ -1354,7 +1354,7 @@ impl Kern {
             .await;
         let verschwunden = self
             .speicher()?
-            .entwuerfe_nachziehen(&ordner_id)
+            .catch_up_drafts(&ordner_id)
             .map_err(speicherfehler)?;
         let anzahl = angeglichen.kopfzeilen as u32;
         let geaendert = angeglichen.kopfzeilen > 0
@@ -1454,7 +1454,7 @@ impl Kern {
             let _gesperrt = sperre.lock().await;
             let mut speicher = self.speicher()?;
             speicher
-                .ordner_sichern(&ordner_id, &konto_id, &pfad, trenner)
+                .save_folder(&ordner_id, &konto_id, &pfad, trenner)
                 .map_err(speicherfehler)?;
 
             // Eine UID gilt nur zu ihrer UIDVALIDITY. Weicht die gemerkte ab,
@@ -1470,13 +1470,13 @@ impl Kern {
                     }
                     Some(_) => {}
                     None => speicher
-                        .uidvalidity_merken(&ordner_id, vom_server)
+                        .save_uidvalidity(&ordner_id, vom_server)
                         .map_err(speicherfehler)?,
                 }
             }
 
             let bekannt: std::collections::HashSet<String> = speicher
-                .server_kennungen(&ordner_id)
+                .server_ids(&ordner_id)
                 .map_err(speicherfehler)?
                 .into_iter()
                 .collect();
@@ -1527,7 +1527,7 @@ impl Kern {
 
         let zeilen = self
             .speicher()?
-            .suchen_mit(&konto_id, &abfrage, anzahl, &gefunden)
+            .search_messages_with(&konto_id, &abfrage, anzahl, &gefunden)
             .map_err(speicherfehler)?;
         Ok(Suchergebnis {
             treffer: self.mit_gegenueber(suchtreffer(zeilen, &abfrage))?,
@@ -1555,7 +1555,7 @@ impl Kern {
 
         let mut speicher = self.speicher()?;
         speicher
-            .ordner_sichern(ordner_id, konto_id, pfad, '/')
+            .save_folder(ordner_id, konto_id, pfad, '/')
             .map_err(speicherfehler)?;
 
         // Die UIDVALIDITY ZUERST prüfen, vor dem Schreiben.
@@ -1636,7 +1636,7 @@ impl Kern {
         let nachrichten = {
             let speicher = self.speicher()?;
             let mut nachrichten = speicher
-                .nachrichten_im_thread(ordner_id, thread_id)
+                .messages_in_thread(ordner_id, thread_id)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
@@ -1648,14 +1648,14 @@ impl Kern {
                 match flagge {
                     "gelesen" => {
                         speicher
-                            .gelesen_merken(&nachricht.id, gesetzt)
+                            .save_seen(&nachricht.id, gesetzt)
                             .map_err(|fehler| Fehler::Speicher {
                                 grund: fehler.to_string(),
                             })?
                     }
                     "markiert" => {
                         speicher
-                            .markiert_merken(&nachricht.id, gesetzt)
+                            .save_flagged(&nachricht.id, gesetzt)
                             .map_err(|fehler| Fehler::Speicher {
                                 grund: fehler.to_string(),
                             })?
@@ -1677,7 +1677,7 @@ impl Kern {
                         grund: format!("Auftrag nicht schreibbar: {fehler}"),
                     })?;
                 speicher
-                    .auftrag_anlegen(&konto_id, "flagge", &nutzlast)
+                    .create_job(&konto_id, "flagge", &nutzlast)
                     .map_err(|fehler| Fehler::Speicher {
                         grund: fehler.to_string(),
                     })?;
@@ -1725,7 +1725,7 @@ impl Kern {
         let betroffene = {
             let speicher = self.speicher()?;
             let nachrichten = speicher
-                .nachrichten_im_thread(ordner_id, thread_id)
+                .messages_in_thread(ordner_id, thread_id)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
@@ -1740,12 +1740,12 @@ impl Kern {
                         grund: format!("Auftrag nicht schreibbar: {fehler}"),
                     })?;
                 speicher
-                    .auftrag_anlegen(&konto_id, "verschieben", &nutzlast)
+                    .create_job(&konto_id, "verschieben", &nutzlast)
                     .map_err(|fehler| Fehler::Speicher {
                         grund: fehler.to_string(),
                     })?;
                 speicher
-                    .nachricht_vergessen(&nachricht.id)
+                    .forget_message(&nachricht.id)
                     .map_err(|fehler| Fehler::Speicher {
                         grund: fehler.to_string(),
                     })?;
@@ -1770,10 +1770,10 @@ impl Kern {
     async fn auftrag_ausfuehren(
         &self,
         backend: &dyn Kontobackend,
-        auftrag: &mail_store::Auftrag,
+        auftrag: &mail_store::Job,
     ) -> Ergebnis<()> {
         let operation: mail_sync::AusstehendeOperation =
-            serde_json::from_str(&auftrag.nutzlast_json).map_err(|fehler| Fehler::Speicher {
+            serde_json::from_str(&auftrag.payload_json).map_err(|fehler| Fehler::Speicher {
                 grund: format!("Auftrag unlesbar: {fehler}"),
             })?;
 
@@ -1889,7 +1889,7 @@ impl Kern {
     pub(crate) fn zugang(&self, konto_id: &str) -> Ergebnis<(Verbindungsdaten, String)> {
         let zeile = self
             .speicher()?
-            .konto(konto_id)
+            .account(konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
@@ -1897,7 +1897,7 @@ impl Kern {
                 was: format!("Konto {konto_id}"),
             })?;
 
-        let rohdaten = zeile.zugang_json.ok_or_else(|| Fehler::NichtGefunden {
+        let rohdaten = zeile.server_access_json.ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Verbindungsdaten für {konto_id}"),
         })?;
         let verbindung: Verbindungsdaten =
@@ -1906,7 +1906,7 @@ impl Kern {
             })?;
 
         let kennung = zeile
-            .tresor_kennung
+            .keyring_id
             .unwrap_or_else(|| tresor_kennung(konto_id));
         let geheimnis = self
             .tresor
@@ -1946,7 +1946,7 @@ impl Kern {
 
             let mut speicher = self.speicher()?;
             speicher
-                .koerper_schreiben(
+                .write_body(
                     &nachricht_id,
                     zerlegung.text.as_deref(),
                     zerlegung.html.as_deref(),
@@ -1957,7 +1957,7 @@ impl Kern {
                 })?;
             let (an, text) = suche::indextext(&zerlegung);
             speicher
-                .suchtext_koerper(&nachricht_id, &an, &text)
+                .set_search_body(&nachricht_id, &an, &text)
                 .map_err(|fehler| Fehler::Speicher {
                     grund: fehler.to_string(),
                 })?;
@@ -1988,7 +1988,7 @@ impl Kern {
     /// anderen ab).
     pub(crate) fn backend_neu(&self, konto_id: &str) -> Ergebnis<Box<dyn Kontobackend>> {
         let zeile = self.konto_zeile(konto_id)?;
-        let protokoll = Protokoll::aus_text(&zeile.protokoll);
+        let protokoll = Protokoll::aus_text(&zeile.protocol);
         let verbindung = verbindungsdaten_lesen(&zeile)?;
         if verbindung.anbieter.is_some() {
             // Kein Geheimnis mitgeben: Im Tresor steht das Refresh-Token, und
@@ -2028,7 +2028,7 @@ impl Kern {
         })
     }
 
-    pub(crate) fn speicher(&self) -> Ergebnis<MutexGuard<'_, Speicher>> {
+    pub(crate) fn speicher(&self) -> Ergebnis<MutexGuard<'_, Store>> {
         // Eine vergiftete Sperre heisst: ein anderer Thread ist WÄHREND eines
         // Schreibvorgangs gestorben. Weiterarbeiten wäre Arbeiten auf einem
         // Stand, von dem niemand weiss, wie halb er ist.
@@ -2037,9 +2037,9 @@ impl Kern {
         })
     }
 
-    pub(crate) fn konto_zeile(&self, konto_id: &str) -> Ergebnis<KontoZeile> {
+    pub(crate) fn konto_zeile(&self, konto_id: &str) -> Ergebnis<AccountRow> {
         self.speicher()?
-            .konto(konto_id)
+            .account(konto_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
@@ -2103,7 +2103,7 @@ impl Kern {
     /// Konto und, falls schon geholt, Rohfassung einer Nachricht.
     fn rohfassung_im_bestand(&self, nachricht_id: &str) -> Ergebnis<(String, Option<Vec<u8>>)> {
         self.speicher()?
-            .rohfassung(nachricht_id)
+            .raw_message(nachricht_id)
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?
@@ -2128,7 +2128,7 @@ impl Kern {
         if kopf.gesendet_am <= 0
             && let Some(am) = self
                 .speicher()?
-                .gesendet_am(nachricht_id)
+                .sent_at(nachricht_id)
                 .map_err(speicherfehler)?
         {
             kopf.gesendet_am = am;
@@ -2142,7 +2142,7 @@ const SERVERFUNDE_MIT_KOERPER: usize = 10;
 
 /// Suchzeilen des Speichers als Treffer der Oberfläche: Betreff und
 /// Ausschnitt mit Hervorhebung der gesuchten Wörter.
-fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtreffer> {
+fn suchtreffer(zeilen: Vec<mail_store::SearchRow>, abfrage: &str) -> Vec<Suchtreffer> {
     let woerter = suche::woerter(abfrage);
     zeilen
         .into_iter()
@@ -2155,17 +2155,17 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
             let ausschnitt = text
                 .map(|text| suche::ausschnitt(&text, &woerter))
                 .unwrap_or_default();
-            let betreff = if zeile.betreff.trim().is_empty() {
+            let betreff = if zeile.subject.trim().is_empty() {
                 "(ohne Betreff)".to_owned()
             } else {
-                zeile.betreff
+                zeile.subject
             };
             Suchtreffer {
-                ordner_id: zeile.ordner_id,
-                ordner_pfad: zeile.ordner_pfad,
+                ordner_id: zeile.folder_id,
+                ordner_pfad: zeile.folder_path,
                 betreff: suche::stuecke(&betreff, &woerter),
                 zeile: ThreadZeile {
-                    thread_id: zeile.thread_schluessel,
+                    thread_id: zeile.thread_key,
                     betreff,
                     // Beides setzt `Kern::mit_gegenueber`.
                     beteiligte: Vec::new(),
@@ -2174,11 +2174,11 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
                         .iter()
                         .map(|stueck| stueck.text.as_str())
                         .collect(),
-                    letzte_nachricht_am: zeile.letzte_nachricht_am,
-                    anzahl: zeile.anzahl,
-                    ungelesen: zeile.ungelesen,
-                    markiert: zeile.markiert,
-                    hat_anhang: zeile.hat_anhang,
+                    letzte_nachricht_am: zeile.last_message_at,
+                    anzahl: zeile.count,
+                    ungelesen: zeile.unread,
+                    markiert: zeile.flagged,
+                    hat_anhang: zeile.has_attachment,
                     schlummert_bis: None,
                 },
                 ausschnitt,
@@ -2187,7 +2187,7 @@ fn suchtreffer(zeilen: Vec<mail_store::Suchzeile>, abfrage: &str) -> Vec<Suchtre
         .collect()
 }
 
-pub(crate) fn speicherfehler(fehler: mail_store::Speicherfehler) -> Fehler {
+pub(crate) fn speicherfehler(fehler: mail_store::StoreError) -> Fehler {
     Fehler::Speicher {
         grund: fehler.to_string(),
     }
@@ -2271,9 +2271,9 @@ fn jmap_basis(host: &str, port: u16) -> String {
     }
 }
 
-pub(crate) fn verbindungsdaten_lesen(zeile: &KontoZeile) -> Ergebnis<Verbindungsdaten> {
+pub(crate) fn verbindungsdaten_lesen(zeile: &AccountRow) -> Ergebnis<Verbindungsdaten> {
     let rohdaten = zeile
-        .zugang_json
+        .server_access_json
         .as_deref()
         .ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Verbindungsdaten für {}", zeile.id),
@@ -2283,13 +2283,13 @@ pub(crate) fn verbindungsdaten_lesen(zeile: &KontoZeile) -> Ergebnis<Verbindungs
     })
 }
 
-fn als_ansicht(zeile: KontoZeile) -> KontoAnsicht {
+fn als_ansicht(zeile: AccountRow) -> KontoAnsicht {
     KontoAnsicht {
         id: zeile.id,
-        beschriftung: zeile.beschriftung,
-        adresse: zeile.adresse,
-        absendername: zeile.absendername,
-        gesundheit: match zeile.gesundheit.as_deref() {
+        beschriftung: zeile.label,
+        adresse: zeile.address,
+        absendername: zeile.sender_name,
+        gesundheit: match zeile.health.as_deref() {
             Some("gut") => Gesundheit::Gut,
             Some(ANMELDUNG_NOETIG) => Gesundheit::AnmeldungNoetig {
                 grund: ANMELDUNG_NOETIG_TEXT.to_owned(),
@@ -2416,7 +2416,7 @@ impl beobachter::Postamt for Kernpostamt {
         let kern = self.kern()?;
         let mut ordner = kern
             .speicher()?
-            .abgeglichene_ordner(&self.konto_id)
+            .synced_folders(&self.konto_id)
             .map_err(speicherfehler)?;
         // „Gesendet“ gehört dazu, auch wenn ihn nie jemand geöffnet hat:
         // Sonst fehlen in jedem Gespräch die eigenen Antworten.
@@ -2636,13 +2636,13 @@ mod tests {
         let ordner_anlegen = || {
             kern.speicher()
                 .expect("speicher")
-                .ordner_sichern(&format!("{id}/INBOX"), &id, "INBOX", '/')
+                .save_folder(&format!("{id}/INBOX"), &id, "INBOX", '/')
                 .expect("ordner");
         };
         let ordner_zahl = || -> i64 {
             kern.speicher()
                 .expect("speicher")
-                .verbindung()
+                .connection()
                 .query_row(
                     "SELECT count(*) FROM ordner WHERE konto_id = ?1",
                     [&id],
@@ -2786,35 +2786,35 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .save_folder(&ordner, &konto, "INBOX", '/')
                 .expect("Ordner");
-            let zeile = mail_store::Nachrichtenzeile {
+            let zeile = mail_store::MessageRow {
                 id: format!("{ordner}/1"),
-                konto_id: konto.clone(),
-                ordner_id: ordner.clone(),
-                server_kennung: "1".into(),
+                account_id: konto.clone(),
+                folder_id: ordner.clone(),
+                server_id: "1".into(),
                 message_id: None,
-                thread_schluessel: "t".into(),
-                betreff: "Versand".into(),
-                betreff_normalisiert: "versand".into(),
-                von_name: None,
-                von_adresse: "a@beispiel.de".into(),
-                gesendet_am: 1,
-                groesse: 1,
-                flaggen: String::new(),
-                gelesen: false,
-                markiert: false,
-                hat_anhang: false,
-                empfaenger: None,
+                thread_key: "t".into(),
+                subject: "Versand".into(),
+                subject_normalized: "versand".into(),
+                from_name: None,
+                from_address: "a@beispiel.de".into(),
+                sent_at: 1,
+                size: 1,
+                flags: String::new(),
+                seen: false,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
             };
-            speicher.nachrichten_schreiben(&[zeile]).expect("schreiben");
+            speicher.write_messages(&[zeile]).expect("schreiben");
             let roh = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
                        Content-Type: text/html; charset=utf-8\r\n\r\n\
                        <p>Davor</p><!-- chokes on web fonts --><p>Zustellung morgen</p>\r\n";
             // So hat es der alte Bereiniger abgelegt: Kommentar ohne Ende.
             let alt = "<p>Davor</p><!-- chokes><p>Zustellung morgen</p>";
             speicher
-                .koerper_schreiben(&format!("{ordner}/1"), None, Some(alt), roh.as_bytes())
+                .write_body(&format!("{ordner}/1"), None, Some(alt), roh.as_bytes())
                 .expect("Körper");
         }
         let gespraech = kern
@@ -2840,33 +2840,33 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .save_folder(&ordner, &konto, "INBOX", '/')
                 .expect("Ordner");
             let zeilen: Vec<_> = (0..3)
-                .map(|stelle| mail_store::Nachrichtenzeile {
+                .map(|stelle| mail_store::MessageRow {
                     id: format!("{ordner}/{stelle}"),
-                    konto_id: konto.clone(),
-                    ordner_id: ordner.clone(),
-                    server_kennung: stelle.to_string(),
+                    account_id: konto.clone(),
+                    folder_id: ordner.clone(),
+                    server_id: stelle.to_string(),
                     message_id: None,
-                    thread_schluessel: "t".into(),
-                    betreff: "Angebot".into(),
-                    betreff_normalisiert: "angebot".into(),
-                    von_name: None,
-                    von_adresse: "a@beispiel.de".into(),
-                    gesendet_am: stelle,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: false,
-                    markiert: false,
-                    hat_anhang: false,
-                    empfaenger: None,
+                    thread_key: "t".into(),
+                    subject: "Angebot".into(),
+                    subject_normalized: "angebot".into(),
+                    from_name: None,
+                    from_address: "a@beispiel.de".into(),
+                    sent_at: stelle,
+                    size: 1,
+                    flags: String::new(),
+                    seen: false,
+                    flagged: false,
+                    has_attachment: false,
+                    recipients: None,
                 })
                 .collect();
-            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            speicher.write_messages(&zeilen).expect("schreiben");
             for zeile in &zeilen {
                 speicher
-                    .koerper_schreiben(&zeile.id, Some("Text"), None, b"")
+                    .write_body(&zeile.id, Some("Text"), None, b"")
                     .expect("Körper");
             }
         }
@@ -2993,27 +2993,27 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&ordner, &konto, "Kunden/Nord", '/')
+                .save_folder(&ordner, &konto, "Kunden/Nord", '/')
                 .expect("Ordner");
             speicher
-                .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+                .write_messages(&[mail_store::MessageRow {
                     id: format!("{ordner}/7"),
-                    konto_id: konto.clone(),
-                    ordner_id: ordner,
-                    server_kennung: "7".into(),
+                    account_id: konto.clone(),
+                    folder_id: ordner,
+                    server_id: "7".into(),
                     message_id: Some("ziegel@beispiel.de".into()),
-                    thread_schluessel: "t".into(),
-                    betreff: "Ziegel".into(),
-                    betreff_normalisiert: "ziegel".into(),
-                    von_name: None,
-                    von_adresse: "kunde@beispiel.de".into(),
-                    gesendet_am: 1,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: false,
-                    markiert: false,
-                    hat_anhang: true,
-                    empfaenger: None,
+                    thread_key: "t".into(),
+                    subject: "Ziegel".into(),
+                    subject_normalized: "ziegel".into(),
+                    from_name: None,
+                    from_address: "kunde@beispiel.de".into(),
+                    sent_at: 1,
+                    size: 1,
+                    flags: String::new(),
+                    seen: false,
+                    flagged: false,
+                    has_attachment: true,
+                    recipients: None,
                 }])
                 .expect("schreiben");
         }
@@ -3108,31 +3108,31 @@ mod tests {
         let id = format!("{ordner}/1");
         let mut speicher = kern.speicher().expect("Speicher");
         speicher
-            .ordner_sichern(&ordner, &konto, "INBOX", '/')
+            .save_folder(&ordner, &konto, "INBOX", '/')
             .expect("Ordner");
         speicher
-            .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+            .write_messages(&[mail_store::MessageRow {
                 id: id.clone(),
-                konto_id: konto.clone(),
-                ordner_id: ordner.clone(),
-                server_kennung: "1".into(),
+                account_id: konto.clone(),
+                folder_id: ordner.clone(),
+                server_id: "1".into(),
                 message_id: None,
-                thread_schluessel: "t1".into(),
-                betreff: "Angebot".into(),
-                betreff_normalisiert: "angebot".into(),
-                von_name: None,
-                von_adresse: "kunde@beispiel.de".into(),
-                gesendet_am,
-                groesse: 1,
-                flaggen: String::new(),
-                gelesen: true,
-                markiert: false,
-                hat_anhang: false,
-                empfaenger: None,
+                thread_key: "t1".into(),
+                subject: "Angebot".into(),
+                subject_normalized: "angebot".into(),
+                from_name: None,
+                from_address: "kunde@beispiel.de".into(),
+                sent_at: gesendet_am,
+                size: 1,
+                flags: String::new(),
+                seen: true,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
             }])
             .expect("schreiben");
         speicher
-            .koerper_schreiben(&id, None, None, roh.as_bytes())
+            .write_body(&id, None, None, roh.as_bytes())
             .expect("Körper");
         drop(speicher);
         (kern, konto, id, verzeichnis)
@@ -3217,38 +3217,38 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&ordner, &konto, "INBOX", '/')
+                .save_folder(&ordner, &konto, "INBOX", '/')
                 .expect("Ordner");
             let zeilen: Vec<_> = (0..3)
-                .map(|stelle| mail_store::Nachrichtenzeile {
+                .map(|stelle| mail_store::MessageRow {
                     id: format!("{ordner}/{stelle}"),
-                    konto_id: konto.clone(),
-                    ordner_id: ordner.clone(),
-                    server_kennung: stelle.to_string(),
+                    account_id: konto.clone(),
+                    folder_id: ordner.clone(),
+                    server_id: stelle.to_string(),
                     message_id: None,
-                    thread_schluessel: format!("t{stelle}"),
-                    betreff: format!("Mail {stelle}"),
-                    betreff_normalisiert: format!("mail {stelle}"),
-                    von_name: None,
-                    von_adresse: "a@beispiel.de".into(),
-                    gesendet_am: stelle,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: false,
-                    markiert: false,
-                    hat_anhang: false,
+                    thread_key: format!("t{stelle}"),
+                    subject: format!("Mail {stelle}"),
+                    subject_normalized: format!("mail {stelle}"),
+                    from_name: None,
+                    from_address: "a@beispiel.de".into(),
+                    sent_at: stelle,
+                    size: 1,
+                    flags: String::new(),
+                    seen: false,
+                    flagged: false,
+                    has_attachment: false,
                     // Schon bekannt: Hier geht es um den Suchindex.
-                    empfaenger: Some("[[],[]]".into()),
+                    recipients: Some("[[],[]]".into()),
                 })
                 .collect();
-            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            speicher.write_messages(&zeilen).expect("schreiben");
             for stelle in 0..3 {
                 let roh = format!(
                     "From: a@beispiel.de\r\nTo: Bauleitung <bau@firma.de>\r\n\
                      Subject: Mail {stelle}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDie Ziegel kommen am Montag.\r\n"
                 );
                 speicher
-                    .koerper_schreiben(
+                    .write_body(
                         &format!("{ordner}/{stelle}"),
                         Some("Die Ziegel kommen am Montag."),
                         None,
@@ -3258,7 +3258,7 @@ mod tests {
             }
             // So steht es auf einem Gerät, das Fassung 5 gerade bekommt.
             speicher
-                .verbindung()
+                .connection()
                 .execute("DELETE FROM suchtext", [])
                 .expect("leeren");
         }
@@ -3433,9 +3433,9 @@ mod tests {
             // UID 3 dort ist eine andere Nachricht als die beim Server.
             let speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&eingang, &konto, "INBOX", '/')
+                .save_folder(&eingang, &konto, "INBOX", '/')
                 .expect("Ordner");
-            speicher.uidvalidity_merken(&eingang, 4).expect("merken");
+            speicher.save_uidvalidity(&eingang, 4).expect("merken");
         }
 
         let ergebnis = kern
@@ -3463,13 +3463,13 @@ mod tests {
         // die des Archivs gemerkt, damit der nächste Abgleich sie prüft.
         assert!(
             speicher
-                .server_kennungen(&eingang)
+                .server_ids(&eingang)
                 .expect("INBOX")
                 .is_empty()
         );
         assert_eq!(speicher.uidvalidity(&eingang).expect("INBOX"), Some(4));
         assert_eq!(speicher.uidvalidity(&archiv).expect("Archiv"), Some(9));
-        assert_eq!(speicher.server_kennungen(&archiv).expect("Archiv"), ["8"]);
+        assert_eq!(speicher.server_ids(&archiv).expect("Archiv"), ["8"]);
     }
 }
 

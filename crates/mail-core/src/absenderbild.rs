@@ -321,21 +321,21 @@ mod tests {
             {
                 let speicher = kern.speicher().expect("Speicher");
                 speicher
-                    .konto_schreiben(&mail_store::KontoZeile {
+                    .write_account(&mail_store::AccountRow {
                         id: "k1".into(),
-                        beschriftung: "Ich".into(),
-                        adresse: "ich@beispiel.de".into(),
-                        protokoll: "imap".into(),
-                        zugang_json: None,
-                        tresor_kennung: None,
-                        zuletzt_geprueft_am: None,
-                        gesundheit: None,
-                        absendername: None,
+                        label: "Ich".into(),
+                        address: "ich@beispiel.de".into(),
+                        protocol: "imap".into(),
+                        server_access_json: None,
+                        keyring_id: None,
+                        last_checked_at: None,
+                        health: None,
+                        sender_name: None,
                     })
                     .expect("Konto");
                 for pfad in ["INBOX", "Sent"] {
                     speicher
-                        .ordner_sichern(&format!("k1/{pfad}"), "k1", pfad, '/')
+                        .save_folder(&format!("k1/{pfad}"), "k1", pfad, '/')
                         .expect("Ordner");
                 }
             }
@@ -355,24 +355,24 @@ mod tests {
             let id = format!("k1/{pfad}/{am}");
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+                .write_messages(&[mail_store::MessageRow {
                     id: id.clone(),
-                    konto_id: "k1".into(),
-                    ordner_id: format!("k1/{pfad}"),
-                    server_kennung: am.to_string(),
+                    account_id: "k1".into(),
+                    folder_id: format!("k1/{pfad}"),
+                    server_id: am.to_string(),
                     message_id: Some(format!("{am}@beispiel.de")),
-                    thread_schluessel: thread.into(),
-                    betreff: "Angebot".into(),
-                    betreff_normalisiert: "angebot".into(),
-                    von_name: Some(von.0.into()),
-                    von_adresse: von.1.into(),
-                    gesendet_am: am,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: true,
-                    markiert: false,
-                    hat_anhang: false,
-                    empfaenger: None,
+                    thread_key: thread.into(),
+                    subject: "Angebot".into(),
+                    subject_normalized: "angebot".into(),
+                    from_name: Some(von.0.into()),
+                    from_address: von.1.into(),
+                    sent_at: am,
+                    size: 1,
+                    flags: String::new(),
+                    seen: true,
+                    flagged: false,
+                    has_attachment: false,
+                    recipients: None,
                 }])
                 .expect("Nachricht");
             if let Some(an) = an {
@@ -381,7 +381,7 @@ mod tests {
                     von.1
                 );
                 speicher
-                    .koerper_schreiben(&id, None, None, roh.as_bytes())
+                    .write_body(&id, None, None, roh.as_bytes())
                     .expect("Körper");
             }
         }
@@ -448,19 +448,19 @@ mod tests {
         async fn bestand_ohne_namen_nimmt_ihn_aus_der_rohfassung() {
             let (kern, _ordner) = postfach();
             mail(&kern, "INBOX", "t", 1, LENA, None);
-            let speicher = |befehl: &dyn Fn(&mut mail_store::Speicher)| {
+            let speicher = |befehl: &dyn Fn(&mut mail_store::Store)| {
                 befehl(&mut kern.speicher().expect("Speicher"))
             };
             speicher(&|speicher| {
                 speicher
-                    .verbindung()
+                    .connection()
                     .execute("UPDATE nachrichten SET von_name = NULL", [])
                     .expect("alter Bestand");
             });
             assert_eq!(bild(&kern, "INBOX").await.expect("Bild").initialen, "L");
             speicher(&|speicher| {
                 speicher
-                    .koerper_schreiben(
+                    .write_body(
                         "k1/INBOX/1",
                         None,
                         None,
@@ -554,7 +554,7 @@ mod tests {
             mail(&kern, "INBOX", "t", 3, LENA, Some("ich@beispiel.de"));
             let befehl = |sql: &str| {
                 let speicher = kern.speicher().expect("Speicher");
-                speicher.verbindung().execute(sql, []).expect(sql);
+                speicher.connection().execute(sql, []).expect(sql);
             };
             befehl(
                 "UPDATE koerper SET roh = CAST('From: \"Sommer, Lena\" <lena@beispiel.de>' AS BLOB)
@@ -603,13 +603,13 @@ mod tests {
                     let roh = format!("From: {} <{}>\r\nTo: {an}\r\n\r\n{dazu}", von.0, von.1);
                     kern.speicher()
                         .expect("Speicher")
-                        .koerper_schreiben(&format!("k1/{pfad}/{am}"), None, None, roh.as_bytes())
+                        .write_body(&format!("k1/{pfad}/{am}"), None, None, roh.as_bytes())
                         .expect("Körper");
                 }
             }
             kern.speicher()
                 .expect("Speicher")
-                .verbindung()
+                .connection()
                 .execute("UPDATE nachrichten SET von_name = NULL", [])
                 .expect("alter Bestand");
             for (stand, pfad, anzahl) in ["vor", "nach"].into_iter().flat_map(|stand| {

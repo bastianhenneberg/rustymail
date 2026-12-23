@@ -19,7 +19,7 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::HashMap;
 
-use mail_store::{Absenderangabe, Listenmarke, Threadzeile, Zeitfolge};
+use mail_store::{SenderInfo, ListCursor, ThreadRow, TimeOrder};
 
 use crate::ansicht::{ThreadSeite, ThreadZeile};
 use crate::fehler::{Ergebnis, Fehler};
@@ -104,7 +104,7 @@ impl Kern {
     pub async fn sortierung(&self, ordner_id: String) -> Ergebnis<Sortierung> {
         Ok(self
             .speicher()?
-            .sortierung(&ordner_id)
+            .sort_order(&ordner_id)
             .map_err(speicherfehler)?
             .as_deref()
             .map(Sortierung::aus)
@@ -122,10 +122,10 @@ impl Kern {
         // Vor seinem ersten Abgleich steht ein Ordner noch nicht in der
         // Datenbank, gewählt werden kann trotzdem schon.
         speicher
-            .ordner_sichern(&ordner_id, &konto_id, &pfad, '/')
+            .save_folder(&ordner_id, &konto_id, &pfad, '/')
             .map_err(speicherfehler)?;
         speicher
-            .sortierung_merken(&ordner_id, sortierung.schluessel())
+            .save_sort_order(&ordner_id, sortierung.schluessel())
             .map_err(speicherfehler)
     }
 }
@@ -183,19 +183,19 @@ impl Kern {
         let nach = marke.map(Platz::aus_marke).transpose()?;
         let anzahl = anzahl.max(1);
         let gefiltert = match filter {
-            Listenfilter::Alle => mail_store::Listenfilter::Alle,
-            Listenfilter::Ungelesen => mail_store::Listenfilter::Ungelesen,
-            Listenfilter::Markiert => mail_store::Listenfilter::Markiert,
-            Listenfilter::MitAnhang => mail_store::Listenfilter::MitAnhang,
+            Listenfilter::Alle => mail_store::ListFilter::All,
+            Listenfilter::Ungelesen => mail_store::ListFilter::Unread,
+            Listenfilter::Markiert => mail_store::ListFilter::Flagged,
+            Listenfilter::MitAnhang => mail_store::ListFilter::HasAttachment,
         };
-        let nach_zeit = |folge| -> Ergebnis<Vec<(Platz, Threadzeile)>> {
-            let marke = nach.as_ref().map(|platz| Listenmarke {
-                letzte_nachricht_am: platz.letzte,
-                thread_schluessel: platz.thread.clone(),
+        let nach_zeit = |folge| -> Ergebnis<Vec<(Platz, ThreadRow)>> {
+            let marke = nach.as_ref().map(|platz| ListCursor {
+                last_message_at: platz.letzte,
+                thread_key: platz.thread.clone(),
             });
             Ok(self
                 .speicher()?
-                .gespraeche(
+                .thread_page(
                     ordner_id,
                     gefiltert,
                     folge,
@@ -209,8 +209,8 @@ impl Kern {
                 .collect())
         };
         let zeilen = match sortierung {
-            Sortierung::NeuesteZuerst => nach_zeit(Zeitfolge::NeuesteZuerst)?,
-            Sortierung::AeltesteZuerst => nach_zeit(Zeitfolge::AeltesteZuerst)?,
+            Sortierung::NeuesteZuerst => nach_zeit(TimeOrder::NewestFirst)?,
+            Sortierung::AeltesteZuerst => nach_zeit(TimeOrder::OldestFirst)?,
             Sortierung::Absender => {
                 self.nach_absender(ordner_id, gefiltert, nach.as_ref(), anzahl, behalten)?
             }
@@ -227,7 +227,7 @@ impl Kern {
             .collect::<Ergebnis<_>>()?;
         let aeltere_beim_server = self
             .speicher()?
-            .aeltere_moeglich(ordner_id, ERSTES_FENSTER)
+            .may_have_older(ordner_id, ERSTES_FENSTER)
             .map_err(speicherfehler)?;
         Ok(ThreadSeite {
             zeilen,
@@ -236,26 +236,26 @@ impl Kern {
         })
     }
 
-    fn listenzeile(&self, ordner_id: &str, zeile: Threadzeile) -> Ergebnis<ThreadZeile> {
-        let gegenueber = self.gegenueber(ordner_id, &zeile.thread_schluessel)?;
-        let anzahl = self.anzahl_mit_gesendet(ordner_id, &zeile.thread_schluessel, zeile.anzahl)?;
+    fn listenzeile(&self, ordner_id: &str, zeile: ThreadRow) -> Ergebnis<ThreadZeile> {
+        let gegenueber = self.gegenueber(ordner_id, &zeile.thread_key)?;
+        let anzahl = self.anzahl_mit_gesendet(ordner_id, &zeile.thread_key, zeile.count)?;
         Ok(ThreadZeile {
             absenderbild: gegenueber.bild,
             beteiligte: gegenueber.namen,
-            thread_id: zeile.thread_schluessel,
-            betreff: if zeile.betreff.trim().is_empty() {
+            thread_id: zeile.thread_key,
+            betreff: if zeile.subject.trim().is_empty() {
                 "(ohne Betreff)".to_owned()
             } else {
-                zeile.betreff
+                zeile.subject
             },
             // Kommt mit dem Textkörper nach.
             vorschau: String::new(),
-            letzte_nachricht_am: zeile.letzte_nachricht_am,
+            letzte_nachricht_am: zeile.last_message_at,
             anzahl,
-            ungelesen: zeile.ungelesen,
-            markiert: zeile.markiert,
-            hat_anhang: zeile.hat_anhang,
-            schlummert_bis: zeile.schlummert_bis,
+            ungelesen: zeile.unread,
+            markiert: zeile.flagged,
+            hat_anhang: zeile.has_attachment,
+            schlummert_bis: zeile.snoozed_until,
         })
     }
 
@@ -277,7 +277,7 @@ impl Kern {
             return Ok(im_ordner);
         };
         self.speicher()?
-            .gespraech_anzahl(ordner_id, Some(&gesendet), thread_id)
+            .thread_message_count(ordner_id, Some(&gesendet), thread_id)
             .map_err(speicherfehler)
     }
 
@@ -288,26 +288,26 @@ impl Kern {
     fn nach_absender(
         &self,
         ordner_id: &str,
-        filter: mail_store::Listenfilter,
+        filter: mail_store::ListFilter,
         nach: Option<&Platz>,
         anzahl: u32,
         behalten: Option<&str>,
-    ) -> Ergebnis<Vec<(Platz, Threadzeile)>> {
+    ) -> Ergebnis<Vec<(Platz, ThreadRow)>> {
         let (gruppen, angaben) = {
             let speicher = self.speicher()?;
             (
                 speicher
-                    .gespraeche_ohne_betreff(ordner_id, filter, behalten)
+                    .threads_without_subject(ordner_id, filter, behalten)
                     .map_err(speicherfehler)?,
                 speicher
-                    .absenderangaben(ordner_id)
+                    .sender_infos(ordner_id)
                     .map_err(speicherfehler)?,
             )
         };
-        let mut je_gespraech: HashMap<&str, Vec<&Absenderangabe>> = HashMap::new();
+        let mut je_gespraech: HashMap<&str, Vec<&SenderInfo>> = HashMap::new();
         for angabe in &angaben {
             je_gespraech
-                .entry(&angabe.thread_schluessel)
+                .entry(&angabe.thread_key)
                 .or_default()
                 .push(angabe);
         }
@@ -316,14 +316,14 @@ impl Kern {
         let mut zeilen = Vec::with_capacity(gruppen.len());
         for zeile in gruppen {
             let angaben = je_gespraech
-                .get(zeile.thread_schluessel.as_str())
+                .get(zeile.thread_key.as_str())
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let namen = match sicht.namen(angaben) {
                 Some(namen) => namen,
                 // Wohin eine alte gesendete Mail ging, weiss nur das
                 // Gespräch. Einzeln gefragt, denn davon gibt es wenige.
-                None => self.gegenueber(ordner_id, &zeile.thread_schluessel)?.namen,
+                None => self.gegenueber(ordner_id, &zeile.thread_key)?.namen,
             };
             zeilen.push((platz(sortierform(&namen.join(", ")), &zeile), zeile));
         }
@@ -336,18 +336,18 @@ impl Kern {
         let speicher = self.speicher()?;
         for (_, zeile) in &mut zeilen {
             speicher
-                .betreffe_eintragen(ordner_id, std::slice::from_mut(zeile))
+                .fill_in_subjects(ordner_id, std::slice::from_mut(zeile))
                 .map_err(speicherfehler)?;
         }
         Ok(zeilen)
     }
 }
 
-fn platz(name: String, zeile: &Threadzeile) -> Platz {
+fn platz(name: String, zeile: &ThreadRow) -> Platz {
     Platz {
         name,
-        letzte: zeile.letzte_nachricht_am,
-        thread: zeile.thread_schluessel.clone(),
+        letzte: zeile.last_message_at,
+        thread: zeile.thread_key.clone(),
     }
 }
 

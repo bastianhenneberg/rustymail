@@ -118,9 +118,9 @@ impl Aufbau {
     }
 
     fn sql(&self, befehl: &str) -> usize {
-        mail_store::Speicher::oeffnen(&self.verzeichnis.path().join("postfach.sqlite3"))
+        mail_store::Store::open(&self.verzeichnis.path().join("postfach.sqlite3"))
             .expect("Datenbank")
-            .verbindung()
+            .connection()
             .execute(befehl, [])
             .expect(befehl)
     }
