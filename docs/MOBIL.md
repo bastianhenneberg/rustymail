@@ -252,6 +252,23 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   (`Listenabschluss`) mit `.task(id:)` über Länge, Marke und Stand: Nur beim
   Erscheinen zu fragen genügt nicht, weil sie beim schnellen Wischen in Sicht
   bleiben kann, während eine Seite kommt.
+- Das offene Gespräch ist seit #11776 eine Zeitleiste wie auf dem Desktop
+  (`Timeline.swift`, `TimelineRail.swift`): Tageszeilen, eine Linie durch die
+  Kreise, eigene Nachrichten leicht getönt. Es öffnet an der ersten
+  ungelesenen (sonst der neuesten) über `ScrollPosition`, einmal je Öffnen.
+  „Älteste zuerst“/„Neueste zuerst“ und die Mailschrift gelten je Gerät und
+  liegen als Dateien neben `darstellung` (`conversation_order`, `mailschrift`,
+  `ReadingPreferences`). Den Kreis je Nachricht und „Als Spam“ zieht die App
+  erst nach, wenn der Kern `absenderbild` und `ordner_fuer_rolle` exportiert —
+  in Swift nachgebaut wird beides nicht.
+- Bilder: „Immer von … laden“ merkt den Absender im Kern
+  (`bilderfreigabe_setzen`); Einstellungen → „Bilder automatisch laden“ nimmt
+  die Freigabe zurück. Anhänge öffnet Quick Look, „Teilen“ holt die Datei
+  erst beim Antippen; die Kopie liegt mit `completeFileProtection` im
+  temporären Ordner. Beim Schreiben hängt die Büroklammer Dateien an den
+  Entwurf (`entwurf_anhaengen`).
+- „Auswählen“ in der Liste wählt mehrere Gespräche für Archivieren,
+  Verschieben, Löschen, Schlummern, gelesen und markieren (`SelectionBar`).
 - Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
   (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
   `Color.accentColor` direkt — die folgen dem Farbschema nicht.
@@ -270,8 +287,8 @@ der Plattform-Prüfer über das Security-Framework und meldet
 `errSecNotTrusted`.
 
 **Nicht in dieser Runde:** Benachrichtigungen (siehe unten), Anmeldung über
-Google/Microsoft (der Knopf zeigt, was der Kern sagt), HTML-Signaturen
-(#11448; die Klartext-Signatur ist angebunden), Anhänge öffnen.
+Google/Microsoft (der Knopf zeigt, was der Kern sagt). Nur auf dem Desktop
+bleiben Tastenkürzel und Ziehen und Ablegen.
 
 ## Was die Oberflächen selbst mitbringen müssen
 
