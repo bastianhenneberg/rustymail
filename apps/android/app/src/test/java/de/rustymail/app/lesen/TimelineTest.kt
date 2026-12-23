@@ -43,7 +43,7 @@ class TimelineTest {
         assertEquals(listOf("20.", "1", "2", "21.", "3", "23.", "4"), rows(entries))
     }
 
-    /** As on the desktop: the bundle carries the day of its last message; the same day needs no new row. */
+    /** After a bundle, the next message gets a row if its day is not the last one shown. */
     @Test
     fun after_a_bundle_a_day_row_appears_only_if_the_day_changes() {
         val messages = (1..8).map { at("$it", if (it < 7) 20 else 22, hour = it) }
@@ -52,6 +52,15 @@ class TimelineTest {
 
         val sameDay = (1..8).map { at("$it", 20, hour = it) }
         assertEquals(listOf("20.", "1", "+4", "6", "7", "8"), rows(eintraege(sameDay, Stapel(setOf("8")), utc)))
+    }
+
+    /** Found on the emulator: a bundle spanning two days must not hide the second day's row. */
+    @Test
+    fun a_bundle_across_days_does_not_swallow_the_next_day() {
+        val messages =
+            listOf(at("1", 20), at("2", 20, 11), at("3", 21, 8), at("4", 21, 9), at("5", 21, 17), at("6", 22))
+        val entries = eintraege(messages, Stapel(setOf("6")), utc)
+        assertEquals(listOf("20.", "1", "+2", "21.", "4", "5", "22.", "6"), rows(entries))
     }
 
     @Test

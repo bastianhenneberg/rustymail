@@ -80,8 +80,10 @@ internal sealed interface Eintrag {
 /**
  * The conversation as a timeline, oldest first: a [Eintrag.Day] wherever the
  * date changes, then the messages. A bundle stands at its first message and
- * carries the day of its last, so after it a day row appears only if the
- * date really changes — as on the desktop (verlauf.rs).
+ * has no day of its own: after it, a day row appears whenever the next message
+ * is on another day than the last row shown. (The desktop compares with the
+ * bundle's last day instead; on the emulator that put a Monday reply under
+ * „Sonntag“.)
  */
 internal fun eintraege(
     nachrichten: List<NachrichtAnsicht>,
@@ -95,7 +97,6 @@ internal fun eintraege(
         val day = Instant.ofEpochMilli(nachricht.gesendetAm).atZone(zone).toLocalDate()
         if (gebuendelt != null && stelle in gebuendelt) {
             if (stelle == gebuendelt.first) entries += Eintrag.Buendel(gebuendelt.count())
-            lastDay = day
             return@forEachIndexed
         }
         if (day != lastDay) entries += Eintrag.Day(day, nachricht.gesendetAm)
