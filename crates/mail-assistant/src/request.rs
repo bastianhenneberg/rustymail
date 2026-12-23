@@ -121,6 +121,7 @@ fn thread_text(mail: &MailContent) -> String {
 }
 
 fn message_as_text(message: &Message, number: usize, total: usize) -> String {
+    // i18n: keep-start — the data block the model reads, part of the prompt
     let from = match message.sender_name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => format!("{name} <{}>", message.sender_address),
         _ => format!("<{}>", message.sender_address),
@@ -143,6 +144,7 @@ fn message_as_text(message: &Message, number: usize, total: usize) -> String {
     }
     text.push_str("Text:\n");
     text.push_str(message.text.trim_end());
+    // i18n: keep-end
     text
 }
 

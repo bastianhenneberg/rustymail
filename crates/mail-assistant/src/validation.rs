@@ -23,18 +23,16 @@ pub const MAX_REPLY_BYTES: usize = 32 * 1024;
 pub enum ShapeError {
     /// The model's response does not fit the shape. `reason` says why,
     /// without repeating the text of the response.
-    #[error("Die Antwort des Modells ist unbrauchbar: {reason}")]
+    #[error("{}", mail_texts::assistant_unusable(.reason))]
     Unusable { reason: String },
     /// The thread is too long to send. It is not truncated.
-    #[error(
-        "Das Gespräch ist zu lang für den Assistenten ({char_count} Zeichen, höchstens {limit})."
-    )]
+    #[error("{}", mail_texts::assistant_too_long(*.char_count as u64, *.limit as u64))]
     TooLong { char_count: usize, limit: usize },
-    #[error("Das Gespräch hat keine Nachricht.")]
+    #[error("{}", mail_texts::shape_empty())]
     Empty,
     /// The id between the markers is unusable (too short, or it already
     /// appears in the mail). An error of the calling source.
-    #[error("Die Kennung der Anfrage taugt nicht.")]
+    #[error("{}", mail_texts::shape_invalid_id())]
     InvalidId,
 }
 
@@ -54,16 +52,16 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
 /// - A folder must be **verbatim** one of those passed in.
 pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> {
     let value: Value =
-        serde_json::from_str(reply.trim()).map_err(|_| unusable("kein gültiges JSON"))?;
+        serde_json::from_str(reply.trim()).map_err(|_| unusable(mail_texts::shape_no_json()))?;
     let Value::Object(mut fields) = value else {
-        return Err(unusable("kein JSON-Objekt"));
+        return Err(unusable(mail_texts::shape_no_json_object()));
     };
     let field = action.kind().field();
     let Some(content) = fields.remove(field) else {
-        return Err(unusable(format!("das Feld „{field}“ fehlt")));
+        return Err(unusable(mail_texts::shape_field_missing(field)));
     };
     let Value::String(raw) = content else {
-        return Err(unusable(format!("„{field}“ ist kein Text")));
+        return Err(unusable(mail_texts::shape_field_not_text(field)));
     };
 
     let mut suggestion = Suggestion::default();
@@ -72,8 +70,9 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             let text = clean_text(&raw, field)?;
             let char_count = text.chars().count();
             if char_count > MAX_SUMMARY_CHARS {
-                return Err(unusable(format!(
-                    "die Zusammenfassung hat {char_count} Zeichen, höchstens {MAX_SUMMARY_CHARS}"
+                return Err(unusable(mail_texts::shape_summary_too_long(
+                    char_count as u64,
+                    MAX_SUMMARY_CHARS as u64,
                 )));
             }
             suggestion.summary = Some(text);
@@ -81,9 +80,9 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
         Action::Reply { .. } => {
             let text = clean_text(&raw, field)?;
             if text.len() > MAX_REPLY_BYTES {
-                return Err(unusable(format!(
-                    "die Antwort hat {} Bytes, höchstens {MAX_REPLY_BYTES}",
-                    text.len()
+                return Err(unusable(mail_texts::shape_reply_too_long(
+                    text.len() as u64,
+                    MAX_REPLY_BYTES as u64,
                 )));
             }
             suggestion.reply = Some(text);
@@ -92,7 +91,7 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             // Verbatim, not sanitized and not case-insensitive: a folder
             // whose name is merely similar is a different folder.
             let Some(found) = folder.iter().find(|name| **name == raw) else {
-                return Err(unusable("der Ordner steht nicht in der Liste"));
+                return Err(unusable(mail_texts::reason_folder_not_listed()));
             };
             suggestion.folder = Some(found.clone());
         }
@@ -103,7 +102,7 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
 fn clean_text(raw: &str, field: &str) -> Result<String, ShapeError> {
     let text = sanitize(raw).trim().to_owned();
     if text.is_empty() {
-        return Err(unusable(format!("„{field}“ ist leer")));
+        return Err(unusable(mail_texts::shape_field_empty(field)));
     }
     Ok(text)
 }

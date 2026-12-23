@@ -18,6 +18,7 @@ use crate::shape::Action;
 /// the names passed in.
 pub fn schema(action: &Action) -> Value {
     let field = action.kind().field();
+    // i18n: keep-start — descriptions the model reads, part of the prompt
     let value = match action {
         Action::Summarize => json!({
             "type": "string",
@@ -33,6 +34,7 @@ pub fn schema(action: &Action) -> Value {
             "description": "Genau einer der vorhandenen Ordner.",
         }),
     };
+    // i18n: keep-end
     json!({
         "type": "object",
         "properties": { field: value },

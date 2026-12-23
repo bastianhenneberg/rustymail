@@ -68,6 +68,7 @@ pub struct MailContent {
     pub messages: Vec<Message>,
 }
 
+// i18n: keep-start — field names of the JSON the model reads
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Message {
     #[serde(rename = "absender_name")]
@@ -88,6 +89,7 @@ pub struct Message {
     #[serde(rename = "anhaenge")]
     pub attachments: Vec<String>,
 }
+// i18n: keep-end
 
 /// What the assistant suggests. **One** shape for every action and every
 /// source; per action only its field is set ([`ActionKind::field`]).
