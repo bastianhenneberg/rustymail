@@ -994,29 +994,6 @@ en = "The Ollama at {address} receives only what you have processed at the press
 de = "Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
 en = "Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
 
-# The `shape_…` entries are reasons of mail-assistant and move to details.toml
-# after I6 (#11774).
-
-[shape_line_count]
-de = "die Antwort hat {lines:n} Zeilen statt {expected:n}"
-en = "the answer has {lines:n} lines instead of {expected:n}"
-
-[shape_line_empty]
-de = "eine Zeile der Antwort ist leer"
-en = "a line of the answer is empty"
-
-[shape_marker_lost]
-de = "ein Bild fehlt in der Antwort oder steht an anderer Stelle"
-en = "an image is missing from the answer or is in another place"
-
-[shape_own_text_too_long]
-de = "der neue Text hat {chars:n} Zeichen, höchstens {limit:n}"
-en = "the new text has {chars:n} characters, at most {limit:n}"
-
-[shape_preamble]
-de = "die Antwort kündigt den Text nur an"
-en = "the answer only announces the text"
-
 # ---------------------------------------------------------------- List, selection, menu
 
 [no_unread_mails_in]

@@ -449,6 +449,26 @@ en = "the summary has {chars:n} characters, at most {limit:n}"
 de = "die Antwort hat {bytes:n} Bytes, höchstens {limit:n}"
 en = "the reply has {bytes:n} bytes, at most {limit:n}"
 
+[shape_line_count]
+de = "die Antwort hat {lines:n} Zeilen statt {expected:n}"
+en = "the answer has {lines:n} lines instead of {expected:n}"
+
+[shape_line_empty]
+de = "eine Zeile der Antwort ist leer"
+en = "a line of the answer is empty"
+
+[shape_marker_lost]
+de = "ein Bild fehlt in der Antwort oder steht an anderer Stelle"
+en = "an image is missing from the answer or is in another place"
+
+[shape_own_text_too_long]
+de = "der neue Text hat {chars:n} Zeichen, höchstens {limit:n}"
+en = "the new text has {chars:n} characters, at most {limit:n}"
+
+[shape_preamble]
+de = "die Antwort kündigt den Text nur an"
+en = "the answer only announces the text"
+
 # ---------------------------------------------------------------- mail-store
 
 [store_migration_failed]

@@ -1252,11 +1252,6 @@ de = "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter
 en = "The text of the mails you have summarized goes to the Ollama at {address}."
 on = ["desktop", "android", "ios"]
 
-[target_ollama_this_computer]
-de = "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address})."
-en = "The text of the mails you have summarized stays on this computer (Ollama at {address})."
-on = ["desktop"]
-
 [target_ollama_this_device]
 de = "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät (Ollama unter {address})."
 en = "The text of the mails you have summarized stays on this device (Ollama at {address})."
