@@ -15,7 +15,7 @@
 
 use crate::ansicht::{OrdnerAnsicht, Ordnerrolle};
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::{Kern, ordner_mit_rolle, zerlege};
+use crate::kern::{Kern, folder_with_role, zerlege};
 
 /// Die Quittung eines Umzugs — alles, was das Zurücknehmen braucht. Die
 /// Oberfläche hält sie, solange „Rückgängig" angeboten wird.
@@ -45,7 +45,7 @@ pub(crate) fn speicherfehler(fehler: impl std::fmt::Display) -> Fehler {
     }
 }
 
-pub(crate) fn auftrag_text(operation: &mail_sync::AusstehendeOperation) -> Ergebnis<String> {
+pub(crate) fn auftrag_text(operation: &mail_sync::PendingOperation) -> Ergebnis<String> {
     serde_json::to_string(operation).map_err(|fehler| Fehler::Speicher {
         grund: format!("Auftrag nicht schreibbar: {fehler}"),
     })
@@ -65,16 +65,16 @@ pub(crate) fn auftrag_text(operation: &mail_sync::AusstehendeOperation) -> Ergeb
 /// „Alle Nachrichten" (`all`) gilt als Archiv — wie beim Wegräumen.
 pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option<&OrdnerAnsicht> {
     let gesucht = server_rolle(&rolle)?;
-    let roh: Vec<mail_proto::Ordner> = ordner
+    let roh: Vec<mail_proto::Folder> = ordner
         .iter()
-        .map(|ansicht| mail_proto::Ordner {
-            pfad: ansicht.pfad.clone(),
+        .map(|ansicht| mail_proto::Folder {
+            path: ansicht.pfad.clone(),
             name: ansicht.beschriftung.clone(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
+            delimiter: '/',
+            total: 0,
+            unread: 0,
             // Die rohe Rolle des Servers zuerst: Nur sie kennt `all`.
-            rolle: ansicht
+            role: ansicht
                 .serverrolle
                 .clone()
                 .or_else(|| server_rolle(&ansicht.rolle).map(str::to_owned)),
@@ -82,7 +82,7 @@ pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option
             highestmodseq: None,
         })
         .collect();
-    let pfad = ordner_mit_rolle(&roh, gesucht)?;
+    let pfad = folder_with_role(&roh, gesucht)?;
     ordner.iter().find(|ansicht| ansicht.pfad == pfad)
 }
 
@@ -139,22 +139,22 @@ impl Kern {
             let speicher = self.speicher()?;
             for thread_id in &thread_ids {
                 let nachrichten = speicher
-                    .nachrichten_im_thread(&ordner_id, thread_id)
+                    .messages_in_thread(&ordner_id, thread_id)
                     .map_err(speicherfehler)?;
                 if nachrichten.is_empty() {
                     continue;
                 }
                 quittung.gespraeche += 1;
                 for nachricht in nachrichten {
-                    let auftrag = mail_sync::AusstehendeOperation::Verschieben {
-                        nachricht_id: nachricht.id.clone(),
-                        nach_ordner_id: nach_ordner_id.clone(),
+                    let auftrag = mail_sync::PendingOperation::Move {
+                        local_id: nachricht.id.clone(),
+                        to_folder_id: nach_ordner_id.clone(),
                     };
                     speicher
-                        .auftrag_anlegen(&konto_id, "verschieben", &auftrag_text(&auftrag)?)
+                        .create_job(&konto_id, "verschieben", &auftrag_text(&auftrag)?)
                         .map_err(speicherfehler)?;
                     speicher
-                        .nachricht_vergessen(&nachricht.id)
+                        .forget_message(&nachricht.id)
                         .map_err(speicherfehler)?;
                     match nachricht.message_id {
                         Some(message_id) if !message_id.is_empty() => {
@@ -208,8 +208,8 @@ impl Kern {
             }
         };
         let (konto_id, _) = zerlege(&ordner_id)?;
-        let ordner = self.backend(&konto_id)?.ordner().await?;
-        let ziel = ordner_mit_rolle(&ordner, rolle).ok_or_else(|| Fehler::NichtGefunden {
+        let ordner = self.backend(&konto_id)?.folders().await?;
+        let ziel = folder_with_role(&ordner, rolle).ok_or_else(|| Fehler::NichtGefunden {
             was: format!("Ordner mit der Rolle „{rolle}“"),
         })?;
         self.gespraeche_verschieben(ordner_id, thread_ids, format!("{konto_id}/{ziel}"))
@@ -234,23 +234,23 @@ impl Kern {
             for message_id in &verschiebung.message_ids {
                 if verschiebung.geschlummert {
                     speicher
-                        .schlummer_vergessen(&konto_id, message_id)
+                        .forget_snooze(&konto_id, message_id)
                         .map_err(speicherfehler)?;
                 }
-                let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
+                let auftrag = mail_sync::PendingOperation::MoveBack {
                     message_id: message_id.clone(),
-                    von_ordner_id: verschiebung.nach_ordner_id.clone(),
-                    nach_ordner_id: verschiebung.von_ordner_id.clone(),
-                    ungelesen: false,
-                    schluesselwort_weg: verschiebung.schluesselwort.clone(),
+                    from_folder_id: verschiebung.nach_ordner_id.clone(),
+                    to_folder_id: verschiebung.von_ordner_id.clone(),
+                    unread: false,
+                    remove_keyword: verschiebung.schluesselwort.clone(),
                 };
                 speicher
-                    .auftrag_anlegen(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
+                    .create_job(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
                     .map_err(speicherfehler)?;
                 // Was davon schon im Ziel abgeglichen war, ist dort nicht
                 // mehr — sonst stünde es kurz an beiden Stellen.
                 speicher
-                    .nachrichten_mit_message_id_vergessen(&verschiebung.nach_ordner_id, message_id)
+                    .forget_messages_with_message_id(&verschiebung.nach_ordner_id, message_id)
                     .map_err(speicherfehler)?;
             }
         }
@@ -270,7 +270,7 @@ impl Kern {
 /// Führt einen `Zurueckholen`-Auftrag aus. Findet sich nichts, ist das ein
 /// Erfolg: schon zurück, oder ein anderes Gerät war schneller.
 pub(crate) async fn zurueckholen(
-    backend: &dyn mail_proto::Kontobackend,
+    backend: &dyn mail_proto::AccountBackend,
     message_id: &str,
     von_ordner_id: &str,
     nach_ordner_id: &str,
@@ -280,26 +280,26 @@ pub(crate) async fn zurueckholen(
     let (_, von) = zerlege(von_ordner_id)?;
     let (_, nach) = zerlege(nach_ordner_id)?;
 
-    for fundort in backend.nach_message_id(&von, message_id).await?.fundorte() {
+    for fundort in backend.find_by_message_id(&von, message_id).await?.locations() {
         let mut weg = Vec::new();
         if ungelesen {
-            weg.push(mail_proto::Flagge::Gelesen);
+            weg.push(mail_proto::Flag::Seen);
         }
         if let Some(wort) = schluesselwort_weg {
-            weg.push(mail_proto::Flagge::Eigen(wort.to_owned()));
+            weg.push(mail_proto::Flag::Keyword(wort.to_owned()));
         }
         // Erst die Flaggen, dann der Umzug: Danach liegt sie unter einer
         // Kennung, die wir nicht kennen.
         if !weg.is_empty()
             && let Err(fehler) = backend
-                .flaggen_setzen(&von, &fundort.kennung, &[], &weg)
+                .set_flags(&von, &fundort.id, &[], &weg)
                 .await
         {
             // Ein Server ohne eigene Schlüsselwörter lehnt das ab. Dann
             // kommt die Nachricht trotzdem zurück — wichtiger als die Flagge.
             tracing::warn!(%fehler, "Flaggen beim Zurückholen");
         }
-        backend.verschieben(&von, &fundort.kennung, &nach).await?;
+        backend.move_message(&von, &fundort.id, &nach).await?;
     }
     Ok(())
 }
@@ -343,84 +343,84 @@ mod tests {
         verschoben: Mutex<Vec<(String, String, String)>>,
     }
 
-    fn ordner(pfad: &str) -> mail_proto::Ordner {
-        mail_proto::Ordner {
-            pfad: pfad.into(),
+    fn ordner(pfad: &str) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: pfad.into(),
             name: pfad.into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: None,
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: None,
             uidvalidity: None,
             highestmodseq: None,
         }
     }
 
     #[async_trait::async_trait]
-    impl mail_proto::Kontobackend for Namensserver {
-        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+    impl mail_proto::AccountBackend for Namensserver {
+        async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
             Ok(vec![ordner("INBOX"), ordner("Archive"), ordner("Trash")])
         }
-        async fn kopfzeilen(
+        async fn headers(
             &self,
             _pfad: &str,
             _marke: Option<&str>,
             _anzahl: u32,
-        ) -> mail_proto::Ergebnis<mail_proto::Seite> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        ) -> mail_proto::Result<mail_proto::Page> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
-        async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
-        async fn flaggen_setzen(
+        async fn set_flags(
             &self,
             _: &str,
             _: &str,
-            _: &[mail_proto::Flagge],
-            _: &[mail_proto::Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            _: &[mail_proto::Flag],
+            _: &[mail_proto::Flag],
+        ) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn verschieben(
+        async fn move_message(
             &self,
             von: &str,
             kennung: &str,
             nach: &str,
-        ) -> mail_proto::Ergebnis<()> {
+        ) -> mail_proto::Result<()> {
             self.verschoben
                 .lock()
                 .unwrap()
                 .push((von.into(), kennung.into(), nach.into()));
             Ok(())
         }
-        async fn anhaengen(
+        async fn append(
             &self,
             _: &str,
             _: &[u8],
             _: i64,
-            _: &[mail_proto::Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            _: &[mail_proto::Flag],
+        ) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+        async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn nach_message_id(
+        async fn find_by_message_id(
             &self,
             _: &str,
             _: &str,
-        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-            Ok(mail_proto::Fundlage::NichtDa)
+        ) -> mail_proto::Result<mail_proto::Lookup> {
+            Ok(mail_proto::Lookup::Absent)
         }
-        async fn endgueltig_loeschen(
+        async fn delete_permanently(
             &self,
             _: &str,
-            _: &mail_proto::Fundort,
-        ) -> mail_proto::Ergebnis<bool> {
+            _: &mail_proto::Location,
+        ) -> mail_proto::Result<bool> {
             Ok(true)
         }
-        async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
     }
 
@@ -460,32 +460,32 @@ mod tests {
         {
             let mut speicher = kern.speicher().expect("Speicher");
             speicher
-                .ordner_sichern(&eingang, &konto, "INBOX", '/')
+                .save_folder(&eingang, &konto, "INBOX", '/')
                 .expect("Ordner");
             let zeilen: Vec<_> = ["a", "b"]
                 .iter()
                 .enumerate()
-                .map(|(nummer, thread)| mail_store::Nachrichtenzeile {
+                .map(|(nummer, thread)| mail_store::MessageRow {
                     id: format!("{eingang}/{}", nummer + 1),
-                    konto_id: konto.clone(),
-                    ordner_id: eingang.clone(),
-                    server_kennung: (nummer + 1).to_string(),
+                    account_id: konto.clone(),
+                    folder_id: eingang.clone(),
+                    server_id: (nummer + 1).to_string(),
                     message_id: Some(format!("{thread}@beispiel.de")),
-                    thread_schluessel: (*thread).into(),
-                    betreff: (*thread).into(),
-                    betreff_normalisiert: (*thread).into(),
-                    von_name: None,
-                    von_adresse: "kunde@beispiel.de".into(),
-                    gesendet_am: 1,
-                    groesse: 1,
-                    flaggen: String::new(),
-                    gelesen: false,
-                    markiert: false,
-                    hat_anhang: false,
-                    empfaenger: None,
+                    thread_key: (*thread).into(),
+                    subject: (*thread).into(),
+                    subject_normalized: (*thread).into(),
+                    from_name: None,
+                    from_address: "kunde@beispiel.de".into(),
+                    sent_at: 1,
+                    size: 1,
+                    flags: String::new(),
+                    seen: false,
+                    flagged: false,
+                    has_attachment: false,
+                    recipients: None,
                 })
                 .collect();
-            speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+            speicher.write_messages(&zeilen).expect("schreiben");
         }
         let server = Arc::new(Namensserver::default());
         kern.gemerkte_backends()

@@ -92,7 +92,7 @@ pub use versand::{Sendestelle, absturz_vormerken};
 /// Der feste Filter für jeden Logger einer Hülle — siehe
 /// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen
 /// muss.
-pub use mail_proto::protokoll::{GESPRAECHIGE_ZIELE, protokoll_erlaubt};
+pub use mail_proto::logging::{VERBOSE_TARGETS, log_allowed};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

@@ -725,15 +725,15 @@ impl Postfach {
         let gattung = self.wahl(
             "mailschrift",
             &[
-                (mail_html::Gattung::Serifenlos, "Serifenlos"),
-                (mail_html::Gattung::MitSerifen, "Mit Serifen"),
+                (mail_html::GenericFamily::SansSerif, "Serifenlos"),
+                (mail_html::GenericFamily::Serif, "Mit Serifen"),
             ],
-            self.mailschrift.gattung,
+            self.mailschrift.generic_family,
             cx,
             |dies, gattung, _window, cx| {
-                let vorgabe = mail_html::Vorgabeschrift {
-                    gattung,
-                    schrift: dies.mailschrift.schrift.clone(),
+                let vorgabe = mail_html::DefaultFont {
+                    generic_family: gattung,
+                    font: dies.mailschrift.font.clone(),
                 };
                 dies.mailschrift_waehlen(vorgabe, cx)
             },

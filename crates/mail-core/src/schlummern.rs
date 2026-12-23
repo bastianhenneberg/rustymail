@@ -43,10 +43,10 @@ const FREMDES_ALLE_MS: i64 = 5 * 60 * 1000;
 /// Ist das der Schlummern-Ordner? Über den Namen, denn eine Rolle dafür
 /// kennt weder IMAP noch JMAP. Auch unterhalb des Eingangs
 /// („INBOX.Schlummern"), wo manche Server eigene Ordner verlangen.
-pub(crate) fn ist_schlummer_ordner(ordner: &mail_proto::Ordner) -> bool {
+pub(crate) fn ist_schlummer_ordner(ordner: &mail_proto::Folder) -> bool {
     ordner.name.eq_ignore_ascii_case(SCHLUMMER_ORDNER)
         || ordner
-            .pfad
+            .path
             .rsplit(['/', '.'])
             .next()
             .is_some_and(|letzter| letzter.eq_ignore_ascii_case(SCHLUMMER_ORDNER))
@@ -76,11 +76,11 @@ impl Kern {
         }
 
         let backend = self.backend(&konto_id)?;
-        let ordner = backend.ordner().await?;
+        let ordner = backend.folders().await?;
         let pfad = match ordner.iter().find(|o| ist_schlummer_ordner(o)) {
-            Some(gefunden) => gefunden.pfad.clone(),
+            Some(gefunden) => gefunden.path.clone(),
             None => backend
-                .ordner_sicherstellen(SCHLUMMER_ORDNER)
+                .ensure_folder(SCHLUMMER_ORDNER)
                 .await
                 .map_err(|fehler| Fehler::Eingabe {
                     grund: format!(
@@ -98,7 +98,7 @@ impl Kern {
         let (_, quelle) = zerlege(&ordner_id)?;
         let mut am_server = true;
         for pruefen in [quelle.as_str(), pfad.as_str()] {
-            match backend.eigene_schluesselwoerter(pruefen).await {
+            match backend.supports_own_keywords(pruefen).await {
                 Ok(true) => {}
                 Ok(false) => am_server = false,
                 Err(fehler) => {
@@ -111,7 +111,7 @@ impl Kern {
             }
         }
         let wort = if am_server {
-            mail_store::schluesselwort_fuer(bis)
+            mail_store::keyword_for(bis)
         } else {
             tracing::info!("der Server behält keine eigenen Schlüsselwörter — Weckzeit nur lokal");
             String::new()
@@ -135,7 +135,7 @@ impl Kern {
             let mut gespraeche = Vec::new();
             for thread_id in &thread_ids {
                 let nachrichten = speicher
-                    .nachrichten_im_thread(&ordner_id, thread_id)
+                    .messages_in_thread(&ordner_id, thread_id)
                     .map_err(speicherfehler)?;
                 if nachrichten
                     .iter()
@@ -157,55 +157,55 @@ impl Kern {
                 for nachricht in nachrichten {
                     let message_id = nachricht.message_id.clone().unwrap_or_default();
                     let alt = speicher
-                        .schlummer_eintrag(&konto_id, &message_id)
+                        .snooze_entry(&konto_id, &message_id)
                         .map_err(speicherfehler)?;
 
                     // Erneut geschlummert: das alte Wort muss weg, sonst
                     // trägt die Nachricht zwei Zeiten.
                     if let Some(alt) = alt
-                        .filter(|alt| !alt.schluesselwort.is_empty() && alt.schluesselwort != wort)
+                        .filter(|alt| !alt.keyword.is_empty() && alt.keyword != wort)
                     {
-                        let weg = mail_sync::AusstehendeOperation::FlaggeSetzen {
-                            nachricht_id: nachricht.id.clone(),
-                            flagge: alt.schluesselwort,
-                            gesetzt: false,
+                        let weg = mail_sync::PendingOperation::SetFlag {
+                            local_id: nachricht.id.clone(),
+                            flag: alt.keyword,
+                            set: false,
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "flagge", &auftrag_text(&weg)?)
+                            .create_job(&konto_id, "flagge", &auftrag_text(&weg)?)
                             .map_err(speicherfehler)?;
                     }
                     if !wort.is_empty() {
-                        let setzen = mail_sync::AusstehendeOperation::FlaggeSetzen {
-                            nachricht_id: nachricht.id.clone(),
-                            flagge: wort.clone(),
-                            gesetzt: true,
+                        let setzen = mail_sync::PendingOperation::SetFlag {
+                            local_id: nachricht.id.clone(),
+                            flag: wort.clone(),
+                            set: true,
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "flagge", &auftrag_text(&setzen)?)
+                            .create_job(&konto_id, "flagge", &auftrag_text(&setzen)?)
                             .map_err(speicherfehler)?;
                     }
 
                     if !schon_dort {
-                        let umzug = mail_sync::AusstehendeOperation::Verschieben {
-                            nachricht_id: nachricht.id.clone(),
-                            nach_ordner_id: schlummer_id.clone(),
+                        let umzug = mail_sync::PendingOperation::Move {
+                            local_id: nachricht.id.clone(),
+                            to_folder_id: schlummer_id.clone(),
                         };
                         speicher
-                            .auftrag_anlegen(&konto_id, "verschieben", &auftrag_text(&umzug)?)
+                            .create_job(&konto_id, "verschieben", &auftrag_text(&umzug)?)
                             .map_err(speicherfehler)?;
                         speicher
-                            .nachricht_vergessen(&nachricht.id)
+                            .forget_message(&nachricht.id)
                             .map_err(speicherfehler)?;
                     }
 
                     speicher
-                        .schlummern_merken(&mail_store::Schlummerzeile {
-                            konto_id: konto_id.clone(),
+                        .save_snooze(&mail_store::SnoozeRow {
+                            account_id: konto_id.clone(),
                             message_id: message_id.clone(),
-                            thread_schluessel: thread_id.clone(),
-                            bis,
-                            schluesselwort: wort.clone(),
-                            geweckt_am: None,
+                            thread_key: thread_id.clone(),
+                            until: bis,
+                            keyword: wort.clone(),
+                            woken_at: None,
                         })
                         .map_err(speicherfehler)?;
                     quittung.message_ids.push(message_id);
@@ -251,13 +251,13 @@ impl Kern {
 
         let mut ordner = None;
         if nachsehen {
-            let liste = self.backend(&konto_id)?.ordner().await?;
+            let liste = self.backend(&konto_id)?.folders().await?;
             if let Some(schlummer) = liste.iter().find(|o| ist_schlummer_ordner(o)) {
-                let schlummer_id = format!("{konto_id}/{}", schlummer.pfad);
+                let schlummer_id = format!("{konto_id}/{}", schlummer.path);
                 self.abgleichen(schlummer_id.clone()).await?;
                 let neu = self
                     .speicher()?
-                    .schlummer_aus_ordner_uebernehmen(&konto_id, &schlummer_id)
+                    .adopt_snoozes_from_folder(&konto_id, &schlummer_id)
                     .map_err(speicherfehler)?;
                 if neu > 0 {
                     tracing::info!(neu, "geschlummert von einem anderen Gerät");
@@ -269,10 +269,10 @@ impl Kern {
         let faellig = {
             let speicher = self.speicher()?;
             speicher
-                .schlummer_aufraeumen(jetzt)
+                .clean_up_snoozes(jetzt)
                 .map_err(speicherfehler)?;
             speicher
-                .schlummer_faellig(&konto_id, jetzt)
+                .due_snoozes(&konto_id, jetzt)
                 .map_err(speicherfehler)?
         };
         if faellig.is_empty() {
@@ -281,19 +281,19 @@ impl Kern {
 
         let ordner = match ordner {
             Some(liste) => liste,
-            None => self.backend(&konto_id)?.ordner().await?,
+            None => self.backend(&konto_id)?.folders().await?,
         };
         let eingang = ordner
             .iter()
             .find(|o| rolle(o) == Ordnerrolle::Eingang)
-            .map(|o| format!("{konto_id}/{}", o.pfad))
+            .map(|o| format!("{konto_id}/{}", o.path))
             .ok_or_else(|| Fehler::NichtGefunden {
                 was: "Eingang".to_owned(),
             })?;
         let schlummer_id = ordner
             .iter()
             .find(|o| ist_schlummer_ordner(o))
-            .map(|o| format!("{konto_id}/{}", o.pfad));
+            .map(|o| format!("{konto_id}/{}", o.path));
 
         // Ungelesen wird nur die neueste Nachricht je Gespräch. Wären es
         // alle, bliebe das Gespräch fett, nachdem man es gelesen hat — die
@@ -301,7 +301,7 @@ impl Kern {
         let neueste: HashMap<String, String> = match &schlummer_id {
             Some(schlummer_id) => self
                 .speicher()?
-                .neueste_je_thread(schlummer_id, &faellig)
+                .newest_per_thread(schlummer_id, &faellig)
                 .map_err(speicherfehler)?,
             None => HashMap::new(),
         };
@@ -310,28 +310,28 @@ impl Kern {
         {
             let speicher = self.speicher()?;
             for eintrag in &faellig {
-                gespraeche.insert(eintrag.thread_schluessel.clone());
+                gespraeche.insert(eintrag.thread_key.clone());
                 if let Some(schlummer_id) = &schlummer_id {
                     let ungelesen = neueste
-                        .get(&eintrag.thread_schluessel)
+                        .get(&eintrag.thread_key)
                         .is_none_or(|neueste| *neueste == eintrag.message_id);
-                    let auftrag = mail_sync::AusstehendeOperation::Zurueckholen {
+                    let auftrag = mail_sync::PendingOperation::MoveBack {
                         message_id: eintrag.message_id.clone(),
-                        von_ordner_id: schlummer_id.clone(),
-                        nach_ordner_id: eingang.clone(),
-                        ungelesen,
-                        schluesselwort_weg: Some(eintrag.schluesselwort.clone())
+                        from_folder_id: schlummer_id.clone(),
+                        to_folder_id: eingang.clone(),
+                        unread: ungelesen,
+                        remove_keyword: Some(eintrag.keyword.clone())
                             .filter(|wort| !wort.is_empty()),
                     };
                     speicher
-                        .auftrag_anlegen(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
+                        .create_job(&konto_id, "zurueckholen", &auftrag_text(&auftrag)?)
                         .map_err(speicherfehler)?;
                     speicher
-                        .nachrichten_mit_message_id_vergessen(schlummer_id, &eintrag.message_id)
+                        .forget_messages_with_message_id(schlummer_id, &eintrag.message_id)
                         .map_err(speicherfehler)?;
                 }
                 speicher
-                    .schlummer_geweckt(&konto_id, &eintrag.message_id, jetzt)
+                    .snooze_woken(&konto_id, &eintrag.message_id, jetzt)
                     .map_err(speicherfehler)?;
             }
         }
@@ -367,7 +367,7 @@ impl Kern {
     /// Plattform, die sich einen Wecker stellen will.
     pub async fn naechste_weckzeit(&self, konto_id: String) -> Ergebnis<Option<i64>> {
         self.speicher()?
-            .naechste_weckzeit(&konto_id)
+            .next_wake_at(&konto_id)
             .map_err(speicherfehler)
     }
 }
@@ -376,14 +376,14 @@ impl Kern {
 mod tests {
     use super::*;
 
-    fn ordner(pfad: &str, name: &str) -> mail_proto::Ordner {
-        mail_proto::Ordner {
-            pfad: pfad.into(),
+    fn ordner(pfad: &str, name: &str) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: pfad.into(),
             name: name.into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: None,
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: None,
             uidvalidity: None,
             highestmodseq: None,
         }
@@ -411,13 +411,13 @@ mod tests {
     use crate::kern::Einrichtung;
     use crate::konto::{Anmeldeart, Kontoentwurf, Protokoll, Verbindungsdaten, Verschluesselung};
     use crate::tresor::Tresor;
-    use mail_proto::{Flagge, Kontobackend};
+    use mail_proto::{Flag, AccountBackend};
 
     /// Ein Postfach im Speicher, geteilt von zwei „Geräten". `eigene` sagt,
     /// ob es eigene Schlüsselwörter behält — wenn nicht, verwirft es sie
     /// still, wie ein Server ohne `\*` in PERMANENTFLAGS.
     /// Eine Nachricht beim Server: (Pfad, Kennung, Message-ID, Flaggen).
-    type Liegend = (String, String, String, Vec<Flagge>);
+    type Liegend = (String, String, String, Vec<Flag>);
 
     struct Nachahmung {
         eigene: bool,
@@ -441,7 +441,7 @@ mod tests {
             })
         }
 
-        fn wo(&self) -> Vec<(String, Vec<Flagge>)> {
+        fn wo(&self) -> Vec<(String, Vec<Flag>)> {
             self.bestand
                 .lock()
                 .unwrap()
@@ -452,57 +452,57 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl Kontobackend for Nachahmung {
-        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+    impl AccountBackend for Nachahmung {
+        async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
             Ok(vec![
                 ordner("INBOX", "INBOX"),
                 ordner("Schlummern", "Schlummern"),
             ])
         }
-        async fn kopfzeilen(
+        async fn headers(
             &self,
             pfad: &str,
             _marke: Option<&str>,
             _anzahl: u32,
-        ) -> mail_proto::Ergebnis<mail_proto::Seite> {
+        ) -> mail_proto::Result<mail_proto::Page> {
             let kopfzeilen = self
                 .bestand
                 .lock()
                 .unwrap()
                 .iter()
                 .filter(|(ort, ..)| ort == pfad)
-                .map(|(_, kennung, message_id, flaggen)| mail_proto::Kopfzeilen {
-                    kennung: kennung.clone(),
+                .map(|(_, kennung, message_id, flaggen)| mail_proto::Headers {
+                    id: kennung.clone(),
                     message_id: Some(message_id.clone()),
                     in_reply_to: None,
                     references: Vec::new(),
-                    betreff: "Angebot".into(),
-                    von_name: None,
-                    von: "Kunde <kunde@beispiel.de>".into(),
-                    an: Vec::new(),
-                    kopie: Vec::new(),
-                    gesendet_am: 1_000,
-                    groesse: 1,
-                    flaggen: flaggen.clone(),
+                    subject: "Angebot".into(),
+                    from_name: None,
+                    from: "Kunde <kunde@beispiel.de>".into(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    sent_at: 1_000,
+                    size: 1,
+                    flags: flaggen.clone(),
                 })
                 .collect();
-            Ok(mail_proto::Seite {
-                kopfzeilen,
-                weiter_ab: None,
+            Ok(mail_proto::Page {
+                headers: kopfzeilen,
+                next_cursor: None,
                 uidvalidity: Some(1),
-                stand: None,
+                sync_state: None,
             })
         }
-        async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
-        async fn flaggen_setzen(
+        async fn set_flags(
             &self,
             pfad: &str,
             kennung: &str,
-            setzen: &[Flagge],
-            loeschen: &[Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            setzen: &[Flag],
+            loeschen: &[Flag],
+        ) -> mail_proto::Result<()> {
             let mut bestand = self.bestand.lock().unwrap();
             let Some((_, _, _, flaggen)) = bestand
                 .iter_mut()
@@ -511,7 +511,7 @@ mod tests {
                 return Ok(());
             };
             for flagge in setzen {
-                if let Flagge::Eigen(wort) = flagge {
+                if let Flag::Keyword(wort) = flagge {
                     self.gesetzt.lock().unwrap().push(wort.clone());
                     if !self.eigene {
                         continue;
@@ -522,12 +522,12 @@ mod tests {
             flaggen.retain(|flagge| !loeschen.contains(flagge));
             Ok(())
         }
-        async fn verschieben(
+        async fn move_message(
             &self,
             von: &str,
             kennung: &str,
             nach: &str,
-        ) -> mail_proto::Ergebnis<()> {
+        ) -> mail_proto::Result<()> {
             let mut naechste = self.naechste.lock().unwrap();
             for (ort, nummer, ..) in self.bestand.lock().unwrap().iter_mut() {
                 if ort == von && nummer == kennung {
@@ -539,47 +539,47 @@ mod tests {
             }
             Ok(())
         }
-        async fn anhaengen(
+        async fn append(
             &self,
             _: &str,
             _: &[u8],
             _: i64,
-            _: &[Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            _: &[Flag],
+        ) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+        async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn nach_message_id(
+        async fn find_by_message_id(
             &self,
             pfad: &str,
             message_id: &str,
-        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-            Ok(mail_proto::Fundlage::aus(
+        ) -> mail_proto::Result<mail_proto::Lookup> {
+            Ok(mail_proto::Lookup::from_locations(
                 self.bestand
                     .lock()
                     .unwrap()
                     .iter()
                     .filter(|(ort, _, mid, _)| ort == pfad && mid == message_id)
-                    .map(|(_, kennung, ..)| mail_proto::Fundort {
-                        kennung: kennung.clone(),
+                    .map(|(_, kennung, ..)| mail_proto::Location {
+                        id: kennung.clone(),
                         uidvalidity: Some(1),
                     })
                     .collect(),
             ))
         }
-        async fn endgueltig_loeschen(
+        async fn delete_permanently(
             &self,
             _: &str,
-            _: &mail_proto::Fundort,
-        ) -> mail_proto::Ergebnis<bool> {
+            _: &mail_proto::Location,
+        ) -> mail_proto::Result<bool> {
             Ok(true)
         }
-        async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
-        async fn eigene_schluesselwoerter(&self, _pfad: &str) -> mail_proto::Ergebnis<bool> {
+        async fn supports_own_keywords(&self, _pfad: &str) -> mail_proto::Result<bool> {
             Ok(self.eigene)
         }
     }
@@ -688,10 +688,10 @@ mod tests {
         let eintrag = a
             .speicher()
             .unwrap()
-            .schlummer_eintrag(&konto_a, "angebot@beispiel.de")
+            .snooze_entry(&konto_a, "angebot@beispiel.de")
             .unwrap()
             .expect("die Zeit liegt hier");
-        assert_eq!(eintrag.schluesselwort, "");
+        assert_eq!(eintrag.keyword, "");
 
         // Gerät B sieht ein Gespräch in „Schlummern", aber keine Zeit — es
         // lässt es liegen, statt zu raten.
@@ -721,10 +721,10 @@ mod tests {
 
         let quittung = schlummern_bald(&a, &konto_a).await;
         let wort = quittung.schluesselwort.clone().expect("Wort gesetzt");
-        assert!(wort.starts_with(mail_store::SCHLUMMER_PRAEFIX));
+        assert!(wort.starts_with(mail_store::SNOOZE_PREFIX));
         assert_eq!(
             server.wo(),
-            [("Schlummern".to_owned(), vec![Flagge::Eigen(wort.clone())])]
+            [("Schlummern".to_owned(), vec![Flag::Keyword(wort.clone())])]
         );
 
         // B liest die Zeit vom Server, noch bevor sie fällig ist.
@@ -732,10 +732,10 @@ mod tests {
         let bei_b = b
             .speicher()
             .unwrap()
-            .schlummer_eintrag(&konto_b, "angebot@beispiel.de")
+            .snooze_entry(&konto_b, "angebot@beispiel.de")
             .unwrap()
             .expect("B kennt die Zeit");
-        assert_eq!(bei_b.schluesselwort, wort);
+        assert_eq!(bei_b.keyword, wort);
 
         // A weckt — das Wort kommt dabei weg.
         bis_es_faellig_ist().await;

@@ -1,0 +1,27 @@
+//! What the mailbox assistant receives and what it returns.
+//!
+//! A mail (more precisely: a thread) goes in, a [`Suggestion`] in a fixed
+//! shape comes out. This crate knows **no** model and no provider: it builds
+//! the instructions ([`request`]), describes the required shape as a JSON
+//! schema ([`schema`]) and validates every response ([`validate`]), no
+//! matter where it comes from — Anthropic, a local Ollama or later a
+//! nanohive server. How a source hands the schema to the model is up to
+//! that source.
+//!
+//! No network, no core, no database: nanohive should be able to depend on it
+//! the way it does on `mail-abholer` today.
+//!
+//! What a mail cannot order the model to do: there are no tools and no
+//! recipients in the shape. A folder only counts if it is in the list passed
+//! in. An injected instruction produces at most a bad suggestion, and a
+//! human sees that.
+
+mod request;
+mod schema;
+mod shape;
+mod validation;
+
+pub use request::{MAX_MAIL_TEXT_CHARS, Request, request};
+pub use schema::schema;
+pub use shape::{Action, ActionKind, Appointment, MailContent, Message, Suggestion, Task};
+pub use validation::{MAX_REPLY_BYTES, MAX_SUMMARY_CHARS, ShapeError, sanitize, validate};

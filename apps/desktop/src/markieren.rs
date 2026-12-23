@@ -76,9 +76,9 @@ impl Postfach {
             klicks: ereignis.click_count,
             bewegt: false,
         });
-        let empfang = self.zeichner.auswaehlen(
+        let empfang = self.zeichner.select(
             nachricht_id.clone(),
-            mail_html::Auswahlschritt::Beginnen { x, y, klicks },
+            mail_html::SelectionStep::Start { x, y, clicks: klicks },
         );
         self.auswahl_auffrischen(nachricht_id, empfang, window, cx);
     }
@@ -109,9 +109,9 @@ impl Postfach {
             let Some((x, y)) = self.stelle_im_original(&nachricht_id, ereignis.position) else {
                 return;
             };
-            let empfang = self.zeichner.auswaehlen(
+            let empfang = self.zeichner.select(
                 nachricht_id.clone(),
-                mail_html::Auswahlschritt::Erweitern { x, y },
+                mail_html::SelectionStep::Extend { x, y },
             );
             self.auswahl_auffrischen(nachricht_id, empfang, window, cx);
             return;
@@ -122,15 +122,15 @@ impl Postfach {
         };
         if !original.flaeche.get().contains(&ereignis.position) {
             // Hinaus: Was hier galt, gilt nicht mehr.
-            if original.zeiger != mail_html::Ort::default() {
-                self.zeiger_setzen(&nachricht_id, mail_html::Ort::default(), cx);
+            if original.zeiger != mail_html::HitTarget::default() {
+                self.zeiger_setzen(&nachricht_id, mail_html::HitTarget::default(), cx);
             }
             return;
         }
         let Some((x, y)) = self.stelle_im_original(&nachricht_id, ereignis.position) else {
             return;
         };
-        let empfang = self.zeichner.ort(nachricht_id.clone(), x, y);
+        let empfang = self.zeichner.hit_target(nachricht_id.clone(), x, y);
         cx.spawn_in(window, async move |dies, cx| {
             // Abgebrochen: eine neuere Frage hat diese überholt.
             let Ok(ort) = empfang.await else {
@@ -142,7 +142,7 @@ impl Postfach {
         .detach();
     }
 
-    fn zeiger_setzen(&mut self, nachricht_id: &str, ort: mail_html::Ort, cx: &mut Context<Self>) {
+    fn zeiger_setzen(&mut self, nachricht_id: &str, ort: mail_html::HitTarget, cx: &mut Context<Self>) {
         let Some(original) = self.originale.get_mut(nachricht_id) else {
             return;
         };
@@ -151,10 +151,10 @@ impl Postfach {
         }
         let ziel_vorher = original
             .zeiger
-            .verweis
+            .link
             .as_ref()
-            .map(|verweis| verweis.ziel.clone());
-        let ziel = ort.verweis.as_ref().map(|verweis| verweis.ziel.clone());
+            .map(|verweis| verweis.target.clone());
+        let ziel = ort.link.as_ref().map(|verweis| verweis.target.clone());
         original.zeiger = ort;
         if ziel != ziel_vorher {
             self.zeiger_ziel = ziel;
@@ -189,11 +189,11 @@ impl Postfach {
         }
         let x = f32::from(ereignis.position.x - flaeche.origin.x) + original.gerollt();
         let y = f32::from(ereignis.position.y - flaeche.origin.y);
-        let empfang = self.zeichner.verweis_bei(nachricht_id, x, y);
+        let empfang = self.zeichner.link_at(nachricht_id, x, y);
         cx.spawn_in(window, async move |dies, cx| {
             if let Ok(Some(verweis)) = empfang.await {
                 dies.update_in(cx, |dies, window, cx| {
-                    dies.verweis_geklickt(verweis.ziel, Some(verweis.text), window, cx)
+                    dies.verweis_geklickt(verweis.target, Some(verweis.text), window, cx)
                 })
                 .ok();
             }
@@ -205,7 +205,7 @@ impl Postfach {
     fn auswahl_auffrischen(
         &mut self,
         nachricht_id: String,
-        empfang: mail_html::Empfang<Option<mail_html::Auffrischung>>,
+        empfang: mail_html::Pending<Option<mail_html::Refresh>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -213,14 +213,14 @@ impl Postfach {
             let Ok(Some(auffrischung)) = empfang.await else {
                 return;
             };
-            let skala = auffrischung.skala;
-            let auswahl = auffrischung.auswahl;
+            let skala = auffrischung.scale;
+            let auswahl = auffrischung.selection;
             let kacheln = cx
                 .background_spawn(async move {
                     auffrischung
-                        .kacheln
+                        .tiles
                         .iter()
-                        .map(|kachel| (kachel.oben as f32 / skala, kachelbild(kachel)))
+                        .map(|kachel| (kachel.top as f32 / skala, kachelbild(kachel)))
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -276,7 +276,7 @@ impl Postfach {
         };
         let empfang = self
             .zeichner
-            .auswaehlen(nachricht_id.clone(), mail_html::Auswahlschritt::Loeschen);
+            .select(nachricht_id.clone(), mail_html::SelectionStep::Clear);
         self.auswahl_auffrischen(nachricht_id, empfang, window, cx);
     }
 
@@ -291,7 +291,7 @@ impl Postfach {
         let Some(nachricht_id) = self.auswahl_original.clone() else {
             return;
         };
-        let empfang = self.zeichner.auswahl_text(nachricht_id);
+        let empfang = self.zeichner.selection_text(nachricht_id);
         cx.spawn(async move |_, cx| {
             if let Ok(Some(text)) = empfang.await {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));

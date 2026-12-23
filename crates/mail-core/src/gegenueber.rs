@@ -27,20 +27,20 @@ impl Ordnersicht {
     /// Dieselben Namen wie `Kern::gegenueber`, aus den Nachrichten eines
     /// Gesprächs in diesem Ordner, neueste zuerst. `None`, wenn der
     /// Empfänger dort nicht steht.
-    pub(crate) fn namen(&self, mails: &[&mail_store::Absenderangabe]) -> Option<Vec<String>> {
+    pub(crate) fn namen(&self, mails: &[&mail_store::SenderInfo]) -> Option<Vec<String>> {
         if !self.gesendet {
             let mut fremde: Vec<Adresse> = Vec::new();
             for mail in mails {
                 if fremde.len() == ABSENDER_HOECHSTENS {
                     break;
                 }
-                let adresse = &mail.von_adresse;
+                let adresse = &mail.from_address;
                 if !adresse.trim().is_empty()
                     && !gleiche_adresse(adresse, &self.eigene)
                     && !fremde.iter().any(|da| gleiche_adresse(&da.adresse, adresse))
                 {
                     fremde.push(Adresse {
-                        name: mail.von_name.clone(),
+                        name: mail.from_name.clone(),
                         adresse: adresse.clone(),
                     });
                 }
@@ -49,7 +49,7 @@ impl Ordnersicht {
                 return Some(kurznamen(&fremde));
             }
         }
-        let (an, kopie) = aus_json(mails.first()?.empfaenger.as_deref()?)?;
+        let (an, kopie) = aus_json(mails.first()?.recipients.as_deref()?)?;
         Some(vec![an_wen(&an, &kopie, &self.eigene)])
     }
 }
@@ -60,9 +60,9 @@ const ABSENDER_HOECHSTENS: usize = 10;
 impl Kern {
     pub(crate) fn ordnersicht(&self, ordner_id: &str) -> Ergebnis<Ordnersicht> {
         let (konto_id, _) = crate::kern::zerlege(ordner_id)?;
-        let konto = self.speicher()?.konto(&konto_id).map_err(speicherfehler)?;
+        let konto = self.speicher()?.account(&konto_id).map_err(speicherfehler)?;
         Ok(Ordnersicht {
-            eigene: konto.map(|konto| konto.adresse).unwrap_or_default(),
+            eigene: konto.map(|konto| konto.address).unwrap_or_default(),
             gesendet: self.postbuch.gesendet(&konto_id).as_deref() == Some(ordner_id),
         })
     }
@@ -78,13 +78,13 @@ impl Kern {
         let (konto_id, _) = crate::kern::zerlege(ordner_id)?;
         let speicher = self.speicher()?;
         let eigene = speicher
-            .konto(&konto_id)
+            .account(&konto_id)
             .map_err(speicherfehler)?
-            .map(|konto| konto.adresse)
+            .map(|konto| konto.address)
             .unwrap_or_default();
         let fremde = |ordner_id: Option<&str>| -> Ergebnis<Vec<Adresse>> {
             Ok(speicher
-                .fremde_absender(&konto_id, ordner_id, thread_id, &eigene)
+                .other_senders(&konto_id, ordner_id, thread_id, &eigene)
                 .map_err(speicherfehler)?
                 .into_iter()
                 .map(absender)
@@ -102,10 +102,10 @@ impl Kern {
             }
         }
         let zeile = speicher
-            .empfaenger_der_neuesten(ordner_id, thread_id)
+            .recipients_of_newest(ordner_id, thread_id)
             .map_err(speicherfehler)?;
-        let bekannt = zeile.empfaenger.as_deref().and_then(aus_json).or_else(|| {
-            let (_, an, kopie) = schreiben::beteiligte(&zeile.kopf?)?;
+        let bekannt = zeile.recipients.as_deref().and_then(aus_json).or_else(|| {
+            let (_, an, kopie) = schreiben::beteiligte(&zeile.header?)?;
             Some((an, kopie))
         });
         if let Some((an, kopie)) = bekannt {
@@ -132,7 +132,7 @@ impl Kern {
     pub(crate) fn empfaenger_nachtragen(&self, anzahl: u32) -> Ergebnis<u32> {
         let offen = self
             .speicher()?
-            .ohne_empfaenger(anzahl)
+            .without_recipients(anzahl)
             .map_err(speicherfehler)?;
         // Zerlegt wird ohne die Sperre, geschrieben in einem Zug.
         let fertig: Vec<_> = offen
@@ -142,7 +142,7 @@ impl Kern {
         let speicher = self.speicher()?;
         for (id, (empfaenger, von_name)) in &fertig {
             speicher
-                .empfaenger_nachtragen(id, empfaenger, von_name.as_deref())
+                .fill_in_recipients(id, empfaenger, von_name.as_deref())
                 .map_err(speicherfehler)?;
         }
         Ok(fertig.len() as u32)
@@ -195,12 +195,12 @@ fn aus_json(json: &str) -> Option<(Vec<Adresse>, Vec<Adresse>)> {
     Some((adressen(an), adressen(kopie)))
 }
 
-pub(crate) fn adressen(anschriften: &[mail_proto::Anschrift]) -> Vec<Adresse> {
+pub(crate) fn adressen(anschriften: &[mail_proto::Address]) -> Vec<Adresse> {
     anschriften
         .iter()
         .map(|person| Adresse {
             name: person.name.clone(),
-            adresse: person.adresse.clone(),
+            adresse: person.address.clone(),
         })
         .collect()
 }
@@ -219,13 +219,13 @@ pub(crate) fn aus_kopf(von_adresse: &str, roh: &[u8]) -> (String, Option<String>
 
 /// Der Absender einer abgelegten Nachricht; den Namen notfalls aus ihrer
 /// Rohfassung.
-fn absender(zeile: mail_store::Absenderzeile) -> Adresse {
+fn absender(zeile: mail_store::SenderRow) -> Adresse {
     let name = zeile
         .name
-        .or_else(|| aus_kopf(&zeile.adresse, &zeile.kopf?).1);
+        .or_else(|| aus_kopf(&zeile.address, &zeile.header?).1);
     Adresse {
         name,
-        adresse: zeile.adresse,
+        adresse: zeile.address,
     }
 }
 

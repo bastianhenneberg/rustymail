@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use mail_store::Nachrichtenzeile;
+use mail_store::MessageRow;
 
 use super::*;
 use crate::ereignis::{Ereignis, EreignisHoerer};
@@ -48,21 +48,21 @@ fn postfach() -> (Arc<Kern>, tempfile::TempDir) {
     {
         let speicher = kern.speicher().expect("Speicher");
         speicher
-            .konto_schreiben(&mail_store::KontoZeile {
+            .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
-                beschriftung: "Ich".into(),
-                adresse: ICH.into(),
-                protokoll: "imap".into(),
-                zugang_json: None,
-                tresor_kennung: None,
-                zuletzt_geprueft_am: None,
-                gesundheit: None,
-                absendername: None,
+                label: "Ich".into(),
+                address: ICH.into(),
+                protocol: "imap".into(),
+                server_access_json: None,
+                keyring_id: None,
+                last_checked_at: None,
+                health: None,
+                sender_name: None,
             })
             .expect("Konto");
         for (id, pfad) in [(EINGANG, "INBOX"), (GESENDET, "Sent")] {
             speicher
-                .ordner_sichern(id, "k1", pfad, '/')
+                .save_folder(id, "k1", pfad, '/')
                 .expect("Ordner");
         }
     }
@@ -70,36 +70,36 @@ fn postfach() -> (Arc<Kern>, tempfile::TempDir) {
 }
 
 /// Eine gelesene Mail. `nummer` ist die Server-Kennung.
-fn mail(ordner: &str, nummer: u32, thread: &str, am: i64, von: &str) -> Nachrichtenzeile {
-    Nachrichtenzeile {
+fn mail(ordner: &str, nummer: u32, thread: &str, am: i64, von: &str) -> MessageRow {
+    MessageRow {
         id: format!("{ordner}/{nummer}"),
-        konto_id: "k1".into(),
-        ordner_id: ordner.into(),
-        server_kennung: nummer.to_string(),
+        account_id: "k1".into(),
+        folder_id: ordner.into(),
+        server_id: nummer.to_string(),
         message_id: Some(format!("{nummer}@{ordner}")),
-        thread_schluessel: thread.into(),
-        betreff: format!("Betreff {thread}"),
-        betreff_normalisiert: String::new(),
-        von_name: (!von.contains('@')).then(|| von.to_owned()),
-        von_adresse: if von.contains('@') {
+        thread_key: thread.into(),
+        subject: format!("Betreff {thread}"),
+        subject_normalized: String::new(),
+        from_name: (!von.contains('@')).then(|| von.to_owned()),
+        from_address: if von.contains('@') {
             von.to_owned()
         } else {
             format!("{}@x.de", von.to_lowercase().replace([' ', ','], ""))
         },
-        gesendet_am: am,
-        groesse: 1,
-        flaggen: String::new(),
-        gelesen: true,
-        markiert: false,
-        hat_anhang: false,
-        empfaenger: Some("[[],[]]".into()),
+        sent_at: am,
+        size: 1,
+        flags: String::new(),
+        seen: true,
+        flagged: false,
+        has_attachment: false,
+        recipients: Some("[[],[]]".into()),
     }
 }
 
-fn ablegen(kern: &Kern, mails: &[Nachrichtenzeile]) {
+fn ablegen(kern: &Kern, mails: &[MessageRow]) {
     kern.speicher()
         .expect("Speicher")
-        .nachrichten_schreiben(mails)
+        .write_messages(mails)
         .expect("schreiben");
 }
 
@@ -182,9 +182,9 @@ async fn filter_gelten_dem_gespraech_und_fuellen_die_seite() {
     let mut mails: Vec<_> = (1..=200)
         .map(|n| {
             let mut mail = mail(EINGANG, n, &format!("t{n:03}"), i64::from(n) * 10, "Eva");
-            mail.gelesen = n % 20 != 0;
-            mail.markiert = n % 30 == 0;
-            mail.hat_anhang = n % 40 == 0;
+            mail.seen = n % 20 != 0;
+            mail.flagged = n % 30 == 0;
+            mail.has_attachment = n % 40 == 0;
             mail
         })
         .collect();
@@ -226,7 +226,7 @@ async fn filter_und_sortierung_wirken_zusammen() {
         mail(EINGANG, 4, "d", 40, "Bert"),
     ];
     for stelle in [0, 1, 2] {
-        mails[stelle].gelesen = false;
+        mails[stelle].seen = false;
     }
     ablegen(&kern, &mails);
     for (sortierung, soll) in [
@@ -256,9 +256,9 @@ async fn mit_filter_folgt_die_liste_der_gezeigten_zeit() {
         let thread = format!("t{n}");
         // Je kleiner `n`, desto älter die auffällige Mail und desto neuer das Gespräch.
         let mut auffaellig = mail(EINGANG, n, &thread, i64::from(n), "Eva");
-        auffaellig.gelesen = n % 3 == 0;
-        auffaellig.markiert = n % 2 == 0;
-        auffaellig.hat_anhang = n % 4 == 0;
+        auffaellig.seen = n % 3 == 0;
+        auffaellig.flagged = n % 2 == 0;
+        auffaellig.has_attachment = n % 4 == 0;
         mails.push(auffaellig);
         mails.push(mail(EINGANG, 100 + n, &thread, 1_000 - i64::from(n), "Eva"));
     }
@@ -305,7 +305,7 @@ async fn das_offene_gespraech_bleibt_im_filter() {
     let mut mails: Vec<_> = (1..=3)
         .map(|n| mail(EINGANG, n, &format!("t{n}"), i64::from(n), "Eva"))
         .collect();
-    mails[2].gelesen = false;
+    mails[2].seen = false;
     ablegen(&kern, &mails);
     for sortierung in [Sortierung::NeuesteZuerst, Sortierung::Absender] {
         setzen(&kern, EINGANG, sortierung).await;
@@ -356,7 +356,7 @@ async fn in_gesendet_zaehlt_der_empfaenger() {
     let (kern, _ordner) = postfach();
     let an = |nummer, thread: &str, empfaenger: Option<&str>| {
         let mut mail = mail(GESENDET, nummer, thread, i64::from(nummer), ICH);
-        mail.empfaenger = empfaenger.map(|name| format!(r#"[[["{name}","x@y.de"]],[]]"#));
+        mail.recipients = empfaenger.map(|name| format!(r#"[[["{name}","x@y.de"]],[]]"#));
         mail
     };
     ablegen(
@@ -405,7 +405,7 @@ async fn gemerkt_wird_je_ordner_und_ueber_den_neustart() {
     // Ein Abgleich legt den Ordner erneut an und darf die Wahl nicht löschen.
     kern.speicher()
         .expect("Speicher")
-        .ordner_sichern(EINGANG, "k1", "INBOX", '/')
+        .save_folder(EINGANG, "k1", "INBOX", '/')
         .expect("Ordner");
     assert_eq!(
         kern.sortierung(EINGANG.into()).await.expect("lesen"),
@@ -456,7 +456,7 @@ async fn die_seite_sagt_wenn_beim_server_aeltere_liegen_koennen() {
     for (beim_server, soll) in [(200, false), (201, true)] {
         kern.speicher()
             .expect("Speicher")
-            .verbindung()
+            .connection()
             .execute(
                 "UPDATE ordner SET server_anzahl = ?1 WHERE id = ?2",
                 (beim_server, EINGANG),
@@ -483,8 +483,8 @@ async fn ladezeit_bei_zwanzigtausend_mails() {
                 i64::from(n) * 1_000,
                 &format!("Kunde{kunde} Nachname{}", kunde % 700),
             );
-            mail.gelesen = n % 50 != 0;
-            mail.markiert = n % 200 == 0;
+            mail.seen = n % 50 != 0;
+            mail.flagged = n % 200 == 0;
             mail
         })
         .collect();
@@ -549,7 +549,7 @@ async fn anzahl_zaehlt_eigene_antworten_aus_gesendet_mit() {
         let mut speicher = kern.speicher().expect("Speicher");
         for zeile in &mails {
             speicher
-                .koerper_schreiben(&zeile.id, Some("Text"), None, b"")
+                .write_body(&zeile.id, Some("Text"), None, b"")
                 .expect("Körper");
         }
     }
@@ -652,7 +652,7 @@ async fn ladezeit_mit_gesendet_bei_zweitausend_gespraechen() {
         let speicher = kern.speicher().expect("Speicher");
         for gespraech in 0..2_000_u32 {
             let gezaehlt = speicher
-                .gespraech_anzahl(EINGANG, Some(GESENDET), &format!("t{gespraech}"))
+                .thread_message_count(EINGANG, Some(GESENDET), &format!("t{gespraech}"))
                 .expect("zählen");
             assert_eq!(gezaehlt, 5);
         }
@@ -663,28 +663,28 @@ async fn ladezeit_mit_gesendet_bei_zweitausend_gespraechen() {
     // Speichers allein, und dieselbe plus die Anzahl je Zeile.
     let (ohne_seite, mit_seite, ohne_ganz, mit_ganz) = {
         let speicher = kern.speicher().expect("Speicher");
-        let liste = |nach: Option<&Listenmarke>| {
+        let liste = |nach: Option<&ListCursor>| {
             speicher
-                .gespraeche(
+                .thread_page(
                     EINGANG,
-                    mail_store::Listenfilter::Alle,
-                    Zeitfolge::NeuesteZuerst,
+                    mail_store::ListFilter::All,
+                    TimeOrder::NewestFirst,
                     nach,
                     None,
                     100,
                 )
                 .expect("Liste")
         };
-        let zaehlen = |zeilen: &[Threadzeile]| {
+        let zaehlen = |zeilen: &[ThreadRow]| {
             for zeile in zeilen {
                 let gezaehlt = speicher
-                    .gespraech_anzahl(EINGANG, Some(GESENDET), &zeile.thread_schluessel)
+                    .thread_message_count(EINGANG, Some(GESENDET), &zeile.thread_key)
                     .expect("zählen");
                 assert_eq!(gezaehlt, 5);
             }
         };
         let ganz = |mit: bool| {
-            let mut nach: Option<Listenmarke> = None;
+            let mut nach: Option<ListCursor> = None;
             let mut gesehen = 0;
             loop {
                 let zeilen = liste(nach.as_ref());
@@ -694,9 +694,9 @@ async fn ladezeit_mit_gesendet_bei_zweitausend_gespraechen() {
                 gesehen += zeilen.len();
                 match zeilen.last() {
                     Some(letzte) if zeilen.len() == 100 => {
-                        nach = Some(Listenmarke {
-                            letzte_nachricht_am: letzte.letzte_nachricht_am,
-                            thread_schluessel: letzte.thread_schluessel.clone(),
+                        nach = Some(ListCursor {
+                            last_message_at: letzte.last_message_at,
+                            thread_key: letzte.thread_key.clone(),
                         })
                     }
                     _ => break,

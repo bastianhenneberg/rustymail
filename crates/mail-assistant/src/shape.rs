@@ -1,0 +1,139 @@
+//! The fixed shape: actions, input, output.
+
+use serde::{Deserialize, Serialize};
+
+/// What the assistant is to do with a thread. Only at the press of a button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum Action {
+    #[serde(rename = "zusammenfassen")]
+    Summarize,
+    /// Suggest a reply text. `hint` (serde: `hinweis`) is the human's line,
+    /// e.g. "freundlich absagen" (politely decline).
+    #[serde(rename = "antworten")]
+    Reply {
+        #[serde(rename = "hinweis")]
+        hint: Option<String>,
+    },
+    /// Suggest one of the `folder` entries: the account's existing folders,
+    /// exactly as they are named. Any other name does not count.
+    #[serde(rename = "ordner")]
+    Folder {
+        #[serde(rename = "ordner")]
+        folder: Vec<String>,
+    },
+}
+
+impl Action {
+    pub fn kind(&self) -> ActionKind {
+        match self {
+            Self::Summarize => ActionKind::Summarize,
+            Self::Reply { .. } => ActionKind::Reply,
+            Self::Folder { .. } => ActionKind::Folder,
+        }
+    }
+}
+
+/// The action without its parameters: what a state applies to, which field
+/// of a [`Suggestion`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    #[serde(rename = "zusammenfassen")]
+    Summarize,
+    #[serde(rename = "antworten")]
+    Reply,
+    #[serde(rename = "ordner")]
+    Folder,
+}
+
+impl ActionKind {
+    /// The field in the [`Suggestion`] that belongs to this kind — and the only
+    /// one in the schema.
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Summarize => "zusammenfassung",
+            Self::Reply => "antwort",
+            Self::Folder => "ordner",
+        }
+    }
+}
+
+/// The thread, as far as it leaves the device: per message sender, date,
+/// subject and text. Of attachments only the names, no other mails.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MailContent {
+    /// Oldest first.
+    #[serde(rename = "nachrichten")]
+    pub messages: Vec<Message>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Message {
+    #[serde(rename = "absender_name")]
+    pub sender_name: Option<String>,
+    #[serde(rename = "absender_adresse")]
+    pub sender_address: String,
+    /// Milliseconds since 1970, UTC.
+    #[serde(rename = "datum_ms")]
+    pub date_ms: i64,
+    #[serde(rename = "betreff")]
+    pub subject: String,
+    /// Plain text; for HTML mails the text extracted from it.
+    pub text: String,
+    /// Sent by the account itself.
+    #[serde(rename = "von_mir")]
+    pub from_me: bool,
+    /// Only the file names. The content never leaves the device.
+    #[serde(rename = "anhaenge")]
+    pub attachments: Vec<String>,
+}
+
+/// What the assistant suggests. **One** shape for every action and every
+/// source; per action only its field is set ([`ActionKind::field`]).
+///
+/// `task` and `appointment` are already in the shape so that it stays stable
+/// for the server side (plan, section 6). They are not requested yet:
+/// RustyMail has neither tasks nor a calendar.
+///
+/// A reply carries only text: **no recipients, no subject.** The core sets
+/// those as it does for "Reply".
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Suggestion {
+    #[serde(
+        rename = "zusammenfassung",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub summary: Option<String>,
+    #[serde(rename = "antwort", default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+    #[serde(rename = "ordner", default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(rename = "aufgabe", default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Task>,
+    #[serde(rename = "termin", default, skip_serializing_if = "Option::is_none")]
+    pub appointment: Option<Appointment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    #[serde(rename = "titel")]
+    pub title: String,
+    /// Date or point in time per ISO 8601, as the model reads it.
+    #[serde(rename = "faellig")]
+    pub due: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appointment {
+    #[serde(rename = "titel")]
+    pub title: String,
+    /// Points in time per ISO 8601.
+    #[serde(rename = "beginn")]
+    pub start: String,
+    #[serde(rename = "ende")]
+    pub end: Option<String>,
+    #[serde(rename = "ort")]
+    pub location: Option<String>,
+}

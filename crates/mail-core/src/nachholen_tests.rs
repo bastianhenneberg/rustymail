@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-use mail_proto::{Aenderungen, Flagge, Fundort, Kontobackend, Kopfzeilen, Nachschub, Seite, Stand};
+use mail_proto::{Changes, Flag, Location, AccountBackend, Headers, Backfill, Page, SyncState};
 
 use super::*;
 use crate::ereignis::{Ereignis, EreignisHoerer};
@@ -38,7 +38,7 @@ impl EreignisHoerer for Merker {
 /// Ein Ordner mit Nachrichten, aufsteigend nach UID. Rechnet wie der echte
 /// Server: erste Seite, Änderungen seit einem Stand, was fehlt.
 struct Ordnerserver {
-    mails: Mutex<Vec<Kopfzeilen>>,
+    mails: Mutex<Vec<Headers>>,
     uidvalidity: Mutex<u32>,
     /// Wie JMAP: ein `state`, aber weder Anzahl noch UIDVALIDITY.
     ohne_anzahl: bool,
@@ -51,62 +51,62 @@ struct Ordnerserver {
 }
 
 impl Ordnerserver {
-    fn stand(&self) -> Stand {
+    fn stand(&self) -> SyncState {
         let mails = self.mails.lock().unwrap();
         let uidnext = mails.iter().map(uid).max().unwrap_or(0) + 1;
         if self.ohne_anzahl {
-            return Stand {
-                zustand: Some(uidnext.to_string()),
-                ..Stand::default()
+            return SyncState {
+                state: Some(uidnext.to_string()),
+                ..SyncState::default()
             };
         }
-        Stand {
+        SyncState {
             uidvalidity: Some(*self.uidvalidity.lock().unwrap()),
             uidnext: Some(uidnext),
-            anzahl: Some(mails.len() as u32),
-            ..Stand::default()
+            count: Some(mails.len() as u32),
+            ..SyncState::default()
         }
     }
 
-    fn absteigend(&self) -> Vec<Kopfzeilen> {
+    fn absteigend(&self) -> Vec<Headers> {
         let mut mails = self.mails.lock().unwrap().clone();
         mails.sort_by_key(|mail| std::cmp::Reverse(uid(mail)));
         mails
     }
 }
 
-fn uid(mail: &Kopfzeilen) -> u32 {
-    mail.kennung.parse().unwrap()
+fn uid(mail: &Headers) -> u32 {
+    mail.id.parse().unwrap()
 }
 
 #[async_trait::async_trait]
-impl Kontobackend for Ordnerserver {
-    async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+impl AccountBackend for Ordnerserver {
+    async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
         Ok(Vec::new())
     }
-    async fn kopfzeilen(
+    async fn headers(
         &self,
         _pfad: &str,
         _marke: Option<&str>,
         anzahl: u32,
-    ) -> mail_proto::Ergebnis<Seite> {
+    ) -> mail_proto::Result<Page> {
         let alle = self.absteigend();
         let stand = self.stand();
-        Ok(Seite {
-            weiter_ab: (alle.len() > anzahl as usize).then(|| "weiter".to_owned()),
-            kopfzeilen: alle.into_iter().take(anzahl as usize).collect(),
+        Ok(Page {
+            next_cursor: (alle.len() > anzahl as usize).then(|| "weiter".to_owned()),
+            headers: alle.into_iter().take(anzahl as usize).collect(),
             uidvalidity: stand.uidvalidity,
-            stand: Some(stand),
+            sync_state: Some(stand),
         })
     }
-    async fn aenderungen(
+    async fn changes(
         &self,
         _pfad: &str,
-        stand: &Stand,
+        stand: &SyncState,
         bekannte: &[String],
-    ) -> mail_proto::Ergebnis<Option<Aenderungen>> {
+    ) -> mail_proto::Result<Option<Changes>> {
         let jetzt = self.stand();
-        let seit = match &stand.zustand {
+        let seit = match &stand.state {
             Some(zustand) => zustand.parse().unwrap(),
             None => stand.uidnext.unwrap(),
         };
@@ -115,96 +115,96 @@ impl Kontobackend for Ordnerserver {
         if jetzt.uidvalidity != stand.uidvalidity || kopfzeilen.len() > 200 {
             return Ok(None);
         }
-        let da: HashSet<&str> = mails.iter().map(|mail| mail.kennung.as_str()).collect();
-        Ok(Some(Aenderungen {
-            kopfzeilen,
-            flaggen: mails
+        let da: HashSet<&str> = mails.iter().map(|mail| mail.id.as_str()).collect();
+        Ok(Some(Changes {
+            headers: kopfzeilen,
+            flags: mails
                 .iter()
-                .filter(|mail| bekannte.contains(&mail.kennung))
-                .map(|mail| (mail.kennung.clone(), mail.flaggen.clone()))
+                .filter(|mail| bekannte.contains(&mail.id))
+                .map(|mail| (mail.id.clone(), mail.flags.clone()))
                 .collect(),
-            entfernt: bekannte
+            removed: bekannte
                 .iter()
                 .filter(|kennung| !da.contains(kennung.as_str()))
                 .cloned()
                 .collect(),
-            stand: jetzt,
+            sync_state: jetzt,
         }))
     }
-    async fn fehlende(
+    async fn backfill(
         &self,
         _pfad: &str,
         bekannte: &HashSet<String>,
         nochmal: &HashSet<String>,
         anzahl: u32,
-    ) -> mail_proto::Ergebnis<Nachschub> {
+    ) -> mail_proto::Result<Backfill> {
         let mails = self.absteigend();
-        let (fehlt, vollstaendig) = mail_proto::was_fehlt(
-            mails.iter().map(|mail| mail.kennung.clone()),
+        let (fehlt, vollstaendig) = mail_proto::missing_ids(
+            mails.iter().map(|mail| mail.id.clone()),
             bekannte,
             nochmal,
             anzahl,
         );
         *self.geholt.lock().unwrap() += fehlt.len();
-        Ok(Nachschub {
-            kopfzeilen: mails
+        Ok(Backfill {
+            headers: mails
                 .into_iter()
-                .filter(|mail| fehlt.contains(&mail.kennung))
+                .filter(|mail| fehlt.contains(&mail.id))
                 .collect(),
-            vollstaendig,
+            complete: vollstaendig,
             uidvalidity: self.stand().uidvalidity,
         })
     }
-    async fn mit_anhang(
+    async fn has_attachments(
         &self,
         _: &str,
         kennungen: &[String],
-    ) -> mail_proto::Ergebnis<Vec<(String, bool)>> {
+    ) -> mail_proto::Result<Vec<(String, bool)>> {
         self.strukturen.lock().unwrap().push(kennungen.len());
         if *self.strukturen_scheitern.lock().unwrap() {
-            return Err(mail_proto::Protokollfehler::Unerwartet("Test".into()));
+            return Err(mail_proto::ProtocolError::Unexpected("Test".into()));
         }
         let bekannt = kennungen.iter().filter(|uid| *uid != "7");
         Ok(bekannt
             .map(|uid| (uid.clone(), uid.ends_with('0')))
             .collect())
     }
-    async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn flaggen_setzen(
+    async fn set_flags(
         &self,
         _: &str,
         _: &str,
-        _: &[Flagge],
-        _: &[Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[Flag],
+        _: &[Flag],
+    ) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn verschieben(&self, _: &str, kennung: &str, _: &str) -> mail_proto::Ergebnis<()> {
+    async fn move_message(&self, _: &str, kennung: &str, _: &str) -> mail_proto::Result<()> {
         if self.umzug_scheitert {
-            return Err(mail_proto::Protokollfehler::NichtErreichbar("Test".into()));
+            return Err(mail_proto::ProtocolError::Unreachable("Test".into()));
         }
-        self.mails.lock().unwrap().retain(|m| m.kennung != kennung);
+        self.mails.lock().unwrap().retain(|m| m.id != kennung);
         Ok(())
     }
-    async fn anhaengen(&self, _: &str, _: &[u8], _: i64, _: &[Flagge]) -> mail_proto::Ergebnis<()> {
+    async fn append(&self, _: &str, _: &[u8], _: i64, _: &[Flag]) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn nach_message_id(
+    async fn find_by_message_id(
         &self,
         _: &str,
         _: &str,
-    ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-        Ok(mail_proto::Fundlage::NichtDa)
+    ) -> mail_proto::Result<mail_proto::Lookup> {
+        Ok(mail_proto::Lookup::Absent)
     }
-    async fn endgueltig_loeschen(&self, _: &str, _: &Fundort) -> mail_proto::Ergebnis<bool> {
+    async fn delete_permanently(&self, _: &str, _: &Location) -> mail_proto::Result<bool> {
         Ok(true)
     }
-    async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+    async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
         Ok(())
     }
 }
@@ -213,20 +213,20 @@ const TAG_MS: i64 = 24 * 60 * 60 * 1000;
 const EINGANG: &str = "k1/INBOX";
 
 /// Mail Nummer `n` ist `n` Tage nach dem Anfang gekommen und gelesen.
-fn mail(n: u32) -> Kopfzeilen {
-    Kopfzeilen {
-        kennung: n.to_string(),
+fn mail(n: u32) -> Headers {
+    Headers {
+        id: n.to_string(),
         message_id: Some(format!("<m{n}@x>")),
         in_reply_to: None,
         references: Vec::new(),
-        betreff: format!("Mail {n}"),
-        von_name: None,
-        von: "eva@x.de".into(),
-        an: Vec::new(),
-        kopie: Vec::new(),
-        gesendet_am: i64::from(n) * TAG_MS,
-        groesse: 1,
-        flaggen: vec![Flagge::Gelesen],
+        subject: format!("Mail {n}"),
+        from_name: None,
+        from: "eva@x.de".into(),
+        to: Vec::new(),
+        cc: Vec::new(),
+        sent_at: i64::from(n) * TAG_MS,
+        size: 1,
+        flags: vec![Flag::Seen],
     }
 }
 
@@ -238,11 +238,11 @@ struct Aufbau {
 }
 
 impl Aufbau {
-    fn neu(mails: Vec<Kopfzeilen>) -> Self {
+    fn neu(mails: Vec<Headers>) -> Self {
         Self::mit(mails, |_| {})
     }
 
-    fn mit(mails: Vec<Kopfzeilen>, anpassen: impl FnOnce(&mut Ordnerserver)) -> Self {
+    fn mit(mails: Vec<Headers>, anpassen: impl FnOnce(&mut Ordnerserver)) -> Self {
         let ordner = tempfile::tempdir().expect("Verzeichnis");
         let merker = Arc::new(Merker::default());
         let kern = Kern::neu(
@@ -255,16 +255,16 @@ impl Aufbau {
         .expect("Kern");
         kern.speicher()
             .expect("Speicher")
-            .konto_schreiben(&mail_store::KontoZeile {
+            .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
-                beschriftung: "Ich".into(),
-                adresse: "ich@x.de".into(),
-                protokoll: "imap".into(),
-                zugang_json: None,
-                tresor_kennung: None,
-                zuletzt_geprueft_am: None,
-                gesundheit: None,
-                absendername: None,
+                label: "Ich".into(),
+                address: "ich@x.de".into(),
+                protocol: "imap".into(),
+                server_access_json: None,
+                keyring_id: None,
+                last_checked_at: None,
+                health: None,
+                sender_name: None,
             })
             .expect("Konto");
         let mut server = Ordnerserver {
@@ -320,7 +320,7 @@ impl Aufbau {
     fn hier(&self) -> Vec<u32> {
         let speicher = self.kern.speicher().expect("Speicher");
         let mut uids: Vec<u32> = speicher
-            .server_kennungen(EINGANG)
+            .server_ids(EINGANG)
             .expect("Kennungen")
             .iter()
             .map(|kennung| kennung.parse().unwrap())
@@ -340,13 +340,13 @@ impl Aufbau {
         self.kern
             .speicher()
             .expect("Speicher")
-            .verbindung()
+            .connection()
             .execute_batch(befehl)
             .expect("SQL");
     }
 }
 
-fn viele(bereich: std::ops::RangeInclusive<u32>) -> Vec<Kopfzeilen> {
+fn viele(bereich: std::ops::RangeInclusive<u32>) -> Vec<Headers> {
     bereich.map(mail).collect()
 }
 
@@ -422,7 +422,7 @@ async fn flaggen_und_loeschungen_alter_mails_kommen_an() {
     aufbau.bis_zum_ende().await;
     {
         let mut mails = aufbau.server.mails.lock().unwrap();
-        mails[4].flaggen = vec![Flagge::Markiert];
+        mails[4].flags = vec![Flag::Flagged];
         mails.remove(9);
     }
     aufbau.abgleichen().await;
@@ -436,11 +436,11 @@ async fn flaggen_und_loeschungen_alter_mails_kommen_an() {
 }
 
 /// Die Antwort ist da, ihre Ausgangsmail kommt erst mit dem Nachholen.
-fn gespraech_ueber_die_grenze() -> Vec<Kopfzeilen> {
+fn gespraech_ueber_die_grenze() -> Vec<Headers> {
     let mut mails = viele(1..=300);
-    mails[279].betreff = "Re: Dachziegel".into();
+    mails[279].subject = "Re: Dachziegel".into();
     mails[279].references = vec!["<m50@x>".into()];
-    mails[49].betreff = "Dachziegel".into();
+    mails[49].subject = "Dachziegel".into();
     mails
 }
 
@@ -490,9 +490,9 @@ async fn ein_bestehendes_geraet_traegt_die_bezuege_nach() {
 async fn ein_alter_betreff_haengt_sich_nicht_an_ein_neues_gespraech() {
     let heute = (jetzt_ms() / TAG_MS) as u32;
     let mut mails = viele(heute - 700..=heute - 400);
-    mails[0].betreff = "Re: Angebot".into();
+    mails[0].subject = "Re: Angebot".into();
     let mut neu = mail(heute);
-    neu.betreff = "Angebot".into();
+    neu.subject = "Angebot".into();
     mails.push(neu);
     let aufbau = Aufbau::neu(mails);
     aufbau.abgleichen().await;
@@ -506,21 +506,21 @@ async fn ein_alter_betreff_haengt_sich_nicht_an_ein_neues_gespraech() {
 async fn weggeraeumtes_kommt_nicht_zurueck() {
     let aufbau = Aufbau::mit(viele(1..=250), |server| server.umzug_scheitert = true);
     aufbau.abgleichen().await;
-    let auftrag = mail_sync::AusstehendeOperation::Verschieben {
-        nachricht_id: format!("{EINGANG}/200"),
-        nach_ordner_id: "k1/Archive".into(),
+    let auftrag = mail_sync::PendingOperation::Move {
+        local_id: format!("{EINGANG}/200"),
+        to_folder_id: "k1/Archive".into(),
     };
     {
         let speicher = aufbau.kern.speicher().expect("Speicher");
         speicher
-            .auftrag_anlegen(
+            .create_job(
                 "k1",
                 "verschieben",
                 &serde_json::to_string(&auftrag).unwrap(),
             )
             .expect("Auftrag");
         speicher
-            .nachricht_vergessen(&format!("{EINGANG}/200"))
+            .forget_message(&format!("{EINGANG}/200"))
             .expect("weg");
     }
     assert_eq!(aufbau.nachholen().await.neue, 50);
@@ -536,7 +536,7 @@ async fn neue_post_bleibt_dem_abgleich() {
     let aufbau = Aufbau::neu(viele(1..=250));
     aufbau.abgleichen().await;
     let mut neu = mail(251);
-    neu.flaggen.clear();
+    neu.flags.clear();
     aufbau.server.mails.lock().unwrap().push(neu);
 
     assert_eq!(aufbau.nachholen().await.neue, 50);
@@ -550,7 +550,7 @@ async fn neue_post_bleibt_dem_abgleich() {
 #[tokio::test]
 async fn nachgeholtes_klingelt_nicht() {
     let mut mails = viele(1..=250);
-    mails.iter_mut().for_each(|mail| mail.flaggen.clear());
+    mails.iter_mut().for_each(|mail| mail.flags.clear());
     let aufbau = Aufbau::neu(mails);
     aufbau.abgleichen().await;
     aufbau.bis_zum_ende().await;
@@ -566,7 +566,7 @@ async fn neue_uidvalidity_verwirft_den_alten_bestand() {
     // Dieselben UIDs, andere Mails.
     *aufbau.server.uidvalidity.lock().unwrap() = 2;
     for mail in aufbau.server.mails.lock().unwrap().iter_mut() {
-        mail.betreff = format!("Anders {}", mail.kennung);
+        mail.subject = format!("Anders {}", mail.id);
     }
     aufbau.nachholen().await;
     assert_eq!(aufbau.hier(), (251..=450).collect::<Vec<_>>());
@@ -613,7 +613,7 @@ async fn jede_mail_wird_einmal_nach_ihrem_anhang_gefragt() {
         let speicher = aufbau.kern.speicher().expect("Speicher");
         let zahl = "SELECT count(*) FROM nachrichten WHERE hat_anhang = 1";
         let zahl: u32 = speicher
-            .verbindung()
+            .connection()
             .query_row(zahl, [], |zeile| zeile.get(0))
             .expect("Zahl");
         zahl
@@ -633,7 +633,7 @@ async fn jede_mail_wird_einmal_nach_ihrem_anhang_gefragt() {
         .kern
         .speicher()
         .expect("Speicher")
-        .verbindung()
+        .connection()
         .execute(
             "UPDATE nachrichten SET hat_anhang = 0, anhang_bekannt = 0",
             [],

@@ -13,8 +13,8 @@
 //! Fehler hier keiner des Abgleichs: Dann fehlt die Büroklammer bis zum
 //! nächsten Mal.
 
-use mail_proto::Kontobackend;
-use mail_store::Speicher;
+use mail_proto::AccountBackend;
+use mail_store::Store;
 
 use crate::fehler::Ergebnis;
 use crate::kern::{Kern, speicherfehler};
@@ -36,7 +36,7 @@ impl Kern {
     /// Anhang haben, höchstens `schuebe` × 200.
     pub(crate) async fn anhaenge_erkennen(
         &self,
-        backend: &dyn Kontobackend,
+        backend: &dyn AccountBackend,
         ordner_id: &str,
         pfad: &str,
         schuebe: usize,
@@ -68,7 +68,7 @@ impl Kern {
 
     async fn schub_erkennen(
         &self,
-        backend: &dyn Kontobackend,
+        backend: &dyn AccountBackend,
         ordner_id: &str,
         pfad: &str,
         ohne_antwort: &mut u32,
@@ -76,7 +76,7 @@ impl Kern {
         let mut mit_anhang = 0;
         let offen = self
             .speicher()?
-            .ohne_anhangbefund(ordner_id, SCHUB, *ohne_antwort)
+            .without_attachment_check(ordner_id, SCHUB, *ohne_antwort)
             .map_err(speicherfehler)?;
         let weitere = offen.len() == SCHUB as usize;
 
@@ -84,21 +84,21 @@ impl Kern {
         for nachricht in offen {
             // Je Nachricht neu gesperrt: Die Liste soll dazwischen lesen
             // können.
-            if nachricht.koerper_geholt
+            if nachricht.body_fetched
                 && let Some(hat_anhang) =
-                    aus_dem_bestand(&mut *self.speicher()?, &nachricht.nachricht_id)?
+                    aus_dem_bestand(&mut *self.speicher()?, &nachricht.local_id)?
             {
                 mit_anhang += usize::from(hat_anhang);
             } else {
-                fragen.push(nachricht.server_kennung);
+                fragen.push(nachricht.server_id);
             }
         }
         if !fragen.is_empty() {
-            let befunde = backend.mit_anhang(pfad, &fragen).await?;
+            let befunde = backend.has_attachments(pfad, &fragen).await?;
             *ohne_antwort += fragen.len().saturating_sub(befunde.len()) as u32;
             mit_anhang += self
                 .speicher()?
-                .anhangbefund_schreiben(ordner_id, &befunde)
+                .write_attachment_checks(ordner_id, &befunde)
                 .map_err(speicherfehler)?;
         }
         Ok(Erkannt {
@@ -110,9 +110,9 @@ impl Kern {
 
 /// Der Befund aus der Rohfassung, die schon hier liegt. `None`: Sie fehlt
 /// oder lässt sich nicht zerlegen.
-fn aus_dem_bestand(speicher: &mut Speicher, nachricht_id: &str) -> Ergebnis<Option<bool>> {
+fn aus_dem_bestand(speicher: &mut Store, nachricht_id: &str) -> Ergebnis<Option<bool>> {
     let rohdaten = speicher
-        .rohfassung(nachricht_id)
+        .raw_message(nachricht_id)
         .map_err(speicherfehler)?
         .and_then(|(_, rohdaten)| rohdaten);
     let Some(zerlegung) = rohdaten.and_then(|roh| koerper::zerlegen(&roh, nachricht_id)) else {
@@ -125,23 +125,23 @@ fn aus_dem_bestand(speicher: &mut Speicher, nachricht_id: &str) -> Ergebnis<Opti
 /// Legt die Anhänge einer geladenen Mail ab. Ab hier gilt ihr Befund, gleich
 /// was der Server über den Aufbau gesagt hat.
 pub(crate) fn ablegen(
-    speicher: &mut Speicher,
+    speicher: &mut Store,
     nachricht_id: &str,
     zerlegung: &Zerlegung,
 ) -> Ergebnis<()> {
     let anhaenge: Vec<_> = zerlegung
         .anhaenge
         .iter()
-        .map(|anhang| mail_store::Anhangzeile {
+        .map(|anhang| mail_store::AttachmentRow {
             id: anhang.id.clone(),
-            dateiname: anhang.dateiname.clone(),
-            medientyp: anhang.medientyp.clone(),
-            groesse: anhang.groesse as u32,
+            filename: anhang.dateiname.clone(),
+            media_type: anhang.medientyp.clone(),
+            size: anhang.groesse as u32,
             content_id: anhang.content_id.clone(),
             inline: anhang.inline,
         })
         .collect();
     speicher
-        .anhaenge_schreiben(nachricht_id, &anhaenge, zerlegung.hat_anhang)
+        .write_attachments(nachricht_id, &anhaenge, zerlegung.hat_anhang)
         .map_err(speicherfehler)
 }

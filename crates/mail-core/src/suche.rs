@@ -9,7 +9,7 @@
 //! und Kotlin zählen UTF-16-Einheiten, und eine Position, die über die
 //! Grenze wandert, trifft auf der anderen Seite mitten in ein Zeichen.
 
-use mail_store::{suchform, suchwoerter};
+use mail_store::{search_form, search_terms};
 
 use crate::ansicht::{Adresse, Textstueck};
 use crate::koerper::{Zerlegung, text_aus_html};
@@ -49,7 +49,7 @@ pub fn stuecke(text: &str, woerter: &[String]) -> Vec<Textstueck> {
     let mut im_wort = false;
     let mut abschliessen = |teil: &str, wort: bool| {
         let passt = wort && {
-            let form = suchform(teil);
+            let form = search_form(teil);
             woerter
                 .iter()
                 .any(|gesucht| form.starts_with(gesucht.as_str()))
@@ -110,7 +110,7 @@ pub fn ausschnitt(text: &str, woerter: &[String]) -> Vec<Textstueck> {
 
 /// Die Suchwörter einer Eingabe, wie der Index sie sieht.
 pub fn woerter(eingabe: &str) -> Vec<String> {
-    suchwoerter(eingabe)
+    search_terms(eingabe)
 }
 
 /// Was aus einer zerlegten Mail in den Index geht: Empfänger (An und

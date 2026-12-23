@@ -1,0 +1,14 @@
+[package]
+name = "mail-assistant"
+description = "What the mailbox assistant receives and returns: shape, validation, instructions. No network, no core, no database."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Only serde, serde_json and thiserror: nanohive should be able to depend on this
+# crate the way it does on `mail-abholer` today, without building network, core or SQLite.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

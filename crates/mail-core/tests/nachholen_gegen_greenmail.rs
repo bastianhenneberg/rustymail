@@ -19,7 +19,7 @@ use mail_core::{
     Verbindungsdaten, Verschluesselung,
 };
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Flagge, Kontobackend};
+use mail_proto::{Flag, AccountBackend};
 
 const BENUTZER: &str = "nachholen";
 
@@ -32,14 +32,14 @@ fn port() -> u16 {
 
 /// „Das Telefon": ändert auf dem Server etwas, wovon der Kern nichts weiss.
 fn fremdes_geraet() -> ImapBackend {
-    ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".into(),
         port: port(),
-        benutzer: BENUTZER.into(),
-        geheimnis: "geheim".into(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.into(),
+        secret: "geheim".into(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -88,15 +88,15 @@ impl Aufbau {
         }
     }
 
-    fn speicher(&self) -> mail_store::Speicher {
-        mail_store::Speicher::oeffnen(&self.verzeichnis.path().join("postfach.sqlite3"))
+    fn speicher(&self) -> mail_store::Store {
+        mail_store::Store::open(&self.verzeichnis.path().join("postfach.sqlite3"))
             .expect("Datenbank")
     }
 
     fn uids(&self, ordner: &str) -> Vec<u32> {
         let mut uids: Vec<u32> = self
             .speicher()
-            .server_kennungen(ordner)
+            .server_ids(ordner)
             .expect("Kennungen")
             .iter()
             .map(|uid| uid.parse().unwrap())
@@ -155,7 +155,7 @@ async fn einlegen(geraet: &ImapBackend, pfad: &str, nummern: impl Iterator<Item 
             mail_parser::DateTime::from_timestamp(am).to_rfc822()
         );
         geraet
-            .anhaengen(pfad, roh.as_bytes(), am * 1_000, &[Flagge::Gelesen])
+            .append(pfad, roh.as_bytes(), am * 1_000, &[Flag::Seen])
             .await
             .expect("einlegen");
     }
@@ -168,18 +168,18 @@ async fn einlegen(geraet: &ImapBackend, pfad: &str, nummern: impl Iterator<Item 
 async fn sechshundertfuenfzig_mails_bis_zur_aeltesten() {
     let geraet = fremdes_geraet();
     let pfad = eigener_ordner("Alt");
-    geraet.ordner_anlegen(&pfad).await.expect("Ordner");
+    geraet.create_folder(&pfad).await.expect("Ordner");
     einlegen(&geraet, &pfad, 1..=650).await;
 
     let aufbau = Aufbau::neu(port()).await;
     let ordner = format!("{}/{pfad}", aufbau.konto);
     aufbau.kern.abgleichen(ordner.clone()).await.expect("ab");
     let beim_server: Vec<u32> = {
-        let seite = geraet.kopfzeilen(&pfad, None, u32::MAX).await.expect("alle");
+        let seite = geraet.headers(&pfad, None, u32::MAX).await.expect("alle");
         let mut uids: Vec<u32> = seite
-            .kopfzeilen
+            .headers
             .iter()
-            .map(|kopf| kopf.kennung.parse().unwrap())
+            .map(|kopf| kopf.id.parse().unwrap())
             .collect();
         uids.sort_unstable();
         uids
@@ -194,24 +194,24 @@ async fn sechshundertfuenfzig_mails_bis_zur_aeltesten() {
 
     // Flagge an Mail 2, Mail 5 gelöscht.
     geraet
-        .flaggen_setzen(
+        .set_flags(
             &pfad,
             &beim_server[1].to_string(),
-            &[Flagge::Markiert],
-            &[Flagge::Gelesen],
+            &[Flag::Flagged],
+            &[Flag::Seen],
         )
         .await
         .expect("Flagge");
     geraet
-        .flaggen_setzen(
+        .set_flags(
             &pfad,
             &beim_server[4].to_string(),
-            &[Flagge::Geloescht],
+            &[Flag::Deleted],
             &[],
         )
         .await
         .expect("löschen");
-    geraet.ausfegen(&pfad).await.expect("EXPUNGE");
+    geraet.sweep(&pfad).await.expect("EXPUNGE");
     aufbau.kern.abgleichen(ordner.clone()).await.expect("ab");
 
     aufbau
@@ -239,7 +239,7 @@ async fn sechshundertfuenfzig_mails_bis_zur_aeltesten() {
 async fn nach_neuer_uidvalidity_kommt_wieder_alles() {
     let geraet = fremdes_geraet();
     let pfad = eigener_ordner("Neu");
-    geraet.ordner_anlegen(&pfad).await.expect("Ordner");
+    geraet.create_folder(&pfad).await.expect("Ordner");
     einlegen(&geraet, &pfad, 1..=450).await;
     let aufbau = Aufbau::neu(port()).await;
     let ordner = format!("{}/{pfad}", aufbau.konto);
@@ -256,7 +256,7 @@ async fn nach_neuer_uidvalidity_kommt_wieder_alles() {
     let speicher = aufbau.speicher();
     let echte = speicher.uidvalidity(&ordner).expect("lesen").expect("da");
     speicher
-        .uidvalidity_merken(&ordner, echte ^ 1)
+        .save_uidvalidity(&ordner, echte ^ 1)
         .expect("verstellen");
     let schub = aufbau
         .kern
@@ -309,7 +309,7 @@ async fn messung_nachholen() {
         let datei = aufbau.verzeichnis.path().join("postfach.sqlite3");
         aufbau
             .speicher()
-            .verbindung()
+            .connection()
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .ok();
         println!(

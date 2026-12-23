@@ -20,7 +20,7 @@ async fn einschalten_abschalten_und_nicht_von_selbst_wieder_an() {
     assert_eq!(ergebnis, Einschaltung::An(marke.clone()));
     assert!(gilt(&post, Some(&marke.kennung)).await.unwrap());
 
-    post.kontonotiz_setzen(SCHLUESSEL, None).await.unwrap();
+    post.set_account_metadata(SCHLUESSEL, None).await.unwrap();
     assert!(!gilt(&post, Some(&marke.kennung)).await.unwrap());
     assert_eq!(stand(&post).await.unwrap(), Markenstand::Aus);
 }

@@ -277,7 +277,7 @@ pub(crate) fn vorlage(
 
     let betreff = match art {
         Schreibart::Weiterleiten => mit_praefix(&kopf.betreff, "Fwd:", ist_weiterleitung),
-        _ => mit_praefix(&kopf.betreff, "Re:", threading::ist_antwort),
+        _ => mit_praefix(&kopf.betreff, "Re:", threading::is_reply),
     };
 
     let text = match art {
@@ -681,10 +681,10 @@ pub(crate) fn bauen_mit_kennung(
     let mut kette: Vec<String> = ausgang
         .references
         .iter()
-        .map(|eintrag| threading::saeubere_id(eintrag))
+        .map(|eintrag| threading::clean_id(eintrag))
         .collect();
     if let Some(bezug) = ausgang.bezug {
-        let sauber = threading::saeubere_id(bezug);
+        let sauber = threading::clean_id(bezug);
         if !kette.contains(&sauber) {
             kette.push(sauber);
         }
@@ -722,7 +722,7 @@ pub(crate) fn bauen_mit_kennung(
         bauer = bauer.bcc(liste(ausgang.blindkopie));
     }
     if let Some(bezug) = ausgang.bezug {
-        bauer = bauer.in_reply_to(threading::saeubere_id(bezug));
+        bauer = bauer.in_reply_to(threading::clean_id(bezug));
     }
     if !kette.is_empty() {
         bauer = bauer.references(kette);

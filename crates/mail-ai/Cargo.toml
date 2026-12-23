@@ -1,0 +1,33 @@
+[package]
+name = "mail-ai"
+description = "The mailbox assistant on this device: the Anthropic API, an already running Ollama or (on desktop) the installed claude, behind the `Source` trait."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+mail-assistant.workspace = true
+# For the TLS config (`mail_proto::tls::http_client`), the same as for
+# fetching mail.
+mail-proto.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+# Desktop only: call the installed `claude` (`subscription.rs`).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tokio = { workspace = true, features = ["process", "io-util", "time", "macros"] }
+
+# Kill the program's process group (`killpg`).
+[target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# Fakes for Anthropic and Ollama on 127.0.0.1:0.
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }
+tracing-subscriber = "0.3"

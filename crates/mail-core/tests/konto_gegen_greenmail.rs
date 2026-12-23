@@ -576,16 +576,16 @@ async fn ohne_server_bleibt_die_aenderung_lokal_stehen_und_wartet() {
 /// und zwar ohne dass am Code etwas falsch wäre. Genau das ist am
 /// 12.11.2026 passiert.
 async fn eigene_nachricht_ablegen(kennzeichen: &str) -> String {
-    use mail_proto::{Anmeldeart, Kontobackend, Verschluesselung};
+    use mail_proto::{AuthMethod, AccountBackend, TlsMode};
 
-    let backend = mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    let backend = mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: "test".to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: Anmeldeart::Passwort,
-        senden: None,
+        username: "test".to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: TlsMode::Tls,
+        auth_method: AuthMethod::Password,
+        send: None,
     });
 
     let betreff = format!("Wegwerfnachricht {kennzeichen}");
@@ -600,7 +600,7 @@ async fn eigene_nachricht_ablegen(kennzeichen: &str) -> String {
     );
 
     backend
-        .anhaengen("INBOX", rohdaten.as_bytes(), 1_763_000_000_000, &[])
+        .append("INBOX", rohdaten.as_bytes(), 1_763_000_000_000, &[])
         .await
         .expect("Wegwerfnachricht ablegen");
 

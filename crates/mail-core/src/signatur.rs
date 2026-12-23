@@ -21,7 +21,7 @@
 
 use std::collections::HashSet;
 
-use mail_store::{Signaturbildzeile, Signaturzeile};
+use mail_store::{SignatureImageRow, SignatureRow};
 
 use crate::dokument::{self, Block};
 use crate::fehler::{Ergebnis, Fehler};
@@ -120,7 +120,7 @@ impl Kern {
     ) -> Ergebnis<Signatur> {
         let da = self
             .speicher()?
-            .signatur_art_schreiben(&konto_id, art_als_text(art))
+            .write_signature_kind(&konto_id, art_als_text(art))
             .map_err(speicherfehler)?;
         if !da {
             return Err(kein_konto(&konto_id));
@@ -223,7 +223,7 @@ impl Kern {
     pub async fn schreibweise_setzen(&self, konto_id: String, formatiert: bool) -> Ergebnis<()> {
         let da = self
             .speicher()?
-            .formatiert_schreiben(&konto_id, formatiert)
+            .write_formatted(&konto_id, formatiert)
             .map_err(speicherfehler)?;
         if !da {
             return Err(kein_konto(&konto_id));
@@ -246,7 +246,7 @@ impl Kern {
         let geprueft = bild_pruefen(&dateiname, &datei.inhalt)?;
         let zeile = self
             .speicher()?
-            .signaturzeile(&konto_id)
+            .signature_row(&konto_id)
             .map_err(speicherfehler)?
             .ok_or_else(|| kein_konto(&konto_id))?;
         let mut bilder = self.signatur_bilder_lesen(&konto_id)?;
@@ -273,7 +273,7 @@ impl Kern {
     pub async fn signatur_bilder_uebernehmen(&self, konto_id: String) -> Ergebnis<Signatur> {
         let zeile = self
             .speicher()?
-            .signaturzeile(&konto_id)
+            .signature_row(&konto_id)
             .map_err(speicherfehler)?
             .ok_or_else(|| kein_konto(&konto_id))?;
         let Some(html) = zeile.html else {
@@ -291,7 +291,7 @@ impl Kern {
         let mut ersetzt: Vec<(String, String)> = Vec::new();
         let mut bilder = self.signatur_bilder_lesen(&konto_id)?;
         for adresse in adressen {
-            let geholt = match mail_proto::bild::holen(&adresse).await {
+            let geholt = match mail_proto::image::fetch(&adresse).await {
                 Ok(geholt) => geholt,
                 Err(fehler) => {
                     hinweise.push(format!("{adresse}: nicht geladen ({fehler})"));
@@ -336,7 +336,7 @@ impl Kern {
 impl Kern {
     pub(crate) fn schreibweise_lesen(&self, konto_id: &str) -> Ergebnis<bool> {
         self.speicher()?
-            .formatiert(konto_id)
+            .formatted(konto_id)
             .map_err(speicherfehler)?
             .ok_or_else(|| kein_konto(konto_id))
     }
@@ -344,14 +344,14 @@ impl Kern {
     fn signatur_bilder_lesen(&self, konto_id: &str) -> Ergebnis<Vec<Signaturbild>> {
         Ok(self
             .speicher()?
-            .signatur_bilder(konto_id)
+            .signature_images(konto_id)
             .map_err(speicherfehler)?
             .into_iter()
             .map(|zeile| Signaturbild {
                 content_id: zeile.content_id,
-                dateiname: zeile.dateiname,
-                medientyp: zeile.medientyp,
-                inhalt: zeile.inhalt,
+                dateiname: zeile.filename,
+                medientyp: zeile.media_type,
+                inhalt: zeile.content,
             })
             .collect())
     }
@@ -365,20 +365,20 @@ impl Kern {
         bilder: Vec<Signaturbild>,
     ) -> Ergebnis<()> {
         let benutzt: HashSet<String> = cid_verweise(html);
-        let zeilen: Vec<Signaturbildzeile> = bilder
+        let zeilen: Vec<SignatureImageRow> = bilder
             .into_iter()
             .filter(|bild| benutzt.contains(&bild.content_id))
-            .map(|bild| Signaturbildzeile {
+            .map(|bild| SignatureImageRow {
                 content_id: bild.content_id,
-                dateiname: bild.dateiname,
-                medientyp: bild.medientyp,
-                inhalt: bild.inhalt,
+                filename: bild.dateiname,
+                media_type: bild.medientyp,
+                content: bild.inhalt,
             })
             .collect();
         let html = html.trim();
         let da = self
             .speicher()?
-            .signatur_html_schreiben(konto_id, (!html.is_empty()).then_some(html), &zeilen)
+            .write_signature_html(konto_id, (!html.is_empty()).then_some(html), &zeilen)
             .map_err(speicherfehler)?;
         if !da {
             return Err(kein_konto(konto_id));
@@ -389,7 +389,7 @@ impl Kern {
     fn signatur_lesen(&self, konto_id: &str, hinweise: Vec<String>) -> Ergebnis<Signatur> {
         let zeile = self
             .speicher()?
-            .signaturzeile(konto_id)
+            .signature_row(konto_id)
             .map_err(speicherfehler)?
             .ok_or_else(|| kein_konto(konto_id))?;
         let bilder = self.signatur_bilder_lesen(konto_id)?;
@@ -408,12 +408,12 @@ impl Kern {
         }
         let Some(zeile) = self
             .speicher()?
-            .signaturzeile(konto_id)
+            .signature_row(konto_id)
             .map_err(speicherfehler)?
         else {
             return Ok(None);
         };
-        if zeile.art != "html" {
+        if zeile.kind != "html" {
             return Ok(None);
         }
         let Some(html) = zeile.html.filter(|html| !html.trim().is_empty()) else {
@@ -434,7 +434,7 @@ impl Kern {
 }
 
 fn signatur_aus(
-    zeile: Signaturzeile,
+    zeile: SignatureRow,
     bilder: Vec<Signaturbild>,
     hinweise: Vec<String>,
 ) -> Signatur {
@@ -445,7 +445,7 @@ fn signatur_aus(
         .map(|html| img_quellen(html).iter().filter(|q| ist_fremd(q)).count() as u32)
         .unwrap_or(0);
     Signatur {
-        art: if zeile.art == "html" {
+        art: if zeile.kind == "html" {
             Signaturart::Html
         } else {
             Signaturart::Text

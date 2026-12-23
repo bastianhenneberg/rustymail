@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 use thiserror::Error;
 
 use crate::eingang::{self, Eingangslesung, Eingangsmail, Eingangsrunde, Eingangsstelle};
@@ -95,7 +95,7 @@ pub enum Eingangsort {
 /// Eine Verbindung zu einem Konto.
 #[derive(Clone)]
 pub struct Anschluss {
-    pub backend: Arc<dyn Kontobackend>,
+    pub backend: Arc<dyn AccountBackend>,
     pub eingang: Eingangsort,
 }
 
@@ -131,7 +131,7 @@ impl<V: Verbinder> Serverpostfach<V> {
     /// Meldet sich an und liest nichts.
     pub async fn pruefen(&self, konto_id: &str) -> Ergebnis<()> {
         self.fragen(konto_id, FRIST, |anschluss| async move {
-            anschluss.backend.ordner().await?;
+            anschluss.backend.folders().await?;
             Ok(())
         })
         .await

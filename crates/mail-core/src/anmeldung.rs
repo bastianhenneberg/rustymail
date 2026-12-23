@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
-use mail_proto::oauth::{self, Antwort, Pkce, Tokenantwort};
-use mail_proto::{Protokollfehler, Tokenquelle};
+use mail_proto::oauth::{self, AuthorizationResponse, Pkce, TokenResponse};
+use mail_proto::{ProtocolError, TokenSource};
 
 use crate::ansicht::Gesundheit;
 use crate::ereignis::Ereignis;
@@ -55,7 +55,7 @@ impl Browseranmeldung {
     /// die auf einem offenen Port lauschen: Was sonst noch anklopft, soll die
     /// Anmeldung nicht beenden.
     pub fn gemeint(&self, adresse: &str) -> bool {
-        oauth::rueckkehr_lesen(adresse).is_some_and(|rueckkehr| rueckkehr.state == self.kennung)
+        oauth::parse_callback(adresse).is_some_and(|rueckkehr| rueckkehr.state == self.kennung)
     }
 }
 
@@ -132,7 +132,7 @@ impl Kern {
         konto_id: Option<String>,
     ) -> Ergebnis<Browseranmeldung> {
         let profil = self.anbieterprofil(anbieter)?;
-        if profil.oauth.kennung.is_empty() {
+        if profil.oauth.id.is_empty() {
             return Err(Fehler::Eingabe {
                 grund: format!(
                     "Die Anmeldung mit {0} ist in dieser Fassung noch nicht eingerichtet: \
@@ -145,9 +145,9 @@ impl Kern {
             Some(konto_id) => Some(verbindungsdaten_lesen(&self.konto_zeile(konto_id)?)?.benutzer),
             None => None,
         };
-        let pkce = Pkce::neu()?;
-        let kennung = oauth::zufall()?;
-        let adresse = oauth::anmelde_url(
+        let pkce = Pkce::new()?;
+        let kennung = oauth::random_token()?;
+        let adresse = oauth::authorization_url(
             &profil.oauth,
             &umleitung,
             &kennung,
@@ -178,26 +178,26 @@ impl Kern {
             grund: "Diese Rückkehr gehört zu keiner laufenden Anmeldung. Bitte neu beginnen."
                 .into(),
         };
-        let rueckkehr = oauth::rueckkehr_lesen(&rueckkehr).ok_or_else(unbekannt)?;
+        let rueckkehr = oauth::parse_callback(&rueckkehr).ok_or_else(unbekannt)?;
         // Herausnehmen, nicht nachsehen: Jede Anmeldung gilt einmal.
         let offen = sperren(&self.anmeldungen.offen)?
             .remove(&rueckkehr.state)
             .filter(|offen| offen.seit.elapsed() < ANMELDUNG_FRIST)
             .ok_or_else(unbekannt)?;
-        let code = match rueckkehr.antwort {
-            Antwort::Code(code) => code,
-            Antwort::Abgebrochen => {
+        let code = match rueckkehr.response {
+            AuthorizationResponse::Code(code) => code,
+            AuthorizationResponse::Cancelled => {
                 return Err(Fehler::Eingabe {
                     grund: "Die Anmeldung wurde abgebrochen.".into(),
                 });
             }
-            Antwort::Fehler(grund) => return Err(Fehler::AnmeldungAbgelehnt { grund }),
+            AuthorizationResponse::Error(grund) => return Err(Fehler::AnmeldungAbgelehnt { grund }),
         };
 
         let profil = self.anbieterprofil(offen.anbieter)?;
         let antwort =
-            oauth::code_tauschen(&profil.oauth, &code, &offen.umleitung, &offen.pkce).await?;
-        let (Some(person), Some(erneuerung)) = (&antwort.person, &antwort.erneuerung) else {
+            oauth::exchange_code(&profil.oauth, &code, &offen.umleitung, &offen.pkce).await?;
+        let (Some(person), Some(erneuerung)) = (&antwort.person, &antwort.refresh_token) else {
             return Err(Fehler::AnmeldungAbgelehnt {
                 grund: format!(
                     "{} hat keinen dauerhaften Zugriff erteilt. Bitte noch einmal anmelden.",
@@ -218,7 +218,7 @@ impl Kern {
                         grund: format!(
                             "Im Browser wurde {} angemeldet, dieses Konto gehört aber zu {}. \
                              Bitte mit {1} anmelden — oder für {0} ein neues Konto hinzufügen.",
-                            person.adresse, zeile.adresse
+                            person.address, zeile.address
                         ),
                     });
                 }
@@ -232,8 +232,8 @@ impl Kern {
             Some(konto_id) => konto_id,
             None => {
                 self.konto_anlegen(Kontoentwurf {
-                    beschriftung: person.adresse.clone(),
-                    adresse: person.adresse.clone(),
+                    beschriftung: person.address.clone(),
+                    adresse: person.address.clone(),
                     absendername: None,
                     protokoll: Protokoll::Imap,
                     verbindung,
@@ -330,9 +330,9 @@ impl Kern {
         };
         for anbieter in [Anbieter::Google, Anbieter::Microsoft] {
             let ersetzt = self.anbieter_ersetzen(anbieter, |profil| {
-                profil.oauth.kennung = "test-kennung".to_owned();
-                profil.oauth.anmelde_adresse = format!("{}/anmelden", angaben.dienst);
-                profil.oauth.token_adresse = format!("{}/token", angaben.dienst);
+                profil.oauth.id = "test-kennung".to_owned();
+                profil.oauth.authorization_endpoint = format!("{}/anmelden", angaben.dienst);
+                profil.oauth.token_endpoint = format!("{}/token", angaben.dienst);
                 profil.imap = angaben.imap.clone();
                 profil.smtp = angaben.smtp.clone();
                 profil.smtp_persoenlich = None;
@@ -347,7 +347,7 @@ impl Kern {
 
     /// Die Tokenquelle für das Backend eines Kontos. Hält den Kern nur
     /// schwach: Der Kern hält die Backends, und im Kreis gäbe ihn niemand frei.
-    pub(crate) fn tokenquelle(&self, konto_id: &str) -> Arc<dyn Tokenquelle> {
+    pub(crate) fn tokenquelle(&self, konto_id: &str) -> Arc<dyn TokenSource> {
         Arc::new(Kontoquelle {
             kern: self.selbst.clone(),
             konto_id: konto_id.to_owned(),
@@ -378,12 +378,12 @@ impl Kern {
     fn tresorplatz(&self, konto_id: &str) -> Ergebnis<String> {
         Ok(self
             .konto_zeile(konto_id)?
-            .tresor_kennung
+            .keyring_id
             .unwrap_or_else(|| tresor_kennung(konto_id)))
     }
 
     fn konto_mit(&self, anbieter: Anbieter, benutzer: &str) -> Ergebnis<Option<String>> {
-        let zeilen = self.speicher()?.konten().map_err(speicherfehler)?;
+        let zeilen = self.speicher()?.accounts().map_err(speicherfehler)?;
         Ok(zeilen
             .into_iter()
             .find(|zeile| {
@@ -429,9 +429,9 @@ impl Kern {
             return Err(self.abweisen(konto_id, &mut stand, "kein Token im Tresor"));
         };
         let profil = self.anbieterprofil(anbieter)?;
-        let antwort = match oauth::erneuern(&profil.oauth, &erneuerung).await {
+        let antwort = match oauth::refresh(&profil.oauth, &erneuerung).await {
             Ok(antwort) => antwort,
-            Err(Protokollfehler::AnmeldungAbgelehnt(grund)) => {
+            Err(ProtocolError::LoginRejected(grund)) => {
                 return Err(self.abweisen(konto_id, &mut stand, &grund));
             }
             Err(fehler) => return Err(fehler.into()),
@@ -441,7 +441,7 @@ impl Kern {
         // kein Grund, die Anmeldung scheitern zu lassen. Ist das Konto
         // inzwischen entfernt, bleibt auch im Tresor nichts zurück.
         if let Some(neu) = antwort
-            .erneuerung
+            .refresh_token
             .as_ref()
             .filter(|neu| **neu != erneuerung)
             && self.konto_zeile(konto_id).is_ok()
@@ -464,7 +464,7 @@ impl Kern {
         stand.zugriff = None;
         let gemerkt = self.speicher().and_then(|speicher| {
             speicher
-                .gesundheit_merken(konto_id, ANMELDUNG_NOETIG, jetzt_ms())
+                .save_health(konto_id, ANMELDUNG_NOETIG, jetzt_ms())
                 .map_err(speicherfehler)
         });
         if let Err(fehler) = gemerkt {
@@ -486,10 +486,10 @@ fn neu_anmelden() -> Fehler {
     }
 }
 
-fn zugriff_aus(antwort: &Tokenantwort, nach_ablehnung: bool) -> Zugriff {
+fn zugriff_aus(antwort: &TokenResponse, nach_ablehnung: bool) -> Zugriff {
     Zugriff {
-        token: antwort.zugriff.clone(),
-        laeuft_ab: SystemTime::now() + antwort.gilt,
+        token: antwort.access_token.clone(),
+        laeuft_ab: SystemTime::now() + antwort.expires_in,
         nach_ablehnung,
     }
 }
@@ -500,31 +500,31 @@ struct Kontoquelle {
 }
 
 impl Kontoquelle {
-    async fn holen(&self, abgelehnt: Option<&str>) -> mail_proto::Ergebnis<Option<String>> {
+    async fn holen(&self, abgelehnt: Option<&str>) -> mail_proto::Result<Option<String>> {
         let kern = self
             .kern
             .upgrade()
-            .ok_or_else(|| Protokollfehler::NichtErreichbar("der Kern ist beendet".to_owned()))?;
+            .ok_or_else(|| ProtocolError::Unreachable("der Kern ist beendet".to_owned()))?;
         kern.zugriffstoken(&self.konto_id, abgelehnt)
             .await
             .map_err(|fehler| match fehler {
-                Fehler::AnmeldungAbgelehnt { grund } => Protokollfehler::AnmeldungAbgelehnt(grund),
-                Fehler::NichtErreichbar { grund } => Protokollfehler::NichtErreichbar(grund),
-                Fehler::Unerwartet { grund } => Protokollfehler::Unerwartet(grund),
-                sonstige => Protokollfehler::NichtErreichbar(sonstige.to_string()),
+                Fehler::AnmeldungAbgelehnt { grund } => ProtocolError::LoginRejected(grund),
+                Fehler::NichtErreichbar { grund } => ProtocolError::Unreachable(grund),
+                Fehler::Unerwartet { grund } => ProtocolError::Unexpected(grund),
+                sonstige => ProtocolError::Unreachable(sonstige.to_string()),
             })
     }
 }
 
 #[async_trait]
-impl Tokenquelle for Kontoquelle {
-    async fn token(&self) -> mail_proto::Ergebnis<String> {
+impl TokenSource for Kontoquelle {
+    async fn token(&self) -> mail_proto::Result<String> {
         self.holen(None)
             .await?
-            .ok_or_else(|| Protokollfehler::AnmeldungAbgelehnt(ANMELDUNG_NOETIG_TEXT.to_owned()))
+            .ok_or_else(|| ProtocolError::LoginRejected(ANMELDUNG_NOETIG_TEXT.to_owned()))
     }
 
-    async fn nach_ablehnung(&self, abgelehnt: &str) -> mail_proto::Ergebnis<Option<String>> {
+    async fn after_rejection(&self, abgelehnt: &str) -> mail_proto::Result<Option<String>> {
         self.holen(Some(abgelehnt)).await
     }
 }

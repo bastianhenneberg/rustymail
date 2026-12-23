@@ -19,7 +19,7 @@ use mail_core::{
     Verbindungsdaten, Verschluesselung,
 };
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Zugang};
+use mail_proto::{AuthMethod, AccountBackend, ServerAccess};
 
 #[derive(Default)]
 struct Taschentresor {
@@ -70,14 +70,14 @@ fn entwurf() -> Kontoentwurf {
 }
 
 fn postfach() -> ImapBackend {
-    ImapBackend::neu_ungeprueft(Zugang {
+    ImapBackend::new_unverified(ServerAccess {
         host: "localhost".into(),
         port: 3993,
-        benutzer: "anhaenge".into(),
-        geheimnis: "geheim".into(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: Anmeldeart::Passwort,
-        senden: None,
+        username: "anhaenge".into(),
+        secret: "geheim".into(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -97,7 +97,7 @@ async fn eine_nie_abgeglichene_mail_findet_nur_die_suche_beim_server() {
     // Eine alte Mail direkt beim Server ablegen, an der App vorbei: wie
     // Post von 2019, die der Abgleich nie holt.
     let server = postfach();
-    server.ordner_anlegen(ordner).await.expect("Ordner anlegen");
+    server.create_folder(ordner).await.expect("Ordner anlegen");
     let roh = format!(
         "From: Archiv <archiv@localhost>\r\n\
          To: anhaenge@localhost\r\n\
@@ -112,7 +112,7 @@ async fn eine_nie_abgeglichene_mail_findet_nur_die_suche_beim_server() {
          Dazu die {umlautwort} vom Frühjahr.\r\n"
     );
     server
-        .anhaengen(ordner, roh.as_bytes(), 1_551_686_400_000, &[])
+        .append(ordner, roh.as_bytes(), 1_551_686_400_000, &[])
         .await
         .expect("einlegen");
 

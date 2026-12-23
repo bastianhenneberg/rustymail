@@ -1,0 +1,378 @@
+# Glossary: German → English names in code
+
+Since 23.12.2026 all code in RustyMail is written in English (crates, identifiers,
+comments, test names, log messages). This file fixes the English word for every
+German technical term that occurs in the code, so that every step of the rename
+(#11774, R1–R5) and every new line uses the same words. A new technical term goes in
+here **before** it appears in code.
+
+Words follow common mail-client usage (Thunderbird) and the mail RFCs (IMAP 3501/9051,
+JMAP 8620/8621, RFC 5322, RFC 5464). Where two candidates existed, the chosen one is
+first and the reason follows in one line.
+
+## What is NOT renamed
+
+Persisted names stay byte for byte, otherwise existing devices lose their data:
+
+- SQL table and column names, and every SQL string. The migrations in
+  `crates/mail-store/src/schema/` are never edited; English column names come in R5
+  via a **new** migration.
+- Keyring keys (e.g. `assistent:<id>`), file names in the data directory.
+- serde names of stored or exchanged JSON: keep them with `#[serde(rename = "…")]`.
+- Values stored in columns (e.g. the source kind `claude_abo`).
+- Text the user sees (UI strings, user-facing error messages): stays German until
+  it moves into translations (German default, plus English).
+- Prompt texts sent to the model, including the JSON field names the model is told
+  to produce.
+
+## Crate names
+
+| German | English | Note |
+|---|---|---|
+| `mail-assistent` | `mail-assistant` | |
+| `mail-ki` | `mail-ai` | `mail-llm` rejected: Ollama/Anthropic/CLI are all "AI sources" to the user. |
+| `mail-abholer` (R2) | `mail-fetcher` | `fetchmail` convention: fetch new mail and hand it on once. |
+| `mail-beweis` (R2) | `mail-provenance` | Proves where a mail comes from; `mail-auth` rejected, it would read as login. |
+| `mail-proto`, `mail-store`, `mail-sync`, `mail-crypto`, `mail-html`, `mail-core`, `mail-ffi` | unchanged | already English |
+
+## Module / file names (R1 crates)
+
+| German | English |
+|---|---|
+| `anhang.rs` | `attachment.rs` |
+| `bezug.rs` | `reference.rs` |
+| `bild.rs` | `image.rs` |
+| `imap/metadaten.rs` | `imap/metadata.rs` |
+| `protokoll.rs` (log filter) | `logging.rs` |
+| `rolle.rs` | `role.rs` |
+| `zeitpunkt.rs` | `timestamp.rs` |
+| `assistent.rs` | `assistant.rs` |
+| `bilderfreigaben.rs` | `remote_content.rs` |
+| `entwuerfe.rs` | `drafts.rs` |
+| `gegenueber.rs` | `correspondents.rs` |
+| `konten.rs` | `accounts.rs` |
+| `liste.rs` | `list.rs` |
+| `nachholen.rs` | `backfill.rs` |
+| `nachrichten.rs` | `messages.rs` |
+| `schlummern.rs` | `snooze.rs` |
+| `signaturen.rs` | `signatures.rs` |
+| `suche.rs` | `search.rs` |
+| `warteschlange.rs` | `queue.rs` |
+| `anfrage.rs` | `request.rs` |
+| `form.rs` | `shape.rs` |
+| `pruefung.rs` | `validation.rs` |
+| `abo.rs` | `subscription.rs` |
+| `fehler.rs` | `error.rs` |
+| `klient.rs` | `client.rs` |
+| `auswahl.rs` | `selection.rs` |
+| `vorgabeschrift.rs` | `default_font.rs` |
+| `zeilenhoehe.rs` | `line_height.rs` |
+| tests `*_gegen_greenmail.rs` / `*_gegen_stalwart.rs` / `*_nachgeahmt.rs` | `*_against_greenmail.rs` / `*_against_stalwart.rs` / `*_fake.rs` |
+
+## Mail and protocol
+
+| German | English | Note |
+|---|---|---|
+| Ordner | Folder | Thunderbird's word; IMAP/JMAP "mailbox" is the server object (`Mailbox/get`). |
+| Postfach | Mailbox | the whole account's mail store at the server |
+| Konto, Konten | Account, accounts | |
+| Kontobackend | AccountBackend | |
+| Nachricht, Nachrichten | Message, messages | |
+| Mail | mail / message | |
+| Kopfzeilen (struct) | Headers | `Envelope` (IMAP) rejected: the struct carries flags and size too. |
+| Kopf, Kopfzeile, Kopffelder | header, header line, header fields | |
+| Körper, Rumpf | Body | |
+| Betreff | Subject | |
+| Absender | sender; header field `from` | `von`, `von_name` → `from`, `from_name` |
+| an / kopie / blindkopie | to / cc / bcc | |
+| Empfänger | recipient | |
+| Anschrift (name + address) | Address | |
+| Adresse (string) | address | |
+| Absendername | sender_name | |
+| Absenderangabe | SenderInfo | |
+| gesendet_am | sent_at | `…_am` → `…_at` throughout |
+| Größe | size | |
+| Flagge, Flaggen | Flag, flags | |
+| Flagge::Gelesen / Markiert / Beantwortet / Weitergeleitet / Entwurf / Gelöscht / Eigen | Seen / Flagged / Answered / Forwarded / Draft / Deleted / Keyword | IMAP system flags (`\Seen`, `\Flagged`, …). |
+| gelesen / ungelesen | seen / unread | `seen` for the flag, `unread` for counts (Thunderbird). |
+| markiert | flagged | |
+| Schlüsselwort | keyword | IMAP keyword |
+| Flaggenstand | FlagState | |
+| Anhang, Anhänge | Attachment, attachments | |
+| Anhangbefund | attachment_check | the stored finding "has attachments yes/no" |
+| OhneBefund | Unchecked | |
+| eingebettet | inline | Content-Disposition: inline |
+| Teil, Teilart | Part, PartKind | MIME part |
+| Medientyp, Untertyp | media_type, subtype | |
+| Bild, Bilder | Image, images | |
+| Bilderfreigabe | RemoteContentPermission (`remote_content`) | Thunderbird: "Allow remote content". |
+| Bezug, Bezüge | Reference, references | In-Reply-To / References |
+| Kette | chain | the References chain |
+| Entwurf, Entwürfe | Draft, drafts | |
+| Entwurfsbild / -datei / -dateiinhalt / -felder / -kopf / -kopie / -zeile | DraftImage / DraftFile / DraftFileContent / DraftFields / DraftHeader / DraftCopy / DraftRow | |
+| Serverentwurf | ServerDraft | |
+| Gespeichert (Neu/Geändert/Unverändert/Übergangen) | Saved (New/Changed/Unchanged/Skipped) | |
+| Versand | Submission | JMAP EmailSubmission; the act of sending → `sending` |
+| senden, Sendeziel | send, OutgoingServer | Thunderbird: "Outgoing Server (SMTP)". |
+| Signatur | Signature | |
+| Rohfassung, roh | raw message, raw | |
+| Eingang (Ordner) | Inbox | |
+| Postausgang | Outbox | |
+| Gesendet / Papierkorb / Archiv / Entwürfe (Rolle) | Sent / Trash / Archive / Drafts | RFC 6154 roles |
+| Rolle | Role | |
+| Pfad | path | |
+| Trenner | delimiter | IMAP hierarchy delimiter |
+| gesamt | total | |
+| Kennung, Kennungen | id, ids | server-side id of a message (UID or `Email/id`); where a struct already has a local `id`: `server_id` |
+| Kennungsliste | IdList | |
+| nachricht_id (local message id, "folder/uid") | local_id | beside `message_id` (the Message-ID header) |
+| Kennung (server copy of a draft, mail-store) | remote_id | |
+| Message-ID | message_id | unchanged |
+| Seite | Page | |
+| Marke (Seiten-/Abfragemarke) | cursor | `weiter_ab` → `next_cursor` |
+| Stand (Ordner beim Server) | SyncState | UIDVALIDITY/UIDNEXT/MODSEQ/JMAP state |
+| Zustand | state | JMAP `state` |
+| Ordnerstand (gespeichert) | FolderSyncState | |
+| Ordnerzustand (mail-sync) | FolderState | |
+| Änderungen | Changes | |
+| Bestand | contents; UIDVALIDITY context: epoch | "anderer Bestand" → `UidValidityChanged` |
+| Nachschub, nachholen | Backfill, backfill | older mail the caller does not have yet |
+| Nachholfrist | backfill_timeout | |
+| Rohfund (Da / Weg / AndererBestand) | RawLookup (Found / Gone / UidValidityChanged) | |
+| Fundort, Fundorte | Location, locations | |
+| Fundlage (Gefunden / NichtDa / Unklar) | Lookup (Found / Absent / Unclear) | |
+| Suche, suchen | Search, search | |
+| Serversuche, Serverfund | ServerSearch, ServerHit | |
+| Treffer, Funde | hit, hits | |
+| Befund | finding | |
+| Suchform | search_form | the normalised form used for FTS |
+| Suchwörter, Suchtext | search_terms, search_text | |
+| Ausdruck | expression | |
+| Kontonotiz (KannNicht / Leer / Wert) | AccountMetadata (Unsupported / Empty / Value) | RFC 5464 METADATA |
+| Metadaten | metadata | |
+| Klingel | Notifier | IMAP IDLE / JMAP push; `Watcher` rejected, the core already has `Beobachter`. |
+| Meldung (Klingel: Geändert / Still) | Notice (Changed / Quiet) | |
+| warten | wait | |
+| Abgleich, abgleichen | Sync, sync | |
+| abgeglichen_am | synced_at | |
+| Warteschlange | Queue | |
+| Auftrag (Warteschlange) | Job | |
+| AusstehendeOperation | PendingOperation | |
+| FlaggeSetzen / Verschieben / Senden (PendingOperation) | SetFlag / Move / Send | serde names stay German (stored in `auftraege`) |
+| InGesendetAblegen | CopyToSent | serde name stays |
+| Zurueckholen | MoveBack | brings a message back from a folder where its UID is unknown; serde name stays |
+| Mengen / anlegen (union-find in threading) | DisjointSets / make_set | |
+| Vorgehen (Nichts / AbUid / SeitModseq / VonVorn) | SyncPlan (Nothing / FromUid / SinceModseq / FromScratch) | |
+| Gespräch, Faden | Thread | the code, the tables (`threads`) and JMAP already say thread; `Conversation` rejected to avoid two names for one thing |
+| Gesprächsschlüssel | thread_key | |
+| Gruppierung, gruppieren | Grouping, group | |
+| Zuordnung, zuordnen | Assignment, assign | |
+| zusammenlegen | merge | |
+| Eingang (mail-sync threading input) | ThreadInput | |
+| BekannteGespräche | KnownThreads | |
+| Schlummer, schlummern | Snooze, snooze | |
+| Weckzeit, geweckt | wake_at, woken | |
+| fällig | due | |
+| Sortierung | sort_order | |
+| Zeitfolge (NeuesteZuerst / ÄltesteZuerst) | TimeOrder (NewestFirst / OldestFirst) | |
+| Listenfilter, Listenmarke | ListFilter, ListCursor | |
+| Gegenüber | Correspondent | person one has written with |
+| Zeile (DB row) | Row | `KontoZeile` → `AccountRow`, `Nachrichtenzeile` → `MessageRow`, … |
+| Zeile (text) | line | |
+| Nachrichtendetail | MessageDetail | |
+| Speicher | Store | |
+| Speicherfehler | StoreError | |
+| Wanderung, Wanderungen | Migration, migrations | |
+| Datenbank | database | |
+| Tabelle, Spalte, Zelle | table, column, cell | |
+
+## Connection, login, security
+
+| German | English | Note |
+|---|---|---|
+| Zugang | ServerAccess | holds host, port, user, secret — more than `Credentials` |
+| Benutzer | username | |
+| Geheimnis | secret | password or access token |
+| Passwort | password | |
+| Anmeldung, anmelden | login, log in | |
+| Anmeldeart | AuthMethod | |
+| Verschlüsselung (Tls / Starttls) | TlsMode (Tls / Starttls) | Thunderbird: "connection security"; `TlsMode` says what it is in code |
+| Verbindung, verbinden | Connection, connect | |
+| Sitzung | Session | |
+| Sitzung (JMAP session document, mail-proto) | ServerSession | `Session` is the IMAP connection |
+| Antwort (OAuth redirect) | AuthorizationResponse | |
+| Befehl | Command | |
+| Antwort (Server, Modell) | Response | |
+| Antwort (Mail) | Reply | |
+| Anfrage | Request | |
+| Tokenquelle | TokenSource | |
+| Tokenantwort | TokenResponse | |
+| Anbieter | Provider | OAuth/mail provider |
+| Anbieterdaten | ProviderConfig | |
+| Rückkehr | Callback | OAuth loopback redirect |
+| Herausforderung, Verifizierer | challenge, verifier | PKCE |
+| Code tauschen | exchange_code | |
+| erneuern | refresh | |
+| Zertifikat | certificate | |
+| Vertrauen (Plattform / Ungeprüft) | Trust (Platform / Unverified) | |
+| Einrichtung (TLS/HTTP) | config | |
+| Klient | Client | |
+| Tresor | Keyring | OS secret store; `Vault` rejected (HashiCorp), `Keychain` is Apple's name |
+| Kern | Core | |
+| Protokoll (IMAP/JMAP) | protocol | |
+| Protokoll (Log) | log | |
+| Protokollfehler | ProtocolError | |
+| gesprächig (Log-Ziel) | verbose | `GESPRAECHIGE_ZIELE` → `VERBOSE_TARGETS` |
+| Zeitpunkt | timestamp | |
+| Prüfsumme | checksum | |
+| Frist | timeout | |
+| Fehler | Error | |
+| Ergebnis (`type Ergebnis<T>`) | `Result<T>` | |
+| Kryptofehler, Prüfergebnis | CryptoError, Verification | |
+
+## Assistant (mail-assistant, mail-ai)
+
+| German | English | Note |
+|---|---|---|
+| Einrichtung (assistant cannot be set up) | Setup | error variant; TLS/HTTP `Einrichtung` stays `config` |
+| Abgebrochen (output cut at the token limit) | Truncated | |
+| Dienst (Anthropic/Ollama service) | Service | |
+| KeinSchluessel / KeinGuthaben | MissingKey / NoCredit | |
+| Ergebnis (claude CLI JSON result) | CliResult | not `Result`, which std uses |
+| programm_finden | find_program | |
+| Assistent | Assistant | |
+| Assistentfehler | AssistantError | |
+| KI | AI | |
+| Quelle | Source | where the assistant thinks (Anthropic, Ollama, Claude CLI); `Provider` is taken by OAuth |
+| Quellzeile | SourceRow | |
+| ClaudeAbo, Abo | ClaudeSubscription, subscription | stored value `claude_abo` stays |
+| Aboprogramm | SubscriptionCli | the installed `claude` program |
+| Anmeldestand | LoginStatus | |
+| Ollamaadresse, Adresshinweis | OllamaAddress, AddressHint | |
+| Modell | model | |
+| Vorgabemodell | DEFAULT_MODEL | |
+| Auftrag (Assistent: Zusammenfassen / Antworten / Ordner) | Action (Summarize / Reply / Folder) | `Task` is the extracted to-do; serde tags stay German |
+| Auftragsart | ActionKind | |
+| Aufgabe | Task | |
+| Termin | Appointment | `Event` is taken by core events |
+| Vorschlag | Suggestion | |
+| Mailinhalt | MailContent | |
+| Zusammenfassung, zusammenfassen | Summary, summarize | |
+| Form | Shape | the expected shape of model output; `schema.rs` already exists |
+| Formfehler | ShapeError | |
+| Prüfung, prüfen | Validation, validate | |
+| bereinigen | sanitize | |
+| Einwilligung, einwilligen, entziehen | Consent, grant consent, revoke | |
+| Hinweis | hint | |
+| Startskript, Wechsler | launcher script, launcher | |
+| Gedächtnis | memory | |
+| durchgelassen (Umgebung) | PASSED_THROUGH | env vars let through to the CLI |
+| feste Umgebung / feste Orte | FIXED_ENV / fixed locations | |
+| Heimorte | home locations | |
+| Guthaben | credit | |
+
+## HTML rendering (mail-html)
+
+| German | English | Note |
+|---|---|---|
+| Abstand (page margins) | Margins | |
+| Empfang (image still loading) | Pending | |
+| Abbild (example) | snapshot | env var `BILD` and cache key `abbild` stay |
+| Darstellung, darstellen | Rendering, render | |
+| Zeichner, zeichnen | Renderer, paint | |
+| Auftrag (Zeichnen) | RenderRequest | |
+| Kachel, Kacheln | Tile, tiles | |
+| Auffrischung | Refresh | |
+| Auswahl, Auswahlschritt | Selection, SelectionStep | |
+| Ort (unter dem Zeiger) | HitTarget | |
+| Verweis | Link | |
+| Ziel (Verweis) | target / href | |
+| Vorgabeschrift | DefaultFont | Thunderbird: default font |
+| Gattung (Serifenlos / MitSerifen) | GenericFamily (SansSerif / Serif) | CSS generic font family |
+| Ersatzschriften | fallback fonts | |
+| Schrift, Schnitt, Familie | font, face, family | |
+| Metriken | Metrics | |
+| Zeilenhöhe | line height | |
+| WieFreetype / wie Gecko | LikeFreetype / like Gecko | |
+| Breite, Höhe, Rand, Abstand | width, height, margin, spacing | |
+| dunkel, dunkler Grund | dark, DARK_BACKGROUND | |
+| Skala | scale | |
+| Raster, rastern | raster, rasterize | |
+
+## Core and apps (R2–R4, for reference)
+
+| German | English | Note |
+|---|---|---|
+| Ereignis, EreignisHörer | Event, EventListener | |
+| Beobachter | Watcher | |
+| Ansicht (KontoAnsicht, …) | View (AccountView, …) | |
+| Schreibdokument, Block, Lauf, Bewahrt | ComposeDocument, Block, Run, Preserved | |
+| Zitat | Quote | |
+| Gesundheit (AnmeldungNötig) | Health (LoginRequired) | |
+| Registrierung | registration | OAuth client ids |
+| Rückweg | LoopbackListener | |
+| Absenderbild | SenderAvatar | |
+| neue Post | new mail | |
+| ziehen | drag | |
+| Marke (Abholer) | Claim | which device fetches an account |
+| Übergabe, Übergabestand | Handover, HandoverState | |
+| Regeln, Freigabe | Rules, Permit | |
+| schalten | switch | |
+| Eingangsstelle | InboxPosition | |
+| Vorgänger | predecessors | |
+| Schreiber (beweis) | Writer | the server that wrote the auth header |
+| Einstellungen | Settings | |
+| Benachrichtigung | Notification | |
+
+## Tests
+
+| German | English |
+|---|---|
+| Attrappe | Fake |
+| nachgeahmt, Nachahmer | fake, FakeServer |
+| Drehbuch | Script |
+| Mitschrift | Transcript |
+| Lauscher, Horcher | Listener |
+| gegen Greenmail / Stalwart | against Greenmail / Stalwart |
+| Testpost | test mail |
+
+## Common verbs and adjectives
+
+| German | English |
+|---|---|
+| holen / abrufen | fetch |
+| lesen / schreiben | read / write |
+| setzen / merken / sichern | set / save |
+| vergessen | forget |
+| löschen / entfernen | delete / remove |
+| anlegen | create |
+| nachtragen | fill_in |
+| nachziehen | catch_up |
+| aufräumen | clean_up |
+| vormerken | schedule |
+| übernehmen | adopt |
+| zurücksetzen | reset |
+| verschieben / kopieren / anhängen | move / copy / append |
+| hochladen | upload |
+| einordnen | file |
+| wählen / auswählen | choose / select |
+| beenden / abbrechen | finish / cancel |
+| kappen | drop / truncate |
+| kürzen | truncate |
+| ausfegen | sweep |
+| säubern / bereinigen | clean / sanitize |
+| normalisieren | normalize |
+| bestimmen | determine |
+| höchstens / mindestens | at most (`max_…`) / at least (`min_…`) |
+| Anzahl | count / limit |
+| neu, neueste / alt, älteste | new, newest / old, oldest |
+| offen / erledigt / gescheitert | pending / done / failed |
+| flüchtig | ephemeral |
+| vollständig | complete |
+| formatiert | formatted |
+| fremd / eigen | foreign / own |
+| bekannt / unbekannt | known / unknown |
+| gültig / ungültig | valid / invalid |
+| unklar | unclear |
+| erreichbar | reachable |
+| unerwartet | unexpected |

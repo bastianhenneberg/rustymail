@@ -20,7 +20,7 @@ use mail_core::{
     Datei, Einrichtung, Entwurfsinhalt, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf,
     Ordnerrolle, Protokoll, Schreibart, Signaturart, Tresor, Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 
 const BENUTZER: &str = "anhaenge";
 const LOGO: &[u8] = include_bytes!("daten/signatur-logo.png");
@@ -112,29 +112,29 @@ async fn geraet() -> Geraet {
 }
 
 fn server() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
 async fn beim_server(pfad: &str, betreff: &str) -> Vec<Vec<u8>> {
     let server = server();
     let seite = server
-        .kopfzeilen(pfad, None, u32::MAX)
+        .headers(pfad, None, u32::MAX)
         .await
         .expect("Bestand");
     let mut gefunden = Vec::new();
-    for kopf in seite.kopfzeilen {
-        if kopf.betreff == betreff {
+    for kopf in seite.headers {
+        if kopf.subject == betreff {
             gefunden.push(
                 server
-                    .rohfassung(pfad, &kopf.kennung)
+                    .raw_message(pfad, &kopf.id)
                     .await
                     .expect("Rohfassung"),
             );

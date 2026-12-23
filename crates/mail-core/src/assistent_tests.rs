@@ -41,14 +41,14 @@ impl EreignisHoerer for Taub {
     fn hoere(&self, _ereignis: Ereignis) {}
 }
 
-fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
-    mail_proto::Ordner {
-        pfad: pfad.into(),
+fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Folder {
+    mail_proto::Folder {
+        path: pfad.into(),
         name: pfad.into(),
-        trenner: '/',
-        gesamt: 0,
-        ungelesen: 0,
-        rolle: rolle.map(str::to_owned),
+        delimiter: '/',
+        total: 0,
+        unread: 0,
+        role: rolle.map(str::to_owned),
         uidvalidity: None,
         highestmodseq: None,
     }
@@ -58,8 +58,8 @@ fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
 struct Ordnerserver;
 
 #[async_trait::async_trait]
-impl mail_proto::Kontobackend for Ordnerserver {
-    async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+impl mail_proto::AccountBackend for Ordnerserver {
+    async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
         Ok(vec![
             ordner("INBOX", None),
             ordner("Rechnungen", None),
@@ -69,57 +69,57 @@ impl mail_proto::Kontobackend for Ordnerserver {
             ordner("Trash", Some("trash")),
         ])
     }
-    async fn kopfzeilen(
+    async fn headers(
         &self,
         _: &str,
         _: Option<&str>,
         _: u32,
-    ) -> mail_proto::Ergebnis<mail_proto::Seite> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    ) -> mail_proto::Result<mail_proto::Page> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn flaggen_setzen(
+    async fn set_flags(
         &self,
         _: &str,
         _: &str,
-        _: &[mail_proto::Flagge],
-        _: &[mail_proto::Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[mail_proto::Flag],
+        _: &[mail_proto::Flag],
+    ) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+    async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
         panic!("Der Assistent verschiebt nichts");
     }
-    async fn anhaengen(
+    async fn append(
         &self,
         _: &str,
         _: &[u8],
         _: i64,
-        _: &[mail_proto::Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[mail_proto::Flag],
+    ) -> mail_proto::Result<()> {
         panic!("Der Assistent legt nichts ab");
     }
-    async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+    async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
         panic!("Der Assistent sendet nichts");
     }
-    async fn nach_message_id(
+    async fn find_by_message_id(
         &self,
         _: &str,
         _: &str,
-    ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-        Ok(mail_proto::Fundlage::NichtDa)
+    ) -> mail_proto::Result<mail_proto::Lookup> {
+        Ok(mail_proto::Lookup::Absent)
     }
-    async fn endgueltig_loeschen(
+    async fn delete_permanently(
         &self,
         _: &str,
-        _: &mail_proto::Fundort,
-    ) -> mail_proto::Ergebnis<bool> {
+        _: &mail_proto::Location,
+    ) -> mail_proto::Result<bool> {
         panic!("Der Assistent löscht nichts");
     }
-    async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
 }
 
@@ -300,28 +300,28 @@ async fn aufbau(mailtext: &str) -> Aufbau {
     {
         let mut speicher = kern.speicher().expect("Speicher");
         speicher
-            .ordner_sichern(&eingang, &konto, "INBOX", '/')
+            .save_folder(&eingang, &konto, "INBOX", '/')
             .expect("Ordner");
         let id = format!("{eingang}/1");
         speicher
-            .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+            .write_messages(&[mail_store::MessageRow {
                 id: id.clone(),
-                konto_id: konto.clone(),
-                ordner_id: eingang.clone(),
-                server_kennung: "1".into(),
+                account_id: konto.clone(),
+                folder_id: eingang.clone(),
+                server_id: "1".into(),
                 message_id: Some("m1@beispiel.de".into()),
-                thread_schluessel: GESPRAECH.into(),
-                betreff: "Angebot Fenster".into(),
-                betreff_normalisiert: "angebot fenster".into(),
-                von_name: Some("Eva Klein".into()),
-                von_adresse: "eva@beispiel.de".into(),
-                gesendet_am: 1_798_207_380_000,
-                groesse: 1,
-                flaggen: String::new(),
-                gelesen: false,
-                markiert: false,
-                hat_anhang: false,
-                empfaenger: None,
+                thread_key: GESPRAECH.into(),
+                subject: "Angebot Fenster".into(),
+                subject_normalized: "angebot fenster".into(),
+                from_name: Some("Eva Klein".into()),
+                from_address: "eva@beispiel.de".into(),
+                sent_at: 1_798_207_380_000,
+                size: 1,
+                flags: String::new(),
+                seen: false,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
             }])
             .expect("schreiben");
         let roh = format!(
@@ -329,7 +329,7 @@ async fn aufbau(mailtext: &str) -> Aufbau {
              Message-ID: <m1@beispiel.de>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{mailtext}\r\n"
         );
         speicher
-            .koerper_schreiben(&id, Some(mailtext), None, roh.as_bytes())
+            .write_body(&id, Some(mailtext), None, roh.as_bytes())
             .expect("Körper");
     }
     kern.gemerkte_backends()
@@ -538,12 +538,12 @@ async fn zweite_quelle_ollama_hinter_demselben_merkmal() {
         })
         .expect("zurück");
     let speicher = aufbau.kern.speicher().unwrap();
-    let ollama = speicher.assistent_quelle("ollama").unwrap().unwrap();
-    assert_eq!(ollama.adresse.as_deref(), Some(lokal.adresse.as_str()));
-    assert_eq!(ollama.modell.as_deref(), Some("llama3.1:8b"));
-    let gewaehlt = speicher.assistent_gewaehlt().unwrap().unwrap();
-    assert_eq!(gewaehlt.kennung, "anthropic");
-    assert_eq!(gewaehlt.modell.as_deref(), Some("claude-sonnet-5-5"));
+    let ollama = speicher.assistant_source("ollama").unwrap().unwrap();
+    assert_eq!(ollama.address.as_deref(), Some(lokal.adresse.as_str()));
+    assert_eq!(ollama.model.as_deref(), Some("llama3.1:8b"));
+    let gewaehlt = speicher.selected_assistant().unwrap().unwrap();
+    assert_eq!(gewaehlt.id, "anthropic");
+    assert_eq!(gewaehlt.model.as_deref(), Some("claude-sonnet-5-5"));
 }
 
 /// Zur Wahl stehen nur vorhandene Ordner, ohne Entwürfe, Gesendet,
@@ -826,14 +826,14 @@ async fn unbekannte_art_ist_aus() {
     {
         let speicher = aufbau.kern.speicher().unwrap();
         speicher
-            .assistent_quelle_sichern(&mail_store::Quellzeile {
-                kennung: "openrouter".into(),
-                art: "openai_kompatibel".into(),
-                adresse: Some("https://openrouter.ai/api/v1".into()),
-                modell: Some("x".into()),
+            .save_assistant_source(&mail_store::SourceRow {
+                id: "openrouter".into(),
+                kind: "openai_kompatibel".into(),
+                address: Some("https://openrouter.ai/api/v1".into()),
+                model: Some("x".into()),
             })
             .unwrap();
-        speicher.assistent_waehlen(Some("openrouter")).unwrap();
+        speicher.select_assistant(Some("openrouter")).unwrap();
     }
     assert_eq!(
         aufbau.kern.assistent_einstellung(),
@@ -1007,11 +1007,11 @@ async fn claude_abo_einstellen_und_wieder_lesen() {
         .kern
         .speicher()
         .unwrap()
-        .assistent_gewaehlt()
+        .selected_assistant()
         .unwrap()
         .unwrap();
-    assert_eq!(zeile.art, "claude_abo");
-    assert_eq!(zeile.adresse.as_deref(), Some("/opt/claude/bin/claude"));
+    assert_eq!(zeile.kind, "claude_abo");
+    assert_eq!(zeile.address.as_deref(), Some("/opt/claude/bin/claude"));
     // Kein Schlüssel: Für diese Quelle gibt es keinen Tresor-Eintrag.
     assert_eq!(
         Assistentquelle::ClaudeAbo {

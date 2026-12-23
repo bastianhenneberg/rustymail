@@ -13,7 +13,7 @@ use gpui_kit::component::IndexPath;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::{App, AppContext, Entity, SharedString, Window};
-use mail_html::{Gattung, Vorgabeschrift};
+use mail_html::{GenericFamily, DefaultFont};
 
 /// Der erste Eintrag der Schriftauswahl: keine bestimmte Schrift.
 pub(crate) const SYSTEMSTANDARD: &str = "Systemstandard";
@@ -26,34 +26,34 @@ pub(crate) fn datei(datenverzeichnis: &str) -> PathBuf {
 
 /// Keine Datei (erster Start) oder Unlesbares heisst: die Vorgabe,
 /// serifenlos und ohne bestimmte Schrift.
-pub(crate) fn lesen_aus(ziel: &Path) -> Vorgabeschrift {
+pub(crate) fn lesen_aus(ziel: &Path) -> DefaultFont {
     let Ok(inhalt) = std::fs::read_to_string(ziel) else {
-        return Vorgabeschrift::default();
+        return DefaultFont::default();
     };
     let mut zeilen = inhalt.lines();
     let gattung = match zeilen.next().map(str::trim) {
-        Some("serif") => Gattung::MitSerifen,
-        _ => Gattung::Serifenlos,
+        Some("serif") => GenericFamily::Serif,
+        _ => GenericFamily::SansSerif,
     };
     let schrift = zeilen
         .next()
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
-    Vorgabeschrift { gattung, schrift }
+    DefaultFont { generic_family: gattung, font: schrift }
 }
 
 /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt die
 /// alte Wahl stehen statt einer halben.
-pub(crate) fn speichern_in(vorgabe: &Vorgabeschrift, ziel: &Path) -> std::io::Result<()> {
+pub(crate) fn speichern_in(vorgabe: &DefaultFont, ziel: &Path) -> std::io::Result<()> {
     if let Some(ordner) = ziel.parent() {
         std::fs::create_dir_all(ordner)?;
     }
-    let gattung = match vorgabe.gattung {
-        Gattung::Serifenlos => "serifenlos",
-        Gattung::MitSerifen => "serif",
+    let gattung = match vorgabe.generic_family {
+        GenericFamily::SansSerif => "serifenlos",
+        GenericFamily::Serif => "serif",
     };
-    let schrift = vorgabe.schrift.as_deref().unwrap_or_default();
+    let schrift = vorgabe.font.as_deref().unwrap_or_default();
     let zwischen = ziel.with_extension("neu");
     std::fs::write(&zwischen, format!("{gattung}\n{schrift}\n"))?;
     std::fs::rename(zwischen, ziel)
@@ -62,18 +62,18 @@ pub(crate) fn speichern_in(vorgabe: &Vorgabeschrift, ziel: &Path) -> std::io::Re
 /// Die Auswahl der installierten Schriften, „Systemstandard“ vorn, die
 /// gespeicherte Schrift gewählt.
 pub(crate) fn auswahl(
-    vorgabe: &Vorgabeschrift,
+    vorgabe: &DefaultFont,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Schriftauswahl> {
     let mut namen: Vec<SharedString> = vec![SYSTEMSTANDARD.into()];
     namen.extend(
-        mail_html::installierte_schriften()
+        mail_html::installed_fonts()
             .iter()
             .map(|name| SharedString::from(name.clone())),
     );
     let gewaehlt = vorgabe
-        .schrift
+        .font
         .as_deref()
         .and_then(|name| namen.iter().position(|eintrag| eintrag.as_ref() == name))
         .unwrap_or(0);
@@ -104,25 +104,25 @@ mod tests {
             std::env::temp_dir().join(format!("rustymail-mailschrift-{}", std::process::id()));
         let ziel = datei(ordner.join("tief").to_str().unwrap());
         // Erster Start: nichts gespeichert, also wie Thunderbird.
-        assert_eq!(lesen_aus(&ziel), Vorgabeschrift::default());
-        assert_eq!(lesen_aus(&ziel).gattung, Gattung::Serifenlos);
+        assert_eq!(lesen_aus(&ziel), DefaultFont::default());
+        assert_eq!(lesen_aus(&ziel).generic_family, GenericFamily::SansSerif);
         for vorgabe in [
-            Vorgabeschrift {
-                gattung: Gattung::MitSerifen,
-                schrift: None,
+            DefaultFont {
+                generic_family: GenericFamily::Serif,
+                font: None,
             },
-            Vorgabeschrift {
-                gattung: Gattung::Serifenlos,
-                schrift: Some("Noto Sans".to_owned()),
+            DefaultFont {
+                generic_family: GenericFamily::SansSerif,
+                font: Some("Noto Sans".to_owned()),
             },
-            Vorgabeschrift::default(),
+            DefaultFont::default(),
         ] {
             speichern_in(&vorgabe, &ziel).unwrap();
             assert_eq!(lesen_aus(&ziel), vorgabe);
         }
         assert!(!ziel.with_extension("neu").exists());
         std::fs::write(&ziel, "lila\n").unwrap();
-        assert_eq!(lesen_aus(&ziel), Vorgabeschrift::default());
+        assert_eq!(lesen_aus(&ziel), DefaultFont::default());
         std::fs::remove_dir_all(&ordner).unwrap();
     }
 

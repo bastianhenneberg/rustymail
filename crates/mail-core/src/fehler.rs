@@ -63,14 +63,14 @@ pub enum Fehler {
 
 pub type Ergebnis<T> = Result<T, Fehler>;
 
-impl From<mail_proto::Protokollfehler> for Fehler {
-    fn from(fehler: mail_proto::Protokollfehler) -> Self {
-        use mail_proto::Protokollfehler as P;
+impl From<mail_proto::ProtocolError> for Fehler {
+    fn from(fehler: mail_proto::ProtocolError) -> Self {
+        use mail_proto::ProtocolError as P;
         match fehler {
-            P::NichtErreichbar(grund) => Self::NichtErreichbar { grund },
-            P::AnmeldungAbgelehnt(grund) => Self::AnmeldungAbgelehnt { grund },
-            P::Unerwartet(grund) => Self::Unerwartet { grund },
-            P::NochNichtGebaut(was) => Self::NochNichtGebaut {
+            P::Unreachable(grund) => Self::NichtErreichbar { grund },
+            P::LoginRejected(grund) => Self::AnmeldungAbgelehnt { grund },
+            P::Unexpected(grund) => Self::Unerwartet { grund },
+            P::NotImplemented(was) => Self::NochNichtGebaut {
                 was: was.to_owned(),
             },
         }
@@ -88,12 +88,12 @@ impl Fehler {
 #[cfg(test)]
 mod tests {
     use super::Fehler;
-    use mail_proto::Protokollfehler;
+    use mail_proto::ProtocolError;
 
     /// Bug #1860: Eine Antwort, die nicht passt, ist kein Netzaussetzer.
     #[test]
     fn eine_unerwartete_antwort_ist_nicht_unerreichbar() {
-        let fehler = Fehler::from(Protokollfehler::Unerwartet(
+        let fehler = Fehler::from(ProtocolError::Unexpected(
             "localhost:3143 bietet kein STARTTLS an".to_owned(),
         ));
         assert!(matches!(fehler, Fehler::Unerwartet { .. }), "{fehler:?}");
@@ -102,7 +102,7 @@ mod tests {
             "Unerwartete Antwort vom Server: localhost:3143 bietet kein STARTTLS an"
         );
         // Gegenprobe: Ein echter Netzfehler bleibt, was er war.
-        let weg = Fehler::from(Protokollfehler::NichtErreichbar(
+        let weg = Fehler::from(ProtocolError::Unreachable(
             "Zeitüberschreitung".to_owned(),
         ));
         assert_eq!(

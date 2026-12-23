@@ -211,7 +211,7 @@ fn main() -> std::process::ExitCode {
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::from_default_env())
             .with(tracing_subscriber::filter::filter_fn(|meldung| {
-                mail_core::protokoll_erlaubt(meldung.target(), *meldung.level())
+                mail_core::log_allowed(meldung.target(), *meldung.level())
             }))
             .with(tracing_subscriber::fmt::layer())
             .init();
@@ -1161,7 +1161,7 @@ struct Original {
     /// Zählpixel hiesse das: jedes Mal eine neue Lesebestätigung.
     versucht: HashSet<String>,
     /// Was zuletzt unter dem Mauszeiger lag (Zeigerform, Linkziel).
-    zeiger: mail_html::Ort,
+    zeiger: mail_html::HitTarget,
     /// Waagerechte Rolle, wenn die Mail breiter ist als die Spalte (#11530).
     rolle: ScrollHandle,
 }
@@ -1270,7 +1270,7 @@ struct Postfach {
     /// gemeint hat). Aus: die schlichte Ansicht aus dem flachen Dokument.
     originalansicht: bool,
     /// Zeichnet die Originalansicht auf einem eigenen Faden.
-    zeichner: mail_html::Zeichner,
+    zeichner: mail_html::Renderer,
     /// Gezeichnete Originalansichten, je Nachricht.
     originale: HashMap<String, Original>,
     laedt: bool,
@@ -1286,7 +1286,7 @@ struct Postfach {
     farbmodus: Farbmodus,
     farbschema: Farbschema,
     /// Die Schrift für Mails ohne Schriftangabe (`mailschrift.rs`).
-    mailschrift: mail_html::Vorgabeschrift,
+    mailschrift: mail_html::DefaultFont,
     /// Die Breiten von Ordnerleiste und Liste (`bereiche.rs`), dazu die
     /// Fensterbreite, die `render` zuletzt gemessen hat, und ob gerade
     /// eine Trennlinie gezogen wird.
@@ -1424,7 +1424,7 @@ impl Postfach {
             ziehen: None,
             zeiger_ziel: None,
             originalansicht: true,
-            zeichner: mail_html::Zeichner::starten(),
+            zeichner: mail_html::Renderer::spawn(),
             originale: HashMap::new(),
             laedt: false,
             felder: Felder::neu(window, cx),
@@ -1913,7 +1913,7 @@ impl Postfach {
 
     /// Die Schriftwahl aus den Einstellungen (#11585): sofort anwenden — die
     /// offenen Originale werden neu angefordert —, dann merken.
-    fn mailschrift_waehlen(&mut self, vorgabe: mail_html::Vorgabeschrift, cx: &mut Context<Self>) {
+    fn mailschrift_waehlen(&mut self, vorgabe: mail_html::DefaultFont, cx: &mut Context<Self>) {
         if self.mailschrift == vorgabe {
             return;
         }
@@ -1939,9 +1939,9 @@ impl Postfach {
         let auswahl = mailschrift::auswahl(&self.mailschrift, window, cx);
         let abo = cx.subscribe(&auswahl, |dies, _, ereignis, cx| {
             let SelectEvent::Confirm(wert) = ereignis;
-            let vorgabe = mail_html::Vorgabeschrift {
-                gattung: dies.mailschrift.gattung,
-                schrift: mailschrift::schrift_aus_auswahl(wert.as_ref()),
+            let vorgabe = mail_html::DefaultFont {
+                generic_family: dies.mailschrift.generic_family,
+                font: mailschrift::schrift_aus_auswahl(wert.as_ref()),
             };
             dies.mailschrift_waehlen(vorgabe, cx);
         });
@@ -3343,7 +3343,7 @@ impl Postfach {
             if let Some(original) = self.originale.remove(&id) {
                 bilder_freigeben(original.gezeichnet, window, cx);
             }
-            self.zeichner.vergessen(id);
+            self.zeichner.forget(id);
         }
 
         // Nur Bilder, die schon geladen sind: `cid:` immer, fremde nur nach
@@ -3374,7 +3374,7 @@ impl Postfach {
         original.angefordert = schluessel;
         let seit = original.seit;
 
-        let empfang = self.zeichner.zeichnen(
+        let empfang = self.zeichner.paint(
             nachricht_id.clone(),
             original_auftrag(html, breite, skala, bilder, dunkel, &self.mailschrift),
         );
@@ -3383,24 +3383,24 @@ impl Postfach {
             let Ok(darstellung) = empfang.await else {
                 return;
             };
-            let dauer = darstellung.dauer;
-            let skala = darstellung.skala;
-            let grund = darstellung.kacheln.last().and_then(|kachel| {
-                let stelle = (kachel.hoehe.checked_sub(1)? * kachel.breite * 4) as usize;
+            let dauer = darstellung.duration;
+            let skala = darstellung.scale;
+            let grund = darstellung.tiles.last().and_then(|kachel| {
+                let stelle = (kachel.height.checked_sub(1)? * kachel.width * 4) as usize;
                 let farbe = kachel.rgba.get(stelle..stelle + 3)?;
                 Some(u32::from_be_bytes([0, farbe[0], farbe[1], farbe[2]]))
             });
             let kacheln = cx
                 .background_spawn(async move {
                     darstellung
-                        .kacheln
+                        .tiles
                         .into_iter()
                         .map(|kachel| {
                             let bild = kachelbild(&kachel);
                             (
-                                kachel.oben as f32 / skala,
-                                kachel.breite as f32 / skala,
-                                kachel.hoehe as f32 / skala,
+                                kachel.top as f32 / skala,
+                                kachel.width as f32 / skala,
+                                kachel.height as f32 / skala,
                                 bild,
                             )
                         })
@@ -3408,10 +3408,10 @@ impl Postfach {
                 })
                 .await;
             let gezeichnet = Gezeichnet {
-                hoehe: darstellung.hoehe,
-                breite: darstellung.breite,
+                hoehe: darstellung.height,
+                breite: darstellung.width,
                 kacheln,
-                fehlende: darstellung.fehlende,
+                fehlende: darstellung.missing,
                 grund,
             };
             dies.update_in(cx, |dies, window, cx| {
@@ -5884,11 +5884,11 @@ impl Postfach {
             .overflow_hidden()
             .child(messung)
             // Hand über Verweisen, Schreibmarke über Text (#734).
-            .when(zeiger.is_some_and(|ort| ort.verweis.is_some()), |f| {
+            .when(zeiger.is_some_and(|ort| ort.link.is_some()), |f| {
                 f.cursor_pointer()
             })
             .when(
-                zeiger.is_some_and(|ort| ort.verweis.is_none() && ort.text),
+                zeiger.is_some_and(|ort| ort.link.is_none() && ort.text),
                 |f| f.cursor_text(),
             )
             .on_mouse_down(
@@ -6229,13 +6229,13 @@ fn bildquellen(nachricht: &NachrichtAnsicht) -> Vec<String> {
 /// Eine Kachel aus der Originalansicht als Bild für GPUI. GPUI will BGRA,
 /// vello liefert RGBA — also die Kanäle tauschen. Die Pixel sind deckend,
 /// vormultipliziert oder nicht macht damit keinen Unterschied.
-fn kachelbild(kachel: &mail_html::Kachel) -> Arc<RenderImage> {
+fn kachelbild(kachel: &mail_html::Tile) -> Arc<RenderImage> {
     let mut bgra = kachel.rgba.clone();
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let puffer = image::RgbaImage::from_raw(kachel.breite, kachel.hoehe, bgra)
-        .unwrap_or_else(|| image::RgbaImage::new(kachel.breite.max(1), kachel.hoehe.max(1)));
+    let puffer = image::RgbaImage::from_raw(kachel.width, kachel.height, bgra)
+        .unwrap_or_else(|| image::RgbaImage::new(kachel.width.max(1), kachel.height.max(1)));
     Arc::new(RenderImage::new(vec![image::Frame::new(puffer)]))
 }
 
@@ -6850,18 +6850,18 @@ fn original_auftrag(
     skala: f32,
     bilder: HashMap<String, Arc<Vec<u8>>>,
     dunkel: bool,
-    mailschrift: &mail_html::Vorgabeschrift,
-) -> mail_html::Auftrag {
-    mail_html::Auftrag {
+    mailschrift: &mail_html::DefaultFont,
+) -> mail_html::RenderRequest {
+    mail_html::RenderRequest {
         html: Arc::from(html),
-        breite,
-        skala,
-        bilder,
-        dunkel,
+        width: breite,
+        scale: skala,
+        images: bilder,
+        dark: dunkel,
         // Abstand zur Kante der Spalte wie im Webmailer (#11580).
-        rand: mail_html::RAND,
+        margin: mail_html::MARGIN,
         // Die Wahl aus den Einstellungen (#11585).
-        vorgabeschrift: mailschrift.clone(),
+        default_font: mailschrift.clone(),
     }
 }
 
@@ -6943,9 +6943,9 @@ mod tests {
     /// Zeichner (#11585).
     #[test]
     fn original_auftrag_traegt_die_mailschrift() {
-        let vorgabe = mail_html::Vorgabeschrift {
-            gattung: mail_html::Gattung::MitSerifen,
-            schrift: Some("Noto Serif".to_owned()),
+        let vorgabe = mail_html::DefaultFont {
+            generic_family: mail_html::GenericFamily::Serif,
+            font: Some("Noto Serif".to_owned()),
         };
         let auftrag = original_auftrag(
             "<p>x</p>".to_owned(),
@@ -6955,8 +6955,8 @@ mod tests {
             false,
             &vorgabe,
         );
-        assert_eq!(auftrag.vorgabeschrift, vorgabe);
-        assert_eq!(auftrag.rand, mail_html::RAND);
+        assert_eq!(auftrag.default_font, vorgabe);
+        assert_eq!(auftrag.margin, mail_html::MARGIN);
     }
 
     #[test]

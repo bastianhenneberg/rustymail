@@ -36,7 +36,7 @@ async fn ohne_sicheres_nein_wird_nicht_ein_zweites_mal_abgelegt() {
     assert_eq!(einmal(&post).await.unwrap(), Antwortablage::Abgelegt);
     for nummer in 0..NACHSEHEN_IN {
         let roh = format!("Message-ID: <anderer-{nummer}@rustymail>\r\n\r\nx\r\n");
-        post.anhaengen("Drafts", roh.as_bytes(), 0, &[])
+        post.append("Drafts", roh.as_bytes(), 0, &[])
             .await
             .unwrap();
     }
@@ -96,9 +96,9 @@ fn fremde_kopfzeilen_schmuggeln_keine_eigenen_ein() {
 
 #[test]
 fn ein_entwurf_nur_mit_brauchbarem_empfaenger_und_text() {
-    let an = |adresse: &str| Anschrift {
+    let an = |adresse: &str| Address {
         name: Some("Eva\r\nBcc: x@y.de".into()),
-        adresse: adresse.into(),
+        address: adresse.into(),
     };
     let (gut, boese) = ([an("eva@x.de")], [an("eva@x.de>\r\nBcc: x@y.de")]);
     let antwort = Antwort {
@@ -144,14 +144,14 @@ fn ein_entwurf_nur_mit_brauchbarem_empfaenger_und_text() {
     }
 }
 
-fn ordner(pfad: &str, rolle: &str) -> mail_proto::Ordner {
-    mail_proto::Ordner {
-        pfad: pfad.into(),
+fn ordner(pfad: &str, rolle: &str) -> mail_proto::Folder {
+    mail_proto::Folder {
+        path: pfad.into(),
         name: pfad.into(),
-        trenner: '/',
-        gesamt: 0,
-        ungelesen: 0,
-        rolle: Some(rolle.into()),
+        delimiter: '/',
+        total: 0,
+        unread: 0,
+        role: Some(rolle.into()),
         uidvalidity: Some(1),
         highestmodseq: None,
     }
@@ -171,7 +171,7 @@ pub(crate) fn entwuerfe_ohne_sichere_suche() -> Testpostfach {
 pub(crate) async fn mehr_als_eine_seite(post: &Testpostfach) {
     for nummer in 0..=NACHSEHEN_IN {
         let roh = format!("Message-ID: <anderer-{nummer}@rustymail>\r\n\r\nx\r\n");
-        post.anhaengen("Drafts", roh.as_bytes(), 0, &[])
+        post.append("Drafts", roh.as_bytes(), 0, &[])
             .await
             .unwrap();
     }
@@ -193,7 +193,7 @@ async fn nicht_gefunden_und_der_ganze_ordner_befragt_ist_nicht_da() {
 #[tokio::test]
 async fn in_den_neuesten_kopfzeilen_gefunden_ist_da() {
     let post = entwuerfe_ohne_sichere_suche();
-    post.anhaengen("Drafts", ROH, 0, &[]).await.unwrap();
+    post.append("Drafts", ROH, 0, &[]).await.unwrap();
     assert_eq!(liegt(&post, ID).await.unwrap(), Lage::Da);
 }
 

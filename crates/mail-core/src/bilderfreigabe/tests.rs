@@ -36,7 +36,7 @@ fn postfach() -> (Arc<Kern>, tempfile::TempDir) {
              VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
             "INSERT INTO ordner (id, konto_id, pfad) VALUES ('k1/INBOX', 'k1', 'INBOX')",
         ] {
-            speicher.verbindung().execute(befehl, []).expect(befehl);
+            speicher.connection().execute(befehl, []).expect(befehl);
         }
     }
     (kern, verzeichnis)
@@ -47,29 +47,29 @@ fn mail(kern: &Kern, id: &str, koepfe: &str) -> String {
     let mut speicher = kern.speicher().expect("Speicher");
     let id = format!("k1/INBOX/{id}");
     speicher
-        .nachrichten_schreiben(&[mail_store::Nachrichtenzeile {
+        .write_messages(&[mail_store::MessageRow {
             id: id.clone(),
-            konto_id: "k1".into(),
-            ordner_id: "k1/INBOX".into(),
-            server_kennung: id.clone(),
+            account_id: "k1".into(),
+            folder_id: "k1/INBOX".into(),
+            server_id: id.clone(),
             message_id: None,
-            thread_schluessel: id.clone(),
-            betreff: "Angebote".into(),
-            betreff_normalisiert: "angebote".into(),
-            von_name: None,
-            von_adresse: "shop@beispiel.de".into(),
-            gesendet_am: 1,
-            groesse: 1,
-            flaggen: String::new(),
-            gelesen: true,
-            markiert: false,
-            hat_anhang: false,
-            empfaenger: None,
+            thread_key: id.clone(),
+            subject: "Angebote".into(),
+            subject_normalized: "angebote".into(),
+            from_name: None,
+            from_address: "shop@beispiel.de".into(),
+            sent_at: 1,
+            size: 1,
+            flags: String::new(),
+            seen: true,
+            flagged: false,
+            has_attachment: false,
+            recipients: None,
         }])
         .expect("Nachricht");
     let roh = format!("{koepfe}Subject: Angebote\r\n\r\n<img src=\"https://x.example/p.gif\">\r\n");
     speicher
-        .koerper_schreiben(&id, None, None, roh.as_bytes())
+        .write_body(&id, None, None, roh.as_bytes())
         .expect("Körper");
     id
 }

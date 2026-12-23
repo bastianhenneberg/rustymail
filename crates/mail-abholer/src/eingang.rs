@@ -26,7 +26,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mail_proto::{Fundort, Kontobackend, Kopfzeilen, Rohfund, pruefsumme};
+use mail_proto::{Location, AccountBackend, Headers, RawLookup, checksum};
 
 use crate::fehler::{Ergebnis, Fehler};
 use crate::postfach::{Anschluss, Eingangsort};
@@ -107,12 +107,12 @@ pub enum Eingangslesung {
 pub async fn vormerken(anschluss: &Anschluss) -> Ergebnis<Eingangsstelle> {
     let backend = anschluss.backend.as_ref();
     let pfad = eingang_pfad(anschluss).await?;
-    let liste = backend.kennungen(&pfad).await?;
-    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
+    let liste = backend.ids(&pfad).await?;
+    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.ids).await?;
     Ok(Eingangsstelle {
         pfad,
         bestand: liste.uidvalidity,
-        marke: liste.marke,
+        marke: liste.cursor,
         offen: Vec::new(),
         bekannte: mails
             .into_iter()
@@ -127,31 +127,31 @@ pub async fn neue(anschluss: &Anschluss, stelle: &mut Eingangsstelle) -> Ergebni
     let backend = anschluss.backend.as_ref();
     if let Some(marke) = &stelle.marke
         && let Some(liste) = backend
-            .neue_kennungen(&stelle.pfad, stelle.bestand, marke)
+            .new_ids(&stelle.pfad, stelle.bestand, marke)
             .await?
     {
-        let neue = unbekannte(stelle, liste.kennungen);
+        let neue = unbekannte(stelle, liste.ids);
         let neue = mit_merkmal(backend, &stelle.pfad, stelle.bestand, neue).await?;
-        return Ok(dazu(stelle, neue, liste.marke));
+        return Ok(dazu(stelle, neue, liste.cursor));
     }
 
     // Von der Marke aus geht es nicht weiter: alles vergleichen.
     let pfad = eingang_pfad(anschluss).await?;
-    let liste = backend.kennungen(&pfad).await?;
-    if !neu_nummeriert(stelle, liste.uidvalidity, &liste.kennungen) {
-        let neue = unbekannte(stelle, liste.kennungen);
+    let liste = backend.ids(&pfad).await?;
+    if !neu_nummeriert(stelle, liste.uidvalidity, &liste.ids) {
+        let neue = unbekannte(stelle, liste.ids);
         let neue = mit_merkmal(backend, &pfad, liste.uidvalidity, neue).await?;
         stelle.pfad = pfad;
-        return Ok(dazu(stelle, neue, liste.marke));
+        return Ok(dazu(stelle, neue, liste.cursor));
     }
 
-    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.kennungen).await?;
+    let mails = mit_merkmal(backend, &pfad, liste.uidvalidity, liste.ids).await?;
     let (offen, bekannte) = wiedererkennen(stelle, liste.uidvalidity, mails);
     let neue = offen.len();
     *stelle = Eingangsstelle {
         pfad,
         bestand: liste.uidvalidity,
-        marke: liste.marke,
+        marke: liste.cursor,
         offen,
         bekannte,
     };
@@ -166,12 +166,12 @@ pub async fn neue(anschluss: &Anschluss, stelle: &mut Eingangsstelle) -> Ergebni
 /// braucht, fragt vorher. `None`: Der Server nennt keine Größe, meist weil die
 /// Mail weg ist.
 pub async fn groesse(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     stelle: &Eingangsstelle,
     mail: &Eingangsmail,
 ) -> Ergebnis<Option<u32>> {
     let kopfzeilen = backend
-        .kopfzeilen_von(
+        .headers_of(
             &stelle.pfad,
             stelle.bestand,
             std::slice::from_ref(&mail.kennung),
@@ -180,28 +180,28 @@ pub async fn groesse(
     Ok(kopfzeilen
         .unwrap_or_default()
         .iter()
-        .find(|kopf| kopf.kennung == mail.kennung)
-        .map(|kopf| kopf.groesse))
+        .find(|kopf| kopf.id == mail.kennung)
+        .map(|kopf| kopf.size))
 }
 
 /// Holt eine Mail aus `stelle.offen`.
 pub async fn lesen(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     stelle: &Eingangsstelle,
     mail: &Eingangsmail,
 ) -> Ergebnis<Eingangslesung> {
-    let fundort = Fundort {
-        kennung: mail.kennung.clone(),
+    let fundort = Location {
+        id: mail.kennung.clone(),
         uidvalidity: stelle.bestand,
     };
     Ok(
-        match backend.rohfassung_von(&stelle.pfad, &fundort).await? {
-            Rohfund::Da(roh) => Eingangslesung::Post(Eingangspost {
-                id: pruefsumme(&roh),
+        match backend.raw_message_at(&stelle.pfad, &fundort).await? {
+            RawLookup::Found(roh) => Eingangslesung::Post(Eingangspost {
+                id: checksum(&roh),
                 roh,
             }),
-            Rohfund::Weg => Eingangslesung::Weg,
-            Rohfund::AndererBestand => Eingangslesung::NeuNummeriert,
+            RawLookup::Gone => Eingangslesung::Weg,
+            RawLookup::UidValidityChanged => Eingangslesung::NeuNummeriert,
         },
     )
 }
@@ -212,11 +212,11 @@ async fn eingang_pfad(anschluss: &Anschluss) -> Ergebnis<String> {
         Eingangsort::Inbox => Ok("INBOX".to_owned()),
         Eingangsort::NachRolle => anschluss
             .backend
-            .ordner()
+            .folders()
             .await?
             .into_iter()
-            .find(|ordner| ordner.rolle.as_deref() == Some("inbox"))
-            .map(|ordner| ordner.pfad)
+            .find(|ordner| ordner.role.as_deref() == Some("inbox"))
+            .map(|ordner| ordner.path)
             .ok_or_else(|| Fehler::NichtGefunden {
                 was: "Posteingang".to_owned(),
             }),
@@ -295,7 +295,7 @@ fn wiedererkennen(
 /// Holt zu jeder Kennung das Merkmal, in derselben Reihenfolge. Eine Mail
 /// ohne Kopfzeilen bleibt dabei: Ob es sie noch gibt, zeigt das Lesen.
 async fn mit_merkmal(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     pfad: &str,
     bestand: Option<u32>,
     kennungen: Vec<String>,
@@ -303,7 +303,7 @@ async fn mit_merkmal(
     let mut merkmale: HashMap<String, String> = HashMap::new();
     for teil in kennungen.chunks(KOPFZEILEN_JE_ANFRAGE) {
         let kopfzeilen = backend
-            .kopfzeilen_von(pfad, bestand, teil)
+            .headers_of(pfad, bestand, teil)
             .await?
             .ok_or_else(|| Fehler::NichtErreichbar {
                 grund: "Der Server nummeriert den Eingang gerade neu".to_owned(),
@@ -311,7 +311,7 @@ async fn mit_merkmal(
         merkmale.extend(
             kopfzeilen
                 .iter()
-                .map(|kopf| (kopf.kennung.clone(), merkmal(kopf))),
+                .map(|kopf| (kopf.id.clone(), merkmal(kopf))),
         );
     }
     Ok(kennungen
@@ -325,15 +325,15 @@ async fn mit_merkmal(
 
 /// Gespeichert wird nur die Prüfsumme: Betreff und Absender gehören nicht in
 /// die Datenbank eines Dienstes.
-fn merkmal(kopf: &Kopfzeilen) -> String {
+fn merkmal(kopf: &Headers) -> String {
     let teile = [
         kopf.message_id.as_deref().unwrap_or_default(),
-        &kopf.gesendet_am.to_string(),
-        &kopf.von,
-        &kopf.betreff,
-        &kopf.groesse.to_string(),
+        &kopf.sent_at.to_string(),
+        &kopf.from,
+        &kopf.subject,
+        &kopf.size.to_string(),
     ];
-    pruefsumme(teile.join("\0").as_bytes())
+    checksum(teile.join("\0").as_bytes())
 }
 
 #[cfg(test)]

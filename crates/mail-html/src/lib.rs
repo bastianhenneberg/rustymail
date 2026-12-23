@@ -1,35 +1,35 @@
-//! Die **Originalansicht** einer HTML-Mail: so, wie der Absender sie gemeint
-//! hat — Tabellenlayout, Farben, Schriften, eingebettete Bilder.
+//! The **original view** of an HTML mail: the way the sender meant it
+//! — table layout, colours, fonts, embedded images.
 //!
-//! Gezeichnet wird mit **Blitz** (DioxusLabs: Stylo für CSS, Taffy für das
-//! Layout, Parley für Text) und auf der CPU gerastert (`vello_cpu`). Heraus
-//! kommen fertige Pixel in Kacheln; jede Oberfläche zeigt sie als Bild. Damit
-//! hängt diese Crate an keiner Grafikschnittstelle und an keiner
-//! Plattform-Toolchain — `cargo test` läuft hier wie überall im Kern.
+//! Painted with **Blitz** (DioxusLabs: Stylo for CSS, Taffy for
+//! layout, Parley for text) and rasterised on the CPU (`vello_cpu`). What
+//! comes out is finished pixels in tiles; every UI shows them as an image. So
+//! this crate depends on no graphics API and on no
+//! platform toolchain — `cargo test` runs here as everywhere in the core.
 //!
-//! **Kein Netz.** Blitz holt Bilder, Stylesheets und Schriften über einen
-//! `NetProvider`. Der hier eingesetzte kennt kein Netz: Er beantwortet eine
-//! Anfrage nur aus den Bytes, die die Oberfläche ihm mitgibt (`cid:`-Bilder
-//! aus der Mail, fremde Bilder erst nach Zustimmung), und merkt sich alles
-//! andere als „fehlend". So kann auch ein vergessener Riegel in der
-//! Oberfläche nichts nach draussen verraten: Der Weg existiert nicht.
+//! **No network.** Blitz fetches images, stylesheets and fonts through a
+//! `NetProvider`. The one used here knows no network: it answers a
+//! request only from the bytes the UI hands it (`cid:` images
+//! from the mail, remote images only after consent), and records everything
+//! else as "missing". So even a forgotten guard in the
+//! UI cannot leak anything to the outside: the path does not exist.
 //!
-//! **Kein Skript, keine Formulare.** Blitz hat keine Skript-Laufzeit, und
-//! Ereignisse aus der Oberfläche gehen nie in das Dokument — ein Klick wird
-//! hier nur gegen das Layout geprüft (`verweis_bei`) und als Ziel
-//! zurückgegeben. Ein Formular kann deshalb nichts absenden. Bereinigt wird
-//! das HTML trotzdem vorher im Kern; diese Crate sieht nur bereinigtes HTML.
+//! **No script, no forms.** Blitz has no script runtime, and
+//! events from the UI never go into the document — a click is
+//! only checked against the layout here (`link_at`) and returned as a
+//! target. So a form cannot submit anything. The HTML is still
+//! sanitised beforehand in the core; this crate only sees sanitised HTML.
 
-mod auswahl;
+mod default_font;
 mod hinting;
-mod vorgabeschrift;
+mod selection;
 
-pub use vorgabeschrift::{Gattung, Vorgabeschrift};
-mod zeilenhoehe;
+pub use default_font::{DefaultFont, GenericFamily};
+mod line_height;
 
-pub use auswahl::{Auswahlschritt, Ort, Verweis};
-/// Worauf die Oberfläche bei jeder Anfrage an den [`Zeichner`] wartet.
-pub use futures_channel::oneshot::Receiver as Empfang;
+/// What the UI waits on for every request to the [`Renderer`].
+pub use futures_channel::oneshot::Receiver as Pending;
+pub use selection::{HitTarget, Link, SelectionStep};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
@@ -48,1067 +48,1019 @@ use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use style::values::computed::Display;
 
-/// Höhe einer Kachel in Bildpunkten. Ein langer Newsletter ist schnell
-/// 10 000 Punkte hoch; als EIN Bild sprengte er die Texturgrenze der
-/// Grafikkarte (oft 8192 oder 16384) und die `u16`-Grenze von `vello_cpu`.
-pub const KACHELHOEHE: u32 = 1024;
+/// Height of a tile in pixels. A long newsletter is easily
+/// 10 000 pixels tall; as ONE image it would blow the texture limit of the
+/// graphics card (often 8192 or 16384) and the `u16` limit of `vello_cpu`.
+pub const TILE_HEIGHT: u32 = 1024;
 
-/// Mehr zeichnen wir nicht. Was darüber hinausgeht, ist keine Mail mehr,
-/// sondern ein Angriff auf den Speicher.
-pub const HOECHSTE_HOEHE: u32 = 60_000;
+/// We paint no more than this. Anything beyond it is no longer a mail,
+/// but an attack on memory.
+pub const MAX_HEIGHT: u32 = 60_000;
 
-/// Abstand der Mail zum Rand der Lesespalte, ringsum, in logischen Punkten —
-/// wie der Webmailer (`p-4` um den Rahmen der Mail). Ohne ihn klebt die
-/// Mail oben und links an der Kante der Spalte.
-pub const RAND: f32 = 16.0;
+/// Margin between the mail and the edge of the reading column, all round, in logical points —
+/// like the webmailer (`p-4` around the mail's frame). Without it the
+/// mail sticks to the top and left edge of the column.
+pub const MARGIN: f32 = 16.0;
 
-/// Was die Oberfläche zum Zeichnen mitgibt.
+/// What the UI passes in for painting.
 #[derive(Clone)]
-pub struct Auftrag {
-    /// Bereinigtes HTML aus dem Kern.
+pub struct RenderRequest {
+    /// Sanitised HTML from the core.
     pub html: Arc<str>,
-    /// Breite der Spalte in logischen Punkten.
-    pub breite: f32,
-    /// Bildschirm-Skalierung (1.0, 1.5, 2.0 …).
-    pub skala: f32,
-    /// Bilder, die gezeigt werden DÜRFEN, nach ihrer Adresse im HTML
-    /// (`cid:logo@x` oder `https://…`). Alles andere bleibt leer.
-    pub bilder: HashMap<String, Arc<Vec<u8>>>,
-    /// Die Oberfläche ist dunkel. Gezeichnet wird trotzdem nur dann dunkel,
-    /// wenn die Mail selbst eine dunkle Fassung mitbringt
-    /// ([`kuendigt_dunkel_an`]); sonst bleibt sie hell, auf ihrem eigenen
-    /// weissen Papier — so, wie sie geschrieben wurde.
-    pub dunkel: bool,
-    /// Abstand ringsum in logischen Punkten ([`RAND`] in der Leseansicht,
-    /// 0 für eine Vorschau, die selbst einen Rahmen hat). Der Grund der
-    /// Mail reicht trotzdem bis an die Kanten; nur ihr Inhalt rückt ein.
-    /// Passt die Mail mit dem vollen Abstand nicht in die Spalte, wird er
-    /// links und rechts kleiner, bis sie passt ([`Seite::rand_einpassen`]) — ein Abstand soll
-    /// nie der Grund für waagerechtes Rollen sein.
-    pub rand: f32,
-    /// Die Schrift für Mails, die keine nennen (Einstellung, #11585).
-    pub vorgabeschrift: Vorgabeschrift,
+    /// Width of the column in logical points.
+    pub width: f32,
+    /// Screen scaling (1.0, 1.5, 2.0 …).
+    pub scale: f32,
+    /// Images that MAY be shown, by their address in the HTML
+    /// (`cid:logo@x` or `https://…`). Everything else stays empty.
+    pub images: HashMap<String, Arc<Vec<u8>>>,
+    /// The UI is dark. Still, painting is only dark
+    /// if the mail itself brings a dark version
+    /// ([`announces_dark`]); otherwise it stays light, on its own
+    /// white paper — the way it was written.
+    pub dark: bool,
+    /// Margin all round in logical points ([`MARGIN`] in the reading view,
+    /// 0 for a preview that has a frame of its own). The mail's
+    /// background still reaches the edges; only its content is indented.
+    /// If the mail does not fit into the column with the full margin, it gets
+    /// smaller on the left and right until it fits ([`Page::fit_margin`]) — a margin should
+    /// never be the reason for horizontal scrolling.
+    pub margin: f32,
+    /// The font for mails that name none (setting, #11585).
+    pub default_font: DefaultFont,
 }
 
-/// Ein Streifen fertiger Pixel.
+/// A strip of finished pixels.
 #[derive(Clone)]
-pub struct Kachel {
-    /// Oberkante in Bildpunkten (nicht logisch).
-    pub oben: u32,
-    pub breite: u32,
-    pub hoehe: u32,
-    /// RGBA, 8 Bit je Kanal, deckend (der Grund ist gefüllt: weiss, oder
-    /// [`DUNKLER_GRUND`] in der dunklen Fassung).
+pub struct Tile {
+    /// Top edge in pixels (not logical).
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
+    /// RGBA, 8 bits per channel, opaque (the background is filled: white, or
+    /// [`DARK_BACKGROUND`] in the dark version).
     pub rgba: Vec<u8>,
 }
 
-/// Das Ergebnis: Pixel, Masse und was gefehlt hat.
+/// The result: pixels, dimensions and what was missing.
 #[derive(Clone)]
-pub struct Darstellung {
-    /// Logische Höhe des ganzen Dokuments.
-    pub hoehe: f32,
-    /// Logische Breite, für die gezeichnet wurde.
-    pub breite: f32,
-    pub skala: f32,
-    pub kacheln: Vec<Kachel>,
-    /// Adressen, die das Dokument laden wollte und nicht bekam — in der
-    /// Reihenfolge der Anfrage, ohne Doppelte. Daraus weiss die Oberfläche,
-    /// welche `cid:`-Bilder sie nachreichen kann und ob es fremde gibt.
-    pub fehlende: Vec<String>,
-    /// Wie lange Zerlegen (falls nötig), Layout und Rastern gedauert haben.
-    pub dauer: Duration,
-    /// In der dunklen Fassung der Mail gezeichnet. Falsch heisst: hell, auf
-    /// weissem Grund — auch wenn `Auftrag::dunkel` gesetzt war.
-    pub dunkel: bool,
+pub struct Rendering {
+    /// Logical height of the whole document.
+    pub height: f32,
+    /// Logical width it was painted for.
+    pub width: f32,
+    pub scale: f32,
+    pub tiles: Vec<Tile>,
+    /// Addresses the document wanted to load and did not get — in
+    /// request order, without duplicates. From this the UI knows
+    /// which `cid:` images it can supply later and whether there are remote ones.
+    pub missing: Vec<String>,
+    /// How long parsing (if needed), layout and rasterising took.
+    pub duration: Duration,
+    /// Painted in the mail's dark version. False means: light, on a
+    /// white background — even if `RenderRequest::dark` was set.
+    pub dark: bool,
 }
 
-/// Neu gerasterte Kacheln nach einer Änderung der Auswahl — nur die, in
-/// denen sich etwas geändert haben kann. Die Oberfläche ersetzt ihre
-/// Kacheln mit derselben Oberkante.
+/// Tiles rasterised again after a change of the selection — only those
+/// in which something may have changed. The UI replaces its
+/// tiles with the same top edge.
 #[derive(Clone)]
-pub struct Auffrischung {
-    pub skala: f32,
-    pub kacheln: Vec<Kachel>,
-    /// Danach ist Text markiert.
-    pub auswahl: bool,
+pub struct Refresh {
+    pub scale: f32,
+    pub tiles: Vec<Tile>,
+    /// Text is selected afterwards.
+    pub selection: bool,
 }
 
-/// Der Grund der dunklen Fassung: der Hintergrund der dunklen Lesespalte.
-/// Eine Mail mit eigenen Dunkel-Regeln setzt meist eigene Flächen darüber;
-/// wo sie es nicht tut, soll sie nahtlos in der Spalte stehen.
-pub const DUNKLER_GRUND: [u8; 3] = [0x1b, 0x1c, 0x1f];
+/// The background of the dark version: the background of the dark reading column.
+/// A mail with its own dark rules usually puts its own surfaces on top;
+/// where it does not, it should sit seamlessly in the column.
+pub const DARK_BACKGROUND: [u8; 3] = [0x1b, 0x1c, 0x1f];
 
-/// Ob eine Mail selbst sagt, wie sie im Dunkeln aussieht: eine Regel
-/// `@media (prefers-color-scheme: dark)` oder eine Angabe `color-scheme`
-/// (CSS oder `<meta name="color-scheme">`), die `dark` enthält.
+/// Whether a mail itself says how it looks in the dark: a rule
+/// `@media (prefers-color-scheme: dark)` or a `color-scheme` declaration
+/// (CSS or `<meta name="color-scheme">`) that contains `dark`.
 ///
-/// Nur solche Mails werden dunkel gezeichnet. Alle anderen sind für Weiss
-/// geschrieben: Ihre Farben umzudrehen (Thunderbird, Outlook) macht aus
-/// dunkler Schrift auf eigener heller Fläche schnell dunkle Schrift auf
-/// dunkler Fläche, und Logos mit weissem Rand stehen als helle Kästen da.
-/// Sie bleiben deshalb hell, wie Apple Mail es tut.
+/// Only such mails are painted dark. All others are written for white:
+/// inverting their colours (Thunderbird, Outlook) quickly turns
+/// dark text on its own light surface into dark text on a
+/// dark surface, and logos with a white border stand there as light boxes.
+/// So they stay light, as Apple Mail does it.
 ///
-/// Gesucht wird im rohen HTML, ohne Leerraum und klein geschrieben: Ein
-/// Fund in einem Kommentar zählt mit. Das ist gewollt einfach — das
-/// Schlimmste, was er anrichtet, ist eine Mail, die im Dunkeln mit Blitz'
-/// Vorgaben statt auf Papier steht.
-pub fn kuendigt_dunkel_an(html: &str) -> bool {
-    let flach: String = html
+/// The search runs on the raw HTML, without whitespace and lower-cased: a
+/// match inside a comment counts too. That is deliberately simple — the
+/// worst it causes is a mail that sits on Blitz's defaults in the dark
+/// instead of on paper.
+pub fn announces_dark(html: &str) -> bool {
+    let flat: String = html
         .chars()
-        .filter(|zeichen| !zeichen.is_whitespace())
+        .filter(|character| !character.is_whitespace())
         .flat_map(char::to_lowercase)
         .collect();
-    flach
-        .match_indices("color-scheme")
-        .any(|(stelle, treffer)| {
-            // Bis zum Ende der Angabe: `;`, `}`, `)` oder `>`. `)` beendet die
-            // Media-Query, `"` NICHT — bei `<meta … content="light dark">`
-            // steht der Wert erst nach dem nächsten Anführungszeichen.
-            flach[stelle + treffer.len()..]
-                .split([';', '}', ')', '>'])
-                .next()
-                .is_some_and(|wert| wert.len() <= 80 && wert.contains("dark"))
-        })
+    flat.match_indices("color-scheme").any(|(pos, hit)| {
+        // Up to the end of the declaration: `;`, `}`, `)` or `>`. `)` ends the
+        // media query, `"` does NOT — with `<meta … content="light dark">`
+        // the value only comes after the next quotation mark.
+        flat[pos + hit.len()..]
+            .split([';', '}', ')', '>'])
+            .next()
+            .is_some_and(|value| value.len() <= 80 && value.contains("dark"))
+    })
 }
 
-/// Der Zeichner läuft auf einem **eigenen Faden** und behält die Dokumente.
+/// The renderer runs on a **thread of its own** and keeps the documents.
 ///
-/// Zwei Gründe: Blitz' Dokument ist nicht `Send` (es hält `Rc`-artige
-/// Anbieter), kann also nicht zwischen Oberfläche und Hintergrund wandern.
-/// Und ein Klick auf einen Verweis braucht das gelayoutete Dokument — der
-/// Treffertest von Blitz kennt jede Textzeile, auch die zweite Zeile eines
-/// umbrochenen Verweises. Eine Breitenänderung legt das vorhandene Dokument
-/// nur neu aus, statt es neu zu zerlegen.
+/// Two reasons: Blitz's document is not `Send` (it holds `Rc`-like
+/// providers), so it cannot move between UI and background.
+/// And a click on a link needs the laid-out document — Blitz's
+/// hit test knows every line of text, including the second line of a
+/// wrapped link. A width change only lays out the existing document
+/// again instead of parsing it again.
 #[derive(Clone)]
-pub struct Zeichner {
-    befehle: mpsc::Sender<Befehl>,
+pub struct Renderer {
+    commands: mpsc::Sender<Command>,
 }
 
-enum Befehl {
-    Zeichnen {
-        schluessel: String,
-        auftrag: Auftrag,
-        antwort: oneshot::Sender<Darstellung>,
+enum Command {
+    Paint {
+        key: String,
+        request: RenderRequest,
+        reply: oneshot::Sender<Rendering>,
     },
-    VerweisBei {
-        schluessel: String,
+    LinkAt {
+        key: String,
         x: f32,
         y: f32,
-        antwort: oneshot::Sender<Option<Verweis>>,
+        reply: oneshot::Sender<Option<Link>>,
     },
-    Ort {
-        schluessel: String,
+    HitTarget {
+        key: String,
         x: f32,
         y: f32,
-        antwort: oneshot::Sender<Ort>,
+        reply: oneshot::Sender<HitTarget>,
     },
-    Auswaehlen {
-        schluessel: String,
-        schritt: Auswahlschritt,
-        antwort: oneshot::Sender<Option<Auffrischung>>,
+    Select {
+        key: String,
+        step: SelectionStep,
+        reply: oneshot::Sender<Option<Refresh>>,
     },
-    AuswahlText {
-        schluessel: String,
-        antwort: oneshot::Sender<Option<String>>,
+    SelectionText {
+        key: String,
+        reply: oneshot::Sender<Option<String>>,
     },
-    Vergessen {
-        schluessel: String,
+    Forget {
+        key: String,
     },
 }
 
-/// So viele Dokumente bleiben gelayoutet liegen. Ein Gespräch hat selten
-/// mehr offene HTML-Nachrichten; was darüber geht, wird neu zerlegt.
-const VORRAT: usize = 16;
+/// This many documents stay laid out. A conversation rarely has
+/// more open HTML messages; anything beyond that is parsed again.
+const CACHE_SIZE: usize = 16;
 
-impl Zeichner {
-    pub fn starten() -> Self {
-        let (befehle, eingang) = mpsc::channel();
+impl Renderer {
+    pub fn spawn() -> Self {
+        let (commands, receiver) = mpsc::channel();
         std::thread::Builder::new()
             .name("mail-html".to_owned())
-            .spawn(move || arbeiten(eingang))
-            .expect("Faden für die Mailansicht");
-        Self { befehle }
+            .spawn(move || run_worker(receiver))
+            .expect("thread for the mail view");
+        Self { commands }
     }
 
-    /// Zeichnet eine Nachricht. `schluessel` ist die Nachrichtenkennung;
-    /// unter ihr bleibt das Dokument für Treffer und neue Breiten liegen.
+    /// Paints a message. `key` is the message id;
+    /// the document stays under it for hits and new widths.
     ///
-    /// Kommen mehrere Aufträge für denselben Schlüssel schneller, als
-    /// gezeichnet wird (Fenster wird gezogen), zählt nur der letzte; die
-    /// Antwort der übersprungenen bricht ab (`Canceled`).
-    pub fn zeichnen(&self, schluessel: String, auftrag: Auftrag) -> oneshot::Receiver<Darstellung> {
-        let (antwort, empfang) = oneshot::channel();
-        let _ = self.befehle.send(Befehl::Zeichnen {
-            schluessel,
-            auftrag,
-            antwort,
+    /// If several requests for the same key arrive faster than
+    /// they are painted (window being dragged), only the last counts; the
+    /// reply of the skipped ones is cancelled (`Canceled`).
+    pub fn paint(&self, key: String, request: RenderRequest) -> oneshot::Receiver<Rendering> {
+        let (reply, pending) = oneshot::channel();
+        let _ = self.commands.send(Command::Paint {
+            key,
+            request,
+            reply,
         });
-        empfang
+        pending
     }
 
-    /// Das Ziel eines Verweises an einer Stelle (logische Punkte, bezogen
-    /// auf die linke obere Ecke der Darstellung) — oder nichts.
-    pub fn verweis_bei(
-        &self,
-        schluessel: String,
-        x: f32,
-        y: f32,
-    ) -> oneshot::Receiver<Option<Verweis>> {
-        let (antwort, empfang) = oneshot::channel();
-        let _ = self.befehle.send(Befehl::VerweisBei {
-            schluessel,
-            x,
-            y,
-            antwort,
-        });
-        empfang
+    /// The target of a link at a position (logical points, relative
+    /// to the top left corner of the rendering) — or nothing.
+    pub fn link_at(&self, key: String, x: f32, y: f32) -> oneshot::Receiver<Option<Link>> {
+        let (reply, pending) = oneshot::channel();
+        let _ = self.commands.send(Command::LinkAt { key, x, y, reply });
+        pending
     }
 
-    /// Was unter dem Mauszeiger liegt. Kommen Anfragen schneller, als der
-    /// Faden sie abarbeitet, gilt nur die letzte; die übrigen brechen ab.
-    pub fn ort(&self, schluessel: String, x: f32, y: f32) -> oneshot::Receiver<Ort> {
-        let (antwort, empfang) = oneshot::channel();
-        let _ = self.befehle.send(Befehl::Ort {
-            schluessel,
-            x,
-            y,
-            antwort,
-        });
-        empfang
+    /// What lies under the mouse pointer. If requests arrive faster than the
+    /// thread works through them, only the last counts; the others are cancelled.
+    pub fn hit_target(&self, key: String, x: f32, y: f32) -> oneshot::Receiver<HitTarget> {
+        let (reply, pending) = oneshot::channel();
+        let _ = self.commands.send(Command::HitTarget { key, x, y, reply });
+        pending
     }
 
-    /// Markieren mit der Maus. Die Antwort trägt die Kacheln, die neu
-    /// gerastert wurden (nichts, wenn das Dokument nicht da ist). Beim
-    /// Ziehen zählt nur der letzte von mehreren wartenden Schritten.
-    pub fn auswaehlen(
-        &self,
-        schluessel: String,
-        schritt: Auswahlschritt,
-    ) -> oneshot::Receiver<Option<Auffrischung>> {
-        let (antwort, empfang) = oneshot::channel();
-        let _ = self.befehle.send(Befehl::Auswaehlen {
-            schluessel,
-            schritt,
-            antwort,
-        });
-        empfang
+    /// Selecting with the mouse. The reply carries the tiles that were
+    /// rasterised again (nothing if the document is not there). While
+    /// dragging, only the last of several waiting steps counts.
+    pub fn select(&self, key: String, step: SelectionStep) -> oneshot::Receiver<Option<Refresh>> {
+        let (reply, pending) = oneshot::channel();
+        let _ = self.commands.send(Command::Select { key, step, reply });
+        pending
     }
 
-    /// Der markierte Text, Absätze auf eigenen Zeilen.
-    pub fn auswahl_text(&self, schluessel: String) -> oneshot::Receiver<Option<String>> {
-        let (antwort, empfang) = oneshot::channel();
-        let _ = self.befehle.send(Befehl::AuswahlText {
-            schluessel,
-            antwort,
-        });
-        empfang
+    /// The selected text, paragraphs on lines of their own.
+    pub fn selection_text(&self, key: String) -> oneshot::Receiver<Option<String>> {
+        let (reply, pending) = oneshot::channel();
+        let _ = self.commands.send(Command::SelectionText { key, reply });
+        pending
     }
 
-    /// Das Dokument freigeben, etwa wenn das Gespräch geschlossen wird.
-    pub fn vergessen(&self, schluessel: String) {
-        let _ = self.befehle.send(Befehl::Vergessen { schluessel });
+    /// Release the document, e.g. when the conversation is closed.
+    pub fn forget(&self, key: String) {
+        let _ = self.commands.send(Command::Forget { key });
     }
 }
 
-fn arbeiten(eingang: mpsc::Receiver<Befehl>) {
-    let mut seiten: HashMap<String, Seite> = HashMap::new();
-    let mut zaehler: u64 = 0;
-    while let Ok(erster) = eingang.recv() {
-        // Alles abholen, was inzwischen wartet, und überholte Aufträge
-        // fallen lassen: Beim Ziehen am Fenster kommen Dutzende Breiten
-        // hintereinander, gezeichnet werden muss nur die letzte.
-        let mut stapel = vec![erster];
-        while let Ok(weiterer) = eingang.try_recv() {
-            stapel.push(weiterer);
+fn run_worker(receiver: mpsc::Receiver<Command>) {
+    let mut pages: HashMap<String, Page> = HashMap::new();
+    let mut counter: u64 = 0;
+    while let Ok(first_command) = receiver.recv() {
+        // Fetch everything that is waiting by now, and drop superseded
+        // requests: dragging the window sends dozens of widths
+        // in a row; only the last one has to be painted.
+        let mut batch = vec![first_command];
+        while let Ok(next_command) = receiver.try_recv() {
+            batch.push(next_command);
         }
-        // Je Art und Schlüssel die letzte Stelle: Zeichnen, Mauszeiger-Ort
-        // und Ziehen der Auswahl überholen sich selbst.
-        let mut letzter_auftrag: HashMap<(u8, String), usize> = HashMap::new();
-        for (stelle, befehl) in stapel.iter().enumerate() {
-            if let Some(art) = befehl.ueberholbar() {
-                letzter_auftrag.insert(art, stelle);
+        // Per kind and key the last position: painting, mouse pointer position
+        // and dragging the selection supersede themselves.
+        let mut latest_index: HashMap<(u8, String), usize> = HashMap::new();
+        for (pos, command) in batch.iter().enumerate() {
+            if let Some(slot) = command.supersede_key() {
+                latest_index.insert(slot, pos);
             }
         }
-        let ueberholt = |befehl: &Befehl, stelle: usize| {
-            befehl
-                .ueberholbar()
-                .is_some_and(|art| letzter_auftrag.get(&art) != Some(&stelle))
+        let superseded = |command: &Command, pos: usize| {
+            command
+                .supersede_key()
+                .is_some_and(|slot| latest_index.get(&slot) != Some(&pos))
         };
-        for (stelle, befehl) in stapel.into_iter().enumerate() {
-            if ueberholt(&befehl, stelle) {
+        for (pos, command) in batch.into_iter().enumerate() {
+            if superseded(&command, pos) {
                 continue;
             }
-            match befehl {
-                Befehl::Zeichnen {
-                    schluessel,
-                    auftrag,
-                    antwort,
+            match command {
+                Command::Paint {
+                    key,
+                    request,
+                    reply,
                 } => {
-                    if antwort.is_canceled() {
+                    if reply.is_canceled() {
                         continue;
                     }
-                    zaehler += 1;
-                    let beginn = Instant::now();
-                    let seite = match seiten.remove(&schluessel) {
-                        Some(seite) if seite.passt(&auftrag) => seite,
-                        _ => Seite::neu(&auftrag),
+                    counter += 1;
+                    let started = Instant::now();
+                    let page = match pages.remove(&key) {
+                        Some(page) if page.fits(&request) => page,
+                        _ => Page::new(&request),
                     };
-                    let mut seite = seite;
-                    seite.zuletzt = zaehler;
-                    let mut darstellung = seite.darstellen(&auftrag);
-                    darstellung.dauer = beginn.elapsed();
-                    seiten.insert(schluessel, seite);
-                    if seiten.len() > VORRAT
-                        && let Some(aeltester) = seiten
+                    let mut page = page;
+                    page.last_used = counter;
+                    let mut rendering = page.render(&request);
+                    rendering.duration = started.elapsed();
+                    pages.insert(key, page);
+                    if pages.len() > CACHE_SIZE
+                        && let Some(oldest) = pages
                             .iter()
-                            .min_by_key(|(_, seite)| seite.zuletzt)
-                            .map(|(schluessel, _)| schluessel.clone())
+                            .min_by_key(|(_, page)| page.last_used)
+                            .map(|(key, _)| key.clone())
                     {
-                        seiten.remove(&aeltester);
+                        pages.remove(&oldest);
                     }
-                    let _ = antwort.send(darstellung);
+                    let _ = reply.send(rendering);
                 }
-                Befehl::VerweisBei {
-                    schluessel,
-                    x,
-                    y,
-                    antwort,
-                } => {
-                    let ziel = seiten
-                        .get(&schluessel)
-                        .and_then(|seite| auswahl::verweis_bei(&seite.dokument, x, y));
-                    let _ = antwort.send(ziel);
+                Command::LinkAt { key, x, y, reply } => {
+                    let target = pages
+                        .get(&key)
+                        .and_then(|page| selection::link_at(&page.document, x, y));
+                    let _ = reply.send(target);
                 }
-                Befehl::Ort {
-                    schluessel,
-                    x,
-                    y,
-                    antwort,
-                } => {
-                    let ort = seiten
-                        .get(&schluessel)
-                        .map(|seite| auswahl::ort(&seite.dokument, x, y))
+                Command::HitTarget { key, x, y, reply } => {
+                    let hit_target = pages
+                        .get(&key)
+                        .map(|page| selection::hit_target(&page.document, x, y))
                         .unwrap_or_default();
-                    let _ = antwort.send(ort);
+                    let _ = reply.send(hit_target);
                 }
-                Befehl::Auswaehlen {
-                    schluessel,
-                    schritt,
-                    antwort,
-                } => {
-                    let auffrischung = seiten
-                        .get_mut(&schluessel)
-                        .map(|seite| seite.auswaehlen(schritt));
-                    let _ = antwort.send(auffrischung);
+                Command::Select { key, step, reply } => {
+                    let refresh = pages.get_mut(&key).map(|page| page.select(step));
+                    let _ = reply.send(refresh);
                 }
-                Befehl::AuswahlText {
-                    schluessel,
-                    antwort,
-                } => {
-                    let text = seiten
-                        .get(&schluessel)
-                        .and_then(|seite| auswahl::text(&seite.dokument));
-                    let _ = antwort.send(text);
+                Command::SelectionText { key, reply } => {
+                    let text = pages
+                        .get(&key)
+                        .and_then(|page| selection::text(&page.document));
+                    let _ = reply.send(text);
                 }
-                Befehl::Vergessen { schluessel } => {
-                    seiten.remove(&schluessel);
+                Command::Forget { key } => {
+                    pages.remove(&key);
                 }
             }
         }
     }
 }
 
-impl Befehl {
-    /// Art und Schlüssel eines Befehls, der von einem späteren gleicher Art
-    /// überholt wird. Ein übersprungener bricht seine Antwort ab.
-    fn ueberholbar(&self) -> Option<(u8, String)> {
+impl Command {
+    /// Kind and key of a command that is superseded by a later one of the same
+    /// kind. A skipped one cancels its reply.
+    fn supersede_key(&self) -> Option<(u8, String)> {
         match self {
-            Befehl::Zeichnen { schluessel, .. } => Some((0, schluessel.clone())),
-            Befehl::Ort { schluessel, .. } => Some((1, schluessel.clone())),
-            Befehl::Auswaehlen {
-                schluessel,
-                schritt: Auswahlschritt::Erweitern { .. },
+            Command::Paint { key, .. } => Some((0, key.clone())),
+            Command::HitTarget { key, .. } => Some((1, key.clone())),
+            Command::Select {
+                key,
+                step: SelectionStep::Extend { .. },
                 ..
-            } => Some((2, schluessel.clone())),
+            } => Some((2, key.clone())),
             _ => None,
         }
     }
 }
 
-/// Der Abstand, mit dem eine [`Seite`] gebaut wird: oben und unten der
-/// gewünschte, links und rechts der eingepasste ([`Seite::rand_einpassen`]).
+/// The margin a [`Page`] is built with: at top and bottom the
+/// requested one, left and right the fitted one ([`Page::fit_margin`]).
 #[derive(Clone, Copy)]
-struct Abstand {
-    gewuenscht: f32,
-    seitlich: f32,
+struct Margins {
+    requested: f32,
+    sides: f32,
 }
 
-/// Was die Oberfläche für eine Seite wünscht ([`Auftrag::dunkel`],
-/// [`Auftrag::vorgabeschrift`]).
-struct Wunsch {
-    dunkel: bool,
-    vorgabeschrift: Vorgabeschrift,
-    /// Ohne das Blatt [`umbruch`]: Ein Wort bricht dann nur, wo ein Browser
-    /// es bräche. Nur zum Messen ([`Seite::mindestbreiten`]).
-    ganze_woerter: bool,
+/// What the UI wants for a page ([`RenderRequest::dark`],
+/// [`RenderRequest::default_font`]).
+struct Preferences {
+    dark: bool,
+    default_font: DefaultFont,
+    /// Without the sheet [`wrapping`]: a word then only breaks where a browser
+    /// would break it. Only for measuring ([`Page::min_widths`]).
+    whole_words: bool,
 }
 
-/// Ein zerlegtes, gelayoutetes Dokument samt dem, woraus es entstand.
-struct Seite {
-    dokument: BaseDocument,
+/// A parsed, laid-out document together with what it was made from.
+struct Page {
+    document: BaseDocument,
     html: Arc<str>,
-    bilder: HashMap<String, Arc<Vec<u8>>>,
-    breite_px: u32,
-    skala: f32,
-    /// In der dunklen Fassung gebaut (Wunsch der Oberfläche UND Angebot
-    /// der Mail).
-    dunkel: bool,
-    /// Was die Oberfläche wollte — ändert es sich, wird neu gebaut.
-    dunkel_gewuenscht: bool,
-    /// Der Abstand links und rechts, mit dem gebaut wurde: der gewünschte,
-    /// oder weniger, wenn die Mail sonst nicht in die Spalte passt. Oben
-    /// und unten gilt immer der gewünschte.
-    rand: f32,
-    /// Was die Oberfläche wollte ([`Auftrag::rand`]).
-    rand_gewuenscht: f32,
-    /// Die Schrift für Mails ohne Schriftangabe ([`Auftrag::vorgabeschrift`]).
-    vorgabeschrift: Vorgabeschrift,
-    fehlende: Vec<String>,
-    /// Höhe der letzten Darstellung in Bildpunkten (0: noch keine).
-    hoehe_px: u32,
-    /// Breite der letzten Darstellung in Bildpunkten: die Spalte, oder mehr,
-    /// wenn die Mail breiter ist (0: noch keine).
-    zeichen_px: u32,
-    zuletzt: u64,
-    /// Was die Prüfungen (`tabellen_pruefen`, `hoehen_pruefen`,
-    /// `breiten_pruefen`) haben markieren lassen. Ein markiertes Dokument
-    /// taugt nicht zum Prüfen (die Markierung überdeckt, was die Mail
-    /// will), deshalb wird es bei neuer Breite frisch gebaut.
-    markiert: Vec<Markierung>,
+    images: HashMap<String, Arc<Vec<u8>>>,
+    width_px: u32,
+    scale: f32,
+    /// Built in the dark version (wish of the UI AND offer
+    /// of the mail).
+    dark: bool,
+    /// What the UI wanted — if it changes, the page is rebuilt.
+    requested_dark: bool,
+    /// The margin left and right it was built with: the requested one,
+    /// or less if the mail would otherwise not fit into the column. At top
+    /// and bottom the requested one always applies.
+    margin: f32,
+    /// What the UI wanted ([`RenderRequest::margin`]).
+    requested_margin: f32,
+    /// The font for mails without a font declaration ([`RenderRequest::default_font`]).
+    default_font: DefaultFont,
+    missing: Vec<String>,
+    /// Height of the last rendering in pixels (0: none yet).
+    height_px: u32,
+    /// Width of the last rendering in pixels: the column, or more
+    /// if the mail is wider (0: none yet).
+    painted_px: u32,
+    last_used: u64,
+    /// What the checks (`check_tables`, `check_heights`,
+    /// `check_widths`) had marked. A marked document
+    /// is no good for checking (the marking overrides what the mail
+    /// wants), so it is built fresh at a new width.
+    marked: Vec<Mark>,
 }
 
-impl Seite {
-    fn neu(auftrag: &Auftrag) -> Self {
-        let skala = skala(auftrag.skala);
-        let rand = randbreite(auftrag.rand);
-        let mut seite = Self::bauen(
-            auftrag.html.clone(),
-            auftrag.bilder.clone(),
-            breite_px(auftrag.breite, skala),
-            skala,
-            Wunsch {
-                dunkel: auftrag.dunkel,
-                vorgabeschrift: auftrag.vorgabeschrift.clone(),
-                ganze_woerter: false,
+impl Page {
+    fn new(request: &RenderRequest) -> Self {
+        let scale = scale(request.scale);
+        let margin = margin_width(request.margin);
+        let mut page = Self::build(
+            request.html.clone(),
+            request.images.clone(),
+            width_px(request.width, scale),
+            scale,
+            Preferences {
+                dark: request.dark,
+                default_font: request.default_font.clone(),
+                whole_words: false,
             },
             Vec::new(),
-            Abstand {
-                gewuenscht: rand,
-                seitlich: rand,
+            Margins {
+                requested: margin,
+                sides: margin,
             },
         );
-        seite.retten();
-        seite.rand_einpassen();
-        seite
+        page.rescue();
+        page.fit_margin();
+        page
     }
 
-    /// Dasselbe Dokument frisch gebaut und geprüft, mit anderem Abstand.
-    fn mit_rand(&self, rand: f32) -> Self {
-        let mut neu = Self::bauen(
+    /// The same document built fresh and checked, with a different margin.
+    fn with_margin(&self, margin: f32) -> Self {
+        let mut new = Self::build(
             self.html.clone(),
-            self.bilder.clone(),
-            self.breite_px,
-            self.skala,
-            self.wunsch(),
+            self.images.clone(),
+            self.width_px,
+            self.scale,
+            self.wanted(),
             Vec::new(),
-            Abstand {
-                gewuenscht: self.rand_gewuenscht,
-                seitlich: rand,
+            Margins {
+                requested: self.requested_margin,
+                sides: margin,
             },
         );
-        neu.retten();
-        neu.zuletzt = self.zuletzt;
-        neu
+        new.rescue();
+        new.last_used = self.last_used;
+        new
     }
 
-    /// Wie breit die Mail samt Abstand links UND rechts ist. Das
-    /// `scroll_width` der Wurzel taugt dafür nicht allein: Es ist nie kleiner
-    /// als die Spalte und zählt den rechten Innenabstand nicht mit — eine
-    /// Mail, die in ihn hineinragt, stünde rechts an der Kante. Deshalb die
-    /// rechte Kante der Kinder (`body`) und der rechte Abstand dazu.
-    fn noetige_breite(&self) -> f32 {
-        let wurzel = self.dokument.root_element();
-        let kinder = wurzel
+    /// How wide the mail is including the margin on the left AND right. The
+    /// `scroll_width` of the root is not enough on its own: it is never smaller
+    /// than the column and does not count the right padding — a
+    /// mail that reaches into it would sit at the right edge. Hence the
+    /// right edge of the children (`body`) plus the right margin.
+    fn required_width(&self) -> f32 {
+        let root = self.document.root_element();
+        let children = root
             .children
             .iter()
-            .filter_map(|&kind| self.dokument.get_node(kind))
-            .filter(|kind| kind.is_element())
-            .map(|kind| kind.absolute_position(0.0, 0.0).x + kind.scroll_width())
+            .filter_map(|&child| self.document.get_node(child))
+            .filter(|child| child.is_element())
+            .map(|child| child.absolute_position(0.0, 0.0).x + child.scroll_width())
             .fold(0.0, f32::max);
-        (kinder + self.rand).max(wurzel.scroll_width())
+        (children + self.margin).max(root.scroll_width())
     }
 
-    /// Breiter als die Spalte (ein Punkt Spielraum wie [`zeichenbreite`]).
-    fn zu_breit(&self) -> bool {
-        self.noetige_breite() > self.breite_px as f32 / self.skala + 1.0
+    /// Wider than the column (one point of slack like [`paint_width`]).
+    fn too_wide(&self) -> bool {
+        self.required_width() > self.width_px as f32 / self.scale + 1.0
     }
 
-    /// Den Abstand so wählen, dass er kein waagerechtes Rollen erzeugt.
+    /// Choose the margin so that it causes no horizontal scrolling.
     ///
-    /// Eine Mail mit fester Breite (600 Punkte) in einer Spalte von 610
-    /// passte ohne Abstand hinein; mit 16 links und rechts nicht mehr. Dann
-    /// gilt seitlich der Abstand, der noch Platz hat. Passt sie auch ohne
-    /// nicht, bleibt es dort bei 0: Gerollt wird dann wie vorher, nur nicht
-    /// wegen des Abstands.
+    /// A mail with a fixed width (600 points) in a column of 610
+    /// fitted without a margin; with 16 left and right it no longer does. Then
+    /// the sides get the margin that still has room. If it does not fit even
+    /// without one, it stays at 0 there: scrolling then happens as before, just not
+    /// because of the margin.
     ///
-    /// Der Abstand steht in einem UA-Blatt; ändern heisst neu bauen. Das
-    /// trifft nur Mails, die knapp nicht passen.
-    fn rand_einpassen(&mut self) {
-        if self.rand != self.rand_gewuenscht {
-            *self = self.mit_rand(self.rand_gewuenscht);
+    /// The margin lives in a UA sheet; changing it means rebuilding. That
+    /// only affects mails that narrowly do not fit.
+    fn fit_margin(&mut self) {
+        if self.margin != self.requested_margin {
+            *self = self.with_margin(self.requested_margin);
         }
-        if self.rand == 0.0 || !self.zu_breit() {
+        if self.margin == 0.0 || !self.too_wide() {
             return;
         }
-        // Um so viel ist die Mail mit vollem Abstand zu breit; links und
-        // rechts je die Hälfte weniger.
-        let spalte = self.breite_px as f32 / self.skala;
-        let ueber = self.noetige_breite() - spalte;
-        let ohne = self.mit_rand(0.0);
-        if ohne.zu_breit() {
-            *self = ohne;
+        // The mail is this much too wide with the full margin; left and
+        // right each get half of it less.
+        let column = self.width_px as f32 / self.scale;
+        let excess = self.required_width() - column;
+        let without_margin = self.with_margin(0.0);
+        if without_margin.too_wide() {
+            *self = without_margin;
             return;
         }
-        let rand = (self.rand - (ueber / 2.0).ceil()).clamp(0.0, self.rand_gewuenscht);
-        if rand < 1.0 {
-            *self = ohne;
+        let margin = (self.margin - (excess / 2.0).ceil()).clamp(0.0, self.requested_margin);
+        if margin < 1.0 {
+            *self = without_margin;
             return;
         }
-        let mit = self.mit_rand(rand);
-        *self = if mit.zu_breit() { ohne } else { mit };
+        let with = self.with_margin(margin);
+        *self = if with.too_wide() {
+            without_margin
+        } else {
+            with
+        };
     }
 
-    /// Ein frisches Dokument, auf Wunsch schon VOR dem ersten Layout
-    /// markiert. Vorher, weil Blitz eine Tabelle, die einmal als Tabelle
-    /// ausgelegt ist, nicht sauber in Blöcke umbaut (im Debug-Bau prüft es
-    /// das selbst: „layout_parent … does not point at its layout container“).
-    fn bauen(
+    /// A fresh document, if requested already marked BEFORE the first
+    /// layout. Before, because Blitz does not cleanly turn a table that has
+    /// been laid out as a table into blocks (in a debug build it checks
+    /// this itself: "layout_parent … does not point at its layout container").
+    fn build(
         html: Arc<str>,
-        bilder: HashMap<String, Arc<Vec<u8>>>,
-        breite_px: u32,
-        skala: f32,
-        wunsch: Wunsch,
-        markiert: Vec<Markierung>,
-        abstand: Abstand,
+        images: HashMap<String, Arc<Vec<u8>>>,
+        width_px: u32,
+        scale: f32,
+        wanted: Preferences,
+        marked: Vec<Mark>,
+        margins: Margins,
     ) -> Self {
-        let Wunsch {
-            dunkel: dunkel_gewuenscht,
-            vorgabeschrift: vorgabe,
-            ganze_woerter,
-        } = wunsch;
-        let Abstand {
-            gewuenscht: rand_gewuenscht,
-            seitlich: rand,
-        } = abstand;
-        let dunkel = dunkel_gewuenscht && kuendigt_dunkel_an(&html);
-        let anbieter = Arc::new(OhneNetz::neu(&bilder));
-        let mut blaetter = vec![
+        let Preferences {
+            dark: requested_dark,
+            default_font: preset,
+            whole_words,
+        } = wanted;
+        let Margins {
+            requested: requested_margin,
+            sides: margin,
+        } = margins;
+        let dark = requested_dark && announces_dark(&html);
+        let provider = Arc::new(NoNetwork::new(&images));
+        let mut sheets = vec![
             UserAgentStylesheet::default_sheet(),
-            vorgabeschrift::blatt(&vorgabe),
-            tabellenhilfe().clone(),
-            ausrichtung().clone(),
-            dunkle_vorgaben().clone(),
-            linien().clone(),
+            default_font::sheet(&preset),
+            table_sheet().clone(),
+            alignment().clone(),
+            dark_defaults().clone(),
+            border_lines().clone(),
         ];
-        if !ganze_woerter {
-            blaetter.push(umbruch().clone());
+        if !whole_words {
+            sheets.push(wrapping().clone());
         }
-        if rand_gewuenscht > 0.0 {
-            blaetter.push(randblatt(rand_gewuenscht, rand));
+        if requested_margin > 0.0 {
+            sheets.push(margin_sheet(requested_margin, margin));
         }
-        let konfiguration = DocumentConfig {
+        let config = DocumentConfig {
             viewport: Some(Viewport::new(
-                breite_px,
-                KACHELHOEHE,
-                skala,
-                farbschema(dunkel),
+                width_px,
+                TILE_HEIGHT,
+                scale,
+                color_scheme(dark),
             )),
-            // Relative Adressen dürfen nirgendwohin auflösen, was es gibt.
+            // Relative addresses must not resolve to anywhere that exists.
             base_url: Some("about:blank".to_owned()),
-            net_provider: Some(anbieter.clone() as Arc<dyn NetProvider>),
-            font_ctx: Some(schriften()),
-            ua_stylesheets: blaetter,
+            net_provider: Some(provider.clone() as Arc<dyn NetProvider>),
+            font_ctx: Some(font_context()),
+            ua_stylesheets: sheets,
             ..DocumentConfig::default()
         };
 
-        let mut dokument = als_html_zerlegen(&html, konfiguration);
-        grundfarben_ausschreiben(&mut dokument);
-        platzhalter_markieren(&mut dokument, &bilder);
-        if !markiert.is_empty() {
-            let mut aenderung = dokument.mutate();
-            for (knoten, merkmal, wert) in &markiert {
-                aenderung.set_attribute(*knoten, merkmalname(merkmal), wert);
+        let mut document = parse_as_html(&html, config);
+        inline_background_colors(&mut document);
+        mark_placeholders(&mut document, &images);
+        if !marked.is_empty() {
+            let mut mutator = document.mutate();
+            for (node, attribute, value) in &marked {
+                mutator.set_attribute(*node, attr_name(attribute), value);
             }
         }
-        // Der Anbieter antwortet sofort; die Antworten liegen danach in der
-        // Warteschlange des Dokuments, und `resolve` arbeitet sie ab.
-        // Zeilenhöhen wie in Thunderbird: Dafür reichen die Stile (Schrift
-        // und Grösse je Element); das Layout danach rechnet schon damit.
-        dokument.resolve_stylist(0.0);
-        // Schrift wie in Thunderbird: Listen ohne Gattung enden serifenlos.
-        // Die Zeilenhöhe hängt an der Schrift, also vorher neu berechnen.
-        if vorgabeschrift::gattung_nachtragen(&mut dokument, &vorgabe) {
-            dokument.resolve_stylist(0.0);
+        // The provider answers immediately; the answers then sit in the
+        // document's queue, and `resolve` works through them.
+        // Line heights as in Thunderbird: the styles are enough for that (font
+        // and size per element); the layout afterwards already uses them.
+        document.resolve_stylist(0.0);
+        // Font as in Thunderbird: lists without a generic family end sans-serif.
+        // The line height depends on the font, so recompute before.
+        if default_font::fill_in_generic_family(&mut document, &preset) {
+            document.resolve_stylist(0.0);
         }
-        zeilenhoehe::wie_gecko_setzen(&mut dokument, skala);
-        dokument.resolve_at_time_origin();
+        line_height::set_like_gecko(&mut document, scale);
+        document.resolve_at_time_origin();
         Self {
-            dokument,
+            document,
             html,
-            bilder,
-            breite_px,
-            skala,
-            dunkel,
-            dunkel_gewuenscht,
-            rand,
-            rand_gewuenscht,
-            vorgabeschrift: vorgabe,
-            fehlende: anbieter.fehlende(),
-            hoehe_px: 0,
-            zeichen_px: 0,
-            zuletzt: 0,
-            markiert,
+            images,
+            width_px,
+            scale,
+            dark,
+            requested_dark,
+            margin,
+            requested_margin,
+            default_font: preset,
+            missing: provider.missing(),
+            height_px: 0,
+            painted_px: 0,
+            last_used: 0,
+            marked,
         }
     }
 
-    /// Was die Oberfläche wollte, für einen Neubau.
-    fn wunsch(&self) -> Wunsch {
-        Wunsch {
-            dunkel: self.dunkel_gewuenscht,
-            vorgabeschrift: self.vorgabeschrift.clone(),
-            ganze_woerter: false,
+    /// What the UI wanted, for a rebuild.
+    fn wanted(&self) -> Preferences {
+        Preferences {
+            dark: self.requested_dark,
+            default_font: self.default_font.clone(),
+            whole_words: false,
         }
     }
 
-    /// Dasselbe HTML mit denselben Bildern: dann reicht neu auslegen.
-    fn passt(&self, auftrag: &Auftrag) -> bool {
-        (Arc::ptr_eq(&self.html, &auftrag.html) || *self.html == *auftrag.html)
-            && bildschluessel(&self.bilder) == bildschluessel(&auftrag.bilder)
-            && self.dunkel_gewuenscht == auftrag.dunkel
-            && self.rand_gewuenscht == randbreite(auftrag.rand)
-            && self.vorgabeschrift == auftrag.vorgabeschrift
+    /// The same HTML with the same images: then laying out again is enough.
+    fn fits(&self, request: &RenderRequest) -> bool {
+        (Arc::ptr_eq(&self.html, &request.html) || *self.html == *request.html)
+            && image_keys(&self.images) == image_keys(&request.images)
+            && self.requested_dark == request.dark
+            && self.requested_margin == margin_width(request.margin)
+            && self.default_font == request.default_font
     }
 
-    /// Prüft das (unmarkierte) Dokument und baut es, falls nötig, markiert
-    /// neu. Dieselbe HTML-Zerlegung ergibt dieselben Knotennummern; das
-    /// wird trotzdem am Namen jedes markierten Knotens nachgeprüft.
+    /// Checks the (unmarked) document and, if needed, rebuilds it
+    /// marked. The same HTML parse yields the same node numbers; this
+    /// is still verified against the name of every marked node.
     ///
-    /// Zuerst, was die Stile schon sagen; danach, was erst das fertige
-    /// Layout zeigt: Tabellen, deren Inhalt breiter ist als sie selbst. Eine
-    /// gewachsene innere Tabelle kann die äussere sprengen — deshalb in
-    /// Runden, höchstens drei.
-    fn retten(&mut self) {
-        debug_assert!(self.markiert.is_empty());
-        let mut markieren = tabellen_pruefen(&self.dokument);
-        markieren.extend(hoehen_pruefen(&self.dokument));
-        let mindest = self.mindestbreiten(&markieren);
-        markieren.extend(breiten_pruefen(&self.dokument, &mindest));
-        if !markieren.is_empty() && !self.markiert_bauen(markieren) {
+    /// First what the styles already say; then what only the finished
+    /// layout shows: tables whose content is wider than they are. A
+    /// grown inner table can burst the outer one — hence in
+    /// rounds, at most three.
+    fn rescue(&mut self) {
+        debug_assert!(self.marked.is_empty());
+        let mut to_mark = check_tables(&self.document);
+        to_mark.extend(check_heights(&self.document));
+        let minimums = self.min_widths(&to_mark);
+        to_mark.extend(check_widths(&self.document, &minimums));
+        if !to_mark.is_empty() && !self.build_marked(to_mark) {
             return;
         }
         for _ in 0..3 {
-            let mut mehr = ueberlauf_pruefen(&self.dokument);
-            mehr.extend(umfluss_pruefen(&self.dokument));
-            if mehr.is_empty() {
+            let mut more = check_overflow(&self.document);
+            more.extend(check_floats(&self.document));
+            if more.is_empty() {
                 break;
             }
-            let mut alle = self.markiert.clone();
-            alle.extend(mehr);
-            if !self.markiert_bauen(alle) {
+            let mut all = self.marked.clone();
+            all.extend(more);
+            if !self.build_marked(all) {
                 break;
             }
         }
     }
 
-    /// Wie breit jede Spalte mindestens sein muss, damit kein Wort zerfällt:
-    /// das längste Wort, das breiteste Bild, die innere Tabelle, samt Polster
-    /// und Rahmen. Nur für Tabellen, bei denen [`breiten_pruefen`] es braucht.
+    /// How wide each column must be at least so that no word falls apart:
+    /// the longest word, the widest image, the inner table, including padding
+    /// and border. Only for tables where [`check_widths`] needs it.
     ///
-    /// Blitz sagt es selbst: In einem zweiten Dokument sind diese Tabellen
-    /// einen Punkt breit und ihre Zellen ohne eigene Breite. Enger als ihr
-    /// Inhalt werden die Spalten dabei nicht; was dasteht, ist die
-    /// Mindestbreite. (`width: min-content` nimmt Blitz für Tabellen nicht an,
-    /// es rechnet dann ohne Umbruch.) Dort fehlt das Blatt [`umbruch`], denn
-    /// mit `overflow-wrap: anywhere` wäre jedes Wort so schmal wie sein
-    /// breitester Buchstabe.
+    /// Blitz tells us itself: in a second document these tables are
+    /// one point wide and their cells have no width of their own. The columns
+    /// do not get narrower than their content; what is there is the
+    /// minimum width. (Blitz does not accept `width: min-content` for tables,
+    /// it then computes without wrapping.) The sheet [`wrapping`] is missing there, because
+    /// with `overflow-wrap: anywhere` every word would be as narrow as its
+    /// widest letter.
     ///
-    /// Eine so gemessene Tabelle in einer anderen zählt dort nur einen Punkt.
-    /// Ihr Bedarf kommt deshalb danach dazu, von innen nach aussen.
+    /// A table measured this way inside another counts only one point there.
+    /// So its requirement is added afterwards, from the inside out.
     ///
-    /// Passen die Mindestbreiten zusammen nicht auf die Seite, fehlt die
-    /// Tabelle in der Antwort: Dann steht ein Wurm darin, und der wird
-    /// umbrochen (Bug #1849), statt die Mail zu dehnen.
-    fn mindestbreiten(&self, markiert: &[Markierung]) -> HashMap<NodeId, Vec<f32>> {
-        let tabellen = messtabellen(&self.dokument);
-        if tabellen.is_empty() {
+    /// If the minimum widths together do not fit on the page, the
+    /// table is missing from the reply: then a worm sits in it, and it gets
+    /// wrapped (bug #1849) instead of stretching the mail.
+    fn min_widths(&self, marked: &[Mark]) -> HashMap<NodeId, Vec<f32>> {
+        let tables = tables_to_measure(&self.document);
+        if tables.is_empty() {
             return HashMap::new();
         }
-        let mut markieren = markiert.to_vec();
-        for &tabelle in &tabellen {
-            markieren.push((
-                tabelle,
+        let mut to_mark = marked.to_vec();
+        for &table in &tables {
+            to_mark.push((
+                table,
                 "style",
-                stil_mit(
-                    &self.dokument,
-                    tabelle,
+                style_with(
+                    &self.document,
+                    table,
                     "width: 1px !important; min-width: 0 !important",
                 ),
             ));
-            for zelle in tabellenraster(&self.dokument, tabelle).iter().flatten() {
-                if zelle.breite != Zellbreite::Keine {
-                    markieren.push((
-                        zelle.knoten,
+            for cell in table_grid(&self.document, table).iter().flatten() {
+                if cell.width != CellWidth::Unset {
+                    to_mark.push((
+                        cell.node,
                         "style",
-                        stil_mit(&self.dokument, zelle.knoten, "width: auto !important"),
+                        style_with(&self.document, cell.node, "width: auto !important"),
                     ));
                 }
             }
         }
-        let messung = Self::bauen(
+        let measurement = Self::build(
             self.html.clone(),
-            self.bilder.clone(),
-            self.breite_px,
-            self.skala,
-            Wunsch {
-                ganze_woerter: true,
-                ..self.wunsch()
+            self.images.clone(),
+            self.width_px,
+            self.scale,
+            Preferences {
+                whole_words: true,
+                ..self.wanted()
             },
-            markieren,
-            Abstand {
-                gewuenscht: self.rand_gewuenscht,
-                seitlich: self.rand,
+            to_mark,
+            Margins {
+                requested: self.requested_margin,
+                sides: self.margin,
             },
         );
-        let platz = self.breite_px as f32 / self.skala - 2.0 * self.rand;
-        let mut alle: HashMap<NodeId, Vec<f32>> = HashMap::new();
-        // Zelle → was die gemessenen Tabellen darin mindestens brauchen.
-        let mut innen: HashMap<NodeId, f32> = HashMap::new();
-        // Rückwärts in Dokumentreihenfolge: innere Tabellen vor äusseren.
-        for tabelle in tabellen.into_iter().rev() {
-            let mut breiten: Vec<f32> = Vec::new();
-            // Das Raster aus dem eigenen Dokument: Im Messdokument sind die
-            // Breiten der Zellen überdeckt, die Knoten dieselben.
-            for zelle in tabellenraster(&self.dokument, tabelle)
+        let room = self.width_px as f32 / self.scale - 2.0 * self.margin;
+        let mut all: HashMap<NodeId, Vec<f32>> = HashMap::new();
+        // Cell → what the measured tables in it need at least.
+        let mut inner: HashMap<NodeId, f32> = HashMap::new();
+        // Backwards in document order: inner tables before outer ones.
+        for table in tables.into_iter().rev() {
+            let mut widths: Vec<f32> = Vec::new();
+            // The grid from our own document: in the measuring document the
+            // widths of the cells are overridden, the nodes are the same.
+            for cell in table_grid(&self.document, table)
                 .iter()
                 .flatten()
-                .filter(|zelle| zelle.spanne == 1)
+                .filter(|cell| cell.span == 1)
             {
-                if breiten.len() <= zelle.spalte {
-                    breiten.resize(zelle.spalte + 1, 0.0);
+                if widths.len() <= cell.column {
+                    widths.resize(cell.column + 1, 0.0);
                 }
-                let gemessen = messung
-                    .dokument
-                    .get_node(zelle.knoten)
-                    .map_or(0.0, |knoten| knoten.unrounded_layout().size.width);
-                let noetig = gemessen.max(innen.get(&zelle.knoten).copied().unwrap_or(0.0));
-                // Aufgerundet: Ein Hundertstel zu wenig, und der letzte
-                // Buchstabe steht allein.
-                breiten[zelle.spalte] = breiten[zelle.spalte].max(noetig.ceil());
+                let measured = measurement
+                    .document
+                    .get_node(cell.node)
+                    .map_or(0.0, |node| node.unrounded_layout().size.width);
+                let required = measured.max(inner.get(&cell.node).copied().unwrap_or(0.0));
+                // Rounded up: one hundredth too little, and the last
+                // letter stands alone.
+                widths[cell.column] = widths[cell.column].max(required.ceil());
             }
-            // Den Bedarf an jede Zelle weiterreichen, in der die Tabelle
-            // steht, samt Polster und Rahmen auf dem Weg dorthin.
-            let mut bedarf: f32 = breiten.iter().sum();
-            let mut knoten = Some(tabelle);
-            while let Some(aktuell) = knoten.and_then(|knoten| messung.dokument.get_node(knoten)) {
-                let layout = aktuell.unrounded_layout();
-                bedarf += layout.padding.left
+            // Pass the requirement on to every cell the table sits
+            // in, including padding and border on the way there.
+            let mut needed: f32 = widths.iter().sum();
+            let mut node = Some(table);
+            while let Some(current) = node.and_then(|node| measurement.document.get_node(node)) {
+                let layout = current.unrounded_layout();
+                needed += layout.padding.left
                     + layout.padding.right
                     + layout.border.left
                     + layout.border.right;
                 if matches!(
-                    tagname(&messung.dokument, aktuell.id).as_deref(),
+                    tagname(&measurement.document, current.id).as_deref(),
                     Some("td" | "th")
                 ) {
-                    let bisher = innen.entry(aktuell.id).or_default();
-                    *bisher = bisher.max(bedarf);
+                    let so_far = inner.entry(current.id).or_default();
+                    *so_far = so_far.max(needed);
                 }
-                knoten = aktuell.parent;
+                node = current.parent;
             }
-            alle.insert(tabelle, breiten);
+            all.insert(table, widths);
         }
-        alle.retain(|_, breiten| breiten.iter().sum::<f32>() <= platz);
-        alle
+        all.retain(|_, widths| widths.iter().sum::<f32>() <= room);
+        all
     }
 
-    /// Baut das Dokument mit diesen Markierungen neu. Falsch, wenn die
-    /// Knoten nicht mehr dieselben sind — dann bleibt alles, wie es war.
-    fn markiert_bauen(&mut self, markieren: Vec<Markierung>) -> bool {
-        let namen: Vec<Option<String>> = markieren
+    /// Rebuilds the document with these marks. False if the
+    /// nodes are no longer the same — then everything stays as it was.
+    fn build_marked(&mut self, to_mark: Vec<Mark>) -> bool {
+        let names: Vec<Option<String>> = to_mark
             .iter()
-            .map(|(knoten, _, _)| tagname(&self.dokument, *knoten))
+            .map(|(node, _, _)| tagname(&self.document, *node))
             .collect();
-        let zuletzt = self.zuletzt;
-        let neu = Self::bauen(
+        let last_used = self.last_used;
+        let new = Self::build(
             self.html.clone(),
-            self.bilder.clone(),
-            self.breite_px,
-            self.skala,
-            self.wunsch(),
-            markieren.clone(),
-            Abstand {
-                gewuenscht: self.rand_gewuenscht,
-                seitlich: self.rand,
+            self.images.clone(),
+            self.width_px,
+            self.scale,
+            self.wanted(),
+            to_mark.clone(),
+            Margins {
+                requested: self.requested_margin,
+                sides: self.margin,
             },
         );
-        let gleich = markieren
+        let same = to_mark
             .iter()
-            .zip(&namen)
-            .all(|((knoten, _, _), name)| tagname(&neu.dokument, *knoten) == *name);
-        if gleich {
-            *self = neu;
-            self.zuletzt = zuletzt;
+            .zip(&names)
+            .all(|((node, _, _), name)| tagname(&new.document, *node) == *name);
+        if same {
+            *self = new;
+            self.last_used = last_used;
         }
-        gleich
+        same
     }
 
-    fn darstellen(&mut self, auftrag: &Auftrag) -> Darstellung {
-        let beginn = Instant::now();
-        let skala = skala(auftrag.skala);
-        let breite_px = breite_px(auftrag.breite, skala);
-        if breite_px != self.breite_px || skala != self.skala {
-            if self.markiert.is_empty() {
-                self.dokument.set_viewport(Viewport::new(
-                    breite_px,
-                    KACHELHOEHE,
-                    skala,
-                    farbschema(self.dunkel),
+    fn render(&mut self, request: &RenderRequest) -> Rendering {
+        let started = Instant::now();
+        let scale = scale(request.scale);
+        let width_px = width_px(request.width, scale);
+        if width_px != self.width_px || scale != self.scale {
+            if self.marked.is_empty() {
+                self.document.set_viewport(Viewport::new(
+                    width_px,
+                    TILE_HEIGHT,
+                    scale,
+                    color_scheme(self.dark),
                 ));
-                self.breite_px = breite_px;
-                self.skala = skala;
-                self.dokument
+                self.width_px = width_px;
+                self.scale = scale;
+                self.document
                     .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
-                self.dokument.resolve_at_frame_time();
+                self.document.resolve_at_frame_time();
             } else {
-                // Mit der Breite wechseln die Media-Queries — was eben zu
-                // retten war, ist es vielleicht nicht mehr. Frisch prüfen.
-                let zuletzt = self.zuletzt;
-                *self = Self::bauen(
+                // The media queries change with the width — what could just be
+                // rescued may no longer be. Check afresh.
+                let last_used = self.last_used;
+                *self = Self::build(
                     self.html.clone(),
-                    self.bilder.clone(),
-                    breite_px,
-                    skala,
-                    self.wunsch(),
+                    self.images.clone(),
+                    width_px,
+                    scale,
+                    self.wanted(),
                     Vec::new(),
-                    Abstand {
-                        gewuenscht: self.rand_gewuenscht,
-                        seitlich: self.rand_gewuenscht,
+                    Margins {
+                        requested: self.requested_margin,
+                        sides: self.requested_margin,
                     },
                 );
-                self.zuletzt = zuletzt;
+                self.last_used = last_used;
             }
-            if self.markiert.is_empty() {
-                self.retten();
+            if self.marked.is_empty() {
+                self.rescue();
             }
-            self.rand_einpassen();
+            self.fit_margin();
         }
-        self.dokument
+        self.document
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
-        self.dokument.resolve_at_frame_time();
+        self.document.resolve_at_frame_time();
 
-        let inhalt = self
-            .dokument
+        let content = self
+            .document
             .root_element()
             .final_layout()
             .size
             .height
             .max(1.0);
-        let hoehe_px = ((inhalt * skala).ceil() as u32).clamp(1, HOECHSTE_HOEHE);
-        let zeichen_px = zeichenbreite(&self.dokument, breite_px, skala);
+        let height_px = ((content * scale).ceil() as u32).clamp(1, MAX_HEIGHT);
+        let painted_px = paint_width(&self.document, width_px, scale);
 
-        self.hoehe_px = hoehe_px;
-        self.zeichen_px = zeichen_px;
-        let mut kacheln = Vec::new();
-        let mut oben = 0;
-        while oben < hoehe_px {
-            let hoehe = KACHELHOEHE.min(hoehe_px - oben);
-            kacheln.push(kachel(
-                &mut self.dokument,
-                zeichen_px,
-                oben,
-                hoehe,
-                skala,
-                self.dunkel,
+        self.height_px = height_px;
+        self.painted_px = painted_px;
+        let mut tiles = Vec::new();
+        let mut top = 0;
+        while top < height_px {
+            let height = TILE_HEIGHT.min(height_px - top);
+            tiles.push(tile(
+                &mut self.document,
+                painted_px,
+                top,
+                height,
+                scale,
+                self.dark,
             ));
-            oben += hoehe;
+            top += height;
         }
-        self.dokument
+        self.document
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
 
-        Darstellung {
-            hoehe: hoehe_px as f32 / skala,
-            breite: zeichen_px as f32 / skala,
-            skala,
-            kacheln,
-            fehlende: self.fehlende.clone(),
-            dauer: beginn.elapsed(),
-            dunkel: self.dunkel,
+        Rendering {
+            height: height_px as f32 / scale,
+            width: painted_px as f32 / scale,
+            scale,
+            tiles,
+            missing: self.missing.clone(),
+            duration: started.elapsed(),
+            dark: self.dark,
         }
     }
 }
 
-impl Seite {
-    /// Ein Schritt des Markierens; neu gerastert werden die Kacheln, die die
-    /// Auswahl vorher oder nachher berührt.
-    fn auswaehlen(&mut self, schritt: Auswahlschritt) -> Auffrischung {
-        let vorher = auswahl::bereich(&self.dokument);
-        let geaendert = auswahl::schritt(&mut self.dokument, schritt);
-        let nachher = auswahl::bereich(&self.dokument);
-        let mut kacheln = Vec::new();
-        let bereich = match (vorher, nachher) {
+impl Page {
+    /// One step of selecting; the tiles the selection touches before or
+    /// after are rasterised again.
+    fn select(&mut self, step: SelectionStep) -> Refresh {
+        let before_extent = selection::extent(&self.document);
+        let changed = selection::step(&mut self.document, step);
+        let after = selection::extent(&self.document);
+        let mut tiles = Vec::new();
+        let extent = match (before_extent, after) {
             (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
             (a, b) => a.or(b),
         };
-        if geaendert && let Some((oben, unten)) = bereich {
-            let oben_px = (oben * self.skala).floor().max(0.0) as u32;
-            let unten_px = (unten * self.skala).ceil().max(0.0) as u32;
-            let mut kachel_oben = 0;
-            while kachel_oben < self.hoehe_px {
-                let hoehe = KACHELHOEHE.min(self.hoehe_px - kachel_oben);
-                if kachel_oben <= unten_px && oben_px < kachel_oben + hoehe {
-                    kacheln.push(kachel(
-                        &mut self.dokument,
-                        self.zeichen_px,
-                        kachel_oben,
-                        hoehe,
-                        self.skala,
-                        self.dunkel,
+        if changed && let Some((top, bottom)) = extent {
+            let top_px = (top * self.scale).floor().max(0.0) as u32;
+            let bottom_px = (bottom * self.scale).ceil().max(0.0) as u32;
+            let mut tile_top = 0;
+            while tile_top < self.height_px {
+                let height = TILE_HEIGHT.min(self.height_px - tile_top);
+                if tile_top <= bottom_px && top_px < tile_top + height {
+                    tiles.push(tile(
+                        &mut self.document,
+                        self.painted_px,
+                        tile_top,
+                        height,
+                        self.scale,
+                        self.dark,
                     ));
                 }
-                kachel_oben += hoehe;
+                tile_top += height;
             }
-            self.dokument
+            self.document
                 .set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
         }
-        Auffrischung {
-            skala: self.skala,
-            kacheln,
-            auswahl: self.dokument.has_text_selection(),
+        Refresh {
+            scale: self.scale,
+            tiles,
+            selection: self.document.has_text_selection(),
         }
     }
 }
 
-/// Blitz verliert Tabellenzellen, deren `display` nicht `table-cell` ist,
-/// solange ihre Zeile eine Tabellenzeile bleibt — ein Browser wickelte sie
-/// in eine anonyme Zelle. Genau das tun responsive Newsletter in schmalen
-/// Fenstern (`td { display:block !important }` in einer Media-Query), und
-/// dann fehlte ihr Inhalt ganz.
+/// Blitz loses table cells whose `display` is not `table-cell`
+/// as long as their row stays a table row — a browser would wrap them
+/// in an anonymous cell. That is exactly what responsive newsletters do in narrow
+/// windows (`td { display:block !important }` in a media query), and
+/// then their content was missing entirely.
 ///
-/// Gibt zurück, was zu markieren ist; die Markierung greift über ein
-/// UA-Stylesheet mit `!important`, das jede Regel der Mail schlägt:
-/// - Sind in einer Tabelle ALLE sichtbaren Zellen so umgestellt, werden
-///   Tabelle, Zeilengruppen und Zeilen zum Block — die Spalten stapeln sich
-///   wie im Browser.
-/// - Sonst bleibt die umgestellte Zelle eine Zelle: Der Inhalt ist da, nur
-///   nicht gestapelt.
-fn tabellen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
-    let kinder = |knoten: NodeId| {
-        dokument
-            .get_node(knoten)
-            .map(|knoten| knoten.children.to_vec())
+/// Returns what to mark; the marking works through a
+/// UA stylesheet with `!important` that beats every rule of the mail:
+/// - If ALL visible cells in a table are switched like this, the
+///   table, row groups and rows become blocks — the columns stack
+///   as in a browser.
+/// - Otherwise the switched cell stays a cell: the content is there, just
+///   not stacked.
+fn check_tables(document: &BaseDocument) -> Vec<Mark> {
+    let children = |node: NodeId| {
+        document
+            .get_node(node)
+            .map(|node| node.children.to_vec())
             .unwrap_or_default()
     };
-    let mut tabellen = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
-    let mut markieren = Vec::new();
-    for tabelle in tabellen {
-        // Bei `border-collapse: collapse` zeichnet Blitz (0.3.0-beta.7) den
-        // linken Rahmen der Tabelle nicht und die Rahmen der Zellen gar
-        // nicht; Mailchimp setzt es für jede Tabelle (#11530). Getrennt und
-        // ohne Abstand stehen alle Rahmen da. Wo zwei Zellen aneinander
-        // Rahmen haben, liegen sie nebeneinander statt übereinander — näher
-        // am Browser als gar keiner.
-        let zusammen = dokument
-            .get_node(tabelle)
-            .and_then(|knoten| knoten.primary_styles())
-            .is_some_and(|stil| {
-                stil.clone_border_collapse() == style::computed_values::border_collapse::T::Collapse
+    let mut tables = Vec::new();
+    elements_with(document, document.root_node().id, "table", &mut tables);
+    let mut to_mark = Vec::new();
+    for table in tables {
+        // With `border-collapse: collapse` Blitz (0.3.0-beta.7) does not paint the
+        // table's left border and does not paint the cells' borders at
+        // all; Mailchimp sets it on every table (#11530). Separated and
+        // without spacing, all borders are there. Where two adjacent cells
+        // have borders, they lie side by side instead of on top of each other — closer
+        // to the browser than none at all.
+        let collapsed = document
+            .get_node(table)
+            .and_then(|node| node.primary_styles())
+            .is_some_and(|styles| {
+                styles.clone_border_collapse()
+                    == style::computed_values::border_collapse::T::Collapse
             });
-        if zusammen {
-            markieren.push((tabelle, GETRENNT, String::new()));
+        if collapsed {
+            to_mark.push((table, SEPARATE, String::new()));
         }
-        let mut gruppen = Vec::new();
-        let mut zeilen = Vec::new();
-        for kind in kinder(tabelle) {
-            match tagname(dokument, kind).as_deref() {
-                Some("tr") => zeilen.push(kind),
+        let mut groups = Vec::new();
+        let mut rows = Vec::new();
+        for child in children(table) {
+            match tagname(document, child).as_deref() {
+                Some("tr") => rows.push(child),
                 Some("thead" | "tbody" | "tfoot") => {
-                    gruppen.push(kind);
-                    zeilen.extend(
-                        kinder(kind)
-                            .into_iter()
-                            .filter(|enkel| tagname(dokument, *enkel).as_deref() == Some("tr")),
-                    );
+                    groups.push(child);
+                    rows.extend(children(child).into_iter().filter(|grandchild| {
+                        tagname(document, *grandchild).as_deref() == Some("tr")
+                    }));
                 }
                 _ => {}
             }
         }
-        let mut sichtbar = 0;
-        let mut verloren = Vec::new();
-        for &zeile in &zeilen {
-            for zelle in kinder(zeile) {
-                if !matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")) {
+        let mut visible = 0;
+        let mut lost = Vec::new();
+        for &row in &rows {
+            for cell in children(row) {
+                if !matches!(tagname(document, cell).as_deref(), Some("td" | "th")) {
                     continue;
                 }
-                let Some(anzeige) = dokument
-                    .get_node(zelle)
-                    .and_then(|knoten| knoten.primary_styles().map(|stil| stil.clone_display()))
+                let Some(display) = document
+                    .get_node(cell)
+                    .and_then(|node| node.primary_styles().map(|styles| styles.clone_display()))
                 else {
                     continue;
                 };
-                if anzeige == Display::None {
+                if display == Display::None {
                     continue;
                 }
-                sichtbar += 1;
-                if anzeige != Display::TableCell {
-                    verloren.push(zelle);
+                visible += 1;
+                if display != Display::TableCell {
+                    lost.push(cell);
                 }
             }
         }
-        if verloren.is_empty() {
+        if lost.is_empty() {
             continue;
         }
-        if verloren.len() == sichtbar {
-            markieren.push((tabelle, STAPEL, String::new()));
-            markieren.extend(
-                gruppen
-                    .iter()
-                    .map(|&gruppe| (gruppe, STAPEL, String::new())),
-            );
-            markieren.extend(zeilen.iter().map(|&zeile| (zeile, STAPEL, String::new())));
+        if lost.len() == visible {
+            to_mark.push((table, STACK, String::new()));
+            to_mark.extend(groups.iter().map(|&group| (group, STACK, String::new())));
+            to_mark.extend(rows.iter().map(|&row| (row, STACK, String::new())));
         } else {
-            markieren.extend(verloren.iter().map(|&zelle| (zelle, ZELLE, String::new())));
+            to_mark.extend(lost.iter().map(|&cell| (cell, CELL, String::new())));
         }
     }
-    markieren
+    to_mark
 }
 
-/// Zerlegt die Mail als **HTML**, immer.
+/// Parses the mail as **HTML**, always.
 ///
-/// `blitz_html::HtmlDocument::from_html` schnuppert: Steht oben ein
-/// XHTML-Doctype oder trägt `<html>` den XHTML-Namensraum, nimmt es den
-/// XML-Zerleger. Das ist bei Mails die Regel (Vorlagen von UPS, Mailchimp &
-/// Co.) — und ihr Markup ist kein gültiges XML: `<br>` und `<hr>` bleiben
-/// offen und schlucken alles, was folgt. Ein Browser und jedes Mailprogramm
-/// zerlegen `text/html` als HTML, gleich was im Doctype steht. Die
-/// Einstellungen sind dieselben wie in blitz-html.
-fn als_html_zerlegen(html: &str, konfiguration: DocumentConfig) -> BaseDocument {
+/// `blitz_html::HtmlDocument::from_html` sniffs: if there is an
+/// XHTML doctype at the top or `<html>` carries the XHTML namespace, it uses the
+/// XML parser. With mails that is the rule (templates from UPS, Mailchimp &
+/// co.) — and their markup is not valid XML: `<br>` and `<hr>` stay
+/// open and swallow everything that follows. A browser and every mail program
+/// parse `text/html` as HTML, whatever the doctype says. The
+/// settings are the same as in blitz-html.
+fn parse_as_html(html: &str, config: DocumentConfig) -> BaseDocument {
     use html5ever::tendril::TendrilSink;
     use html5ever::tree_builder::{QuirksMode, TreeBuilderOpts};
-    let mut dokument = BaseDocument::new(konfiguration);
+    let mut document = BaseDocument::new(config);
     {
-        let mut aenderung = dokument.mutate();
-        let senke = DocumentHtmlParser::new(&mut aenderung);
-        let einstellungen = html5ever::ParseOpts {
+        let mut mutator = document.mutate();
+        let sink = DocumentHtmlParser::new(&mut mutator);
+        let options = html5ever::ParseOpts {
             tree_builder: TreeBuilderOpts {
                 scripting_enabled: false,
                 drop_doctype: true,
@@ -1117,843 +1069,825 @@ fn als_html_zerlegen(html: &str, konfiguration: DocumentConfig) -> BaseDocument 
             },
             ..html5ever::ParseOpts::default()
         };
-        // Aus einem Byte-Slice zu lesen schlägt nicht fehl.
-        let _ = html5ever::parse_document(senke, einstellungen)
+        // Reading from a byte slice does not fail.
+        let _ = html5ever::parse_document(sink, options)
             .from_utf8()
             .read_from(&mut html.as_bytes());
     }
-    dokument
+    document
 }
 
-/// Prozent-Höhen, die ein Browser als `auto` behandelt, Blitz aber nicht.
+/// Percentage heights that a browser treats as `auto`, but Blitz does not.
 ///
-/// Eine Höhe in Prozent bezieht sich auf die Höhe des Elternteils — aber nur,
-/// wenn die feststeht. Steht sie nicht fest (das Elternteil richtet sich
-/// nach seinem Inhalt), gilt nach CSS `auto`. Mails schreiben `height:100%`
-/// gern auf `html`, `body` und jede Tabelle der Kette; im Browser ist das
-/// folgenlos, weil am Anfang der Kette keine feste Höhe steht.
+/// A height in percent refers to the height of the parent — but only
+/// if that is fixed. If it is not fixed (the parent sizes itself
+/// by its content), CSS says `auto` applies. Mails like to write `height:100%`
+/// on `html`, `body` and every table of the chain; in the browser that has
+/// no effect, because there is no fixed height at the start of the chain.
 ///
-/// Blitz (0.3.0-beta.7) löst sie in Tabellenzellen trotzdem auf, gegen die
-/// gestreckte Höhe der Zelle: Die erste Tabelle wird so hoch wie die ganze
-/// Mail, alles darunter rutscht um diese Höhe nach unten, und zu sehen ist
-/// nur der Kopf (#11523, die UPS-Versandbenachrichtigung).
+/// Blitz (0.3.0-beta.7) resolves them in table cells anyway, against the
+/// stretched height of the cell: the first table becomes as tall as the whole
+/// mail, everything below slides down by that height, and all you see
+/// is the header (#11523, the UPS shipping notification).
 ///
-/// Gibt die Elemente zurück, deren Prozent-Höhe ins Leere zeigt. Die
-/// Kette beginnt unbestimmt: Eine Mail hat keine Fensterhöhe, sie ist so
-/// hoch wie ihr Inhalt — `html { height:100% }` füllt hier nichts auf.
-fn hoehen_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+/// Returns the elements whose percentage height points into nothing. The
+/// chain starts indefinite: a mail has no window height, it is as
+/// tall as its content — `html { height:100% }` fills nothing here.
+fn check_heights(document: &BaseDocument) -> Vec<Mark> {
     use style::values::computed::Size;
-    let mut markieren = Vec::new();
-    // (Knoten, steht die Höhe des Elternteils fest?)
-    let mut offen = vec![(dokument.root_node().id, false)];
-    while let Some((knoten, bestimmt)) = offen.pop() {
-        let Some(aktuell) = dokument.get_node(knoten) else {
+    let mut to_mark = Vec::new();
+    // (node, is the parent's height fixed?)
+    let mut to_visit = vec![(document.root_node().id, false)];
+    while let Some((node, definite)) = to_visit.pop() {
+        let Some(current) = document.get_node(node) else {
             continue;
         };
-        let mut fuer_kinder = bestimmt;
-        if aktuell.is_element() {
-            fuer_kinder = match aktuell
+        let mut for_children = definite;
+        if current.is_element() {
+            for_children = match current
                 .primary_styles()
-                .map(|stil| stil.get_position().height.clone())
+                .map(|styles| styles.get_position().height.clone())
             {
-                Some(Size::LengthPercentage(wert)) if wert.0.has_percentage() => {
-                    if !bestimmt {
-                        markieren.push((knoten, HOEHE, String::new()));
+                Some(Size::LengthPercentage(value)) if value.0.has_percentage() => {
+                    if !definite {
+                        to_mark.push((node, HEIGHT, String::new()));
                     }
-                    bestimmt
+                    definite
                 }
                 Some(Size::LengthPercentage(_)) => true,
                 _ => false,
             };
         }
-        offen.extend(aktuell.children.iter().map(|&kind| (kind, fuer_kinder)));
+        to_visit.extend(current.children.iter().map(|&child| (child, for_children)));
     }
-    markieren
+    to_mark
 }
 
-/// Spaltenbreiten in Tabellen mit automatischem Layout, so wie ein Browser
-/// sie liest.
+/// Column widths in tables with automatic layout, the way a browser
+/// reads them.
 ///
-/// Blitz (0.3.0-beta.7, `layout/table.rs`) weicht an drei Stellen ab:
+/// Blitz (0.3.0-beta.7, `layout/table.rs`) deviates in three places:
 ///
-/// 1. **Nur die erste Zeile zählt.** Die Breite einer Spalte nimmt Blitz
-///    allein aus der ersten Zeile; was spätere Zellen sagen, fällt weg. Ein
-///    Browser nimmt das Grösste, was eine Zelle der Spalte verlangt. Bei
-///    Postmark steht oben eine Kopfzeile ohne Breiten, darunter „Gesamt“ mit
-///    80 % — Blitz verteilte nach Inhalt, und „Gesamt“ stand 80 Punkte zu
-///    weit links (#11530).
-/// 2. **Prozente fallen weg.** Prozentbreiten von Zellen verwirft Blitz im
-///    automatischen Layout. `calc()` reicht es dagegen an das Layout durch,
-///    aufgelöst gegen die Breite der Tabelle. Die Markierung schreibt deshalb
-///    dieselbe Breite als `calc(40% + 0.01px)` ins Stilattribut; ohne den
-///    winzigen Längenanteil fasste Stylo es wieder zu reinen 40 % zusammen.
-/// 3. **Feste Breiten schrumpfen nicht.** Eine Zelle mit `width:150pt` wird
-///    bei Blitz eine Spur von genau dieser Breite. Ein Browser liest sie in
-///    einer Tabelle ohne eigene Breite als Wunsch: Ist die Spalte schmaler,
-///    schrumpft die Tabelle (Word, Outlook). Die Markierung gibt der Tabelle
-///    `min(Summe, 100%)` und den Zellen ihren Anteil daran in Prozent —
-///    dieselbe Breite, wo Platz ist, und anteilig weniger, wo nicht.
+/// 1. **Only the first row counts.** Blitz takes the width of a column
+///    from the first row alone; what later cells say is dropped. A
+///    browser takes the largest a cell of the column asks for. In
+///    Postmark there is a header row without widths at the top, below it "Gesamt" with
+///    80 % — Blitz distributed by content, and "Gesamt" sat 80 points too
+///    far left (#11530).
+/// 2. **Percentages are dropped.** Blitz discards percentage widths of cells in
+///    automatic layout. `calc()`, on the other hand, it passes through to layout,
+///    resolved against the width of the table. So the mark writes
+///    the same width as `calc(40% + 0.01px)` into the style attribute; without the
+///    tiny length part, Stylo would fold it back into a plain 40 %.
+/// 3. **Fixed widths do not shrink.** A cell with `width:150pt` becomes
+///    a track of exactly that width in Blitz. A browser reads it in
+///    a table without a width of its own as a wish: if the column is narrower,
+///    the table shrinks (Word, Outlook). The mark gives the table
+///    `min(sum, 100%)` and the cells their share of it in percent —
+///    the same width where there is room, and proportionally less where not.
 ///
-/// 4. **Feste Breiten halten auch gegen den Inhalt.** `width:24px` ist im
-///    Browser ein Wunsch; schmaler als ihr längstes Wort wird eine Spalte nie.
-///    GitHub gibt der Spalte „Status“ 24 Punkte samt 16 Punkten Polster — bei
-///    Blitz stand dort ein Buchstabe je Zeile (#11620). Die Breite wird auf
-///    die Mindestbreite aus [`Seite::mindestbreiten`] gehoben.
-/// 5. **`width:100%` an einer Zelle** heisst im Browser: den ganzen Rest. Die
-///    anderen Spalten werden so schmal, wie ihr Inhalt es zulässt. Blitz
-///    verteilte stattdessen nach Inhalt (GitHub, Spalte „Job“).
-/// 6. **Die Tabelle hat das letzte Wort.** Nennt sie `width:580px` und ihre
-///    Zelle 564 samt zweimal 16 Punkten Polster, bleibt es im Browser bei 580;
-///    die Zelle gibt nach. Bei Blitz wurden es 596 (Foundation-Vorlage von
-///    Hetzner, Bug #1911); dasselbe gilt für eine Tabelle mit `width:100%`. Jede Spalte gibt anteilig nach, keine unter ihre
-///    Mindestbreite.
+/// 4. **Fixed widths also hold against the content.** `width:24px` is a wish in
+///    the browser; a column never gets narrower than its longest word.
+///    GitHub gives the column "Status" 24 points plus 16 points of padding — in
+///    Blitz there was one letter per line (#11620). The width is raised to
+///    the minimum width from [`Page::min_widths`].
+/// 5. **`width:100%` on a cell** means in the browser: all the rest. The
+///    other columns get as narrow as their content allows. Blitz
+///    distributed by content instead (GitHub, column "Job").
+/// 6. **The table has the last word.** If it says `width:580px` and its cell
+///    564 plus twice 16 points of padding, the browser stays at 580; the cell
+///    gives way. In Blitz it became 596 (Foundation template from Hetzner,
+///    bug #1911); the same applies to a table with `width:100%`. Every column
+///    gives way proportionally, none below its minimum width.
 ///
-/// Gesetzt wird jeweils die Zelle der ERSTEN Zeile; nur die liest Blitz.
-/// Nicht angefasst wird, was ein Browser anders auflösen würde, als Blitz es
-/// mit einer festen Spur kann: Zellen mit `nowrap` und Prozent (der Kniff
-/// „1 % und kein Umbruch“ heisst: so schmal wie der Inhalt), Spalten, deren
-/// Prozente zusammen über 100 gehen, Prozente in Tabellen ohne eigene
-/// Breite, und eine erste Zeile mit `colspan` an der Stelle.
-fn breiten_pruefen(
-    dokument: &BaseDocument,
-    mindest: &HashMap<NodeId, Vec<f32>>,
-) -> Vec<Markierung> {
-    use style::computed_values::table_layout::T as Tabellenlayout;
+/// In each case the cell of the FIRST row is set; Blitz reads only that one.
+/// Left alone is whatever a browser would resolve differently than Blitz
+/// can with a fixed track: cells with `nowrap` and percent (the trick
+/// "1 % and no wrap" means: as narrow as the content), columns whose
+/// percentages add up to more than 100, percentages in tables without a width of their
+/// own, and a first row with `colspan` at that position.
+fn check_widths(document: &BaseDocument, minimums: &HashMap<NodeId, Vec<f32>>) -> Vec<Mark> {
+    use style::computed_values::table_layout::T as TableLayout;
     use style::values::computed::Size;
-    let mut tabellen = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
-    let mut markieren = Vec::new();
-    for tabelle in tabellen {
-        let Some(stil) = dokument
-            .get_node(tabelle)
-            .and_then(|knoten| knoten.primary_styles())
+    let mut tables = Vec::new();
+    elements_with(document, document.root_node().id, "table", &mut tables);
+    let mut to_mark = Vec::new();
+    for table in tables {
+        let Some(styles) = document
+            .get_node(table)
+            .and_then(|node| node.primary_styles())
         else {
             continue;
         };
-        if stil.clone_table_layout() != Tabellenlayout::Auto {
+        if styles.clone_table_layout() != TableLayout::Auto {
             continue;
         }
-        let eigene_breite = match stil.get_position().width {
+        let own_width = match styles.get_position().width {
             Size::LengthPercentage(_) => true,
             Size::Auto => false,
             _ => continue,
         };
-        let raster = tabellenraster(dokument, tabelle);
-        let Some(erste) = raster.first() else {
+        let raster = table_grid(document, table);
+        let Some(first) = raster.first() else {
             continue;
         };
-        let spalten = raster
+        let columns = raster
             .iter()
             .flatten()
-            .map(|zelle| zelle.spalte + zelle.spanne)
+            .map(|cell| cell.column + cell.span)
             .max()
             .unwrap_or(0);
-        // Je Spalte: grösster Prozentwert, grösste feste Breite, und ob eine
-        // Zelle mit Prozent den Umbruch verbietet.
-        let mut prozent = vec![0.0f32; spalten];
-        let mut laenge = vec![0.0f32; spalten];
-        let mut gesperrt = vec![false; spalten];
-        for zelle in raster.iter().flatten().filter(|zelle| zelle.spanne == 1) {
-            match zelle.breite {
-                Zellbreite::Prozent(anteil) => {
-                    prozent[zelle.spalte] = prozent[zelle.spalte].max(anteil);
-                    gesperrt[zelle.spalte] |= zelle.ohne_umbruch || anteil >= 1.0;
+        // Per column: largest percentage, largest fixed width, and whether a
+        // cell with a percentage forbids wrapping.
+        let mut percents = vec![0.0f32; columns];
+        let mut lengths = vec![0.0f32; columns];
+        let mut locked = vec![false; columns];
+        for cell in raster.iter().flatten().filter(|cell| cell.span == 1) {
+            match cell.width {
+                CellWidth::Percent(share) => {
+                    percents[cell.column] = percents[cell.column].max(share);
+                    locked[cell.column] |= cell.no_wrap || share >= 1.0;
                 }
-                Zellbreite::Laenge(px) => laenge[zelle.spalte] = laenge[zelle.spalte].max(px),
-                Zellbreite::Keine => {}
+                CellWidth::Length(px) => lengths[cell.column] = lengths[cell.column].max(px),
+                CellWidth::Unset => {}
             }
         }
-        // Prozente beziehen sich im Browser auf die Breite OHNE die Abstände
-        // zwischen den Spalten; Taffy rechnet sie gegen die Breite samt
-        // Abständen. Abgezogen wird wie in Blitz' festem Layout:
-        // `calc(p% - p · Abstände)`.
-        let abstaende = match stil.clone_border_collapse() {
+        // In the browser percentages refer to the width WITHOUT the spacing
+        // between the columns; Taffy computes them against the width including
+        // spacing. Subtracted as in Blitz's fixed layout:
+        // `calc(p% - p · spacings)`.
+        let spacings = match styles.clone_border_collapse() {
             style::computed_values::border_collapse::T::Separate => {
-                stil.clone_border_spacing().0.width.px() * spalten.saturating_sub(1) as f32
+                styles.clone_border_spacing().0.width.px() * columns.saturating_sub(1) as f32
             }
             style::computed_values::border_collapse::T::Collapse => 0.0,
         };
-        let erste_zelle = |spalte: usize| {
-            erste
+        let first_cell = |column: usize| {
+            first
                 .iter()
-                .find(|zelle| zelle.spalte == spalte && zelle.spanne == 1)
+                .find(|cell| cell.column == column && cell.span == 1)
         };
 
-        let mindest = mindest
-            .get(&tabelle)
-            .filter(|breiten| breiten.len() == spalten);
-        // Eine Spalte, die den ganzen Rest will, und sonst keine Prozente.
-        let rest_spalte = prozent
+        let minimums = minimums
+            .get(&table)
+            .filter(|widths| widths.len() == columns);
+        // One column that wants all the rest, and no other percentages.
+        let rest_column = percents
             .iter()
-            .position(|&anteil| anteil >= 1.0)
-            .filter(|_| prozent.iter().filter(|&&anteil| anteil > 0.0).count() == 1);
-        if let (true, Some(rest), Some(mindest)) = (eigene_breite, rest_spalte, mindest)
-            && spalten > 1
-            && (0..spalten).all(|spalte| erste_zelle(spalte).is_some())
+            .position(|&share| share >= 1.0)
+            .filter(|_| percents.iter().filter(|&&share| share > 0.0).count() == 1);
+        if let (true, Some(rest), Some(minimums)) = (own_width, rest_column, minimums)
+            && columns > 1
+            && (0..columns).all(|column| first_cell(column).is_some())
         {
-            let andere: f32 = mindest.iter().sum::<f32>() - mindest[rest];
-            for zelle in erste {
-                let breite = if zelle.spalte == rest {
+            let others: f32 = minimums.iter().sum::<f32>() - minimums[rest];
+            for cell in first {
+                let width = if cell.column == rest {
                     format!(
                         "width: max({:.2}px, calc(100% - {:.2}px)) !important",
-                        mindest[rest],
-                        andere + abstaende
+                        minimums[rest],
+                        others + spacings
                     )
                 } else {
-                    festbreite(zelle, mindest[zelle.spalte])
+                    fixed_width(cell, minimums[cell.column])
                 };
-                markieren.push((
-                    zelle.knoten,
-                    "style",
-                    stil_mit(dokument, zelle.knoten, &breite),
-                ));
+                to_mark.push((cell.node, "style", style_with(document, cell.node, &width)));
             }
             continue;
         }
 
-        // Feste Spalten, die schmaler sind als ihr Inhalt.
-        if let Some(mindest) = mindest {
-            for zelle in erste.iter().filter(|zelle| zelle.spanne == 1) {
-                let noetig = mindest[zelle.spalte];
-                if matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0 && px + zelle.zugabe + 0.5 < noetig)
+        // Fixed columns that are narrower than their content.
+        if let Some(minimums) = minimums {
+            for cell in first.iter().filter(|cell| cell.span == 1) {
+                let required = minimums[cell.column];
+                if matches!(cell.width, CellWidth::Length(px) if px > 0.0 && px + cell.extra + 0.5 < required)
                 {
-                    laenge[zelle.spalte] = laenge[zelle.spalte].max(noetig - zelle.zugabe);
-                    markieren.push((
-                        zelle.knoten,
+                    lengths[cell.column] = lengths[cell.column].max(required - cell.extra);
+                    to_mark.push((
+                        cell.node,
                         "style",
-                        stil_mit(dokument, zelle.knoten, &festbreite(zelle, noetig)),
+                        style_with(document, cell.node, &fixed_width(cell, required)),
                     ));
                 }
             }
         }
 
-        // Feste Spalten, die zusammen mehr wollen, als die Tabelle sich gibt.
-        if let Some(mindest) = mindest
-            && eigene_breite
-            && prozent.iter().all(|&anteil| anteil == 0.0)
-            && erste.len() == spalten
-            && erste
+        // Fixed columns that together want more than the table allows itself.
+        if let Some(minimums) = minimums
+            && own_width
+            && percents.iter().all(|&share| share == 0.0)
+            && first.len() == columns
+            && first
                 .iter()
-                .all(|zelle| matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0))
+                .all(|cell| matches!(cell.width, CellWidth::Length(px) if px > 0.0))
         {
-            let wunsch: Vec<f32> = erste
+            let wanted: Vec<f32> = first
                 .iter()
-                .map(|zelle| (laenge[zelle.spalte] + zelle.zugabe).max(mindest[zelle.spalte]))
+                .map(|cell| (lengths[cell.column] + cell.extra).max(minimums[cell.column]))
                 .collect();
-            let summe: f32 = wunsch.iter().sum();
-            let enge: f32 = mindest.iter().sum();
-            let innen = zustehende_breite(dokument, tabelle) - abstaende;
-            if innen > 0.0 && summe > innen + 0.5 && enge <= innen && summe > enge {
-                let teil = (innen - enge) / (summe - enge);
-                for (zelle, wunsch) in erste.iter().zip(&wunsch) {
-                    let eng = mindest[zelle.spalte];
-                    let anteil = (eng + (wunsch - eng) * teil) / innen;
-                    let breite = prozentbreite(anteil, abstaende);
-                    markieren.push((
-                        zelle.knoten,
-                        "style",
-                        stil_mit(dokument, zelle.knoten, &breite),
-                    ));
+            let total: f32 = wanted.iter().sum();
+            let min_total: f32 = minimums.iter().sum();
+            let inner = available_width(document, table) - spacings;
+            if inner > 0.0 && total > inner + 0.5 && min_total <= inner && total > min_total {
+                let part = (inner - min_total) / (total - min_total);
+                for (cell, wanted) in first.iter().zip(&wanted) {
+                    let col_min = minimums[cell.column];
+                    let share = (col_min + (wanted - col_min) * part) / inner;
+                    let width = percent_width(share, spacings);
+                    to_mark.push((cell.node, "style", style_with(document, cell.node, &width)));
                 }
                 continue;
             }
         }
 
-        if eigene_breite && prozent.iter().any(|&anteil| anteil > 0.0) {
-            // Gehen die grössten Werte je Spalte über 100 %, zählt wie bisher
-            // die erste Zeile allein, wenn sie für sich aufgeht.
-            let summe: f32 = prozent.iter().sum();
-            let anteile: Vec<(usize, f32)> = if summe <= 1.005 {
-                prozent
+        if own_width && percents.iter().any(|&share| share > 0.0) {
+            // If the largest values per column exceed 100 %, the first row alone
+            // counts as before, if it adds up on its own.
+            let total: f32 = percents.iter().sum();
+            let shares: Vec<(usize, f32)> = if total <= 1.005 {
+                percents
                     .iter()
                     .enumerate()
-                    .map(|(spalte, &anteil)| (spalte, anteil))
+                    .map(|(column, &share)| (column, share))
                     .collect()
             } else {
-                let eigene: Vec<(usize, f32)> = erste
+                let own: Vec<(usize, f32)> = first
                     .iter()
-                    .filter_map(|zelle| match zelle.breite {
-                        Zellbreite::Prozent(anteil) => Some((zelle.spalte, anteil)),
+                    .filter_map(|cell| match cell.width {
+                        CellWidth::Percent(share) => Some((cell.column, share)),
                         _ => None,
                     })
                     .collect();
-                if eigene.iter().map(|(_, anteil)| anteil).sum::<f32>() > 1.005 {
+                if own.iter().map(|(_, share)| share).sum::<f32>() > 1.005 {
                     continue;
                 }
-                eigene
+                own
             };
-            for (spalte, anteil) in anteile {
-                if anteil <= 0.0 || gesperrt[spalte] {
+            for (column, share) in shares {
+                if share <= 0.0 || locked[column] {
                     continue;
                 }
-                let Some(zelle) = erste_zelle(spalte) else {
+                let Some(cell) = first_cell(column) else {
                     continue;
                 };
-                if matches!(zelle.breite, Zellbreite::Laenge(_)) {
+                if matches!(cell.width, CellWidth::Length(_)) {
                     continue;
                 }
-                markieren.push((
-                    zelle.knoten,
+                to_mark.push((
+                    cell.node,
                     "style",
-                    stil_mit(dokument, zelle.knoten, &prozentbreite(anteil, abstaende)),
+                    style_with(document, cell.node, &percent_width(share, spacings)),
                 ));
             }
-        } else if !eigene_breite
-            // Eine Tabelle mit `display:inline-block` (Knöpfe bei UPS) ist
-            // keine Tabelle mehr; ihre Zellen haben nichts, wogegen sich
-            // Prozente auflösen liessen.
-            && stil.clone_display() == Display::Table
-            && spalten > 0
-            && prozent.iter().all(|&anteil| anteil == 0.0)
-            && laenge.iter().all(|&px| px > 0.0)
-            && erste.len() == spalten
-            && erste.iter().all(|zelle| zelle.spanne == 1)
+        } else if !own_width
+            // A table with `display:inline-block` (buttons at UPS) is
+            // no longer a table; its cells have nothing against which
+            // percentages could be resolved.
+            && styles.clone_display() == Display::Table
+            && columns > 0
+            && percents.iter().all(|&share| share == 0.0)
+            && lengths.iter().all(|&px| px > 0.0)
+            && first.len() == columns
+            && first.iter().all(|cell| cell.span == 1)
         {
-            // Die Aussenbreite je Spalte: Inhalt plus Polster und Rahmen der
-            // Zelle der ersten Zeile.
-            let aussen: Vec<(NodeId, f32)> = erste
+            // The outer width per column: content plus padding and border of the
+            // cell in the first row.
+            let outer: Vec<(NodeId, f32)> = first
                 .iter()
-                .map(|zelle| (zelle.knoten, laenge[zelle.spalte] + zelle.zugabe))
+                .map(|cell| (cell.node, lengths[cell.column] + cell.extra))
                 .collect();
-            let summe: f32 = aussen.iter().map(|(_, px)| px).sum();
-            if summe <= 0.0 {
+            let total: f32 = outer.iter().map(|(_, px)| px).sum();
+            if total <= 0.0 {
                 continue;
             }
-            markieren.push((
-                tabelle,
+            to_mark.push((
+                table,
                 "style",
-                stil_mit(
-                    dokument,
-                    tabelle,
-                    &format!("width: min({summe:.2}px, 100%) !important"),
+                style_with(
+                    document,
+                    table,
+                    &format!("width: min({total:.2}px, 100%) !important"),
                 ),
             ));
-            for (knoten, px) in aussen {
-                markieren.push((
-                    knoten,
+            for (node, px) in outer {
+                to_mark.push((
+                    node,
                     "style",
-                    stil_mit(dokument, knoten, &prozentbreite(px / summe, abstaende)),
+                    style_with(document, node, &percent_width(px / total, spacings)),
                 ));
             }
         }
     }
-    markieren
+    to_mark
 }
 
-/// Die Tabellen, für die [`breiten_pruefen`] Mindestbreiten braucht:
-/// automatisches Layout, und in der ersten Zeile eine feste Breite oder
-/// irgendwo eine Spalte mit 100 %.
-fn messtabellen(dokument: &BaseDocument) -> Vec<NodeId> {
-    use style::computed_values::table_layout::T as Tabellenlayout;
-    let mut tabellen = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
-    tabellen.retain(|&tabelle| {
-        let Some(stil) = dokument
-            .get_node(tabelle)
-            .and_then(|knoten| knoten.primary_styles())
+/// The tables for which [`check_widths`] needs minimum widths:
+/// automatic layout, and in the first row a fixed width or
+/// somewhere a column with 100 %.
+fn tables_to_measure(document: &BaseDocument) -> Vec<NodeId> {
+    use style::computed_values::table_layout::T as TableLayout;
+    let mut tables = Vec::new();
+    elements_with(document, document.root_node().id, "table", &mut tables);
+    tables.retain(|&table| {
+        let Some(styles) = document
+            .get_node(table)
+            .and_then(|node| node.primary_styles())
         else {
             return false;
         };
-        if stil.clone_table_layout() != Tabellenlayout::Auto
-            || stil.clone_display() != Display::Table
+        if styles.clone_table_layout() != TableLayout::Auto
+            || styles.clone_display() != Display::Table
         {
             return false;
         }
-        let raster = tabellenraster(dokument, tabelle);
-        let mehrspaltig = raster
+        let raster = table_grid(document, table);
+        let multi_column = raster
             .iter()
             .flatten()
-            .any(|zelle| zelle.spalte + zelle.spanne > 1);
-        let fest = raster.first().is_some_and(|zeile| {
-            zeile
-                .iter()
-                .any(|zelle| matches!(zelle.breite, Zellbreite::Laenge(px) if px > 0.0))
+            .any(|cell| cell.column + cell.span > 1);
+        let fixed = raster.first().is_some_and(|row| {
+            row.iter()
+                .any(|cell| matches!(cell.width, CellWidth::Length(px) if px > 0.0))
         });
-        let ganz = raster
+        let whole = raster
             .iter()
             .flatten()
-            .any(|zelle| matches!(zelle.breite, Zellbreite::Prozent(anteil) if anteil >= 1.0));
-        fest || (mehrspaltig && ganz)
+            .any(|cell| matches!(cell.width, CellWidth::Percent(share) if share >= 1.0));
+        fixed || (multi_column && whole)
     });
-    tabellen
+    tables
 }
 
-/// Wie breit der Inhalt einer Tabelle sein darf, von aussen gesehen.
+/// How wide the content of a table may be, seen from outside.
 ///
-/// Das Layout allein sagt es nicht: Steht eine Tabelle mit `width:100%` in
-/// einer mit 580 Punkten und verlangt ihre Zelle 596, hat Blitz beide schon
-/// gedehnt. Deshalb zählt auf dem Weg nach oben auch jede feste Breite,
-/// abzüglich Polster und Rahmen dazwischen. An einer Zelle neben anderen ist
-/// Schluss: Deren Breite hängt am Inhalt der Nachbarn.
-fn zustehende_breite(dokument: &BaseDocument, tabelle: NodeId) -> f32 {
+/// The layout alone does not tell: if a table with `width:100%` sits in
+/// one with 580 points and its cell asks for 596, Blitz has already stretched
+/// both. So on the way up every fixed width counts too,
+/// minus padding and border in between. A cell next to others is where
+/// it stops: their width depends on the neighbours' content.
+fn available_width(document: &BaseDocument, table: NodeId) -> f32 {
     use style::values::computed::Size;
-    let mut schmalste = f32::INFINITY;
-    let mut zugabe = 0.0;
-    let mut naechster = Some(tabelle);
-    while let Some(knoten) = naechster.and_then(|knoten| dokument.get_node(knoten)) {
-        let layout = knoten.unrounded_layout();
-        zugabe +=
+    let mut narrowest = f32::INFINITY;
+    let mut extra = 0.0;
+    let mut next_node = Some(table);
+    while let Some(node) = next_node.and_then(|node| document.get_node(node)) {
+        let layout = node.unrounded_layout();
+        extra +=
             layout.padding.left + layout.padding.right + layout.border.left + layout.border.right;
-        let name = tagname(dokument, knoten.id);
-        // Zeilen, Zeilengruppen und der Dokumentknoten haben bei Blitz keine
-        // eigene Grösse (0).
+        let name = tagname(document, node.id);
+        // Rows, row groups and the document node have no size of their own
+        // in Blitz (0).
         if layout.size.width > 0.0 {
-            schmalste = schmalste.min(layout.size.width - zugabe);
+            narrowest = narrowest.min(layout.size.width - extra);
         }
-        let breite = knoten
+        let width = node
             .primary_styles()
-            .map(|stil| stil.get_position().width.clone());
-        match (name.as_deref(), breite) {
+            .map(|styles| styles.get_position().width.clone());
+        match (name.as_deref(), width) {
             (Some("td" | "th"), _) => {
-                let allein = knoten
+                let alone = node
                     .parent
-                    .and_then(|zeile| dokument.get_node(zeile))
-                    .is_some_and(|zeile| {
-                        zeile
-                            .children
+                    .and_then(|row| document.get_node(row))
+                    .is_some_and(|row| {
+                        row.children
                             .iter()
-                            .filter(|&&kind| {
-                                dokument.get_node(kind).is_some_and(|k| k.is_element())
+                            .filter(|&&child| {
+                                document.get_node(child).is_some_and(|k| k.is_element())
                             })
                             .count()
                             == 1
                     });
-                if !allein {
+                if !alone {
                     break;
                 }
             }
-            // Vorgabe für Tabellen ist `border-box`: Polster und Rahmen
-            // stecken in der Breite.
-            (Some("table"), Some(Size::LengthPercentage(wert))) => {
-                if let Some(laenge) = wert.0.to_length() {
-                    schmalste = schmalste.min(laenge.px() - zugabe);
+            // The default for tables is `border-box`: padding and border
+            // are inside the width.
+            (Some("table"), Some(Size::LengthPercentage(value))) => {
+                if let Some(lengths) = value.0.to_length() {
+                    narrowest = narrowest.min(lengths.px() - extra);
                     break;
                 }
             }
-            // Eine Tabelle ohne Breite richtet sich nach ihrem Inhalt.
+            // A table without a width sizes itself by its content.
             (Some("table"), _) => break,
             _ => {}
         }
-        naechster = knoten.parent;
+        next_node = node.parent;
     }
-    schmalste
+    narrowest
 }
 
-/// `width` für eine Zelle, die aussen so breit sein soll.
-fn festbreite(zelle: &Rasterzelle, aussen: f32) -> String {
-    format!(
-        "width: {:.2}px !important",
-        (aussen - zelle.zugabe).max(0.0)
-    )
+/// `width` for a cell that should be this wide on the outside.
+fn fixed_width(cell: &GridCell, outer: f32) -> String {
+    format!("width: {:.2}px !important", (outer - cell.extra).max(0.0))
 }
 
-/// Tabellen, die neben einer umflossenen Tabelle keinen Platz haben.
+/// Tables that have no room next to a floated table.
 ///
-/// `<table align="left" width="100%">` schwebt; was folgt, rutscht im Browser
-/// darunter, sobald es nicht daneben passt. Blitz (taffy 0.16.1,
-/// `fits_in_slot`) hält eine Tabelle ohne eigene Breite für beliebig schmal
-/// und setzt sie in den Rest von 0 Punkten: rechts neben die Seite. Bei
-/// GitHub verschwand so der Abstand zwischen Überschrift und Kasten (#11620).
+/// `<table align="left" width="100%">` floats; what follows slides
+/// below it in the browser as soon as it does not fit beside it. Blitz (taffy 0.16.1,
+/// `fits_in_slot`) considers a table without its own width arbitrarily narrow
+/// and puts it into the remaining 0 points: to the right of the page. With
+/// GitHub the space between heading and box vanished this way (#11620).
 ///
-/// Gemessen am fertigen Layout: Ragt eine solche Tabelle rechts aus ihrem
-/// Elternteil und steht ein schwebendes Geschwister davor auf gleicher Höhe
-/// links von ihr, bekommt sie `clear: both`.
-fn umfluss_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
-    let mut tabellen = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
-    let schwebt = |knoten: &blitz_dom::Node| {
-        knoten
-            .primary_styles()
-            .is_some_and(|stil| stil.clone_float().is_floating())
+/// Measured on the finished layout: if such a table sticks out to the right of its
+/// parent and a floating sibling precedes it at the same height
+/// to its left, it gets `clear: both`.
+fn check_floats(document: &BaseDocument) -> Vec<Mark> {
+    let mut tables = Vec::new();
+    elements_with(document, document.root_node().id, "table", &mut tables);
+    let floats = |node: &blitz_dom::Node| {
+        node.primary_styles()
+            .is_some_and(|styles| styles.clone_float().is_floating())
     };
-    let mut markieren = Vec::new();
-    for tabelle in tabellen {
-        let Some(knoten) = dokument.get_node(tabelle) else {
+    let mut to_mark = Vec::new();
+    for table in tables {
+        let Some(node) = document.get_node(table) else {
             continue;
         };
-        let Some(eltern) = knoten.parent.and_then(|eltern| dokument.get_node(eltern)) else {
+        let Some(parent) = node.parent.and_then(|parent| document.get_node(parent)) else {
             continue;
         };
-        if schwebt(knoten) {
+        if floats(node) {
             continue;
         }
-        let ort = knoten.absolute_position(0.0, 0.0);
-        let rechts = ort.x + knoten.final_layout().size.width;
-        let innen = eltern.final_layout();
-        let grenze = eltern.absolute_position(0.0, 0.0).x + innen.size.width
-            - innen.padding.right
-            - innen.border.right;
-        if rechts <= grenze + 1.0 {
+        let position = node.absolute_position(0.0, 0.0);
+        let right = position.x + node.final_layout().size.width;
+        let inner = parent.final_layout();
+        let limit = parent.absolute_position(0.0, 0.0).x + inner.size.width
+            - inner.padding.right
+            - inner.border.right;
+        if right <= limit + 1.0 {
             continue;
         }
-        let daneben = eltern
+        let beside = parent
             .children
             .iter()
-            .take_while(|&&kind| kind != tabelle)
-            .filter_map(|&kind| dokument.get_node(kind))
-            .filter(|kind| kind.is_element() && schwebt(kind))
-            .any(|kind| {
-                let oben = kind.absolute_position(0.0, 0.0);
-                let masse = kind.final_layout().size;
-                masse.width > 0.0
-                    && oben.x + masse.width <= ort.x + 1.0
-                    && oben.y + masse.height > ort.y
+            .take_while(|&&child| child != table)
+            .filter_map(|&child| document.get_node(child))
+            .filter(|child| child.is_element() && floats(child))
+            .any(|child| {
+                let top = child.absolute_position(0.0, 0.0);
+                let dimensions = child.final_layout().size;
+                dimensions.width > 0.0
+                    && top.x + dimensions.width <= position.x + 1.0
+                    && top.y + dimensions.height > position.y
             });
-        if daneben {
-            markieren.push((
-                tabelle,
+        if beside {
+            to_mark.push((
+                table,
                 "style",
-                stil_mit(dokument, tabelle, "clear: both !important"),
+                style_with(document, table, "clear: both !important"),
             ));
         }
     }
-    markieren
+    to_mark
 }
 
-/// Tabellen mit eigener Breite, deren Inhalt breiter ist als sie.
+/// Tables with their own width whose content is wider than they are.
 ///
-/// Ein Browser liest die Breite einer Tabelle als Mindestmass: Verlangt
-/// ihr Inhalt mehr, wird sie breiter. Blitz (0.3.0-beta.7) hält sie fest,
-/// und der Inhalt läuft über den Rand. Bei Mailchimp steht eine Tabelle mit
-/// `width="600"` in einer mit `width="600"` und Rahmen: Der rechte Rahmen
-/// lag unter dem Inhalt (#11530). Bei UPS steht die feste 600er-Tabelle in
-/// einer mit 100 %: In einer schmalen Spalte wird die äussere so breit wie
-/// die innere, und die Mail rollt waagerecht, statt abgeschnitten zu werden.
+/// A browser reads the width of a table as a minimum: if
+/// its content asks for more, it gets wider. Blitz (0.3.0-beta.7) holds it fixed,
+/// and the content runs over the edge. At Mailchimp a table with
+/// `width="600"` sits in one with `width="600"` and a border: the right border
+/// lay under the content (#11530). At UPS the fixed 600 table sits in
+/// one with 100 %: in a narrow column the outer one becomes as wide as
+/// the inner one, and the mail scrolls horizontally instead of being cut off.
 ///
-/// Gemessen wird am fertigen Layout: Wo die Zellen rechts über den
-/// Inhaltsbereich hinausragen, bekommt die Tabelle die Breite, die sie
-/// braucht. Unter einem Punkt bleibt es, wie es ist — Rundung.
-fn ueberlauf_pruefen(dokument: &BaseDocument) -> Vec<Markierung> {
+/// Measured on the finished layout: where the cells stick out to the right beyond the
+/// content box, the table gets the width it
+/// needs. Below one point it stays as it is — rounding.
+fn check_overflow(document: &BaseDocument) -> Vec<Mark> {
     use style::values::computed::Size;
-    let mut tabellen = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "table", &mut tabellen);
-    let mut markieren = Vec::new();
-    for tabelle in tabellen {
-        let Some(knoten) = dokument.get_node(tabelle) else {
+    let mut tables = Vec::new();
+    elements_with(document, document.root_node().id, "table", &mut tables);
+    let mut to_mark = Vec::new();
+    for table in tables {
+        let Some(node) = document.get_node(table) else {
             continue;
         };
-        let eigene_breite = knoten
-            .primary_styles()
-            .is_some_and(|stil| matches!(&stil.get_position().width, Size::LengthPercentage(_)));
-        if !eigene_breite {
+        let own_width = node.primary_styles().is_some_and(|styles| {
+            matches!(&styles.get_position().width, Size::LengthPercentage(_))
+        });
+        if !own_width {
             continue;
         }
-        let layout = knoten.final_layout();
-        let links = knoten.absolute_position(0.0, 0.0).x;
-        let rechts = tabellenzeilen(dokument, tabelle)
+        let layout = node.final_layout();
+        let left = node.absolute_position(0.0, 0.0).x;
+        let right = table_rows(document, table)
             .into_iter()
-            .filter_map(|zeile| dokument.get_node(zeile))
-            .flat_map(|zeile| zeile.children.to_vec())
-            .filter(|&zelle| matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")))
-            .filter_map(|zelle| dokument.get_node(zelle))
-            .map(|zelle| zelle.absolute_position(0.0, 0.0).x + zelle.final_layout().size.width)
+            .filter_map(|row| document.get_node(row))
+            .flat_map(|row| row.children.to_vec())
+            .filter(|&cell| matches!(tagname(document, cell).as_deref(), Some("td" | "th")))
+            .filter_map(|cell| document.get_node(cell))
+            .map(|cell| cell.absolute_position(0.0, 0.0).x + cell.final_layout().size.width)
             .fold(f32::NEG_INFINITY, f32::max);
-        if !rechts.is_finite() {
+        if !right.is_finite() {
             continue;
         }
-        let noetig = rechts - links + layout.padding.right + layout.border.right;
-        if noetig > layout.size.width + 1.0 {
-            markieren.push((
-                tabelle,
+        let required = right - left + layout.padding.right + layout.border.right;
+        if required > layout.size.width + 1.0 {
+            to_mark.push((
+                table,
                 "style",
-                stil_mit(
-                    dokument,
-                    tabelle,
-                    &format!("width: {}px !important", noetig.ceil()),
+                style_with(
+                    document,
+                    table,
+                    &format!("width: {}px !important", required.ceil()),
                 ),
             ));
         }
     }
-    markieren
+    to_mark
 }
 
-/// `width: calc(p% + 0.01px)`, siehe [`breiten_pruefen`]; abzüglich des
-/// Anteils an den Abständen zwischen den Spalten.
-fn prozentbreite(anteil: f32, abstaende: f32) -> String {
+/// `width: calc(p% + 0.01px)`, see [`check_widths`]; minus the
+/// share of the spacing between the columns.
+fn percent_width(share: f32, spacings: f32) -> String {
     format!(
         "width: calc({}% + {}px) !important",
-        anteil * 100.0,
-        0.01 - anteil * abstaende
+        share * 100.0,
+        0.01 - share * spacings
     )
 }
 
-/// Das Stilattribut eines Elements mit einer Angabe mehr.
-fn stil_mit(dokument: &BaseDocument, knoten: NodeId, zusatz: &str) -> String {
-    let bisher = dokument
-        .get_node(knoten)
-        .and_then(|knoten| knoten.element_data())
-        .and_then(|element| element.attr(merkmalname("style").local))
+/// The style attribute of an element with one more declaration.
+fn style_with(document: &BaseDocument, node: NodeId, extra_style: &str) -> String {
+    let so_far = document
+        .get_node(node)
+        .and_then(|node| node.element_data())
+        .and_then(|element| element.attr(attr_name("style").local))
         .unwrap_or_default()
         .trim()
         .trim_end_matches(';')
         .to_owned();
-    if bisher.is_empty() {
-        zusatz.to_owned()
+    if so_far.is_empty() {
+        extra_style.to_owned()
     } else {
-        format!("{bisher}; {zusatz}")
+        format!("{so_far}; {extra_style}")
     }
 }
 
-/// Was eine Zelle über ihre Breite sagt.
+/// What a cell says about its width.
 #[derive(Clone, Copy, PartialEq)]
-enum Zellbreite {
-    Keine,
-    /// Anteil, 0.4 für 40 %.
-    Prozent(f32),
-    /// Inhaltsbreite in Punkten.
-    Laenge(f32),
+enum CellWidth {
+    Unset,
+    /// Share, 0.4 for 40 %.
+    Percent(f32),
+    /// Content width in points.
+    Length(f32),
 }
 
-/// Eine sichtbare Zelle im Raster ihrer Tabelle.
-struct Rasterzelle {
-    knoten: NodeId,
-    spalte: usize,
-    spanne: usize,
-    breite: Zellbreite,
-    ohne_umbruch: bool,
-    /// Polster und Rahmen links und rechts — was zur Inhaltsbreite dazukommt
-    /// (0 bei `box-sizing: border-box`).
-    zugabe: f32,
+/// A visible cell in the grid of its table.
+struct GridCell {
+    node: NodeId,
+    column: usize,
+    span: usize,
+    width: CellWidth,
+    no_wrap: bool,
+    /// Padding and border left and right — what comes on top of the content width
+    /// (0 with `box-sizing: border-box`).
+    extra: f32,
 }
 
-/// Die Zellen einer Tabelle, Zeile für Zeile, mit ihrer Spalte — so, wie
-/// ein Browser sie setzt: `colspan` belegt mehrere Spalten, `rowspan`
-/// belegt die Spalte auch in den folgenden Zeilen.
-fn tabellenraster(dokument: &BaseDocument, tabelle: NodeId) -> Vec<Vec<Rasterzelle>> {
-    use style::computed_values::box_sizing::T as Boxmodell;
+/// The cells of a table, row by row, with their column — the way
+/// a browser places them: `colspan` occupies several columns, `rowspan`
+/// occupies the column in the following rows too.
+fn table_grid(document: &BaseDocument, table: NodeId) -> Vec<Vec<GridCell>> {
+    use style::computed_values::box_sizing::T as BoxSizing;
     use style::values::computed::Size;
     use style::values::specified::text::TextWrapMode;
-    let mut belegt: Vec<usize> = Vec::new();
+    let mut occupied: Vec<usize> = Vec::new();
     let mut raster = Vec::new();
-    for zeile in tabellenzeilen(dokument, tabelle) {
-        for rest in belegt.iter_mut() {
+    for row in table_rows(document, table) {
+        for rest in occupied.iter_mut() {
             *rest = rest.saturating_sub(1);
         }
-        let mut zellen = Vec::new();
-        let mut spalte = 0;
-        let kinder = dokument
-            .get_node(zeile)
-            .map(|knoten| knoten.children.to_vec())
+        let mut cells = Vec::new();
+        let mut column = 0;
+        let children = document
+            .get_node(row)
+            .map(|node| node.children.to_vec())
             .unwrap_or_default();
-        for zelle in kinder {
-            if !matches!(tagname(dokument, zelle).as_deref(), Some("td" | "th")) {
+        for cell in children {
+            if !matches!(tagname(document, cell).as_deref(), Some("td" | "th")) {
                 continue;
             }
-            let Some(knoten) = dokument.get_node(zelle) else {
+            let Some(node) = document.get_node(cell) else {
                 continue;
             };
-            let Some(stil) = knoten.primary_styles() else {
+            let Some(styles) = node.primary_styles() else {
                 continue;
             };
-            if stil.clone_display() == Display::None {
+            if styles.clone_display() == Display::None {
                 continue;
             }
-            let zahl = |name: &str, hoechstens: usize| {
-                knoten
-                    .element_data()
-                    .and_then(|element| element.attr(merkmalname(name).local))
-                    .and_then(|wert| wert.trim().parse::<usize>().ok())
-                    .map_or(1, |wert| wert.clamp(1, hoechstens))
+            let number = |name: &str, max: usize| {
+                node.element_data()
+                    .and_then(|element| element.attr(attr_name(name).local))
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .map_or(1, |value| value.clamp(1, max))
             };
-            let spanne = zahl("colspan", 1000);
-            let zeilen = zahl("rowspan", 65534);
-            while belegt.get(spalte).is_some_and(|&rest| rest > 0) {
-                spalte += 1;
+            let span = number("colspan", 1000);
+            let rows = number("rowspan", 65534);
+            while occupied.get(column).is_some_and(|&rest| rest > 0) {
+                column += 1;
             }
-            let breite = match &stil.get_position().width {
-                Size::LengthPercentage(wert) => {
-                    if let Some(anteil) = wert.0.to_percentage() {
-                        Zellbreite::Prozent(anteil.0)
-                    } else if let Some(laenge) = wert.0.to_length() {
-                        Zellbreite::Laenge(laenge.px())
+            let width = match &styles.get_position().width {
+                Size::LengthPercentage(value) => {
+                    if let Some(share) = value.0.to_percentage() {
+                        CellWidth::Percent(share.0)
+                    } else if let Some(lengths) = value.0.to_length() {
+                        CellWidth::Length(lengths.px())
                     } else {
-                        Zellbreite::Keine
+                        CellWidth::Unset
                     }
                 }
-                _ => Zellbreite::Keine,
+                _ => CellWidth::Unset,
             };
-            let zugabe = if stil.get_position().box_sizing == Boxmodell::BorderBox {
+            let extra = if styles.get_position().box_sizing == BoxSizing::BorderBox {
                 0.0
             } else {
-                let polster = stil.get_padding();
-                let rahmen = stil.get_border();
-                let px = |wert: &style::values::computed::LengthPercentage| {
-                    wert.to_length().map_or(0.0, |laenge| laenge.px())
+                let padding = styles.get_padding();
+                let border = styles.get_border();
+                let px = |value: &style::values::computed::LengthPercentage| {
+                    value.to_length().map_or(0.0, |lengths| lengths.px())
                 };
-                let links = if rahmen.border_left_style.none_or_hidden() {
+                let left = if border.border_left_style.none_or_hidden() {
                     0.0
                 } else {
-                    rahmen.border_left_width.0.to_f32_px()
+                    border.border_left_width.0.to_f32_px()
                 };
-                let rechts = if rahmen.border_right_style.none_or_hidden() {
+                let right = if border.border_right_style.none_or_hidden() {
                     0.0
                 } else {
-                    rahmen.border_right_width.0.to_f32_px()
+                    border.border_right_width.0.to_f32_px()
                 };
-                px(&polster.padding_left.0) + px(&polster.padding_right.0) + links + rechts
+                px(&padding.padding_left.0) + px(&padding.padding_right.0) + left + right
             };
-            zellen.push(Rasterzelle {
-                knoten: zelle,
-                spalte,
-                spanne,
-                breite,
-                ohne_umbruch: stil.get_inherited_text().text_wrap_mode == TextWrapMode::Nowrap,
-                zugabe,
+            cells.push(GridCell {
+                node: cell,
+                column,
+                span,
+                width,
+                no_wrap: styles.get_inherited_text().text_wrap_mode == TextWrapMode::Nowrap,
+                extra,
             });
-            if belegt.len() < spalte + spanne {
-                belegt.resize(spalte + spanne, 0);
+            if occupied.len() < column + span {
+                occupied.resize(column + span, 0);
             }
-            for rest in &mut belegt[spalte..spalte + spanne] {
-                *rest = zeilen;
+            for rest in &mut occupied[column..column + span] {
+                *rest = rows;
             }
-            spalte += spanne;
+            column += span;
         }
-        raster.push(zellen);
+        raster.push(cells);
     }
     raster
 }
 
-/// Die Zeilen einer Tabelle: direkt darin oder in `thead`/`tbody`/`tfoot`.
-fn tabellenzeilen(dokument: &BaseDocument, tabelle: NodeId) -> Vec<NodeId> {
-    let kinder = |knoten: NodeId| {
-        dokument
-            .get_node(knoten)
-            .map(|knoten| knoten.children.to_vec())
+/// The rows of a table: directly inside it or in `thead`/`tbody`/`tfoot`.
+fn table_rows(document: &BaseDocument, table: NodeId) -> Vec<NodeId> {
+    let children = |node: NodeId| {
+        document
+            .get_node(node)
+            .map(|node| node.children.to_vec())
             .unwrap_or_default()
     };
-    let mut zeilen = Vec::new();
-    for kind in kinder(tabelle) {
-        match tagname(dokument, kind).as_deref() {
-            Some("tr") => zeilen.push(kind),
-            Some("thead" | "tbody" | "tfoot") => zeilen.extend(
-                kinder(kind)
+    let mut rows = Vec::new();
+    for child in children(table) {
+        match tagname(document, child).as_deref() {
+            Some("tr") => rows.push(child),
+            Some("thead" | "tbody" | "tfoot") => rows.extend(
+                children(child)
                     .into_iter()
-                    .filter(|enkel| tagname(dokument, *enkel).as_deref() == Some("tr")),
+                    .filter(|grandchild| tagname(document, *grandchild).as_deref() == Some("tr")),
             ),
             _ => {}
         }
     }
-    zeilen
+    rows
 }
 
-/// Knoten, Name des Merkmals, Wert. Gesetzt wird es vor dem ersten Layout.
-type Markierung = (NodeId, &'static str, String);
+/// Node, attribute name, value. Set before the first layout.
+type Mark = (NodeId, &'static str, String);
 
-const STAPEL: &str = "data-rustymail-stapel";
-const ZELLE: &str = "data-rustymail-zelle";
-const HOEHE: &str = "data-rustymail-hoehe";
-const OHNE_BILD: &str = "data-rustymail-ohne-bild";
+const STACK: &str = "data-rustymail-stapel";
+const CELL: &str = "data-rustymail-zelle";
+const HEIGHT: &str = "data-rustymail-hoehe";
+const NO_IMAGE: &str = "data-rustymail-ohne-bild";
 const ALT_TEXT: &str = "data-rustymail-alt-text";
-const ERSETZT: &str = "data-rustymail-ersetzt";
-const GETRENNT: &str = "data-rustymail-getrennt";
+const REPLACED: &str = "data-rustymail-ersetzt";
+const SEPARATE: &str = "data-rustymail-getrennt";
 
-/// Das UA-Stylesheet zu `tabellen_retten`. UA-Regeln mit `!important`
-/// stehen in der Kaskade über allem, was die Mail selbst sagt.
-fn tabellenhilfe() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+/// The UA stylesheet for `Page::rescue`. UA rules with `!important`
+/// stand above everything the mail itself says in the cascade.
+fn table_sheet() -> &'static UserAgentStylesheet {
+    static SHEET: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
         UserAgentStylesheet::parse(&format!(
-            "[{STAPEL}] {{ display: block !important; }}\n\
-             [{ZELLE}] {{ display: table-cell !important; }}\n\
-             [{HOEHE}] {{ height: auto !important; }}\n\
-             img[{OHNE_BILD}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}\n\
-             img[{ERSETZT}] {{ display: none !important; }}\n\
-             table[{GETRENNT}] {{ border-collapse: separate !important; border-spacing: 0 !important; }}\n\
+            "[{STACK}] {{ display: block !important; }}\n\
+             [{CELL}] {{ display: table-cell !important; }}\n\
+             [{HEIGHT}] {{ height: auto !important; }}\n\
+             img[{NO_IMAGE}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; }}\n\
+             img[{REPLACED}] {{ display: none !important; }}\n\
+             table[{SEPARATE}] {{ border-collapse: separate !important; border-spacing: 0 !important; }}\n\
              [{ALT_TEXT}] {{ border: 1px solid #c8c8c8 !important; box-sizing: border-box !important; \
                  height: auto !important; min-height: 0 !important; \
                  padding: 0 2px !important; overflow: hidden !important; white-space: nowrap !important; \
                  text-align: center !important; text-decoration: none !important; }}"
         ))
     });
-    &BLATT
+    &SHEET
 }
 
-/// Schreibt jedes `bgcolor` als `#rrggbb` aus, bevor Blitz es liest.
+/// Writes out every `bgcolor` as `#rrggbb` before Blitz reads it.
 ///
-/// Blitz (blitz-dom 0.3.0-beta.7, `parse_color_attr`) kennt nur die lange
-/// Form richtig: Bei `#eef` nimmt es 0x0e statt 0xee und zeichnet fast
-/// schwarz, Farbnamen und Werte ohne `#` übergeht es ganz.
-fn grundfarben_ausschreiben(dokument: &mut BaseDocument) {
-    let name = merkmalname("bgcolor");
-    let mut offen = vec![dokument.root_node().id];
-    let mut funde = Vec::new();
-    while let Some(knoten) = offen.pop() {
-        let Some(aktuell) = dokument.get_node(knoten) else {
+/// Blitz (blitz-dom 0.3.0-beta.7, `parse_color_attr`) only gets the long
+/// form right: with `#eef` it takes 0x0e instead of 0xee and paints almost
+/// black; colour names and values without `#` it skips entirely.
+fn inline_background_colors(document: &mut BaseDocument) {
+    let name = attr_name("bgcolor");
+    let mut to_visit = vec![document.root_node().id];
+    let mut hits = Vec::new();
+    while let Some(node) = to_visit.pop() {
+        let Some(current) = document.get_node(node) else {
             continue;
         };
-        offen.extend(&aktuell.children);
-        if let Some(farbe) = aktuell
+        to_visit.extend(&current.children);
+        if let Some(color) = current
             .element_data()
             .and_then(|element| element.attr(name.local.clone()))
-            .and_then(alte_farbe)
+            .and_then(legacy_color)
         {
-            funde.push((knoten, farbe));
+            hits.push((node, color));
         }
     }
-    if funde.is_empty() {
+    if hits.is_empty() {
         return;
     }
-    let mut aenderung = dokument.mutate();
-    for (knoten, [rot, gruen, blau]) in funde {
-        aenderung.set_attribute(
-            knoten,
+    let mut mutator = document.mutate();
+    for (node, [red, green, blue]) in hits {
+        mutator.set_attribute(
+            node,
             name.clone(),
-            &format!("#{rot:02x}{gruen:02x}{blau:02x}"),
+            &format!("#{red:02x}{green:02x}{blue:02x}"),
         );
     }
 }
 
-/// Bilder, die nicht gezeigt werden (fremde vor der Zustimmung, fehlende
-/// `cid:`), behalten den Platz, den die Mail ihnen gibt — so wie in jedem
-/// Mailprogramm. Ohne Rahmen bliebe dort eine namenlose weisse Fläche;
-/// Chromium und Outlook zeichnen einen Kasten. Markiert wird, was selbst
-/// eine Breite und Höhe ab 16 Punkten nennt.
+/// Images that are not shown (remote ones before consent, missing
+/// `cid:`) keep the space the mail gives them — as in every
+/// mail program. Without a frame a nameless white area would remain there;
+/// Chromium and Outlook paint a box. Marked is whatever itself
+/// names a width and height of 16 points or more.
 ///
-/// Ein Bild ohne Höhe hat keinen solchen Kasten und fiele auf nichts
-/// zusammen. Hat es einen Alt-Text, steht an seiner Stelle ein gerahmter
-/// Kasten mit diesem Text in der Breite des Bildes, eine Zeile hoch — wie in
-/// Chromium (#11530). Zählpixel (ein Mass unter 16) und Bilder ohne Alt-Text
-/// bleiben unsichtbar, statt als Punkt zu erscheinen.
-fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, Arc<Vec<u8>>>) {
-    let mut gefunden = Vec::new();
-    elemente_mit(dokument, dokument.root_node().id, "img", &mut gefunden);
-    let mass = |element: &blitz_dom::ElementData, name: &str| {
+/// An image without a height has no such box and would collapse to
+/// nothing. If it has alt text, a framed box with this text, as wide as
+/// the image and one line tall, takes its place — as in
+/// Chromium (#11530). Tracking pixels (a dimension under 16) and images without alt text
+/// stay invisible instead of appearing as a dot.
+fn mark_placeholders(document: &mut BaseDocument, images: &HashMap<String, Arc<Vec<u8>>>) {
+    let mut found = Vec::new();
+    elements_with(document, document.root_node().id, "img", &mut found);
+    let dimension = |element: &blitz_dom::ElementData, name: &str| {
         element
-            .attr(merkmalname(name).local)
-            .and_then(|wert| wert.trim().trim_end_matches("px").parse::<f32>().ok())
+            .attr(attr_name(name).local)
+            .and_then(|value| value.trim().trim_end_matches("px").parse::<f32>().ok())
     };
-    // Die Seitenverhältnis-Regel der Browser: Aus `width`/`height` wird
-    // `aspect-ratio: auto w / h`. Ohne sie fällt ein Bild mit `style=
-    // "height:auto"` (Cerberus, viele Vorlagen) ohne Inhalt auf einen Strich
-    // zusammen; Chromium hält den Kasten in voller Grösse.
-    let mut kaesten: Vec<(NodeId, String)> = Vec::new();
-    // Bild, Alt-Text, Stil des Ersatzes.
-    let mut texte: Vec<(NodeId, String, String)> = Vec::new();
-    for bild in gefunden {
-        let Some(element) = dokument
-            .get_node(bild)
-            .and_then(|knoten| knoten.element_data())
+    // The browsers' aspect ratio rule: `width`/`height` becomes
+    // `aspect-ratio: auto w / h`. Without it an image with `style=
+    // "height:auto"` (Cerberus, many templates) without content collapses into a
+    // line; Chromium keeps the box at full size.
+    let mut boxes: Vec<(NodeId, String)> = Vec::new();
+    // Image, alt text, style of the replacement.
+    let mut texts: Vec<(NodeId, String, String)> = Vec::new();
+    for image in found {
+        let Some(element) = document
+            .get_node(image)
+            .and_then(|node| node.element_data())
         else {
             continue;
         };
-        let quelle = element
-            .attr(merkmalname("src").local)
+        let source = element
+            .attr(attr_name("src").local)
             .unwrap_or_default()
             .trim();
-        if quelle.starts_with("data:") || bilder.contains_key(quelle) {
+        if source.starts_with("data:") || images.contains_key(source) {
             continue;
         }
-        let stil = element.attr(merkmalname("style").local).unwrap_or_default();
-        let (breite, hoehe) = (mass(element, "width"), mass(element, "height"));
-        if breite.is_some_and(|wert| wert < 16.0) || hoehe.is_some_and(|wert| wert < 16.0) {
+        let styles = element.attr(attr_name("style").local).unwrap_or_default();
+        let (width, height) = (dimension(element, "width"), dimension(element, "height"));
+        if width.is_some_and(|value| value < 16.0) || height.is_some_and(|value| value < 16.0) {
             continue;
         }
-        match (breite, hoehe) {
-            (Some(breite), Some(hoehe)) => {
-                kaesten.push((bild, format!("{stil}; aspect-ratio: {breite} / {hoehe}")));
+        match (width, height) {
+            (Some(width), Some(height)) => {
+                boxes.push((image, format!("{styles}; aspect-ratio: {width} / {height}")));
             }
-            (breite, None) => {
+            (width, None) => {
                 let alt = element
-                    .attr(merkmalname("alt").local)
+                    .attr(attr_name("alt").local)
                     .unwrap_or_default()
                     .split_whitespace()
                     .collect::<Vec<_>>()
@@ -1961,131 +1895,132 @@ fn platzhalter_markieren(dokument: &mut BaseDocument, bilder: &HashMap<String, A
                 if alt.is_empty() {
                     continue;
                 }
-                // Die Breite aus dem Attribut zuerst, damit ein `width` im
-                // Stil der Mail (87,5 %, `max-width`) sie schlägt — wie beim
-                // Bild selbst.
-                let vorne = breite
+                // The width from the attribute first, so that a `width` in the
+                // mail's style (87.5 %, `max-width`) beats it — as with the
+                // image itself.
+                let prefix = width
                     .map(|px| format!("width: {px}px; "))
                     .unwrap_or_default();
-                texte.push((
-                    bild,
+                texts.push((
+                    image,
                     alt,
-                    format!("display: inline-block; max-width: 100%; {vorne}{stil}"),
+                    format!("display: inline-block; max-width: 100%; {prefix}{styles}"),
                 ));
             }
             (None, Some(_)) => {}
         }
     }
-    if kaesten.is_empty() && texte.is_empty() {
+    if boxes.is_empty() && texts.is_empty() {
         return;
     }
-    let mut aenderung = dokument.mutate();
-    for (bild, stil) in kaesten {
-        aenderung.set_attribute(bild, merkmalname(OHNE_BILD), "");
-        aenderung.set_attribute(bild, merkmalname("style"), &stil);
+    let mut mutator = document.mutate();
+    for (image, styles) in boxes {
+        mutator.set_attribute(image, attr_name(NO_IMAGE), "");
+        mutator.set_attribute(image, attr_name("style"), &styles);
     }
-    for (bild, alt, stil) in texte {
-        let ersatz = aenderung.create_element(
+    for (image, alt, styles) in texts {
+        let substitute = mutator.create_element(
             QualName::new(None, ns!(html), LocalName::from("span")),
             vec![
                 blitz_dom::Attribute {
-                    name: merkmalname(ALT_TEXT),
+                    name: attr_name(ALT_TEXT),
                     value: String::new(),
                 },
                 blitz_dom::Attribute {
-                    name: merkmalname("style"),
-                    value: stil,
+                    name: attr_name("style"),
+                    value: styles,
                 },
             ],
         );
-        let text = aenderung.create_text_node(&alt);
-        aenderung.append_children(ersatz, &[text]);
-        aenderung.insert_nodes_after(bild, &[ersatz]);
-        aenderung.set_attribute(bild, merkmalname(ERSETZT), "");
+        let text = mutator.create_text_node(&alt);
+        mutator.append_children(substitute, &[text]);
+        mutator.insert_nodes_after(image, &[substitute]);
+        mutator.set_attribute(image, attr_name(REPLACED), "");
     }
 }
 
-/// Eine Farbe nach den alten HTML-Regeln („rules for parsing a legacy colour
-/// value"). Sie nehmen fast alles an: Was keine Hexziffer ist, zählt als 0.
+/// A colour by the legacy HTML rules ("rules for parsing a legacy colour
+/// value"). They accept almost anything: whatever is not a hex digit counts as 0.
 /// <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-a-legacy-colour-value>
-fn alte_farbe(wert: &str) -> Option<[u8; 3]> {
-    if wert.is_empty() {
+fn legacy_color(value: &str) -> Option<[u8; 3]> {
+    if value.is_empty() {
         return None;
     }
-    let wert = wert.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
-    if wert.eq_ignore_ascii_case("transparent") {
+    let value = value.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
+    if value.eq_ignore_ascii_case("transparent") {
         return None;
     }
-    // Nur reine Buchstaben sind ein Name — `parse_color` läse sonst auch
-    // `rgb(…)`, was ein Browser hier nicht tut.
-    if !wert.is_empty()
-        && wert.bytes().all(|zeichen| zeichen.is_ascii_alphabetic())
-        && let Ok(farbe) = peniko::color::parse_color(&wert.to_ascii_lowercase())
+    // Only pure letters are a name — `parse_color` would otherwise also read
+    // `rgb(…)`, which a browser does not do here.
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|character| character.is_ascii_alphabetic())
+        && let Ok(color) = peniko::color::parse_color(&value.to_ascii_lowercase())
     {
-        let farbe = farbe.to_alpha_color::<peniko::color::Srgb>().to_rgba8();
-        return Some([farbe.r, farbe.g, farbe.b]);
+        let color = color.to_alpha_color::<peniko::color::Srgb>().to_rgba8();
+        return Some([color.r, color.g, color.b]);
     }
-    let ziffer = |zeichen: char| zeichen.to_digit(16).unwrap_or(0) as u8;
-    if let Some(kurz) = wert.strip_prefix('#')
-        && kurz.len() == 3
-        && kurz.bytes().all(|zeichen| zeichen.is_ascii_hexdigit())
+    let hex_digit = |character: char| character.to_digit(16).unwrap_or(0) as u8;
+    if let Some(short) = value.strip_prefix('#')
+        && short.len() == 3
+        && short.bytes().all(|character| character.is_ascii_hexdigit())
     {
-        let mut stellen = kurz.chars().map(|zeichen| ziffer(zeichen) * 17);
-        return Some([stellen.next()?, stellen.next()?, stellen.next()?]);
+        let mut channels = short.chars().map(|character| hex_digit(character) * 17);
+        return Some([channels.next()?, channels.next()?, channels.next()?]);
     }
 
-    let mut ziffern: Vec<u8> = Vec::new();
-    for zeichen in wert.chars() {
-        // Zeichen jenseits von U+FFFF zählen doppelt (zwei UTF-16-Einheiten).
-        ziffern.extend(std::iter::repeat_n(ziffer(zeichen), zeichen.len_utf16()));
+    let mut digits: Vec<u8> = Vec::new();
+    for character in value.chars() {
+        // Characters beyond U+FFFF count double (two UTF-16 units).
+        digits.extend(std::iter::repeat_n(
+            hex_digit(character),
+            character.len_utf16(),
+        ));
     }
-    ziffern.truncate(128);
-    if wert.starts_with('#') {
-        ziffern.remove(0);
+    digits.truncate(128);
+    if value.starts_with('#') {
+        digits.remove(0);
     }
-    while ziffern.is_empty() || !ziffern.len().is_multiple_of(3) {
-        ziffern.push(0);
+    while digits.is_empty() || !digits.len().is_multiple_of(3) {
+        digits.push(0);
     }
-    let mut laenge = ziffern.len() / 3;
-    let mut anteile: Vec<&[u8]> = ziffern.chunks(laenge).collect();
-    if laenge > 8 {
-        anteile
+    let mut lengths = digits.len() / 3;
+    let mut shares: Vec<&[u8]> = digits.chunks(lengths).collect();
+    if lengths > 8 {
+        shares
             .iter_mut()
-            .for_each(|teil| *teil = &teil[laenge - 8..]);
-        laenge = 8;
+            .for_each(|part| *part = &part[lengths - 8..]);
+        lengths = 8;
     }
-    while laenge > 2 && anteile.iter().all(|teil| teil[0] == 0) {
-        anteile.iter_mut().for_each(|teil| *teil = &teil[1..]);
-        laenge -= 1;
+    while lengths > 2 && shares.iter().all(|part| part[0] == 0) {
+        shares.iter_mut().for_each(|part| *part = &part[1..]);
+        lengths -= 1;
     }
-    let wert_von = |teil: &[u8]| {
-        teil.iter()
-            .take(2)
-            .fold(0, |summe, stelle| summe * 16 + stelle)
-    };
+    let value_of = |part: &[u8]| part.iter().take(2).fold(0, |total, pos| total * 16 + pos);
     Some([
-        wert_von(anteile[0]),
-        wert_von(anteile[1]),
-        wert_von(anteile[2]),
+        value_of(shares[0]),
+        value_of(shares[1]),
+        value_of(shares[2]),
     ])
 }
 
-fn farbschema(dunkel: bool) -> ColorScheme {
-    if dunkel {
+fn color_scheme(dark: bool) -> ColorScheme {
+    if dark {
         ColorScheme::Dark
     } else {
         ColorScheme::Light
     }
 }
 
-/// Was ein Browser im Dunkeln von selbst ändert und Blitz nicht: die
-/// Vorgabe für Schrift und Verweise. Eine Mail mit Dunkel-Regeln setzt
-/// oft nur ihre Flächen und verlässt sich für den Rest auf den Browser —
-/// ohne diese Zeilen stünde ihr Fliesstext schwarz auf [`DUNKLER_GRUND`].
-/// Ohne `!important`: Was die Mail selbst sagt, gilt. Wirkt nur, wenn
-/// dunkel gezeichnet wird; hell ändert sich nichts.
-fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+/// What a browser changes by itself in the dark and Blitz does not: the
+/// default for text and links. A mail with dark rules often
+/// only sets its surfaces and relies on the browser for the rest —
+/// without these lines its body text would be black on [`DARK_BACKGROUND`].
+/// Without `!important`: what the mail itself says applies. Only takes effect when
+/// painting dark; light changes nothing.
+fn dark_defaults() -> &'static UserAgentStylesheet {
+    static SHEET: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
         UserAgentStylesheet::parse(
             "@media (prefers-color-scheme: dark) {\n\
              html { color: #e6e7ea; }\n\
@@ -2093,245 +2028,245 @@ fn dunkle_vorgaben() -> &'static UserAgentStylesheet {
              }",
         )
     });
-    &BLATT
+    &SHEET
 }
 
-/// Wie ein Mailprogramm, nicht wie ein Browser: Eine Zeichenkette ohne
-/// Umbruchstelle (lange Adresse, „YYYY…“) wird umbrochen. Ein Browser liesse
-/// sie hinauslaufen und böte einen waagrechten Bildlauf an; den hat die
-/// Lesespalte nicht, und Blitz schnitte am Rand ab (#1849).
+/// Like a mail program, not like a browser: a string without a
+/// break opportunity (long address, "YYYY…") is wrapped. A browser would let
+/// it run out and offer horizontal scrolling; the reading column
+/// does not have that, and Blitz would cut it off at the edge (#1849).
 ///
-/// `anywhere` statt `break-word`: Nur `anywhere` zählt beim Bemessen mit.
-/// Sonst dehnte eine Tabellenzelle mit langer Adresse die Tabelle über die
-/// Spalte hinaus, und abgeschnitten würde trotzdem. Ohne `!important`:
-/// Was die Mail selbst sagt, gilt.
-/// `<hr>` wie in Chromium (#11530). Blitz zeichnet die Vorgabe `inset` in
-/// Grau oben fast schwarz (#2c2c2c) und unten grau; Chromium oben #9a9a9a
-/// und unten #eeeeee — eine feine helle Linie statt einer dunklen. Regeln
-/// der Mail gehen vor (UA-Blatt).
+/// `anywhere` instead of `break-word`: only `anywhere` counts when sizing.
+/// Otherwise a table cell with a long address would stretch the table beyond the
+/// column, and it would be cut off anyway. Without `!important`:
+/// what the mail itself says applies.
+/// `<hr>` as in Chromium (#11530). Blitz paints the default `inset` in
+/// grey almost black at the top (#2c2c2c) and grey at the bottom; Chromium #9a9a9a at the top
+/// and #eeeeee at the bottom — a fine light line instead of a dark one. Rules
+/// of the mail take precedence (UA sheet).
 ///
-/// `size="1"` mit `color` oder `noshade` heisst nach der HTML-Norm: Rahmen
-/// von je 0,5 px. Stylo rundet sie auf 1 px auf, und aus der feinen Linie
-/// werden zwei Zeilen. Chromium zeichnet eine; dafür steht die Regel mit
-/// `!important` über dem Präsentationsattribut.
-fn linien() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+/// `size="1"` with `color` or `noshade` means per the HTML standard: borders
+/// of 0.5 px each. Stylo rounds them up to 1 px, and the fine line
+/// becomes two rows. Chromium paints one; for that the rule sits with
+/// `!important` above the presentational attribute.
+fn border_lines() -> &'static UserAgentStylesheet {
+    static SHEET: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
         UserAgentStylesheet::parse(
             "hr:not([color]):not([noshade]) { border-style: solid; border-color: #9a9a9a #eeeeee #eeeeee #9a9a9a; }\n\
              hr[size=\"1\"][color], hr[size=\"1\"][noshade] { border-width: 1px 1px 0 1px !important; }",
         )
     });
-    &BLATT
+    &SHEET
 }
 
-/// `<table align="center">` mittig, wie es die HTML-Norm vorschreibt
-/// (Abschnitt „Tables“ der Rendering-Regeln: `margin-inline: auto`). Blitz
-/// bringt in seinem Vorgabeblatt nur `left` und `right` mit; eine so
-/// zentrierte Mail stand links an der Kante. Ohne `!important`: Setzt die
-/// Mail selbst einen Rand, gilt der — auch in Chromium und Gecko schlägt er
-/// das Attribut. Gross- und Kleinschreibung zählen nicht (`ALIGN=CENTER`).
-fn ausrichtung() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
+/// `<table align="center">` centred, as the HTML standard prescribes
+/// (section "Tables" of the rendering rules: `margin-inline: auto`). Blitz
+/// only brings `left` and `right` in its default sheet; a mail centred
+/// this way sat at the left edge. Without `!important`: if the
+/// mail sets a margin itself, that applies — in Chromium and Gecko it beats
+/// the attribute too. Case does not matter (`ALIGN=CENTER`).
+fn alignment() -> &'static UserAgentStylesheet {
+    static SHEET: LazyLock<UserAgentStylesheet> = LazyLock::new(|| {
         UserAgentStylesheet::parse(
             "table[align=\"center\" i] { margin-left: auto; margin-right: auto; }",
         )
     });
-    &BLATT
+    &SHEET
 }
 
-/// Der Abstand als Innenabstand des Wurzelelements, oben und unten immer
-/// der volle, links und rechts der, der noch Platz hat
-/// ([`Seite::rand_einpassen`]). Der Grund des Wurzelelements
-/// (oder der des `body`) füllt nach CSS die ganze Fläche, der Inhalt rückt
-/// ein. Die Breite für Media-Queries bleibt die der Spalte. `!important`,
-/// weil viele Mails `html, body { padding: 0 }` setzen; `border-box`, damit
-/// ein `html { width: 100% }` nicht um den Abstand zu breit wird.
-fn randblatt(senkrecht: f32, waagerecht: f32) -> UserAgentStylesheet {
+/// The margin as padding of the root element, at top and bottom always
+/// the full one, left and right the one that still has room
+/// ([`Page::fit_margin`]). The background of the root element
+/// (or that of `body`) fills the whole area per CSS, the content is
+/// indented. The width for media queries stays that of the column. `!important`,
+/// because many mails set `html, body { padding: 0 }`; `border-box`, so that
+/// an `html { width: 100% }` does not get too wide by the margin.
+fn margin_sheet(vertical: f32, horizontal: f32) -> UserAgentStylesheet {
     UserAgentStylesheet::parse(&format!(
-        "html {{ padding: {senkrecht}px {waagerecht}px !important; box-sizing: border-box !important; }}"
+        "html {{ padding: {vertical}px {horizontal}px !important; box-sizing: border-box !important; }}"
     ))
 }
 
-/// Ein Abstand, mit dem sich rechnen lässt: endlich, nicht negativ, ganze
-/// Punkte.
-fn randbreite(rand: f32) -> f32 {
-    if rand.is_finite() {
-        rand.clamp(0.0, 64.0).round()
+/// A margin one can compute with: finite, not negative, whole
+/// points.
+fn margin_width(margin: f32) -> f32 {
+    if margin.is_finite() {
+        margin.clamp(0.0, 64.0).round()
     } else {
         0.0
     }
 }
 
-fn umbruch() -> &'static UserAgentStylesheet {
-    static BLATT: LazyLock<UserAgentStylesheet> =
+fn wrapping() -> &'static UserAgentStylesheet {
+    static SHEET: LazyLock<UserAgentStylesheet> =
         LazyLock::new(|| UserAgentStylesheet::parse("html { overflow-wrap: anywhere; }"));
-    &BLATT
+    &SHEET
 }
 
-fn merkmalname(name: &str) -> QualName {
+fn attr_name(name: &str) -> QualName {
     QualName::new(None, ns!(), LocalName::from(name))
 }
 
-fn tagname(dokument: &BaseDocument, knoten: NodeId) -> Option<String> {
-    dokument
-        .get_node(knoten)?
+fn tagname(document: &BaseDocument, node: NodeId) -> Option<String> {
+    document
+        .get_node(node)?
         .element_data()
         .map(|element| element.name.local.to_string())
 }
 
-fn elemente_mit(dokument: &BaseDocument, knoten: NodeId, name: &str, funde: &mut Vec<NodeId>) {
-    let Some(aktuell) = dokument.get_node(knoten) else {
+fn elements_with(document: &BaseDocument, node: NodeId, name: &str, hits: &mut Vec<NodeId>) {
+    let Some(current) = document.get_node(node) else {
         return;
     };
-    if aktuell
+    if current
         .element_data()
         .is_some_and(|element| &*element.name.local == name)
     {
-        funde.push(knoten);
+        hits.push(node);
     }
-    for &kind in &aktuell.children {
-        elemente_mit(dokument, kind, name, funde);
+    for &child in &current.children {
+        elements_with(document, child, name, hits);
     }
 }
 
-fn bildschluessel(bilder: &HashMap<String, Arc<Vec<u8>>>) -> Vec<&String> {
-    let mut schluessel: Vec<&String> = bilder.keys().collect();
-    schluessel.sort();
-    schluessel
+fn image_keys(images: &HashMap<String, Arc<Vec<u8>>>) -> Vec<&String> {
+    let mut key: Vec<&String> = images.keys().collect();
+    key.sort();
+    key
 }
 
-fn skala(wert: f32) -> f32 {
-    if wert.is_finite() && wert > 0.0 {
-        wert.min(4.0)
+fn scale(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value.min(4.0)
     } else {
         1.0
     }
 }
 
-/// Wie breit gezeichnet wird: die Spalte, oder die Mail, wenn sie breiter
-/// ist (feste 600 Punkte in einer schmalen Spalte). Ein Browser schneidet
-/// dort nicht ab, sondern rollt waagerecht; die Oberfläche tut es auch.
-/// Höchstens [`breite_px`] erlaubt (4000 Punkte).
-fn zeichenbreite(dokument: &BaseDocument, breite_px: u32, skala: f32) -> u32 {
-    // `scrollWidth` des Wurzelelements, wie ein Browser es misst.
-    let inhalt = dokument.root_element().scroll_width();
-    let spalte = breite_px as f32 / skala;
-    // Ein Punkt Spielraum: Rundung soll keine Rollleiste erzeugen.
-    if inhalt <= spalte + 1.0 {
-        return breite_px;
+/// How wide to paint: the column, or the mail if it is wider
+/// (a fixed 600 points in a narrow column). A browser does not cut off
+/// there but scrolls horizontally; the UI does too.
+/// At most what [`width_px`] allows (4000 points).
+fn paint_width(document: &BaseDocument, width_px: u32, scale: f32) -> u32 {
+    // `scrollWidth` of the root element, as a browser measures it.
+    let content = document.root_element().scroll_width();
+    let column = width_px as f32 / scale;
+    // One point of slack: rounding should not create a scroll bar.
+    if content <= column + 1.0 {
+        return width_px;
     }
-    breite_px.max(self::breite_px(inhalt.ceil(), skala))
+    width_px.max(self::width_px(content.ceil(), scale))
 }
 
-fn breite_px(breite: f32, skala: f32) -> u32 {
-    (breite.clamp(80.0, 4000.0) * skala).round() as u32
+fn width_px(width: f32, scale: f32) -> u32 {
+    (width.clamp(80.0, 4000.0) * scale).round() as u32
 }
 
-fn kachel(
-    dokument: &mut BaseDocument,
-    breite: u32,
-    oben: u32,
-    hoehe: u32,
-    skala: f32,
-    dunkel: bool,
-) -> Kachel {
-    dokument.set_viewport_scroll(blitz_dom::Point {
+fn tile(
+    document: &mut BaseDocument,
+    width: u32,
+    top: u32,
+    height: u32,
+    scale: f32,
+    dark: bool,
+) -> Tile {
+    document.set_viewport_scroll(blitz_dom::Point {
         x: 0.0,
-        y: f64::from(oben) / f64::from(skala),
+        y: f64::from(top) / f64::from(scale),
     });
-    let mut rgba = vec![0u8; (breite * hoehe * 4) as usize];
-    let mut zeichner = VelloCpuImageRenderer::new(breite, hoehe);
-    zeichner.render(
-        |szene| {
-            // Weisser Grund: Mails ohne eigene Hintergrundfarbe sind für
-            // Weiss geschrieben, und deckende Pixel braucht die Oberfläche
-            // ohnehin (vello liefert vormultipliziertes Alpha). Die dunkle
-            // Fassung einer Mail ist für einen dunklen Grund geschrieben.
-            let [rot, gruen, blau] = DUNKLER_GRUND;
-            szene.fill(
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    let mut renderer = VelloCpuImageRenderer::new(width, height);
+    renderer.render(
+        |scene| {
+            // White background: mails without their own background colour are written for
+            // white, and the UI needs opaque pixels
+            // anyway (vello delivers premultiplied alpha). The dark
+            // version of a mail is written for a dark background.
+            let [red, green, blue] = DARK_BACKGROUND;
+            scene.fill(
                 peniko::Fill::NonZero,
                 kurbo::Affine::IDENTITY,
-                if dunkel {
-                    peniko::Color::from_rgb8(rot, gruen, blau)
+                if dark {
+                    peniko::Color::from_rgb8(red, green, blue)
                 } else {
                     peniko::Color::WHITE
                 },
                 None,
-                &kurbo::Rect::new(0.0, 0.0, f64::from(breite), f64::from(hoehe)),
+                &kurbo::Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
                 anyrender::AntiAliasing::default(),
             );
-            // Glyphen wie FreeType mit `hintslight`, siehe `hinting`.
-            let mut flaeche = hinting::WieFreetype::neu(szene);
+            // Glyphs like FreeType with `hintslight`, see `hinting`.
+            let mut surface = hinting::LikeFreetype::new(scene);
             blitz_paint::paint_scene(
-                &mut flaeche,
-                dokument,
-                f64::from(skala),
-                breite,
-                hoehe,
+                &mut surface,
+                document,
+                f64::from(scale),
+                width,
+                height,
                 0,
                 0,
             );
         },
         &mut rgba,
     );
-    Kachel {
-        oben,
-        breite,
-        hoehe,
+    Tile {
+        top,
+        width,
+        height,
         rgba,
     }
 }
 
-/// Die Schriften des Systems, einmal gesucht. Das Durchsuchen dauert; je
-/// Mail neu zu suchen hiesse, bei jedem Öffnen zu warten.
-fn schriften() -> FontContext {
-    static SCHRIFTEN: OnceLock<Mutex<FontContext>> = OnceLock::new();
-    SCHRIFTEN
+/// The system's fonts, searched once. Searching takes time; searching
+/// again per mail would mean waiting every time one is opened.
+fn font_context() -> FontContext {
+    static FONTS: OnceLock<Mutex<FontContext>> = OnceLock::new();
+    FONTS
         .get_or_init(|| {
-            let mut kontext = FontContext::default();
-            let mut namen: Vec<String> = kontext
+            let mut context = FontContext::default();
+            let mut names: Vec<String> = context
                 .collection
                 .family_names()
                 .map(str::to_owned)
                 .collect();
-            namen.sort_by_key(|name| name.to_lowercase());
-            namen.dedup();
-            let _ = INSTALLIERT.set(namen);
-            ersatzschriften(&mut kontext.collection);
-            Mutex::new(kontext)
+            names.sort_by_key(|name| name.to_lowercase());
+            names.dedup();
+            let _ = INSTALLED.set(names);
+            fallback_fonts(&mut context.collection);
+            Mutex::new(context)
         })
         .lock()
-        .map(|kontext| kontext.clone())
+        .map(|context| context.clone())
         .unwrap_or_default()
 }
 
-static INSTALLIERT: OnceLock<Vec<String>> = OnceLock::new();
+static INSTALLED: OnceLock<Vec<String>> = OnceLock::new();
 
-/// Die Familiennamen der installierten Schriften, nach dem Alphabet — zur
-/// Wahl der [`Vorgabeschrift`]. Ohne die Ersatznamen (Arial, Calibri …),
-/// die es nur in der Mailansicht gibt.
-pub fn installierte_schriften() -> &'static [String] {
-    drop(schriften());
-    INSTALLIERT.get().map_or(&[], Vec::as_slice)
+/// The family names of the installed fonts, in alphabetical order — for
+/// choosing the [`DefaultFont`]. Without the substitute names (Arial, Calibri …)
+/// that only exist in the mail view.
+pub fn installed_fonts() -> &'static [String] {
+    drop(font_context());
+    INSTALLED.get().map_or(&[], Vec::as_slice)
 }
 
-/// Schriften, die Mails beim Namen nennen und die es auf Linux meist nicht
-/// gibt — nach ihrer Gattung. Eine Mail schreibt oft nur `font-family:
-/// Arial` ohne `sans-serif` dahinter. Ein Browser fragt fontconfig und
-/// bekommt Liberation Sans; Blitz (fontique) kennt diese Ersatzregeln
-/// nicht und nimmt die Vorgabe, eine Serifenschrift. Dann steht ein
-/// Newsletter in Times da, der in Thunderbird und Outlook serifenlos ist.
+/// Fonts that mails name and that usually do not exist on Linux
+/// — by their generic family. A mail often writes only `font-family:
+/// Arial` without `sans-serif` after it. A browser asks fontconfig and
+/// gets Liberation Sans; Blitz (fontique) does not know these substitution rules
+/// and takes the default, a serif font. Then a
+/// newsletter that is sans-serif in Thunderbird and Outlook shows up in Times.
 ///
-/// Je Gattung: die Namen, die Ersatz bekommen, und verbreitete freie
-/// Schriften dieser Gattung als Rückfall, falls das System für die Gattung
-/// selbst nichts meldet. Nur Schriften derselben Gattung — eine Arial wird
-/// lieber gar nicht ersetzt als durch eine Serifenschrift.
-type Ersatzregel = (
+/// Per generic family: the names that get a substitute, and common free
+/// fonts of that family as a fallback in case the system reports nothing for the
+/// family itself. Only fonts of the same family — an Arial is
+/// better not replaced at all than replaced by a serif font.
+type FallbackRule = (
     parley::fontique::GenericFamily,
     &'static [&'static str],
     &'static [&'static str],
 );
-const ERSATZ: [Ersatzregel; 3] = {
+const FALLBACK_RULES: [FallbackRule; 3] = {
     use parley::fontique::GenericFamily;
     [
         (
@@ -2412,49 +2347,53 @@ const ERSATZ: [Ersatzregel; 3] = {
     ]
 };
 
-/// Trägt jede fehlende Schrift aus [`ERSATZ`] unter ihrem Namen ein, mit den
-/// Dateien einer vorhandenen Schrift ihrer Gattung — so wie fontconfig es
-/// für einen Browser tut. Was installiert ist, bleibt unberührt.
-fn ersatzschriften(sammlung: &mut parley::fontique::Collection) {
-    ersatzschriften_mit(sammlung, |sammlung, gattung| {
-        sammlung.generic_families(gattung).collect()
+/// Registers every missing font from [`FALLBACK_RULES`] under its name, with the
+/// files of an existing font of its generic family — as fontconfig does
+/// for a browser. What is installed stays untouched.
+fn fallback_fonts(collection: &mut parley::fontique::Collection) {
+    fallback_fonts_with(collection, |collection, generic_family| {
+        collection.generic_families(generic_family).collect()
     });
 }
 
-/// [`ersatzschriften`] mit eigener Antwort auf „welche Schriften hat die
-/// Gattung?“ — der Test spielt damit ein System, das nichts meldet.
-fn ersatzschriften_mit(
-    sammlung: &mut parley::fontique::Collection,
-    gattung_melden: impl Fn(
+/// [`fallback_fonts`] with its own answer to "which fonts does the
+/// generic family have?" — the test uses it to play a system that reports nothing.
+fn fallback_fonts_with(
+    collection: &mut parley::fontique::Collection,
+    report_generic: impl Fn(
         &mut parley::fontique::Collection,
         parley::fontique::GenericFamily,
     ) -> Vec<parley::fontique::FamilyId>,
 ) {
     use parley::fontique::FontInfoOverride;
-    for (gattung, namen, rueckfall) in ERSATZ {
-        let fehlend: Vec<&str> = namen
+    for (generic_family, names, fallback) in FALLBACK_RULES {
+        let unmatched: Vec<&str> = names
             .iter()
             .copied()
-            .filter(|name| sammlung.family_id(name).is_none())
+            .filter(|name| collection.family_id(name).is_none())
             .collect();
-        if fehlend.is_empty() {
+        if unmatched.is_empty() {
             continue;
         }
-        // Erst, was das System für die Gattung meldet, dann die bekannten
-        // freien Schriften. Genommen wird die erste mit lesbaren Dateien.
-        let mut kandidaten = gattung_melden(sammlung, gattung);
-        kandidaten.extend(rueckfall.iter().filter_map(|name| sammlung.family_id(name)));
-        let Some(dateien) = kandidaten
+        // First what the system reports for the generic family, then the known
+        // free fonts. The first one with readable files is taken.
+        let mut candidates = report_generic(collection, generic_family);
+        candidates.extend(
+            fallback
+                .iter()
+                .filter_map(|name| collection.family_id(name)),
+        );
+        let Some(files) = candidates
             .into_iter()
-            .map(|kennung| schriftdateien(sammlung, kennung))
-            .find(|dateien| !dateien.is_empty())
+            .map(|family_id| font_files(collection, family_id))
+            .find(|files| !files.is_empty())
         else {
             continue;
         };
-        for name in fehlend {
-            for daten in &dateien {
-                sammlung.register_fonts(
-                    daten.clone(),
+        for name in unmatched {
+            for data in &files {
+                collection.register_fonts(
+                    data.clone(),
                     Some(FontInfoOverride {
                         family_name: Some(name),
                         ..FontInfoOverride::default()
@@ -2465,74 +2404,74 @@ fn ersatzschriften_mit(
     }
 }
 
-/// Die Dateien einer Schriftfamilie, jede einmal gelesen.
-fn schriftdateien(
-    sammlung: &mut parley::fontique::Collection,
-    kennung: parley::fontique::FamilyId,
+/// The files of a font family, each read once.
+fn font_files(
+    collection: &mut parley::fontique::Collection,
+    family_id: parley::fontique::FamilyId,
 ) -> Vec<parley::fontique::Blob<u8>> {
     use parley::fontique::{Blob, SourceKind};
-    let Some(familie) = sammlung.family(kennung) else {
+    let Some(family) = collection.family(family_id) else {
         return Vec::new();
     };
-    let mut gelesen = HashSet::new();
-    let mut dateien = Vec::new();
-    for schnitt in familie.fonts() {
-        let quelle = schnitt.source();
-        if !gelesen.insert(quelle.id) {
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for face in family.fonts() {
+        let source = face.source();
+        if !seen.insert(source.id) {
             continue;
         }
-        match quelle.kind() {
-            SourceKind::Memory(daten) => dateien.push(daten.clone()),
-            SourceKind::Path(pfad) => {
-                if let Ok(daten) = std::fs::read(pfad) {
-                    dateien.push(Blob::new(Arc::new(daten)));
+        match source.kind() {
+            SourceKind::Memory(data) => files.push(data.clone()),
+            SourceKind::Path(path) => {
+                if let Ok(data) = std::fs::read(path) {
+                    files.push(Blob::new(Arc::new(data)));
                 }
             }
         }
     }
-    dateien
+    files
 }
 
-/// Ein `NetProvider` ohne Netz.
-struct OhneNetz {
-    bilder: HashMap<String, Bytes>,
-    fehlende: Mutex<(Vec<String>, HashSet<String>)>,
+/// A `NetProvider` without network.
+struct NoNetwork {
+    images: HashMap<String, Bytes>,
+    missing: Mutex<(Vec<String>, HashSet<String>)>,
 }
 
-impl OhneNetz {
-    fn neu(bilder: &HashMap<String, Arc<Vec<u8>>>) -> Self {
+impl NoNetwork {
+    fn new(images: &HashMap<String, Arc<Vec<u8>>>) -> Self {
         Self {
-            bilder: bilder
+            images: images
                 .iter()
-                .map(|(adresse, inhalt)| (adresse.clone(), Bytes::from(inhalt.as_ref().clone())))
+                .map(|(address, content)| (address.clone(), Bytes::from(content.as_ref().clone())))
                 .collect(),
-            fehlende: Mutex::new((Vec::new(), HashSet::new())),
+            missing: Mutex::new((Vec::new(), HashSet::new())),
         }
     }
 
-    fn fehlende(&self) -> Vec<String> {
-        self.fehlende
+    fn missing(&self) -> Vec<String> {
+        self.missing
             .lock()
-            .map(|liste| liste.0.clone())
+            .map(|css_list| css_list.0.clone())
             .unwrap_or_default()
     }
 }
 
-impl NetProvider for OhneNetz {
-    fn fetch(&self, _doc_id: usize, anfrage: Request, antwort: Box<dyn NetHandler>) {
-        let adresse = anfrage.url.as_str().to_owned();
-        // `cid:` hat keinen Pfad-Anteil, den eine URL-Bibliothek umschreiben
-        // könnte; die Adresse ist also dieselbe wie im HTML.
-        if let Some(inhalt) = self.bilder.get(&adresse) {
-            antwort.bytes(adresse, inhalt.clone());
+impl NetProvider for NoNetwork {
+    fn fetch(&self, _doc_id: usize, net_request: Request, reply: Box<dyn NetHandler>) {
+        let address = net_request.url.as_str().to_owned();
+        // `cid:` has no path part that a URL library could rewrite;
+        // so the address is the same as in the HTML.
+        if let Some(content) = self.images.get(&address) {
+            reply.bytes(address, content.clone());
             return;
         }
-        if let Ok(mut liste) = self.fehlende.lock()
-            && liste.1.insert(adresse.clone())
+        if let Ok(mut css_list) = self.missing.lock()
+            && css_list.1.insert(address.clone())
         {
-            liste.0.push(adresse.clone());
+            css_list.0.push(address.clone());
         }
-        antwort.error(adresse, "Kein Netz in der Mailansicht".to_owned());
+        reply.error(address, "Kein Netz in der Mailansicht".to_owned());
     }
 }
 
@@ -2540,57 +2479,57 @@ impl NetProvider for OhneNetz {
 mod tests {
     use super::*;
 
-    fn darstellen_mit(
+    fn render_with(
         html: &str,
-        breite: f32,
-        bilder: HashMap<String, Arc<Vec<u8>>>,
-    ) -> (Seite, Darstellung) {
-        let auftrag = Auftrag {
+        width: f32,
+        images: HashMap<String, Arc<Vec<u8>>>,
+    ) -> (Page, Rendering) {
+        let request = RenderRequest {
             html: Arc::from(html),
-            breite,
-            skala: 1.0,
-            bilder,
-            dunkel: false,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width,
+            scale: 1.0,
+            images,
+            dark: false,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let mut seite = Seite::neu(&auftrag);
-        let darstellung = seite.darstellen(&auftrag);
-        (seite, darstellung)
+        let mut page = Page::new(&request);
+        let rendering = page.render(&request);
+        (page, rendering)
     }
 
-    fn darstellen(html: &str, breite: f32) -> Darstellung {
-        darstellen_mit(html, breite, HashMap::new()).1
+    fn render(html: &str, width: f32) -> Rendering {
+        render_with(html, width, HashMap::new()).1
     }
 
-    fn pixel(darstellung: &Darstellung, x: u32, y: u32) -> [u8; 4] {
-        let kachel = darstellung
-            .kacheln
+    fn pixel(rendering: &Rendering, x: u32, y: u32) -> [u8; 4] {
+        let tile = rendering
+            .tiles
             .iter()
-            .find(|kachel| y >= kachel.oben && y < kachel.oben + kachel.hoehe)
-            .expect("Kachel");
-        let stelle = (((y - kachel.oben) * kachel.breite + x) * 4) as usize;
-        kachel.rgba[stelle..stelle + 4].try_into().unwrap()
+            .find(|tile| y >= tile.top && y < tile.top + tile.height)
+            .expect("tile");
+        let pos = (((y - tile.top) * tile.width + x) * 4) as usize;
+        tile.rgba[pos..pos + 4].try_into().unwrap()
     }
 
     #[test]
-    fn farbe_und_masse_kommen_an() {
-        let darstellung = darstellen(
+    fn color_and_dimensions_arrive() {
+        let rendering = render(
             r#"<body style="margin:0"><div style="background:#ff0000;width:100px;height:300px"></div></body>"#,
             400.0,
         );
-        assert_eq!(darstellung.kacheln[0].breite, 400);
-        assert!(darstellung.hoehe >= 300.0, "{}", darstellung.hoehe);
-        assert_eq!(pixel(&darstellung, 50, 150), [255, 0, 0, 255]);
-        // Daneben der weisse Grund.
-        assert_eq!(pixel(&darstellung, 300, 150), [255, 255, 255, 255]);
+        assert_eq!(rendering.tiles[0].width, 400);
+        assert!(rendering.height >= 300.0, "{}", rendering.height);
+        assert_eq!(pixel(&rendering, 50, 150), [255, 0, 0, 255]);
+        // Next to it the white background.
+        assert_eq!(pixel(&rendering, 300, 150), [255, 255, 255, 255]);
     }
 
-    /// `bgcolor` folgt den alten HTML-Regeln, nicht CSS: drei Stellen
-    /// werden verdoppelt, das `#` darf fehlen, Namen gelten.
+    /// `bgcolor` follows the legacy HTML rules, not CSS: three digits
+    /// are doubled, the `#` may be missing, names count.
     #[test]
-    fn bgcolor_wird_gelesen_wie_im_browser() {
-        for (wert, farbe) in [
+    fn bgcolor_is_read_like_in_a_browser() {
+        for (value, color) in [
             ("#eef", [0xee, 0xee, 0xff]),
             ("#EEF", [0xee, 0xee, 0xff]),
             ("eef", [0x0e, 0x0e, 0x0f]),
@@ -2599,84 +2538,84 @@ mod tests {
             (" #eef ", [0xee, 0xee, 0xff]),
             ("yellow", [0xff, 0xff, 0x00]),
             ("LightBlue", [0xad, 0xd8, 0xe6]),
-            // Kein Wert: Es bleibt der weisse Grund.
+            // No value: the white background remains.
             ("", [0xff, 0xff, 0xff]),
             ("transparent", [0xff, 0xff, 0xff]),
         ] {
-            let darstellung = darstellen(
+            let rendering = render(
                 &format!(
-                    r#"<body style="margin:0"><table width="100%" height="80" bgcolor="{wert}"><tr><td>&nbsp;</td></tr></table></body>"#
+                    r#"<body style="margin:0"><table width="100%" height="80" bgcolor="{value}"><tr><td>&nbsp;</td></tr></table></body>"#
                 ),
                 400.0,
             );
-            let [rot, gruen, blau, _] = pixel(&darstellung, 300, 10);
-            assert_eq!([rot, gruen, blau], farbe, "bgcolor={wert:?}");
+            let [red, green, blue, _] = pixel(&rendering, 300, 10);
+            assert_eq!([red, green, blue], color, "bgcolor={value:?}");
         }
     }
 
     #[test]
-    fn eine_farbe_im_stil_schlaegt_bgcolor() {
-        let darstellung = darstellen(
+    fn a_color_in_the_style_beats_bgcolor() {
+        let rendering = render(
             r##"<body style="margin:0"><table width="100%" height="80" bgcolor="#eef" style="background:#ff0000"><tr><td>&nbsp;</td></tr></table></body>"##,
             400.0,
         );
-        assert_eq!(pixel(&darstellung, 300, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 300, 10), [255, 0, 0, 255]);
     }
 
     #[test]
-    fn lange_mails_werden_in_kacheln_geschnitten() {
-        let darstellung = darstellen(
+    fn long_mails_are_cut_into_tiles() {
+        let rendering = render(
             r#"<body style="margin:0"><div style="height:2500px;background:#00ff00"></div><div style="height:100px;background:#0000ff"></div></body>"#,
             200.0,
         );
-        assert_eq!(darstellung.kacheln.len(), 3, "{}", darstellung.hoehe);
-        assert_eq!(pixel(&darstellung, 10, 2000), [0, 255, 0, 255]);
-        assert_eq!(pixel(&darstellung, 10, 2550), [0, 0, 255, 255]);
+        assert_eq!(rendering.tiles.len(), 3, "{}", rendering.height);
+        assert_eq!(pixel(&rendering, 10, 2000), [0, 255, 0, 255]);
+        assert_eq!(pixel(&rendering, 10, 2550), [0, 0, 255, 255]);
     }
 
     #[test]
-    fn tabellenlayout_passt_sich_der_breite_an() {
+    fn table_layout_adapts_to_the_width() {
         let html = r#"<body style="margin:0"><table width="100%" cellspacing="0" cellpadding="0"><tr>
             <td style="background:#ff0000;height:50px">&nbsp;</td>
             <td style="background:#0000ff;height:50px">&nbsp;</td></tr></table></body>"#;
-        let auftrag = |breite| Auftrag {
+        let request = |width| RenderRequest {
             html: Arc::from(html),
-            breite,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark: false,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let mut seite = Seite::neu(&auftrag(300.0));
-        // Dieselbe Seite, nur neu ausgelegt — wie beim Ziehen am Fenster.
-        for breite in [300.0, 900.0, 500.0] {
-            let darstellung = seite.darstellen(&auftrag(breite));
-            let b = breite as u32;
-            assert_eq!(darstellung.kacheln[0].breite, b);
-            assert_eq!(pixel(&darstellung, b / 4, 25), [255, 0, 0, 255], "{breite}");
+        let mut page = Page::new(&request(300.0));
+        // The same page, only laid out again — as when dragging the window.
+        for width in [300.0, 900.0, 500.0] {
+            let rendering = page.render(&request(width));
+            let b = width as u32;
+            assert_eq!(rendering.tiles[0].width, b);
+            assert_eq!(pixel(&rendering, b / 4, 25), [255, 0, 0, 255], "{width}");
             assert_eq!(
-                pixel(&darstellung, b * 3 / 4, 25),
+                pixel(&rendering, b * 3 / 4, 25),
                 [0, 0, 255, 255],
-                "{breite}"
+                "{width}"
             );
         }
     }
 
-    fn rot_und_blau(darstellung: &Darstellung) -> (bool, bool) {
-        let hat = |farbe: [u8; 4]| {
-            darstellung
-                .kacheln
+    fn red_and_blue(rendering: &Rendering) -> (bool, bool) {
+        let has = |color: [u8; 4]| {
+            rendering
+                .tiles
                 .iter()
-                .any(|kachel| kachel.rgba.as_chunks::<4>().0.contains(&farbe))
+                .any(|tile| tile.rgba.as_chunks::<4>().0.contains(&color))
         };
-        (hat([255, 0, 0, 255]), hat([0, 0, 255, 255]))
+        (has([255, 0, 0, 255]), has([0, 0, 255, 255]))
     }
 
     #[test]
-    fn responsive_spalten_stapeln_sich_statt_zu_verschwinden() {
-        // Das Muster aus fast jedem Newsletter: zwei Spalten, die in
-        // schmalen Fenstern per Media-Query untereinander rutschen.
+    fn responsive_columns_stack_instead_of_vanishing() {
+        // The pattern from almost every newsletter: two columns that slide
+        // below each other in narrow windows via a media query.
         let html = r#"<html><head><style>
             .spalte { width: 50%; }
             @media (max-width: 500px) { .spalte { display: block !important; width: 100% !important; } }
@@ -2684,104 +2623,97 @@ mod tests {
             <td class="spalte"><div style="background:#ff0000;height:40px">a</div></td>
             <td class="spalte"><div style="background:#0000ff;height:40px">b</div></td>
             </tr></table></body></html>"#;
-        let auftrag = |breite| Auftrag {
+        let request = |width| RenderRequest {
             html: Arc::from(html),
-            breite,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark: false,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let mut seite = Seite::neu(&auftrag(300.0));
-        let schmal = seite.darstellen(&auftrag(300.0));
+        let mut page = Page::new(&request(300.0));
+        let narrow = page.render(&request(300.0));
         assert_eq!(
-            rot_und_blau(&schmal),
+            red_and_blue(&narrow),
             (true, true),
-            "schmal fehlt eine Spalte"
+            "narrow: a column is missing"
         );
-        // Untereinander: Rot oben, Blau darunter, beide über die volle Breite.
-        assert_eq!(pixel(&schmal, 250, 20), [255, 0, 0, 255]);
-        assert_eq!(pixel(&schmal, 50, 60), [0, 0, 255, 255]);
+        // Stacked: red on top, blue below, both across the full width.
+        assert_eq!(pixel(&narrow, 250, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&narrow, 50, 60), [0, 0, 255, 255]);
 
-        // Wieder breit: nebeneinander, die Rettung von eben darf nicht
-        // kleben bleiben.
-        let breit = seite.darstellen(&auftrag(800.0));
-        assert_eq!(pixel(&breit, 100, 20), [255, 0, 0, 255]);
-        assert_eq!(pixel(&breit, 700, 20), [0, 0, 255, 255]);
+        // Wide again: side by side, the rescue from before must not
+        // stick.
+        let wide = page.render(&request(800.0));
+        assert_eq!(pixel(&wide, 100, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&wide, 700, 20), [0, 0, 255, 255]);
     }
 
     #[test]
-    fn eine_einzelne_umgestellte_zelle_behaelt_ihren_inhalt() {
-        let (_, darstellung) = darstellen_mit(
+    fn a_single_restacked_cell_keeps_its_content() {
+        let (_, rendering) = render_with(
             r#"<body style="margin:0"><table width="100%"><tr>
                <td style="display:inline-block"><div style="background:#ff0000;height:40px;width:40px">a</div></td>
                <td><div style="background:#0000ff;height:40px">b</div></td></tr></table></body>"#,
             400.0,
             HashMap::new(),
         );
-        assert_eq!(rot_und_blau(&darstellung), (true, true));
+        assert_eq!(red_and_blue(&rendering), (true, true));
     }
 
     #[test]
-    fn nichts_wird_geladen_was_nicht_mitgegeben_wurde() {
-        let darstellung = darstellen(
+    fn nothing_is_loaded_that_was_not_supplied() {
+        let rendering = render(
             r#"<html><head><link rel="stylesheet" href="https://tracker.example/a.css">
                <style>@import url("https://tracker.example/b.css"); body{background:url(https://tracker.example/hg.png)}</style></head>
                <body><img src="https://tracker.example/pixel.gif" width="1" height="1"><img src="cid:logo@x"></body></html>"#,
             400.0,
         );
-        for erwartet in [
+        for expected in [
             "https://tracker.example/pixel.gif",
             "cid:logo@x",
             "https://tracker.example/hg.png",
         ] {
             assert!(
-                darstellung
-                    .fehlende
-                    .iter()
-                    .any(|adresse| adresse == erwartet),
-                "{erwartet} fehlt in {:?}",
-                darstellung.fehlende
+                rendering.missing.iter().any(|address| address == expected),
+                "{expected} missing in {:?}",
+                rendering.missing
             );
         }
     }
 
     #[test]
-    fn mitgegebenes_cid_bild_wird_gezeichnet() {
-        // Ein 2×2-PNG in Reinrot.
+    fn supplied_cid_image_is_painted() {
+        // A 2×2 PNG in pure red.
         let mut png = Vec::new();
         {
-            let mut kodierer = png::Encoder::new(&mut png, 2, 2);
-            kodierer.set_color(png::ColorType::Rgba);
-            kodierer.set_depth(png::BitDepth::Eight);
-            let mut schreiber = kodierer.write_header().unwrap();
-            schreiber
+            let mut encoder = png::Encoder::new(&mut png, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer
                 .write_image_data(&[255, 0, 0, 255].repeat(4))
                 .unwrap();
         }
-        let mut bilder = HashMap::new();
-        bilder.insert("cid:logo@x".to_owned(), Arc::new(png));
-        let (_, darstellung) = darstellen_mit(
+        let mut images = HashMap::new();
+        images.insert("cid:logo@x".to_owned(), Arc::new(png));
+        let (_, rendering) = render_with(
             r#"<body style="margin:0"><img src="cid:logo@x" width="100" height="100" style="display:block"></body>"#,
             300.0,
-            bilder,
+            images,
         );
-        assert!(
-            darstellung.fehlende.is_empty(),
-            "{:?}",
-            darstellung.fehlende
-        );
-        assert_eq!(pixel(&darstellung, 50, 50), [255, 0, 0, 255]);
+        assert!(rendering.missing.is_empty(), "{:?}", rendering.missing);
+        assert_eq!(pixel(&rendering, 50, 50), [255, 0, 0, 255]);
     }
 
-    fn verweis_bei(dokument: &BaseDocument, x: f32, y: f32) -> Option<String> {
-        auswahl::verweis_bei(dokument, x, y).map(|verweis| verweis.ziel)
+    fn link_at(document: &BaseDocument, x: f32, y: f32) -> Option<String> {
+        selection::link_at(document, x, y).map(|link| link.target)
     }
 
     #[test]
-    fn verweis_wird_am_ort_gefunden_auch_weit_unten() {
-        let (seite, _) = darstellen_mit(
+    fn link_is_found_at_its_position_even_far_down() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font-size:20px"><p style="margin:0;height:30px">Davor</p>
                <a href="https://example.org/ziel" style="display:block;height:40px">Hier</a>
                <div style="height:3000px"></div>
@@ -2790,262 +2722,259 @@ mod tests {
             HashMap::new(),
         );
         assert_eq!(
-            verweis_bei(&seite.dokument, 20.0, 45.0).as_deref(),
+            link_at(&page.document, 20.0, 45.0).as_deref(),
             Some("https://example.org/ziel")
         );
-        assert_eq!(verweis_bei(&seite.dokument, 20.0, 5.0), None);
-        // Im Fliesstext, rund 3070 Punkte tief: links davon „Text mit“,
-        // das ist kein Verweis.
-        assert_eq!(verweis_bei(&seite.dokument, 5.0, 3080.0), None);
-        let treffer = (60..250)
+        assert_eq!(link_at(&page.document, 20.0, 5.0), None);
+        // In the body text, about 3070 points down: to its left "Text mit",
+        // which is not a link.
+        assert_eq!(link_at(&page.document, 5.0, 3080.0), None);
+        let hit = (60..250)
             .step_by(5)
-            .find_map(|x| verweis_bei(&seite.dokument, x as f32, 3080.0));
-        assert_eq!(treffer.as_deref(), Some("https://example.org/unten"));
+            .find_map(|x| link_at(&page.document, x as f32, 3080.0));
+        assert_eq!(hit.as_deref(), Some("https://example.org/unten"));
     }
 
-    /// #1849: Eine Zeichenkette ohne Umbruchstelle wird umbrochen, statt
-    /// am rechten Rand abgeschnitten — im Absatz, im Verweis und in der
-    /// Tabellenzelle, die sonst die Tabelle über die Spalte hinaus dehnt.
+    /// #1849: a string without a break opportunity is wrapped instead of
+    /// cut off at the right edge — in the paragraph, in the link and in the
+    /// table cell, which would otherwise stretch the table beyond the column.
     #[test]
-    fn wuermer_werden_umbrochen_statt_abgeschnitten() {
-        let wurm = "Y".repeat(400);
-        let adresse = format!("https://example.org/{}", "a".repeat(380));
-        for (fall, html) in [
+    fn worms_are_wrapped_instead_of_cut_off() {
+        let worm = "Y".repeat(400);
+        let address = format!("https://example.org/{}", "a".repeat(380));
+        for (case, html) in [
             (
-                "Absatz",
+                "paragraph",
                 format!(
-                    r#"<body style="margin:0;font-size:16px"><p style="margin:0">{wurm}</p></body>"#
+                    r#"<body style="margin:0;font-size:16px"><p style="margin:0">{worm}</p></body>"#
                 ),
             ),
             (
-                "Verweis",
+                "link",
                 format!(
-                    r#"<body style="margin:0;font-size:16px"><a href="{adresse}">{adresse}</a></body>"#
+                    r#"<body style="margin:0;font-size:16px"><a href="{address}">{address}</a></body>"#
                 ),
             ),
             (
-                "Zelle",
+                "cell",
                 format!(
-                    r#"<body style="margin:0;font-size:16px"><table><tr><td>{adresse}</td></tr></table></body>"#
+                    r#"<body style="margin:0;font-size:16px"><table><tr><td>{address}</td></tr></table></body>"#
                 ),
             ),
         ] {
-            let darstellung = darstellen(&html, 300.0);
-            // Vierhundert Zeichen zu je rund zehn Punkten sind auf 300
-            // Punkten mehr als zehn Zeilen.
+            let rendering = render(&html, 300.0);
+            // Four hundred characters of about ten points each are more than ten
+            // lines at 300 points.
             assert!(
-                darstellung.hoehe > 150.0,
-                "{fall}: nur {} hoch",
-                darstellung.hoehe
+                rendering.height > 150.0,
+                "{case}: only {} tall",
+                rendering.height
             );
-            // Die ganze Breite ist beschrieben, nichts liegt dahinter.
-            let tinte = |x: u32| {
-                (0..darstellung.hoehe as u32).any(|y| {
-                    let [r, g, b, _] = pixel(&darstellung, x, y);
+            // The whole width is written on, nothing lies beyond it.
+            let ink = |x: u32| {
+                (0..rendering.height as u32).any(|y| {
+                    let [r, g, b, _] = pixel(&rendering, x, y);
                     u32::from(r) + u32::from(g) + u32::from(b) < 600
                 })
             };
-            assert!(tinte(20) && tinte(250), "{fall}: Zeilen nicht voll");
+            assert!(ink(20) && ink(250), "{case}: lines not full");
         }
     }
 
     #[test]
-    fn eigene_umbruchregel_der_mail_gilt() {
-        // Ohne `!important`: Wer `overflow-wrap: normal` schreibt, bekommt es.
-        let wurm = "Y".repeat(400);
-        let darstellung = darstellen(
+    fn the_mails_own_break_rule_applies() {
+        // Without `!important`: whoever writes `overflow-wrap: normal` gets it.
+        let worm = "Y".repeat(400);
+        let rendering = render(
             &format!(
-                r#"<body style="margin:0;font-size:16px;overflow-wrap:normal"><p style="margin:0">{wurm}</p></body>"#
+                r#"<body style="margin:0;font-size:16px;overflow-wrap:normal"><p style="margin:0">{worm}</p></body>"#
             ),
             300.0,
         );
-        assert!(darstellung.hoehe < 60.0, "{}", darstellung.hoehe);
+        assert!(rendering.height < 60.0, "{}", rendering.height);
     }
 
-    /// Die Farbe, mit der blitz-paint markierten Text hinterlegt.
-    const MARKIERT: [u8; 4] = [180, 213, 255, 255];
+    /// The colour blitz-paint puts behind selected text.
+    const SELECTED: [u8; 4] = [180, 213, 255, 255];
 
-    fn markiert(kachel: &Kachel) -> bool {
-        kachel.rgba.as_chunks::<4>().0.contains(&MARKIERT)
+    fn marked(tile: &Tile) -> bool {
+        tile.rgba.as_chunks::<4>().0.contains(&SELECTED)
     }
 
     #[test]
-    fn ziehen_markiert_ueber_absaetze_und_kopiert_mit_zeilenumbruch() {
-        let (mut seite, darstellung) = darstellen_mit(
+    fn dragging_selects_across_paragraphs_and_copies_with_line_break() {
+        let (mut page, rendering) = render_with(
             r#"<body style="margin:0;font-size:20px;line-height:30px">
                <p style="margin:0">Erster Absatz hier</p>
                <p style="margin:0">Zweiter Absatz dort</p></body>"#,
             400.0,
             HashMap::new(),
         );
-        assert!(!darstellung.kacheln.iter().any(markiert));
-        let anfang = seite.auswaehlen(Auswahlschritt::Beginnen {
+        assert!(!rendering.tiles.iter().any(marked));
+        let start = page.select(SelectionStep::Start {
             x: 1.0,
             y: 15.0,
-            klicks: 1,
+            clicks: 1,
         });
-        assert!(!anfang.auswahl, "ein Klick allein markiert nichts");
-        let gezogen = seite.auswaehlen(Auswahlschritt::Erweitern { x: 60.0, y: 45.0 });
-        assert!(gezogen.auswahl);
-        assert_eq!(gezogen.kacheln.len(), 1);
-        assert!(
-            markiert(&gezogen.kacheln[0]),
-            "keine Hervorhebung gezeichnet"
-        );
-        let text = auswahl::text(&seite.dokument).expect("markierter Text");
+        assert!(!start.selection, "a click alone selects nothing");
+        let dragged = page.select(SelectionStep::Extend { x: 60.0, y: 45.0 });
+        assert!(dragged.selection);
+        assert_eq!(dragged.tiles.len(), 1);
+        assert!(marked(&dragged.tiles[0]), "no highlight painted");
+        let text = selection::text(&page.document).expect("selected text");
         assert!(text.starts_with("Erster Absatz hier\nZweit"), "{text:?}");
 
-        let weg = seite.auswaehlen(Auswahlschritt::Loeschen);
-        assert!(!weg.auswahl);
-        assert!(!markiert(&weg.kacheln[0]), "Hervorhebung bleibt stehen");
-        assert_eq!(auswahl::text(&seite.dokument), None);
+        let cleared = page.select(SelectionStep::Clear);
+        assert!(!cleared.selection);
+        assert!(!marked(&cleared.tiles[0]), "highlight stays");
+        assert_eq!(selection::text(&page.document), None);
     }
 
     #[test]
-    fn doppelklick_markiert_das_wort_dreifachklick_den_absatz() {
-        let (mut seite, _) = darstellen_mit(
+    fn double_click_selects_the_word_triple_click_the_paragraph() {
+        let (mut page, _) = render_with(
             r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Hallo Ziegelstein und mehr</p><p>Nächster</p></body>"#,
             400.0,
             HashMap::new(),
         );
-        // Ins zweite Wort: rechts von „Hallo “.
+        // Into the second word: to the right of "Hallo ".
         let x = (40..200).step_by(4).map(|x| x as f32).find(|&x| {
-            seite.auswaehlen(Auswahlschritt::Beginnen {
+            page.select(SelectionStep::Start {
                 x,
                 y: 15.0,
-                klicks: 2,
+                clicks: 2,
             });
-            auswahl::text(&seite.dokument).as_deref() == Some("Ziegelstein")
+            selection::text(&page.document).as_deref() == Some("Ziegelstein")
         });
-        assert!(x.is_some(), "Wort nicht markiert");
-        seite.auswaehlen(Auswahlschritt::Beginnen {
+        assert!(x.is_some(), "word not selected");
+        page.select(SelectionStep::Start {
             x: x.unwrap(),
             y: 15.0,
-            klicks: 3,
+            clicks: 3,
         });
         assert_eq!(
-            auswahl::text(&seite.dokument).as_deref(),
+            selection::text(&page.document).as_deref(),
             Some("Hallo Ziegelstein und mehr")
         );
     }
 
     #[test]
-    fn auffrischen_rastert_nur_die_beruehrten_kacheln() {
-        let (mut seite, darstellung) = darstellen_mit(
+    fn refresh_rasterizes_only_the_touched_tiles() {
+        let (mut page, rendering) = render_with(
             r#"<body style="margin:0;font-size:20px;line-height:30px"><div style="height:2500px"></div><p style="margin:0">Ganz unten steht Text</p></body>"#,
             300.0,
             HashMap::new(),
         );
-        assert_eq!(darstellung.kacheln.len(), 3);
-        seite.auswaehlen(Auswahlschritt::Beginnen {
+        assert_eq!(rendering.tiles.len(), 3);
+        page.select(SelectionStep::Start {
             x: 1.0,
             y: 2515.0,
-            klicks: 3,
+            clicks: 3,
         });
-        let auffrischung = seite.auswaehlen(Auswahlschritt::Erweitern {
+        let refresh = page.select(SelectionStep::Extend {
             x: 200.0,
             y: 2515.0,
         });
-        assert!(auffrischung.auswahl);
-        let oben: Vec<u32> = auffrischung.kacheln.iter().map(|k| k.oben).collect();
-        assert_eq!(oben, [2048]);
+        assert!(refresh.selection);
+        let top: Vec<u32> = refresh.tiles.iter().map(|k| k.top).collect();
+        assert_eq!(top, [2048]);
     }
 
     #[test]
-    fn ort_kennt_verweis_samt_text_und_markierbaren_text() {
-        let (seite, _) = darstellen_mit(
+    fn hit_target_knows_link_with_text_and_selectable_text() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Nur Text</p><a href="https://boese.example/x" style="display:block">www.bank.de</a><div style="height:60px"></div></body>"#,
             300.0,
             HashMap::new(),
         );
-        let text = auswahl::ort(&seite.dokument, 5.0, 15.0);
-        assert!(text.text && text.verweis.is_none());
-        let verweis = auswahl::ort(&seite.dokument, 5.0, 45.0);
+        let text = selection::hit_target(&page.document, 5.0, 15.0);
+        assert!(text.text && text.link.is_none());
+        let link = selection::hit_target(&page.document, 5.0, 45.0);
         assert_eq!(
-            verweis.verweis,
-            Some(Verweis {
-                ziel: "https://boese.example/x".to_owned(),
+            link.link,
+            Some(Link {
+                target: "https://boese.example/x".to_owned(),
                 text: "www.bank.de".to_owned()
             })
         );
-        let leer = auswahl::ort(&seite.dokument, 5.0, 80.0);
-        assert_eq!(leer, Ort::default());
+        let empty = selection::hit_target(&page.document, 5.0, 80.0);
+        assert_eq!(empty, HitTarget::default());
     }
 
-    fn darstellen_dunkel(html: &str, dunkel: bool) -> Darstellung {
-        let auftrag = Auftrag {
+    fn render_dark(html: &str, dark: bool) -> Rendering {
+        let request = RenderRequest {
             html: Arc::from(html),
-            breite: 300.0,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width: 300.0,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        Seite::neu(&auftrag).darstellen(&auftrag)
+        Page::new(&request).render(&request)
     }
 
     #[test]
-    fn dunkel_angekuendigt_wird_erkannt() {
-        for ja in [
+    fn announced_dark_mode_is_detected() {
+        for yes in [
             "<style>@media (prefers-color-scheme: dark) { body { background:#000 } }</style>",
             "<style>@media (PREFERS-COLOR-SCHEME:Dark){.a{color:#fff}}</style>",
             r#"<meta name="color-scheme" content="light dark">"#,
             r#"<meta name="supported-color-schemes" content="light dark">"#,
             "<style>:root { color-scheme: light dark; }</style>",
         ] {
-            assert!(kuendigt_dunkel_an(ja), "{ja}");
+            assert!(announces_dark(yes), "{yes}");
         }
-        for nein in [
+        for no in [
             "<p>Ganz normale Mail über dark chocolate</p>",
             "<style>@media (prefers-color-scheme: light) { .a { color: red } } .dark { color: #000 }</style>",
             "<style>:root { color-scheme: light only; } .darkmode {}</style>",
             r#"<meta name="color-scheme" content="light"><p>dark</p>"#,
         ] {
-            assert!(!kuendigt_dunkel_an(nein), "{nein}");
+            assert!(!announces_dark(no), "{no}");
         }
     }
 
     #[test]
-    fn mail_mit_dunkel_regeln_wird_im_dunkeln_dunkel_gezeichnet() {
+    fn mail_with_dark_rules_is_painted_dark_in_the_dark() {
         let html = r#"<html><head><style>
             .kasten { background:#00ff00; height:40px; }
             @media (prefers-color-scheme: dark) { .kasten { background:#0000ff; } }
             </style></head><body style="margin:0"><div class="kasten"></div>
             <div style="height:40px"></div></body></html>"#;
-        let dunkel = darstellen_dunkel(html, true);
-        assert!(dunkel.dunkel);
-        assert_eq!(pixel(&dunkel, 10, 20), [0, 0, 255, 255]);
-        // Wo die Mail nichts sagt: der dunkle Grund.
-        let [r, g, b] = DUNKLER_GRUND;
-        assert_eq!(pixel(&dunkel, 10, 60), [r, g, b, 255]);
+        let dark = render_dark(html, true);
+        assert!(dark.dark);
+        assert_eq!(pixel(&dark, 10, 20), [0, 0, 255, 255]);
+        // Where the mail says nothing: the dark background.
+        let [r, g, b] = DARK_BACKGROUND;
+        assert_eq!(pixel(&dark, 10, 60), [r, g, b, 255]);
 
-        // Dieselbe Mail in heller Oberfläche: ihre helle Fassung.
-        let hell = darstellen_dunkel(html, false);
-        assert!(!hell.dunkel);
-        assert_eq!(pixel(&hell, 10, 20), [0, 255, 0, 255]);
-        assert_eq!(pixel(&hell, 10, 60), [255, 255, 255, 255]);
+        // The same mail in a light UI: its light version.
+        let light = render_dark(html, false);
+        assert!(!light.dark);
+        assert_eq!(pixel(&light, 10, 20), [0, 255, 0, 255]);
+        assert_eq!(pixel(&light, 10, 60), [255, 255, 255, 255]);
     }
 
     #[test]
-    fn mail_ohne_dunkel_regeln_bleibt_im_dunkeln_hell() {
+    fn mail_without_dark_rules_stays_light_in_the_dark() {
         let html = r#"<body style="margin:0"><div style="background:#ff0000;height:40px"></div>
             <div style="height:40px"></div></body>"#;
-        let darstellung = darstellen_dunkel(html, true);
-        assert!(!darstellung.dunkel);
-        assert_eq!(pixel(&darstellung, 10, 20), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 10, 60), [255, 255, 255, 255]);
+        let rendering = render_dark(html, true);
+        assert!(!rendering.dark);
+        assert_eq!(pixel(&rendering, 10, 20), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 10, 60), [255, 255, 255, 255]);
     }
 
     #[test]
-    fn im_dunkeln_ist_ungefaerbter_text_hell() {
-        // Nur die Fläche ist für Dunkel umgestellt, die Schrift nicht: Der
-        // Browser nähme dafür seine helle Vorgabe, also auch hier.
+    fn uncolored_text_is_light_in_the_dark() {
+        // Only the surface is switched for dark, the text is not: the
+        // browser would use its light default for that, so we do here too.
         let html = r#"<html><head><meta name="color-scheme" content="light dark"></head>
             <body style="margin:0;font-size:40px;line-height:60px">██████</body></html>"#;
-        let darstellung = darstellen_dunkel(html, true);
-        assert!(darstellung.dunkel);
-        let hellster = darstellung.kacheln[0]
+        let rendering = render_dark(html, true);
+        assert!(rendering.dark);
+        let brightest = rendering.tiles[0]
             .rgba
             .as_chunks::<4>()
             .0
@@ -3053,156 +2982,155 @@ mod tests {
             .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
             .max()
             .unwrap();
-        assert!(hellster > 600, "keine helle Schrift gefunden: {hellster}");
+        assert!(brightest > 600, "no light text found: {brightest}");
     }
 
     #[test]
-    fn umschalten_baut_die_seite_neu() {
+    fn toggling_rebuilds_the_page() {
         let html = r#"<html><head><style>
             .kasten { background:#00ff00; height:40px; }
             @media (prefers-color-scheme: dark) { .kasten { background:#0000ff; } }
             </style></head><body style="margin:0"><div class="kasten"></div></body></html>"#;
-        let auftrag = |dunkel| Auftrag {
+        let request = |dark| RenderRequest {
             html: Arc::from(html),
-            breite: 200.0,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width: 200.0,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let seite = Seite::neu(&auftrag(false));
-        assert!(seite.passt(&auftrag(false)));
-        assert!(!seite.passt(&auftrag(true)));
+        let page = Page::new(&request(false));
+        assert!(page.fits(&request(false)));
+        assert!(!page.fits(&request(true)));
     }
 
-    /// #11523, die UPS-Versandbenachrichtigung: zu sehen war nur der Kopf,
-    /// darunter weiss. Die Probe ist eine erfundene Nachbildung mit
-    /// demselben Aufbau (XHTML, `height:100%` in der ganzen Kette).
+    /// #11523, the UPS shipping notification: all you saw was the header,
+    /// white below it. The sample is an invented replica with
+    /// the same structure (XHTML, `height:100%` along the whole chain).
     #[test]
-    fn versandbenachrichtigung_zeigt_ihren_inhalt() {
-        let darstellung = darstellen(
+    fn shipping_notification_shows_its_content() {
+        let rendering = render(
             include_str!("../proben/versandbenachrichtigung.html"),
             800.0,
         );
-        // Gleich unter dem braunen Kopf (bis y=70) beginnt die graue Fläche
-        // mit den Sendungsdetails — nicht 1000 Punkte tiefer.
-        assert_eq!(pixel(&darstellung, 400, 75), [0xe8, 0xe8, 0xe6, 255]);
-        assert_eq!(pixel(&darstellung, 400, 260), [0xe8, 0xe8, 0xe6, 255]);
-        // So hoch wie im Browser (dort 293), nicht so hoch wie das Fenster.
+        // Right below the brown header (up to y=70) the grey area
+        // with the shipment details starts — not 1000 points further down.
+        assert_eq!(pixel(&rendering, 400, 75), [0xe8, 0xe8, 0xe6, 255]);
+        assert_eq!(pixel(&rendering, 400, 260), [0xe8, 0xe8, 0xe6, 255]);
+        // As tall as in the browser (293 there), not as tall as the window.
         assert!(
-            (280.0..320.0).contains(&darstellung.hoehe),
+            (280.0..320.0).contains(&rendering.height),
             "{}",
-            darstellung.hoehe
+            rendering.height
         );
     }
 
-    /// Eine Mail mit XHTML-Doctype wird als HTML zerlegt: `<br>` und `<hr>`
-    /// bleiben leer, statt alles Folgende als Kinder zu schlucken.
+    /// A mail with an XHTML doctype is parsed as HTML: `<br>` and `<hr>`
+    /// stay empty instead of swallowing everything that follows as children.
     #[test]
-    fn xhtml_wird_als_html_zerlegt() {
-        let (seite, _) = darstellen_mit(
+    fn xhtml_is_parsed_as_html() {
+        let (page, _) = render_with(
             r#"<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><body><p>a<br>b</p><hr><p>c</p></body></html>"#,
             400.0,
             HashMap::new(),
         );
         for name in ["br", "hr"] {
-            let mut funde = Vec::new();
-            elemente_mit(
-                &seite.dokument,
-                seite.dokument.root_node().id,
+            let mut hits = Vec::new();
+            elements_with(
+                &page.document,
+                page.document.root_node().id,
                 name,
-                &mut funde,
+                &mut hits,
             );
-            assert_eq!(funde.len(), 1, "{name}");
-            let kinder = &seite.dokument.get_node(funde[0]).unwrap().children;
-            assert!(kinder.is_empty(), "{name} hat {} Kinder", kinder.len());
+            assert_eq!(hits.len(), 1, "{name}");
+            let children = &page.document.get_node(hits[0]).unwrap().children;
+            assert!(children.is_empty(), "{name} has {} children", children.len());
         }
     }
 
-    /// Prozent-Höhen ohne feste Höhe in der Kette sind `auto` — auch in
-    /// einer Tabellenzelle. Mit fester Höhe darüber gelten sie.
+    /// Percentage heights without a fixed height in the chain are `auto` — even in
+    /// a table cell. With a fixed height above, they apply.
     #[test]
-    fn prozent_hoehen_gelten_nur_mit_fester_kette() {
-        let darstellung = darstellen(
+    fn percent_heights_apply_only_with_a_fixed_chain() {
+        let rendering = render(
             r#"<body style="margin:0;height:100%"><table height="100%" width="100%" cellpadding="0" cellspacing="0"><tr><td>
                <table height="100%" width="100%" cellpadding="0" cellspacing="0" style="background:#ff0000"><tr><td style="height:20px"></td></tr></table>
                <div style="background:#0000ff;height:20px"></div></td></tr></table>
                <div style="height:200px"><div style="height:50%;background:#00ff00"></div></div></body>"#,
             300.0,
         );
-        assert_eq!(pixel(&darstellung, 150, 10), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 150, 30), [0, 0, 255, 255]);
-        // 50 % von 200: grün bis 140, darunter weiss.
-        assert_eq!(pixel(&darstellung, 150, 135), [0, 255, 0, 255]);
-        assert_eq!(pixel(&darstellung, 150, 145), [255, 255, 255, 255]);
-        assert!(darstellung.hoehe < 260.0, "{}", darstellung.hoehe);
+        assert_eq!(pixel(&rendering, 150, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 150, 30), [0, 0, 255, 255]);
+        // 50 % of 200: green down to 140, white below.
+        assert_eq!(pixel(&rendering, 150, 135), [0, 255, 0, 255]);
+        assert_eq!(pixel(&rendering, 150, 145), [255, 255, 255, 255]);
+        assert!(rendering.height < 260.0, "{}", rendering.height);
     }
 
-    /// Eine Zelle mit `width:40%` bekommt 40 % der Tabelle, auch im
-    /// automatischen Tabellenlayout — wie im Browser.
+    /// A cell with `width:40%` gets 40 % of the table, even in
+    /// automatic table layout — as in the browser.
     #[test]
-    fn prozent_breiten_von_zellen_gelten() {
-        let darstellung = darstellen(
+    fn percent_widths_of_cells_apply() {
+        let rendering = render(
             r#"<body style="margin:0"><table width="600" cellpadding="0" cellspacing="0"><tr>
                <td style="width:40%;background:#ff0000;height:20px">&nbsp;</td><td style="background:#0000ff">&nbsp;</td></tr></table>
                <table style="width:100%" cellpadding="0" cellspacing="0"><tr>
                <td width="80%" valign="top" style="background:#ff0000;height:50px;font-size:12px">Gesamt</td><td valign="top" style="background:#0000ff;font-size:12px">{{summe}}</td></tr></table></body>"#,
             600.0,
         );
-        assert_eq!(pixel(&darstellung, 235, 10), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 245, 10), [0, 0, 255, 255]);
-        // Unter der Textzeile der zweiten Tabelle (y 20 … 70).
-        assert_eq!(pixel(&darstellung, 475, 60), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 485, 60), [0, 0, 255, 255]);
+        assert_eq!(pixel(&rendering, 235, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 245, 10), [0, 0, 255, 255]);
+        // Below the text line of the second table (y 20 … 70).
+        assert_eq!(pixel(&rendering, 475, 60), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 485, 60), [0, 0, 255, 255]);
     }
 
-    /// Der Kniff „1 % und kein Umbruch“ heisst im Browser: so schmal wie der
-    /// Inhalt. Diese Zelle bleibt unangetastet, ihr Text läuft nicht über.
+    /// The trick "1 % and no wrap" means in the browser: as narrow as the
+    /// content. This cell is left alone, its text does not overflow.
     #[test]
-    fn schmale_zelle_ohne_umbruch_bleibt_so_breit_wie_ihr_inhalt() {
-        let (seite, _) = darstellen_mit(
+    fn narrow_nowrap_cell_stays_as_wide_as_its_content() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font-size:16px"><table width="100%"><tr>
                <td width="1%" nowrap>Bezeichnung:</td><td>Wert</td></tr></table></body>"#,
             600.0,
             HashMap::new(),
         );
         assert!(
-            seite
-                .markiert
+            page.marked
                 .iter()
-                .all(|(_, merkmal, _)| *merkmal != "style"),
-            "nowrap-Zelle wurde umgestellt"
+                .all(|(_, attribute, _)| *attribute != "style"),
+            "nowrap cell was changed"
         );
     }
 
-    /// Ein nicht geladenes Bild mit Grösse steht als Kasten da, nicht als
-    /// leere Fläche; ein Zählpixel bleibt unsichtbar.
+    /// An unloaded image with a size shows as a box, not as an
+    /// empty area; a tracking pixel stays invisible.
     #[test]
-    fn nicht_geladenes_bild_zeigt_einen_rahmen() {
-        // Das zweite Bild sagt `height:auto` (Cerberus): Ohne Seitenverhältnis
-        // aus den Attributen wäre es ein Strich.
-        let darstellung = darstellen(
+    fn unloaded_image_shows_a_frame() {
+        // The second image says `height:auto` (Cerberus): without an aspect ratio
+        // from the attributes it would be a line.
+        let rendering = render(
             r#"<body style="margin:0"><img src="https://fremd.example/held.jpg" width="200" height="100" style="display:block"><img src="https://fremd.example/logo.png" width="200" height="50" style="display:block;height:auto"><img src="https://fremd.example/zaehler.gif" width="1" height="1"></body>"#,
             300.0,
         );
-        let [r, g, b, _] = pixel(&darstellung, 100, 0);
-        assert!(r < 230 && r == g && g == b, "kein Rahmen oben: {r} {g} {b}");
-        assert_eq!(pixel(&darstellung, 100, 50), [255, 255, 255, 255]);
-        let [r, _, _, _] = pixel(&darstellung, 199, 50);
-        assert!(r < 230, "kein Rahmen rechts");
+        let [r, g, b, _] = pixel(&rendering, 100, 0);
+        assert!(r < 230 && r == g && g == b, "no border at the top: {r} {g} {b}");
+        assert_eq!(pixel(&rendering, 100, 50), [255, 255, 255, 255]);
+        let [r, _, _, _] = pixel(&rendering, 199, 50);
+        assert!(r < 230, "no border on the right");
         assert!(
-            (140..=160).any(|y| pixel(&darstellung, 100, y)[0] < 230),
-            "das Logo ist kein volles Rechteck"
+            (140..=160).any(|y| pixel(&rendering, 100, y)[0] < 230),
+            "the logo is not a full rectangle"
         );
-        assert_eq!(pixel(&darstellung, 100, 125), [255, 255, 255, 255]);
+        assert_eq!(pixel(&rendering, 100, 125), [255, 255, 255, 255]);
     }
 
-    /// Mails nennen Arial, Helvetica, Verdana — meist ohne `sans-serif`
-    /// dahinter. Ohne Ersatz zeichnete Blitz sie in einer Serifenschrift.
+    /// Mails name Arial, Helvetica, Verdana — mostly without `sans-serif`
+    /// after it. Without a substitute Blitz painted them in a serif font.
     #[test]
-    fn gaengige_schriften_haben_einen_ersatz() {
-        let mut kontext = schriften();
+    fn common_fonts_have_a_fallback() {
+        let mut context = font_context();
         for name in [
             "Arial",
             "Helvetica",
@@ -3211,49 +3139,49 @@ mod tests {
             "Courier New",
         ] {
             assert!(
-                kontext.collection.family_id(name).is_some(),
-                "{name} unbekannt"
+                context.collection.family_id(name).is_some(),
+                "{name} unknown"
             );
         }
     }
 
-    /// Je gesetztem Wort die Schriftdatei, mit der es gesetzt ist — aus den
-    /// Glyphenläufen des Layouts, also das, was gezeichnet wird.
-    fn schrift_je_wort(seite: &Seite) -> HashMap<String, Vec<u8>> {
+    /// Per set word the font file it is set in — from the
+    /// glyph runs of the layout, i.e. what gets painted.
+    fn font_per_word(page: &Page) -> HashMap<String, Vec<u8>> {
         use parley::layout::PositionedLayoutItem;
-        let mut schriften = HashMap::new();
-        for (_, knoten) in seite.dokument.tree().iter() {
-            let Some(text) = knoten
+        let mut font_context = HashMap::new();
+        for (_, node) in page.document.tree().iter() {
+            let Some(text) = node
                 .element_data()
                 .and_then(|element| element.inline_layout_data.as_ref())
             else {
                 continue;
             };
-            for zeile in text.layout.lines() {
-                for teil in zeile.items() {
-                    let PositionedLayoutItem::GlyphRun(lauf) = teil else {
+            for row in text.layout.lines() {
+                for part in row.items() {
+                    let PositionedLayoutItem::GlyphRun(glyph_run) = part else {
                         continue;
                     };
-                    let lauf = lauf.run();
-                    let Some(stueck) = text.text.get(lauf.text_range()) else {
+                    let glyph_run = glyph_run.run();
+                    let Some(piece) = text.text.get(glyph_run.text_range()) else {
                         continue;
                     };
-                    for wort in stueck.split_whitespace() {
-                        schriften.insert(wort.to_owned(), lauf.font().data.data().to_vec());
+                    for word in piece.split_whitespace() {
+                        font_context.insert(word.to_owned(), glyph_run.font().data.data().to_vec());
                     }
                 }
             }
         }
-        schriften
+        font_context
     }
 
-    /// Nennt eine Mail keine Schrift, oder nur Schriften, die es nicht gibt,
-    /// steht sie serifenlos da — wie in Thunderbird (`font.default` ist
-    /// dort `sans-serif`), nicht in Times wie Blitz von sich aus (#11585).
-    /// Ausdrückliches `serif` bleibt Serif, `monospace` und `<pre>` dicktengleich.
+    /// If a mail names no font, or only fonts that do not exist,
+    /// it shows up sans-serif — as in Thunderbird (`font.default` is
+    /// `sans-serif` there), not in Times as Blitz does on its own (#11585).
+    /// An explicit `serif` stays serif, `monospace` and `<pre>` monospaced.
     #[test]
-    fn ohne_schrift_serifenlos_wie_thunderbird() {
-        let (seite, _) = darstellen_mit(
+    fn without_font_sans_serif_like_thunderbird() {
+        let (page, _) = render_with(
             r#"<html><head><style>.k { font-family: "Gibt Es Nicht" !important; }</style></head>
                <body><div><p>Ohneangabe</p>
                <p style="font-family:'Hausschrift Unbekannt'">Unbekannt</p>
@@ -3268,665 +3196,655 @@ mod tests {
             600.0,
             HashMap::new(),
         );
-        let schriften = schrift_je_wort(&seite);
-        let schrift = |wort: &str| {
-            schriften
-                .get(wort)
-                .unwrap_or_else(|| panic!("{wort} nicht gesetzt"))
+        let font_context = font_per_word(&page);
+        let font = |word: &str| {
+            font_context
+                .get(word)
+                .unwrap_or_else(|| panic!("{word} not set"))
         };
-        let sans = schrift("Gattungsans");
-        let serif = schrift("Gattungserif");
-        let mono = schrift("Gattungmono");
+        let sans = font("Gattungsans");
+        let serif = font("Gattungserif");
+        let mono = font("Gattungmono");
         assert!(
             sans != serif && sans != mono,
-            "das System hat nur eine Schrift"
+            "the system has only one font"
         );
-        for wort in ["Ohneangabe", "Unbekannt", "Gequotet", "Wichtig", "Fontface"] {
-            assert!(schrift(wort) == sans, "{wort} nicht serifenlos");
+        for word in ["Ohneangabe", "Unbekannt", "Gequotet", "Wichtig", "Fontface"] {
+            assert!(font(word) == sans, "{word} not sans-serif");
         }
-        // Gegenprobe: Was die Mail selbst als Gattung sagt, bleibt.
-        assert!(schrift("Hausserif") == serif, "Hausserif nicht Serif");
-        assert!(schrift("Vorformatiert") == mono, "pre nicht dicktengleich");
+        // Counter-check: what the mail itself says as generic family stays.
+        assert!(font("Hausserif") == serif, "Hausserif not serif");
+        assert!(font("Vorformatiert") == mono, "pre not monospace");
     }
 
-    /// Die Wahl aus den Einstellungen kommt an (#11585): „Mit Serifen“
-    /// setzt Mails ohne Schriftangabe in Serif, eine gewählte Schrift geht
-    /// vor. Was die Mail selbst nennt, bleibt.
+    /// The choice from the settings arrives (#11585): "With serifs"
+    /// sets mails without a font declaration in serif, a chosen font takes
+    /// precedence. What the mail itself names stays.
     #[test]
-    fn vorgabeschrift_aus_dem_auftrag() {
+    fn default_font_from_the_request() {
         use parley::fontique::GenericFamily;
         let html = r#"<body><p>Ohneangabe</p><p style="font-family:Unbekannt">Unbekannt</p>
             <p style="font-family:sans-serif">Gattungsans</p>
             <p style="font-family:serif">Gattungserif</p>
             <p style="font-family:monospace">Gattungmono</p></body>"#;
-        let mit = |vorgabe: Vorgabeschrift| {
-            let auftrag = Auftrag {
+        let with = |preset: DefaultFont| {
+            let request = RenderRequest {
                 html: Arc::from(html),
-                breite: 600.0,
-                skala: 1.0,
-                bilder: HashMap::new(),
-                dunkel: false,
-                rand: 0.0,
-                vorgabeschrift: vorgabe,
+                width: 600.0,
+                scale: 1.0,
+                images: HashMap::new(),
+                dark: false,
+                margin: 0.0,
+                default_font: preset,
             };
-            let mut seite = Seite::neu(&auftrag);
-            seite.darstellen(&auftrag);
-            schrift_je_wort(&seite)
+            let mut page = Page::new(&request);
+            page.render(&request);
+            font_per_word(&page)
         };
-        let serif = mit(Vorgabeschrift {
-            gattung: Gattung::MitSerifen,
-            schrift: None,
+        let serif = with(DefaultFont {
+            generic_family: crate::GenericFamily::Serif,
+            font: None,
         });
         assert!(serif["Ohneangabe"] == serif["Gattungserif"]);
         assert!(serif["Unbekannt"] == serif["Gattungserif"]);
         assert!(serif["Gattungsans"] != serif["Gattungserif"]);
 
-        // Eine bestimmte Schrift: die dicktengleiche des Systems, damit sie
-        // sich von beiden Gattungen unterscheidet.
-        let mut kontext = schriften();
-        let kennung = kontext
+        // A specific font: the system's monospace one, so that it
+        // differs from both generic families.
+        let mut context = font_context();
+        let family_id = context
             .collection
             .generic_families(GenericFamily::Monospace)
             .next()
-            .expect("eine dicktengleiche Schrift");
-        let name = kontext
+            .expect("a monospace font");
+        let name = context
             .collection
-            .family_name(kennung)
-            .expect("Name")
+            .family_name(family_id)
+            .expect("name")
             .to_owned();
-        assert!(installierte_schriften().contains(&name));
-        let gewaehlt = mit(Vorgabeschrift {
-            gattung: Gattung::Serifenlos,
-            schrift: Some(name),
+        assert!(installed_fonts().contains(&name));
+        let chosen = with(DefaultFont {
+            generic_family: crate::GenericFamily::SansSerif,
+            font: Some(name),
         });
-        assert!(gewaehlt["Ohneangabe"] == gewaehlt["Gattungmono"]);
-        assert!(gewaehlt["Unbekannt"] == gewaehlt["Gattungmono"]);
-        assert!(gewaehlt["Gattungsans"] != gewaehlt["Gattungmono"]);
+        assert!(chosen["Ohneangabe"] == chosen["Gattungmono"]);
+        assert!(chosen["Unbekannt"] == chosen["Gattungmono"]);
+        assert!(chosen["Gattungsans"] != chosen["Gattungmono"]);
     }
 
-    /// Ändert sich nur die Vorgabeschrift, wird die Seite neu gebaut — die
-    /// offene Mail folgt der Einstellung sofort.
+    /// If only the default font changes, the page is rebuilt — the
+    /// open mail follows the setting immediately.
     #[test]
-    fn neue_vorgabeschrift_baut_neu() {
-        let auftrag = Auftrag {
+    fn new_default_font_rebuilds() {
+        let request = RenderRequest {
             html: Arc::from("<p>x</p>"),
-            breite: 200.0,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width: 200.0,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark: false,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let seite = Seite::neu(&auftrag);
-        assert!(seite.passt(&auftrag));
-        assert!(!seite.passt(&Auftrag {
-            vorgabeschrift: Vorgabeschrift {
-                gattung: Gattung::MitSerifen,
-                schrift: None,
+        let page = Page::new(&request);
+        assert!(page.fits(&request));
+        assert!(!page.fits(&RenderRequest {
+            default_font: DefaultFont {
+                generic_family: GenericFamily::Serif,
+                font: None,
             },
-            ..auftrag.clone()
+            ..request.clone()
         }));
     }
 
-    /// Zeilen mit `line-height: normal` sind so hoch wie in Thunderbird
-    /// (#11545): Bei Liberation Sans (Ersatz für Arial) in 16 px 19 statt
-    /// 18 Punkte, in 10 px 13 statt 11. Auch eine Leerzeile aus einem
-    /// blossen `<br>` zählt so — sie hat keinen Text, nur ihre Schrift.
+    /// Lines with `line-height: normal` are as tall as in Thunderbird
+    /// (#11545): with Liberation Sans (substitute for Arial) 19 instead of
+    /// 18 pixels at 16 px, 13 instead of 11 at 10 px. An empty line made of a
+    /// bare `<br>` counts the same way — it has no text, only its font.
     #[test]
-    fn zeilenhoehe_normal_wie_thunderbird() {
-        let darstellung = darstellen(
+    fn line_height_normal_like_thunderbird() {
+        let rendering = render(
             r#"<body style="margin:0">
                <div style="font-family:Arial;font-size:16px">eins<br>zwei<br><br>drei</div>
                <div style="font-family:Arial;font-size:10px">eins<br>zwei</div>
                <p style="margin:0;font-family:Arial;font-size:13.333px">zehn Punkt</p></body>"#,
             400.0,
         );
-        let arial = zeilenhoehe::metriken_fuer("Arial").expect("Arial hat einen Ersatz");
-        let zeile = |groesse| zeilenhoehe::normal_wie_gecko(&arial, groesse);
-        let erwartet = 4.0 * zeile(16.0) + 2.0 * zeile(10.0) + zeile(13.333);
-        assert_eq!(darstellung.hoehe, erwartet);
+        let arial = line_height::metrics_for("Arial").expect("Arial has a fallback");
+        let row = |size| line_height::normal_like_gecko(&arial, size);
+        let expected = 4.0 * row(16.0) + 2.0 * row(10.0) + row(13.333);
+        assert_eq!(rendering.height, expected);
     }
 
-    /// Glyphen sind gehintet wie in Thunderbird mit `hintslight` (#11545):
-    /// FreeType nimmt dort den Autohinter, nicht den Bytecode der Schrift.
-    /// In 10 pt ist ein „P“ in Liberation Sans dann 9 Punkte hoch; mit dem
-    /// Bytecode waren es 10, und die Schrift wirkte wie eine andere.
+    /// Glyphs are hinted as in Thunderbird with `hintslight` (#11545):
+    /// FreeType uses the autohinter there, not the font's bytecode.
+    /// At 10 pt a "P" in Liberation Sans is then 9 pixels tall; with the
+    /// bytecode it was 10, and the font looked like a different one.
     #[test]
-    fn glyphen_gehintet_wie_thunderbird() {
-        // Gemessen an Liberation Sans, dem Ersatz für Arial auf Linux.
-        let Some(arial) = zeilenhoehe::metriken_fuer("Arial") else {
+    fn glyphs_hinted_like_thunderbird() {
+        // Measured on Liberation Sans, the substitute for Arial on Linux.
+        let Some(arial) = line_height::metrics_for("Arial") else {
             return;
         };
         if arial.hhea != [1854, -434, 67] {
             return;
         }
-        let darstellung = darstellen(
+        let rendering = render(
             r#"<body style="margin:0"><div style="font-family:Arial;font-size:13.333px;padding:4px 8px">P</div></body>"#,
             60.0,
         );
-        let dunkle_zeilen = (0..darstellung.hoehe as u32)
-            .filter(|&y| (0..60).any(|x| pixel(&darstellung, x, y)[0] < 60))
+        let dark_lines = (0..rendering.height as u32)
+            .filter(|&y| (0..60).any(|x| pixel(&rendering, x, y)[0] < 60))
             .count();
-        assert_eq!(dunkle_zeilen, 9);
+        assert_eq!(dark_lines, 9);
     }
 
-    /// Meldet das System für „sans-serif“ nichts, nimmt der Ersatz eine
-    /// andere vorhandene serifenlose Schrift — nie die Serifenschrift.
+    /// If the system reports nothing for "sans-serif", the fallback takes another
+    /// existing sans-serif font — never the serif font.
     #[test]
-    fn ersatz_ohne_gattungsschrift_bleibt_serifenlos() {
+    fn fallback_without_generic_font_stays_sans_serif() {
         use parley::fontique::{Collection, CollectionOptions, GenericFamily};
-        let mut sammlung = Collection::new(CollectionOptions {
+        let mut collection = Collection::new(CollectionOptions {
             shared: false,
             system_fonts: true,
         });
-        let serif = sammlung.generic_families(GenericFamily::Serif).next();
+        let serif = collection.generic_families(GenericFamily::Serif).next();
         let serif = serif
-            .map(|kennung| schriftdateien(&mut sammlung, kennung))
+            .map(|family_id| font_files(&mut collection, family_id))
             .unwrap_or_default();
-        ersatzschriften_mit(&mut sammlung, |sammlung, gattung| {
-            if gattung == GenericFamily::SansSerif {
+        fallback_fonts_with(&mut collection, |collection, generic_family| {
+            if generic_family == GenericFamily::SansSerif {
                 Vec::new()
             } else {
-                sammlung.generic_families(gattung).collect()
+                collection.generic_families(generic_family).collect()
             }
         });
-        let arial = sammlung.family_id("Arial").expect("Arial ersetzt");
-        let ersatz = schriftdateien(&mut sammlung, arial);
-        assert!(!ersatz.is_empty());
-        for datei in &ersatz {
+        let arial = collection.family_id("Arial").expect("Arial substituted");
+        let substitute = font_files(&mut collection, arial);
+        assert!(!substitute.is_empty());
+        for file in &substitute {
             assert!(
-                serif.iter().all(|s| s.data() != datei.data()),
-                "Arial liegt auf der Serifenschrift"
+                serif.iter().all(|s| s.data() != file.data()),
+                "Arial maps to the serif font"
             );
         }
     }
 
     #[test]
-    fn der_faden_zeichnet_und_findet_verweise() {
-        let zeichner = Zeichner::starten();
-        let auftrag = Auftrag {
+    fn the_thread_paints_and_finds_links() {
+        let renderer = Renderer::spawn();
+        let request = RenderRequest {
             html: Arc::from(
                 r#"<body style="margin:0"><a href="mailto:a@b.de" style="display:block;height:50px">x</a></body>"#,
             ),
-            breite: 300.0,
-            skala: 2.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand: 0.0,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width: 300.0,
+            scale: 2.0,
+            images: HashMap::new(),
+            dark: false,
+            margin: 0.0,
+            default_font: DefaultFont::default(),
         };
-        let darstellung =
-            futures_executor::block_on(zeichner.zeichnen("n1".to_owned(), auftrag)).unwrap();
-        assert_eq!(darstellung.kacheln[0].breite, 600);
-        let ziel =
-            futures_executor::block_on(zeichner.verweis_bei("n1".to_owned(), 10.0, 10.0)).unwrap();
+        let rendering =
+            futures_executor::block_on(renderer.paint("n1".to_owned(), request)).unwrap();
+        assert_eq!(rendering.tiles[0].width, 600);
+        let target =
+            futures_executor::block_on(renderer.link_at("n1".to_owned(), 10.0, 10.0)).unwrap();
         assert_eq!(
-            ziel,
-            Some(Verweis {
-                ziel: "mailto:a@b.de".to_owned(),
+            target,
+            Some(Link {
+                target: "mailto:a@b.de".to_owned(),
                 text: "x".to_owned()
             })
         );
-        zeichner.vergessen("n1".to_owned());
-        let weg =
-            futures_executor::block_on(zeichner.verweis_bei("n1".to_owned(), 10.0, 10.0)).unwrap();
-        assert_eq!(weg, None);
+        renderer.forget("n1".to_owned());
+        let cleared =
+            futures_executor::block_on(renderer.link_at("n1".to_owned(), 10.0, 10.0)).unwrap();
+        assert_eq!(cleared, None);
     }
 
-    /// Postmark: Kopfzeile ohne Breiten, darunter „Gesamt“ mit 80 %. Blitz
-    /// liest Spaltenbreiten nur aus der ersten Zeile; ein Browser aus allen.
+    /// Postmark: header row without widths, below it "Gesamt" with 80 %. Blitz
+    /// reads column widths only from the first row; a browser from all of them.
     #[test]
-    fn spaltenbreiten_spaeterer_zeilen_gelten() {
-        let darstellung = darstellen(
+    fn column_widths_of_later_rows_apply() {
+        let rendering = render(
             r#"<body style="margin:0;font-size:12px"><table width="600" cellpadding="0" cellspacing="0">
                <tr><th align="left">Beschreibung</th><th align="right">Betrag</th></tr>
                <tr><td width="80%" style="background:#ff0000;height:40px">&nbsp;</td><td width="20%" style="background:#0000ff">&nbsp;</td></tr></table></body>"#,
             600.0,
         );
-        assert_eq!(pixel(&darstellung, 470, 40), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 490, 40), [0, 0, 255, 255]);
+        assert_eq!(pixel(&rendering, 470, 40), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 490, 40), [0, 0, 255, 255]);
     }
 
-    /// Mailchimp: In einer Tabelle mit `width="600"` und Rahmen steht eine
-    /// zweite mit `width="600"`. Ein Browser liest die Breite einer Tabelle
-    /// als Mindestmass und macht sie so breit wie ihren Inhalt; Blitz liess
-    /// den Inhalt über den rechten Rahmen laufen.
+    /// Mailchimp: inside a table with `width="600"` and a border sits a
+    /// second one with `width="600"`. A browser reads the width of a table
+    /// as a minimum and makes it as wide as its content; Blitz let
+    /// the content run over the right border.
     #[test]
-    fn tabelle_waechst_auf_ihren_inhalt() {
-        let darstellung = darstellen(
+    fn table_grows_to_its_content() {
+        let rendering = render(
             r#"<body style="margin:0"><table width="300" cellpadding="0" cellspacing="0" style="border:4px solid #ff0000"><tr><td>
                <table width="300" cellpadding="0" cellspacing="0"><tr><td style="background:#00ff00;height:20px"></td></tr></table>
                </td></tr></table></body>"#,
             400.0,
         );
-        // Wie Chromium: Rahmen 0…3, Inhalt 4…303, Rahmen 304…307.
-        assert_eq!(pixel(&darstellung, 200, 10), [0, 255, 0, 255]);
-        assert_eq!(pixel(&darstellung, 302, 10), [0, 255, 0, 255]);
-        assert_eq!(pixel(&darstellung, 305, 10), [255, 0, 0, 255]);
-        assert_eq!(pixel(&darstellung, 310, 10), [255, 255, 255, 255]);
+        // Like Chromium: border 0…3, content 4…303, border 304…307.
+        assert_eq!(pixel(&rendering, 200, 10), [0, 255, 0, 255]);
+        assert_eq!(pixel(&rendering, 302, 10), [0, 255, 0, 255]);
+        assert_eq!(pixel(&rendering, 305, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&rendering, 310, 10), [255, 255, 255, 255]);
     }
 
-    /// `<hr>` wie in Chromium: oben #9a9a9a, unten #eeeeee. Mit `color` und
-    /// `size="1"` eine einzige Zeile in der Farbe.
+    /// `<hr>` as in Chromium: #9a9a9a at the top, #eeeeee at the bottom. With `color` and
+    /// `size="1"` a single row in that colour.
     #[test]
-    fn linien_wie_im_browser() {
-        let darstellung = darstellen(
+    fn border_lines_like_in_a_browser() {
+        let rendering = render(
             r##"<body style="margin:0;padding:10px"><hr style="margin:0"><div style="height:20px"></div><hr color="#565F73" size="1" noshade style="margin:0"></body>"##,
             200.0,
         );
-        assert_eq!(pixel(&darstellung, 100, 10), [0x9a, 0x9a, 0x9a, 255]);
-        assert_eq!(pixel(&darstellung, 100, 11), [0xee, 0xee, 0xee, 255]);
-        assert_eq!(pixel(&darstellung, 100, 32), [0x56, 0x5f, 0x73, 255]);
-        assert_eq!(pixel(&darstellung, 100, 33), [255, 255, 255, 255]);
+        assert_eq!(pixel(&rendering, 100, 10), [0x9a, 0x9a, 0x9a, 255]);
+        assert_eq!(pixel(&rendering, 100, 11), [0xee, 0xee, 0xee, 255]);
+        assert_eq!(pixel(&rendering, 100, 32), [0x56, 0x5f, 0x73, 255]);
+        assert_eq!(pixel(&rendering, 100, 33), [255, 255, 255, 255]);
     }
 
-    /// Ein nicht geladenes Bild ohne Höhe hat keinen Kasten aus den Massen.
-    /// Statt spurlos zu verschwinden, steht sein Alt-Text da (wie Chromium).
-    /// Ohne Alt-Text bleibt es unsichtbar.
+    /// An unloaded image without a height has no box from its dimensions.
+    /// Instead of vanishing without a trace, its alt text shows (like Chromium).
+    /// Without alt text it stays invisible.
     #[test]
-    fn bild_ohne_hoehe_zeigt_seinen_alt_text() {
-        let mit = darstellen(
+    fn image_without_height_shows_its_alt_text() {
+        let with = render(
             r#"<body style="margin:0;font-size:16px"><img src="https://fremd.example/held.png" width="200" alt="Bitte Bilder laden" style="display:block;color:#000000"><div style="background:#0000ff;height:10px"></div></body>"#,
             300.0,
         );
         assert_ne!(
-            pixel(&mit, 100, 5),
+            pixel(&with, 100, 5),
             [0, 0, 255, 255],
-            "kein Platz für den Alt-Text"
+            "no room for the alt text"
         );
-        assert!(mit.hoehe >= 25.0, "{}", mit.hoehe);
-        let dunkel = (0..20)
+        assert!(with.height >= 25.0, "{}", with.height);
+        let dark = (0..20)
             .flat_map(|y| (2..198).map(move |x| (x, y)))
-            .any(|(x, y)| pixel(&mit, x, y)[0] < 100);
-        assert!(dunkel, "kein Text im Kasten");
+            .any(|(x, y)| pixel(&with, x, y)[0] < 100);
+        assert!(dark, "no text in the box");
 
-        let ohne = darstellen(
+        let without_margin = render(
             r#"<body style="margin:0"><img src="https://fremd.example/z.gif" alt="" style="display:block"><div style="background:#0000ff;height:10px"></div></body>"#,
             300.0,
         );
-        assert_eq!(pixel(&ohne, 100, 5), [0, 0, 255, 255]);
+        assert_eq!(pixel(&without_margin, 100, 5), [0, 0, 255, 255]);
     }
 
-    /// Word-Tabelle: Zellen mit `width:150pt`, die Tabelle selbst ohne
-    /// Breite. Ein Browser schrumpft sie, wenn die Spalte schmaler ist; ist
-    /// Platz, bleibt sie so breit, wie die Zellen sagen.
+    /// Word table: cells with `width:150pt`, the table itself without a
+    /// width. A browser shrinks it when the column is narrower; if there is
+    /// room, it stays as wide as the cells say.
     #[test]
-    fn feste_zellbreiten_schrumpfen_mit_der_spalte() {
+    fn fixed_cell_widths_shrink_with_the_column() {
         let html = r#"<body style="margin:0;font-size:12px"><table border="1" cellspacing="0" cellpadding="0" style="border-collapse:collapse;border:none"><tr>
             <td style="width:150pt;border:solid #000000 1pt;padding:0 5.4pt;background:#ff0000;height:20px">A</td>
             <td style="width:150pt;border:solid #000000 1pt;border-left:none;padding:0 5.4pt;background:#0000ff">B</td></tr></table></body>"#;
-        let schmal = darstellen(html, 300.0);
-        assert_eq!(schmal.breite, 300.0);
-        // Zwei gleiche Spalten teilen sich die 300 Punkte: Grenze bei ~150
-        // (ungeschrumpft läge sie bei 214, die zweite Spalte endete bei 428).
-        assert_eq!(pixel(&schmal, 130, 12), [255, 0, 0, 255]);
-        assert_eq!(pixel(&schmal, 175, 12), [0, 0, 255, 255]);
-        let breit = darstellen(html, 700.0);
-        assert_eq!(pixel(&breit, 300, 12), [0, 0, 255, 255]);
-        assert_eq!(pixel(&breit, 450, 12), [255, 255, 255, 255]);
+        let narrow = render(html, 300.0);
+        assert_eq!(narrow.width, 300.0);
+        // Two equal columns share the 300 points: boundary at ~150
+        // (unshrunk it would be at 214, the second column would end at 428).
+        assert_eq!(pixel(&narrow, 130, 12), [255, 0, 0, 255]);
+        assert_eq!(pixel(&narrow, 175, 12), [0, 0, 255, 255]);
+        let wide = render(html, 700.0);
+        assert_eq!(pixel(&wide, 300, 12), [0, 0, 255, 255]);
+        assert_eq!(pixel(&wide, 450, 12), [255, 255, 255, 255]);
     }
 
-    /// UPS-Knopf: Tabelle mit `display:inline-block`, eine Zelle mit fester
-    /// Breite und zentriertem Text. Das ist keine Tabelle mehr; sie bleibt,
-    /// wie sie ist (sonst stand der Text links).
+    /// UPS button: table with `display:inline-block`, one cell with a fixed
+    /// width and centred text. That is no longer a table; it stays
+    /// as it is (otherwise the text sat on the left).
     #[test]
-    fn knopf_als_inline_tabelle_bleibt_unangetastet() {
-        let (seite, _) = darstellen_mit(
+    fn button_as_inline_table_stays_untouched() {
+        let (page, _) = render_with(
             r#"<body style="margin:0"><table cellpadding="0" cellspacing="0" style="display:inline-block;background:#ffb500"><tr>
                <td align="center" style="width:182px;padding:15px 5px;text-align:center"><a href="https://x.example/" style="display:block">Weiter</a></td></tr></table></body>"#,
             600.0,
             HashMap::new(),
         );
-        assert!(
-            seite.markiert.is_empty(),
-            "{} Markierungen",
-            seite.markiert.len()
-        );
+        assert!(page.marked.is_empty(), "{} marks", page.marked.len());
     }
 
-    /// UPS: Eine Tabelle mit 100 % hält eine mit `width="600"`. In einer
-    /// schmalen Spalte wird die äussere so breit wie die innere (Chromium:
-    /// `scrollWidth` 600), und gezeichnet wird alles.
+    /// UPS: a table with 100 % holds one with `width="600"`. In a
+    /// narrow column the outer one becomes as wide as the inner one (Chromium:
+    /// `scrollWidth` 600), and everything is painted.
     #[test]
-    fn prozent_tabelle_waechst_mit_fester_innerer() {
-        let darstellung = darstellen(
+    fn percent_table_grows_with_fixed_inner() {
+        let rendering = render(
             r#"<body style="margin:0"><table width="100%" cellpadding="0" cellspacing="0" style="background:#0000ff"><tr><td>
                <table width="600" cellpadding="0" cellspacing="0"><tr><td style="height:20px"></td></tr></table>
                </td></tr></table></body>"#,
             300.0,
         );
-        assert_eq!(darstellung.breite, 600.0);
-        assert_eq!(pixel(&darstellung, 550, 10), [0, 0, 255, 255]);
+        assert_eq!(rendering.width, 600.0);
+        assert_eq!(pixel(&rendering, 550, 10), [0, 0, 255, 255]);
     }
 
-    /// Linke Kante und Breite jeder Zelle (`td`, `th`) in Punkten.
-    fn zellen(seite: &Seite) -> Vec<(f32, f32)> {
-        let mut funde = Vec::new();
+    /// Left edge and width of every cell (`td`, `th`) in points.
+    fn cells(page: &Page) -> Vec<(f32, f32)> {
+        let mut hits = Vec::new();
         for name in ["th", "td"] {
-            elemente_mit(
-                &seite.dokument,
-                seite.dokument.root_node().id,
+            elements_with(
+                &page.document,
+                page.document.root_node().id,
                 name,
-                &mut funde,
+                &mut hits,
             );
         }
-        funde.sort_unstable();
-        funde
-            .into_iter()
-            .map(|zelle| {
-                let knoten = seite.dokument.get_node(zelle).expect("Zelle");
+        hits.sort_unstable();
+        hits.into_iter()
+            .map(|cell| {
+                let node = page.document.get_node(cell).expect("cell");
                 (
-                    knoten.absolute_position(0.0, 0.0).x,
-                    knoten.final_layout().size.width,
+                    node.absolute_position(0.0, 0.0).x,
+                    node.final_layout().size.width,
                 )
             })
             .collect()
     }
 
-    /// Die Job-Tabelle aus GitHubs „Run failed“ (nachgebaut): „Status“ mit
-    /// `width:24px` samt 16 Punkten Polster, „Job“ mit 100 %. Blitz setzte
-    /// „Status“ senkrecht, ein Buchstabe je Zeile (#11620).
+    /// The job table from GitHub's "Run failed" (rebuilt): "Status" with
+    /// `width:24px` plus 16 points of padding, "Job" with 100 %. Blitz set
+    /// "Status" vertically, one letter per line (#11620).
     #[test]
-    fn github_lauf_spalten_wie_im_browser() {
+    fn github_run_columns_like_in_a_browser() {
         let html = include_str!("../proben/github-lauf.html");
-        for breite in [1100.0, 420.0] {
-            let (seite, _) = darstellen_mit(html, breite, HashMap::new());
-            let mut koepfe = Vec::new();
-            elemente_mit(
-                &seite.dokument,
-                seite.dokument.root_node().id,
+        for width in [1100.0, 420.0] {
+            let (page, _) = render_with(html, width, HashMap::new());
+            let mut header_cells = Vec::new();
+            elements_with(
+                &page.document,
+                page.document.root_node().id,
                 "th",
-                &mut koepfe,
+                &mut header_cells,
             );
-            let masse: Vec<(f32, f32)> = koepfe
+            let dimensions: Vec<(f32, f32)> = header_cells
                 .iter()
-                .map(|&kopf| {
-                    let groesse = seite.dokument.get_node(kopf).unwrap().final_layout().size;
-                    (groesse.width, groesse.height)
+                .map(|&header_cell| {
+                    let size = page
+                        .document
+                        .get_node(header_cell)
+                        .unwrap()
+                        .final_layout()
+                        .size;
+                    (size.width, size.height)
                 })
                 .collect();
-            let [status, job, anmerkungen] = masse[..] else {
-                panic!("{masse:?}");
+            let [status, job, notes] = dimensions[..] else {
+                panic!("{dimensions:?}");
             };
-            // Chromium: 59 / Rest / 98, eine Zeile (21 Punkte) plus Polster.
-            assert!((58.0..=62.0).contains(&status.0), "{breite}: {masse:?}");
+            // Chromium: 59 / rest / 98, one line (21 points) plus padding.
+            assert!((58.0..=62.0).contains(&status.0), "{width}: {dimensions:?}");
+            assert!((96.0..=102.0).contains(&notes.0), "{width}: {dimensions:?}");
+            let inner = width.min(544.0) - 2.0 * 16.0 - 2.0;
             assert!(
-                (96.0..=102.0).contains(&anmerkungen.0),
-                "{breite}: {masse:?}"
+                (status.0 + job.0 + notes.0 - inner).abs() <= 1.0,
+                "{width}: {dimensions:?}"
             );
-            let innen = breite.min(544.0) - 2.0 * 16.0 - 2.0;
-            assert!(
-                (status.0 + job.0 + anmerkungen.0 - innen).abs() <= 1.0,
-                "{breite}: {masse:?}"
-            );
-            assert!(status.1 <= 54.0, "„Status“ umbrochen: {masse:?}");
+            assert!(status.1 <= 54.0, "„Status“ umbrochen: {dimensions:?}");
         }
     }
 
-    /// Eine feste Breite ist ein Wunsch: Schmaler als ihr längstes Wort wird
-    /// eine Spalte nicht, mit und ohne eigene Breite der Tabelle.
+    /// A fixed width is a wish: a column does not get narrower than its
+    /// longest word, with or without a width of the table's own.
     #[test]
-    fn feste_spalte_ist_nie_schmaler_als_ihr_wort() {
-        for (fall, tabelle, zelle) in [
-            ("Tabelle mit Breite", r#"width="100%""#, "width:40px"),
-            ("Tabelle ohne Breite", "", "width:40px"),
+    fn fixed_column_is_never_narrower_than_its_word() {
+        for (case, table, cell) in [
+            ("table with width", r#"width="100%""#, "width:40px"),
+            ("table without width", "", "width:40px"),
             (
-                "Polster in der Breite",
+                "padding inside the width",
                 r#"width="100%""#,
                 "width:40px;box-sizing:border-box;padding-left:20px",
             ),
         ] {
             let html = format!(
-                r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" {tabelle}><tr>
-                   <td style="{zelle}">Bezeichnung</td><td>Wert</td></tr></table></body>"#
+                r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" {table}><tr>
+                   <td style="{cell}">Bezeichnung</td><td>Wert</td></tr></table></body>"#
             );
-            let (seite, darstellung) = darstellen_mit(&html, 500.0, HashMap::new());
-            let zellen = zellen(&seite);
-            assert!(zellen[0].1 > 80.0, "{fall}: {zellen:?}");
-            assert!(
-                (zellen[1].0 - zellen[0].1).abs() <= 1.0,
-                "{fall}: {zellen:?}"
-            );
-            assert_eq!(darstellung.hoehe, 20.0, "{fall}: Wort umbrochen");
+            let (page, rendering) = render_with(&html, 500.0, HashMap::new());
+            let cells = cells(&page);
+            assert!(cells[0].1 > 80.0, "{case}: {cells:?}");
+            assert!((cells[1].0 - cells[0].1).abs() <= 1.0, "{case}: {cells:?}");
+            assert_eq!(rendering.height, 20.0, "{case}: word wrapped");
         }
     }
 
-    /// Gehoben wird auf das längste WORT, nicht auf die ganze Zeile: Mehrere
-    /// Wörter brechen in der festen Breite um, wie im Browser. Und neben einer
-    /// Spalte mit 100 % stehen die anderen so schmal wie ihr längstes Wort.
+    /// It is raised to the longest WORD, not to the whole line: several
+    /// words wrap within the fixed width, as in the browser. And next to a
+    /// column with 100 % the others are as narrow as their longest word.
     #[test]
-    fn feste_spalte_bricht_zwischen_woertern_um() {
-        let (seite, _) = darstellen_mit(
+    fn fixed_column_breaks_between_words() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
                <td style="width:100px">viele kurze Worte stehen hier drin und brechen um</td><td>Wert</td></tr></table></body>"#,
             500.0,
             HashMap::new(),
         );
-        assert_eq!(zellen(&seite)[0].1, 100.0);
+        assert_eq!(cells(&page)[0].1, 100.0);
 
-        let (seite, _) = darstellen_mit(
+        let (page, _) = render_with(
             r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
                <td>kurz kurz kurz kurz</td><td style="width:100%">Wert</td></tr></table></body>"#,
             500.0,
             HashMap::new(),
         );
-        let breite = zellen(&seite)[0].1;
-        assert!((20.0..45.0).contains(&breite), "{breite}");
+        let width = cells(&page)[0].1;
+        assert!((20.0..45.0).contains(&width), "{width}");
     }
 
-    /// Steht in der festen Spalte eine Tabelle, die selbst gemessen wird,
-    /// zählt deren Bedarf samt Polster mit.
+    /// If the fixed column contains a table that is measured itself,
+    /// its requirement including padding counts too.
     #[test]
-    fn feste_spalte_haelt_eine_innere_tabelle() {
-        let (seite, _) = darstellen_mit(
+    fn fixed_column_holds_an_inner_table() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
                <td style="width:40px;padding:0 5px"><table cellpadding="0" cellspacing="0"><tr><td style="width:10px">Bezeichnung</td></tr></table></td>
                <td>Wert</td></tr></table></body>"#,
             500.0,
             HashMap::new(),
         );
-        let zellen = zellen(&seite);
-        assert!(zellen[1].1 > 80.0, "{zellen:?}");
-        assert!(zellen[0].1 >= zellen[1].1 + 10.0, "{zellen:?}");
+        let cells = cells(&page);
+        assert!(cells[1].1 > 80.0, "{cells:?}");
+        assert!(cells[0].1 >= cells[1].1 + 10.0, "{cells:?}");
     }
 
-    /// Foundation (Hetzner): Die Tabelle sagt 580, ihre Zelle 564 samt zweimal
-    /// 16 Punkten Polster. Im Browser gilt die Tabelle (Bug #1911).
+    /// Foundation (Hetzner): the table says 580, its cell 564 plus twice
+    /// 16 points of padding. In the browser the table wins (bug #1911).
     #[test]
-    fn feste_zellen_sprengen_die_feste_tabelle_nicht() {
-        // Genau so steht es bei Hetzner: 100 % in einer Zelle, die allein in
-        // einer Tabelle mit 580 Punkten steht.
-        let (seite, _) = darstellen_mit(
+    fn fixed_cells_do_not_burst_the_fixed_table() {
+        // Exactly as at Hetzner: 100 % in a cell that sits alone in
+        // a table with 580 points.
+        let (page, _) = render_with(
             r#"<body style="margin:0;font:16px/20px Arial"><table style="width:580px;border:1px solid;border-collapse:collapse"><tr><td style="padding:0">
                <table style="width:100%;border-collapse:collapse"><tr><th style="width:564px;padding:16px">Wort</th></tr></table></td></tr></table></body>"#,
             700.0,
             HashMap::new(),
         );
         assert!(
-            zellen(&seite).iter().all(|(_, breite)| *breite == 578.0),
+            cells(&page).iter().all(|(_, width)| *width == 578.0),
             "{:?}",
-            zellen(&seite)
+            cells(&page)
         );
-        for (tabelle, zellbreiten, erwartet) in [
+        for (table, cell_widths, expected) in [
             ("580px", &[564][..], &[580.0][..]),
             ("580px", &[400, 400], &[290.0, 290.0]),
             ("100%", &[564], &[580.0]),
         ] {
-            let zeile: String = zellbreiten
+            let row: String = cell_widths
                 .iter()
-                .map(|breite| format!(r#"<th style="width:{breite}px;padding:16px">Wort</th>"#))
+                .map(|width| format!(r#"<th style="width:{width}px;padding:16px">Wort</th>"#))
                 .collect();
-            let (seite, _) = darstellen_mit(
+            let (page, _) = render_with(
                 &format!(
-                    r#"<body style="margin:0;font:16px/20px Arial"><div style="width:580px"><table style="width:{tabelle};border-collapse:collapse"><tr>{zeile}</tr></table></div></body>"#
+                    r#"<body style="margin:0;font:16px/20px Arial"><div style="width:580px"><table style="width:{table};border-collapse:collapse"><tr>{row}</tr></table></div></body>"#
                 ),
                 700.0,
                 HashMap::new(),
             );
-            let breiten: Vec<f32> = zellen(&seite).iter().map(|(_, breite)| *breite).collect();
-            assert_eq!(breiten, erwartet);
+            let widths: Vec<f32> = cells(&page).iter().map(|(_, width)| *width).collect();
+            assert_eq!(widths, expected);
         }
     }
 
-    /// Eine feste Breite, in die ihr Inhalt passt, bleibt, wie sie ist.
+    /// A fixed width that its content fits into stays as it is.
     #[test]
-    fn feste_spalte_mit_platz_behaelt_ihre_breite() {
-        let (seite, _) = darstellen_mit(
+    fn fixed_column_with_room_keeps_its_width() {
+        let (page, _) = render_with(
             r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
                <td style="width:200px">kurz</td><td>Wert</td></tr></table></body>"#,
             500.0,
             HashMap::new(),
         );
-        assert_eq!(zellen(&seite), [(0.0, 200.0), (200.0, 300.0)]);
+        assert_eq!(cells(&page), [(0.0, 200.0), (200.0, 300.0)]);
     }
 
-    /// Ein Wurm in einer festen Spalte dehnt die Mail nicht, er wird
-    /// umbrochen (Bug #1849).
+    /// A worm in a fixed column does not stretch the mail, it is
+    /// wrapped (bug #1849).
     #[test]
-    fn wurm_in_fester_spalte_wird_weiter_umbrochen() {
+    fn worm_in_fixed_column_keeps_wrapping() {
         let html = format!(
             r#"<body style="margin:0;font:16px/20px Arial"><table cellpadding="0" cellspacing="0" width="100%"><tr>
                <td style="width:100px">{}</td><td>Wert</td></tr></table></body>"#,
             "Y".repeat(200)
         );
-        let (seite, darstellung) = darstellen_mit(&html, 300.0, HashMap::new());
-        assert_eq!(darstellung.breite, 300.0);
-        assert_eq!(zellen(&seite)[0].1, 100.0);
-        assert!(darstellung.hoehe > 100.0, "{}", darstellung.hoehe);
+        let (page, rendering) = render_with(&html, 300.0, HashMap::new());
+        assert_eq!(rendering.width, 300.0);
+        assert_eq!(cells(&page)[0].1, 100.0);
+        assert!(rendering.height > 100.0, "{}", rendering.height);
     }
 
-    /// Nach einer schwebenden Tabelle mit 100 % ist daneben kein Platz: Die
-    /// nächste steht darunter. Blitz setzte sie rechts neben die Seite, und
-    /// der Abstand fehlte (GitHub, #11620). Ist Platz, bleibt sie daneben.
+    /// After a floating table with 100 % there is no room beside it: the
+    /// next one sits below it. Blitz put it to the right of the page, and
+    /// the space was missing (GitHub, #11620). If there is room, it stays beside it.
     #[test]
-    fn tabelle_rutscht_unter_eine_schwebende_ohne_platz_daneben() {
-        let html = |breite: &str| {
+    fn table_drops_below_a_float_without_room_beside_it() {
+        let html = |width: &str| {
             format!(
-                r##"<body style="margin:0;font:16px/20px Arial"><table align="left" width="{breite}" cellpadding="0" cellspacing="0"><tr><td style="background:#ff0000">Kopf</td></tr></table>
+                r##"<body style="margin:0;font:16px/20px Arial"><table align="left" width="{width}" cellpadding="0" cellspacing="0"><tr><td style="background:#ff0000">Kopf</td></tr></table>
                    <table cellpadding="0" cellspacing="0"><tr><td height="16" style="font-size:16px;line-height:16px">&nbsp;</td></tr></table>
                    <div style="background:#0000ff;height:10px"></div></body>"##
             )
         };
-        let voll = darstellen(&html("100%"), 400.0);
-        assert_eq!(voll.breite, 400.0);
-        assert_eq!(pixel(&voll, 200, 10), [255, 0, 0, 255]);
-        assert_eq!(pixel(&voll, 200, 28), [255, 255, 255, 255], "Abstand fehlt");
-        assert_eq!(pixel(&voll, 200, 40), [0, 0, 255, 255]);
-        let (seite, _) = darstellen_mit(&html("100"), 400.0, HashMap::new());
-        assert_eq!(zellen(&seite)[1].0, 100.0, "steht nicht mehr daneben");
+        let full = render(&html("100%"), 400.0);
+        assert_eq!(full.width, 400.0);
+        assert_eq!(pixel(&full, 200, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&full, 200, 28), [255, 255, 255, 255], "spacing missing");
+        assert_eq!(pixel(&full, 200, 40), [0, 0, 255, 255]);
+        let (page, _) = render_with(&html("100"), 400.0, HashMap::new());
+        assert_eq!(cells(&page)[1].0, 100.0, "no longer beside it");
     }
 
-    /// Was breiter ist als die Spalte, wird ganz gezeichnet — die Oberfläche
-    /// rollt dann waagerecht (wie Thunderbird), statt abzuschneiden.
+    /// What is wider than the column is painted whole — the UI
+    /// then scrolls horizontally (like Thunderbird) instead of cutting off.
     #[test]
-    fn zu_breite_mail_wird_ganz_gezeichnet() {
-        let breit = darstellen(
+    fn too_wide_mail_is_painted_whole() {
+        let wide = render(
             r#"<body style="margin:0"><div style="width:600px;height:20px;background:#ff0000"></div></body>"#,
             300.0,
         );
-        assert_eq!(breit.breite, 600.0);
-        assert_eq!(breit.kacheln[0].breite, 600);
-        assert_eq!(pixel(&breit, 550, 10), [255, 0, 0, 255]);
-        let passend = darstellen(
+        assert_eq!(wide.width, 600.0);
+        assert_eq!(wide.tiles[0].width, 600);
+        assert_eq!(pixel(&wide, 550, 10), [255, 0, 0, 255]);
+        let fitting = render(
             r#"<body style="margin:0"><div style="height:20px;background:#ff0000"></div></body>"#,
             300.0,
         );
-        assert_eq!(passend.breite, 300.0);
+        assert_eq!(fitting.width, 300.0);
     }
 
-    /// Blitz (0.3.0-beta.7) zeichnet bei `border-collapse: collapse` den
-    /// linken Rahmen der Tabelle nicht und die Rahmen der Zellen gar nicht.
-    /// Mailchimp setzt `collapse` für alle Tabellen: Der Rahmen um den
-    /// Inhalt fehlte (#11530).
+    /// Blitz (0.3.0-beta.7) does not paint the table's left border with
+    /// `border-collapse: collapse` and does not paint the cells' borders at all.
+    /// Mailchimp sets `collapse` for all tables: the border around the
+    /// content was missing (#11530).
     #[test]
-    fn rahmen_zusammenfallender_tabellen_werden_gezeichnet() {
-        let darstellung = darstellen(
+    fn borders_of_collapsed_tables_are_painted() {
+        let rendering = render(
             r#"<body style="margin:0;background:#ffffff"><table style="border-collapse:collapse;border:4px solid #ff0000;width:200px"><tr><td style="height:30px;background:#eeeeee;border-bottom:4px solid #0000ff">x</td><td style="background:#dddddd">y</td></tr><tr><td style="height:30px">z</td><td>w</td></tr></table></body>"#,
             300.0,
         );
-        assert_eq!(
-            pixel(&darstellung, 1, 20),
-            [255, 0, 0, 255],
-            "linker Rahmen"
-        );
-        let blau = (30..50).any(|y| pixel(&darstellung, 40, y) == [0, 0, 255, 255]);
-        assert!(blau, "Rahmen der Zelle");
+        assert_eq!(pixel(&rendering, 1, 20), [255, 0, 0, 255], "left border");
+        let blue = (30..50).any(|y| pixel(&rendering, 40, y) == [0, 0, 255, 255]);
+        assert!(blue, "border of the cell");
     }
 
-    /// Linke Kante und Zeile des ersten roten Bildpunkts (von oben).
-    fn erstes_rot(darstellung: &Darstellung) -> Option<(u32, u32)> {
-        let breite = darstellung.kacheln[0].breite;
-        let hoehe: u32 = darstellung.kacheln.iter().map(|k| k.hoehe).sum();
-        (0..hoehe).find_map(|y| {
-            (0..breite)
+    /// Left edge and row of the first red pixel (from the top).
+    fn first_red(rendering: &Rendering) -> Option<(u32, u32)> {
+        let width = rendering.tiles[0].width;
+        let height: u32 = rendering.tiles.iter().map(|k| k.height).sum();
+        (0..height).find_map(|y| {
+            (0..width)
                 .find(|&x| {
-                    let [r, g, b, _] = pixel(darstellung, x, y);
+                    let [r, g, b, _] = pixel(rendering, x, y);
                     r > 200 && g < 60 && b < 60
                 })
                 .map(|x| (x, y))
         })
     }
 
-    fn darstellen_mit_rand(html: &str, breite: f32, rand: f32) -> (Seite, Darstellung) {
-        let auftrag = Auftrag {
+    fn render_with_margin(html: &str, width: f32, margin: f32) -> (Page, Rendering) {
+        let request = RenderRequest {
             html: Arc::from(html),
-            breite,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark: false,
+            margin,
+            default_font: DefaultFont::default(),
         };
-        let mut seite = Seite::neu(&auftrag);
-        let darstellung = seite.darstellen(&auftrag);
-        (seite, darstellung)
+        let mut page = Page::new(&request);
+        let rendering = page.render(&request);
+        (page, rendering)
     }
 
-    /// Jede Art, mit der Mails ihren Inhalt mittig setzen, an der Stelle,
-    /// an der Chromium (headless, 600 breit) den Inhalt zeichnet (#11580).
-    /// Je einmal ohne DOCTYPE (Quirks, wie die meisten Mails) und mit.
+    /// Every way mails centre their content, at the position
+    /// where Chromium (headless, 600 wide) paints the content (#11580).
+    /// Once each without DOCTYPE (quirks, like most mails) and with it.
     #[test]
-    fn zentriertes_steht_wo_chromium_es_zeichnet() {
+    fn centered_content_sits_where_chromium_paints_it() {
         const BLOCK: &str = r#"<div style="width:200px;height:40px;background:#ff0000"></div>"#;
-        const ZEILE: &str = r#"<span style="display:inline-block;width:200px;height:40px;background:#ff0000"></span>"#;
-        let tabelle = |merkmale: &str| {
+        const LINE: &str = r#"<span style="display:inline-block;width:200px;height:40px;background:#ff0000"></span>"#;
+        let table = |font_attributes: &str| {
             format!(
-                r#"<table {merkmale} width="200" cellpadding="0" cellspacing="0"><tr><td style="height:40px;background:#ff0000"></td></tr></table>"#
+                r#"<table {font_attributes} width="200" cellpadding="0" cellspacing="0"><tr><td style="height:40px;background:#ff0000"></td></tr></table>"#
             )
         };
-        let aussen = |zelle: &str, inhalt: &str| {
+        let outer = |cell: &str, content: &str| {
             format!(
-                r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><td {zelle}>{inhalt}</td></tr></table>"#
+                r#"<table width="100%" cellpadding="0" cellspacing="0"><tr><td {cell}>{content}</td></tr></table>"#
             )
         };
-        let t = tabelle("");
-        let faelle: Vec<(&str, String, u32)> = vec![
-            ("table align=center", tabelle(r#"align="center""#), 200),
-            ("TABLE ALIGN=CENTER", tabelle(r#"ALIGN="CENTER""#), 200),
+        let t = table("");
+        let cases: Vec<(&str, String, u32)> = vec![
+            ("table align=center", table(r#"align="center""#), 200),
+            ("TABLE ALIGN=CENTER", table(r#"ALIGN="CENTER""#), 200),
             (
-                "table align=center, Mail setzt margin-left",
-                tabelle(r#"align="center" style="margin-left:0""#),
+                "table align=center, mail sets margin-left",
+                table(r#"align="center" style="margin-left:0""#),
                 0,
             ),
             (
                 "table align=center in td align=left",
-                aussen(r#"align="left""#, &tabelle(r#"align="center""#)),
+                outer(r#"align="left""#, &table(r#"align="center""#)),
                 200,
             ),
             (
-                "table align=center in 400er div",
+                "table align=center in 400 px div",
                 format!(
                     r#"<div style="width:400px">{}</div>"#,
-                    tabelle(r#"align="center""#)
+                    table(r#"align="center""#)
                 ),
                 100,
             ),
-            ("table align=right", tabelle(r#"align="right""#), 400),
+            ("table align=right", table(r#"align="right""#), 400),
             ("center > div", format!("<center>{BLOCK}</center>"), 200),
             ("center > table", format!("<center>{t}</center>"), 200),
             (
                 "center > inline-block",
-                format!("<center>{ZEILE}</center>"),
+                format!("<center>{LINE}</center>"),
                 200,
             ),
             (
@@ -3946,34 +3864,30 @@ mod tests {
             ),
             (
                 "div align=center > inline-block",
-                format!(r#"<div align="center">{ZEILE}</div>"#),
+                format!(r#"<div align="center">{LINE}</div>"#),
                 200,
             ),
             (
                 "p align=center > inline-block",
-                format!(r#"<p align="center" style="margin:0">{ZEILE}</p>"#),
+                format!(r#"<p align="center" style="margin:0">{LINE}</p>"#),
                 200,
             ),
             (
                 "td align=center > table",
-                aussen(r#"align="center""#, &t),
+                outer(r#"align="center""#, &t),
                 200,
             ),
             (
                 "td align=center > div",
-                aussen(r#"align="center""#, BLOCK),
+                outer(r#"align="center""#, BLOCK),
                 200,
             ),
             (
                 "td align=center > inline-block",
-                aussen(r#"align="center""#, ZEILE),
+                outer(r#"align="center""#, LINE),
                 200,
             ),
-            (
-                "td align=right > table",
-                aussen(r#"align="right""#, &t),
-                400,
-            ),
+            ("td align=right > table", outer(r#"align="right""#, &t), 400),
             (
                 "tr align=center > td > table",
                 format!(
@@ -3990,7 +3904,7 @@ mod tests {
             ),
             (
                 "table margin:0 auto",
-                tabelle(r#"style="margin:0 auto""#),
+                table(r#"style="margin:0 auto""#),
                 200,
             ),
             (
@@ -4006,100 +3920,90 @@ mod tests {
             ),
             (
                 "text-align:center > inline-block",
-                format!(r#"<div style="text-align:center">{ZEILE}</div>"#),
+                format!(r#"<div style="text-align:center">{LINE}</div>"#),
                 200,
             ),
             (
                 "td text-align:center > table",
-                aussen(r#"style="text-align:center""#, &t),
+                outer(r#"style="text-align:center""#, &t),
                 0,
             ),
         ];
-        let mut falsch = Vec::new();
-        for (name, inhalt, erwartet) in &faelle {
+        let mut wrong = Vec::new();
+        for (name, content, expected) in &cases {
             for doctype in ["", "<!DOCTYPE html>"] {
                 let html = format!(
-                    r#"{doctype}<html><body style="margin:0;background:#fff">{inhalt}</body></html>"#
+                    r#"{doctype}<html><body style="margin:0;background:#fff">{content}</body></html>"#
                 );
-                let links = erstes_rot(&darstellen(&html, 600.0)).map(|(x, _)| x);
-                if links.is_none_or(|x| x.abs_diff(*erwartet) > 1) {
-                    falsch.push(format!("{name} {doctype}: {links:?} statt {erwartet}"));
+                let left = first_red(&render(&html, 600.0)).map(|(x, _)| x);
+                if left.is_none_or(|x| x.abs_diff(*expected) > 1) {
+                    wrong.push(format!("{name} {doctype}: {left:?} instead of {expected}"));
                 }
             }
         }
-        assert!(falsch.is_empty(), "{falsch:#?}");
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// Der Inhalt rückt ringsum ein, der Grund der Mail reicht bis an die
-    /// Kante — auch wenn die Mail ihre Abstände auf 0 setzt.
+    /// The content is indented all round, the mail's background reaches the
+    /// edge — even if the mail sets its margins to 0.
     #[test]
-    fn rand_rueckt_den_inhalt_ein_und_der_grund_bleibt_an_der_kante() {
+    fn margin_indents_the_content_and_the_background_stays_at_the_edge() {
         let html = r#"<html><head><style>html, body { margin: 0; padding: 0; }</style></head>
             <body style="background:#00ff00"><div style="height:40px;background:#ff0000"></div></body></html>"#;
-        let (_, darstellung) = darstellen_mit_rand(html, 300.0, RAND);
-        let gruen = [0, 255, 0, 255];
-        let rot = [255, 0, 0, 255];
-        assert_eq!(darstellung.breite, 300.0);
-        assert_eq!(darstellung.hoehe, 40.0 + 2.0 * RAND);
-        assert_eq!(pixel(&darstellung, 0, 0), gruen);
-        assert_eq!(pixel(&darstellung, 15, 16), gruen);
-        assert_eq!(pixel(&darstellung, 16, 15), gruen);
-        assert_eq!(pixel(&darstellung, 16, 16), rot);
-        assert_eq!(pixel(&darstellung, 283, 55), rot);
-        assert_eq!(pixel(&darstellung, 284, 55), gruen);
-        assert_eq!(pixel(&darstellung, 150, 56), gruen);
-        assert_eq!(pixel(&darstellung, 299, 71), gruen);
+        let (_, rendering) = render_with_margin(html, 300.0, MARGIN);
+        let green = [0, 255, 0, 255];
+        let red = [255, 0, 0, 255];
+        assert_eq!(rendering.width, 300.0);
+        assert_eq!(rendering.height, 40.0 + 2.0 * MARGIN);
+        assert_eq!(pixel(&rendering, 0, 0), green);
+        assert_eq!(pixel(&rendering, 15, 16), green);
+        assert_eq!(pixel(&rendering, 16, 15), green);
+        assert_eq!(pixel(&rendering, 16, 16), red);
+        assert_eq!(pixel(&rendering, 283, 55), red);
+        assert_eq!(pixel(&rendering, 284, 55), green);
+        assert_eq!(pixel(&rendering, 150, 56), green);
+        assert_eq!(pixel(&rendering, 299, 71), green);
     }
 
-    /// Ein Abstand ist nie der Grund für waagerechtes Rollen: Eine Mail mit
-    /// fester Breite, die ohne Abstand passt, passt auch mit — er wird
-    /// kleiner. Passt sie ohnehin nicht, rollt sie wie vorher.
+    /// A margin is never the reason for horizontal scrolling: a mail with
+    /// a fixed width that fits without a margin also fits with one — it gets
+    /// smaller. If it does not fit anyway, it scrolls as before.
     #[test]
-    fn rand_schafft_kein_waagerechtes_rollen() {
+    fn margin_causes_no_horizontal_scrolling() {
         let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
-        for (spalte, breite, links) in [
+        for (column, width, left) in [
             (700.0, 700.0, 16),
             (632.0, 632.0, 16),
             (616.0, 616.0, 8),
             (601.0, 601.0, 0),
             (590.0, 600.0, 0),
         ] {
-            // Oben bleibt der volle Abstand, auch wenn es seitlich eng wird.
-            let (_, darstellung) = darstellen_mit_rand(html, spalte, RAND);
-            assert_eq!(darstellung.breite, breite, "Spalte {spalte}");
-            assert_eq!(
-                erstes_rot(&darstellung),
-                Some((links, 16)),
-                "Spalte {spalte}"
-            );
+            // At the top the full margin stays, even if it gets tight at the sides.
+            let (_, rendering) = render_with_margin(html, column, MARGIN);
+            assert_eq!(rendering.width, width, "column {column}");
+            assert_eq!(first_red(&rendering), Some((left, 16)), "column {column}");
         }
     }
 
-    /// Wird das Fenster wieder breit, kommt der volle Abstand zurück.
+    /// When the window gets wide again, the full margin comes back.
     #[test]
-    fn rand_waechst_mit_der_spalte_wieder() {
+    fn margin_grows_back_with_the_column() {
         let html = r#"<body style="margin:0"><div style="width:600px;height:40px;background:#ff0000"></div></body>"#;
-        let auftrag = |breite| Auftrag {
+        let request = |width| RenderRequest {
             html: Arc::from(html),
-            breite,
-            skala: 1.0,
-            bilder: HashMap::new(),
-            dunkel: false,
-            rand: RAND,
-            vorgabeschrift: Vorgabeschrift::default(),
+            width,
+            scale: 1.0,
+            images: HashMap::new(),
+            dark: false,
+            margin: MARGIN,
+            default_font: DefaultFont::default(),
         };
-        let mut seite = Seite::neu(&auftrag(610.0));
-        assert_eq!(
-            erstes_rot(&seite.darstellen(&auftrag(610.0))),
-            Some((5, 16))
-        );
-        assert_eq!(
-            erstes_rot(&seite.darstellen(&auftrag(800.0))),
-            Some((16, 16))
-        );
-        assert!(!seite.passt(&Auftrag {
-            rand: 0.0,
-            ..auftrag(800.0)
+        let mut page = Page::new(&request(610.0));
+        assert_eq!(first_red(&page.render(&request(610.0))), Some((5, 16)));
+        assert_eq!(first_red(&page.render(&request(800.0))), Some((16, 16)));
+        assert!(!page.fits(&RenderRequest {
+            margin: 0.0,
+            ..request(800.0)
         }));
     }
 }

@@ -8,9 +8,9 @@
 
 use std::collections::HashSet;
 
-use mail_proto::{Aenderungen, Flagge, Kopfzeilen, Stand};
-use mail_store::{Bezuege, Flaggenstand, Nachrichtenzeile, Ordnerstand, Speicher, Speicherfehler};
-use mail_sync::threading::{self, BekannteGespraeche, Eingang};
+use mail_proto::{Changes, Flag, Headers, SyncState};
+use mail_store::{References, FlagState, MessageRow, FolderSyncState, Store, StoreError};
+use mail_sync::threading::{self, KnownThreads, ThreadInput};
 
 use crate::ereignis::NeueNachricht;
 use crate::gegenueber;
@@ -26,18 +26,18 @@ const BETREFF_FENSTER_MS: i64 = 28 * 24 * 60 * 60 * 1000;
 /// nachgehalten werden — `gruppieren` rechnet den Stapel als Ganzes und
 /// kennt seine Mitglieder selbst.
 struct Gedaechtnis<'a> {
-    speicher: &'a Speicher,
+    speicher: &'a Store,
     jetzt_ms: i64,
 }
 
-impl BekannteGespraeche for Gedaechtnis<'_> {
-    fn nach_message_id(&self, message_id: &str) -> Option<String> {
-        self.speicher.thread_nach_message_id(message_id).ok().flatten()
+impl KnownThreads for Gedaechtnis<'_> {
+    fn by_message_id(&self, message_id: &str) -> Option<String> {
+        self.speicher.thread_by_message_id(message_id).ok().flatten()
     }
 
-    fn nach_betreff(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String> {
+    fn by_subject(&self, normalisierter_betreff: &str, gesendet_am: i64) -> Option<String> {
         self.speicher
-            .thread_nach_betreff(
+            .thread_by_subject(
                 normalisierter_betreff,
                 // Eine Uhr, die vorgeht, macht die Nachricht nicht jünger.
                 gesendet_am.min(self.jetzt_ms) - BETREFF_FENSTER_MS,
@@ -47,9 +47,9 @@ impl BekannteGespraeche for Gedaechtnis<'_> {
             .flatten()
     }
 
-    fn mit_bezug_auf(&self, message_id: &str) -> Vec<String> {
+    fn replying_to(&self, message_id: &str) -> Vec<String> {
         self.speicher
-            .threads_mit_bezug_auf(message_id)
+            .threads_referencing(message_id)
             .unwrap_or_default()
     }
 }
@@ -75,72 +75,72 @@ pub struct Ergebnis {
 /// der Reihenfolge ab. Genau daran ist die erste Fassung gescheitert — aus
 /// drei Nachrichten wurden drei Gespräche statt zwei.
 pub fn einordnen(
-    speicher: &mut Speicher,
+    speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    kopfzeilen: Vec<Kopfzeilen>,
+    kopfzeilen: Vec<Headers>,
     jetzt_ms: i64,
-) -> Result<Ergebnis, mail_store::Speicherfehler> {
-    let stapel: Vec<Eingang> = kopfzeilen
+) -> Result<Ergebnis, mail_store::StoreError> {
+    let stapel: Vec<ThreadInput> = kopfzeilen
         .iter()
-        .map(|kopf| Eingang {
+        .map(|kopf| ThreadInput {
             message_id: kopf.message_id.clone(),
             in_reply_to: kopf.in_reply_to.clone(),
             references: kopf.references.clone(),
-            betreff: kopf.betreff.clone(),
-            gesendet_am: kopf.gesendet_am,
+            subject: kopf.subject.clone(),
+            sent_at: kopf.sent_at,
         })
         .collect();
 
     // VOR dem Schreiben: Danach kennt der Bestand alles, und JMAP liefert
     // auch geänderte Nachrichten mit, die nicht neu sind.
-    let bekannt: HashSet<String> = speicher.server_kennungen(ordner_id)?.into_iter().collect();
+    let bekannt: HashSet<String> = speicher.server_ids(ordner_id)?.into_iter().collect();
 
     let gruppierung = {
         let gedaechtnis = Gedaechtnis {
             speicher,
             jetzt_ms,
         };
-        threading::gruppieren(&stapel, &gedaechtnis)
+        threading::group(&stapel, &gedaechtnis)
     };
 
-    let zeilen: Vec<Nachrichtenzeile> = kopfzeilen
+    let zeilen: Vec<MessageRow> = kopfzeilen
         .iter()
-        .zip(&gruppierung.schluessel)
-        .map(|(kopf, schluessel)| Nachrichtenzeile {
+        .zip(&gruppierung.key)
+        .map(|(kopf, schluessel)| MessageRow {
             // Die Kennung muss stabil sein: Derselbe Abgleich darf dieselbe
             // Nachricht nicht zweimal anlegen, und nach einem Neustart muss
             // sie wieder genauso heissen.
-            id: format!("{ordner_id}/{}", kopf.kennung),
-            konto_id: konto_id.to_owned(),
-            ordner_id: ordner_id.to_owned(),
-            server_kennung: kopf.kennung.clone(),
-            message_id: kopf.message_id.as_deref().map(threading::saeubere_id),
-            thread_schluessel: schluessel.clone(),
-            betreff: kopf.betreff.clone(),
-            betreff_normalisiert: threading::normalisiere_betreff(&kopf.betreff),
-            von_name: kopf.von_name.clone(),
-            von_adresse: kopf.von.clone(),
-            gesendet_am: kopf.gesendet_am,
-            groesse: kopf.groesse,
-            flaggen: flaggen_als_text(&kopf.flaggen),
-            gelesen: kopf.flaggen.contains(&Flagge::Gelesen),
-            markiert: kopf.flaggen.contains(&Flagge::Markiert),
+            id: format!("{ordner_id}/{}", kopf.id),
+            account_id: konto_id.to_owned(),
+            folder_id: ordner_id.to_owned(),
+            server_id: kopf.id.clone(),
+            message_id: kopf.message_id.as_deref().map(threading::clean_id),
+            thread_key: schluessel.clone(),
+            subject: kopf.subject.clone(),
+            subject_normalized: threading::normalize_subject(&kopf.subject),
+            from_name: kopf.from_name.clone(),
+            from_address: kopf.from.clone(),
+            sent_at: kopf.sent_at,
+            size: kopf.size,
+            flags: flaggen_als_text(&kopf.flags),
+            seen: kopf.flags.contains(&Flag::Seen),
+            flagged: kopf.flags.contains(&Flag::Flagged),
             // Stellt danach `Kern::anhaenge_erkennen` fest.
-            hat_anhang: false,
-            empfaenger: Some(gegenueber::als_json(
-                &gegenueber::adressen(&kopf.an),
-                &gegenueber::adressen(&kopf.kopie),
+            has_attachment: false,
+            recipients: Some(gegenueber::als_json(
+                &gegenueber::adressen(&kopf.to),
+                &gegenueber::adressen(&kopf.cc),
             )),
         })
         .collect();
 
-    speicher.nachrichten_schreiben(&zeilen)?;
+    speicher.write_messages(&zeilen)?;
     bezuege_merken(speicher, ordner_id, &kopfzeilen)?;
 
     let mut zusammengelegt = 0;
-    for (von, nach) in &gruppierung.zusammenlegen {
-        zusammengelegt += speicher.threads_zusammenlegen(&[von.clone()], nach)?;
+    for (von, nach) in &gruppierung.merges {
+        zusammengelegt += speicher.merge_threads(&[von.clone()], nach)?;
     }
 
     // Das Gespräch, wie es nach dem Zusammenlegen heisst — sonst öffnete
@@ -148,7 +148,7 @@ pub fn einordnen(
     // gibt.
     let endgueltig = |schluessel: &str| {
         gruppierung
-            .zusammenlegen
+            .merges
             .iter()
             .find(|(von, _)| von == schluessel)
             .map_or_else(|| schluessel.to_owned(), |(_, nach)| nach.clone())
@@ -157,16 +157,16 @@ pub fn einordnen(
         .iter()
         .zip(&zeilen)
         .filter(|(kopf, _)| {
-            !bekannt.contains(&kopf.kennung)
-                && !kopf.flaggen.contains(&Flagge::Gelesen)
-                && !kopf.flaggen.contains(&Flagge::Entwurf)
+            !bekannt.contains(&kopf.id)
+                && !kopf.flags.contains(&Flag::Seen)
+                && !kopf.flags.contains(&Flag::Draft)
         })
         .map(|(kopf, zeile)| NeueNachricht {
             nachricht_id: zeile.id.clone(),
-            thread_id: endgueltig(&zeile.thread_schluessel),
-            von: kopf.von.clone(),
-            betreff: kopf.betreff.clone(),
-            gesendet_am: kopf.gesendet_am,
+            thread_id: endgueltig(&zeile.thread_key),
+            von: kopf.from.clone(),
+            betreff: kopf.subject.clone(),
+            gesendet_am: kopf.sent_at,
         })
         .collect();
 
@@ -180,24 +180,24 @@ pub fn einordnen(
 /// Merkt, worauf diese Nachrichten antworten — für den Fall, dass ihre
 /// Ausgangsmail erst später nachgeholt wird.
 pub fn bezuege_merken(
-    speicher: &mut Speicher,
+    speicher: &mut Store,
     ordner_id: &str,
-    kopfzeilen: &[Kopfzeilen],
-) -> Result<(), Speicherfehler> {
-    let bezuege: Vec<Bezuege> = kopfzeilen
+    kopfzeilen: &[Headers],
+) -> Result<(), StoreError> {
+    let bezuege: Vec<References> = kopfzeilen
         .iter()
-        .map(|kopf| Bezuege {
-            server_kennung: kopf.kennung.clone(),
+        .map(|kopf| References {
+            server_id: kopf.id.clone(),
             message_ids: kopf
                 .in_reply_to
                 .iter()
                 .chain(&kopf.references)
-                .map(|wert| threading::saeubere_id(wert))
+                .map(|wert| threading::clean_id(wert))
                 .filter(|wert| !wert.is_empty())
                 .collect(),
         })
         .collect();
-    speicher.bezuege_schreiben(ordner_id, &bezuege)
+    speicher.write_references(ordner_id, &bezuege)
 }
 
 /// Was ein Abgleich am lokalen Bestand verändert hat.
@@ -222,18 +222,18 @@ pub struct Angeglichen {
 /// `ordner_zuruecksetzen`), sonst überspränge der nächste Abgleich alles
 /// unter einem UIDNEXT, das zu einem anderen Ordner gehört.
 pub fn uidvalidity_pruefen(
-    speicher: &Speicher,
+    speicher: &Store,
     ordner_id: &str,
     vom_server: u32,
-) -> Result<Option<(u32, usize)>, Speicherfehler> {
+) -> Result<Option<(u32, usize)>, StoreError> {
     match speicher.uidvalidity(ordner_id)? {
         Some(alt) if alt != vom_server => {
-            let geloescht = speicher.ordner_zuruecksetzen(ordner_id, vom_server)?;
+            let geloescht = speicher.reset_folder(ordner_id, vom_server)?;
             Ok(Some((alt, geloescht)))
         }
         Some(_) => Ok(None),
         None => {
-            speicher.uidvalidity_merken(ordner_id, vom_server)?;
+            speicher.save_uidvalidity(ordner_id, vom_server)?;
             Ok(None)
         }
     }
@@ -248,34 +248,34 @@ pub fn uidvalidity_pruefen(
 /// Gerät liegt, steht danach nur bei der vollen Seite fest: Hinter einer
 /// Teilseite kann nach langer Abwesenheit eine Lücke klaffen.
 pub fn seite_anwenden(
-    speicher: &mut Speicher,
+    speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    kopfzeilen: Vec<Kopfzeilen>,
+    kopfzeilen: Vec<Headers>,
     vollstaendig: bool,
-    stand: Option<&Stand>,
+    stand: Option<&SyncState>,
     jetzt_ms: i64,
-) -> Result<Angeglichen, Speicherfehler> {
+) -> Result<Angeglichen, StoreError> {
     let geliefert = kopfzeilen.len();
     let mut entfernt = 0;
     if vollstaendig {
         let auf_dem_server: HashSet<&str> = kopfzeilen
             .iter()
-            .map(|kopf| kopf.kennung.as_str())
+            .map(|kopf| kopf.id.as_str())
             .collect();
         let fehlend: Vec<String> = speicher
-            .server_kennungen(ordner_id)?
+            .server_ids(ordner_id)?
             .into_iter()
             .filter(|kennung| !auf_dem_server.contains(kennung.as_str()))
             .collect();
-        entfernt = speicher.nachrichten_entfernen(ordner_id, &fehlend)?;
+        entfernt = speicher.remove_messages(ordner_id, &fehlend)?;
     }
 
     let eingeordnet = einordnen(speicher, konto_id, ordner_id, kopfzeilen, jetzt_ms)?;
 
     if let Some(stand) = stand {
-        speicher.ordnerstand_merken(ordner_id, &als_ordnerstand(stand), jetzt_ms)?;
-        speicher.vollstaendig_merken(ordner_id, vollstaendig)?;
+        speicher.save_folder_sync_state(ordner_id, &als_ordnerstand(stand), jetzt_ms)?;
+        speicher.save_complete(ordner_id, vollstaendig)?;
     }
 
     Ok(Angeglichen {
@@ -293,40 +293,40 @@ pub fn seite_anwenden(
 /// JMAP-Ids auch nicht) — aber falls ein Server es doch tut, gewinnt das
 /// Neue, weil es zuletzt geschrieben wird.
 pub fn aenderungen_anwenden(
-    speicher: &mut Speicher,
+    speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    aenderungen: Aenderungen,
+    aenderungen: Changes,
     jetzt_ms: i64,
-) -> Result<Angeglichen, Speicherfehler> {
-    let entfernt = speicher.nachrichten_entfernen(ordner_id, &aenderungen.entfernt)?;
+) -> Result<Angeglichen, StoreError> {
+    let entfernt = speicher.remove_messages(ordner_id, &aenderungen.removed)?;
 
-    let staende: Vec<Flaggenstand> = aenderungen
-        .flaggen
+    let staende: Vec<FlagState> = aenderungen
+        .flags
         .iter()
-        .map(|(kennung, flaggen)| Flaggenstand {
-            server_kennung: kennung.clone(),
-            flaggen: flaggen_als_text(flaggen),
-            gelesen: flaggen.contains(&Flagge::Gelesen),
-            markiert: flaggen.contains(&Flagge::Markiert),
+        .map(|(kennung, flaggen)| FlagState {
+            server_id: kennung.clone(),
+            flags: flaggen_als_text(flaggen),
+            seen: flaggen.contains(&Flag::Seen),
+            flagged: flaggen.contains(&Flag::Flagged),
         })
         .collect();
-    let flaggen = speicher.flaggen_angleichen(ordner_id, &staende)?;
+    let flaggen = speicher.update_flags(ordner_id, &staende)?;
 
-    let geliefert = aenderungen.kopfzeilen.len();
+    let geliefert = aenderungen.headers.len();
     let mut neu_ungelesen = Vec::new();
     if geliefert > 0 {
         neu_ungelesen = einordnen(
             speicher,
             konto_id,
             ordner_id,
-            aenderungen.kopfzeilen,
+            aenderungen.headers,
             jetzt_ms,
         )?
         .neu_ungelesen;
     }
 
-    speicher.ordnerstand_merken(ordner_id, &als_ordnerstand(&aenderungen.stand), jetzt_ms)?;
+    speicher.save_folder_sync_state(ordner_id, &als_ordnerstand(&aenderungen.sync_state), jetzt_ms)?;
 
     Ok(Angeglichen {
         kopfzeilen: geliefert,
@@ -336,33 +336,33 @@ pub fn aenderungen_anwenden(
     })
 }
 
-pub fn als_ordnerstand(stand: &Stand) -> Ordnerstand {
-    Ordnerstand {
+pub fn als_ordnerstand(stand: &SyncState) -> FolderSyncState {
+    FolderSyncState {
         uidvalidity: stand.uidvalidity,
         uidnext: stand.uidnext,
-        anzahl: stand.anzahl,
+        count: stand.count,
         highestmodseq: stand.highestmodseq,
-        zustand: stand.zustand.clone(),
+        state: stand.state.clone(),
     }
 }
 
-pub fn als_stand(stand: &Ordnerstand) -> Stand {
-    Stand {
+pub fn als_stand(stand: &FolderSyncState) -> SyncState {
+    SyncState {
         uidvalidity: stand.uidvalidity,
         uidnext: stand.uidnext,
-        anzahl: stand.anzahl,
+        count: stand.count,
         highestmodseq: stand.highestmodseq,
-        zustand: stand.zustand.clone(),
+        state: stand.state.clone(),
     }
 }
 
 /// Ob ein gemerkter Stand überhaupt einen Änderungsweg trägt. Ohne UIDNEXT
 /// (IMAP) und ohne `state` (JMAP) gibt es nichts, wogegen sich fragen liesse.
-pub fn stand_traegt(stand: &Ordnerstand) -> bool {
-    stand.uidnext.is_some() || stand.zustand.is_some()
+pub fn stand_traegt(stand: &FolderSyncState) -> bool {
+    stand.uidnext.is_some() || stand.state.is_some()
 }
 
-fn flaggen_als_text(flaggen: &[Flagge]) -> String {
+fn flaggen_als_text(flaggen: &[Flag]) -> String {
     flaggen
         .iter()
         .map(flagge_als_text)
@@ -370,81 +370,81 @@ fn flaggen_als_text(flaggen: &[Flagge]) -> String {
         .join(",")
 }
 
-fn flagge_als_text(flagge: &Flagge) -> String {
+fn flagge_als_text(flagge: &Flag) -> String {
     match flagge {
-        Flagge::Gelesen => "gelesen".to_owned(),
-        Flagge::Markiert => "markiert".to_owned(),
-        Flagge::Beantwortet => "beantwortet".to_owned(),
-        Flagge::Weitergeleitet => "weitergeleitet".to_owned(),
-        Flagge::Entwurf => "entwurf".to_owned(),
-        Flagge::Geloescht => "geloescht".to_owned(),
-        Flagge::Eigen(name) => name.clone(),
+        Flag::Seen => "gelesen".to_owned(),
+        Flag::Flagged => "markiert".to_owned(),
+        Flag::Answered => "beantwortet".to_owned(),
+        Flag::Forwarded => "weitergeleitet".to_owned(),
+        Flag::Draft => "entwurf".to_owned(),
+        Flag::Deleted => "geloescht".to_owned(),
+        Flag::Keyword(name) => name.clone(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mail_store::KontoZeile;
+    use mail_store::AccountRow;
 
     const ORDNER: &str = "k1/INBOX";
     const JETZT: i64 = 1_765_706_400_000;
 
-    fn speicher() -> Speicher {
-        let speicher = Speicher::fluechtig().expect("Datenbank");
+    fn speicher() -> Store {
+        let speicher = Store::in_memory().expect("Datenbank");
         speicher
-            .konto_schreiben(&KontoZeile {
+            .write_account(&AccountRow {
                 id: "k1".into(),
-                beschriftung: "Test".into(),
-                adresse: "test@beispiel.de".into(),
-                protokoll: "imap".into(),
-                zugang_json: None,
-                tresor_kennung: None,
-                zuletzt_geprueft_am: None,
-                gesundheit: None,
-                absendername: None,
+                label: "Test".into(),
+                address: "test@beispiel.de".into(),
+                protocol: "imap".into(),
+                server_access_json: None,
+                keyring_id: None,
+                last_checked_at: None,
+                health: None,
+                sender_name: None,
             })
             .expect("Konto");
         speicher
-            .ordner_sichern(ORDNER, "k1", "INBOX", '/')
+            .save_folder(ORDNER, "k1", "INBOX", '/')
             .expect("Ordner");
         speicher
     }
 
-    fn kopf(kennung: &str, flaggen: Vec<Flagge>) -> Kopfzeilen {
-        Kopfzeilen {
-            kennung: kennung.into(),
+    fn kopf(kennung: &str, flaggen: Vec<Flag>) -> Headers {
+        Headers {
+            id: kennung.into(),
             message_id: Some(format!("<{kennung}@beispiel.de>")),
             in_reply_to: None,
             references: Vec::new(),
-            betreff: format!("Nachricht {kennung}"),
-            von_name: Some("Lena Sommer".into()),
-            von: "a@beispiel.de".into(),
-            an: vec![mail_proto::Anschrift {
+            subject: format!("Nachricht {kennung}"),
+            from_name: Some("Lena Sommer".into()),
+            from: "a@beispiel.de".into(),
+            to: vec![mail_proto::Address {
                 name: Some("Eva Klein".into()),
-                adresse: "eva@beispiel.de".into(),
+                address: "eva@beispiel.de".into(),
             }],
-            kopie: Vec::new(),
-            gesendet_am: JETZT,
-            groesse: 100,
-            flaggen,
+            cc: Vec::new(),
+            sent_at: JETZT,
+            size: 100,
+            flags: flaggen,
         }
     }
 
-    fn imap_stand(uidnext: u32, anzahl: u32) -> Stand {
-        Stand {
+    fn imap_stand(uidnext: u32, anzahl: u32) -> SyncState {
+        SyncState {
             uidvalidity: Some(7),
             uidnext: Some(uidnext),
-            anzahl: Some(anzahl),
+            count: Some(anzahl),
             highestmodseq: None,
-            zustand: None,
+            state: None,
         }
     }
 
     /// (Kennung, gelesen, markiert), nach Kennung sortiert.
-    fn bestand(speicher: &Speicher) -> Vec<(String, bool, bool)> {
+    fn bestand(speicher: &Store) -> Vec<(String, bool, bool)> {
         let mut befehl = speicher
-            .verbindung()
+            .connection()
             .prepare(
                 "SELECT server_kennung, gelesen, markiert FROM nachrichten
                  WHERE ordner_id = ?1 ORDER BY CAST(server_kennung AS INTEGER)",
@@ -458,7 +458,7 @@ mod tests {
     }
 
     /// Ein Ordner mit 1, 2, 3 — so, wie ihn der erste volle Abgleich legt.
-    fn eingelesen() -> Speicher {
+    fn eingelesen() -> Store {
         let mut speicher = speicher();
         assert_eq!(
             uidvalidity_pruefen(&speicher, ORDNER, 7).expect("prüfen"),
@@ -480,18 +480,18 @@ mod tests {
     #[test]
     fn der_abgleich_legt_den_namen_des_absenders_ab() {
         let speicher = eingelesen();
-        let gespraech = &speicher.threads(ORDNER, None, 1).expect("Liste")[0].thread_schluessel;
+        let gespraech = &speicher.threads(ORDNER, None, 1).expect("Liste")[0].thread_key;
         let absender = speicher
-            .fremde_absender("k1", Some(ORDNER), gespraech, "test@beispiel.de")
+            .other_senders("k1", Some(ORDNER), gespraech, "test@beispiel.de")
             .expect("lesen")
             .remove(0);
         assert_eq!(absender.name.as_deref(), Some("Lena Sommer"));
-        assert_eq!(absender.adresse, "a@beispiel.de");
+        assert_eq!(absender.address, "a@beispiel.de");
         let an = speicher
-            .empfaenger_der_neuesten(ORDNER, gespraech)
+            .recipients_of_newest(ORDNER, gespraech)
             .expect("lesen");
         assert_eq!(
-            an.empfaenger.as_deref(),
+            an.recipients.as_deref(),
             Some(r#"[[["Eva Klein","eva@beispiel.de"]],[]]"#)
         );
     }
@@ -500,7 +500,7 @@ mod tests {
     fn ohne_stand_traegt_kein_aenderungsweg_und_der_volle_merkt_ihn_sich() {
         let speicher = speicher();
         let stand = speicher
-            .ordnerstand(ORDNER)
+            .folder_sync_state(ORDNER)
             .expect("lesen")
             .expect("Ordner");
         assert!(
@@ -510,12 +510,12 @@ mod tests {
 
         let speicher = eingelesen();
         let stand = speicher
-            .ordnerstand(ORDNER)
+            .folder_sync_state(ORDNER)
             .expect("lesen")
             .expect("Ordner");
         assert!(stand_traegt(&stand));
         assert_eq!(stand.uidnext, Some(4));
-        assert_eq!(stand.anzahl, Some(3));
+        assert_eq!(stand.count, Some(3));
         assert_eq!(stand.uidvalidity, Some(7));
         assert_eq!(bestand(&speicher).len(), 3);
     }
@@ -527,10 +527,10 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                kopfzeilen: vec![kopf("4", vec![])],
-                stand: imap_stand(5, 4),
-                ..Aenderungen::default()
+            Changes {
+                headers: vec![kopf("4", vec![])],
+                sync_state: imap_stand(5, 4),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -558,11 +558,11 @@ mod tests {
         );
         assert_eq!(bestand(&speicher).len(), 4);
         let stand = speicher
-            .ordnerstand(ORDNER)
+            .folder_sync_state(ORDNER)
             .expect("lesen")
             .expect("Ordner");
         assert_eq!(stand.uidnext, Some(5));
-        assert_eq!(stand.anzahl, Some(4));
+        assert_eq!(stand.count, Some(4));
     }
 
     #[test]
@@ -572,14 +572,14 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                flaggen: vec![
+            Changes {
+                flags: vec![
                     ("1".into(), vec![]),
-                    ("2".into(), vec![Flagge::Gelesen, Flagge::Markiert]),
+                    ("2".into(), vec![Flag::Seen, Flag::Flagged]),
                     ("3".into(), vec![]),
                 ],
-                stand: imap_stand(4, 3),
-                ..Aenderungen::default()
+                sync_state: imap_stand(4, 3),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -596,7 +596,7 @@ mod tests {
             ]
         );
         let flaggen: String = speicher
-            .verbindung()
+            .connection()
             .query_row(
                 "SELECT flaggen FROM nachrichten WHERE id = 'k1/INBOX/2'",
                 [],
@@ -613,12 +613,12 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
+            Changes {
                 // „99" gab es hier nie — bei JMAP meldet `Email/changes` das
                 // ganze Konto, nicht nur diesen Ordner.
-                entfernt: vec!["2".into(), "99".into()],
-                stand: imap_stand(4, 2),
-                ..Aenderungen::default()
+                removed: vec!["2".into(), "99".into()],
+                sync_state: imap_stand(4, 2),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -639,7 +639,7 @@ mod tests {
 
         assert!(bestand(&speicher).is_empty());
         let stand = speicher
-            .ordnerstand(ORDNER)
+            .folder_sync_state(ORDNER)
             .expect("lesen")
             .expect("Ordner");
         assert_eq!(stand.uidvalidity, Some(8));
@@ -689,11 +689,11 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
+            Changes {
                 // 2 ist bekannt und kommt (ungelesen) noch einmal mit.
-                kopfzeilen: vec![kopf("2", vec![]), kopf("4", vec![])],
-                stand: imap_stand(5, 4),
-                ..Aenderungen::default()
+                headers: vec![kopf("2", vec![]), kopf("4", vec![])],
+                sync_state: imap_stand(5, 4),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -716,14 +716,14 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                kopfzeilen: vec![
-                    kopf("4", vec![Flagge::Gelesen]),
-                    kopf("5", vec![Flagge::Entwurf]),
-                    kopf("6", vec![Flagge::Markiert]),
+            Changes {
+                headers: vec![
+                    kopf("4", vec![Flag::Seen]),
+                    kopf("5", vec![Flag::Draft]),
+                    kopf("6", vec![Flag::Flagged]),
                 ],
-                stand: imap_stand(7, 6),
-                ..Aenderungen::default()
+                sync_state: imap_stand(7, 6),
+                ..Changes::default()
             },
             JETZT,
         )

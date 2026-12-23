@@ -116,9 +116,9 @@ RUSTYMAIL_TEST_PASS=… \
 RUSTYMAIL_TEST_PROTOKOLL=jmap … cargo test -p mail-core --test rundlauf_gegen_stalwart -- --ignored --nocapture
 
 RUSTYMAIL_IMAP_HOST=… RUSTYMAIL_IMAP_USER=… \
-  cargo test -p mail-proto --test xoauth2_gegen_stalwart -- --ignored
+  cargo test -p mail-proto --test xoauth2_against_stalwart -- --ignored
 RUSTYMAIL_SMTP_HOST=… \
-  cargo test -p mail-proto --test starttls_gegen_stalwart -- --ignored
+  cargo test -p mail-proto --test starttls_against_stalwart -- --ignored
 ```
 
 ### JMAP gegen Stalwart testen
@@ -134,7 +134,7 @@ docker run -d --name rustymail-stalwart -p 18080:8080 \
 docker logs rustymail-stalwart | grep -A3 password
 
 RUSTYMAIL_STALWART_PASSWORT=… \
-  cargo test -p mail-proto --test jmap_gegen_stalwart -- --ignored
+  cargo test -p mail-proto --test jmap_against_stalwart -- --ignored
 ```
 
 Testpost legt man dort über JMAP selbst ab (`Blob/upload` + `Email/import`) —
@@ -503,7 +503,7 @@ was `RUST_LOG` sagt. Der Preis des ersten Riegels: Cargo vereinigt Merkmale,
 also fällt `log::trace!` im ganzen Programm weg, auch bei GPUI, wgpu und
 anderen. Unsere eigenen Meldungen gehen über `tracing` und behalten alle
 Stufen. Nachweis: `cargo test -p mail-proto --features test-support --test
-kein_geheimnis_im_log -- --nocapture` (zeigt auch, welche Kiste über welchen
+no_secret_in_log -- --nocapture` (zeigt auch, welche Kiste über welchen
 Weg meldet).
 
 **Kein Browser im Fenster.** Der Mailtext wird selbst gezeichnet. Eine WebView

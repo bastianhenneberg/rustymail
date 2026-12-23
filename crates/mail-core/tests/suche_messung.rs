@@ -12,7 +12,7 @@
 use std::time::Instant;
 
 use mail_core::suche;
-use mail_store::{KontoZeile, Nachrichtenzeile, Speicher};
+use mail_store::{AccountRow, MessageRow, Store};
 
 const MAILS: usize = 5000;
 
@@ -111,23 +111,23 @@ fn median(mut werte: Vec<f64>) -> f64 {
 #[ignore = "Messung, kein Test: mit --release und --nocapture laufen lassen"]
 fn suche_je_tastendruck_bei_5000_mails() {
     let ordner = tempfile::tempdir().expect("Verzeichnis");
-    let mut speicher = Speicher::oeffnen(&ordner.path().join("messung.db")).expect("Datenbank");
+    let mut speicher = Store::open(&ordner.path().join("messung.db")).expect("Datenbank");
     speicher
-        .konto_schreiben(&KontoZeile {
+        .write_account(&AccountRow {
             id: "k1".into(),
-            beschriftung: "Messung".into(),
-            adresse: "messung@beispiel.de".into(),
-            protokoll: "imap".into(),
-            zugang_json: None,
-            tresor_kennung: None,
-            zuletzt_geprueft_am: None,
-            gesundheit: None,
-            absendername: None,
+            label: "Messung".into(),
+            address: "messung@beispiel.de".into(),
+            protocol: "imap".into(),
+            server_access_json: None,
+            keyring_id: None,
+            last_checked_at: None,
+            health: None,
+            sender_name: None,
         })
         .expect("Konto");
     for pfad in ["INBOX", "Sent", "Archiv"] {
         speicher
-            .ordner_sichern(&format!("k1/{pfad}"), "k1", pfad, '/')
+            .save_folder(&format!("k1/{pfad}"), "k1", pfad, '/')
             .expect("Ordner");
     }
 
@@ -138,35 +138,35 @@ fn suche_je_tastendruck_bei_5000_mails() {
     for stelle in 0..MAILS {
         let ordner = ["INBOX", "Sent", "Archiv"][stelle % 3];
         let betreff = zufall.satz(4);
-        zeilen.push(Nachrichtenzeile {
+        zeilen.push(MessageRow {
             id: format!("k1/{ordner}/{stelle}"),
-            konto_id: "k1".into(),
-            ordner_id: format!("k1/{ordner}"),
-            server_kennung: stelle.to_string(),
+            account_id: "k1".into(),
+            folder_id: format!("k1/{ordner}"),
+            server_id: stelle.to_string(),
             message_id: None,
-            thread_schluessel: format!("t{}", stelle / 3),
-            betreff_normalisiert: betreff.to_lowercase(),
-            betreff,
-            von_name: Some(format!("{} {}", zufall.wort(), zufall.wort())),
-            von_adresse: format!("person{}@beispiel.de", stelle % 200),
-            gesendet_am: stelle as i64 * 60_000,
-            groesse: 2000,
-            flaggen: String::new(),
-            gelesen: true,
-            markiert: false,
-            hat_anhang: false,
-            empfaenger: None,
+            thread_key: format!("t{}", stelle / 3),
+            subject_normalized: betreff.to_lowercase(),
+            subject: betreff,
+            from_name: Some(format!("{} {}", zufall.wort(), zufall.wort())),
+            from_address: format!("person{}@beispiel.de", stelle % 200),
+            sent_at: stelle as i64 * 60_000,
+            size: 2000,
+            flags: String::new(),
+            seen: true,
+            flagged: false,
+            has_attachment: false,
+            recipients: None,
         });
         // Etwa 250 Wörter, ~1,8 KB — eine gewöhnliche Geschäftsmail.
         texte.push((format!("k1/{ordner}/{stelle}"), zufall.satz(250)));
     }
-    speicher.nachrichten_schreiben(&zeilen).expect("schreiben");
+    speicher.write_messages(&zeilen).expect("schreiben");
     for (id, text) in &texte {
         speicher
-            .koerper_schreiben(id, Some(text), None, b"")
+            .write_body(id, Some(text), None, b"")
             .expect("Körper");
         speicher
-            .suchtext_koerper(id, "Bauleitung bau@firma.de", text)
+            .set_search_body(id, "Bauleitung bau@firma.de", text)
             .expect("Index");
     }
     println!(
@@ -175,10 +175,10 @@ fn suche_je_tastendruck_bei_5000_mails() {
     );
     // Ein seltenes Wort, damit auch ein enger Treffer gemessen wird.
     speicher
-        .nachrichten_schreiben(&[Nachrichtenzeile {
+        .write_messages(&[MessageRow {
             id: "k1/INBOX/selten".into(),
-            server_kennung: "selten".into(),
-            betreff: "Dachsanierung Göttingen".into(),
+            server_id: "selten".into(),
+            subject: "Dachsanierung Göttingen".into(),
             ..zeilen[0].clone()
         }])
         .expect("schreiben");
@@ -197,9 +197,9 @@ fn suche_je_tastendruck_bei_5000_mails() {
             let teil: String = eingabe.chars().take(ende).collect();
             let woerter = suche::woerter(&teil);
             let start = Instant::now();
-            let treffer = speicher.suchen("k1", &teil, 50).expect("suchen");
+            let treffer = speicher.search_messages("k1", &teil, 50).expect("suchen");
             for zeile in &treffer {
-                let _ = suche::stuecke(&zeile.betreff, &woerter);
+                let _ = suche::stuecke(&zeile.subject, &woerter);
                 if let Some(text) = &zeile.text {
                     let _ = suche::ausschnitt(text, &woerter);
                 }
@@ -221,7 +221,7 @@ fn suche_je_tastendruck_bei_5000_mails() {
         let nur_speicher: Vec<f64> = (0..20)
             .map(|_| {
                 let start = Instant::now();
-                speicher.suchen("k1", eingabe, 50).expect("suchen");
+                speicher.search_messages("k1", eingabe, 50).expect("suchen");
                 start.elapsed().as_secs_f64() * 1000.0
             })
             .collect();
@@ -229,10 +229,10 @@ fn suche_je_tastendruck_bei_5000_mails() {
             .map(|_| {
                 let start = Instant::now();
                 let _: i64 = speicher
-                    .verbindung()
+                    .connection()
                     .query_row(
                         "SELECT count(*) FROM suche WHERE suche MATCH ?1",
-                        [mail_store::ausdruck(eingabe).expect("Ausdruck")],
+                        [mail_store::expression(eingabe).expect("Ausdruck")],
                         |z| z.get(0),
                     )
                     .expect("zählen");
@@ -248,7 +248,7 @@ fn suche_je_tastendruck_bei_5000_mails() {
     let alle: Vec<f64> = (0..20)
         .map(|_| {
             let start = Instant::now();
-            speicher.suchen("k1", "a", 50).expect("suchen");
+            speicher.search_messages("k1", "a", 50).expect("suchen");
             start.elapsed().as_secs_f64() * 1000.0
         })
         .collect();

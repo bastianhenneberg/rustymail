@@ -4945,7 +4945,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "mail-assistent"
+name = "mail-ai"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "libc",
+ "mail-assistant",
+ "mail-proto",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "mail-assistant"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -4975,10 +4993,10 @@ dependencies = [
  "async-trait",
  "html5ever 0.40.1",
  "mail-abholer",
- "mail-assistent",
+ "mail-ai",
+ "mail-assistant",
  "mail-builder",
  "mail-core",
- "mail-ki",
  "mail-parser",
  "mail-proto",
  "mail-store",
@@ -5033,24 +5051,6 @@ dependencies = [
  "png",
  "skrifa 0.50.0",
  "stylo",
-]
-
-[[package]]
-name = "mail-ki"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "libc",
- "mail-assistent",
- "mail-proto",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]

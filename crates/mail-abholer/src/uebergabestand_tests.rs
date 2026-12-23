@@ -119,12 +119,12 @@ async fn der_juengste_vorgaenger_mit_stand_gilt() {
 async fn nur_wer_abgeloest_wurde_hinterlaesst_etwas() {
     let post = Testpostfach::neu();
     let stand = Uebergabestand::aus_stelle(&stelle(4, &[], &[1]), |_| false).unwrap();
-    let da = async || post.kontonotiz("stand-a").await.unwrap() != Kontonotiz::Leer;
+    let da = async || post.account_metadata("stand-a").await.unwrap() != AccountMetadata::Empty;
     hinterlegen(&post, "a", &stand).await.unwrap();
     // Abgeschaltet: Niemand erbt.
     abgeben(&post, "a", Some(&stand)).await.unwrap();
     assert!(!da().await);
-    post.kontonotiz_setzen("abholer", Some("kennung=b"))
+    post.set_account_metadata("abholer", Some("kennung=b"))
         .await
         .unwrap();
     abgeben(&post, "a", Some(&stand)).await.unwrap();
@@ -135,7 +135,7 @@ async fn nur_wer_abgeloest_wurde_hinterlaesst_etwas() {
 async fn eine_stoerung_ist_nicht_kein_stand() {
     let post = Testpostfach::neu();
     post.stoeren(Stoerung::BleibtWeg);
-    let _ = post.kontonotiz_setzen("x", None).await;
+    let _ = post.set_account_metadata("x", None).await;
     let mut neu = stelle(3, &[], &[1]);
     assert!(erben(&post, &["a".to_owned()], &mut neu).await.is_err());
     assert_eq!(neu, stelle(3, &[], &[1]));

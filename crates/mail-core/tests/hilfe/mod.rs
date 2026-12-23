@@ -202,9 +202,9 @@ pub async fn aufbau(dienst: Anmeldedienst, benutzer: Option<&str>, imap: u16, sm
     )
     .expect("Kern");
     kern.anbieter_ersetzen(Anbieter::Google, |profil| {
-        profil.oauth.kennung = "test-kennung".into();
-        profil.oauth.geheimnis = Some("test-geheimnis".into());
-        profil.oauth.token_adresse = dienst.adresse.clone();
+        profil.oauth.id = "test-kennung".into();
+        profil.oauth.secret = Some("test-geheimnis".into());
+        profil.oauth.token_endpoint = dienst.adresse.clone();
         profil.imap = ("localhost".into(), imap);
         profil.smtp = ("localhost".into(), smtp);
         profil.benutzer = benutzer.map(str::to_owned);

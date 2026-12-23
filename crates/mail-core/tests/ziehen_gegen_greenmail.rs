@@ -14,7 +14,7 @@ use mail_core::{
     Einrichtung, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf, Ordnerrolle, Protokoll,
     ThreadZeile, Tresor, Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::{Flagge, Kontobackend};
+use mail_proto::{Flag, AccountBackend};
 
 const BENUTZER: &str = "test";
 
@@ -104,14 +104,14 @@ async fn ordner_mit(kern: &Kern, konto_id: &str, rolle: Ordnerrolle) -> String {
 }
 
 fn server() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -137,25 +137,25 @@ fn rohnachricht(message_id: &str, betreff: &str) -> String {
 }
 
 /// Wie oft die Nachricht in diesem Ordner beim Server liegt, mit Flaggen.
-async fn beim_server(pfad: &str, message_id: &str) -> Vec<Vec<Flagge>> {
+async fn beim_server(pfad: &str, message_id: &str) -> Vec<Vec<Flag>> {
     let server = server();
     let mut gefunden = Vec::new();
     for fundort in server
-        .nach_message_id(pfad, message_id)
+        .find_by_message_id(pfad, message_id)
         .await
         .expect("Suche")
-        .fundorte()
+        .locations()
     {
         let seite = server
-            .kopfzeilen(pfad, None, 200)
+            .headers(pfad, None, 200)
             .await
             .expect("Kopfzeilen");
         if let Some(kopf) = seite
-            .kopfzeilen
+            .headers
             .into_iter()
-            .find(|kopf| kopf.kennung == fundort.kennung)
+            .find(|kopf| kopf.id == fundort.id)
         {
-            gefunden.push(kopf.flaggen);
+            gefunden.push(kopf.flags);
         }
     }
     gefunden
@@ -190,7 +190,7 @@ async fn ziehen_in_einen_ordner_und_zuruecknehmen() {
     );
     for (message_id, betreff) in [&eins, &zwei] {
         server()
-            .anhaengen(
+            .append(
                 "INBOX",
                 rohnachricht(message_id, betreff).as_bytes(),
                 1_764_579_600_000,
@@ -201,11 +201,11 @@ async fn ziehen_in_einen_ordner_und_zuruecknehmen() {
     }
 
     // Das Ziel legt der neue Weg an — und ein zweites Anlegen ist kein Fehler.
-    let pfad = Kontobackend::ordner_sicherstellen(&server(), "Ziehziel")
+    let pfad = AccountBackend::ensure_folder(&server(), "Ziehziel")
         .await
         .expect("anlegen");
     assert_eq!(
-        Kontobackend::ordner_sicherstellen(&server(), "Ziehziel")
+        AccountBackend::ensure_folder(&server(), "Ziehziel")
             .await
             .expect("nochmal"),
         pfad
@@ -316,11 +316,11 @@ async fn schlummern_wecken_und_ein_zweites_geraet() {
     let betreff = format!("Schlummer-Probe {kennzeichen}");
     // Gelesen eingeliefert: Nach dem Wecken muss sie wieder ungelesen sein.
     server()
-        .anhaengen(
+        .append(
             "INBOX",
             rohnachricht(&message_id, &betreff).as_bytes(),
             1_764_579_600_000,
-            &[Flagge::Gelesen],
+            &[Flag::Seen],
         )
         .await
         .expect("einliefern");
@@ -349,7 +349,7 @@ async fn schlummern_wecken_und_ein_zweites_geraet() {
     assert!(
         dort[0]
             .iter()
-            .any(|f| matches!(f, Flagge::Eigen(w) if w.eq_ignore_ascii_case(&wort))),
+            .any(|f| matches!(f, Flag::Keyword(w) if w.eq_ignore_ascii_case(&wort))),
         "Schlüsselwort fehlt beim Server: {:?}",
         dort[0]
     );
@@ -420,13 +420,13 @@ async fn schlummern_wecken_und_ein_zweites_geraet() {
     let zurueck = beim_server("INBOX", &message_id).await;
     assert_eq!(zurueck.len(), 1, "nicht zurück im Eingang");
     assert!(
-        !zurueck[0].contains(&Flagge::Gelesen),
+        !zurueck[0].contains(&Flag::Seen),
         "nicht wieder ungelesen"
     );
     assert!(
         !zurueck[0]
             .iter()
-            .any(|f| matches!(f, Flagge::Eigen(w) if w.starts_with("$schlummer"))),
+            .any(|f| matches!(f, Flag::Keyword(w) if w.starts_with("$schlummer"))),
         "Schlüsselwort noch da: {:?}",
         zurueck[0]
     );
@@ -467,7 +467,7 @@ async fn schlummern_zuruecknehmen() {
     let message_id = format!("<schlummer-zurueck-{kennzeichen}@rustymail>");
     let betreff = format!("Schlummer zurueck {kennzeichen}");
     server()
-        .anhaengen(
+        .append(
             "INBOX",
             rohnachricht(&message_id, &betreff).as_bytes(),
             1_764_579_600_000,
@@ -496,7 +496,7 @@ async fn schlummern_zuruecknehmen() {
     assert!(
         !zurueck[0]
             .iter()
-            .any(|f| matches!(f, Flagge::Eigen(w) if w.starts_with("$schlummer")))
+            .any(|f| matches!(f, Flag::Keyword(w) if w.starts_with("$schlummer")))
     );
     assert_eq!(
         a.kern.naechste_weckzeit(a.konto_id.clone()).await.unwrap(),

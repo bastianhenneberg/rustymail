@@ -16,7 +16,7 @@ use mail_core::{
     Einrichtung, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf, Protokoll, Tresor,
     Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const ADRESSE: &str = "fadenprobe@localhost";
@@ -67,14 +67,14 @@ impl EreignisHoerer for Protokoll_ {
 }
 
 fn fremdes_geraet() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: ADRESSE.to_owned(),
-        geheimnis: ADRESSE.to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: ADRESSE.to_owned(),
+        secret: ADRESSE.to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -128,33 +128,33 @@ fn gesendete(nummer: usize) -> String {
 /// Eingang mit mindestens 50, „Gesendet“ mit genau `GESENDET` Nachrichten —
 /// beim zweiten Lauf ist nichts mehr zu tun.
 async fn postfach_fuellen() -> mail_proto::imap::ImapBackend {
-    if fremdes_geraet().ordner().await.is_err() {
+    if fremdes_geraet().folders().await.is_err() {
         einliefern("Benutzer anlegen").await;
     }
     let geraet = fremdes_geraet();
     let im_eingang = geraet
-        .kopfzeilen("INBOX", None, u32::MAX)
+        .headers("INBOX", None, u32::MAX)
         .await
         .expect("Eingang lesen")
-        .kopfzeilen
+        .headers
         .len();
     for nummer in im_eingang..50 {
         einliefern(&format!("Eingang {nummer}")).await;
     }
-    geraet.ordner_sicherstellen("Sent").await.expect("Sent");
+    geraet.ensure_folder("Sent").await.expect("Sent");
     let im_gesendet = geraet
-        .kopfzeilen("Sent", None, u32::MAX)
+        .headers("Sent", None, u32::MAX)
         .await
         .expect("Gesendet lesen")
-        .kopfzeilen
+        .headers
         .len();
     for nummer in im_gesendet..GESENDET {
         geraet
-            .anhaengen(
+            .append(
                 "Sent",
                 gesendete(nummer).as_bytes(),
                 1_765_792_800_000,
-                &[mail_proto::Flagge::Gelesen],
+                &[mail_proto::Flag::Seen],
             )
             .await
             .expect("Gesendet füllen");
@@ -286,11 +286,11 @@ async fn gesendet_holt_nach_dem_ersten_mal_nur_aenderungen() {
     // Eine neue eigene Antwort, von einem anderen Gerät verschickt.
     let nummer = GESENDET + rand_nummer();
     geraet
-        .anhaengen(
+        .append(
             "Sent",
             gesendete(nummer).as_bytes(),
             1_765_792_800_000,
-            &[mail_proto::Flagge::Gelesen],
+            &[mail_proto::Flag::Seen],
         )
         .await
         .expect("neue Antwort");
@@ -302,13 +302,13 @@ async fn gesendet_holt_nach_dem_ersten_mal_nur_aenderungen() {
     assert_eq!(neue(&aufbau, &aufbau.gesendet), 1, "genau die neue");
     // Wieder aufräumen, damit der nächste Lauf mit `GESENDET` beginnt.
     let fundorte = geraet
-        .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
+        .find_by_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
         .expect("finden")
-        .fundorte();
+        .locations();
     for fundort in fundorte {
         geraet
-            .endgueltig_loeschen("Sent", &fundort)
+            .delete_permanently("Sent", &fundort)
             .await
             .expect("aufräumen");
     }
@@ -336,11 +336,11 @@ async fn gesendet_nennt_den_empfaenger_schon_nach_dem_abgleich() {
          Date: Wed, 16 Dec 2026 10:00:00 +0000\r\n\r\nText.\r\n"
     );
     geraet
-        .anhaengen(
+        .append(
             "Sent",
             mail.as_bytes(),
             1_765_879_200_000,
-            &[mail_proto::Flagge::Gelesen],
+            &[mail_proto::Flag::Seen],
         )
         .await
         .expect("ablegen");
@@ -358,13 +358,13 @@ async fn gesendet_nennt_den_empfaenger_schon_nach_dem_abgleich() {
         .zeilen;
     // Erst aufräumen, dann urteilen: Der nächste Lauf beginnt mit `GESENDET`.
     for fundort in geraet
-        .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
+        .find_by_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
         .expect("finden")
-        .fundorte()
+        .locations()
     {
         geraet
-            .endgueltig_loeschen("Sent", &fundort)
+            .delete_permanently("Sent", &fundort)
             .await
             .expect("aufräumen");
     }
@@ -478,7 +478,7 @@ type Mitschnitt = Arc<Mutex<Zaehlung>>;
 /// `test-support` nicht), zu GreenMail hin TLS ohne Prüfung.
 async fn lauscher(mitschnitt: Mitschnitt) -> u16 {
     use std::sync::Arc as A;
-    mail_proto::tls::anbieter_sicherstellen();
+    mail_proto::tls::ensure_crypto_provider();
     let zertifikat = include_bytes!("../../mail-proto/tests/zertifikat/zertifikat.der").to_vec();
     let schluessel = include_bytes!("../../mail-proto/tests/zertifikat/schluessel.der").to_vec();
     let server = rustls::ServerConfig::builder()
@@ -490,7 +490,7 @@ async fn lauscher(mitschnitt: Mitschnitt) -> u16 {
         .expect("Testzertifikat");
     let annehmen = tokio_rustls::TlsAcceptor::from(A::new(server));
     let verbinden = tokio_rustls::TlsConnector::from(
-        mail_proto::tls::einrichtung(mail_proto::tls::Vertrauen::Ungeprueft).expect("TLS"),
+        mail_proto::tls::config(mail_proto::tls::Trust::Unverified).expect("TLS"),
     );
     let horcher = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -648,11 +648,11 @@ async fn mitschnitt_gesendet_zweiter_abgleich() {
 
     let nummer = GESENDET + rand_nummer();
     geraet
-        .anhaengen(
+        .append(
             "Sent",
             gesendete(nummer).as_bytes(),
             1_765_792_800_000,
-            &[mail_proto::Flagge::Gelesen],
+            &[mail_proto::Flag::Seen],
         )
         .await
         .expect("neue Antwort");
@@ -665,13 +665,13 @@ async fn mitschnitt_gesendet_zweiter_abgleich() {
     let dritter = leeren(&mitschnitt);
     bericht("dritter Abgleich, eine neue Mail", &dritter);
     for fundort in geraet
-        .nach_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
+        .find_by_message_id("Sent", &format!("gesendet-{nummer}@fadenprobe"))
         .await
         .expect("finden")
-        .fundorte()
+        .locations()
     {
         geraet
-            .endgueltig_loeschen("Sent", &fundort)
+            .delete_permanently("Sent", &fundort)
             .await
             .expect("aufräumen");
     }
