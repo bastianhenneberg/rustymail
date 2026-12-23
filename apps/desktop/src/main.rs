@@ -6954,6 +6954,9 @@ fn data_dir() -> String {
 }
 
 #[cfg(test)]
+mod stored_before_r4;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     // `gpui_kit::*` bringt ein eigenes `test`-Makro mit (für Prüfungen im
