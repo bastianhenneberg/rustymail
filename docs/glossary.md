@@ -429,6 +429,7 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Mailschrift | MailFont | the font for mails that name none |
 | Anzahl (in der Liste) | CountBadge | |
 | gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
+| Ordnerbaum (Schublade) | folderTree, TreeRow (level) | subfolders below their parent, from the core’s `parent_id` |
 | Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
 
 ## Tests
