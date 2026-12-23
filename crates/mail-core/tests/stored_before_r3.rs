@@ -146,7 +146,7 @@ async fn data_written_before_the_rename_still_reads() {
             label: imap.label.clone(),
             address: imap.address.clone(),
             sender_name: imap.sender_name.clone(),
-            protocol: imap.protocol.clone(),
+            protocol: imap.protocol,
             connection: ConnectionSettings {
                 port: 993,
                 tls_mode: TlsMode::Tls,
