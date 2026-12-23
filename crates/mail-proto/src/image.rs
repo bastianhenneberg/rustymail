@@ -20,9 +20,9 @@ pub const MAX_SIZE: usize = 10 * 1024 * 1024;
 pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
     let lower = address.trim().to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
-        return Err(ProtocolError::Unexpected(format!(
-            "nur http und https werden geladen, nicht {address}"
-        )));
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_image_only_http(address),
+        ));
     }
 
     crate::tls::ensure_crypto_provider();
@@ -62,15 +62,17 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
         })
         .unwrap_or_default();
     if !content_type.starts_with("image/") {
-        return Err(ProtocolError::Unexpected(format!(
-            "kein Bild, sondern „{content_type}“"
-        )));
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_image_not_an_image(&content_type),
+        ));
     }
     if response
         .content_length()
         .is_some_and(|length| length as usize > MAX_SIZE)
     {
-        return Err(ProtocolError::Unexpected("Bild zu gross".to_owned()));
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_image_too_big().to_owned(),
+        ));
     }
 
     // Read chunk by chunk and count along: Content-Length can be missing or lie.
@@ -82,7 +84,9 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
     {
         content.extend_from_slice(&chunk);
         if content.len() > MAX_SIZE {
-            return Err(ProtocolError::Unexpected("Bild zu gross".to_owned()));
+            return Err(ProtocolError::Unexpected(
+                mail_texts::proto_image_too_big().to_owned(),
+            ));
         }
     }
     Ok((content, content_type))

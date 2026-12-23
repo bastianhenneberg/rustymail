@@ -75,6 +75,10 @@ const MAX_CHANGES: usize = 500;
 /// section 2, recommends at least 500 for `maxObjectsInGet`).
 const PER_REQUEST: usize = 500;
 
+/// The creation id of the one object a `/set` or `/import` call creates: a
+/// name in the protocol, the server echoes it back under `created`.
+const NEW: &str = "neu"; // i18n: keep — JMAP creation id, sent to the server
+
 /// This often `ids` starts over when the mail it pages on from is just
 /// disappearing.
 const IDS_ATTEMPTS: usize = 5;
@@ -142,12 +146,12 @@ impl JmapBackend {
 
                 if response.status() == reqwest::StatusCode::UNAUTHORIZED {
                     return Err(ProtocolError::LoginRejected(
-                        "JMAP-Sitzung abgelehnt".to_owned(),
+                        mail_texts::proto_jmap_session_rejected().to_owned(),
                     ));
                 }
 
                 let document: Value = response.json().await.map_err(|error| {
-                    ProtocolError::Unexpected(format!("Sitzungsdokument: {error}"))
+                    ProtocolError::Unexpected(mail_texts::proto_session_document(error))
                 })?;
 
                 // The mail account is in `primaryAccounts` — NOT simply
@@ -157,7 +161,7 @@ impl JmapBackend {
                     .pointer("/primaryAccounts/urn:ietf:params:jmap:mail")
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        ProtocolError::Unexpected("kein Mail-Konto im Sitzungsdokument".to_owned())
+                        ProtocolError::Unexpected(mail_texts::proto_no_mail_account().to_owned())
                     })?
                     .to_owned();
 
@@ -237,7 +241,7 @@ impl JmapBackend {
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                "JMAP-Aufruf abgelehnt".to_owned(),
+                mail_texts::proto_jmap_call_rejected().to_owned(),
             ));
         }
 
@@ -248,7 +252,7 @@ impl JmapBackend {
 
         let first = document
             .pointer("/methodResponses/0")
-            .ok_or_else(|| ProtocolError::Unexpected(format!("keine Antwort auf {method}")))?;
+            .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_no_answer_to(method)))?;
 
         // An error comes back as a "method" of its own, not as an HTTP
         // status. Whoever checks only the status takes an error message for
@@ -258,14 +262,14 @@ impl JmapBackend {
             let kind = first
                 .pointer("/1/type")
                 .and_then(Value::as_str)
-                .unwrap_or("unbekannt");
+                .unwrap_or(mail_texts::proto_unknown());
             return Err(ProtocolError::Unexpected(format!("{method}: {kind}")));
         }
 
         first
             .get(1)
             .cloned()
-            .ok_or_else(|| ProtocolError::Unexpected(format!("leere Antwort auf {method}")))
+            .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_empty_answer_to(method)))
     }
 
     async fn account_id(&self) -> Result<String> {
@@ -277,7 +281,7 @@ impl JmapBackend {
         let session = self.session().await?;
         if session.upload_template.is_empty() {
             return Err(ProtocolError::Unexpected(
-                "Server nennt keine Adresse zum Hochladen".to_owned(),
+                mail_texts::proto_no_upload_address().to_owned(),
             ));
         }
         let address = session
@@ -293,10 +297,9 @@ impl JmapBackend {
             .await
             .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
         if !response.status().is_success() {
-            return Err(ProtocolError::Unexpected(format!(
-                "Hochladen abgelehnt: {}",
-                response.status()
-            )));
+            return Err(ProtocolError::Unexpected(
+                mail_texts::proto_upload_rejected(response.status()),
+            ));
         }
         let document: Value = response
             .json()
@@ -306,7 +309,9 @@ impl JmapBackend {
             .get("blobId")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| ProtocolError::Unexpected("Hochladen ohne blobId".to_owned()))
+            .ok_or_else(|| {
+                ProtocolError::Unexpected(mail_texts::proto_upload_without_blob().to_owned())
+            })
     }
 
     /// Puts an uploaded message into a folder and returns its
@@ -329,7 +334,7 @@ impl JmapBackend {
                 "Email/import",
                 json!({
                     "accountId": account,
-                    "emails": { "neu": {
+                    "emails": { NEW: {
                         "blobId": blob,
                         "mailboxIds": { folders: true },
                         "keywords": words,
@@ -341,20 +346,23 @@ impl JmapBackend {
                 }),
             )
             .await?;
-        if let Some(error) = response.pointer("/notCreated/neu") {
-            return Err(ProtocolError::Unexpected(format!(
-                "Email/import abgelehnt: {}",
-                error
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unbekannt")
-            )));
+        if let Some(error) = response.pointer(&format!("/notCreated/{NEW}")) {
+            return Err(ProtocolError::Unexpected(
+                mail_texts::proto_import_rejected(
+                    error
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or(mail_texts::proto_unknown()),
+                ),
+            ));
         }
         response
-            .pointer("/created/neu/id")
+            .pointer(&format!("/created/{NEW}/id"))
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| ProtocolError::Unexpected("Email/import ohne Kennung".to_owned()))
+            .ok_or_else(|| {
+                ProtocolError::Unexpected(mail_texts::proto_import_without_id().to_owned())
+            })
     }
 
     /// The `state` of the Email objects, without fetching a single one.
@@ -400,7 +408,9 @@ impl JmapBackend {
             since = response
                 .get("newState")
                 .and_then(Value::as_str)
-                .ok_or_else(|| ProtocolError::Unexpected("Email/changes ohne newState".into()))?
+                .ok_or_else(|| {
+                    ProtocolError::Unexpected(mail_texts::proto_changes_without_state().into())
+                })?
                 .to_owned();
             if response.get("hasMoreChanges").and_then(Value::as_bool) != Some(true) {
                 ids.sort();
@@ -432,18 +442,18 @@ impl JmapBackend {
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                "Herunterladen abgelehnt".to_owned(),
+                mail_texts::proto_download_rejected().to_owned(),
             ));
         }
         if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(ProtocolError::Unreachable(format!(
-                "Herunterladen: {status}"
-            )));
+            return Err(ProtocolError::Unreachable(
+                mail_texts::proto_download_status(status),
+            ));
         }
         if !status.is_success() {
-            return Err(ProtocolError::Unexpected(format!(
-                "Herunterladen: {status}"
-            )));
+            return Err(ProtocolError::Unexpected(
+                mail_texts::proto_download_status(status),
+            ));
         }
         Ok(response
             .bytes()
@@ -490,7 +500,7 @@ impl JmapBackend {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                ProtocolError::Unexpected("der Server kennt keine Absender-Identität".to_owned())
+                ProtocolError::Unexpected(mail_texts::proto_no_sender_identity().to_owned())
             })
     }
 }
@@ -759,13 +769,13 @@ impl AccountBackend for JmapBackend {
                 }
                 if ids.len() == before {
                     return Err(ProtocolError::Unexpected(
-                        "Der Server blättert nicht weiter".to_owned(),
+                        mail_texts::proto_paging_stuck().to_owned(),
                     ));
                 }
             }
         }
         Err(ProtocolError::Unexpected(
-            "Der Ordner ändert sich zu schnell zum Durchblättern".to_owned(),
+            mail_texts::proto_folder_changes_too_fast().to_owned(),
         ))
     }
 
@@ -856,10 +866,9 @@ impl AccountBackend for JmapBackend {
         let Some(entry) = found.first().filter(|entry| is_in(entry, path)) else {
             return Ok(RawLookup::Gone);
         };
-        let blob_id = entry
-            .get("blobId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| ProtocolError::Unexpected(format!("kein Blob zu {}", location.id)))?;
+        let blob_id = entry.get("blobId").and_then(Value::as_str).ok_or_else(|| {
+            ProtocolError::Unexpected(mail_texts::proto_no_blob_for(&location.id))
+        })?;
         Ok(RawLookup::Found(
             self.download_blob(&account, blob_id).await?,
         ))
@@ -955,7 +964,9 @@ impl AccountBackend for JmapBackend {
             since = response
                 .get("newState")
                 .and_then(Value::as_str)
-                .ok_or_else(|| ProtocolError::Unexpected("Email/changes ohne newState".into()))?
+                .ok_or_else(|| {
+                    ProtocolError::Unexpected(mail_texts::proto_changes_without_state().into())
+                })?
                 .to_owned();
 
             let has_more = response
@@ -1039,7 +1050,7 @@ impl AccountBackend for JmapBackend {
         let blob_id = message
             .pointer("/list/0/blobId")
             .and_then(Value::as_str)
-            .ok_or_else(|| ProtocolError::Unexpected(format!("kein Blob zu {id}")))?;
+            .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_no_blob_for(id)))?;
 
         self.download_blob(&account, blob_id).await
     }
@@ -1250,15 +1261,15 @@ impl AccountBackend for JmapBackend {
                 error
                     .get("type")
                     .and_then(Value::as_str)
-                    .unwrap_or("unbekannt")
+                    .unwrap_or(mail_texts::proto_unknown())
                     .to_owned()
             });
         match error.as_deref() {
             // Already gone counts as gone.
             None | Some("notFound") => Ok(true),
-            Some(kind) => Err(ProtocolError::Unexpected(format!(
-                "{} nicht gelöscht: {kind}",
-                location.id
+            Some(kind) => Err(ProtocolError::Unexpected(mail_texts::proto_not_deleted(
+                &location.id,
+                kind,
             ))),
         }
     }
@@ -1270,16 +1281,16 @@ impl AccountBackend for JmapBackend {
                 "Mailbox/set",
                 json!({
                     "accountId": account,
-                    "create": { "neu": { "name": "Drafts", "role": "drafts" } }
+                    "create": { NEW: { "name": "Drafts", "role": "drafts" } }
                 }),
             )
             .await?;
         response
-            .pointer("/created/neu/id")
+            .pointer(&format!("/created/{NEW}/id"))
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                ProtocolError::Unexpected("Der Entwürfe-Ordner ließ sich nicht anlegen".to_owned())
+                ProtocolError::Unexpected(mail_texts::proto_drafts_folder_not_created().to_owned())
             })
     }
 
@@ -1313,16 +1324,14 @@ impl AccountBackend for JmapBackend {
         let response = self
             .call(
                 "Mailbox/set",
-                json!({ "accountId": account, "create": { "neu": { "name": name } } }),
+                json!({ "accountId": account, "create": { NEW: { "name": name } } }),
             )
             .await?;
         response
-            .pointer("/created/neu/id")
+            .pointer(&format!("/created/{NEW}/id"))
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| {
-                ProtocolError::Unexpected(format!("Der Ordner „{name}“ ließ sich nicht anlegen"))
-            })
+            .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_folder_not_created(name)))
     }
 
     /// Sending with JMAP means: first import the message as a draft, then
@@ -1333,7 +1342,7 @@ impl AccountBackend for JmapBackend {
     async fn send(&self, raw: &[u8], sender: &str, recipients: &[String]) -> Result<()> {
         if !self.session().await?.can_send {
             return Err(ProtocolError::Unexpected(
-                "dieser Server bietet Senden über JMAP nicht an".to_owned(),
+                mail_texts::proto_no_jmap_sending().to_owned(),
             ));
         }
         let account = self.account_id().await?;
@@ -1342,9 +1351,7 @@ impl AccountBackend for JmapBackend {
         let target_folder = match self.folder_with_role("drafts").await? {
             Some(folders) => folders,
             None => self.folder_with_role("sent").await?.ok_or_else(|| {
-                ProtocolError::Unexpected(
-                    "weder Entwürfe- noch Gesendet-Ordner zum Einliefern".to_owned(),
-                )
+                ProtocolError::Unexpected(mail_texts::proto_no_folder_to_submit().to_owned())
             })?,
         };
         let now = std::time::SystemTime::now()
@@ -1390,12 +1397,12 @@ impl AccountBackend for JmapBackend {
                 let kind = error
                     .get("type")
                     .and_then(Value::as_str)
-                    .unwrap_or("unbekannt");
+                    .unwrap_or(mail_texts::proto_unknown());
                 let description = error
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                ProtocolError::Unexpected(format!("Einlieferung abgelehnt: {kind} {description}"))
+                ProtocolError::Unexpected(mail_texts::proto_submission_rejected(kind, description))
             }),
             Err(_) => None,
         };
@@ -1439,7 +1446,7 @@ impl AccountBackend for JmapBackend {
             .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                "JMAP-Push abgelehnt".to_owned(),
+                mail_texts::proto_jmap_push_rejected().to_owned(),
             ));
         }
         if !response.status().is_success() {
@@ -1549,7 +1556,7 @@ impl Notifier for JmapNotifier {
                 }
                 Ok(Ok(None)) => {
                     return Err(ProtocolError::Unreachable(
-                        "der Server hat den Push-Strom beendet".to_owned(),
+                        mail_texts::proto_push_stream_ended().to_owned(),
                     ));
                 }
                 Ok(Err(error)) => {
@@ -1557,7 +1564,7 @@ impl Notifier for JmapNotifier {
                 }
                 Err(_) if tokio::time::Instant::now() >= dead_at => {
                     return Err(ProtocolError::Unreachable(
-                        "Push-Strom ohne Lebenszeichen".to_owned(),
+                        mail_texts::proto_push_stream_silent().to_owned(),
                     ));
                 }
                 Err(_) => return Ok(Notice::Quiet),
@@ -1584,7 +1591,7 @@ fn list(response: &Value, field: &str) -> Result<Vec<Value>> {
         .get(field)
         .and_then(Value::as_array)
         .cloned()
-        .ok_or_else(|| ProtocolError::Unexpected(format!("Antwort ohne `{field}`")))
+        .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_answer_without_field(field)))
 }
 
 fn is_in(entry: &Value, path: &str) -> bool {
@@ -1603,9 +1610,9 @@ fn check_not_updated(response: &Value, id: &str) -> Result<()> {
         let kind = error
             .get("type")
             .and_then(Value::as_str)
-            .unwrap_or("unbekannt");
-        return Err(ProtocolError::Unexpected(format!(
-            "{id} nicht geändert: {kind}"
+            .unwrap_or(mail_texts::proto_unknown());
+        return Err(ProtocolError::Unexpected(mail_texts::proto_not_changed(
+            id, kind,
         )));
     }
     Ok(())

@@ -1,0 +1,464 @@
+# The reasons the deeper crates give (#11774, I5): mail-proto, mail-ai,
+# mail-assistant and mail-store. A person reads them after the colon of a
+# core sentence ("Postfach nicht erreichbar: …") or under "Details". German
+# is byte for byte what the literal in the code was at 327b5e5.
+#
+# Where a crate says the same sentence as the core, it takes the core's key
+# instead of a second entry here: mail-ai's AssistantError, two variants of
+# mail-assistant's ShapeError, "Anmeldung abgelehnt: …" and "der Ordner
+# steht nicht in der Liste".
+#
+# Keys: `proto_…` mail-proto, `ai_…` mail-ai, `shape_…` mail-assistant's
+# check of the model's response, `store_…` mail-store. `…_what_…` names the
+# thing in "noch nicht gebaut: …".
+#
+# Not here, and not to be translated: the prompts and the data block of
+# mail-assistant (the model reads them), the role patterns in mail-proto (they
+# recognise folder names on foreign servers), JMAP creation ids and serde
+# names (stored or sent to a server).
+
+# ---------------------------------------------------------------- mail-proto: ProtocolError
+
+[proto_unreachable]
+de = "nicht erreichbar: {reason}"
+en = "unreachable: {reason}"
+
+[proto_unexpected]
+de = "Server antwortet unerwartet: {reason}"
+en = "Unexpected server response: {reason}"
+
+[proto_not_yet_built]
+de = "noch nicht gebaut: {what}"
+en = "not built yet: {what}"
+
+[proto_what_older_mails]
+de = "Ältere Mails nachholen"
+en = "Fetching older mails"
+
+[proto_what_all_ids]
+de = "Alle Kennungen"
+en = "All ids"
+
+[proto_what_headers_by_id]
+de = "Kopfzeilen nach Kennung"
+en = "Headers by id"
+
+[proto_what_raw_at_location]
+de = "Rohfassung am Fundort"
+en = "The raw message where it was found"
+
+[proto_what_create_sent_folder]
+de = "Gesendet-Ordner anlegen"
+en = "Creating the Sent folder"
+
+[proto_what_create_folder]
+de = "Ordner anlegen"
+en = "Creating a folder"
+
+[proto_what_server_search]
+de = "Suche auf dem Server"
+en = "Search on the server"
+
+# ---------------------------------------------------------------- mail-proto: connection, TLS
+
+[proto_not_a_host_name]
+de = "„{host}“ ist kein Hostname"
+en = "“{host}” is not a host name"
+
+[proto_tls_not_set_up]
+de = "TLS nicht einrichtbar: {error}"
+en = "TLS cannot be set up: {error}"
+
+[proto_connection_closed]
+de = "der Server hat die Verbindung geschlossen"
+en = "the server closed the connection"
+
+[proto_connection_lost]
+de = "Verbindung abgebrochen"
+en = "Connection lost"
+
+[proto_no_response]
+de = "Der Server antwortet nicht"
+en = "The server does not respond"
+
+[proto_overlong_line_before_starttls]
+de = "überlange Zeile vor STARTTLS"
+en = "overlong line before STARTTLS"
+
+[proto_greeting_before_starttls]
+de = "Begrüssung vor STARTTLS: {greeting}"
+en = "greeting before STARTTLS: {greeting}"
+
+[proto_no_starttls]
+de = "{host}:{port} bietet kein STARTTLS an. Ohne Verschlüsselung meldet sich RustyMail nicht an — vielleicht geht Port 993 (TLS)."
+en = "{host}:{port} does not offer STARTTLS. RustyMail does not log in without encryption — perhaps port 993 (TLS) works."
+
+[proto_starttls_refused]
+de = "{host}:{port} lehnt STARTTLS ab: {completion}"
+en = "{host}:{port} refuses STARTTLS: {completion}"
+
+[proto_bell_interrupted]
+de = "die Klingel wurde unterbrochen"
+en = "waiting for new mail was interrupted"
+note = "The bell: an IMAP IDLE connection that rings when mail arrives."
+
+[proto_idle_stuck]
+de = "IDLE endet nicht — Verbindung tot"
+en = "IDLE does not end — connection dead"
+
+# ---------------------------------------------------------------- mail-proto: IMAP
+
+[proto_no_outbox]
+de = "für dieses Konto ist kein Postausgang eingerichtet"
+en = "no outgoing server is set up for this account"
+
+[proto_outbox]
+de = "Postausgang: {reason}"
+en = "Outgoing server: {reason}"
+
+[proto_no_response_bodystructure]
+de = "Der Server antwortet nicht auf BODYSTRUCTURE"
+en = "The server does not respond to BODYSTRUCTURE"
+
+[proto_bodystructure_unreadable]
+de = "BODYSTRUCTURE nicht lesbar"
+en = "BODYSTRUCTURE unreadable"
+
+[proto_message_without_content]
+de = "Nachricht {id} in {path} liefert keinen Inhalt"
+en = "Message {id} in {path} has no content"
+
+[proto_folder_name_not_allowed]
+de = "Ordnername „{name}“ nicht erlaubt"
+en = "Folder name “{name}” not allowed"
+
+[proto_literal_not_accepted]
+de = "Literal nicht angenommen"
+en = "Literal not accepted"
+
+[proto_headers_withheld]
+de = "Der Server gibt die Kopfzeilen nicht heraus"
+en = "The server does not hand out the headers"
+
+[proto_messages_withheld]
+de = "Der Server gibt vorhandene Nachrichten nicht heraus"
+en = "The server does not hand out existing messages"
+
+[proto_not_a_uid]
+de = "{id} ist keine UID"
+en = "{id} is not a UID"
+
+[proto_search_rejected]
+de = "Suche abgelehnt: {reason}"
+en = "Search rejected: {reason}"
+
+[proto_metadata_bad_characters]
+de = "unzulässige Zeichen in einem METADATA-Wert"
+en = "characters not allowed in a METADATA value"
+
+[proto_metadata_rejected]
+de = "METADATA abgelehnt: {reason}"
+en = "METADATA rejected: {reason}"
+
+# ---------------------------------------------------------------- mail-proto: JMAP
+
+[proto_jmap_session_rejected]
+de = "JMAP-Sitzung abgelehnt"
+en = "JMAP session rejected"
+
+[proto_session_document]
+de = "Sitzungsdokument: {error}"
+en = "Session document: {error}"
+
+[proto_no_mail_account]
+de = "kein Mail-Konto im Sitzungsdokument"
+en = "no mail account in the session document"
+
+[proto_jmap_call_rejected]
+de = "JMAP-Aufruf abgelehnt"
+en = "JMAP call rejected"
+
+[proto_no_answer_to]
+de = "keine Antwort auf {method}"
+en = "no answer to {method}"
+
+[proto_empty_answer_to]
+de = "leere Antwort auf {method}"
+en = "empty answer to {method}"
+
+[proto_unknown]
+de = "unbekannt"
+en = "unknown"
+note = "Stands for an error type the server did not name."
+
+[proto_no_upload_address]
+de = "Server nennt keine Adresse zum Hochladen"
+en = "The server names no upload address"
+
+[proto_upload_rejected]
+de = "Hochladen abgelehnt: {status}"
+en = "Upload rejected: {status}"
+
+[proto_upload_without_blob]
+de = "Hochladen ohne blobId"
+en = "Upload without blobId"
+
+[proto_import_rejected]
+de = "Email/import abgelehnt: {kind}"
+en = "Email/import rejected: {kind}"
+
+[proto_import_without_id]
+de = "Email/import ohne Kennung"
+en = "Email/import without an id"
+
+[proto_changes_without_state]
+de = "Email/changes ohne newState"
+en = "Email/changes without newState"
+
+[proto_download_rejected]
+de = "Herunterladen abgelehnt"
+en = "Download rejected"
+
+[proto_download_status]
+de = "Herunterladen: {status}"
+en = "Download: {status}"
+
+[proto_no_sender_identity]
+de = "der Server kennt keine Absender-Identität"
+en = "the server knows no sender identity"
+
+[proto_paging_stuck]
+de = "Der Server blättert nicht weiter"
+en = "The server does not page any further"
+
+[proto_folder_changes_too_fast]
+de = "Der Ordner ändert sich zu schnell zum Durchblättern"
+en = "The folder changes too fast to page through"
+
+[proto_no_blob_for]
+de = "kein Blob zu {id}"
+en = "no blob for {id}"
+
+[proto_not_deleted]
+de = "{id} nicht gelöscht: {kind}"
+en = "{id} not deleted: {kind}"
+
+[proto_not_changed]
+de = "{id} nicht geändert: {kind}"
+en = "{id} not changed: {kind}"
+
+[proto_drafts_folder_not_created]
+de = "Der Entwürfe-Ordner ließ sich nicht anlegen"
+en = "The Drafts folder could not be created"
+
+[proto_folder_not_created]
+de = "Der Ordner „{name}“ ließ sich nicht anlegen"
+en = "The folder “{name}” could not be created"
+
+[proto_no_jmap_sending]
+de = "dieser Server bietet Senden über JMAP nicht an"
+en = "this server does not offer sending over JMAP"
+
+[proto_no_folder_to_submit]
+de = "weder Entwürfe- noch Gesendet-Ordner zum Einliefern"
+en = "neither a Drafts nor a Sent folder to submit from"
+
+[proto_submission_rejected]
+de = "Einlieferung abgelehnt: {kind} {description}"
+en = "Submission rejected: {kind} {description}"
+
+[proto_jmap_push_rejected]
+de = "JMAP-Push abgelehnt"
+en = "JMAP push rejected"
+
+[proto_push_stream_ended]
+de = "der Server hat den Push-Strom beendet"
+en = "the server ended the push stream"
+
+[proto_push_stream_silent]
+de = "Push-Strom ohne Lebenszeichen"
+en = "push stream without a sign of life"
+
+[proto_answer_without_field]
+de = "Antwort ohne `{field}`"
+en = "answer without `{field}`"
+
+# ---------------------------------------------------------------- mail-proto: images
+
+[proto_image_only_http]
+de = "nur http und https werden geladen, nicht {address}"
+en = "only http and https are loaded, not {address}"
+
+[proto_image_not_an_image]
+de = "kein Bild, sondern „{content_type}“"
+en = "not an image but “{content_type}”"
+
+[proto_image_too_big]
+de = "Bild zu gross"
+en = "image too big"
+
+# ---------------------------------------------------------------- mail-proto: login (OAuth)
+
+[proto_no_randomness]
+de = "das System liefert keinen Zufall"
+en = "the system provides no randomness"
+
+[proto_login_address]
+de = "Anmelde-Adresse: {error}"
+en = "Login address: {error}"
+
+[proto_mail_access_not_granted]
+de = "Der Zugriff auf die E-Mails wurde nicht erlaubt. Bitte noch einmal anmelden und den Haken für E-Mails setzen."
+en = "Access to the emails was not allowed. Please sign in again and tick the box for emails."
+
+[proto_provider_names_no_account]
+de = "der Anbieter nennt kein Konto"
+en = "the provider names no account"
+
+[proto_provider_names_no_address]
+de = "der Anbieter nennt keine E-Mail-Adresse"
+en = "the provider names no email address"
+
+[proto_login_service]
+de = "Anmeldedienst: {reason}"
+en = "Login service: {reason}"
+
+[proto_login_service_not_json]
+de = "der Anmeldedienst antwortet nicht mit JSON"
+en = "the login service does not answer with JSON"
+
+[proto_login_service_no_token]
+de = "der Anmeldedienst liefert kein Token"
+en = "the login service delivers no token"
+
+[proto_account_details_unreadable]
+de = "die Angaben zum Konto sind unlesbar"
+en = "the account details are unreadable"
+
+[proto_login_for_other_program]
+de = "die Anmeldung gilt einem anderen Programm"
+en = "the login is meant for another program"
+
+# ---------------------------------------------------------------- mail-ai
+
+[ai_unencrypted_only_to_this_computer]
+de = "unverschlüsselt nur zu diesem Rechner"
+en = "unencrypted only to this computer"
+
+[ai_key_bad_characters]
+de = "der API-Schlüssel enthält Zeichen, die in keine Kopfzeile passen"
+en = "the API key contains characters that fit in no header"
+
+[ai_api_address_invalid]
+de = "die Adresse der API ist ungültig"
+en = "the address of the API is invalid"
+
+[ai_anthropic_unreachable]
+de = "Anthropic ist nicht erreichbar"
+en = "Anthropic is unreachable"
+
+[ai_request_not_written]
+de = "die Anfrage ließ sich nicht schreiben"
+en = "the request could not be written"
+
+[ai_anthropic_unreadable]
+de = "die Antwort von Anthropic ist nicht lesbar"
+en = "the response from Anthropic is unreadable"
+
+[ai_model_stopped]
+de = "das Modell hat unerwartet aufgehört"
+en = "the model stopped unexpectedly"
+
+[ai_ollama_models_unreadable]
+de = "die Modellliste von Ollama ist nicht lesbar"
+en = "Ollama's list of models is unreadable"
+
+[ai_ollama_unreadable]
+de = "die Antwort von Ollama ist nicht lesbar"
+en = "the response from Ollama is unreadable"
+
+[ai_ollama_at]
+de = "Ollama unter {address}"
+en = "Ollama at {address}"
+
+[ai_hint_unencrypted]
+de = "Unverschlüsselt: Der Mailtext geht lesbar durchs Netz. Im VPN (z. B. NetBird/WireGuard) verschlüsselt das VPN."
+en = "Unencrypted: the mail text crosses the network readably. Inside a VPN (e.g. NetBird/WireGuard) the VPN encrypts it."
+note = "Hint under an http:// address for Ollama."
+
+[ai_hint_unencrypted_probably_vpn]
+de = "Unverschlüsselt, aber vermutlich über VPN (Adresse aus 100.64.0.0/10): Das VPN verschlüsselt den Weg."
+en = "Unencrypted, but probably over a VPN (address from 100.64.0.0/10): the VPN encrypts the way."
+note = "Hint under an http:// address for Ollama."
+
+[ai_program_not_started]
+de = "{program} ließ sich nicht starten"
+en = "{program} could not be started"
+
+[ai_program_not_awaited]
+de = "{program} ließ sich nicht abwarten"
+en = "{program} could not be waited for"
+
+[ai_working_dir_not_creatable]
+de = "der Arbeitsordner für claude ist nicht anlegbar"
+en = "the working folder for claude cannot be created"
+
+[ai_working_dir_not_empty]
+de = "der Arbeitsordner {dir} ist nicht leer"
+en = "the working folder {dir} is not empty"
+
+[ai_no_answer_in_form]
+de = "claude hat keine Antwort in der verlangten Form geliefert"
+en = "claude did not deliver an answer in the required form"
+
+# ---------------------------------------------------------------- mail-assistant: the model's response
+
+[shape_empty]
+de = "Das Gespräch hat keine Nachricht."
+en = "The conversation has no message."
+
+[shape_invalid_id]
+de = "Die Kennung der Anfrage taugt nicht."
+en = "The id of the request is unusable."
+
+[shape_no_json]
+de = "kein gültiges JSON"
+en = "no valid JSON"
+
+[shape_no_json_object]
+de = "kein JSON-Objekt"
+en = "no JSON object"
+
+[shape_field_missing]
+de = "das Feld „{field}“ fehlt"
+en = "the field “{field}” is missing"
+
+[shape_field_not_text]
+de = "„{field}“ ist kein Text"
+en = "“{field}” is no text"
+
+[shape_field_empty]
+de = "„{field}“ ist leer"
+en = "“{field}” is empty"
+
+[shape_summary_too_long]
+de = "die Zusammenfassung hat {chars:n} Zeichen, höchstens {limit:n}"
+en = "the summary has {chars:n} characters, at most {limit:n}"
+
+[shape_reply_too_long]
+de = "die Antwort hat {bytes:n} Bytes, höchstens {limit:n}"
+en = "the reply has {bytes:n} bytes, at most {limit:n}"
+
+# ---------------------------------------------------------------- mail-store
+
+[store_migration_failed]
+de = "Die Datenbank ließ sich nicht auf Fassung {name} bringen und ist unverändert: {source}"
+en = "The database could not be brought to version {name} and is unchanged: {source}"
+
+[store_backup_failed]
+de = "Die Sicherung vor Fassung {name} ließ sich nicht schreiben, nichts geändert: {reason}"
+en = "The backup before version {name} could not be written, nothing changed: {reason}"
+
+[store_not_utf8]
+de = "{path} ist kein UTF-8"
+en = "{path} is not UTF-8"

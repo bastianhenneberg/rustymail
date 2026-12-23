@@ -106,18 +106,14 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
 
     /// A migration failed and was rolled back: the database is as before.
-    #[error(
-        "Die Datenbank ließ sich nicht auf Fassung {name} bringen und ist unverändert: {source}"
-    )]
+    #[error("{}", mail_texts::store_migration_failed(.name, .source))]
     Migration {
         name: &'static str,
         source: rusqlite::Error,
     },
 
     /// The backup before a migration could not be written. Nothing migrated.
-    #[error(
-        "Die Sicherung vor Fassung {name} ließ sich nicht schreiben, nichts geändert: {reason}"
-    )]
+    #[error("{}", mail_texts::store_backup_failed(.name, .reason))]
     Backup { name: &'static str, reason: String },
 }
 
@@ -345,7 +341,7 @@ impl Store {
         }
         let target = backup
             .to_str()
-            .ok_or_else(|| failed(format!("{} ist kein UTF-8", backup.display())))?;
+            .ok_or_else(|| failed(mail_texts::store_not_utf8(backup.display())))?;
         self.connection
             .execute("VACUUM INTO ?1", [target])
             .map_err(|error| failed(error.to_string()))?;

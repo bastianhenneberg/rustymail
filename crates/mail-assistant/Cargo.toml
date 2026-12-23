@@ -10,5 +10,8 @@ license.workspace = true
 # crate the way it does on `mail-fetcher` today, without building network, core or SQLite.
 [dependencies]
 serde.workspace = true
+# The reasons a person reads, German and English (mail-texts has no
+# dependencies of its own).
+mail-texts.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

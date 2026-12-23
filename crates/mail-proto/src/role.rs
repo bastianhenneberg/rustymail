@@ -9,6 +9,7 @@ use crate::Folder;
 /// purpose and not a "contains sent": a folder "Rechnungen gesendet
 /// 2024" is not the sent folder.
 fn names_for(role: &str) -> &'static [&'static str] {
+    // i18n: keep-start — folder names on foreign servers, recognised in every language
     match role {
         "sent" => &[
             "sent",
@@ -31,6 +32,7 @@ fn names_for(role: &str) -> &'static [&'static str] {
         "junk" => &["junk", "spam", "junk mail", "junk e-mail"],
         _ => &[],
     }
+    // i18n: keep-end
 }
 
 /// Looks for a folder with this role — first by the role, then by the

@@ -45,12 +45,8 @@ pub enum AddressHint {
 impl std::fmt::Display for AddressHint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Unencrypted => {
-                "Unverschlüsselt: Der Mailtext geht lesbar durchs Netz. Im VPN (z. B. NetBird/WireGuard) verschlüsselt das VPN."
-            }
-            Self::UnencryptedProbablyVpn => {
-                "Unverschlüsselt, aber vermutlich über VPN (Adresse aus 100.64.0.0/10): Das VPN verschlüsselt den Weg."
-            }
+            Self::Unencrypted => mail_texts::ai_hint_unencrypted(),
+            Self::UnencryptedProbablyVpn => mail_texts::ai_hint_unencrypted_probably_vpn(),
         })
     }
 }
@@ -207,7 +203,7 @@ impl Ollama {
             .json()
             .await
             .map_err(|_| AssistantError::Unusable {
-                reason: "die Modellliste von Ollama ist nicht lesbar".into(),
+                reason: mail_texts::ai_ollama_models_unreadable().into(),
             })?;
         let mut names: Vec<String> = list.models.into_iter().map(|entry| entry.name).collect();
         names.sort();
@@ -236,7 +232,7 @@ impl Ollama {
             }
         } else {
             AssistantError::Network {
-                reason: format!("Ollama unter {}", self.display_address()),
+                reason: mail_texts::ai_ollama_at(self.display_address()),
             }
         }
     }
@@ -292,7 +288,7 @@ impl Source for Ollama {
                 self.network_error(&error)
             } else {
                 AssistantError::Unusable {
-                    reason: "die Antwort von Ollama ist nicht lesbar".into(),
+                    reason: mail_texts::ai_ollama_unreadable().into(),
                 }
             }
         })?;
@@ -301,7 +297,7 @@ impl Source for Ollama {
             Some("length") => return Err(AssistantError::Truncated),
             Some(_) => {
                 return Err(AssistantError::Unusable {
-                    reason: "das Modell hat unerwartet aufgehört".into(),
+                    reason: mail_texts::ai_model_stopped().into(),
                 });
             }
         }

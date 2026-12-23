@@ -20,6 +20,9 @@ log.workspace = true
 mail-builder.workspace = true
 mail-parser.workspace = true
 mail-send.workspace = true
+# The reasons a person reads, German and English (mail-texts has no
+# dependencies of its own).
+mail-texts.workspace = true
 reqwest.workspace = true
 ring.workspace = true
 serde_json.workspace = true

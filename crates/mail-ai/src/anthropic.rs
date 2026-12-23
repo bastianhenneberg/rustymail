@@ -153,7 +153,7 @@ impl Anthropic {
                 .any(|local| address.starts_with(local));
         if !allowed {
             return Err(AssistantError::Setup {
-                reason: "unverschlüsselt nur zu diesem Rechner".into(),
+                reason: mail_texts::ai_unencrypted_only_to_this_computer().into(),
             });
         }
         Self::build(key, model, address)
@@ -167,14 +167,14 @@ impl Anthropic {
         // The error from `from_str` does not name the value, but better safe
         // than sorry: our own text.
         let mut value = HeaderValue::from_str(key).map_err(|_| AssistantError::Setup {
-            reason: "der API-Schlüssel enthält Zeichen, die in keine Kopfzeile passen".into(),
+            reason: mail_texts::ai_key_bad_characters().into(),
         })?;
         value.set_sensitive(true);
         let mut header_fields = HeaderMap::new();
         header_fields.insert("x-api-key", value);
         header_fields.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
         let address = Url::parse(address).map_err(|_| AssistantError::Setup {
-            reason: "die Adresse der API ist ungültig".into(),
+            reason: mail_texts::ai_api_address_invalid().into(),
         })?;
         let client_builder = reqwest::Client::builder()
             .default_headers(header_fields)
@@ -236,7 +236,7 @@ impl Anthropic {
             }
         } else {
             AssistantError::Network {
-                reason: "Anthropic ist nicht erreichbar".into(),
+                reason: mail_texts::ai_anthropic_unreachable().into(),
             }
         }
     }
@@ -271,7 +271,7 @@ impl Source for Anthropic {
             },
         };
         let payload = serde_json::to_vec(&payload).map_err(|_| AssistantError::Setup {
-            reason: "die Anfrage ließ sich nicht schreiben".into(),
+            reason: mail_texts::ai_request_not_written().into(),
         })?;
 
         tracing::debug!(model = %self.model, kind = ?action.kind(), "Request to Anthropic");
@@ -279,7 +279,7 @@ impl Source for Anthropic {
             .address
             .join("v1/messages")
             .map_err(|_| AssistantError::Setup {
-                reason: "die Adresse der API ist ungültig".into(),
+                reason: mail_texts::ai_api_address_invalid().into(),
             })?;
         let response = self
             .client
@@ -303,7 +303,7 @@ impl Source for Anthropic {
 
         let response: Response =
             serde_json::from_slice(&contents).map_err(|_| AssistantError::Unusable {
-                reason: "die Antwort von Anthropic ist nicht lesbar".into(),
+                reason: mail_texts::ai_anthropic_unreadable().into(),
             })?;
         match response.stop_reason.as_deref() {
             Some("end_turn") => {}
@@ -311,7 +311,7 @@ impl Source for Anthropic {
             Some("max_tokens") => return Err(AssistantError::Truncated),
             _ => {
                 return Err(AssistantError::Unusable {
-                    reason: "das Modell hat unerwartet aufgehört".into(),
+                    reason: mail_texts::ai_model_stopped().into(),
                 });
             }
         }
