@@ -31,8 +31,8 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 |---|---|---|
 | `mail-assistent` | `mail-assistant` | |
 | `mail-ki` | `mail-ai` | `mail-llm` rejected: Ollama/Anthropic/CLI are all "AI sources" to the user. |
-| `mail-abholer` (R2) | `mail-fetcher` | `fetchmail` convention: fetch new mail and hand it on once. |
-| `mail-beweis` (R2) | `mail-provenance` | Proves where a mail comes from; `mail-auth` rejected, it would read as login. |
+| `mail-abholer` | `mail-fetcher` | `fetchmail` convention: fetch new mail and hand it on once. |
+| `mail-beweis` | `mail-provenance` | Proves where a mail comes from; `mail-auth` rejected, it would read as login. |
 | `mail-proto`, `mail-store`, `mail-sync`, `mail-crypto`, `mail-html`, `mail-core`, `mail-ffi` | unchanged | already English |
 
 ## Module / file names (R1 crates)
@@ -299,6 +299,89 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Skala | scale | |
 | Raster, rastern | raster, rasterize | |
 
+## Fetcher (mail-fetcher, R2)
+
+Stored on the mail server and therefore unchanged: the METADATA key `abholer`, the
+entries `stand-<claim id>`, the field names inside their values (`kennung= geraet=
+kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
+`nanohive-<action id>@rustymail` of a saved reply. Error texts for people stay German.
+
+| German | English | Note |
+|---|---|---|
+| Abholer, abholen | fetcher, fetch | the device that passes new mail on to the service |
+| Kontoname | account_name | the account's name at nanohive |
+| Eingang | inbox | module `eingang` → `inbox` |
+| Eingangsstelle | InboxPosition | how far the inbox is seen: path, UIDVALIDITY, cursor, pending, known |
+| Eingangsmail | InboxMail | |
+| Merkmal | fingerprint | checksum of a few header fields, recognises a mail under a new id |
+| Eingangsrunde | InboxRound | what one round changed |
+| Eingangspost | InboxMessage | |
+| Eingangslesung (Post / Weg / NeuNummeriert) | InboxRead (Message / Gone / Renumbered) | |
+| neu nummeriert | renumbered | new UIDVALIDITY |
+| offen (Mail) | pending | found, not yet handed over |
+| bekannte | known | handed over or set aside |
+| erledigt | done | |
+| vormerken (Stelle beim Einschalten) | initial_position | |
+| Runde | Round | one pass: ask the claim, find new mail, hand over |
+| Marke (Abholer) | Claim | which device fetches an account; private METADATA entry |
+| Markenstand (Unbekannt / Aus / An) | ClaimState (Unknown / Off / On) | |
+| Einschaltung (An / Belegt / OhneMarke) | ClaimAttempt (Claimed / Taken / Unsupported) | |
+| Einschaltung (i64 in Abholkonto) | activation | changes with every switch-on |
+| gilt (Marke) | is_valid | |
+| Vorgänger | predecessors | claims this one replaced |
+| einschalten / ausschalten | switch_on / switch_off | module `schalten` → `switch` |
+| Wunsch | SwitchOnRequest | |
+| Eingeschaltet | SwitchedOn | |
+| Übernahme, übernehmen | Takeover, take over | another device fetched until now |
+| Fehlschlag (Belegt / OhneMarke / Marke / Angefangen / Zurückgenommen) | SwitchOnError (Taken / NoClaim / Claim / Incomplete / RolledBack) | |
+| druckbar | printable | |
+| Übergabe, übergeben | handover, hand over | passing one mail on to the service |
+| Übergabestand | HandoverState | what is handed over, stored at the server for the next device |
+| hinterlegen | store | write the HandoverState to the server |
+| abgeben | hand_over | the last HandoverState when the own claim is gone |
+| Erbe, erben | Inheritance, inherit | taking over the HandoverState of a predecessor |
+| unklar, Unklare | unclear, UnclearMail | maybe handed over; a person checks |
+| Regeln | Rules | module `regeln` → `rules` |
+| Abschluss (Übergeben / Weg / Beiseite) | Completion (HandedOver / Gone / SetAside) | |
+| Abholkonto | FetchAccount | |
+| Speicher (Trait des Dienstes) | Store | the service's storage for one account |
+| Störung | RulesError | |
+| Gedächtnis | Memory | state between two rounds |
+| Beginn (Runde / Aus / Wartet / Geerbt) | Start (Round / Off / Waiting / Inherited) | |
+| Freigabe | Permit | permission for ONE attempt |
+| unterwegs | in_flight | a request with this mail may have gone out |
+| darf hinaus | may_hand_over | |
+| abgelöst | superseded | |
+| Postfach (Trait) | Mailbox | the mail server as the rules need it |
+| Serverpostfach | ServerMailbox | |
+| Postfachfehler (Anmeldung / Unerreichbar / GehtNicht) | MailboxError (Login / Unreachable / Failed) | |
+| Anschluss | Connection | |
+| Eingangsort (Inbox / NachRolle) | InboxLocation (Inbox / ByRole) | |
+| Verbinder | Connector | |
+| Frist, lange Frist | TIMEOUT, LONG_TIMEOUT | |
+| ohne Geheimnis | without_secret | |
+| Entwurf (fetcher) | Draft | module `entwurf` → `draft` |
+| Antwort | Reply | |
+| Antwortablage (Abgelegt / Unklar) | SaveOutcome (Saved / Unclear) | |
+| ablegen | save | put a draft into "Drafts" |
+| Lage (Da / NichtDa / Unklar), liegt | Presence (Present / Absent / Unclear), presence | |
+| Aktion | action | nanohive's id for one approved reply |
+| Antwortbetreff | reply_subject | |
+| einzeilig | single_line | |
+| Signaturblock | signature_block | |
+| Eingabe (Fehler) | InvalidInput | |
+| Testpostfach | TestMailbox | |
+
+## Provenance (mail-provenance, R2)
+
+`trust.rs` is a verbatim copy of nanohive-mail's file and stays as it is.
+
+| German | English | Note |
+|---|---|---|
+| Beweis, beweisen | proof, prove | |
+| Schreiber | Writer | the server that wrote the `Authentication-Results` |
+| Probe, Proben | sample, samples | test mails in `samples*/` |
+
 ## Core and apps (R2–R4, for reference)
 
 | German | English | Note |
@@ -314,13 +397,6 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Absenderbild | SenderAvatar | |
 | neue Post | new mail | |
 | ziehen | drag | |
-| Marke (Abholer) | Claim | which device fetches an account |
-| Übergabe, Übergabestand | Handover, HandoverState | |
-| Regeln, Freigabe | Rules, Permit | |
-| schalten | switch | |
-| Eingangsstelle | InboxPosition | |
-| Vorgänger | predecessors | |
-| Schreiber (beweis) | Writer | the server that wrote the auth header |
 | Einstellungen | Settings | |
 | Benachrichtigung | Notification | |
 
