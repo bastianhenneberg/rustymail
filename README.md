@@ -228,6 +228,12 @@ cargo test -p mail-texts                 # prüft
 `T.attachFileUnreadable(name, reason)`. Den Satz zu einem Fehler des Kerns liefert
 `core_error_text`, auf allen Plattformen derselbe.
 
+**Fertige Bausteine (Desktop).** gpui-component schreibt eigene Texte, etwa das
+Kontextmenü im Eingabefeld, und kennt kein Deutsch. `component_texts.rs` reicht
+ihm unsere über `rust-i18n` hinein (dessen vorgesehener Weg, ohne Fork). Benutzt
+die App eine neue Komponente, kommt ihre Gruppe aus `NOT_USED` heraus; der Test
+nennt dann die fehlenden Texte.
+
 **Was darüber wacht:** `cargo test -p mail-texts` wird rot, wenn eine Sprache oder
 ein Platzhalter fehlt, wenn Erzeugtes veraltet ist oder wenn irgendwo im Code ein
 fester Nutzertext steht (`no_fixed_user_text`). Deutsch erkennt der Sucher auch

@@ -59,6 +59,7 @@ mod assistant;
 mod assistant_settings;
 mod browser_login;
 mod color_scheme;
+mod component_texts;
 mod context_menu;
 mod drafts;
 mod drag;
@@ -263,6 +264,7 @@ fn main() -> std::process::ExitCode {
 
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
+        component_texts::install();
         // What the app calls itself in system notifications. Before the
         // first window and the first notification (see GPUI).
         cx.set_app_identity("rustymail", "RustyMail");

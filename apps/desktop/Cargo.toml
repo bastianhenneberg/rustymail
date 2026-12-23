@@ -31,6 +31,9 @@ mail-texts.workspace = true
 # The system's list of preferred languages, on Linux, macOS and Windows.
 # Already in the tree through cosmic-text and gpui.
 sys-locale = "0.3"
+# Hands gpui-component its German texts (`component_texts.rs`). In the tree
+# through gpui-component; must be the version that crate uses.
+rust-i18n = "4.2"
 keyring.workspace = true
 tokio.workspace = true
 tracing.workspace = true

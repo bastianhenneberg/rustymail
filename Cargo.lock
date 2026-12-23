@@ -7356,6 +7356,7 @@ dependencies = [
  "mail-core",
  "mail-html",
  "mail-texts",
+ "rust-i18n",
  "sys-locale",
  "tokio",
  "tracing",

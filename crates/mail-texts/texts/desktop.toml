@@ -1366,3 +1366,117 @@ en = "Automatic follows the system's list of languages; if it names neither Germ
 [language_not_saved]
 de = "Sprache gilt bis zum Beenden — speichern ging nicht: {error}"
 en = "Language applies until you quit — saving failed: {error}"
+
+# ---------------------------------------------------------------- Ready-made components
+# What gpui-component writes itself: context menu of a field, lists, dialogs,
+# calendar. It has no German; `component_texts.rs` hands it these (#11825).
+
+[field_decrement]
+de = "Verringern"
+en = "Decrease"
+
+[field_increment]
+de = "Erhöhen"
+en = "Increase"
+
+[field_replace]
+de = "Ersetzen"
+en = "Replace"
+
+[field_replace_all]
+de = "Alle ersetzen"
+en = "Replace all"
+
+[field_clear]
+de = "Leeren"
+en = "Clear"
+note = "What a screen reader says for the cross in a field."
+
+[field_cut]
+de = "Ausschneiden"
+en = "Cut"
+
+[field_paste]
+de = "Einfügen"
+en = "Paste"
+
+[field_select_all]
+de = "Alles auswählen"
+en = "Select all"
+
+[field_no_guesses]
+de = "Keine Vorschläge"
+en = "No guesses found"
+
+[field_learn_spelling]
+de = "Schreibweise lernen"
+en = "Learn spelling"
+
+[field_go_to_definition]
+de = "Zur Definition"
+en = "Go to definition"
+
+[field_show_code_actions]
+de = "Code-Aktionen anzeigen"
+en = "Show code actions"
+
+[field_show_password]
+de = "Passwort anzeigen"
+en = "Show password"
+
+[field_hide_password]
+de = "Passwort ausblenden"
+en = "Hide password"
+
+[select_placeholder]
+de = "Bitte auswählen"
+en = "Please select"
+
+[list_search_placeholder]
+de = "Suchen …"
+en = "Search…"
+
+[list_empty]
+de = "Keine Treffer"
+en = "No results"
+
+[dialog_ok]
+de = "OK"
+en = "OK"
+
+[date_placeholder]
+de = "Datum auswählen"
+en = "Select date"
+
+[date_time]
+de = "Uhrzeit"
+en = "Time"
+
+[weekday_short_0]
+de = "So"
+en = "Su"
+note = "0 is Sunday, as in the calendar of gpui-component."
+
+[weekday_short_1]
+de = "Mo"
+en = "Mo"
+
+[weekday_short_2]
+de = "Di"
+en = "Tu"
+
+[weekday_short_3]
+de = "Mi"
+en = "We"
+
+[weekday_short_4]
+de = "Do"
+en = "Th"
+
+[weekday_short_5]
+de = "Fr"
+en = "Fr"
+
+[weekday_short_6]
+de = "Sa"
+en = "Sa"

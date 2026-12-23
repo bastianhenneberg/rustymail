@@ -1188,6 +1188,32 @@ pub fn date_pattern_snooze_day_in(language: Language) -> &'static str {
     }
 }
 
+/// Datum auswählen
+pub fn date_placeholder() -> &'static str {
+    date_placeholder_in(crate::language())
+}
+
+/// [`date_placeholder`] in a given language.
+pub fn date_placeholder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Datum auswählen",
+        Language::English => "Select date",
+    }
+}
+
+/// Uhrzeit
+pub fn date_time() -> &'static str {
+    date_time_in(crate::language())
+}
+
+/// [`date_time`] in a given language.
+pub fn date_time_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Uhrzeit",
+        Language::English => "Time",
+    }
+}
+
 /// {weekday}, {day}. {month}
 ///
 /// A day in the conversation, this year: Montag, 21. Dezember.
@@ -1226,6 +1252,19 @@ pub fn delete_with_key_in(language: Language) -> &'static str {
     match language {
         Language::German => "Löschen (Entf)",
         Language::English => "Delete (Del)",
+    }
+}
+
+/// OK
+pub fn dialog_ok() -> &'static str {
+    dialog_ok_in(crate::language())
+}
+
+/// [`dialog_ok`] in a given language.
+pub fn dialog_ok_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "OK",
+        Language::English => "OK",
     }
 }
 
@@ -1371,6 +1410,190 @@ pub fn fewer_formats_in(language: Language) -> &'static str {
     match language {
         Language::German => "Weniger Formate",
         Language::English => "Fewer formats",
+    }
+}
+
+/// Leeren
+///
+/// What a screen reader says for the cross in a field.
+pub fn field_clear() -> &'static str {
+    field_clear_in(crate::language())
+}
+
+/// [`field_clear`] in a given language.
+pub fn field_clear_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Leeren",
+        Language::English => "Clear",
+    }
+}
+
+/// Ausschneiden
+pub fn field_cut() -> &'static str {
+    field_cut_in(crate::language())
+}
+
+/// [`field_cut`] in a given language.
+pub fn field_cut_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ausschneiden",
+        Language::English => "Cut",
+    }
+}
+
+/// Verringern
+pub fn field_decrement() -> &'static str {
+    field_decrement_in(crate::language())
+}
+
+/// [`field_decrement`] in a given language.
+pub fn field_decrement_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verringern",
+        Language::English => "Decrease",
+    }
+}
+
+/// Zur Definition
+pub fn field_go_to_definition() -> &'static str {
+    field_go_to_definition_in(crate::language())
+}
+
+/// [`field_go_to_definition`] in a given language.
+pub fn field_go_to_definition_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zur Definition",
+        Language::English => "Go to definition",
+    }
+}
+
+/// Passwort ausblenden
+pub fn field_hide_password() -> &'static str {
+    field_hide_password_in(crate::language())
+}
+
+/// [`field_hide_password`] in a given language.
+pub fn field_hide_password_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Passwort ausblenden",
+        Language::English => "Hide password",
+    }
+}
+
+/// Erhöhen
+pub fn field_increment() -> &'static str {
+    field_increment_in(crate::language())
+}
+
+/// [`field_increment`] in a given language.
+pub fn field_increment_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Erhöhen",
+        Language::English => "Increase",
+    }
+}
+
+/// Schreibweise lernen
+pub fn field_learn_spelling() -> &'static str {
+    field_learn_spelling_in(crate::language())
+}
+
+/// [`field_learn_spelling`] in a given language.
+pub fn field_learn_spelling_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schreibweise lernen",
+        Language::English => "Learn spelling",
+    }
+}
+
+/// Keine Vorschläge
+pub fn field_no_guesses() -> &'static str {
+    field_no_guesses_in(crate::language())
+}
+
+/// [`field_no_guesses`] in a given language.
+pub fn field_no_guesses_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine Vorschläge",
+        Language::English => "No guesses found",
+    }
+}
+
+/// Einfügen
+pub fn field_paste() -> &'static str {
+    field_paste_in(crate::language())
+}
+
+/// [`field_paste`] in a given language.
+pub fn field_paste_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Einfügen",
+        Language::English => "Paste",
+    }
+}
+
+/// Ersetzen
+pub fn field_replace() -> &'static str {
+    field_replace_in(crate::language())
+}
+
+/// [`field_replace`] in a given language.
+pub fn field_replace_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ersetzen",
+        Language::English => "Replace",
+    }
+}
+
+/// Alle ersetzen
+pub fn field_replace_all() -> &'static str {
+    field_replace_all_in(crate::language())
+}
+
+/// [`field_replace_all`] in a given language.
+pub fn field_replace_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alle ersetzen",
+        Language::English => "Replace all",
+    }
+}
+
+/// Alles auswählen
+pub fn field_select_all() -> &'static str {
+    field_select_all_in(crate::language())
+}
+
+/// [`field_select_all`] in a given language.
+pub fn field_select_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alles auswählen",
+        Language::English => "Select all",
+    }
+}
+
+/// Code-Aktionen anzeigen
+pub fn field_show_code_actions() -> &'static str {
+    field_show_code_actions_in(crate::language())
+}
+
+/// [`field_show_code_actions`] in a given language.
+pub fn field_show_code_actions_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Code-Aktionen anzeigen",
+        Language::English => "Show code actions",
+    }
+}
+
+/// Passwort anzeigen
+pub fn field_show_password() -> &'static str {
+    field_show_password_in(crate::language())
+}
+
+/// [`field_show_password`] in a given language.
+pub fn field_show_password_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Passwort anzeigen",
+        Language::English => "Show password",
     }
 }
 
@@ -2057,6 +2280,32 @@ pub fn link_with_shortcut_in(language: Language, shortcut: impl std::fmt::Displa
     match language {
         Language::German => format!("Verweis ({shortcut})", shortcut = shortcut),
         Language::English => format!("Link ({shortcut})", shortcut = shortcut),
+    }
+}
+
+/// Keine Treffer
+pub fn list_empty() -> &'static str {
+    list_empty_in(crate::language())
+}
+
+/// [`list_empty`] in a given language.
+pub fn list_empty_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine Treffer",
+        Language::English => "No results",
+    }
+}
+
+/// Suchen …
+pub fn list_search_placeholder() -> &'static str {
+    list_search_placeholder_in(crate::language())
+}
+
+/// [`list_search_placeholder`] in a given language.
+pub fn list_search_placeholder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Suchen …",
+        Language::English => "Search…",
     }
 }
 
@@ -3432,6 +3681,19 @@ pub fn searching_claude_in(language: Language) -> &'static str {
     }
 }
 
+/// Bitte auswählen
+pub fn select_placeholder() -> &'static str {
+    select_placeholder_in(crate::language())
+}
+
+/// [`select_placeholder`] in a given language.
+pub fn select_placeholder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bitte auswählen",
+        Language::English => "Please select",
+    }
+}
+
 /// Die Signatur des Kontos mitsenden
 pub fn send_with_account_signature() -> &'static str {
     send_with_account_signature_in(crate::language())
@@ -4074,6 +4336,99 @@ pub fn weekday_saturday_in(language: Language) -> &'static str {
     match language {
         Language::German => "Samstag",
         Language::English => "Saturday",
+    }
+}
+
+/// So
+///
+/// 0 is Sunday, as in the calendar of gpui-component.
+pub fn weekday_short_0() -> &'static str {
+    weekday_short_0_in(crate::language())
+}
+
+/// [`weekday_short_0`] in a given language.
+pub fn weekday_short_0_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "So",
+        Language::English => "Su",
+    }
+}
+
+/// Mo
+pub fn weekday_short_1() -> &'static str {
+    weekday_short_1_in(crate::language())
+}
+
+/// [`weekday_short_1`] in a given language.
+pub fn weekday_short_1_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mo",
+        Language::English => "Mo",
+    }
+}
+
+/// Di
+pub fn weekday_short_2() -> &'static str {
+    weekday_short_2_in(crate::language())
+}
+
+/// [`weekday_short_2`] in a given language.
+pub fn weekday_short_2_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Di",
+        Language::English => "Tu",
+    }
+}
+
+/// Mi
+pub fn weekday_short_3() -> &'static str {
+    weekday_short_3_in(crate::language())
+}
+
+/// [`weekday_short_3`] in a given language.
+pub fn weekday_short_3_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mi",
+        Language::English => "We",
+    }
+}
+
+/// Do
+pub fn weekday_short_4() -> &'static str {
+    weekday_short_4_in(crate::language())
+}
+
+/// [`weekday_short_4`] in a given language.
+pub fn weekday_short_4_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Do",
+        Language::English => "Th",
+    }
+}
+
+/// Fr
+pub fn weekday_short_5() -> &'static str {
+    weekday_short_5_in(crate::language())
+}
+
+/// [`weekday_short_5`] in a given language.
+pub fn weekday_short_5_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Fr",
+        Language::English => "Fr",
+    }
+}
+
+/// Sa
+pub fn weekday_short_6() -> &'static str {
+    weekday_short_6_in(crate::language())
+}
+
+/// [`weekday_short_6`] in a given language.
+pub fn weekday_short_6_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Sa",
+        Language::English => "Sa",
     }
 }
 
