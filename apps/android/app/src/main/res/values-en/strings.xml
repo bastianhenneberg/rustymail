@@ -4,6 +4,7 @@
     <string name="about_rustymail">About RustyMail</string>
     <string name="account_name_in_app">Name of the account in the app</string>
     <string name="accounts">Accounts</string>
+    <string name="accounts_switched_off_again">The accounts are switched off again; switch them on below.</string>
     <string name="add_account">Add account</string>
     <string name="address">Address</string>
     <string name="address_needs_at">The address needs an @.</string>
@@ -32,7 +33,6 @@
     <string name="archived">archived</string>
     <string name="assistant">Assistant</string>
     <string name="assistant_accounts_explained">Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation.</string>
-    <string name="assistant_accounts_off_again">The accounts are switched off again; switch them on below.</string>
     <string name="assistant_consent_since">Switched on since %1$s.</string>
     <string name="assistant_is_off">The assistant is off.</string>
     <string name="assistant_not_on_for_account">The assistant is not switched on for this account. Nothing was sent.</string>
@@ -247,7 +247,7 @@
         <item quantity="other">%1$d quoted messages hidden, all are in the conversation</item>
     </plurals>
     <string name="receipt_cannot_undo">%1$s — can\'t be undone (no Message-ID)</string>
-    <plurals name="receipt_some_without_id">
+    <plurals name="receipt_some_stay">
         <item quantity="one">%1$s — %2$d of them has no Message-ID and stays</item>
         <item quantity="other">%1$s — %2$d of them have no Message-ID and stay</item>
     </plurals>
@@ -340,7 +340,7 @@
         <item quantity="other">%1$d conversations</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_label">To</string>
+    <string name="to_field">To</string>
     <string name="to_recipients">to %1$s</string>
     <string name="to_settings">Go to settings</string>
     <string name="to_the_setting">Go to setting</string>

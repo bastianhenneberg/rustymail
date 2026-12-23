@@ -13,7 +13,7 @@ enum GenericFamily: String, CaseIterable, Sendable {
     var name: String {
         switch self {
         case .sansSerif: T.fontSansIos
-        case .serif: T.fontSerifIos
+        case .serif: T.fontSerif
         }
     }
 

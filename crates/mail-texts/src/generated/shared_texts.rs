@@ -1203,6 +1203,23 @@ pub fn new_mail_in(language: Language) -> &'static str {
     }
 }
 
+/// {count} neue Nachricht / {count} neue Nachrichten
+///
+/// Heading of a notification for several new mails; never shown for one.
+pub fn new_messages_count(count: u64) -> String {
+    new_messages_count_in(crate::language(), count)
+}
+
+/// [`new_messages_count`] in a given language.
+pub fn new_messages_count_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} neue Nachricht", count = count),
+        (Language::German, false) => format!("{count} neue Nachrichten", count = count),
+        (Language::English, true) => format!("{count} new message", count = count),
+        (Language::English, false) => format!("{count} new messages", count = count),
+    }
+}
+
 /// Nächste Woche
 pub fn next_week() -> &'static str {
     next_week_in(crate::language())
@@ -2261,6 +2278,21 @@ pub fn thread_count_in(language: Language, count: u64) -> String {
     }
 }
 
+/// An
+///
+/// Label of the recipients field.
+pub fn to_field() -> &'static str {
+    to_field_in(crate::language())
+}
+
+/// [`to_field`] in a given language.
+pub fn to_field_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "An",
+        Language::English => "To",
+    }
+}
+
 /// an {recipients}
 pub fn to_recipients(recipients: impl std::fmt::Display) -> String {
     to_recipients_in(crate::language(), recipients)
@@ -2375,6 +2407,99 @@ pub fn until_in(language: Language, when: impl std::fmt::Display) -> String {
     match language {
         Language::German => format!("bis {when}", when = when),
         Language::English => format!("until {when}", when = when),
+    }
+}
+
+/// Fr
+pub fn weekday_short_friday() -> &'static str {
+    weekday_short_friday_in(crate::language())
+}
+
+/// [`weekday_short_friday`] in a given language.
+pub fn weekday_short_friday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Fr",
+        Language::English => "Fri",
+    }
+}
+
+/// Mo
+///
+/// Before a snooze time, „Mo 21.12. 08:00“, and over the calendar; two letters without a dot in German.
+pub fn weekday_short_monday() -> &'static str {
+    weekday_short_monday_in(crate::language())
+}
+
+/// [`weekday_short_monday`] in a given language.
+pub fn weekday_short_monday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mo",
+        Language::English => "Mon",
+    }
+}
+
+/// Sa
+pub fn weekday_short_saturday() -> &'static str {
+    weekday_short_saturday_in(crate::language())
+}
+
+/// [`weekday_short_saturday`] in a given language.
+pub fn weekday_short_saturday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Sa",
+        Language::English => "Sat",
+    }
+}
+
+/// So
+pub fn weekday_short_sunday() -> &'static str {
+    weekday_short_sunday_in(crate::language())
+}
+
+/// [`weekday_short_sunday`] in a given language.
+pub fn weekday_short_sunday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "So",
+        Language::English => "Sun",
+    }
+}
+
+/// Do
+pub fn weekday_short_thursday() -> &'static str {
+    weekday_short_thursday_in(crate::language())
+}
+
+/// [`weekday_short_thursday`] in a given language.
+pub fn weekday_short_thursday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Do",
+        Language::English => "Thu",
+    }
+}
+
+/// Di
+pub fn weekday_short_tuesday() -> &'static str {
+    weekday_short_tuesday_in(crate::language())
+}
+
+/// [`weekday_short_tuesday`] in a given language.
+pub fn weekday_short_tuesday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Di",
+        Language::English => "Tue",
+    }
+}
+
+/// Mi
+pub fn weekday_short_wednesday() -> &'static str {
+    weekday_short_wednesday_in(crate::language())
+}
+
+/// [`weekday_short_wednesday`] in a given language.
+pub fn weekday_short_wednesday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mi",
+        Language::English => "Wed",
     }
 }
 

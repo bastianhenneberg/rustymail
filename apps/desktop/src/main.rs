@@ -5733,7 +5733,7 @@ impl Mailbox {
                     .child(div().text_sm().child(sender)),
             )
             .child(
-                drafts::header_row(mail_texts::to_label_desktop(), cx)
+                drafts::header_row(mail_texts::to_field(), cx)
                     .child(div().flex_1().child(drafts::header_field(&compose_form.to)))
                     .when(!compose_form.show_cc, |row| {
                         row.child(

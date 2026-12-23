@@ -4,6 +4,7 @@
     <string name="about_rustymail">Über RustyMail</string>
     <string name="account_name_in_app">Name des Kontos in der App</string>
     <string name="accounts">Konten</string>
+    <string name="accounts_switched_off_again">Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.</string>
     <string name="add_account">Konto hinzufügen</string>
     <string name="address">Adresse</string>
     <string name="address_needs_at">Die Adresse braucht ein @.</string>
@@ -32,7 +33,6 @@
     <string name="archived">archiviert</string>
     <string name="assistant">Assistent</string>
     <string name="assistant_accounts_explained">Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.</string>
-    <string name="assistant_accounts_off_again">Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.</string>
     <string name="assistant_consent_since">Eingeschaltet am %1$s.</string>
     <string name="assistant_is_off">Der Assistent ist aus.</string>
     <string name="assistant_not_on_for_account">Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.</string>
@@ -247,7 +247,7 @@
         <item quantity="other">%1$d zitierte Nachrichten ausgeblendet, alle stehen im Gespräch</item>
     </plurals>
     <string name="receipt_cannot_undo">%1$s — nicht zurücknehmbar (ohne Message-ID)</string>
-    <plurals name="receipt_some_without_id">
+    <plurals name="receipt_some_stay">
         <item quantity="one">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
         <item quantity="other">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
     </plurals>
@@ -340,7 +340,7 @@
         <item quantity="other">%1$d Gespräche</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_label">An</string>
+    <string name="to_field">An</string>
     <string name="to_recipients">an %1$s</string>
     <string name="to_settings">Zu den Einstellungen</string>
     <string name="to_the_setting">Zur Einstellung</string>

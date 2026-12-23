@@ -223,5 +223,5 @@ internal fun savedSentence(
         targetSentence(texts, source)?.let { texts.get(R.string.saved_sentence, it) }
             ?: texts.get(R.string.assistant_is_off)
     // Two whole sentences side by side, as before.
-    return if (reset) "$sentence ${texts.get(R.string.assistant_accounts_off_again)}" else sentence
+    return if (reset) "$sentence ${texts.get(R.string.accounts_switched_off_again)}" else sentence
 }
