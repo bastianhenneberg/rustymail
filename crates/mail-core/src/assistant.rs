@@ -199,6 +199,7 @@ impl From<Tone> for mail_assistant::Tone {
 
 /// A folder where the thread belongs in the model's view. It
 /// exists: the choice is made only from the list the account has.
+/// `name` is the whole path as the human reads it ("Kunden / Müller").
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct FolderSuggestion {
@@ -210,10 +211,19 @@ pub struct FolderSuggestion {
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum AssistantResult {
     Running,
-    Summary { text: String },
-    Reply { text: String },
-    Folder { suggestion: FolderSuggestion },
-    CoreError { message: String },
+    Summary {
+        text: String,
+    },
+    Reply {
+        text: String,
+    },
+    /// `None`: no folder fits.
+    Folder {
+        suggestion: Option<FolderSuggestion>,
+    },
+    CoreError {
+        message: String,
+    },
 }
 
 /// The state of a thread, per action. `None`: never requested (or
@@ -239,6 +249,8 @@ pub enum AssistantError {
     Running,
     #[error("{}", mail_texts::assistant_no_folder())]
     NoFolder,
+    #[error("{}", mail_texts::assistant_too_many_folders(*.count, *.limit))]
+    TooManyFolders { count: u64, limit: u64 },
     #[error("{}", mail_texts::assistant_mail(.reason))]
     Mail { reason: String },
     #[error("{}", mail_texts::assistant_store(.reason))]
@@ -419,7 +431,7 @@ impl Drop for Run<'_> {
 /// What an action returns.
 enum Yield {
     Text(String),
-    Folder(FolderSuggestion),
+    Folder(Option<FolderSuggestion>),
 }
 
 /// The messages of the thread as the assistant sees them: sender,
@@ -447,16 +459,75 @@ fn mail_content(messages: &[MessageInfo]) -> MailContent {
     }
 }
 
-/// The folders to choose from: all except Drafts, Sent,
-/// Trash and the folder the thread is currently in.
-fn choices(folder: Vec<FolderInfo>, current_folder: &str) -> Vec<FolderInfo> {
-    folder
-        .into_iter()
-        .filter(|folder| {
-            !matches!(
-                folder.role,
-                FolderRole::Drafts | FolderRole::Sent | FolderRole::Trash
-            ) && folder.id != current_folder
+/// At most this many folders go into a request. Above that there is
+/// [`AssistantError::TooManyFolders`] and no request — a list cut off
+/// silently would hide the folder that fits.
+pub(crate) const MAX_FOLDER_CHOICES: usize = 200;
+
+/// The folders to choose from, each with its name for human and model
+/// ([`folder_names`]). Not among them: the folder the thread is in, the inbox
+/// (not a place to file to), Drafts, Sent, Trash and Spam — also where the
+/// server names no roles and only the name tells — and "Schlummern", which
+/// needs a time.
+fn choices(folders: &[FolderInfo], current_folder: &str) -> Vec<(String, String)> {
+    let by_name: Vec<&str> = [
+        FolderRole::Drafts,
+        FolderRole::Sent,
+        FolderRole::Trash,
+        FolderRole::Spam,
+    ]
+    .into_iter()
+    .filter_map(|role| crate::folder_info_for_role(folders, role))
+    .map(|folder| folder.id.as_str())
+    .collect();
+    folders
+        .iter()
+        .zip(folder_names(folders))
+        .filter(|(folder, _)| {
+            matches!(folder.role, FolderRole::Archive | FolderRole::Other)
+                && !by_name.contains(&folder.id.as_str())
+                && folder.id != current_folder
+        })
+        .map(|(folder, name)| (folder.id.clone(), name))
+        .collect()
+}
+
+/// The whole path of every folder as the human reads it: "Kunden / Müller".
+/// Built from the labels, not from [`FolderInfo::path`] — with JMAP that is
+/// the mailbox id, which tells neither human nor model anything. Each name
+/// appears once; a second folder of the same name gets a number, so that a
+/// name always means one folder — and never "none fits".
+fn folder_names(folders: &[FolderInfo]) -> Vec<String> {
+    let by_id: HashMap<&str, &FolderInfo> = folders
+        .iter()
+        .map(|folder| (folder.id.as_str(), folder))
+        .collect();
+    let mut taken = std::collections::HashSet::from([mail_assistant::NO_FOLDER.to_owned()]);
+    folders
+        .iter()
+        .map(|folder| {
+            let mut parts = Vec::new();
+            let mut next = Some(folder);
+            // No deeper than there are folders: a cycle ends here.
+            while let Some(folder) = next.filter(|_| parts.len() < folders.len()) {
+                parts.push(crate::folder_display_name(
+                    folder.role.clone(),
+                    folder.label.clone(),
+                ));
+                next = folder
+                    .parent_id
+                    .as_deref()
+                    .and_then(|parent| by_id.get(parent).copied());
+            }
+            parts.reverse();
+            let path = parts.join(" / ");
+            let mut name = path.clone();
+            let mut number = 2;
+            while !taken.insert(name.clone()) {
+                name = format!("{path} ({number})");
+                number += 1;
+            }
+            name
         })
         .collect()
 }
@@ -757,12 +828,13 @@ impl Core {
         }
     }
 
-    /// Suggests an existing folder of the account. Moves nothing.
+    /// Suggests an existing folder of the account, or `None` if none fits.
+    /// Moves nothing: that is up to the UI, with [`Core::move_threads`].
     pub async fn assistant_suggest_folder(
         &self,
         folder_id: String,
         thread_id: String,
-    ) -> Result<FolderSuggestion, AssistantError> {
+    ) -> Result<Option<FolderSuggestion>, AssistantError> {
         match self
             .assistant_action(&folder_id, &thread_id, AssistantAction::Folder, None)
             .await?
@@ -1024,35 +1096,37 @@ impl Core {
                 Ok(Yield::Text(suggestion.reply.unwrap_or_default()))
             }
             AssistantAction::Folder => {
-                let folder = choices(
-                    self.folders(account_id.to_owned())
-                        .await
-                        .map_err(mail_error)?,
-                    folder_id,
-                );
-                if folder.is_empty() {
+                let folders = self
+                    .folders(account_id.to_owned())
+                    .await
+                    .map_err(mail_error)?;
+                let choices = choices(&folders, folder_id);
+                if choices.is_empty() {
                     return Err(AssistantError::NoFolder);
                 }
-                // The model sees the paths: they are unique within the account,
-                // the labels not necessarily.
+                if choices.len() > MAX_FOLDER_CHOICES {
+                    return Err(AssistantError::TooManyFolders {
+                        count: choices.len() as u64,
+                        limit: MAX_FOLDER_CHOICES as u64,
+                    });
+                }
                 let action = Action::Folder {
-                    folder: folder.iter().map(|folder| folder.path.clone()).collect(),
+                    folder: choices.iter().map(|(_, name)| name.clone()).collect(),
                 };
                 let suggestion = source.run(&action, &mail).await?;
-                let chosen = suggestion.folder.unwrap_or_default();
+                let Some(chosen) = suggestion.folder else {
+                    return Ok(Yield::Folder(None));
+                };
                 // `mail_assistant::validate` lets only entries of the list
                 // through; here once more, so that no id ever comes up
                 // that does not exist.
-                let hits = folder
+                let (folder_id, name) = choices
                     .into_iter()
-                    .find(|folder| folder.path == chosen)
+                    .find(|(_, name)| *name == chosen)
                     .ok_or_else(|| AssistantError::Unusable {
                         reason: mail_texts::reason_folder_not_listed().into(),
                     })?;
-                Ok(Yield::Folder(FolderSuggestion {
-                    folder_id: hits.id,
-                    name: hits.label,
-                }))
+                Ok(Yield::Folder(Some(FolderSuggestion { folder_id, name })))
             }
         }
     }

@@ -341,6 +341,19 @@ pub fn assistant_too_long_in(language: Language, chars: u64, limit: u64) -> Stri
     }
 }
 
+/// Dieses Konto hat zu viele Ordner für einen Vorschlag ({count}, höchstens {limit}).
+pub fn assistant_too_many_folders(count: u64, limit: u64) -> String {
+    assistant_too_many_folders_in(crate::language(), count, limit)
+}
+
+/// [`assistant_too_many_folders`] in a given language.
+pub fn assistant_too_many_folders_in(language: Language, count: u64, limit: u64) -> String {
+    match language {
+        Language::German => format!("Dieses Konto hat zu viele Ordner für einen Vorschlag ({count}, höchstens {limit}).", count = count, limit = limit),
+        Language::English => format!("This account has too many folders for a suggestion ({count}, at most {limit}).", count = count, limit = limit),
+    }
+}
+
 /// Zu viele Anfragen an das Modell. Bitte etwas später noch einmal.
 pub fn assistant_too_many_requests() -> &'static str {
     assistant_too_many_requests_in(crate::language())

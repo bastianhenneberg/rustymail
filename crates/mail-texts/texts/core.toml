@@ -55,6 +55,10 @@ en = "This request is already running for this conversation."
 de = "Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte."
 en = "There is no other folder this conversation could belong in."
 
+[assistant_too_many_folders]
+de = "Dieses Konto hat zu viele Ordner für einen Vorschlag ({count:n}, höchstens {limit:n})."
+en = "This account has too many folders for a suggestion ({count:n}, at most {limit:n})."
+
 [assistant_mail]
 de = "Das Gespräch ist nicht lesbar: {reason}"
 en = "The conversation cannot be read: {reason}"

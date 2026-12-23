@@ -56,12 +56,11 @@ fn folder(path: &str, role: Option<&str>) -> mail_proto::Folder {
 }
 
 /// Knows only its folders. The bodies are already in the store.
-struct FolderServer;
+struct FolderServer(Vec<mail_proto::Folder>);
 
-#[async_trait::async_trait]
-impl mail_proto::AccountBackend for FolderServer {
-    async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
-        Ok(vec![
+impl Default for FolderServer {
+    fn default() -> Self {
+        Self(vec![
             folder("INBOX", None),
             folder("Rechnungen", None),
             folder("Privat", None),
@@ -69,6 +68,13 @@ impl mail_proto::AccountBackend for FolderServer {
             folder("Sent", Some("sent")),
             folder("Trash", Some("trash")),
         ])
+    }
+}
+
+#[async_trait::async_trait]
+impl mail_proto::AccountBackend for FolderServer {
+    async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
+        Ok(self.0.clone())
     }
     async fn headers(
         &self,
@@ -331,7 +337,7 @@ async fn setup(mail_text: &str) -> Setup {
     }
     core.saved_backends()
         .expect("connections")
-        .insert(account.clone(), Arc::new(FolderServer));
+        .insert(account.clone(), Arc::new(FolderServer::default()));
     Setup {
         core,
         account,
@@ -355,6 +361,19 @@ impl Setup {
         self.core
             .assistant_grant_consent(self.account.clone(), true)
             .expect("consent");
+    }
+
+    fn set_folders(&self, folders: Vec<mail_proto::Folder>) {
+        self.core
+            .saved_backends()
+            .expect("connections")
+            .insert(self.account.clone(), Arc::new(FolderServer(folders)));
+    }
+
+    async fn suggest_folder(&self) -> Result<Option<FolderSuggestion>, AssistantError> {
+        self.core
+            .assistant_suggest_folder(self.inbox.clone(), THREAD.into())
+            .await
     }
 
     async fn summarize(&self) -> Result<String, AssistantError> {
@@ -567,15 +586,180 @@ async fn folder_suggestion_from_the_accounts_list() {
         .expect("suggestion");
     assert_eq!(
         suggestion,
-        FolderSuggestion {
+        Some(FolderSuggestion {
             folder_id: format!("{}/Rechnungen", setup.account),
             name: "Rechnungen".into()
-        }
+        })
+    );
+    assert_eq!(offered(&fake), ["Rechnungen", "Privat"]);
+}
+
+/// The folder names of the last request, from its schema, without the entry
+/// "none fits" at the end.
+fn offered(fake: &Fake) -> Vec<String> {
+    let mut names: Vec<String> =
+        serde_json::from_value(schema(&fake.last())["properties"]["ordner"]["enum"].clone())
+            .expect("names");
+    assert_eq!(names.pop().as_deref(), Some(mail_assistant::NO_FOLDER));
+    names
+}
+
+/// The suggestion alone changes nothing: the thread stays in its folder, no
+/// job waits for the server, and the server is not touched (`FolderServer`
+/// panics on a move). Only `move_threads` moves — what the click calls.
+#[tokio::test]
+async fn a_folder_suggestion_moves_nothing() {
+    let setup = setup(MAIL).await;
+    let fake = Fake::start(|_| ok(anthropic(r#"{"ordner":"Rechnungen"}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let suggestion = setup.suggest_folder().await.expect("answer").expect("one");
+
+    let target = suggestion.folder_id;
+    let state = || {
+        let store = setup.core.store().expect("store");
+        (
+            store
+                .messages_in_thread(&setup.inbox, THREAD)
+                .unwrap()
+                .len(),
+            store.messages_in_thread(&target, THREAD).unwrap().len(),
+            store.jobs(&setup.account, 10).unwrap().len(),
+        )
+    };
+    assert_eq!(state(), (1, 0, 0));
+
+    // The counter-check: a move would show. Without a server, so that the job
+    // stays in the queue.
+    setup.core.saved_backends().unwrap().clear();
+    setup
+        .core
+        .move_threads(setup.inbox.clone(), vec![THREAD.into()], target.clone())
+        .await
+        .expect("moved");
+    assert_eq!(state(), (0, 0, 1));
+}
+
+/// "None fits" is an answer, not an error, and not a guess.
+#[tokio::test]
+async fn no_folder_fits() {
+    let setup = setup(MAIL).await;
+    let fake = Fake::start(|_| ok(anthropic(r#"{"ordner":"(keiner passt)"}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    assert_eq!(setup.suggest_folder().await, Ok(None));
+    let state = setup
+        .core
+        .assistant_state(setup.inbox.clone(), THREAD.into())
+        .expect("state");
+    assert_eq!(
+        state.folder,
+        Some(AssistantResult::Folder { suggestion: None })
+    );
+    assert!(
+        fake.last()
+            .contains("Passt keiner, antworte mit „(keiner passt)“.")
+    );
+}
+
+/// With JMAP the path is a mailbox id. The model gets the names along the
+/// parents, and the answer leads back to the id; of two folders with the same
+/// name each stays reachable.
+#[tokio::test]
+async fn folder_names_are_readable_paths_with_jmap() {
+    let mailbox =
+        |id: &str, name: &str, parent: Option<&str>, role: Option<&str>| mail_proto::Folder {
+            name: name.into(),
+            parent: parent.map(str::to_owned),
+            ..folder(id, role)
+        };
+    let setup = setup(MAIL).await;
+    setup.set_folders(vec![
+        mailbox("a", "Inbox", None, Some("inbox")),
+        mailbox("b", "Kunden", None, None),
+        mailbox("c", "Müller", Some("b"), None),
+        mailbox("d", "Müller", Some("b"), None),
+        mailbox("e", "Archive", None, Some("archive")),
+        mailbox("f", "2025", Some("e"), None),
+        mailbox("g", mail_assistant::NO_FOLDER, None, None),
+    ]);
+    let fake = Fake::start(|_| ok(anthropic(r#"{"ordner":"Kunden / Müller (2)"}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    assert_eq!(
+        setup.suggest_folder().await,
+        Ok(Some(FolderSuggestion {
+            folder_id: format!("{}/d", setup.account),
+            name: "Kunden / Müller (2)".into()
+        }))
     );
     assert_eq!(
-        schema(&fake.last())["properties"]["ordner"]["enum"],
-        json!(["Rechnungen", "Privat"])
+        offered(&fake),
+        [
+            "Kunden",
+            "Kunden / Müller",
+            "Kunden / Müller (2)",
+            "Archiv",
+            "Archiv / 2025",
+            "(keiner passt) (2)"
+        ]
     );
+}
+
+/// Without SPECIAL-USE only the name tells what Trash, Sent, Drafts and Junk
+/// are. "Schlummern" needs a time, and the inbox is no place to file to —
+/// not from another folder either. The archive stays.
+#[tokio::test]
+async fn system_folders_are_not_up_for_choice() {
+    let setup = setup(MAIL).await;
+    setup.set_folders(
+        [
+            "INBOX",
+            "Rechnungen",
+            "Drafts",
+            "Sent",
+            "Trash",
+            "Junk",
+            "Archive",
+            "Schlummern",
+        ]
+        .map(|path| folder(path, None))
+        .to_vec(),
+    );
+    let folders = setup.core.folders(setup.account.clone()).await.unwrap();
+    let names = |from: &str| -> Vec<String> {
+        choices(&folders, &format!("{}/{from}", setup.account))
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
+    };
+    assert_eq!(names("INBOX"), ["Rechnungen", "Archive"]);
+    assert_eq!(names("Rechnungen"), ["Archive"]);
+}
+
+/// Up to the limit all folders go out, above it nothing does.
+#[tokio::test]
+async fn too_many_folders_send_no_request() {
+    let setup = setup(MAIL).await;
+    let fake = Fake::start(|_| ok(anthropic(r#"{"ordner":"(keiner passt)"}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let folders = |count: usize| {
+        let own = (0..count).map(|number| folder(&format!("Ordner {number}"), None));
+        std::iter::once(folder("INBOX", None)).chain(own).collect()
+    };
+    setup.set_folders(folders(MAX_FOLDER_CHOICES + 1));
+    assert_eq!(
+        setup.suggest_folder().await,
+        Err(AssistantError::TooManyFolders {
+            count: 201,
+            limit: 200
+        })
+    );
+    assert_eq!(fake.count(), 0);
+    setup.set_folders(folders(MAX_FOLDER_CHOICES));
+    assert_eq!(setup.suggest_folder().await, Ok(None));
+    assert_eq!(offered(&fake).len(), 200);
 }
 
 /// The mail wants things moved and written to a foreign address; the fake
@@ -1202,7 +1386,8 @@ fn assistant_error_text_is_the_core_sentence() {
 #[tokio::test]
 async fn proofread_and_rephrase_only_the_own_text() {
     let setup = setup(MAIL).await;
-    let fake = Fake::start(|_| ok(anthropic(r#"{"zeilen":["Hallo Eva,","vielen **Dank**."]}"#))).await;
+    let fake =
+        Fake::start(|_| ok(anthropic(r#"{"zeilen":["Hallo Eva,","vielen **Dank**."]}"#))).await;
     setup.set_up_anthropic(&fake);
     setup.grant_consent();
     let text = "hallo Eva,\n\nvielen dank.";
@@ -1229,7 +1414,10 @@ async fn proofread_and_rephrase_only_the_own_text() {
         .core
         .assistant_proofread(setup.account.clone(), "eine Zeile".into())
         .await;
-    assert!(matches!(error, Err(AssistantError::Unusable { .. })), "{error:?}");
+    assert!(
+        matches!(error, Err(AssistantError::Unusable { .. })),
+        "{error:?}"
+    );
     let drafts = setup
         .core
         .drafts(format!("{}/Drafts", setup.account))
