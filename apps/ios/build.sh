@@ -30,6 +30,9 @@
 #                                  Reihenfolge, Bilderfreigabe, Anhänge,
 #                                  Auswahl, Mailschrift, Signatur-Art. Die Post
 #                                  dazu liefert docs/parity_testpost.py ein.
+#   ./build.sh --testserver sprache    Dieselben Bildschirme auf Deutsch oder
+#                                  Englisch (RUSTYMAIL_SPRACHE, #11774). Die Post
+#                                  liefert docs/parity_testpost.py ios-sprache@localhost.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -38,6 +41,8 @@
 #                                  auf das eigene iPhone zu bauen.
 #
 # Umgebung: DEVELOPER_DIR (Vorgabe /Applications/Xcode.app/Contents/Developer),
+# RUSTYMAIL_SPRACHE (de oder en, Vorgabe de: Sprache der App in Tests und
+# Rundgängen, unabhängig von der des Simulators; die Unit-Tests prüfen Deutsch),
 # RUSTYMAIL_GERAET (Name des eigenen Simulators, Vorgabe „RustyMail iPhone“),
 # für rundgang/freigabe RUSTYMAIL_TEST_PASSWORT (GreenMail-Benutzer).
 #
@@ -138,6 +143,15 @@ xcb() {
         $xc_fassung "$@" "$aktion"
 }
 
+# Tests laufen in einer festen Sprache, nicht in der des Simulators.
+sprache=${RUSTYMAIL_SPRACHE:-de}
+case "$sprache" in
+de) region=DE ;;
+en) region=GB ;;
+*) echo "RUSTYMAIL_SPRACHE: de oder en, nicht $sprache" >&2; exit 2 ;;
+esac
+testsprache="-testLanguage $sprache -testRegion $region"
+
 # Die App fürs Gerät, ohne Signatur: kein Team, kein Profil, keine Rechte. Das
 # Signieren übernimmt das Werkzeug, mit dem sie installiert wird.
 ipa() {
@@ -192,11 +206,12 @@ for schritt in "$@"; do
         ;;
     testen)
         rm -rf "$ergebnisse/einheit.xcresult"
-        xcb test -quiet -only-testing:RustyMailTests -resultBundlePath "$ergebnisse/einheit.xcresult" ||
+        # shellcheck disable=SC2086
+        xcb test -quiet $testsprache -only-testing:RustyMailTests -resultBundlePath "$ergebnisse/einheit.xcresult" ||
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -213,14 +228,17 @@ for schritt in "$@"; do
         sortierung) test_name=${RUSTYMAIL_UITEST:-SortierRundgang} ;;
         nachholen) test_name=${RUSTYMAIL_UITEST:-NachholRundgang} ;;
         parity) test_name=${RUSTYMAIL_UITEST:-ParityTour} ;;
+        sprache) test_name=LanguageTour ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
         rm -rf "$buendel"
         # TEST_RUNNER_-Variablen reicht xcodebuild ohne Vorsilbe an die Tests.
         export TEST_RUNNER_RUSTYMAIL_TEST_PASSWORT="${RUSTYMAIL_TEST_PASSWORT:?fehlt}"
+        export TEST_RUNNER_RUSTYMAIL_SPRACHE="$sprache"
         status=0
-        xcb test -quiet -only-testing:"RustyMailUITests/$test_name" -resultBundlePath "$buendel" || status=$?
+        # shellcheck disable=SC2086
+        xcb test -quiet $testsprache -only-testing:"RustyMailUITests/$test_name" -resultBundlePath "$buendel" || status=$?
         zusammenfassung "$buendel"
         bilder="$hier/build/bilder/$schritt"
         rm -rf "$bilder"

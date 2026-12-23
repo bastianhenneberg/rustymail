@@ -252,7 +252,7 @@ struct SchreibenModellTests {
         modell.aendern { $0.text = "Ja." + $0.text }
         await modell.senden()
         #expect(!modell.fertig)
-        #expect(modell.meldung == "Die Anmeldung wurde abgelehnt: 535")
+        #expect(modell.meldung == "Anmeldung abgelehnt: 535")
     }
 
     @Test func verwerfenOhneSicherungFragtDenKernNicht() async {
@@ -403,13 +403,13 @@ struct KontoUndAppTests {
         await attrappe.aendern { $0.fehler["konten"] = .Store(reason: "voll") }
         let app = AppModell(quelle: FesteQuelle(attrappe: attrappe))
         await app.starten()
-        #expect(app.startFehler == "Der Speicher auf dem Gerät meldet: voll")
+        #expect(app.startFehler == "Lokaler Speicher: voll")
     }
 
     @Test func leisteRueckgaengig() async {
         let leiste = Leiste(quelle: FesteQuelle(attrappe: attrappe))
         let verschiebung = await attrappe.verschiebung
-        leiste.zeigen(quittung(verschiebung, "archiviert"))
+        leiste.zeigen(quittung(verschiebung, T.threadsArchived))
         await leiste.rueckgaengig()
         #expect(leiste.eintrag == nil)
         #expect(leiste.bestand == 1)

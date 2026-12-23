@@ -8,9 +8,9 @@ enum Modus: String, CaseIterable, Sendable {
 
     var name: String {
         switch self {
-        case .hell: "Hell"
-        case .dunkel: "Dunkel"
-        case .system: "Wie das System"
+        case .hell: T.appearanceLightIos
+        case .dunkel: T.appearanceDarkIos
+        case .system: T.appearanceSystemIos
         }
     }
 

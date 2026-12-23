@@ -60,7 +60,7 @@ final class AssistantSettingsModel {
             accounts = try await kern.konten()
             try await loadConsents(kern)
         } catch {
-            feedback = .failure(alsMeldung(error))
+            feedback = .failure(errorText(error))
         }
         loaded = true
     }
@@ -113,7 +113,7 @@ final class AssistantSettingsModel {
             try await self.quelle.kern().assistentSchluesselSetzen(schluessel: key)
             self.keyStored = true
             self.changingKey = false
-            self.feedback = .good("API-Schlüssel gespeichert.")
+            self.feedback = .good(T.apiKeySaved)
         }
     }
 
@@ -122,7 +122,7 @@ final class AssistantSettingsModel {
             try await self.quelle.kern().assistentSchluesselLoeschen()
             self.keyStored = false
             self.changingKey = false
-            self.feedback = .good("API-Schlüssel entfernt.")
+            self.feedback = .good(T.apiKeyRemoved)
         }
     }
 
@@ -138,7 +138,7 @@ final class AssistantSettingsModel {
             self.ollamaModels = models
             self.modelsFor = checked.address
             if !models.contains(self.ollamaModel) { self.ollamaModel = models.first ?? "" }
-            self.feedback = models.isEmpty ? .failure("Dieses Ollama kennt noch kein Modell.") : nil
+            self.feedback = models.isEmpty ? .failure(T.ollamaHasNoModel) : nil
         }
     }
 
@@ -159,7 +159,7 @@ final class AssistantSettingsModel {
         do {
             try await work()
         } catch {
-            feedback = .failure(alsMeldung(error))
+            feedback = .failure(errorText(error))
         }
     }
 }

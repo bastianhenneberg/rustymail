@@ -28,21 +28,21 @@ struct Zeile: View {
                     Spacer(minLength: 4)
                     if zeile.hasAttachment {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("mit Anhang")
+                            .accessibilityLabel(T.withAttachmentA11y)
                     }
                     if zeile.flagged {
                         Image(systemName: "star.fill").font(.caption).foregroundStyle(farben.stern)
-                            .accessibilityLabel("markiert")
+                            .accessibilityLabel(T.flaggedA11y)
                     }
                     Text(kurzeZeit(zeile.lastMessageAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(zeile.subject.isEmpty ? "(ohne Betreff)" : zeile.subject)
+                Text(zeile.subject.isEmpty ? T.subjectMissing : zeile.subject)
                     .font(.subheadline.weight(zeile.unread ? .semibold : .regular))
                     .lineLimit(1)
                 if let bis = zeile.snoozedUntil {
-                    Label("Schlummert bis \(wannLesbar(bis: Date(millisekunden: bis), jetzt: .now))", systemImage: "alarm")
+                    Label(T.snoozedUntilLabel(wannLesbar(bis: Date(millisekunden: bis), jetzt: .now)), systemImage: "alarm")
                         .font(.caption)
                         .foregroundStyle(farben.warnung)
                 }
@@ -71,7 +71,7 @@ struct Zeile: View {
 func beteiligteLesbar(_ zeile: ThreadSummary, entwurf: Bool) -> String {
     let namen = zeile.participants.joined(separator: ", ")
     if !namen.isEmpty { return namen }
-    return entwurf ? "Entwurf" : "(unbekannt)"
+    return entwurf ? T.draft : T.unknownSender
 }
 
 /// How many messages a conversation holds, own replies from “Gesendet”
@@ -92,7 +92,7 @@ struct MessageCount: View {
             .background(farben.flaeche, in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(farben.linie ?? Color(uiColor: .separator)))
             .fixedSize()
-            .accessibilityLabel("\(count) Nachrichten")
+            .accessibilityLabel(T.messageCount(Int(count)))
             .accessibilityIdentifier("anzahl")
     }
 }

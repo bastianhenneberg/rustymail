@@ -54,7 +54,7 @@ final class EinrichtenModell {
         do {
             entwurf = try RustyMail.entwurf(aus: formular)
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
             return
         }
         laeuft = true
@@ -69,7 +69,7 @@ final class EinrichtenModell {
                 fertig = true
             }
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -94,7 +94,7 @@ final class EinrichtenModell {
                 anbieter: anbieter, umleitung: lauscher.umleitung(anbieter), kontoId: nil
             )
             guard let seite = URL(string: beginn.address) else {
-                anbieterMeldung = "Die Anmeldeseite hat keine gültige Adresse."
+                anbieterMeldung = T.loginPageInvalidAddress
                 return
             }
             let rueckkehr = Task { try await lauscher.warten(beginn) }
@@ -103,7 +103,7 @@ final class EinrichtenModell {
             } catch {
                 lauscher.schliessen()
                 _ = try? await rueckkehr.value
-                if !(error is CancellationError) { anbieterMeldung = alsMeldung(error) }
+                if !(error is CancellationError) { anbieterMeldung = errorText(error) }
                 return
             }
             // Zurück in der App heisst: Der Lauscher hat den Code schon oder
@@ -116,7 +116,7 @@ final class EinrichtenModell {
             _ = try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr.value)
             fertig = true
         } catch {
-            anbieterMeldung = alsMeldung(error)
+            anbieterMeldung = errorText(error)
         }
     }
 }

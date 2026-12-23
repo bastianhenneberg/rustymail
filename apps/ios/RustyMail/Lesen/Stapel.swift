@@ -80,7 +80,7 @@ func bezug(_ nachrichten: [MessageInfo], _ stelle: Int) -> String? {
           let ziel = nachrichten.first(where: { $0.id == auf }),
           stelle == 0 || nachrichten[stelle - 1].id != ziel.id
     else { return nil }
-    return ziel.fromMe ? "auf deine Nachricht" : "auf \(name(ziel.from))"
+    return ziel.fromMe ? T.inReplyToYou : T.inReplyTo(name(ziel.from))
 }
 
 /// Worauf „Antworten“ sich bezieht: die letzte offene Nachricht; sind alle zu, die letzte.

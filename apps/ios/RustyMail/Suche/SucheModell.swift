@@ -81,7 +81,7 @@ final class SucheModell {
                 self.nurLokal = ergebnis.localOnly
                 self.nichtDurchsucht = ergebnis.notSearchedFolders
             } catch {
-                self.meldung = alsMeldung(error)
+                self.meldung = errorText(error)
             }
             self.suchtAufDemServer = false
         }
@@ -99,7 +99,7 @@ final class SucheModell {
             meldung = nil
         } catch {
             sucht = false
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 }

@@ -16,16 +16,16 @@ struct ImageBar: View {
     var body: some View {
         if !bilder.allowed(messageId) {
             bar(blockedText) {
-                Button("Bilder laden") { bilder.erlauben(messageId) }
+                Button(T.loadImages) { bilder.erlauben(messageId) }
                     .accessibilityIdentifier("bilderLaden")
                 if state?.permission == .notAllowed, !sender.isEmpty {
-                    Button("Immer von \(sender) laden") { act { try await bilder.approve(sender) } }
+                    Button(T.alwaysLoadFrom(sender)) { act { try await bilder.approve(sender) } }
                         .accessibilityIdentifier("bilderImmer")
                 }
             }
         } else if state?.permission == .allowed, !bilder.erlaubt.contains(messageId) {
-            bar("Bilder von \(sender) laden automatisch.") {
-                Button("Nicht mehr automatisch laden") { act { try await bilder.revoke(sender) } }
+            bar(T.imagesLoadAutomaticallyFrom(sender)) {
+                Button(T.stopLoadingAutomatically) { act { try await bilder.revoke(sender) } }
                     .accessibilityIdentifier("bilderNichtMehr")
             }
         }
@@ -34,9 +34,9 @@ struct ImageBar: View {
     private var blockedText: String {
         if let failure { return failure }
         if state?.permission == .unverified {
-            return "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt \(sender), aber dein Mailserver konnte das nicht bestätigen."
+            return T.senderUnverifiedImagesOff(sender)
         }
-        return "Bilder gesperrt: Sie verraten dem Absender, wann du liest."
+        return T.imagesBlocked
     }
 
     private func act(_ work: @escaping @MainActor () async throws -> Void) {
@@ -45,7 +45,7 @@ struct ImageBar: View {
                 try await work()
                 failure = nil
             } catch {
-                failure = alsMeldung(error)
+                failure = errorText(error)
             }
         }
     }

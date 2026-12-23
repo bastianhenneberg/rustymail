@@ -43,7 +43,7 @@ struct GespraechBildschirm: View {
         let entries = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Text(betreff.isEmpty ? "(ohne Betreff)" : betreff)
+                Text(betreff.isEmpty ? T.subjectMissing : betreff)
                     .font(.title3.bold())
                     .foregroundStyle(farben.text)
                     .padding(.horizontal, 16)
@@ -100,11 +100,11 @@ struct GespraechBildschirm: View {
             return .handled
         })
         .confirmationDialog(
-            "Verweis öffnen?",
+            T.openLinkQuestion,
             isPresented: Binding(get: { verweis != nil }, set: { if !$0 { verweis = nil } }),
             presenting: verweis
         ) { adresse in
-            Button("Im Browser öffnen") { oeffnen(adresse) }
+            Button(T.openInBrowser) { oeffnen(adresse) }
         } message: { adresse in
             Text(adresse.absoluteString)
         }
@@ -112,7 +112,7 @@ struct GespraechBildschirm: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if summary.available {
-                    Button("Zusammenfassen", systemImage: "sparkles") {
+                    Button(T.summarize, systemImage: "sparkles") {
                         jumpTarget = nil
                         withAnimation { position.scrollTo(edge: .top) }
                         Task { await summary.summarize() }
@@ -120,21 +120,21 @@ struct GespraechBildschirm: View {
                     .disabled(summary.running || modell.nachrichten.isEmpty)
                     .accessibilityIdentifier("zusammenfassen")
                 }
-                Button(modell.markiert ? "Markierung entfernen" : "Markieren", systemImage: modell.markiert ? "star.fill" : "star") {
+                Button(modell.markiert ? T.unflag : T.flag, systemImage: modell.markiert ? "star.fill" : "star") {
                     Task { await modell.markieren() }
                 }
-                Menu("Mehr", systemImage: "ellipsis.circle") {
-                    Button("Als ungelesen markieren", systemImage: "envelope.badge") {
+                Menu(T.more, systemImage: "ellipsis.circle") {
+                    Button(T.markUnread, systemImage: "envelope.badge") {
                         Task { await modell.ungelesen() }
                     }
-                    Menu("Schlummern", systemImage: "alarm") {
+                    Menu(T.snooze, systemImage: "alarm") {
                         SchlummerKnoepfe { bis in
                             Task { await modell.schlummern(bis: bis) }
                         } datumWaehlen: {
                             schlummerTag = true
                         }
                     }
-                    Menu("Verschieben nach", systemImage: "folder") {
+                    Menu(T.moveTo, systemImage: "folder") {
                         ForEach(modell.ordner, id: \.id) { ziel in
                             Button(ziel.label) {
                                 Task { await modell.verschieben(nachOrdnerId: ziel.id) }
@@ -143,7 +143,7 @@ struct GespraechBildschirm: View {
                     }
                     // The core finds the spam folder, by role or by name.
                     if let spam = folderForRole(folders: modell.ordner, role: .spam) {
-                        Button("Als Spam", systemImage: "xmark.bin") {
+                        Button(T.markSpam, systemImage: "xmark.bin") {
                             Task { await modell.verschieben(nachOrdnerId: spam.id) }
                         }
                     }
@@ -151,15 +151,15 @@ struct GespraechBildschirm: View {
                 .accessibilityIdentifier("mehr")
             }
             ToolbarItemGroup(placement: .bottomBar) {
-                Button("Archivieren", systemImage: "archivebox") {
+                Button(T.archive, systemImage: "archivebox") {
                     Task { await modell.archivieren() }
                 }
                 Spacer()
-                Button("Löschen", systemImage: "trash") {
+                Button(T.delete, systemImage: "trash") {
                     Task { await modell.loeschen() }
                 }
                 Spacer()
-                Button("Antworten", systemImage: "arrowshape.turn.up.left") {
+                Button(T.reply, systemImage: "arrowshape.turn.up.left") {
                     // Wie unter Android: Antworten meint die letzte offene Nachricht.
                     if let ziel = antwortziel(modell.nachrichten, modell.stapel) {
                         app.schreiben = .vorlage(kontoId: modell.kontoId, art: .reply, bezugNachrichtId: ziel.id)

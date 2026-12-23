@@ -7,14 +7,14 @@ struct Listenmenue: View {
     let modell: PostfachModell
 
     var body: some View {
-        Menu("Filtern und sortieren", systemImage: symbol) {
+        Menu(T.filterAndSort, systemImage: symbol) {
             // Schalter statt `Picker`: Neben dem zeigt das Menü die Überschriften nicht.
-            Section("Anzeigen") {
+            Section(T.show) {
                 ForEach([ListFilter.all, .unread, .flagged, .withAttachment], id: \.self) { filter in
                     Toggle(filterName(filter), isOn: gewaehlt(filter))
                 }
             }
-            Section("Sortieren (dieser Ordner)") {
+            Section(T.sortThisFolder) {
                 ForEach([RustyMailKern.SortOrder.newestFirst, .oldestFirst, .sender], id: \.self) { sortierung in
                     Toggle(sortierungName(sortierung), isOn: gewaehlt(sortierung))
                 }

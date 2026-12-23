@@ -157,16 +157,16 @@ final class GespraechModell {
     func schlummern(bis: Int64) async {
         let wann = wannLesbar(bis: Date(millisekunden: bis), jetzt: .now)
         await umziehen { kern, ordnerId, threadId in
-            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: [threadId], bis: bis), "schlummert bis \(wann)")
+            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: [threadId], bis: bis)) { T.threadsSnoozedUntil($0, wann) }
         }
     }
 
     func verschieben(nachOrdnerId: String) async {
-        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? "anderswo"
+        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? T.somewhereElse
         await umziehen { kern, ordnerId, threadId in
             quittung(
                 try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: [threadId], nachOrdnerId: nachOrdnerId),
-                "verschoben nach \(name)"
+                { T.threadsMovedTo($0, name) }
             )
         }
     }
@@ -192,7 +192,7 @@ final class GespraechModell {
         do {
             try await arbeit()
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
             laedt = false
         }
     }

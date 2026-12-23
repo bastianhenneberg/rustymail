@@ -15,7 +15,7 @@ const ANDROID_LIVE: bool = false;
 
 /// Whether `Localizable.xcstrings` and `T.swift` are generated into the iOS
 /// app. Off until the iOS step (I4) adds them to the project.
-const IOS_LIVE: bool = false;
+const IOS_LIVE: bool = true;
 
 /// Fewer entries than this means the reader has broken, not that the texts
 /// are gone (an empty source would make every check here pass). Raised with

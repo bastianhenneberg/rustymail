@@ -68,10 +68,10 @@ final class Schreibflaeche: UITextView {
 
     override var keyCommands: [UIKeyCommand]? {
         [
-            UIKeyCommand(title: "Fett", action: #selector(fettTaste), input: "b", modifierFlags: .command),
-            UIKeyCommand(title: "Kursiv", action: #selector(kursivTaste), input: "i", modifierFlags: .command),
-            UIKeyCommand(title: "Unterstrichen", action: #selector(unterstrichenTaste), input: "u", modifierFlags: .command),
-            UIKeyCommand(title: "Link", action: #selector(verweisTaste), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: T.bold, action: #selector(fettTaste), input: "b", modifierFlags: .command),
+            UIKeyCommand(title: T.italic, action: #selector(kursivTaste), input: "i", modifierFlags: .command),
+            UIKeyCommand(title: T.underlined, action: #selector(unterstrichenTaste), input: "u", modifierFlags: .command),
+            UIKeyCommand(title: T.link, action: #selector(verweisTaste), input: "k", modifierFlags: .command),
         ]
     }
 

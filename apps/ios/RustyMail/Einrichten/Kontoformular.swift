@@ -37,7 +37,7 @@ func vorbelegen(vorher: Kontoformular, nachher: Kontoformular) -> Kontoformular 
     // Nur was von hier stammt, zieht mit: leer oder genau die alte Vorbelegung.
     func mitziehen(_ feld: String, _ vorsilbe: String) -> String {
         if feld.isEmpty || (!alt.isEmpty && feld == "\(vorsilbe).\(alt)") {
-            return neu.isEmpty ? "" : "\(vorsilbe).\(neu)"
+            return neu.isEmpty ? "" : "\(vorsilbe).\(neu)" // i18n: keep — a host name, "neu" is a variable
         }
         return feld
     }
@@ -136,9 +136,9 @@ private func vorgabeport(_ protokoll: MailProtocol) -> Int {
 private func verbindung(_ formular: Kontoformular, anmeldeart: AuthMethod) throws -> ConnectionSettings {
     let jmap = formular.protokoll == .jmap
     let benutzer = formular.benutzer.trimmingCharacters(in: .whitespaces)
-    let lesePort = try port(formular.imapPort, jmap ? "Server" : "Posteingang")
+    let lesePort = try port(formular.imapPort, jmap ? T.server : T.incoming)
     var sendePort: UInt16?
-    if !jmap { sendePort = try port(formular.smtpPort, "Postausgang") }
+    if !jmap { sendePort = try port(formular.smtpPort, T.outgoing) }
     return ConnectionSettings(
         host: formular.imapHost.trimmingCharacters(in: .whitespaces),
         port: lesePort,
@@ -155,15 +155,15 @@ private func verbindung(_ formular: Kontoformular, anmeldeart: AuthMethod) throw
 
 /// Was fehlt, damit es ein Entwurf wird — `nil`, wenn nichts.
 private func mangel(_ formular: Kontoformular, passwortNoetig: Bool) -> String? {
-    if !formular.adresse.contains("@") { return "Die Adresse braucht ein @." }
-    if passwortNoetig, formular.passwort.isEmpty { return "Ohne Passwort geht es nicht." }
-    if formular.imapHost.trimmingCharacters(in: .whitespaces).isEmpty { return "Ohne Server geht es nicht." }
+    if !formular.adresse.contains("@") { return T.addressNeedsAt }
+    if passwortNoetig, formular.passwort.isEmpty { return T.needsPassword }
+    if formular.imapHost.trimmingCharacters(in: .whitespaces).isEmpty { return T.needsServer }
     return nil
 }
 
 private func port(_ text: String, _ wofuer: String) throws -> UInt16 {
     guard let zahl = UInt16(text.trimmingCharacters(in: .whitespaces)), zahl > 0 else {
-        throw CoreError.InvalidInput(reason: "Der Port für den \(wofuer) ist keine Zahl zwischen 1 und 65535.")
+        throw CoreError.InvalidInput(reason: T.portNotANumber(wofuer))
     }
     return zahl
 }

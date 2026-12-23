@@ -21,13 +21,13 @@ struct EinrichtenBildschirm: View {
                     if let anbieter = modell.imBrowser {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Anmeldung bei \(name(anbieter)) im Browser …")
+                            Text(T.signingInWithInBrowser(name(anbieter)))
                         }
                         .accessibilityIdentifier("imBrowser")
                     } else {
                         HStack {
                             ForEach([Provider.google, .microsoft], id: \.self) { anbieter in
-                                Button("Mit \(name(anbieter))") {
+                                Button(T.withProvider(name(anbieter))) {
                                     Task { await modell.mitAnbieter(anbieter, browser: anmeldeseiteZeigen) }
                                 }
                                 .buttonStyle(.bordered)
@@ -43,36 +43,36 @@ struct EinrichtenBildschirm: View {
                             .accessibilityIdentifier("anbieterMeldung")
                     }
                 } footer: {
-                    Text("Oder mit Server und Passwort:")
+                    Text(T.orWithServerAndPassword)
                 }
 
-                Section("Konto") {
-                    Picker("Protokoll", selection: Binding(get: { modell.formular.protokoll }, set: { modell.protokollWaehlen($0) })) {
-                        Text("IMAP").tag(MailProtocol.imap)
-                        Text("JMAP").tag(MailProtocol.jmap)
+                Section(T.account) {
+                    Picker(T.protocol, selection: Binding(get: { modell.formular.protokoll }, set: { modell.protokollWaehlen($0) })) {
+                        Text("IMAP").tag(MailProtocol.imap) // i18n: keep — protocol name
+                        Text("JMAP").tag(MailProtocol.jmap) // i18n: keep — protocol name
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("protokoll")
-                    feld("Adresse", \.adresse, art: .emailAddress, kennung: "adresse")
-                    feld("Name (optional)", \.absendername, kennung: "absendername")
-                    SecureField("Passwort", text: bindung(\.passwort))
+                    feld(T.address, \.adresse, art: .emailAddress, kennung: "adresse")
+                    feld(T.nameOptional, \.absendername, kennung: "absendername")
+                    SecureField(T.password, text: bindung(\.passwort))
                         .textContentType(.password)
                         .accessibilityIdentifier("passwort")
-                    feld("Benutzer (leer: die Adresse)", \.benutzer, kennung: "benutzer")
+                    feld(T.userEmptyIsAddress, \.benutzer, kennung: "benutzer")
                 }
 
                 let jmap = modell.formular.protokoll == .jmap
-                Section(jmap ? "Server" : "Posteingang (IMAP)") {
-                    feld(jmap ? "Server" : "Server, z. B. imap.example.org", \.imapHost, art: .URL, kennung: "imapHost")
-                    feld("Port", \.imapPort, art: .numberPad, kennung: "imapPort")
+                Section(jmap ? T.server : T.incomingImap) {
+                    feld(jmap ? T.server : T.serverExampleImap, \.imapHost, art: .URL, kennung: "imapHost")
+                    feld(T.port, \.imapPort, art: .numberPad, kennung: "imapPort")
                     if !jmap {
-                        Toggle("STARTTLS statt TLS", isOn: Binding(get: { modell.formular.starttls }, set: { modell.starttlsWaehlen($0) }))
+                        Toggle(T.starttlsInsteadOfTls, isOn: Binding(get: { modell.formular.starttls }, set: { modell.starttlsWaehlen($0) }))
                     }
                 }
                 if !jmap {
-                    Section("Postausgang (SMTP)") {
-                        feld("Server, z. B. smtp.example.org", \.smtpHost, art: .URL, kennung: "smtpHost")
-                        feld("Port", \.smtpPort, art: .numberPad, kennung: "smtpPort")
+                    Section(T.outgoingSmtp) {
+                        feld(T.serverExampleSmtp, \.smtpHost, art: .URL, kennung: "smtpHost")
+                        feld(T.port, \.smtpPort, art: .numberPad, kennung: "smtpPort")
                     }
                 }
 
@@ -83,7 +83,7 @@ struct EinrichtenBildschirm: View {
                         Task { await modell.anlegen() }
                     } label: {
                         HStack {
-                            Text(modell.laeuft ? "Prüfe die Verbindung …" : "Konto anlegen")
+                            Text(modell.laeuft ? T.checkingConnection : T.createAccount)
                             if modell.laeuft {
                                 Spacer()
                                 ProgressView()
@@ -104,7 +104,7 @@ struct EinrichtenBildschirm: View {
             .listRowSeparatorTint(farben.linie)
         }
         .schemagrund(farben.formgrund)
-        .navigationTitle("Konto einrichten")
+        .navigationTitle(T.setUpAccount)
         .onChange(of: modell.fertig) { _, ist in
             if ist { fertig() }
         }

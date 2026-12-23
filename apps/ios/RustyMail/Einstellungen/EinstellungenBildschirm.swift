@@ -13,7 +13,7 @@ struct EinstellungenBildschirm: View {
     var body: some View {
         Form {
             Group {
-                Section("Konten") {
+                Section(T.accounts) {
                     ForEach(konten, id: \.id) { konto in
                         Button {
                             app.oeffnen(.konto(kontoId: konto.id))
@@ -27,10 +27,10 @@ struct EinstellungenBildschirm: View {
                         }
                         .foregroundStyle(.primary)
                     }
-                    Button("Konto hinzufügen", systemImage: "plus") { app.oeffnen(.einrichten) }
+                    Button(T.addAccount, systemImage: "plus") { app.oeffnen(.einrichten) }
                 }
-                Section("Darstellung") {
-                    Picker("Darstellung", selection: Binding(get: { umgebung.darstellung.modus }, set: { umgebung.darstellung.setzen($0) })) {
+                Section(T.appearance) {
+                    Picker(T.appearance, selection: Binding(get: { umgebung.darstellung.modus }, set: { umgebung.darstellung.setzen($0) })) {
                         ForEach(Modus.allCases, id: \.self) { modus in
                             Text(modus.name).tag(modus)
                         }
@@ -39,8 +39,8 @@ struct EinstellungenBildschirm: View {
                     .labelsHidden()
                     .accessibilityIdentifier("darstellung")
                 }
-                Section("Farbschema") {
-                    Picker("Farbschema", selection: Binding(get: { umgebung.darstellung.schema }, set: { umgebung.darstellung.setzen($0) })) {
+                Section(T.colorScheme) {
+                    Picker(T.colorScheme, selection: Binding(get: { umgebung.darstellung.schema }, set: { umgebung.darstellung.setzen($0) })) {
                         ForEach(Farbschema.allCases, id: \.self) { schema in
                             Text(schema.name).tag(schema)
                         }
@@ -50,13 +50,13 @@ struct EinstellungenBildschirm: View {
                     .accessibilityIdentifier("farbschema")
                 }
                 Section {
-                    Picker("Gespräch", selection: Binding(get: { umgebung.reading.order }, set: { umgebung.reading.set($0) })) {
+                    Picker(T.conversationOrder, selection: Binding(get: { umgebung.reading.order }, set: { umgebung.reading.set($0) })) {
                         ForEach(TimeOrder.allCases, id: \.self) { order in
                             Text(order.name).tag(order)
                         }
                     }
                     .accessibilityIdentifier("reihenfolge")
-                    Picker("Mailschrift", selection: Binding(get: { umgebung.reading.font }, set: { umgebung.reading.set($0) })) {
+                    Picker(T.mailFontShort, selection: Binding(get: { umgebung.reading.font }, set: { umgebung.reading.set($0) })) {
                         ForEach(GenericFamily.allCases, id: \.self) { family in
                             Text(family.name).tag(family)
                         }
@@ -65,22 +65,22 @@ struct EinstellungenBildschirm: View {
                     Button {
                         app.oeffnen(.imageApprovals)
                     } label: {
-                        LabeledContent("Bilder automatisch laden") {
+                        LabeledContent(T.loadImagesAutomatically) {
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                     }
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("bilderfreigaben")
                 } header: {
-                    Text("Lesen")
+                    Text(T.reading)
                 } footer: {
-                    Text("Gilt für alle Konten auf diesem Gerät. Die Mailschrift gilt für Mails, die selbst keine Schrift festlegen.")
+                    Text(T.readingSettingsExplained)
                 }
                 Section {
                     Button {
                         app.oeffnen(.assistant)
                     } label: {
-                        LabeledContent("Assistent") {
+                        LabeledContent(T.assistant) {
                             HStack(spacing: 6) {
                                 Text(assistantSource.map { SourceChoice($0).name } ?? "")
                                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -90,14 +90,14 @@ struct EinstellungenBildschirm: View {
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("assistent")
                 } footer: {
-                    Text("Fasst ein Gespräch auf Knopfdruck zusammen. Ein Vorschlag, nie mehr: Er sendet und verschiebt nichts.")
+                    Text(T.assistantExplained)
                 }
             }
             .schemazeile(farben.formzeile)
             .listRowSeparatorTint(farben.linie)
         }
         .schemagrund(farben.formgrund)
-        .navigationTitle("Einstellungen")
+        .navigationTitle(T.settings)
         .task {
             // Bei jedem Erscheinen neu: zurück aus einem Konto, das sich geändert hat.
             if let neu = try? await umgebung.quelle.kern().konten() { konten = neu }

@@ -3,9 +3,15 @@ import Foundation
 // Zeitangaben wie auf Android und dem Desktop. Das Datum formatiert jede
 // Oberfläche selbst; der Kern liefert Unix-Millisekunden.
 
+/// The locale of the language the app's texts are in, for dates and numbers.
+/// Not the system's: on a French iPhone the app speaks German or English, and
+/// its dates must not say „lundi“ next to German buttons. The patterns come
+/// from the String Catalog as well (`T.dateListThisYear` …).
+var appLocale: Locale { Locale(identifier: T.localeIdentifier) }
+
 private func format(_ muster: String, _ datum: Date, _ zone: TimeZone) -> String {
     let formatierer = DateFormatter()
-    formatierer.locale = Locale(identifier: "de_DE")
+    formatierer.locale = appLocale
     formatierer.timeZone = zone
     formatierer.dateFormat = muster
     return formatierer.string(from: datum)
@@ -14,7 +20,7 @@ private func format(_ muster: String, _ datum: Date, _ zone: TimeZone) -> String
 private func deutscherKalender(_ zone: TimeZone) -> Calendar {
     var kalender = Calendar(identifier: .gregorian)
     kalender.timeZone = zone
-    kalender.locale = Locale(identifier: "de_DE")
+    kalender.locale = appLocale
     // Die Woche beginnt am Montag — „nächste Woche“ ist der nächste Montag.
     kalender.firstWeekday = 2
     return kalender
@@ -26,19 +32,19 @@ func kurzeZeit(_ ms: Int64, jetzt: Date = .now, zone: TimeZone = .current) -> St
     let kalender = deutscherKalender(zone)
     if kalender.isDate(dann, inSameDayAs: jetzt) { return format("HH:mm", dann, zone) }
     if kalender.component(.year, from: dann) == kalender.component(.year, from: jetzt) {
-        return format("d. MMM", dann, zone)
+        return format(T.dateListThisYear, dann, zone)
     }
-    return format("dd.MM.yy", dann, zone)
+    return format(T.dateListOtherYear, dann, zone)
 }
 
 /// Über einer Nachricht: „15. Dezember 2026, 14:03".
 func langeZeit(_ ms: Int64, zone: TimeZone = .current) -> String {
-    format("d. MMMM yyyy, HH:mm", Date(millisekunden: ms), zone)
+    format(T.dateLong, Date(millisekunden: ms), zone)
 }
 
 /// In der Zeile über einem Zitat: „15.12.2026 um 14:03", wie auf dem Desktop.
 func zitatZeit(_ ms: Int64, zone: TimeZone = .current) -> String {
-    format("dd.MM.yyyy 'um' HH:mm", Date(millisekunden: ms), zone)
+    format(T.dateQuote, Date(millisekunden: ms), zone)
 }
 
 /// „18:00", „morgen 08:00" oder „Mo 21.12. 08:00".
@@ -47,11 +53,11 @@ func wannLesbar(bis: Date, jetzt: Date, zone: TimeZone = .current) -> String {
     let uhr = format("HH:mm", bis, zone)
     if kalender.isDate(bis, inSameDayAs: jetzt) { return uhr }
     if let morgen = kalender.date(byAdding: .day, value: 1, to: jetzt), kalender.isDate(bis, inSameDayAs: morgen) {
-        return "morgen \(uhr)"
+        return T.tomorrowAt(uhr)
     }
     // Der Wochentag in zwei Buchstaben ohne Punkt, wie auf dem Desktop („Mo 21.12.").
-    let wochentage = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"]
-    return wochentage[kalender.component(.weekday, from: bis) - 1] + " " + format("dd.MM. HH:mm", bis, zone)
+    let wochentage = [T.weekdaySun, T.weekdayMon, T.weekdayTue, T.weekdayWed, T.weekdayThu, T.weekdayFri, T.weekdaySat]
+    return T.weekdayAndDate(wochentage[kalender.component(.weekday, from: bis) - 1], format(T.dateDayMonthTime, bis, zone))
 }
 
 /// Eine Weckzeit zur Auswahl: „Morgen früh · morgen 08:00".
@@ -81,10 +87,10 @@ func vorschlaege(jetzt: Date, zone: TimeZone = .current) -> [Vorschlag] {
             liste.append(Vorschlag(name: name, wann: wannLesbar(bis: bis, jetzt: jetzt, zone: zone), bis: ms))
         }
     }
-    if kalender.component(.hour, from: jetzt) < abendBis { dazu("Heute Abend", heute, abend) }
-    if let morgen = kalender.date(byAdding: .day, value: 1, to: heute) { dazu("Morgen früh", morgen, frueh) }
+    if kalender.component(.hour, from: jetzt) < abendBis { dazu(T.thisEvening, heute, abend) }
+    if let morgen = kalender.date(byAdding: .day, value: 1, to: heute) { dazu(T.tomorrowMorning, morgen, frueh) }
     if let montag = kalender.nextDate(after: heute, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime) {
-        dazu("Nächste Woche", montag, frueh)
+        dazu(T.nextWeek, montag, frueh)
     }
     return liste
 }
@@ -94,4 +100,9 @@ func amTagFrueh(_ tag: Date, zone: TimeZone = .current) -> Int64 {
     let kalender = deutscherKalender(zone)
     let beginn = kalender.startOfDay(for: tag)
     return (kalender.date(bySettingHour: frueh, minute: 0, second: 0, of: beginn) ?? beginn).millisekunden
+}
+
+/// A file size like „1,5 MB“, with the decimal mark of the app's language.
+func dateigroesse(_ bytes: UInt64) -> String {
+    Int64(clamping: bytes).formatted(.byteCount(style: .file).locale(appLocale))
 }

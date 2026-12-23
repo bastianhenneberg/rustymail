@@ -16,15 +16,15 @@ struct Faltleiste: View {
             // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
             if let zeile = faltung.signatureLine, faltung.withoutSignature != nil, !verlaufOffen {
                 Hinweiszeile(
-                    text: "Signatur wie zuvor: \(zeile)",
-                    knopf: signaturOffen ? "Signatur kürzen" : "Ganze Signatur",
+                    text: T.signatureAsBefore(zeile),
+                    knopf: signaturOffen ? T.shortenSignature : T.wholeSignature,
                     kennung: "signaturUmklappen"
                 ) { umklappen { $0.signaturOffen.umschalten(nachricht.id) } }
             }
             if faltung.withoutQuote != nil {
                 Hinweiszeile(
                     text: verlaufstext(Int(faltung.quotedCount), offen: verlaufOffen),
-                    knopf: verlaufOffen ? "Verlauf ausblenden" : "Verlauf zeigen",
+                    knopf: verlaufOffen ? T.hideHistory : T.showHistory,
                     kennung: "verlaufUmklappen"
                 ) { umklappen { $0.verlaufOffen.umschalten(nachricht.id) } }
             }
@@ -33,8 +33,6 @@ struct Faltleiste: View {
 }
 
 func verlaufstext(_ zitierte: Int, offen: Bool) -> String {
-    if offen { return "Verlauf eingeblendet" }
-    return zitierte == 1
-        ? "1 zitierte Nachricht ausgeblendet, sie steht im Gespräch"
-        : "\(zitierte) zitierte Nachrichten ausgeblendet, alle stehen im Gespräch"
+    if offen { return T.historyShown }
+    return T.quotedHidden(zitierte)
 }

@@ -46,7 +46,7 @@ struct SchreibenBildschirm: View {
                 } else if modell.meldung == nil {
                     ProgressView()
                 } else {
-                    ContentUnavailableView("Schreiben geht gerade nicht", systemImage: "exclamationmark.triangle")
+                    ContentUnavailableView(T.composeUnavailable, systemImage: "exclamationmark.triangle")
                 }
             }
             .background(farben.grund ?? .clear)
@@ -56,9 +56,9 @@ struct SchreibenBildschirm: View {
                     NavigationStack {
                         SignaturAnsicht(signatur: signatur)
                             .padding()
-                            .navigationTitle("Signatur")
+                            .navigationTitle(T.signature)
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar { Button("Fertig") { signaturZeigen = false } }
+                            .toolbar { Button(T.done) { signaturZeigen = false } }
                     }
                     .presentationDetents([.medium])
                 }
@@ -67,27 +67,27 @@ struct SchreibenBildschirm: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Schließen") { schliessen() }
+                    Button(T.close) { schliessen() }
                         .accessibilityIdentifier("schliessen")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Anhängen", systemImage: "paperclip") { choosingFiles = true }
+                    Button(T.attach, systemImage: "paperclip") { choosingFiles = true }
                         .disabled(modell.inhalt == nil || modell.attaching)
                         .accessibilityIdentifier("anhaengen")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu("Mehr", systemImage: "ellipsis.circle") {
-                        Picker("Schreibweise", selection: Binding(
+                    Menu(T.more, systemImage: "ellipsis.circle") {
+                        Picker(T.writingMode, selection: Binding(
                             get: { modell.formatiert },
                             set: { neu in
                                 if neu { modell.schreibweiseWechseln(formatiert: true) } else { nurTextFragen = true }
                             }
                         )) {
-                            Label("Formatiert", systemImage: "textformat").tag(true)
-                            Label("Nur Text", systemImage: "text.alignleft").tag(false)
+                            Label(T.formatted, systemImage: "textformat").tag(true)
+                            Label(T.plainText, systemImage: "text.alignleft").tag(false)
                         }
                         .disabled(modell.inhalt == nil)
-                        Button("Verwerfen", systemImage: "trash", role: .destructive) { verwerfenFragen = true }
+                        Button(T.discard, systemImage: "trash", role: .destructive) { verwerfenFragen = true }
                     }
                     .accessibilityIdentifier("mehr")
                 }
@@ -126,26 +126,25 @@ struct SchreibenBildschirm: View {
             .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 switch result {
                 case let .success(files): Task { await modell.attach(files) }
-                case let .failure(error): modell.meldung = alsMeldung(error)
+                case let .failure(error): modell.meldung = errorText(error)
                 }
             }
-            .confirmationDialog("Als reinen Text schreiben?", isPresented: $nurTextFragen, titleVisibility: .visible) {
-                Button("Nur Text") { modell.schreibweiseWechseln(formatiert: false) }
+            .confirmationDialog(T.writePlainQuestion, isPresented: $nurTextFragen, titleVisibility: .visible) {
+                Button(T.plainText) { modell.schreibweiseWechseln(formatiert: false) }
             } message: {
-                Text("Fett, Listen, Links und Bilder gehen dabei verloren; Listen werden zu „- “, Links zu „Text <Adresse>“.")
+                Text(T.plainTextLoses)
             }
-            .confirmationDialog("Entwurf verwerfen?", isPresented: $verwerfenFragen) {
-                Button("Verwerfen", role: .destructive) { Task { await modell.verwerfen() } }
+            .confirmationDialog(T.draftDiscardQuestion, isPresented: $verwerfenFragen) {
+                Button(T.discard, role: .destructive) { Task { await modell.verwerfen() } }
             }
             .alert(
-                "Ist die Mail angekommen?",
+                T.didTheMailArrive,
                 isPresented: Binding(get: { modell.versandUnklarSeit != nil }, set: { _ in })
             ) {
-                Button("Ja, sie ist gesendet") { Task { await modell.versandKlaeren(gesendet: true) } }
-                Button("Nein, noch einmal senden") { Task { await modell.versandKlaeren(gesendet: false) } }
+                Button(T.yesItWasSent) { Task { await modell.versandKlaeren(gesendet: true) } }
+                Button(T.noSendAgain) { Task { await modell.versandKlaeren(gesendet: false) } }
             } message: {
-                Text("Beim letzten Versuch brach der Versand ab, und ob die Mail draussen ist, ist unklar. "
-                    + "In „Gesendet“ lag sie nicht.")
+                Text(T.sendingBrokeOffUnclear)
             }
         }
         .interactiveDismissDisabled(modell.laeuft)
@@ -164,9 +163,9 @@ struct SchreibenBildschirm: View {
 
     private var titel: String {
         switch modell.inhalt?.kind {
-        case .reply?, .replyAll?: "Antworten"
-        case .forward?: "Weiterleiten"
-        default: modell.fortgesetzt ? "Entwurf" : "Neue Nachricht"
+        case .reply?, .replyAll?: T.reply
+        case .forward?: T.forward
+        default: modell.fortgesetzt ? T.draft : T.newMessage
         }
     }
 
@@ -181,17 +180,17 @@ struct SchreibenBildschirm: View {
     /// einem kleinen Telefon bleibt sonst über der Tastatur kaum Platz zum Schreiben.
     @ViewBuilder
     private func kopf(_ inhalt: DraftContent) -> some View {
-        feld("An", \.to, kennung: "an")
+        feld(T.toField, \.to, kennung: "an")
         Divider().padding(.leading)
         if kopienOffen || !inhalt.cc.isEmpty || !inhalt.bcc.isEmpty {
-            feld("Kopie", \.cc, kennung: "kopie")
+            feld(T.cc, \.cc, kennung: "kopie")
             Divider().padding(.leading)
-            feld("Blindkopie", \.bcc, kennung: "blindkopie")
+            feld(T.bcc, \.bcc, kennung: "blindkopie")
         } else {
             Button {
                 kopienOffen = true
             } label: {
-                Text("Kopie, Blindkopie")
+                Text(T.ccAndBcc)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
@@ -201,7 +200,7 @@ struct SchreibenBildschirm: View {
         }
         Divider().padding(.leading)
         HStack {
-            TextField("Betreff", text: bindung(\.subject))
+            TextField(T.subject, text: bindung(\.subject))
                 .accessibilityIdentifier("betreffFeld")
         }
         .padding(.horizontal)
@@ -215,9 +214,9 @@ struct SchreibenBildschirm: View {
         if modell.htmlSignatur != nil {
             Divider().padding(.leading)
             HStack {
-                Toggle("Signatur anhängen", isOn: Binding(get: { modell.inhalt?.withSignature ?? false }, set: { modell.signaturMitsenden($0) }))
+                Toggle(T.attachSignature, isOn: Binding(get: { modell.inhalt?.withSignature ?? false }, set: { modell.signaturMitsenden($0) }))
                     .accessibilityIdentifier("signaturMitsenden")
-                Button("Ansehen") { signaturZeigen = true }
+                Button(T.viewSignature) { signaturZeigen = true }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("signaturAnsehen")
             }
@@ -261,7 +260,7 @@ private struct Sendeknopf: View {
     }
 
     private var knopf: some View {
-        Button("Senden", systemImage: "paperplane.fill", action: senden)
+        Button(T.send, systemImage: "paperplane.fill", action: senden)
     }
 }
 
@@ -280,9 +279,9 @@ private struct DraftAttachments: View {
                     HStack(spacing: 6) {
                         Image(systemName: "paperclip").foregroundStyle(.secondary)
                         Text(attachment.fileName).lineLimit(1).truncationMode(.middle)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
+                        Text(dateigroesse(attachment.size))
                             .foregroundStyle(.secondary)
-                        Button("\(attachment.fileName) entfernen", systemImage: "xmark.circle.fill") { remove(attachment.id) }
+                        Button(T.removeItem(attachment.fileName), systemImage: "xmark.circle.fill") { remove(attachment.id) }
                             .labelStyle(.iconOnly)
                             .foregroundStyle(.secondary)
                             .buttonStyle(.borderless)

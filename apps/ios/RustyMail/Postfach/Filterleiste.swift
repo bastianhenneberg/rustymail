@@ -32,7 +32,7 @@ struct Filterleiste: View {
 
     @ViewBuilder private func hinweis(_ stand: Listenende) -> some View {
         if stand == .knopf {
-            Text("Nur Mails auf diesem Gerät.")
+            Text(T.onlyMailsOnDevice)
                 .font(.footnote)
                 .foregroundStyle(farben.gedaempft)
         }
@@ -41,13 +41,13 @@ struct Filterleiste: View {
 
     @ViewBuilder private var chips: some View {
         if modell.filter != .all {
-            Listenchip(text: filterName(modell.filter), wirkung: "Filter aufheben") {
+            Listenchip(text: filterName(modell.filter), wirkung: T.clearFilter) {
                 Task { await modell.filtern(.all) }
             }
             .accessibilityIdentifier("filterChip")
         }
         if modell.sortierung != .newestFirst {
-            Listenchip(text: sortierungName(modell.sortierung), wirkung: "Wieder neueste zuerst") {
+            Listenchip(text: sortierungName(modell.sortierung), wirkung: T.backToNewestFirst) {
                 Task { await modell.sortieren(.newestFirst) }
             }
             .accessibilityIdentifier("sortierChip")

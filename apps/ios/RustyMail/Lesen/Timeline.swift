@@ -16,8 +16,8 @@ enum TimeOrder: String, CaseIterable, Sendable {
 
     var name: String {
         switch self {
-        case .oldestFirst: "Älteste zuerst"
-        case .newestFirst: "Neueste zuerst"
+        case .oldestFirst: T.sortOldestFirst
+        case .newestFirst: T.sortNewestFirst
         }
     }
 }
@@ -97,22 +97,22 @@ func scrollTarget(_ messages: [MessageInfo], _ entries: [TimelineEntry]) -> Stri
 /// “Heute”, “Gestern”, “Montag, 21. Dezember”; in another year with the year.
 func dayName(_ ms: Int64, now: Date = .now, calendar: Calendar = .current) -> String {
     let date = Date(millisekunden: ms)
-    if calendar.isDate(date, inSameDayAs: now) { return "Heute" }
+    if calendar.isDate(date, inSameDayAs: now) { return T.today }
     if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-        return "Gestern"
+        return T.yesterday
     }
     let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "de_DE")
+    formatter.locale = appLocale
     formatter.timeZone = calendar.timeZone
     let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-    formatter.dateFormat = sameYear ? "EEEE, d. MMMM" : "EEEE, d. MMMM yyyy"
+    formatter.dateFormat = sameYear ? T.dateDayHeading : T.dateDayHeadingYear
     return formatter.string(from: date)
 }
 
 /// Only the time — the date stands in the day row above.
 func timeOfDay(_ ms: Int64, zone: TimeZone = .current) -> String {
     let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "de_DE")
+    formatter.locale = appLocale
     formatter.timeZone = zone
     formatter.dateFormat = "HH:mm"
     return formatter.string(from: Date(millisekunden: ms))

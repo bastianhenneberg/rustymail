@@ -11,7 +11,7 @@ struct SchlummerKnoepfe: View {
             Button("\(vorschlag.name) · \(vorschlag.wann)") { waehlen(vorschlag.bis) }
         }
         Divider()
-        Button("Datum wählen …", systemImage: "calendar", action: datumWaehlen)
+        Button(T.chooseDate, systemImage: "calendar", action: datumWaehlen)
     }
 }
 
@@ -23,17 +23,17 @@ struct SchlummerBlatt: View {
 
     var body: some View {
         NavigationStack {
-            DatePicker("Tag", selection: $tag, in: Date.now..., displayedComponents: .date)
+            DatePicker(T.day, selection: $tag, in: Date.now..., displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .padding()
-                .navigationTitle("Schlummern bis")
+                .navigationTitle(T.snoozeUntil)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Abbrechen") { schliessen() }
+                        Button(T.cancel) { schliessen() }
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Schlummern") {
+                        Button(T.snooze) {
                             schliessen()
                             waehlen(amTagFrueh(tag))
                         }

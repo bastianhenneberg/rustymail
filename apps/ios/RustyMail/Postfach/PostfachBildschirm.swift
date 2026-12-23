@@ -57,7 +57,7 @@ struct PostfachBildschirm: View {
                 .listRowSeparatorTint(farben.linie)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     if !modell.istEntwuerfe {
-                        Button("Archivieren", systemImage: "archivebox") {
+                        Button(T.archive, systemImage: "archivebox") {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
                         .tint(farben.archivieren)
@@ -66,11 +66,11 @@ struct PostfachBildschirm: View {
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     if modell.istEntwuerfe {
-                        Button("Verwerfen", systemImage: "trash", role: .destructive) {
+                        Button(T.discard, systemImage: "trash", role: .destructive) {
                             Task { await modell.entwuerfeVerwerfen([zeile.threadId]) }
                         }
                     } else {
-                        Button("Löschen", systemImage: "trash", role: .destructive) {
+                        Button(T.delete, systemImage: "trash", role: .destructive) {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .papierkorb) }
                         }
                         flagButton(zeile)
@@ -79,33 +79,33 @@ struct PostfachBildschirm: View {
                 .contextMenu {
                     if !modell.istEntwuerfe {
                         Section {
-                            replyButton("Antworten", "arrowshape.turn.up.left", .reply, zeile)
-                            replyButton("Allen antworten", "arrowshape.turn.up.left.2", .replyAll, zeile)
-                            replyButton("Weiterleiten", "arrowshape.turn.up.right", .forward, zeile)
+                            replyButton(T.reply, "arrowshape.turn.up.left", .reply, zeile)
+                            replyButton(T.replyAll, "arrowshape.turn.up.left.2", .replyAll, zeile)
+                            replyButton(T.forward, "arrowshape.turn.up.right", .forward, zeile)
                         }
                         Section {
                             readButton(zeile)
                             flagButton(zeile)
                         }
-                        Menu("Schlummern", systemImage: "alarm") {
+                        Menu(T.snooze, systemImage: "alarm") {
                             SchlummerKnoepfe { bis in
                                 Task { await modell.schlummern([zeile.threadId], bis: bis) }
                             } datumWaehlen: {
                                 schlummerTagFuer = [zeile.threadId]
                             }
                         }
-                        Menu("Verschieben nach", systemImage: "folder") {
+                        Menu(T.moveTo, systemImage: "folder") {
                             ForEach(verschiebeziele, id: \.id) { ziel in
                                 Button(ziel.label) {
                                     Task { await modell.verschieben([zeile.threadId], nachOrdnerId: ziel.id) }
                                 }
                             }
                         }
-                        Button("Archivieren", systemImage: "archivebox") {
+                        Button(T.archive, systemImage: "archivebox") {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
                         if let spam = modell.spamFolder {
-                            Button("Als Spam", systemImage: "xmark.bin") {
+                            Button(T.markSpam, systemImage: "xmark.bin") {
                                 Task { await modell.verschieben([zeile.threadId], nachOrdnerId: spam.id) }
                             }
                         }
@@ -132,44 +132,44 @@ struct PostfachBildschirm: View {
             }
         }
         .refreshable { await modell.aktualisieren() }
-        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.label ?? "Postfach"))
+        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.label ?? T.mailboxTitle))
         // Der grosse Titel läge unter der Filterleiste.
         .navigationBarTitleDisplayMode(leisteOffen || editing ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("Ordner", systemImage: "sidebar.left") { ordnerOffen = true }
+                Button(T.folders, systemImage: "sidebar.left") { ordnerOffen = true }
                     .accessibilityIdentifier("ordnerWahl")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if editing {
-                    Button(allSelected ? "Keine auswählen" : "Alle auswählen") {
+                    Button(allSelected ? T.selectNone : T.selectAll) {
                         selection = allSelected ? [] : Set(modell.zeilen.map(\.threadId))
                     }
                     .accessibilityIdentifier("alleWaehlen")
-                    Button("Fertig") { endSelecting() }
+                    Button(T.done) { endSelecting() }
                         .fontWeight(.semibold)
                         .accessibilityIdentifier("auswahlFertig")
                 } else {
                     if modell.listeWaehlbar {
                         Listenmenue(modell: modell)
                     }
-                    Button("Suchen", systemImage: "magnifyingglass") {
+                    Button(T.searchAction, systemImage: "magnifyingglass") {
                         if let kontoId = modell.kontoId { app.oeffnen(.suche(kontoId: kontoId)) }
                     }
                     .accessibilityIdentifier("suchen")
                     if !modell.istEntwuerfe, !modell.zeilen.isEmpty {
-                        Button("Auswählen", systemImage: "checkmark.circle") {
+                        Button(T.select, systemImage: "checkmark.circle") {
                             withAnimation { editMode = .active }
                         }
                         .accessibilityIdentifier("auswaehlen")
                     }
-                    Button("Einstellungen", systemImage: "gearshape") { app.oeffnen(.einstellungen) }
+                    Button(T.settings, systemImage: "gearshape") { app.oeffnen(.einstellungen) }
                         .accessibilityIdentifier("einstellungen")
                 }
             }
             ToolbarItem(placement: .status) {
                 if !editing {
-                    Text(modell.gleichtAb ? "Wird abgeglichen …" : (modell.gewaehltesKonto?.address ?? ""))
+                    Text(modell.gleichtAb ? T.syncing : (modell.gewaehltesKonto?.address ?? ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -186,7 +186,7 @@ struct PostfachBildschirm: View {
                         pickDay: { schlummerTagFuer = Array(selection) }
                     )
                 } else {
-                    Button("Schreiben", systemImage: "square.and.pencil") {
+                    Button(T.compose, systemImage: "square.and.pencil") {
                         if let kontoId = modell.kontoId {
                             app.schreiben = .vorlage(kontoId: kontoId, art: .new, bezugNachrichtId: nil)
                         }
@@ -257,7 +257,7 @@ struct PostfachBildschirm: View {
 
     private func readButton(_ zeile: ThreadSummary) -> some View {
         Button(
-            zeile.unread ? "Als gelesen markieren" : "Als ungelesen markieren",
+            zeile.unread ? T.markRead : T.markUnread,
             systemImage: zeile.unread ? "envelope.open" : "envelope.badge"
         ) {
             Task { await modell.markRead([zeile.threadId], read: zeile.unread) }
@@ -266,7 +266,7 @@ struct PostfachBildschirm: View {
     }
 
     private func flagButton(_ zeile: ThreadSummary) -> some View {
-        Button(zeile.flagged ? "Markierung entfernen" : "Markieren", systemImage: zeile.flagged ? "star.slash" : "star") {
+        Button(zeile.flagged ? T.unflag : T.flag, systemImage: zeile.flagged ? "star.slash" : "star") {
             Task { await modell.flag([zeile.threadId], flagged: !zeile.flagged) }
         }
         .tint(farben.stern)
@@ -289,9 +289,9 @@ struct PostfachBildschirm: View {
 
     private var kontoHinweis: String? {
         switch modell.gewaehltesKonto?.health {
-        case let .broken(grund): "Keine Verbindung: \(grund)"
-        case let .loginRequired(grund): "Neu anmelden: \(grund)"
-        case let .degraded(grund): "Verbindung wacklig: \(grund)"
+        case let .broken(grund): T.noConnection(grund)
+        case let .loginRequired(grund): T.reloginReason(grund)
+        case let .degraded(grund): T.connectionShaky(grund)
         default: nil
         }
     }

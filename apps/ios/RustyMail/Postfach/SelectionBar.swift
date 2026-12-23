@@ -12,7 +12,7 @@ enum SelectionAction {
 
 /// “3 ausgewählt”, the title while choosing.
 func selectionTitle(_ count: Int) -> String {
-    count == 0 ? "Auswählen" : "\(count) ausgewählt"
+    count == 0 ? T.select : T.selectedCount(count)
 }
 
 /// The bar at the bottom while conversations are chosen: the two frequent
@@ -31,35 +31,35 @@ struct SelectionBar: View {
 
     var body: some View {
         HStack {
-            Button("Archivieren", systemImage: "archivebox") { act(.archive) }
+            Button(T.archive, systemImage: "archivebox") { act(.archive) }
                 .accessibilityIdentifier("auswahlArchivieren")
             Spacer()
-            Menu("Verschieben", systemImage: "folder") {
+            Menu(T.move, systemImage: "folder") {
                 ForEach(targets, id: \.id) { target in
                     Button(target.label) { act(.move(target.id)) }
                 }
             }
             .accessibilityIdentifier("auswahlVerschieben")
             Spacer()
-            Menu("Mehr", systemImage: "ellipsis.circle") {
-                Button(anyUnread ? "Als gelesen markieren" : "Als ungelesen markieren",
+            Menu(T.more, systemImage: "ellipsis.circle") {
+                Button(anyUnread ? T.markRead : T.markUnread,
                        systemImage: anyUnread ? "envelope.open" : "envelope.badge") {
                     act(.read(anyUnread))
                 }
-                Button(anyUnflagged ? "Markieren" : "Markierung entfernen",
+                Button(anyUnflagged ? T.flag : T.unflag,
                        systemImage: anyUnflagged ? "star" : "star.slash") {
                     act(.flag(anyUnflagged))
                 }
-                Menu("Schlummern", systemImage: "alarm") {
+                Menu(T.snooze, systemImage: "alarm") {
                     SchlummerKnoepfe { until in act(.snooze(until)) } datumWaehlen: { pickDay() }
                 }
                 if let spam {
-                    Button("Als Spam", systemImage: "xmark.bin") { act(.move(spam.id)) }
+                    Button(T.markSpam, systemImage: "xmark.bin") { act(.move(spam.id)) }
                 }
             }
             .accessibilityIdentifier("auswahlMehr")
             Spacer()
-            Button("Löschen", systemImage: "trash", role: .destructive) { act(.delete) }
+            Button(T.delete, systemImage: "trash", role: .destructive) { act(.delete) }
                 .accessibilityIdentifier("auswahlLoeschen")
         }
         .disabled(count == 0)

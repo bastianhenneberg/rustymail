@@ -17,8 +17,8 @@ final class Werkzeugleiste: UIInputView {
 
     /// Die Farben der Palette, wie der Kern sie schreibt.
     static let farben: [(String, String)] = [
-        ("Rot", "#d0021b"), ("Orange", "#e8710a"), ("Grün", "#188038"),
-        ("Blau", "#1a73e8"), ("Lila", "#8e24aa"), ("Grau", "#5f6368"),
+        (T.colorRed, "#d0021b"), (T.colorOrange, "#e8710a"), (T.colorGreen, "#188038"),
+        (T.colorBlue, "#1a73e8"), (T.colorPurple, "#8e24aa"), (T.colorGrey, "#5f6368"),
     ]
 
     private unowned let steuerung: EditorSteuerung
@@ -59,7 +59,7 @@ final class Werkzeugleiste: UIInputView {
         guard let knopf = knoepfe[kennung] else { return }
         knopf.isSelected = an
         knopf.backgroundColor = an ? UIColor.tintColor.withAlphaComponent(0.18) : .clear
-        knopf.accessibilityValue = an ? "an" : "aus"
+        knopf.accessibilityValue = an ? T.onA11y : T.offA11y
     }
 
     // MARK: Aufbau
@@ -88,47 +88,47 @@ final class Werkzeugleiste: UIInputView {
         ])
         let s = steuerung
         for teil in [
-            knopf("rueckgaengig", "arrow.uturn.backward", "Rückgängig") { s.zurueck() },
-            knopf("wiederholen", "arrow.uturn.forward", "Wiederholen") { s.vor() },
+            knopf("rueckgaengig", "arrow.uturn.backward", T.undo) { s.zurueck() },
+            knopf("wiederholen", "arrow.uturn.forward", T.redo) { s.vor() },
             trenner(),
-            knopf("fett", "bold", "Fett") { s.merkmal(.fett) },
-            knopf("kursiv", "italic", "Kursiv") { s.merkmal(.kursiv) },
-            knopf("unterstrichen", "underline", "Unterstrichen") { s.merkmal(.unterstrichen) },
-            knopf("durchgestrichen", "strikethrough", "Durchgestrichen") { s.merkmal(.durchgestrichen) },
+            knopf("fett", "bold", T.bold) { s.merkmal(.fett) },
+            knopf("kursiv", "italic", T.italic) { s.merkmal(.kursiv) },
+            knopf("unterstrichen", "underline", T.underlined) { s.merkmal(.unterstrichen) },
+            knopf("durchgestrichen", "strikethrough", T.strikethrough) { s.merkmal(.durchgestrichen) },
             trenner(),
-            menueknopf("absatzform", "textformat.size", "Absatzform", UIMenu(children: [
-                UIAction(title: "Text", image: UIImage(systemName: "text.alignleft")) { _ in s.absatzform(.absatz) },
-                UIAction(title: "Überschrift 1", image: UIImage(systemName: "1.square")) { _ in s.absatzform(.ueberschrift(1)) },
-                UIAction(title: "Überschrift 2", image: UIImage(systemName: "2.square")) { _ in s.absatzform(.ueberschrift(2)) },
-                UIAction(title: "Überschrift 3", image: UIImage(systemName: "3.square")) { _ in s.absatzform(.ueberschrift(3)) },
+            menueknopf("absatzform", "textformat.size", T.paragraphStyle, UIMenu(children: [
+                UIAction(title: T.text, image: UIImage(systemName: "text.alignleft")) { _ in s.absatzform(.absatz) },
+                UIAction(title: T.heading1, image: UIImage(systemName: "1.square")) { _ in s.absatzform(.ueberschrift(1)) },
+                UIAction(title: T.heading2, image: UIImage(systemName: "2.square")) { _ in s.absatzform(.ueberschrift(2)) },
+                UIAction(title: T.heading3, image: UIImage(systemName: "3.square")) { _ in s.absatzform(.ueberschrift(3)) },
             ])),
-            knopf("aufzaehlung", "list.bullet", "Aufzählung") { s.absatzform(.aufzaehlung) },
-            knopf("nummeriert", "list.number", "Nummerierte Liste") { s.absatzform(.nummeriert) },
-            knopf("ausruecken", "decrease.indent", "Ausrücken") { s.einruecken(-1) },
-            knopf("einruecken", "increase.indent", "Einrücken") { s.einruecken(1) },
-            knopf("zitat", "text.quote", "Zitat") { s.zitat() },
+            knopf("aufzaehlung", "list.bullet", T.bulletedList) { s.absatzform(.aufzaehlung) },
+            knopf("nummeriert", "list.number", T.numberedList) { s.absatzform(.nummeriert) },
+            knopf("ausruecken", "decrease.indent", T.outdent) { s.einruecken(-1) },
+            knopf("einruecken", "increase.indent", T.indent) { s.einruecken(1) },
+            knopf("zitat", "text.quote", T.blockQuote) { s.zitat() },
             trenner(),
-            menueknopf("groesse", "textformat.size.larger", "Schriftgröße", UIMenu(children: [
-                UIAction(title: "Klein") { _ in s.groesse(.small) },
-                UIAction(title: "Normal") { _ in s.groesse(.normal) },
-                UIAction(title: "Groß") { _ in s.groesse(.large) },
+            menueknopf("groesse", "textformat.size.larger", T.fontSize, UIMenu(children: [
+                UIAction(title: T.sizeSmall) { _ in s.groesse(.small) },
+                UIAction(title: T.sizeNormal) { _ in s.groesse(.normal) },
+                UIAction(title: T.sizeLarge) { _ in s.groesse(.large) },
             ])),
-            menueknopf("farbe", "paintpalette", "Textfarbe", UIMenu(children: Self.farben.map { name, wert in
+            menueknopf("farbe", "paintpalette", T.textColor, UIMenu(children: Self.farben.map { name, wert in
                 UIAction(title: name, image: Self.farbfleck(wert)) { _ in s.farbe(wert) }
-            } + [UIAction(title: "Ohne Farbe", image: UIImage(systemName: "circle.slash")) { _ in s.farbe(nil) }])),
-            menueknopf("ausrichtung", "text.aligncenter", "Ausrichtung", UIMenu(children: [
-                UIAction(title: "Links", image: UIImage(systemName: "text.alignleft")) { _ in s.ausrichtung(.left) },
-                UIAction(title: "Mitte", image: UIImage(systemName: "text.aligncenter")) { _ in s.ausrichtung(.center) },
-                UIAction(title: "Rechts", image: UIImage(systemName: "text.alignright")) { _ in s.ausrichtung(.right) },
+            } + [UIAction(title: T.noColor, image: UIImage(systemName: "circle.slash")) { _ in s.farbe(nil) }])),
+            menueknopf("ausrichtung", "text.aligncenter", T.alignment, UIMenu(children: [
+                UIAction(title: T.alignLeft, image: UIImage(systemName: "text.alignleft")) { _ in s.ausrichtung(.left) },
+                UIAction(title: T.alignMiddle, image: UIImage(systemName: "text.aligncenter")) { _ in s.ausrichtung(.center) },
+                UIAction(title: T.alignRight, image: UIImage(systemName: "text.alignright")) { _ in s.ausrichtung(.right) },
             ])),
-            knopf("verweis", "link", "Link") { s.verweisFragen() },
-            menueknopf("bild", "photo", "Bild einfügen", UIMenu(children: [
-                UIAction(title: "Aus Fotos", image: UIImage(systemName: "photo.on.rectangle")) { _ in s.bildWahl = .fotos },
-                UIAction(title: "Aus Dateien", image: UIImage(systemName: "folder")) { _ in s.bildWahl = .datei },
+            knopf("verweis", "link", T.link) { s.verweisFragen() },
+            menueknopf("bild", "photo", T.insertImage, UIMenu(children: [
+                UIAction(title: T.fromPhotos, image: UIImage(systemName: "photo.on.rectangle")) { _ in s.bildWahl = .fotos },
+                UIAction(title: T.fromFiles, image: UIImage(systemName: "folder")) { _ in s.bildWahl = .datei },
             ])),
-            knopf("formatierungEntfernen", "eraser", "Formatierung entfernen") { s.formatierungEntfernen() },
+            knopf("formatierungEntfernen", "eraser", T.clearFormatting) { s.formatierungEntfernen() },
             trenner(),
-            knopf("tastaturZu", "keyboard.chevron.compact.down", "Tastatur ausblenden") { s.tastaturZu() },
+            knopf("tastaturZu", "keyboard.chevron.compact.down", T.hideKeyboard) { s.tastaturZu() },
         ] {
             reihe.addArrangedSubview(teil)
         }

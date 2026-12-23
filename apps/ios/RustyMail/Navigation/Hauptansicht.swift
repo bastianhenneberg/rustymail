@@ -107,7 +107,7 @@ private struct Start: View {
         VStack(spacing: 16) {
             if let fehler = app.startFehler {
                 Text(fehler).multilineTextAlignment(.center)
-                Button("Noch einmal") { Task { await app.starten() } }
+                Button(T.onceMore) { Task { await app.starten() } }
                     .buttonStyle(.borderedProminent)
                     .tint(farben.hauptknopf)
                     .foregroundStyle(farben.aufHauptknopf)
@@ -133,12 +133,12 @@ private struct Leistenansicht: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("leistenText")
                 if eintrag.verschiebung != nil {
-                    Button("Rückgängig") { Task { await leiste.rueckgaengig() } }
+                    Button(T.undo) { Task { await leiste.rueckgaengig() } }
                         .font(.subheadline.bold())
                         .foregroundStyle(farben.rueckgaengig)
                         .accessibilityIdentifier("rueckgaengig")
                 } else {
-                    Button("Schließen", systemImage: "xmark") { leiste.schliessen() }
+                    Button(T.close, systemImage: "xmark") { leiste.schliessen() }
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.white)
                 }
