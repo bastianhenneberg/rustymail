@@ -1178,7 +1178,8 @@ mod tests {
             target_sentence(&subscription()).as_deref(),
             Some(
                 "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck \
-                 bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, \
+                 bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim \
+                 Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, \
                  bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet \
                  wird über dein Abo."
             )
@@ -1251,7 +1252,8 @@ mod tests {
             assert!(sentence.starts_with(start), "{sentence}");
             // Which texts go out, for every action (keeper, 23.12.2026).
             for what in [
-                "beim Zusammenfassen und beim Antwortvorschlag das Gespräch",
+                "beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch",
+                "beim Ordnervorschlag dazu die Namen deiner Ordner",
                 "bei Rechtschreibung und Umformulieren dein eigener Entwurfstext",
             ] {
                 assert!(sentence.contains(what), "{sentence}");

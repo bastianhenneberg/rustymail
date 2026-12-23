@@ -16,7 +16,8 @@ pub enum Action {
         hint: Option<String>,
     },
     /// Suggest one of the `folder` entries: the account's existing folders,
-    /// exactly as they are named. Any other name does not count.
+    /// as the human reads them ("Kunden / Müller"), each name once and
+    /// none of them [`crate::NO_FOLDER`]. Any other name does not count.
     #[serde(rename = "ordner")]
     Folder {
         #[serde(rename = "ordner")]
@@ -139,6 +140,7 @@ pub struct Suggestion {
     pub summary: Option<String>,
     #[serde(rename = "antwort", default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
+    /// For [`Action::Folder`], `None` is an answer too: no folder fits.
     #[serde(rename = "ordner", default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
     /// The human's own text after proofreading or rephrasing: every line of

@@ -511,7 +511,7 @@ German.
 | `Ollamaangabe` | `OllamaAddressInfo` |  |
 | `OrdnerAnsicht` | `FolderInfo` |  |
 | `Ordnerrolle` | `FolderRole` |  |
-| `Ordnervorschlag` | `FolderSuggestion` |  |
+| `Ordnervorschlag` | `FolderSuggestion` | `None` where no folder fits; `name` is the whole path, "Kunden / Müller" |
 | `Protokoll` | `MailProtocol` | not `Protocol`: Swift metatype `.Protocol` |
 | `Rueckweg` | `LoopbackListener` |  |
 | `Schreibart` | `ComposeKind` |  |

@@ -42,7 +42,7 @@ async fn folder_suggestion_with_enforced_schema() {
     assert_eq!(payload["stream"], false);
     assert_eq!(
         payload["format"]["properties"]["ordner"]["enum"],
-        json!(["Rechnungen", "Privat"])
+        json!(["Rechnungen", "Privat", "(keiner passt)"])
     );
     assert_eq!(payload["messages"][0]["role"], "system");
     assert_eq!(payload["messages"][1]["role"], "user");
@@ -56,6 +56,8 @@ async fn folder_suggestion_with_enforced_schema() {
             .expect("system")
             .contains(&marker_id)
     );
+    // Thinking first makes the choice slower, not better.
+    assert_eq!(payload["think"], false);
     // Nothing that would make Ollama load or keep a model, apart from the
     // request itself.
     assert!(payload.get("keep_alive").is_none());

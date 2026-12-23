@@ -226,7 +226,7 @@ pub fn asking_ollama_models_in(language: Language) -> &'static str {
     }
 }
 
-/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
 pub fn assistant_accounts_hint() -> &'static str {
     assistant_accounts_hint_in(crate::language())
 }
@@ -234,8 +234,8 @@ pub fn assistant_accounts_hint() -> &'static str {
 /// [`assistant_accounts_hint`] in a given language.
 pub fn assistant_accounts_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
-        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”.",
+        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
+        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”.",
     }
 }
 
@@ -252,7 +252,7 @@ pub fn assistant_not_enabled_nothing_sent_in(language: Language) -> &'static str
     }
 }
 
-/// Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
+/// Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
 pub fn assistant_page_hint() -> &'static str {
     assistant_page_hint_in(crate::language())
 }
@@ -260,12 +260,12 @@ pub fn assistant_page_hint() -> &'static str {
 /// [`assistant_page_hint`] in a given language.
 pub fn assistant_page_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
-        Language::English => "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below.",
+        Language::German => "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
+        Language::English => "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below.",
     }
 }
 
-/// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_anthropic() -> &'static str {
     assistant_target_anthropic_in(crate::language())
 }
@@ -273,12 +273,12 @@ pub fn assistant_target_anthropic() -> &'static str {
 /// [`assistant_target_anthropic`] in a given language.
 pub fn assistant_target_anthropic_in(language: Language) -> &'static str {
     match language {
-        Language::German => "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
-        Language::English => "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.",
+        Language::German => "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
+        Language::English => "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.",
     }
 }
 
-/// Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_ollama_here(address: impl std::fmt::Display) -> String {
     assistant_target_ollama_here_in(crate::language(), address)
 }
@@ -286,12 +286,12 @@ pub fn assistant_target_ollama_here(address: impl std::fmt::Display) -> String {
 /// [`assistant_target_ollama_here`] in a given language.
 pub fn assistant_target_ollama_here_in(language: Language, address: impl std::fmt::Display) -> String {
     match language {
-        Language::German => format!("Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
-        Language::English => format!("Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.", address = address),
+        Language::German => format!("Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.", address = address),
     }
 }
 
-/// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_ollama_remote(address: impl std::fmt::Display) -> String {
     assistant_target_ollama_remote_in(crate::language(), address)
 }
@@ -299,12 +299,12 @@ pub fn assistant_target_ollama_remote(address: impl std::fmt::Display) -> String
 /// [`assistant_target_ollama_remote`] in a given language.
 pub fn assistant_target_ollama_remote_in(language: Language, address: impl std::fmt::Display) -> String {
     match language {
-        Language::German => format!("An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
-        Language::English => format!("The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.", address = address),
+        Language::German => format!("An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.", address = address),
     }
 }
 
-/// Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.
+/// Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.
 pub fn assistant_target_subscription() -> &'static str {
     assistant_target_subscription_in(crate::language())
 }
@@ -312,8 +312,8 @@ pub fn assistant_target_subscription() -> &'static str {
 /// [`assistant_target_subscription`] in a given language.
 pub fn assistant_target_subscription_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.",
-        Language::English => "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing. It is billed through your subscription.",
+        Language::German => "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.",
+        Language::English => "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing. It is billed through your subscription.",
     }
 }
 
@@ -1491,6 +1491,19 @@ pub fn filter_and_sort_with_in(language: Language, sorting: impl std::fmt::Displ
     }
 }
 
+/// Ordnervorschlag
+pub fn folder_suggestion() -> &'static str {
+    folder_suggestion_in(crate::language())
+}
+
+/// [`folder_suggestion`] in a given language.
+pub fn folder_suggestion_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ordnervorschlag",
+        Language::English => "Folder suggestion",
+    }
+}
+
 /// Ordner nicht erreichbar
 pub fn folder_unreachable() -> &'static str {
     folder_unreachable_in(crate::language())
@@ -2564,6 +2577,21 @@ pub fn more_formats_in(language: Language) -> &'static str {
     }
 }
 
+/// Verschieben nach {name}
+///
+/// Button. {name} is the folder's whole path, e.g. Kunden / Müller.
+pub fn move_to_folder_named(name: impl std::fmt::Display) -> String {
+    move_to_folder_named_in(crate::language(), name)
+}
+
+/// [`move_to_folder_named`] in a given language.
+pub fn move_to_folder_named_in(language: Language, name: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Verschieben nach {name}", name = name),
+        Language::English => format!("Move to {name}", name = name),
+    }
+}
+
 /// Als Spam verschieben
 pub fn move_to_spam() -> &'static str {
     move_to_spam_in(crate::language())
@@ -2708,6 +2736,19 @@ pub fn no_conversation_selected_in(language: Language) -> &'static str {
     match language {
         Language::German => "Kein Gespräch ausgewählt",
         Language::English => "No conversation selected",
+    }
+}
+
+/// Kein passender Ordner
+pub fn no_fitting_folder() -> &'static str {
+    no_fitting_folder_in(crate::language())
+}
+
+/// [`no_fitting_folder`] in a given language.
+pub fn no_fitting_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Kein passender Ordner",
+        Language::English => "No fitting folder",
     }
 }
 
@@ -4169,6 +4210,32 @@ pub fn specific_font_in(language: Language) -> &'static str {
     }
 }
 
+/// Ordner vorschlagen
+pub fn suggest_folder() -> &'static str {
+    suggest_folder_in(crate::language())
+}
+
+/// [`suggest_folder`] in a given language.
+pub fn suggest_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ordner vorschlagen",
+        Language::English => "Suggest folder",
+    }
+}
+
+/// Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts.
+pub fn suggest_folder_tooltip() -> &'static str {
+    suggest_folder_tooltip_in(crate::language())
+}
+
+/// [`suggest_folder_tooltip`] in a given language.
+pub fn suggest_folder_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts.",
+        Language::English => "Have a folder suggested for the conversation. Nothing is moved.",
+    }
+}
+
 /// Antwort vorschlagen
 pub fn suggest_reply() -> &'static str {
     suggest_reply_in(crate::language())
@@ -4192,6 +4259,21 @@ pub fn suggest_reply_tooltip_in(language: Language) -> &'static str {
     match language {
         Language::German => "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.",
         Language::English => "Have a reply to the other side’s last message suggested. Nothing is sent.",
+    }
+}
+
+/// {who} sucht einen passenden Ordner …
+///
+/// {who} as in summarizing.
+pub fn suggesting_folder(who: impl std::fmt::Display) -> String {
+    suggesting_folder_in(crate::language(), who)
+}
+
+/// [`suggesting_folder`] in a given language.
+pub fn suggesting_folder_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} sucht einen passenden Ordner …", who = who),
+        Language::English => format!("{who} is looking for a fitting folder …", who = who),
     }
 }
 

@@ -253,10 +253,12 @@ impl Source for Ollama {
         });
         // Own text comes back line by line; thinking first makes one wait ten
         // times as long for the same corrections (qwen3:8b, 23.12.2026).
+        // Choosing a folder gets no better by it either, only slower (5 s
+        // instead of 0.3 s, same day).
         // Models that cannot think accept the switch (gemma3:12b, same day).
         if matches!(
             action.kind(),
-            ActionKind::Proofread | ActionKind::Rephrase
+            ActionKind::Proofread | ActionKind::Rephrase | ActionKind::Folder
         ) {
             payload["think"] = json!(false);
         }

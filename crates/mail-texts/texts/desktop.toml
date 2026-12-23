@@ -881,6 +881,32 @@ en = "Open as reply"
 de = "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen."
 en = "A new message has arrived in the conversation. Please ask for a suggestion again."
 
+[suggest_folder]
+de = "Ordner vorschlagen"
+en = "Suggest folder"
+
+[suggest_folder_tooltip]
+de = "Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts."
+en = "Have a folder suggested for the conversation. Nothing is moved."
+
+[suggesting_folder]
+de = "{who} sucht einen passenden Ordner …"
+en = "{who} is looking for a fitting folder …"
+note = "{who} as in summarizing."
+
+[folder_suggestion]
+de = "Ordnervorschlag"
+en = "Folder suggestion"
+
+[no_fitting_folder]
+de = "Kein passender Ordner"
+en = "No fitting folder"
+
+[move_to_folder_named]
+de = "Verschieben nach {name}"
+en = "Move to {name}"
+note = "Button. {name} is the folder's whole path, e.g. Kunden / Müller."
+
 [gaps_to_fill]
 de.one = "{count:n} Lücke ausfüllen: {gaps}"
 de.other = "{count:n} Lücken ausfüllen: {gaps}"
@@ -979,20 +1005,20 @@ de = "Der Text ist zu lang für den Assistenten ({chars:n} Zeichen, höchstens {
 en = "The text is too long for the assistant ({chars:n} characters, at most {limit:n})."
 
 [assistant_target_anthropic]
-de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
 
 [assistant_target_subscription]
-de = "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo."
-en = "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing. It is billed through your subscription."
+de = "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo."
+en = "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing. It is billed through your subscription."
 
 [assistant_target_ollama_remote]
-de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
 
 [assistant_target_ollama_here]
-de = "Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+de = "Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
 
 # ---------------------------------------------------------------- List, selection, menu
 
@@ -1388,8 +1414,8 @@ de = "leer: Standardmodell von claude"
 en = "empty: claude's default model"
 
 [assistant_page_hint]
-de = "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
-en = "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
+de = "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
 
 [claude_api_key_hint]
 de = "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder angezeigt."
@@ -1468,8 +1494,8 @@ de = "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bishe
 en = "It is saved as soon as a model is chosen. Until then the previous source applies."
 
 [assistant_accounts_hint]
-de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
-en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”."
+de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
+en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”."
 
 [target_switched_on_at]
 de = "{target} Eingeschaltet am {when}."

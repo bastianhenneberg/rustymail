@@ -355,7 +355,7 @@ class HintergrundKern(
     override suspend fun assistantSuggestFolder(
         folderId: String,
         threadId: String,
-    ): FolderSuggestion = auf { assistantSuggestFolder(folderId, threadId) }
+    ): FolderSuggestion? = auf { assistantSuggestFolder(folderId, threadId) }
 
     override suspend fun assistantProofread(
         accountId: String,
