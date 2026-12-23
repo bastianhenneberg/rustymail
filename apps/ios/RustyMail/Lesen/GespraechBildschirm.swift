@@ -2,8 +2,9 @@ import SwiftUI
 import WebKit
 @preconcurrency import RustyMailKern
 
-/// Ein Gespräch als Stapel, älteste Nachricht zuerst: Neues offen, Bekanntes
-/// eine Zeile. HTML steht sofort im Original da.
+/// Ein Gespräch als Stapel auf einer Zeitleiste (#11760), in der Reihenfolge
+/// aus den Einstellungen: Neues offen, Bekanntes eine Zeile. HTML steht sofort
+/// im Original da. Beim Öffnen rollt es zur ersten ungelesenen, sonst zur neuesten.
 struct GespraechBildschirm: View {
     @Environment(AppModell.self) private var app
     @Environment(\.openURL) private var oeffnen
@@ -15,6 +16,9 @@ struct GespraechBildschirm: View {
     @State private var bilder: Mailbilder
     @Environment(\.farben) private var farben
     @State private var sperre = Sperre.laedt
+    /// Where the view stands; set once when the conversation has arrived.
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var jumped = false
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
         self.umgebung = umgebung
@@ -30,28 +34,41 @@ struct GespraechBildschirm: View {
     }
 
     var body: some View {
+        let entries = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(betreff.isEmpty ? "(ohne Betreff)" : betreff)
                     .font(.title3.bold())
                     .foregroundStyle(farben.text)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 4)
                     .accessibilityIdentifier("betreff")
-                ForEach(eintraege(modell.nachrichten, modell.stapel)) { eintrag in
-                    VStack(spacing: 0) {
-                        Divider().overlay(farben.linie ?? .clear)
-                        switch eintrag {
-                        case let .buendel(anzahl):
-                            Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
-                        case let .zu(nachricht, bezug):
-                            Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
-                        case let .offen(nachricht, bezug):
-                            offen(nachricht, bezug: bezug)
+                ForEach(entries) { entry in
+                    let above = entry.id != entries.first?.id
+                    let below = entry.id != entries.last?.id
+                    switch entry {
+                    case let .day(ms):
+                        DayRow(ms: ms, above: above, below: below)
+                    case let .entry(.buendel(anzahl)):
+                        Buendelzeile(anzahl: anzahl, above: above, below: below) { umklappen { $0.buendelOffen = true } }
+                    case let .entry(.zu(nachricht, bezug)):
+                        Zugeklappt(nachricht: nachricht, bezug: bezug, above: above, below: below) {
+                            umklappen { $0.offen.umschalten(nachricht.id) }
                         }
+                    case let .entry(.offen(nachricht, bezug)):
+                        offen(nachricht, bezug: bezug, above: above, below: below)
                     }
                 }
             }
+            .scrollTargetLayout()
+        }
+        .scrollPosition($position, anchor: .top)
+        .onChange(of: modell.laedt) { _, laedt in
+            // Once: afterwards the reader decides where to stand.
+            let shown = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
+            guard !laedt, !jumped, let target = scrollTarget(modell.nachrichten, shown) else { return }
+            jumped = true
+            position.scrollTo(id: target, anchor: .top)
         }
         .background(farben.grund ?? .clear)
         .overlay {
@@ -140,7 +157,7 @@ struct GespraechBildschirm: View {
         }
     }
 
-    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?) -> some View {
+    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?, above: Bool, below: Bool) -> some View {
         Nachrichtenkarte(
             nachricht: nachricht,
             bezug: bezug,
@@ -153,7 +170,9 @@ struct GespraechBildschirm: View {
             schreiben: { art in
                 app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
             },
-            verweis: { verweis = $0 }
+            verweis: { verweis = $0 },
+            above: above,
+            below: below
         )
     }
 

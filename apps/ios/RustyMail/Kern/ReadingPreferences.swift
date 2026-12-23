@@ -1,0 +1,72 @@
+import Foundation
+import Observation
+
+/// The font for mails that name none, as on the desktop (`mailschrift.rs`):
+/// a generic family. The desktop can also name one installed font; on the
+/// iPhone there is nothing sensible to choose from, so this file keeps the
+/// second line empty — “system default”.
+enum GenericFamily: String, CaseIterable, Sendable {
+    /// The word in the file, as the desktop writes it.
+    case sansSerif = "serifenlos"
+    case serif
+
+    var name: String {
+        switch self {
+        case .sansSerif: "Serifenlos"
+        case .serif: "Mit Serifen"
+        }
+    }
+
+    /// For the WebView: only where the mail sets no font itself.
+    var css: String {
+        switch self {
+        case .sansSerif: "-apple-system, sans-serif"
+        case .serif: "ui-serif, Georgia, serif"
+        }
+    }
+}
+
+/// How mails read on this device: which way the conversation runs and the
+/// font for mails without one. Like the appearance, each a small file next to
+/// `darstellung` — it belongs to the device, not the account, and needs
+/// neither core nor migration. Without a file: oldest first, sans serif.
+@MainActor
+@Observable
+final class ReadingPreferences {
+    private(set) var order: TimeOrder
+    private(set) var font: GenericFamily
+    private let orderFile: URL
+    private let fontFile: URL
+
+    /// `folder` is where `darstellung` lies.
+    init(folder: URL) {
+        orderFile = folder.appending(path: "conversation_order")
+        fontFile = folder.appending(path: "mailschrift")
+        order = Self.firstLine(orderFile).flatMap(TimeOrder.init(rawValue:)) ?? .oldestFirst
+        font = Self.firstLine(fontFile).flatMap(GenericFamily.init(rawValue:)) ?? .sansSerif
+    }
+
+    func set(_ new: TimeOrder) {
+        order = new
+        Self.write(new.rawValue, orderFile)
+    }
+
+    func set(_ new: GenericFamily) {
+        font = new
+        // Second line: no particular font, as the desktop reads it.
+        Self.write("\(new.rawValue)\n", fontFile)
+    }
+
+    private static func firstLine(_ file: URL) -> String? {
+        (try? String(contentsOf: file, encoding: .utf8))?
+            .split(whereSeparator: \.isNewline).first
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// Atomic: an interrupted write leaves the old choice. If it fails, the
+    /// choice holds until the next start.
+    private static func write(_ text: String, _ file: URL) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("\(text)\n".utf8).write(to: file, options: .atomic)
+    }
+}

@@ -10,14 +10,16 @@ final class Umgebung {
     let quelle: any KernQuelle
     let ereignisse: Ereignisse
     let darstellung: Darstellung
+    let reading: ReadingPreferences
     let leiste: Leiste
     let wache: Wache
     let gesendet: Gesendetabruf
 
-    init(quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung) {
+    init(quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung, reading: ReadingPreferences) {
         self.quelle = quelle
         self.ereignisse = ereignisse
         self.darstellung = darstellung
+        self.reading = reading
         leiste = Leiste(quelle: quelle)
         wache = Wache(quelle: quelle)
         gesendet = Gesendetabruf(quelle: quelle)
@@ -44,7 +46,8 @@ final class Umgebung {
         return Umgebung(
             quelle: quelle,
             ereignisse: ereignisse,
-            darstellung: Darstellung(datei: basis.appending(path: "darstellung"))
+            darstellung: Darstellung(datei: basis.appending(path: "darstellung")),
+            reading: ReadingPreferences(folder: basis)
         )
     }
 
