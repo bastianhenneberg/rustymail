@@ -192,7 +192,7 @@ final class PostfachModell {
         } catch CoreError.Unreachable {
             danach = .offline
         } catch {
-            danach = .gescheitert(alsMeldung(error))
+            danach = .gescheitert(errorText(error))
         }
         guard listenstand == stand else { return }
         nachschub = danach
@@ -305,11 +305,11 @@ final class PostfachModell {
     }
 
     func verschieben(_ threadIds: [String], nachOrdnerId: String) async {
-        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? "anderswo"
+        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? T.somewhereElse
         await umziehen(threadIds) { kern, ordnerId in
             quittung(
                 try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: threadIds, nachOrdnerId: nachOrdnerId),
-                "verschoben nach \(name)"
+                { T.threadsMovedTo($0, name) }
             )
         }
     }
@@ -317,7 +317,7 @@ final class PostfachModell {
     func schlummern(_ threadIds: [String], bis: Int64) async {
         let wann = wannLesbar(bis: Date(millisekunden: bis), jetzt: .now)
         await umziehen(threadIds) { kern, ordnerId in
-            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis), "schlummern bis \(wann)")
+            quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis)) { T.threadsSnoozingUntil($0, wann) }
         }
     }
 
@@ -355,7 +355,7 @@ final class PostfachModell {
         do {
             return try await quelle.kern().gespraech(ordnerId: ordnerId, threadId: threadId).last?.id
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
             return nil
         }
     }
@@ -377,7 +377,7 @@ final class PostfachModell {
                 try await kern.entwurfVerwerfen(entwurfId: kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: eintrag).id)
             }
             melden(Quittung(
-                text: schluessel.count == 1 ? "Entwurf verworfen." : "\(schluessel.count) Entwürfe verworfen.",
+                text: schluessel.count == 1 ? T.draftDiscarded : T.draftsDiscarded(schluessel.count),
                 verschiebung: nil
             ))
             if let kontoId { try? await kern.entwuerfeAbgleichen(kontoId: kontoId) }
@@ -512,7 +512,7 @@ final class PostfachModell {
         do {
             try await arbeit()
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
             laedt = false
         }
     }

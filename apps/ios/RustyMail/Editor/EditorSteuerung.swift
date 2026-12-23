@@ -299,7 +299,7 @@ final class EditorSteuerung {
             do {
                 bildEinfuegen(try prepareImage(file: DraftFile(fileName: name, mediaType: nil, content: daten)))
             } catch {
-                hinweis = alsMeldung(error)
+                hinweis = errorText(error)
             }
             return true
         }
@@ -348,10 +348,10 @@ final class EditorSteuerung {
 
     private static func bild(aus ablage: UIPasteboard) -> (Data, String)? {
         guard ablage.hasImages else { return nil }
-        for (art, name) in [(UTType.png, "Bild.png"), (UTType.jpeg, "Bild.jpg"), (UTType.gif, "Bild.gif")] {
+        for (art, name) in [(UTType.png, T.image + ".png"), (UTType.jpeg, T.image + ".jpg"), (UTType.gif, T.image + ".gif")] {
             if let daten = ablage.data(forPasteboardType: art.identifier) { return (daten, name) }
         }
-        return ablage.image.flatMap { Bildvorbereitung.tauglich($0) }.map { ($0, "Bild.jpg") }
+        return ablage.image.flatMap { Bildvorbereitung.tauglich($0) }.map { ($0, T.image + ".jpg") }
     }
 
     // MARK: Ändern mit Rückgängig
@@ -499,7 +499,7 @@ final class EditorSteuerung {
         let p90 = sortiert[min(sortiert.count - 1, Int(Double(sortiert.count) * 0.9))]
         let ueber = sortiert.filter { $0 > 16.7 }.count
         messwerte = String(
-            format: "Anschläge %ld, Median %.1f ms, p90 %.1f ms, Max %.1f ms, über 16,7 ms: %ld, Zeichen %ld",
+            format: "Anschläge %ld, Median %.1f ms, p90 %.1f ms, Max %.1f ms, über 16,7 ms: %ld, Zeichen %ld", // i18n: keep — test readout
             sortiert.count, median, p90, sortiert.last ?? 0, ueber, text.length
         )
     }

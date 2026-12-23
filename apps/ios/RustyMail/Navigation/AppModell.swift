@@ -33,7 +33,7 @@ final class AppModell {
             let konten = try await quelle.kern().konten()
             ersetzen(konten.isEmpty ? .einrichten : .postfach)
         } catch {
-            startFehler = alsMeldung(error)
+            startFehler = errorText(error)
         }
     }
 
@@ -59,7 +59,7 @@ final class AppModell {
                 zurueck()
             }
         } catch {
-            startFehler = alsMeldung(error)
+            startFehler = errorText(error)
             ersetzen(.start)
         }
     }

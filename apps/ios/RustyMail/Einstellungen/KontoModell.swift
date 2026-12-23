@@ -61,7 +61,7 @@ final class KontoModell {
             formatiert = try await kern.schreibweise(kontoId: kontoId)
             formatiertGeladen = formatiert
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -78,7 +78,7 @@ final class KontoModell {
         do {
             aenderung = try RustyMail.aenderung(aus: formular, beschriftung: beschriftung, anmeldeart: anmeldeart)
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
             return
         }
         laeuft = true
@@ -114,7 +114,7 @@ final class KontoModell {
             }
             fertig = .gespeichert
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -128,7 +128,7 @@ final class KontoModell {
         do {
             signaturZeigen(try await quelle.kern().htmlSignaturSetzen(kontoId: kontoId, html: html), klartext: nil)
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -146,7 +146,7 @@ final class KontoModell {
             }
             signaturZeigen(try await kern.signaturBilderUebernehmen(kontoId: kontoId), klartext: nil)
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -175,7 +175,7 @@ final class KontoModell {
             try await quelle.kern().kontoEntfernen(kontoId: kontoId)
             fertig = .entfernt
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 }

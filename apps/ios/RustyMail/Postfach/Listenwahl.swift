@@ -4,28 +4,28 @@
 
 func filterName(_ filter: ListFilter) -> String {
     switch filter {
-    case .all: "Alle"
-    case .unread: "Ungelesen"
-    case .flagged: "Markiert"
-    case .withAttachment: "Mit Anhang"
+    case .all: T.filterAll
+    case .unread: T.filterUnread
+    case .flagged: T.filterFlagged
+    case .withAttachment: T.filterWithAttachment
     }
 }
 
 func sortierungName(_ sortierung: RustyMailKern.SortOrder) -> String {
     switch sortierung {
-    case .newestFirst: "Neueste zuerst"
-    case .oldestFirst: "Älteste zuerst"
-    case .sender: "Absender A–Z"
+    case .newestFirst: T.sortNewestFirst
+    case .oldestFirst: T.sortOldestFirst
+    case .sender: T.sortSender
     }
 }
 
 /// Was dasteht, wenn die Liste leer ist.
 func leerHinweis(filter: ListFilter, ordner: String?) -> String {
-    let ordner = ordner ?? "diesem Ordner"
+    let ordner = ordner ?? T.thisFolder
     return switch filter {
-    case .all: "Keine Gespräche"
-    case .unread: "Keine ungelesenen Mails in \(ordner)"
-    case .flagged: "Keine markierten Mails in \(ordner)"
-    case .withAttachment: "Keine Mails mit Anhang in \(ordner)"
+    case .all: T.noConversations
+    case .unread: T.noUnreadIn(ordner)
+    case .flagged: T.noFlaggedIn(ordner)
+    case .withAttachment: T.noAttachmentsIn(ordner)
     }
 }

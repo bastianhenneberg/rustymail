@@ -92,7 +92,7 @@ struct NachholenTests {
         let modell = await eingerichtet(hier: 10, schuebe: [mails(11...20)])
         await attrappe.aendern { $0.fehler["aeltereNachholen"] = .Unexpected(reason: "NO") }
         await modell.mehr()
-        #expect(modell.listenende == .fehler("Der Server antwortet unerwartet: NO"))
+        #expect(modell.listenende == .fehler("Unerwartete Antwort vom Server: NO"))
         #expect(modell.meldung == nil)
         await modell.mehr()
         #expect(await nachgeholt() == 1)

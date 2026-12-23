@@ -38,7 +38,7 @@ struct Nachrichtenkarte: View {
                             Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Klappt die Nachricht zu")
+                        .accessibilityHint(T.collapsesMessage)
                         .accessibilityIdentifier("zuklappen")
                     } else {
                         Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
@@ -96,17 +96,17 @@ struct Nachrichtenkarte: View {
 
     private var menue: some View {
         Menu {
-            Button("Antworten", systemImage: "arrowshape.turn.up.left") { schreiben(.reply) }
-            Button("Allen antworten", systemImage: "arrowshape.turn.up.left.2") { schreiben(.replyAll) }
-            Button("Weiterleiten", systemImage: "arrowshape.turn.up.right") { schreiben(.forward) }
+            Button(T.reply, systemImage: "arrowshape.turn.up.left") { schreiben(.reply) }
+            Button(T.replyAll, systemImage: "arrowshape.turn.up.left.2") { schreiben(.replyAll) }
+            Button(T.forward, systemImage: "arrowshape.turn.up.right") { schreiben(.forward) }
             if html != nil, case .da = sperre {
                 Divider()
-                Button(schlicht ? "Originalansicht" : "Schlichte Ansicht", systemImage: schlicht ? "doc.richtext" : "doc.plaintext") {
+                Button(schlicht ? T.originalView : T.plainView, systemImage: schlicht ? "doc.richtext" : "doc.plaintext") {
                     schlicht.toggle()
                 }
             }
         } label: {
-            Label("Mehr zu dieser Nachricht", systemImage: "ellipsis")
+            Label(T.moreAboutMessage, systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
                 // Gross genug für den Daumen.
                 .frame(width: 44, height: 32)
@@ -128,7 +128,7 @@ private struct Nachrichtenkopf: View {
             if let bezug { Bezugszeile(text: bezug) }
             let an = nachricht.to + nachricht.cc
             if !an.isEmpty {
-                Text("an " + an.map(name).joined(separator: ", "))
+                Text(T.toNames(an.map(name).joined(separator: ", ")))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -168,7 +168,7 @@ struct Zugeklappt: View {
             .background(nachricht.fromMe ? farben.ownMessage : .clear)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Klappt die Nachricht auf")
+        .accessibilityHint(T.expandsMessage)
         .accessibilityIdentifier("zugeklappt")
     }
 
@@ -177,7 +177,7 @@ struct Zugeklappt: View {
             HStack(spacing: 8) {
                 if nachricht.unread {
                     Circle().fill(farben.ungelesen).frame(width: 8, height: 8)
-                        .accessibilityLabel("ungelesen")
+                        .accessibilityLabel(T.unreadA11y)
                 }
                 Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.unread ? .bold : .regular))
                 Spacer(minLength: 0)
@@ -203,7 +203,7 @@ struct Buendelzeile: View {
 
     var body: some View {
         Button(action: oeffnen) {
-            Label("\(anzahl) ältere Nachrichten", systemImage: "chevron.up.chevron.down")
+            Label(T.olderMessages(anzahl), systemImage: "chevron.up.chevron.down")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.leading, TimelineMetrics.content)
@@ -237,7 +237,7 @@ private struct DuMarke: View {
     private var farbe: Color { farben.ungelesen }
 
     var body: some View {
-        Text("Du")
+        Text(T.you)
             .font(.caption2.weight(.medium))
             .foregroundStyle(farbe)
             .padding(.horizontal, 5)

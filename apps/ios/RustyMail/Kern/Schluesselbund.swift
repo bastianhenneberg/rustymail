@@ -26,13 +26,13 @@ final class Schluesselbund: Keyring {
         switch status {
         case errSecSuccess:
             guard let daten = ergebnis as? Data, let text = String(data: daten, encoding: .utf8) else {
-                throw CoreError.Store(reason: "Zugangsdaten nicht lesbar")
+                throw CoreError.Store(reason: T.credentialsUnreadable)
             }
             return text
         case errSecItemNotFound:
             return nil
         default:
-            throw speicherfehler("Zugangsdaten nicht lesbar", status)
+            throw speicherfehler(T.credentialsUnreadable, status)
         }
     }
 
@@ -50,16 +50,16 @@ final class Schluesselbund: Keyring {
             var neu = basis(kennung)
             neu.merge(aenderung) { _, neu in neu }
             let angelegt = SecItemAdd(neu as CFDictionary, nil)
-            guard angelegt == errSecSuccess else { throw speicherfehler("Zugangsdaten nicht speicherbar", angelegt) }
+            guard angelegt == errSecSuccess else { throw speicherfehler(T.credentialsUnsavable, angelegt) }
         default:
-            throw speicherfehler("Zugangsdaten nicht speicherbar", status)
+            throw speicherfehler(T.credentialsUnsavable, status)
         }
     }
 
     func delete(id kennung: String) throws {
         let status = SecItemDelete(basis(kennung) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw speicherfehler("Zugangsdaten nicht löschbar", status)
+            throw speicherfehler(T.credentialsUndeletable, status)
         }
     }
 
@@ -73,7 +73,7 @@ final class Schluesselbund: Keyring {
 
     /// Der Text des Systems, wenn es einen hat; sonst die Nummer.
     private func speicherfehler(_ was: String, _ status: OSStatus) -> CoreError {
-        let text = SecCopyErrorMessageString(status, nil) as String? ?? "Status \(status)"
+        let text = SecCopyErrorMessageString(status, nil) as String? ?? T.keychainStatus(Int(status))
         return CoreError.Store(reason: "\(was): \(text)")
     }
 }

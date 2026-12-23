@@ -12,7 +12,7 @@ final class SummaryModel {
         /// No source chosen: no button, no card.
         case unavailable
         case idle
-        case running(origin: String, ollama: Bool)
+        case running(who: String, ollama: Bool)
         case done(text: String, origin: String)
         /// Not an error but a setting: the account has not consented.
         case hint(String)
@@ -70,7 +70,7 @@ final class SummaryModel {
     }
 
     private var runningState: Phase {
-        if case .ollama = source { .running(origin: origin(source) ?? "", ollama: true) } else { .running(origin: origin(source) ?? "", ollama: false) }
+        if case .ollama = source { .running(who: who(source), ollama: true) } else { .running(who: who(source), ollama: false) }
     }
 
     func summarize() async {
@@ -82,12 +82,12 @@ final class SummaryModel {
         } catch let error as AssistantError {
             if case .NoConsent = error {
                 // The core's sentence, and what the person wants to know next.
-                state = .hint(assistantMessage(error) + " Es wurde nichts verschickt.")
+                state = .hint(assistantMessage(error) + " " + T.nothingWasSent)
             } else {
                 state = .failed(assistantMessage(error), settings: settingsHelp(error))
             }
         } catch {
-            state = .failed(alsMeldung(error), settings: false)
+            state = .failed(errorText(error), settings: false)
         }
     }
 
@@ -108,11 +108,11 @@ struct SummaryCard: View {
         switch model.state {
         case .unavailable, .idle:
             EmptyView()
-        case let .running(origin, ollama):
+        case let .running(who, ollama):
             card(border: farben.linie) {
                 HStack(alignment: .top, spacing: 10) {
                     ProgressView()
-                    Text(runningSentence(origin: origin, ollama: ollama))
+                    Text(runningSentence(who: who, ollama: ollama))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -125,8 +125,8 @@ struct SummaryCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "sparkles").foregroundStyle(.secondary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Zusammenfassung").font(.subheadline.weight(.semibold))
-                            Text("Vorschlag \(origin) · bitte prüfen")
+                            Text(T.summary).font(.subheadline.weight(.semibold))
+                            Text(T.suggestionCheck(origin))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -148,7 +148,7 @@ struct SummaryCard: View {
     }
 
     private var closeButton: some View {
-        Button("Schließen", systemImage: "xmark") { Task { await model.close() } }
+        Button(T.close, systemImage: "xmark") { Task { await model.close() } }
             .labelStyle(.iconOnly)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -165,7 +165,7 @@ struct SummaryCard: View {
                         .foregroundStyle(farben.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if settings {
-                        Button("Einstellungen → Assistent", action: openSettings)
+                        Button(T.settingsAssistant, action: openSettings)
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .accessibilityIdentifier("zuAssistent")

@@ -47,7 +47,7 @@ final class Leiste {
             try await quelle.kern().verschiebenRueckgaengig(verschiebung: verschiebung)
             bestand += 1
         } catch {
-            zeigen(alsMeldung(error))
+            zeigen(errorText(error))
         }
     }
 

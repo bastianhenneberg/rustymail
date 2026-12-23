@@ -50,7 +50,7 @@ private struct Blockansicht: View {
         case .divider:
             Divider()
         case let .composeImage(_, alt):
-            Text(alt.isEmpty ? "Bild" : "Bild: \(alt)")
+            Text(alt.isEmpty ? T.image : T.imageWithAlt(alt))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)

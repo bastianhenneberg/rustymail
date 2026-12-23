@@ -121,7 +121,7 @@ final class SchreibenModell {
                 htmlSignatur = try? await kern.signatur(kontoId: kontoId)
             }
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -192,7 +192,7 @@ final class SchreibenModell {
         guard let inhalt, !laeuft else { return }
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
         if inhalt.kind != .forward, ohneEigenenText(inhalt.kind, inhalt.text) {
-            meldung = "Die Nachricht ist leer."
+            meldung = T.messageEmpty
             return
         }
         sichernPlan?.cancel()
@@ -203,13 +203,13 @@ final class SchreibenModell {
             try await sichern(auchLeer: true)
             guard let entwurfId else { return }
             try await quelle.kern().entwurfSenden(entwurfId: entwurfId)
-            ergebnis = "Gesendet."
+            ergebnis = T.sentDone
             fertig = true
         } catch CoreError.SendingUnclear(let seit) {
             versandUnklarSeit = seit
         } catch {
             // Die Maske bleibt offen: Wer sie bei einer Ablehnung schliesst, verliert den Text.
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -220,13 +220,13 @@ final class SchreibenModell {
         do {
             try await quelle.kern().entwurfVersandKlaeren(entwurfId: entwurfId, gesendet: gesendet)
             if gesendet {
-                ergebnis = "Als gesendet behandelt."
+                ergebnis = T.treatedAsSent
                 fertig = true
             } else {
                 await senden()
             }
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -243,10 +243,10 @@ final class SchreibenModell {
                     Task.detached { try? await kern.entwuerfeAbgleichen(kontoId: kontoId) }
                 }
             }
-            ergebnis = "Verworfen."
+            ergebnis = T.discarded
             fertig = true
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 
@@ -263,7 +263,7 @@ final class SchreibenModell {
         do {
             try await sichern()
         } catch {
-            meldung = "Nicht gesichert: \(alsMeldung(error))"
+            meldung = T.notSaved(errorText(error))
         }
     }
 
@@ -313,7 +313,7 @@ final class SchreibenModell {
             attachments = try await quelle.kern().entwurfAnhaengen(entwurfId: entwurfId, dateien: dateien).filter { !$0.inline }
             meldung = nil
         } catch {
-            meldung = "Nicht angehängt: \(alsMeldung(error))"
+            meldung = T.notAttached(errorText(error))
         }
     }
 
@@ -324,7 +324,7 @@ final class SchreibenModell {
         do {
             attachments = try await quelle.kern().entwurfAnhangEntfernen(entwurfId: entwurfId, anhangId: id).filter { !$0.inline }
         } catch {
-            meldung = alsMeldung(error)
+            meldung = errorText(error)
         }
     }
 

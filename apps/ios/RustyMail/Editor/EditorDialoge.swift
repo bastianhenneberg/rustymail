@@ -17,7 +17,7 @@ enum Bildvorbereitung {
             return DraftFile(fileName: name, mediaType: nil, content: daten)
         }
         let stamm = (name as NSString).deletingPathExtension
-        return DraftFile(fileName: (stamm.isEmpty ? "Bild" : stamm) + ".jpg", mediaType: "image/jpeg", content: jpeg)
+        return DraftFile(fileName: (stamm.isEmpty ? T.image : stamm) + ".jpg", mediaType: "image/jpeg", content: jpeg)
     }
 
     /// Als JPEG, höchstens `laengsteSeite` lang.
@@ -49,15 +49,15 @@ struct EditorDialoge: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                "Link",
+                T.link,
                 isPresented: Binding(get: { steuerung.verweisFrage != nil }, set: { if !$0 { steuerung.verweisFrage = nil } })
             ) {
-                TextField("https://… oder name@…", text: $ziel)
+                TextField(T.linkHint, text: $ziel)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("verweisZiel")
-                Button("Setzen") {
+                Button(T.setLink) {
                     if let frage = steuerung.verweisFrage, !steuerung.verweisSetzen(frage, ziel: ziel) {
                         falschesZiel = true
                     }
@@ -65,20 +65,20 @@ struct EditorDialoge: ViewModifier {
                 }
                 .accessibilityIdentifier("verweisSetzen")
                 if steuerung.verweisFrage?.ziel.isEmpty == false {
-                    Button("Link entfernen", role: .destructive) {
+                    Button(T.removeLink, role: .destructive) {
                         if let frage = steuerung.verweisFrage { steuerung.verweisSetzen(frage, ziel: nil) }
                         steuerung.verweisFrage = nil
                     }
                 }
-                Button("Abbrechen", role: .cancel) { steuerung.verweisFrage = nil }
+                Button(T.cancel, role: .cancel) { steuerung.verweisFrage = nil }
             } message: {
-                Text("Ohne Auswahl wird die Adresse selbst der Text.")
+                Text(T.linkWithoutSelection)
             }
             .onChange(of: steuerung.verweisFrage?.id) { _, _ in ziel = steuerung.verweisFrage?.ziel ?? "" }
-            .alert("Diesen Link kann niemand gefahrlos öffnen.", isPresented: $falschesZiel) {
-                Button("OK", role: .cancel) {}
+            .alert(T.linkUnsafe, isPresented: $falschesZiel) {
+                Button(T.ok, role: .cancel) {}
             } message: {
-                Text("Erlaubt sind Adressen mit https://, http:// oder eine Mailadresse.")
+                Text(T.linkAllowed)
             }
             .photosPicker(
                 isPresented: Binding(get: { steuerung.bildWahl == .fotos }, set: { if !$0 { steuerung.bildWahl = nil } }),
@@ -91,9 +91,9 @@ struct EditorDialoge: ViewModifier {
                 Task {
                     do {
                         guard let daten = try await wahl.loadTransferable(type: Data.self) else { return }
-                        einfuegen(daten, name: "Foto.jpg")
+                        einfuegen(daten, name: T.photo + ".jpg")
                     } catch {
-                        steuerung.hinweis = "Das Foto kam nicht: \(error.localizedDescription)"
+                        steuerung.hinweis = T.photoFailed(error.localizedDescription)
                     }
                 }
             }
@@ -108,7 +108,7 @@ struct EditorDialoge: ViewModifier {
                     do {
                         einfuegen(try Data(contentsOf: adresse), name: adresse.lastPathComponent)
                     } catch {
-                        steuerung.hinweis = "Die Datei ließ sich nicht lesen: \(error.localizedDescription)"
+                        steuerung.hinweis = T.fileUnreadableReason(error.localizedDescription)
                     }
                 case let .failure(fehler):
                     steuerung.hinweis = fehler.localizedDescription
@@ -120,7 +120,7 @@ struct EditorDialoge: ViewModifier {
         do {
             steuerung.bildEinfuegen(try prepareImage(file: Bildvorbereitung.datei(daten, name: name)))
         } catch {
-            steuerung.hinweis = alsMeldung(error)
+            steuerung.hinweis = errorText(error)
         }
     }
 }

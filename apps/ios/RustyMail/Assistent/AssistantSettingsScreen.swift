@@ -15,7 +15,7 @@ struct AssistantSettingsScreen: View {
     var body: some View {
         Form {
             Section {
-                Picker("Quelle", selection: Binding(get: { model.choice }, set: { new in Task { await model.choose(new) } })) {
+                Picker(T.source, selection: Binding(get: { model.choice }, set: { new in Task { await model.choose(new) } })) {
                     ForEach(SourceChoice.allCases, id: \.self) { choice in
                         Text(choice.name).tag(choice)
                     }
@@ -23,10 +23,10 @@ struct AssistantSettingsScreen: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("assistentQuelle")
             } header: {
-                Text("Quelle")
+                Text(T.source)
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.")
+                    Text(T.sourceExplained)
                     if !model.consents.isEmpty { Text(switchSentence) }
                 }
             }
@@ -52,72 +52,72 @@ struct AssistantSettingsScreen: View {
         .schemagrund(farben.formgrund)
         .disabled(model.busy)
         .overlay { if !model.loaded || model.busy { ProgressView() } }
-        .navigationTitle("Assistent")
+        .navigationTitle(T.assistant)
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
     }
 
     private var claude: some View {
         Section {
-            Picker("Modell", selection: Binding(get: { model.claudeModel }, set: { id in Task { await model.chooseClaudeModel(id) } })) {
+            Picker(T.model, selection: Binding(get: { model.claudeModel }, set: { id in Task { await model.chooseClaudeModel(id) } })) {
                 ForEach(claudeModelChoices(stored: model.claudeModel), id: \.id) { choice in
                     Text(choice.name).tag(choice.id)
                 }
             }
             .accessibilityIdentifier("claudeModell")
             if model.keyStored && !model.changingKey {
-                LabeledContent("API-Schlüssel", value: "Gespeichert")
-                Button("Ändern") { model.changingKey = true }
-                Button("Entfernen", role: .destructive) { Task { await model.removeKey() } }
+                LabeledContent(T.apiKey, value: T.saved)
+                Button(T.change) { model.changingKey = true }
+                Button(T.remove, role: .destructive) { Task { await model.removeKey() } }
                     .accessibilityIdentifier("schluesselEntfernen")
             } else {
-                SecureField(model.keyStored ? "Neuer API-Schlüssel" : "API-Schlüssel (sk-ant-…)", text: $model.keyField)
+                SecureField(model.keyStored ? T.newApiKey : T.apiKeyPlaceholder, text: $model.keyField)
                     .textContentType(.password)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("schluessel")
-                Button("Speichern") { Task { await model.saveKey() } }
+                Button(T.save) { Task { await model.saveKey() } }
                     .disabled(model.keyField.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("schluesselSpeichern")
                 if model.changingKey {
-                    Button("Abbrechen") {
+                    Button(T.cancel) {
                         model.keyField = ""
                         model.changingKey = false
                     }
                 }
             }
         } header: {
-            Text("Claude")
+            Text("Claude") // i18n: keep — product name
         } footer: {
-            Text("Der Schlüssel liegt im Schlüsselbund dieses iPhones, nie in der Datenbank. Die App zeigt ihn nicht wieder an.")
+            Text(T.keyInKeychain)
         }
     }
 
     private var ollama: some View {
         Section {
-            TextField("Adresse", text: $model.ollamaAddress)
+            TextField(T.address, text: $model.ollamaAddress)
                 .keyboardType(.URL)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .onSubmit { Task { await model.fetchModels() } }
                 .accessibilityIdentifier("ollamaAdresse")
-            Button("Modelle abrufen") { Task { await model.fetchModels() } }
+            Button(T.fetchModels) { Task { await model.fetchModels() } }
                 .accessibilityIdentifier("modelleAbrufen")
             if let models = model.ollamaModels, !models.isEmpty {
-                Picker("Modell", selection: $model.ollamaModel) {
+                Picker(T.model, selection: $model.ollamaModel) {
                     ForEach(models, id: \.self) { Text($0).tag($0) }
                 }
                 .accessibilityIdentifier("ollamaModell")
             }
-            Button("Speichern") { Task { await model.saveOllama() } }
+            Button(T.save) { Task { await model.saveOllama() } }
                 .disabled(!model.canSaveOllama)
                 .accessibilityIdentifier("ollamaSpeichern")
         } header: {
-            Text("Ollama")
+            Text("Ollama") // i18n: keep — product name
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if let hint = model.addressHint { Text(hint) }
-                Text("Auf dem iPhone läuft kein Ollama: Die Adresse zeigt auf einen Rechner, den das iPhone erreicht.")
+                Text(T.noOllamaOnIphone)
             }
         }
     }
@@ -125,7 +125,7 @@ struct AssistantSettingsScreen: View {
     private var accounts: some View {
         Section {
             if model.accounts.isEmpty {
-                Text("Noch kein Konto eingerichtet.").foregroundStyle(.secondary)
+                Text(T.noAccountYet).foregroundStyle(.secondary)
             }
             ForEach(model.accounts, id: \.id) { account in
                 let since = model.consents[account.id]
@@ -139,19 +139,18 @@ struct AssistantSettingsScreen: View {
                     .disabled(model.source == .off && since == nil)
                     .accessibilityIdentifier("einwilligung")
                     if let since, let target = targetSentence(model.source) {
-                        Text("\(target) Eingeschaltet am \(Date(millisekunden: since).formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))))."
-                        )
+                        Text(T.consentSince(target, Date(millisekunden: since).formatted(.dateTime.day().month(.wide).year().hour().minute().locale(appLocale))))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     }
                 }
             }
         } header: {
-            Text("Konten")
+            Text(T.accounts)
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.")
-                if model.source == .off { Text("Erst eine Quelle wählen.") }
+                Text(T.consentExplained)
+                if model.source == .off { Text(T.pickSourceFirst) }
             }
         }
     }

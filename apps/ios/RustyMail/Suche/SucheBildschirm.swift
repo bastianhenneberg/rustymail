@@ -32,16 +32,16 @@ struct SucheBildschirm: View {
                     if modell.suchtAufDemServer {
                         HStack {
                             ProgressView()
-                            Text("Suche auf dem Server …").foregroundStyle(.secondary)
+                            Text(T.searchingOnServer).foregroundStyle(.secondary)
                         }
                     } else if modell.nurLokal {
-                        Button("Auch auf dem Server suchen", systemImage: "network") { modell.aufDemServerSuchen() }
+                        Button(T.searchOnServer, systemImage: "network") { modell.aufDemServerSuchen() }
                             .accessibilityIdentifier("serverSuche")
                     } else {
-                        Text("Auf dem Server gesucht.").foregroundStyle(.secondary)
+                        Text(T.searchedOnServerDone).foregroundStyle(.secondary)
                     }
                     if !modell.nichtDurchsucht.isEmpty {
-                        Text("Nicht durchsucht: " + modell.nichtDurchsucht.joined(separator: ", "))
+                        Text(T.notSearched(modell.nichtDurchsucht.joined(separator: ", ")))
                             .font(.footnote)
                             .foregroundStyle(farben.warnung)
                     }
@@ -65,10 +65,10 @@ struct SucheBildschirm: View {
         .searchable(
             text: Binding(get: { modell.abfrage }, set: { modell.eingeben($0) }),
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "Betreff, Absender, Text"
+            prompt: T.searchPrompt
         )
         .onSubmit(of: .search) { modell.aufDemServerSuchen() }
-        .navigationTitle("Suche")
+        .navigationTitle(T.search)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

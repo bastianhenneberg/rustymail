@@ -16,7 +16,7 @@ struct ImageApprovalsScreen: View {
                 ForEach(senders, id: \.self) { sender in
                     Text(sender)
                         .swipeActions {
-                            Button("Entfernen", systemImage: "trash", role: .destructive) {
+                            Button(T.remove, systemImage: "trash", role: .destructive) {
                                 Task { await remove(sender) }
                             }
                         }
@@ -28,15 +28,15 @@ struct ImageApprovalsScreen: View {
                 }
             } footer: {
                 Text(senders.isEmpty
-                    ? "Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“."
-                    : "Diese Absender erfahren, wann du ihre Mails öffnest.")
+                    ? T.noApprovedSender
+                    : T.approvedSendersLearn)
             }
             .schemazeile(farben.formzeile)
             .listRowSeparatorTint(farben.linie)
         }
         .schemagrund(farben.formgrund)
         .overlay { if !loaded { ProgressView() } }
-        .navigationTitle("Bilder automatisch laden")
+        .navigationTitle(T.loadImagesAutomatically)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if !senders.isEmpty { EditButton() } }
         .task { await load() }
@@ -46,7 +46,7 @@ struct ImageApprovalsScreen: View {
         do {
             senders = try await umgebung.quelle.kern().bilderfreigaben()
         } catch {
-            umgebung.leiste.zeigen(alsMeldung(error))
+            umgebung.leiste.zeigen(errorText(error))
         }
         loaded = true
     }
@@ -56,7 +56,7 @@ struct ImageApprovalsScreen: View {
             try await umgebung.quelle.kern().bilderfreigabeEntfernen(absender: sender)
             senders.removeAll { $0 == sender }
         } catch {
-            umgebung.leiste.zeigen(alsMeldung(error))
+            umgebung.leiste.zeigen(errorText(error))
         }
     }
 }

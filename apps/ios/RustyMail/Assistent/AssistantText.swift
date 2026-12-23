@@ -39,7 +39,7 @@ enum SourceChoice: CaseIterable, Hashable {
 
     var name: String {
         switch self {
-        case .off: "Aus"
+        case .off: T.off
         case .claude: "Claude"
         case .ollama: "Ollama"
         }
@@ -57,18 +57,17 @@ func onThisDevice(_ address: String) -> Bool {
 /// The sentence at the consent: where the text of the mails goes. Factual,
 /// with no promise about what happens there.
 func targetSentence(_ source: AssistantSource) -> String? {
-    let start = "Der Text der Mails, die du zusammenfassen lässt,"
     switch source {
     case .off:
         return nil
     case .anthropic:
-        return "\(start) geht an Anthropic (USA)."
+        return T.targetAnthropic
     case .claudeSubscription:
-        return "\(start) geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo."
+        return T.targetSubscription
     case let .ollama(adresse, _) where onThisDevice(adresse):
-        return "\(start) bleibt auf diesem Gerät (Ollama unter \(adresse))."
+        return T.targetOllamaThisDevice(adresse)
     case let .ollama(adresse, _):
-        return "\(start) geht an das Ollama unter \(adresse)."
+        return T.targetOllamaRemote(adresse)
     }
 }
 
@@ -76,30 +75,38 @@ func targetSentence(_ source: AssistantSource) -> String? {
 func origin(_ source: AssistantSource) -> String? {
     switch source {
     case .off: nil
-    case .anthropic: "von Claude"
-    case .claudeSubscription: "von Claude (Abo)"
-    case let .ollama(_, modell): "von Ollama \(modell)"
+    case .anthropic: T.originClaude
+    case .claudeSubscription: T.originClaudeSubscription
+    case let .ollama(_, modell): T.originOllama(modell)
+    }
+}
+
+/// Who is summarizing, for the line while it runs: the bare name, without the
+/// „von“ of `origin` — English cannot strip it again.
+func who(_ source: AssistantSource) -> String {
+    switch source {
+    case .off: ""
+    case .anthropic: "Claude"
+    case .claudeSubscription: T.claudeSubscriptionName
+    case let .ollama(_, modell): "Ollama \(modell)"
     }
 }
 
 /// What stands under the page after a source was saved.
 func savedSentence(_ source: AssistantSource, consentsReset: Bool) -> String {
-    var sentence = targetSentence(source).map { "Gespeichert. \($0)" } ?? "Der Assistent ist aus."
+    var sentence = targetSentence(source).map { T.savedSentence($0) } ?? T.assistantIsOff
     if consentsReset {
-        sentence += " Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
+        sentence += " " + T.accountsSwitchedOffAgain
     }
     return sentence
 }
 
-let switchSentence = "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten."
+var switchSentence: String { T.switchTargetWarning }
 
 /// The line while summarizing. Honest about Ollama: a model that is not
 /// loaded yet is loaded first, and RustyMail does not ask whether it is.
-func runningSentence(origin: String, ollama: Bool) -> String {
-    let who = origin.hasPrefix("von ") ? String(origin.dropFirst(4)) : origin
-    return ollama
-        ? "\(who) fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
-        : "\(who) fasst zusammen …"
+func runningSentence(who: String, ollama: Bool) -> String {
+    ollama ? T.summarizingOllama(who) : T.summarizing(who)
 }
 
 /// The core's sentence for an assistant error (`assistant_error_text`):

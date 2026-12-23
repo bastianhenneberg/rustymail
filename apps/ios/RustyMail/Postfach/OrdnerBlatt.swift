@@ -13,7 +13,7 @@ struct OrdnerBlatt: View {
             List {
                 Group {
                     if modell.konten.count > 1 {
-                        Section("Konten") {
+                        Section(T.accounts) {
                             ForEach(modell.konten, id: \.id) { konto in
                                 Button {
                                     schliessen()
@@ -30,7 +30,7 @@ struct OrdnerBlatt: View {
                             }
                         }
                     }
-                    Section(modell.gewaehltesKonto?.label ?? "Ordner") {
+                    Section(modell.gewaehltesKonto?.label ?? T.folders) {
                         ForEach(folderTree(modell.ordner), id: \.folder.id) { entry in
                             let ordner = entry.folder
                             Button {
@@ -52,7 +52,7 @@ struct OrdnerBlatt: View {
                         }
                     }
                     Section {
-                        Button("Konto hinzufügen", systemImage: "plus") {
+                        Button(T.addAccount, systemImage: "plus") {
                             schliessen()
                             kontoHinzufuegen()
                         }
@@ -62,11 +62,11 @@ struct OrdnerBlatt: View {
                 .listRowSeparatorTint(farben.linie)
             }
             .schemagrund(farben.formgrund)
-            .navigationTitle("Postfächer")
+            .navigationTitle(T.mailboxes)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { schliessen() }
+                    Button(T.done) { schliessen() }
                 }
             }
         }

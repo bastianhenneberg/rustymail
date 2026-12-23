@@ -12,18 +12,18 @@ struct QuittungTests {
     }
 
     @Test func einzahlUndMehrzahl() {
-        #expect(quittung(verschiebung(1), "archiviert").text == "1 Gespräch archiviert")
-        #expect(quittung(verschiebung(3), "gelöscht").text == "3 Gespräche gelöscht")
+        #expect(quittung(verschiebung(1), T.threadsArchived).text == "1 Gespräch archiviert")
+        #expect(quittung(verschiebung(3), T.threadsDeleted).text == "3 Gespräche gelöscht")
     }
 
     @Test func ohneMessageIdKeinRueckgaengig() {
-        let ergebnis = quittung(verschiebung(1, ids: []), "archiviert")
+        let ergebnis = quittung(verschiebung(1, ids: []), T.threadsArchived)
         #expect(ergebnis.verschiebung == nil)
         #expect(ergebnis.text.contains("nicht zurücknehmbar"))
     }
 
     @Test func teilweiseOhneKennung() {
-        let ergebnis = quittung(verschiebung(3, ohne: 1), "archiviert")
+        let ergebnis = quittung(verschiebung(3, ohne: 1), T.threadsArchived)
         #expect(ergebnis.verschiebung != nil)
         #expect(ergebnis.text == "3 Gespräche archiviert — 1 davon ohne Message-ID, die bleiben")
     }
@@ -33,8 +33,8 @@ struct QuittungTests {
     }
 
     @Test func meldungNenntDenGrund() {
-        #expect(alsMeldung(CoreError.InvalidInput(reason: "So nicht.")) == "So nicht.")
-        #expect(alsMeldung(CoreError.Unreachable(reason: "Zeitüberschreitung")) == "Der Server ist nicht erreichbar: Zeitüberschreitung")
+        #expect(errorText(CoreError.InvalidInput(reason: "So nicht.")) == "So nicht.")
+        #expect(errorText(CoreError.Unreachable(reason: "Zeitüberschreitung")) == "Postfach nicht erreichbar: Zeitüberschreitung")
     }
 }
 

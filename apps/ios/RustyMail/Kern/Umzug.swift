@@ -19,10 +19,11 @@ enum Ziel: Sendable {
         }
     }
 
-    var verb: String {
+    /// The receipt's sentence for so many conversations.
+    var satz: (Int) -> String {
         switch self {
-        case .archiv: "archiviert"
-        case .papierkorb: "gelöscht"
+        case .archiv: T.threadsArchived
+        case .papierkorb: T.threadsDeleted
         }
     }
 }
@@ -32,25 +33,22 @@ extension KernDienst {
     /// zurücknehmbar. Den Zielordner sucht der Kern, auch auf Servern, die
     /// seine Rolle nicht nennen.
     func umziehen(ordnerId: String, threadIds: [String], ziel: Ziel) async throws -> Quittung {
-        quittung(try await gespraecheWegraeumen(ordnerId: ordnerId, threadIds: threadIds, ziel: ziel.rolle), ziel.verb)
+        quittung(try await gespraecheWegraeumen(ordnerId: ordnerId, threadIds: threadIds, ziel: ziel.rolle), ziel.satz)
     }
 }
 
-/// „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen".
-func quittung(_ verschiebung: MoveReceipt, _ was: String) -> Quittung {
-    let satz = "\(anzahlGespraeche(Int(verschiebung.threads))) \(was)"
+/// „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen": `satz`
+/// gets the number of conversations and makes the whole sentence of it.
+func quittung(_ verschiebung: MoveReceipt, _ satz: (Int) -> String) -> Quittung {
+    let satz = satz(Int(verschiebung.threads))
     let ohne = Int(verschiebung.withoutId)
     if verschiebung.messageIds.isEmpty {
-        return Quittung(text: "\(satz) — nicht zurücknehmbar (ohne Message-ID)", verschiebung: nil)
+        return Quittung(text: T.receiptNotUndoable(satz), verschiebung: nil)
     }
     if ohne > 0 {
-        return Quittung(text: "\(satz) — \(ohne) davon ohne Message-ID, die bleiben", verschiebung: verschiebung)
+        return Quittung(text: T.receiptSomeStay(satz, ohne), verschiebung: verschiebung)
     }
     return Quittung(text: satz, verschiebung: verschiebung)
-}
-
-func anzahlGespraeche(_ anzahl: Int) -> String {
-    anzahl == 1 ? "1 Gespräch" : "\(anzahl) Gespräche"
 }
 
 /// Die Kennung des Kontos steckt vorn in jeder Ordnerkennung (`<konto>/<pfad>`).

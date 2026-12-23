@@ -30,7 +30,7 @@ struct AttachmentList: View {
                                 Text(attachment.fileName)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
+                                Text(dateigroesse(attachment.size))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -40,17 +40,17 @@ struct AttachmentList: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Öffnet den Anhang")
+                    .accessibilityHint(T.opensAttachment)
                     .accessibilityIdentifier("anhang")
                     ShareLink(
                         item: AttachmentFile(id: attachment.id, quelle: quelle),
                         preview: SharePreview(attachment.fileName)
                     ) {
-                        Label("Teilen", systemImage: "square.and.arrow.up")
+                        Label(T.share, systemImage: "square.and.arrow.up")
                             .labelStyle(.iconOnly)
                             .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("\(attachment.fileName) teilen")
+                    .accessibilityLabel(T.shareFile(attachment.fileName))
                     .accessibilityIdentifier("anhangTeilen")
                 }
                 .font(.footnote)
@@ -70,7 +70,7 @@ struct AttachmentList: View {
             preview = try AttachmentFile.write(content)
             failure = nil
         } catch {
-            failure = alsMeldung(error)
+            failure = errorText(error)
         }
     }
 
@@ -117,5 +117,5 @@ func safeFileName(_ name: String) -> String {
     let cleaned = lastPart.trimmingCharacters(in: .whitespacesAndNewlines)
         .drop { $0 == "." }
         .filter { !$0.isNewline && $0 != "\0" }
-    return cleaned.isEmpty ? "Anhang" : String(cleaned)
+    return cleaned.isEmpty ? T.attachment : String(cleaned)
 }

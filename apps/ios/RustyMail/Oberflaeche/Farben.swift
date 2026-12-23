@@ -7,8 +7,8 @@ enum Farbschema: String, CaseIterable, Sendable {
 
     var name: String {
         switch self {
-        case .standard: "Standard"
-        case .bienenstock: "Bienenstock"
+        case .standard: T.colorSchemeStandard
+        case .bienenstock: T.colorSchemeBeehive
         }
     }
 

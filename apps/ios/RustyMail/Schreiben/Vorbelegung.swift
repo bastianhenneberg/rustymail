@@ -28,15 +28,19 @@ func zitatEinleiten(_ art: ComposeKind, _ zitat: Quote, zone: TimeZone = .curren
 func zitatKopf(_ art: ComposeKind, _ zitat: Quote, zone: TimeZone = .current) -> String {
     let datum = zitatZeit(zitat.sentAt, zone: zone)
     guard art == .forward else {
-        return "Am \(datum) schrieb \(adresseLesbar(zitat.from)):"
+        return T.quoteAttribution(datum, adresseLesbar(zitat.from))
     }
-    var kopf = "---------- Weitergeleitete Nachricht ----------\n"
-    kopf += "Von: \(adresseLesbar(zitat.from))\n"
-    kopf += "Datum: \(datum)\n"
-    kopf += "Betreff: \(zitat.subject)\n"
-    kopf += "An: \(adressfeld(zitat.to))"
-    if !zitat.cc.isEmpty { kopf += "\nKopie: \(adressfeld(zitat.cc))" }
-    return kopf
+    // The header follows the app's language: it goes into the mail, and the
+    // person sees and can change it before sending (#11774, plan 2.1).
+    var zeilen = [
+        T.forwardHeader,
+        T.forwardFrom(adresseLesbar(zitat.from)),
+        T.forwardDate(datum),
+        T.forwardSubject(zitat.subject),
+        T.forwardTo(adressfeld(zitat.to)),
+    ]
+    if !zitat.cc.isEmpty { zeilen.append(T.forwardCc(adressfeld(zitat.cc))) }
+    return zeilen.joined(separator: "\n")
 }
 
 /// Womit das Textfeld beginnt: oben Platz zum Schreiben, darunter die

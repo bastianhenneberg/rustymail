@@ -15,23 +15,23 @@ struct Nachholstand: View {
         case .laedt:
             HStack(spacing: 10) {
                 ProgressView()
-                leise("Ältere Mails werden geholt …")
+                leise(T.fetchingOlder)
             }
             .frame(minHeight: 44)
             .accessibilityElement(children: .combine)
         case .knopf:
-            knopf("Ältere vom Server holen")
+            knopf(T.fetchOlder)
         case .offline:
-            leise("Offline. Ältere Mails liegen auf dem Server.")
-            knopf("Erneut versuchen")
+            leise(T.offlineOlderOnServer)
+            knopf(T.retry)
         case let .fehler(grund):
-            Text("Nicht geholt: \(grund)")
+            Text(T.notFetched(grund))
                 .font(.footnote)
                 .foregroundStyle(farben.fehler)
                 .fixedSize(horizontal: false, vertical: true)
-            knopf("Erneut versuchen")
+            knopf(T.retry)
         case .alles:
-            leise("Keine älteren Mails in diesem Ordner.")
+            leise(T.noOlderMails)
         }
     }
 

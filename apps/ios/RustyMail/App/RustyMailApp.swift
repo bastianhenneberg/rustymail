@@ -1,4 +1,5 @@
 import SwiftUI
+@preconcurrency import RustyMailKern
 
 @main
 struct RustyMailApp: App {
@@ -8,10 +9,15 @@ struct RustyMailApp: App {
     private let unterTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         && ProcessInfo.processInfo.environment["RUSTYMAIL_UI_TEST"] == nil
 
+    init() {
+        // The core's sentences (errors, folder names) in the app's language.
+        setLanguage(language: appLanguage())
+    }
+
     var body: some Scene {
         WindowGroup {
             if unterTests {
-                Text("Tests laufen.")
+                Text(T.testsRunning)
             } else {
                 Hauptansicht()
             }
