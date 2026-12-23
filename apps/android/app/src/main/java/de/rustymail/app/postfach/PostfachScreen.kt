@@ -322,7 +322,7 @@ private fun KontenUndOrdner(
             )
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        zustand.ordner.forEach { ordner ->
+        folderTree(zustand.ordner).forEach { (ordner, level) ->
             NavigationDrawerItem(
                 label = { Text(ordner.beschriftung, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 badge = { Zaehler(ordner) },
@@ -331,11 +331,15 @@ private fun KontenUndOrdner(
                     aktionen.ordnerWaehlen(ordner.id)
                     schliessen()
                 },
-                modifier = Modifier.padding(horizontal = 12.dp),
+                // A subfolder one step further in than its parent; the highlight moves with it.
+                modifier = Modifier.padding(start = 12.dp + INDENT_STEP * level, end = 12.dp),
             )
         }
     }
 }
+
+/** One step per folder level in the drawer: Material's 4 dp grid, enough to read as "belongs to". */
+private val INDENT_STEP = 16.dp
 
 @Composable
 private fun Schubladenfuss(

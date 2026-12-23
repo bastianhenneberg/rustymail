@@ -175,6 +175,26 @@ class PostfachScreenTest {
         assertEquals(listOf("a"), geoeffnet)
     }
 
+    /** A subfolder sits right below its parent and further in (#11775 on the phone). */
+    @Test
+    fun the_drawer_shows_a_subfolder_below_and_right_of_its_parent() {
+        val baum =
+            listOf(
+                ordner("Verein", Ordnerrolle.SONSTIGER),
+                ordner("Privat", Ordnerrolle.SONSTIGER),
+                ordner("Verein/Kasse", Ordnerrolle.SONSTIGER)
+                    .copy(beschriftung = "Kasse", parentId = "k1/Verein"),
+            )
+        compose.setContent { PostfachScreen(zustand.copy(ordner = baum, ordnerId = null), aktionen) }
+        compose.onNodeWithContentDescription("Ordner").performClick()
+        val verein = compose.onNodeWithText("Verein").fetchSemanticsNode().boundsInRoot
+        val kasse = compose.onNodeWithText("Kasse").fetchSemanticsNode().boundsInRoot
+        val privat = compose.onNodeWithText("Privat").fetchSemanticsNode().boundsInRoot
+        assertTrue(kasse.top > verein.top && kasse.top < privat.top)
+        assertTrue(kasse.left > verein.left)
+        assertEquals(verein.left, privat.left)
+    }
+
     @Test
     fun die_schublade_zeigt_die_ordner_mit_ungelesenen() {
         compose.setContent { PostfachScreen(zustand, aktionen) }
