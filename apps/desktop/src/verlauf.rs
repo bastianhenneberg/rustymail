@@ -104,8 +104,9 @@ pub(crate) fn glieder(
             && bereich.contains(&stelle)
         {
             // Das Bündel steht an der Stelle der Nachricht darin, die zuerst
-            // drankommt. Den Tag der letzten darin merken: Nach dem Bündel
-            // beginnt nur dann ein neuer, wenn er wirklich wechselt.
+            // drankommt. It hides its days, so the card after it always gets
+            // its day line — otherwise it would stand under the day line of
+            // a day it does not belong to (#11775).
             let first_shown = match order {
                 TimeOrder::OldestFirst => bereich.start,
                 TimeOrder::NewestFirst => bereich.end - 1,
@@ -113,7 +114,7 @@ pub(crate) fn glieder(
             if stelle == first_shown {
                 glieder.push(Glied::Buendel(bereich.clone()));
             }
-            letzter_tag = tag(nachricht.gesendet_am).or(letzter_tag);
+            letzter_tag = None;
             continue;
         }
         let heute = tag(nachricht.gesendet_am);
@@ -368,10 +369,12 @@ mod tests {
         );
     }
 
-    /// Das Bündel verschluckt auch die Tage darin. Danach steht ein Tag nur,
-    /// wenn er sich von dem der letzten gebündelten Nachricht unterscheidet.
+    /// Das Bündel verschluckt auch die Tage darin. Danach steht immer der
+    /// Tag der nächsten sichtbaren Nachricht (#11775) — vorher nur, wenn er
+    /// sich von dem der letzten gebündelten unterschied, und dann stand die
+    /// Nachricht unter dem Datum eines anderen Tages.
     #[test]
-    fn nach_dem_buendel_zaehlt_der_tag_der_letzten_darin() {
+    fn after_the_bundle_the_next_card_always_gets_its_day() {
         let faden = [
             nachricht("1", am(18, 12), false),
             nachricht("2", am(19, 12), false),
@@ -385,9 +388,42 @@ mod tests {
                 Glied::Tag(am(18, 12)),
                 Glied::Karte(0),
                 Glied::Buendel(1..3),
+                Glied::Tag(am(20, 13)),
                 Glied::Karte(3),
                 Glied::Tag(am(21, 12)),
                 Glied::Karte(4),
+            ]
+        );
+    }
+
+    /// Even when everything happened on one day, the day line comes again
+    /// after the bundle, in both directions: the card below the bundle
+    /// would otherwise seem to continue what stood above it.
+    #[test]
+    fn after_the_bundle_the_day_comes_again_in_both_orders() {
+        let faden: Vec<_> = (0u32..6)
+            .map(|stelle| nachricht(&stelle.to_string(), am(20, 8 + stelle), false))
+            .collect();
+        assert_eq!(
+            glieder(&faden, Some(1..4), TimeOrder::OldestFirst),
+            [
+                Glied::Tag(am(20, 8)),
+                Glied::Karte(0),
+                Glied::Buendel(1..4),
+                Glied::Tag(am(20, 12)),
+                Glied::Karte(4),
+                Glied::Karte(5),
+            ]
+        );
+        assert_eq!(
+            glieder(&faden, Some(1..4), TimeOrder::NewestFirst),
+            [
+                Glied::Tag(am(20, 13)),
+                Glied::Karte(5),
+                Glied::Karte(4),
+                Glied::Buendel(1..4),
+                Glied::Tag(am(20, 8)),
+                Glied::Karte(0),
             ]
         );
     }
