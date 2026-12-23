@@ -97,6 +97,35 @@ class SchreibeditorTest {
         assertEquals(false, editor.kannZurueck)
     }
 
+    /** Found on the emulator: gap color, quote indent and line height were gone until the next key. */
+    @Test
+    fun a_revision_is_drawn_with_its_styles() {
+        val hilfe = SchreibhilfeAttrappe()
+        val quote = absatz("Zitat").copy(quote = 1u)
+        val editor =
+            Schreibeditor(ComposeDocument(listOf(absatz("past am [Datum]"), quote)), gapsOf = hilfe::documentGaps)
+        zeigen(editor)
+        val feld = editor.aktiv!!
+
+        fun drawn() =
+            compose.runOnIdle {
+                val text =
+                    feld.layout!!
+                        .invoke()!!
+                        .layoutInput.text
+                Triple(text.text, text.spanStyles.map { it.start to it.end }, text.paragraphStyles.size)
+            }
+        val before = drawn()
+        assertTrue("$before", before.second.isNotEmpty() && before.third > 0)
+        compose.runOnIdle { editor.revise(ComposeDocument(listOf(absatz("passt am [Datum]"), quote))) }
+        val after = drawn()
+        assertTrue("$after", after.first.startsWith("passt"))
+        assertEquals("$after", before.second.map { it.first + 1 to it.second + 1 }.last(), after.second.last())
+        assertEquals("$after", before.third, after.third)
+        compose.runOnIdle { editor.rueckgaengig() }
+        assertEquals(before, drawn())
+    }
+
     /** Gaps move with the text and go when they are filled in. */
     @Test
     fun gaps_follow_the_text() {
