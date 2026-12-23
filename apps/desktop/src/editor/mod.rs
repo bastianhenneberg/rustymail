@@ -14,6 +14,7 @@
 
 mod boundary;
 mod clipboard;
+mod revision;
 mod surface;
 mod toolbar;
 
@@ -40,6 +41,7 @@ use mail_core::{
     BlockKind, ComposeBlock, ComposeDocument, ComposeImage, FontSize, TextAlign, TextStyle,
 };
 
+pub(crate) use revision::{NothingToRevise, Revision};
 pub(crate) use toolbar::Dropdown;
 
 // Toolbar icons. A selection, not the whole catalog.
@@ -350,6 +352,10 @@ pub(crate) struct ComposeField {
     pub(crate) more_formats: bool,
     /// Shown at the quote boundary: the signature in the compose form.
     boundary_slot: Option<AnyView>,
+    /// At the right end of the toolbar: the assistant's buttons.
+    toolbar_slot: Option<AnyView>,
+    /// Between toolbar and text: what the assistant is doing or suggests.
+    panel_slot: Option<AnyView>,
     /// The quote below the boundary is folded away.
     quote_folded: bool,
     link_field: Entity<InputState>,
@@ -393,6 +399,8 @@ impl ComposeField {
             dropdown: None,
             more_formats: false,
             boundary_slot: None,
+            toolbar_slot: None,
+            panel_slot: None,
             quote_folded: false,
             link_field,
             _subscriptions: subscriptions,
@@ -1639,7 +1647,9 @@ impl Render for ComposeField {
             .when(!self.plain_text, |this| {
                 this.child(self.toolbar(window, cx))
             })
+            .when(self.plain_text, |this| this.children(self.plain_toolbar(cx)))
             .children(self.dropdown_row(window, cx))
+            .children(self.panel_slot.clone())
             .child(
                 div()
                     .id("schreibfeld")

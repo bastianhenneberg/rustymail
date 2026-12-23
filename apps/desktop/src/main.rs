@@ -916,6 +916,8 @@ struct ComposeForm {
     html_signature: bool,
     /// It goes along with this mail (`DraftContent::with_signature`).
     with_signature: bool,
+    /// Proofread, rephrase, and the label of a suggested reply.
+    writing: writing_assistant::Writing,
 }
 
 impl ComposeForm {
@@ -1023,10 +1025,13 @@ impl ComposeForm {
         // the quote (#11800). A reply opens with the quote folded, as in
         // Gmail; a forward shows what it forwards.
         let mailbox = cx.entity();
+        let buttons = cx.new(|cx| writing_assistant::WritingButtons::new(&mailbox, cx));
+        let panel = cx.new(|cx| writing_assistant::WritingPanel::new(&mailbox, cx));
         let room = cx.new(|cx| signature::SignaturePlace::new(mailbox, cx));
         let fold = matches!(kind, ComposeKind::Reply | ComposeKind::ReplyAll);
         text.update(cx, |field, cx| {
             field.set_boundary_slot(Some(room.into()), cx);
+            field.set_assistant_slots(buttons.into(), panel.into(), cx);
             field.fold_quote(fold, cx);
         });
         if text_first {
@@ -1054,6 +1059,7 @@ impl ComposeForm {
             // (`load_signature`); a draft with a signature shows it at once.
             html_signature: with_signature,
             with_signature,
+            writing: Default::default(),
         };
         compose_form.watch(window, cx);
         compose_form
@@ -1314,6 +1320,8 @@ struct Mailbox {
     assistant: assistant_settings::AssistantSettings,
     /// "Zusammenfassen" per conversation, only in memory (`assistant.rs`).
     summaries: assistant::Summaries,
+    /// Suggested replies that run or wait to be opened.
+    reply_suggestions: assistant::ReplySuggestions,
     /// New mail that is about to notify, and shown notifications for the
     /// click (`notification.rs`).
     mail_notifications: notification::MailNotifications,
@@ -1458,6 +1466,7 @@ impl Mailbox {
             ),
             assistant: assistant_settings::AssistantSettings::new(window, cx),
             summaries: Default::default(),
+            reply_suggestions: Default::default(),
             mail_notifications: Default::default(),
             _notify_timer: None,
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
@@ -2807,10 +2816,28 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(account_id)) = (self.core.clone(), self.selected_account.clone())
-        else {
+        let Some(account_id) = self.selected_account.clone() else {
             self.hint = Some(mail_texts::pick_mailbox_first().to_owned());
             cx.notify();
+            return;
+        };
+        self.open_compose_for(account_id, kind, reference, to, |_, _, _| {}, window, cx);
+    }
+
+    /// Opens the compose form for `account_id`. `then` runs on the form as
+    /// soon as it stands.
+    #[allow(clippy::too_many_arguments)]
+    fn open_compose_for(
+        &mut self,
+        account_id: String,
+        kind: ComposeKind,
+        reference: Option<String>,
+        to: Option<String>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(core) = self.core.clone() else {
             return;
         };
         if !self.close_compose(window, cx) {
@@ -2825,13 +2852,14 @@ impl Mailbox {
                     .await
                     .map_err(|error| error.to_string())
             },
-            |this, result, window, cx| match result {
+            move |this, result, window, cx| match result {
                 Ok(template) => {
                     // A second click while the template was on its way.
                     if this.close_compose(window, cx) {
                         let account_id = template.account_id.clone();
                         this.compose = Some(ComposeForm::from_template(template, to, window, cx));
                         this.load_signature(account_id, window, cx);
+                        then(this, window, cx);
                     }
                 }
                 Err(reason) => this.hint = Some(reason),
@@ -4825,6 +4853,7 @@ impl Mailbox {
                     })),
             )
             .children(self.summarize_button(cx))
+            .children(self.suggest_reply_button(cx))
             .child(div().flex_1())
             .child(
                 tool("schliessen", Symbol::X, mail_texts::close())
@@ -4858,6 +4887,7 @@ impl Mailbox {
                 .whitespace_normal()
                 .child(subject)
                 .children(self.summary_card(cx))
+                .children(self.reply_suggestion_card(cx))
                 .into_any_element(),
         ];
 
@@ -6983,6 +7013,7 @@ fn data_dir() -> String {
 
 #[cfg(test)]
 mod stored_before_r4;
+mod writing_assistant;
 
 #[cfg(test)]
 mod tests {

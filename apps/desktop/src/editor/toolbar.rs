@@ -134,8 +134,7 @@ impl ComposeField {
     /// bold, italic, underline, lists, quote, link, picture — and "Aa" for
     /// a second row with the rest. No other mail program shows twenty
     /// buttons at once; Gmail, Outlook on the web and Mimestream fold their
-    /// formatting away. The free space on the right is kept for the
-    /// assistant (#754): its buttons come when they work, not before.
+    /// formatting away. On the right are the assistant's buttons (#754).
     pub(super) fn toolbar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.paragraph_style();
         let button = |id: &'static str, symbol: Symbol, hint: SharedString, on: bool| {
@@ -270,11 +269,34 @@ impl ComposeField {
                                 f.more_formats = !f.more_formats;
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .when_some(self.toolbar_slot.clone(), |row, slot| {
+                        row.child(div().flex_1()).child(slot)
+                    }),
             )
             .when(self.more_formats, |toolbar| {
                 toolbar.child(self.more_row(cx))
             })
+    }
+
+    /// "Nur Text" has nothing to format; only the assistant's buttons stay.
+    pub(super) fn plain_toolbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let slot = self.toolbar_slot.clone()?;
+        Some(
+            h_flex()
+                .w_full()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(div().flex_1())
+                .child(slot)
+                .into_any_element(),
+        )
     }
 
     /// The second row behind "Aa".
