@@ -401,7 +401,7 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 |---|---|---|
 | Ereignis, EreignisHörer | Event, EventListener | |
 | Beobachter | Watcher | |
-| Ansicht (KontoAnsicht, …) | View (AccountView, …) | |
+| Ansicht (KontoAnsicht, …) | Info (AccountInfo, …) | not `View`: in SwiftUI/Compose a View is a piece of screen (R3) |
 | Schreibdokument, Block, Lauf, Bewahrt | ComposeDocument, Block, Run, Preserved | |
 | Zitat | Quote | |
 | Schreibmaske | compose form | where a mail is written, in the reading column |
@@ -431,6 +431,111 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
 | Ordnerbaum (Schublade) | folderTree, TreeRow (level) | subfolders below their parent, from the core’s `parent_id` |
 | Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
+
+## Core (mail-core, R3)
+
+These are the names the apps see through UniFFI, so a name that already means something on
+a platform is avoided. Kotlin and Swift import the core into the same scope as SwiftUI,
+Compose and the JDK, and a clash there makes the app ambiguous or silently picks the wrong
+type. The Kotlin package of the bindings is `de.rustymail.core` (was `de.rustymail.kern`).
+
+`…Ansicht` becomes `…Info`, not `…View`: in SwiftUI and Compose a View is a piece of screen,
+and the apps' own screens would carry the same names once they are English.
+
+Stored and therefore unchanged: the JSON of `ConnectionSettings` in the accounts table
+(field and variant names kept with `#[serde(rename)]`: `benutzer`, `verschluesselung`,
+`jmap_sitzung`, `anmeldeart`, `anbieter`, `Passwort`), the keyring keys `konto:<id>:zugang`,
+`assistent:<id>` and `versand:<draft id>`, the database file `postfach.sqlite3`, the
+assistant's working folder `assistent-leer`, the test provider file `testanbieter.json`.
+User-facing texts (`CoreError` and `AssistantError` messages, `assistant_error_text`) stay
+German.
+
+| German | English | Note |
+|---|---|---|
+| `Abschnitt` | `TextSection` | not `Section`: SwiftUI `Section` |
+| `Absenderbild` | `SenderAvatar` |  |
+| `Adresse` | `Address` |  |
+| `Anbieter` | `Provider` |  |
+| `Angemeldet` | `LoginResult` | outcome of a browser login |
+| `AnhangAnsicht` | `AttachmentInfo` |  |
+| `Anhanginhalt` | `AttachmentContent` |  |
+| `Anmeldeart` | `AuthMethod` |  |
+| `Assistentauftrag` | `AssistantAction` |  |
+| `Assistentlage` | `AssistantState` |  |
+| `Assistentquelle` | `AssistantSource` |  |
+| `Assistentstand` | `AssistantResult` | one action: running, its result, or an error |
+| `Ausrichtung` | `TextAlign` | not `Alignment`: SwiftUI and Compose `Alignment` |
+| `Auszeichnung` | `TextStyle` |  |
+| `Beobachter` | `Watcher` |  |
+| `Beobachtung` | `Watch` | a running watcher; dropping the last reference ends it |
+| `Bild` | `ComposeImage` | not `Image`: SwiftUI and Compose have `Image` |
+| `Bilderfreigabe` | `RemoteContentPermission` |  |
+| `Bilderstand` | `RemoteContentState` |  |
+| `Block` | `Block` |  |
+| `Blockart` | `BlockKind` |  |
+| `Browseranmeldung` | `BrowserLogin` |  |
+| `Datei` | `DraftFile` | not `File`: `java.io.File` |
+| `Dokument` | `MailDocument` | not `Document`: SwiftUI `Document` in newer SDKs |
+| `Einfuegung` | `Insertion` |  |
+| `Eingebettet` | `EmbeddedImage` |  |
+| `Einrichtung` | `CoreConfig` | what the app passes to `Core::new` |
+| `Entwurf` | `Draft` |  |
+| `Entwurfsinhalt` | `DraftContent` |  |
+| `Ereignis` | `Event` |  |
+| `EreignisHoerer` | `EventListener` |  |
+| `Faltung` | `QuoteFold` | what of a message may be folded (the quoted history) |
+| `Fehler` | `CoreError` | not `Error`: `Swift.Error`, `kotlin.Error`; Kotlin sees `CoreException` |
+| `Gesundheit` | `Health` |  |
+| `Inlinebild` | `InlineImage` |  |
+| `Kern` | `Core` | module `core` |
+| `Koerper` | `Body` |  |
+| `Kontoaenderung` | `AccountChange` |  |
+| `KontoAnsicht` | `AccountInfo` | `…Info`, see below |
+| `Kontoeinstellungen` | `AccountSettings` |  |
+| `Kontoentwurf` | `NewAccount` | what the app passes to create an account |
+| `Lauf` | `Run` |  |
+| `Listenfilter` | `ListFilter` |  |
+| `Nachgeholt` | `BackfillResult` |  |
+| `NachrichtAnsicht` | `MessageInfo` |  |
+| `NeueNachricht` | `NewMessage` |  |
+| `Ollamaangabe` | `OllamaAddressInfo` |  |
+| `OrdnerAnsicht` | `FolderInfo` |  |
+| `Ordnerrolle` | `FolderRole` |  |
+| `Ordnervorschlag` | `FolderSuggestion` |  |
+| `Protokoll` | `MailProtocol` | not `Protocol`: Swift metatype `.Protocol` |
+| `Rueckweg` | `LoopbackListener` |  |
+| `Schreibart` | `ComposeKind` |  |
+| `Schreibblock` | `ComposeBlock` |  |
+| `Schreibdokument` | `ComposeDocument` |  |
+| `Schreibvorlage` | `ComposeTemplate` |  |
+| `Schriftgroesse` | `FontSize` |  |
+| `Sendeauftrag` | `OutgoingMail` | the mail the user sends, recipients as typed |
+| `Signatur` | `Signature` |  |
+| `Signaturart` | `SignatureKind` |  |
+| `Signaturbild` | `SignatureImage` |  |
+| `Sortierung` | `SortOrder` |  |
+| `Suchergebnis` | `SearchResult` |  |
+| `Suchtreffer` | `SearchHit` |  |
+| `Textstueck` | `TextPiece` |  |
+| `ThreadSeite` | `ThreadPage` |  |
+| `ThreadZeile` | `ThreadSummary` | one row of the thread list; `ThreadRow` is mail-store's |
+| `Tresor` | `Keyring` |  |
+| `Verbindungsdaten` | `ConnectionSettings` |  |
+| `Verschiebung` | `MoveReceipt` | what undo needs after a move |
+| `Verschluesselung` | `TlsMode` |  |
+| `Zitat` | `Quote` |  |
+| `Ergebnis<T>` | `Result<T>` | `type Result<T, E = CoreError>`, so `Result<T, E>` keeps working |
+| Konto anlegen / bearbeiten / entfernen | `create_account` / `edit_account` / `remove_account` | |
+| Assistent … (`assistent_zusammenfassen`, …) | `assistant_…` (`assistant_summarize`, …) | |
+| Bilderfreigabe (Keine / Sofort / NichtBestätigt) | RemoteContentPermission (NotAllowed / Allowed / Unverified) | `None` would clash with `Option::None` |
+| Gesundheit (Gut / Wacklig / Kaputt / AnmeldungNötig) | Health (Good / Degraded / Broken / LoginRequired) | `Ok` would clash with the prelude |
+| Schreibart (Neu / Antworten / AllenAntworten / Weiterleiten) | ComposeKind (New / Reply / ReplyAll / Forward) | |
+| Sendestelle (Eingeliefert, …) | SendStage (Submitted, …) | how far sending got before a crash |
+| Postamt, Postbuch | PostOffice, NewMailLedger | the watcher's delivery of new mail |
+| Assistentbuch | AssistantLedger | per-thread assistant state in memory |
+| Zitatgrenze, Verlauf | quote start, quoted history | `zitat_beginn` → `quote_start` |
+| Gegenüber (Ordnersicht) | Correspondent (FolderOwner) | whose folder, for the names in the list |
+| Taschentresor (tests) | PocketKeyring | in-memory keyring of the tests |
 
 ## Tests
 
