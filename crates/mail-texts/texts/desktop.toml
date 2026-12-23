@@ -843,6 +843,157 @@ de = "Für dieses Konto nicht eingeschaltet"
 en = "Not switched on for this account"
 
 # ---------------------------------------------------------------- Assistant: reply, proofread, rephrase
+[suggest_reply]
+de = "Antwort vorschlagen"
+en = "Suggest reply"
+
+[suggest_reply_tooltip]
+de = "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts."
+en = "Have a reply to the other side’s last message suggested. Nothing is sent."
+
+[no_message_to_answer]
+de = "Im Gespräch gibt es keine Nachricht von jemand anderem."
+en = "There is no message from someone else in this conversation."
+
+[suggesting_reply]
+de = "{who} schreibt einen Antwortvorschlag …"
+en = "{who} is writing a reply suggestion …"
+note = "{who} as in summarizing."
+
+[ollama_may_load_model]
+de = "Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
+en = "If the model is not loaded yet, Ollama loads it first; that can take a while."
+note = "Second sentence after suggesting_reply, proofreading and rephrasing."
+
+[reply_suggestion]
+de = "Antwortvorschlag"
+en = "Reply suggestion"
+
+[reply_suggestion_ready]
+de = "Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst."
+en = "The suggestion is ready. It becomes a draft; it is sent only when you press “Send”."
+
+[open_as_reply]
+de = "Als Antwort öffnen"
+en = "Open as reply"
+
+[reply_suggestion_outdated]
+de = "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen."
+en = "A new message has arrived in the conversation. Please ask for a suggestion again."
+
+[gaps_to_fill]
+de.one = "{count:n} Lücke ausfüllen: {gaps}"
+de.other = "{count:n} Lücken ausfüllen: {gaps}"
+en.one = "{count:n} gap to fill in: {gaps}"
+en.other = "{count:n} gaps to fill in: {gaps}"
+
+[proofread]
+de = "Rechtschreibung"
+en = "Proofread"
+note = "Button in the compose window."
+
+[proofread_tooltip]
+de = "Rechtschreibung, Grammatik und Zeichensetzung prüfen: die Markierung oder deinen ganzen Text"
+en = "Check spelling, grammar and punctuation: the selection or your whole text"
+
+[rephrase]
+de = "Umformulieren"
+en = "Rephrase"
+note = "Button in the compose window."
+
+[rephrase_tooltip]
+de = "Anders formulieren: die Markierung oder deinen ganzen Text"
+en = "Put into other words: the selection or your whole text"
+
+[rephrase_how]
+de = "Umformulieren:"
+en = "Rephrase:"
+note = "Before the five directions."
+
+[tone_shorter]
+de = "kürzer"
+en = "shorter"
+
+[tone_friendlier]
+de = "freundlicher"
+en = "friendlier"
+
+[tone_more_formal]
+de = "förmlicher"
+en = "more formal"
+
+[tone_more_casual]
+de = "lockerer"
+en = "more casual"
+
+[tone_clearer]
+de = "klarer"
+en = "clearer"
+
+[proofreading]
+de = "{who} prüft die Rechtschreibung …"
+en = "{who} is proofreading …"
+note = "{who} as in summarizing."
+
+[rephrasing]
+de = "{who} formuliert um …"
+en = "{who} is rephrasing …"
+note = "{who} as in summarizing."
+
+[no_mistakes_found]
+de = "Keine Fehler gefunden."
+en = "No mistakes found."
+
+[nothing_rephrased]
+de = "Der Text ist gleich geblieben."
+en = "The text stayed the same."
+
+[text_before]
+de = "Bisher"
+en = "Before"
+
+[text_after]
+de = "Neu"
+en = "After"
+
+[formatting_lost]
+de.one = "An {count:n} Stelle geht Formatierung verloren."
+de.other = "An {count:n} Stellen geht Formatierung verloren."
+en.one = "Formatting is lost in {count:n} place."
+en.other = "Formatting is lost in {count:n} places."
+
+[text_changed_since]
+de = "Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt."
+en = "The text has changed since the request. Nothing was put in."
+
+[no_own_text_yet]
+de = "Es gibt noch keinen eigenen Text."
+en = "There is no text of your own yet."
+
+[selection_not_own_text]
+de = "Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text."
+en = "Only quote or signature is selected. The assistant changes only your own text."
+
+[own_text_too_long]
+de = "Der Text ist zu lang für den Assistenten ({chars:n} Zeichen, höchstens {limit:n})."
+en = "The text is too long for the assistant ({chars:n} characters, at most {limit:n})."
+
+[assistant_target_anthropic]
+de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+
+[assistant_target_subscription]
+de = "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo."
+en = "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing. It is billed through your subscription."
+
+[assistant_target_ollama_remote]
+de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+
+[assistant_target_ollama_here]
+de = "Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing."
+
 # The `shape_…` entries are reasons of mail-assistant and move to details.toml
 # after I6 (#11774).
 
@@ -1260,8 +1411,8 @@ de = "leer: Standardmodell von claude"
 en = "empty: claude's default model"
 
 [assistant_page_hint]
-de = "Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
-en = "Summarizes a conversation at the press of a button. Applies to this device; which accounts it may read is below."
+de = "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
 
 [claude_api_key_hint]
 de = "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder angezeigt."
@@ -1340,8 +1491,8 @@ de = "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bishe
 en = "It is saved as soon as a model is chosen. Until then the previous source applies."
 
 [assistant_accounts_hint]
-de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
-en = "Which accounts the assistant may read mails of. It only reads when you press “Summarize” in a conversation."
+de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
+en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”."
 
 [target_switched_on_at]
 de = "{target} Eingeschaltet am {when}."

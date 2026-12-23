@@ -563,6 +563,11 @@ impl ComposeDocument {
     /// with the attribution before it, if it ends in ":". Without a quote,
     /// the length.
     pub fn quote_start(&self) -> usize {
+        self.quote_start_if(|block| block.quote > 0)
+    }
+
+    /// [`Self::quote_start`] with another rule for what is quoted.
+    pub(crate) fn quote_start_if(&self, is_quoted: impl Fn(&ComposeBlock) -> bool) -> usize {
         if let Some(position) = self
             .blocks
             .iter()
@@ -574,7 +579,7 @@ impl ComposeDocument {
         let mut quoted = false;
         while first > 0 {
             let block = &self.blocks[first - 1];
-            if block.quote > 0 {
+            if is_quoted(block) {
                 quoted = true;
             } else if !block.is_empty() {
                 break;

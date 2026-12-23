@@ -28,21 +28,9 @@ pub struct RevisionLine {
 /// plain-text signature ("-- "). Also in "Nur Text", where a quote is only
 /// lines with ">".
 pub fn own_text_end(document: &ComposeDocument) -> usize {
-    // For the rule in `quote_start` a line with ">" counts as quoted.
-    let marked = ComposeDocument {
-        blocks: document
-            .blocks
-            .iter()
-            .map(|block| {
-                let mut block = block.clone();
-                if is_quoted(&block) {
-                    block.quote = block.quote.max(1);
-                }
-                block
-            })
-            .collect(),
-    };
-    let quote = marked.quote_start().min(document.blocks.len());
+    let quote = document
+        .quote_start_if(is_quoted)
+        .min(document.blocks.len());
     document.blocks[..quote]
         .iter()
         .position(|block| block.text().trim_end() == "--")
