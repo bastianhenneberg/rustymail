@@ -78,7 +78,8 @@ struct SchreibenBildschirm: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(T.close) { schliessen() }
+                    // A symbol: beside the word „Schließen“ no title fits on a small iPhone.
+                    Button(T.close, systemImage: "xmark") { schliessen() }
                         .accessibilityIdentifier("schliessen")
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -184,7 +185,7 @@ struct SchreibenBildschirm: View {
         switch modell.inhalt?.kind {
         case .reply?, .replyAll?: T.reply
         case .forward?: T.forward
-        default: modell.fortgesetzt ? T.draft : T.newMessage
+        default: modell.fortgesetzt ? T.draft : T.newMailTitle
         }
     }
 

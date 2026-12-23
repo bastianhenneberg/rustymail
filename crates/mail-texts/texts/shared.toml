@@ -544,11 +544,6 @@ on = ["android", "ios"]
 
 # ---------------------------------------------------------------- Composing
 
-[new_message]
-de = "Neue Nachricht"
-en = "New message"
-on = ["android", "ios"]
-
 [send]
 de = "Senden"
 en = "Send"

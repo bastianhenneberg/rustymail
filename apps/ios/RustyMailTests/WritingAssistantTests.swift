@@ -213,7 +213,15 @@ struct WritingAssistantTests {
 
     @Test func removedAndAddedDifferByMoreThanColour() {
         let shown = compared([DiffPiece(kind: .removed, text: "alt"), DiffPiece(kind: .added, text: "neu")], removed: .red, added: .green)
-        #expect(shown.runs.map { $0.strikethroughStyle != nil } == [true, false])
-        #expect(shown.runs.map { $0.underlineStyle != nil } == [false, true])
+        #expect(shown.runs.map { $0.strikethroughStyle != nil } == [true, false, false])
+        #expect(shown.runs.map { $0.underlineStyle != nil } == [false, false, true])
+    }
+
+    /// Stuck together, iOS hyphenates the two words as one (#11862).
+    @Test func aLineCanBreakBetweenOldAndNewWithoutAHyphen() {
+        let shown = compared(textDiff(old: "Der Preis past gut", new: "Der Preis passt gut"), removed: .red, added: .green)
+        #expect(String(shown.characters) == "Der Preis past\u{200B}passt gut")
+        let struck = shown.runs.filter { $0.strikethroughStyle != nil }.map { String(shown[$0.range].characters) }
+        #expect(struck == ["past"])
     }
 }
