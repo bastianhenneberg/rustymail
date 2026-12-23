@@ -404,6 +404,11 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Ansicht (KontoAnsicht, …) | View (AccountView, …) | |
 | Schreibdokument, Block, Lauf, Bewahrt | ComposeDocument, Block, Run, Preserved | |
 | Zitat | Quote | |
+| Schreibmaske | compose form | where a mail is written, in the reading column |
+| Zitatgrenze | quote boundary | `zitat_beginn`: where the own text ends and the signature goes |
+| Einschub (an der Zitatgrenze) | boundary slot | what the compose form shows there: the signature |
+| Zitat einklappen | fold the quote | Gmail: "trimmed content" |
+| Fußzeile (der Maske) | footer | |
 | Gesundheit (AnmeldungNötig) | Health (LoginRequired) | |
 | Registrierung | registration | OAuth client ids |
 | Rückweg | LoopbackListener | |

@@ -10,13 +10,53 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart};
 
 use crate::editor::Schreibereignis;
-use crate::{Postfach, Schreibmaske, dateien_lesen, zeitpunkt_lang};
+use crate::{Postfach, Schreibmaske, dateien_lesen, leise, zeitpunkt_lang};
+
+/// Key context of the compose form: Ctrl+Enter sends from anywhere in it.
+pub(crate) const KONTEXT_MASKE: &str = "Schreibmaske";
+
+actions!(rustymail, [SendMail]);
+
+/// Ctrl+Enter (⌘↩ on the Mac) sends, as in Outlook, Gmail, Thunderbird,
+/// Spark and Mimestream. In the address fields the field itself reports it
+/// (`InputEvent::PressEnter { secondary: true }`, see `beobachten`).
+pub(crate) fn compose_keys() -> Vec<KeyBinding> {
+    vec![KeyBinding::new(
+        strg!("enter"),
+        SendMail,
+        Some(KONTEXT_MASKE),
+    )]
+}
+
+/// A field of the mail header: no box, and the text starts where the
+/// "Von" line does.
+pub(crate) fn kopffeld(feld: &Entity<InputState>) -> Input {
+    Input::new(feld).appearance(false).px_0()
+}
+
+/// One line of the mail header: a narrow grey label, then the field, a
+/// rule below — a header, not a form of boxes.
+pub(crate) fn kopfzeile(beschriftung: &'static str, cx: &App) -> Div {
+    h_flex()
+        .min_h(px(40.0))
+        .px_6()
+        .gap_2()
+        .items_center()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            div()
+                .w(px(64.0))
+                .flex_shrink_0()
+                .child(leise(beschriftung, cx)),
+        )
+}
 
 /// So lange ruht die Tastatur, bevor gesichert wird.
 const PAUSE: Duration = Duration::from_millis(800);
@@ -45,6 +85,8 @@ pub(crate) struct Entwurfsstand {
     /// darf die neuere Liste nicht überschreiben.
     anhangstand: u64,
     ungesichert_seit: Option<Instant>,
+    /// When the device last confirmed a save, as "HH:MM" for the header.
+    saved_at: Option<String>,
     /// Warum die letzte Sicherung scheiterte — der Hinweis, wie er unten in
     /// der Maske steht.
     fehler: Option<String>,
@@ -70,6 +112,7 @@ impl Entwurfsstand {
             haengt_an: false,
             anhangstand: 0,
             ungesichert_seit: None,
+            saved_at: None,
             fehler: None,
             fehler_stand: 0,
             versand_unklar_seit: None,
@@ -89,6 +132,11 @@ impl Entwurfsstand {
             && self.ungesichert_seit.is_none()
             && self.bestaetigt >= self.stand)
             .then_some(Anzeige::Gespeichert)
+    }
+
+    /// The time of the last confirmed save, for "Gespeichert · 03:42".
+    pub(crate) fn saved_at(&self) -> Option<&str> {
+        self.saved_at.as_deref()
     }
 
     /// Seit der letzten Sicherung getippt?
@@ -129,6 +177,7 @@ impl Entwurfsstand {
                 // älterer dazwischen scheiterte und `gesichert` leerte.
                 if stand == self.stand {
                     self.gesichert = Some(inhalt);
+                    self.saved_at = Some(chrono::Local::now().format("%H:%M").to_string());
                 }
             }
             // Ein neuerer liegt schon: Der Kern behält den höheren Stand,
@@ -168,11 +217,17 @@ impl Schreibmaske {
             [&self.an, &self.kopie, &self.blindkopie, &self.betreff]
                 .into_iter()
                 .map(|feld| {
-                    cx.subscribe_in(feld, window, |dies, _, ereignis, window, cx| {
-                        if let InputEvent::Change = ereignis {
-                            dies.entwurf_geaendert(window, cx);
-                        }
-                    })
+                    cx.subscribe_in(
+                        feld,
+                        window,
+                        |dies, _, ereignis, window, cx| match ereignis {
+                            InputEvent::Change => dies.entwurf_geaendert(window, cx),
+                            InputEvent::PressEnter {
+                                secondary: true, ..
+                            } => dies.schreiben_senden(window, cx),
+                            _ => {}
+                        },
+                    )
                 })
                 .collect();
         felder.push(
@@ -564,6 +619,27 @@ impl Postfach {
     /// Legt die offene Maske weg. Was darin steht, liegt danach in
     /// „Entwürfe" — ohne Rückfrage. `false`, wenn die Maske offen bleiben
     /// muss: Es wird gerade gesendet, oder das Sichern scheiterte.
+    /// Opens the Cc (`kopie`) or Bcc row and puts the cursor there.
+    pub(crate) fn kopfzeile_zeigen(
+        &mut self,
+        kopie: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(maske) = self.schreiben.as_mut() else {
+            return;
+        };
+        let feld = if kopie {
+            maske.show_cc = true;
+            maske.kopie.clone()
+        } else {
+            maske.show_bcc = true;
+            maske.blindkopie.clone()
+        };
+        feld.update(cx, |feld, cx| feld.focus(window, cx));
+        cx.notify();
+    }
+
     pub(crate) fn schreiben_schliessen(
         &mut self,
         window: &mut Window,
