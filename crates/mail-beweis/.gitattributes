@@ -1,3 +1,0 @@
-proben/*.eml -text -diff
-proben-angemeldet/*.eml -text -diff
-proben-dkim/*.eml -text -diff

@@ -18,9 +18,9 @@ crates/mail-proto    IMAP/SMTP und JMAP hinter EINEM Vertrag
 crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
-crates/mail-beweis   Absenderprüfung für nanohive-mail: Beweist eine Mail ihre Herkunft?
+crates/mail-provenance Absenderprüfung für nanohive-mail: Beweist eine Mail ihre Herkunft?
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
-crates/mail-abholer  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
+crates/mail-fetcher  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
                      als Entwurf ablegen (für nanohive-mail; ohne Kern und ohne Datenbank)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
@@ -90,7 +90,7 @@ in einem Release-Build existiert dieser Code nicht. Eine Flagge an einer
 Funktion hätte gereicht, um ihn versehentlich zu setzen; ein Feature muss
 jemand in eine `Cargo.toml` schreiben.
 
-Der lückenlose Eingang (`mail_abholer::eingang`) hat eigene Container, weil sein
+Der lückenlose Eingang (`mail_fetcher::inbox`) hat eigene Container, weil sein
 Test GreenMail zurücksetzt. Aufruf im Kopf von
 `crates/mail-core/tests/eingang_gegen_server.rs`.
 
@@ -256,16 +256,16 @@ cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads
 
 ## Eingang ab einer Stelle (für Dienste)
 
-`mail_abholer::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
+`mail_fetcher::inbox` liefert einem Dienst ohne Fenster jede neue Mail des
 Eingangs, auch nach langer Pause. Neben `neue_post` gibt es das, weil jenes
 beim ersten Abgleich schweigt und der Abgleich nur das neueste Fenster liest.
 Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert; benutzt
 wird es von nanohive-mail auf dem Server.
 
-Der Dienst hält eine `Eingangsstelle` und speichert sie selbst; die Datenbank
+Der Dienst hält eine `InboxPosition` und speichert sie selbst; die Datenbank
 der App bleibt unberührt. Sie trennt, bis wohin der Server befragt ist
-(`marke`), was davon noch aussteht (`offen`) und was erledigt ist
-(`bekannte`). Eine Runde ohne neue Post kostet rund 600 Byte, gleich wie voll
+(`cursor`), was davon noch aussteht (`pending`) und was erledigt ist
+(`known`). Eine Runde ohne neue Post kostet rund 600 Byte, gleich wie voll
 der Eingang ist (IMAP: ein `EXAMINE`; JMAP: ein `Email/changes`). Nummeriert
 der Server neu (UIDVALIDITY), erkennt die Kiste erledigte Mails an ihren
 Kopfzeilen wieder.
@@ -299,11 +299,11 @@ nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 **Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
 beim Server; auf dem Gerät stehen sie.
 
-## Abholen für Dienste: `mail-abholer` (#11681, #11720)
+## Abholen für Dienste: `mail-fetcher` (#11681, #11720)
 
 Mail-Technik für einen Dienst ohne Fenster, als eigene Kiste, damit er sie
 nehmen kann, ohne den Kern mitzubauen. Heute ist das nanohive-mail auf dem
-Server: Es bindet `mail-abholer`, `mail-beweis` und `mail-proto` per git-rev
+Server: Es bindet `mail-fetcher`, `mail-provenance` und `mail-proto` per git-rev
 ein, deren öffentliche Schnittstelle deshalb stabil bleibt. Gebaut wurde sie
 für den Dienst `rustymail-kanal`, der mit der lokalen nanohive-Anbindung am
 22.12.2026 entfernt wurde (#11755). Sie
@@ -311,46 +311,46 @@ hängt an `mail-proto`, nicht an `mail-core` oder SQLite, und kennt nanohive
 nicht. `mail-core` benutzt sie, nicht umgekehrt. Über die FFI-Grenze geht nichts
 davon.
 
-**Die Kiste entscheidet, der Dienst speichert** (`regeln.rs`). Vor jedem Versuch
-fragt der Dienst `Regeln::darf_hinaus`. Sie prüft die Marke, hinterlegt den
-Übergabestand und gibt eine `Freigabe` für genau diesen einen Versuch. Danach
-meldet er, wie er ausging. Gespeichert wird über das Merkmal `Speicher`: Stelle,
-offene Mails, was unterwegs ist. Ein Versuch muss nach `UEBERGABE_HOECHSTENS`
+**Die Kiste entscheidet, der Dienst speichert** (`rules.rs`). Vor jedem Versuch
+fragt der Dienst `Rules::may_hand_over`. Sie prüft die Marke, hinterlegt den
+Übergabestand und gibt eine `Permit` für genau diesen einen Versuch. Danach
+meldet er, wie er ausging. Gespeichert wird über das Merkmal `Store`: Stelle,
+offene Mails, was unterwegs ist. Ein Versuch muss nach `MAX_HANDOVER`
 (85 Sekunden) enden, sonst stimmt die Wartezeit beim Übernehmen nicht.
 
-**Ein- und ausschalten** (`schalten.rs`). Marke setzen, übernehmen samt Vorgängern
+**Ein- und ausschalten** (`switch.rs`). Marke setzen, übernehmen samt Vorgängern
 und Wartezeit, und alles zurücknehmen, wenn das Speichern misslingt. Das Ergebnis
 ist ein Typ; die Texte dazu schreibt der Dienst.
 
-**Der Mailserver** (`postfach.rs`). Jede Frage endet nach 90 Sekunden, ein großer
+**Der Mailserver** (`mailbox.rs`). Jede Frage endet nach 90 Sekunden, ein großer
 Lesevorgang nach 15 Minuten; nach jedem Fehler beginnt das Konto mit einer neuen
 Verbindung. Aus Fehlertexten ist das Passwort entfernt.
 
-**Antwort ablegen** (`entwurf.rs`). Eine freigegebene Antwort landet genau
+**Antwort ablegen** (`draft.rs`). Eine freigegebene Antwort landet genau
 einmal in „Entwürfe“ beim Server, mit Signatur und Bezug. Die Message-ID ist
-`nanohive-<Aktions-Id>@rustymail`; daran findet `liegt` sie nach einem Absturz
+`nanohive-<Aktions-Id>@rustymail`; daran findet `presence` sie nach einem Absturz
 wieder. Reißt die Verbindung beim Ablegen und der Entwurf ist nicht zu finden,
-ist das Ergebnis `Unklar`. Ein zweites Mal abgelegt wird nie. Gesendet wird hier
+ist das Ergebnis `Unclear`. Ein zweites Mal abgelegt wird nie. Gesendet wird hier
 nichts. Die Kiste baut nur Text.
 
-**Marke** (`marke.rs`). Sie sagt, welches Gerät ein Konto abholt, und liegt als
+**Marke** (`claim.rs`). Sie sagt, welches Gerät ein Konto abholt, und liegt als
 private Notiz am Konto (IMAP METADATA, RFC 5464, Eintrag
 `/private/vendor/rustymail/abholer`). Im Postfach erscheint nichts, kein Ordner
 und keine Nachricht. Das ist Bastians Entscheidung vom 20.12.2026.
 
-- `Regeln` fragt `marke::gilt` **vor jeder Runde und unmittelbar vor jeder
+- `Rules` fragt `claim::is_valid` **vor jeder Runde und unmittelbar vor jeder
   Übergabe**. Das Protokoll kennt kein „nur schreiben, wenn leer“: Schalten zwei
   Geräte gleichzeitig ein, gilt, wer zuletzt schrieb, und das andere merkt es
   erst bei dieser Frage.
-- **Übergabestand** (`uebergabestand.rs`, #11714). Neben der Marke hinterlegt
+- **Übergabestand** (`handover_state.rs`, #11714). Neben der Marke hinterlegt
   jedes Gerät unter `stand-<Kennung>`, was es schon weitergab: die UIDVALIDITY,
   die nächste UID, offene UID-Bereiche und die UIDs, bei denen es unklar ist.
   Sonst steht nichts darin. Die Marke selbst wird nach dem Setzen nie neu
   geschrieben; sonst könnte das alte Gerät die des neuen überschreiben. Wer
   übernimmt, nennt in seiner Marke die Vorgänger (`vorgaenger`, höchstens vier).
   Marken ohne das Feld bleiben lesbar.
-- Kann der Server kein METADATA, gibt es keine Marke: Stand `Unbekannt`,
-  `marke::gilt` sagt ohne Kennung immer ja. Das gilt auch für jedes JMAP-Konto.
+- Kann der Server kein METADATA, gibt es keine Marke: Stand `Unknown`,
+  `claim::is_valid` sagt ohne Kennung immer ja. Das gilt auch für jedes JMAP-Konto.
   Hat ein Gerät eine Kennung und der Server plötzlich kein METADATA mehr, ist
   das ein Fehler, kein Ja.
 - Ein Fehler heißt nie „aus“ und nie „kann nicht“. Dann wird nichts

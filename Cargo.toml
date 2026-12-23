@@ -11,7 +11,7 @@ authors = ["Peppermint Digital"]
 
 [workspace.dependencies]
 # Eigene Kisten
-mail-abholer = { path = "crates/mail-abholer" }
+mail-fetcher = { path = "crates/mail-fetcher" }
 mail-assistant = { path = "crates/mail-assistant" }
 mail-core = { path = "crates/mail-core" }
 mail-proto = { path = "crates/mail-proto" }

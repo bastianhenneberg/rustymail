@@ -4931,20 +4931,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
-name = "mail-abholer"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "mail-builder",
- "mail-parser",
- "mail-proto",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "mail-ai"
 version = "0.1.0"
 dependencies = [
@@ -4972,10 +4958,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mail-beweis"
-version = "0.1.0"
-
-[[package]]
 name = "mail-builder"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4992,11 +4974,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "html5ever 0.40.1",
- "mail-abholer",
  "mail-ai",
  "mail-assistant",
  "mail-builder",
  "mail-core",
+ "mail-fetcher",
  "mail-parser",
  "mail-proto",
  "mail-store",
@@ -5019,6 +5001,20 @@ name = "mail-crypto"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mail-fetcher"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "mail-builder",
+ "mail-parser",
+ "mail-proto",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5089,6 +5085,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
 ]
+
+[[package]]
+name = "mail-provenance"
+version = "0.1.0"
 
 [[package]]
 name = "mail-send"

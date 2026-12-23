@@ -1,0 +1,10 @@
+[package]
+name = "mail-provenance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# No dependencies, and it should stay that way: nanohive-mail takes this
+# crate from our repository, and the rule should build the same everywhere.
+[dependencies]

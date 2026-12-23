@@ -15,7 +15,7 @@
 //! dem Absender nie auf, weil sein eigener Client über den Betreff
 //! zusammenführt.
 
-pub(crate) use mail_abholer::entwurf::signaturblock;
+pub(crate) use mail_fetcher::draft::signature_block as signaturblock;
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address as Kopfadresse;
 use mail_parser::MessageParser;

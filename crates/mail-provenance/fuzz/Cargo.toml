@@ -1,0 +1,38 @@
+# Test crate for mail-provenance: cross reader, property tests and fuzz targets.
+# Its own workspace, so that neither `cargo test --workspace` nor
+# mail-provenance itself know proptest or libfuzzer.
+#
+#   cargo test --manifest-path crates/mail-provenance/fuzz/Cargo.toml
+#   cd crates/mail-provenance && RUSTC_BOOTSTRAP=1 cargo fuzz run cross_reader
+[package]
+name = "mail-provenance-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mail-provenance = { path = ".." }
+
+[dev-dependencies]
+proptest = "1"
+
+[[bin]]
+name = "cross_reader"
+path = "fuzz_targets/cross_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sender_part"
+path = "fuzz_targets/sender_part.rs"
+test = false
+doc = false
+bench = false

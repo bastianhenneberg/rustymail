@@ -1,0 +1,3 @@
+samples/*.eml -text -diff
+samples-authenticated/*.eml -text -diff
+samples-dkim/*.eml -text -diff

@@ -1,0 +1,23 @@
+[package]
+name = "mail-fetcher"
+description = "Pass new mail of a mailbox on exactly once and save replies as drafts. Without the core and without a database."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Nothing from the core, no SQLite: a service with its own database should be
+# able to use this crate without building the app.
+[dependencies]
+async-trait.workspace = true
+mail-builder.workspace = true
+mail-proto.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+mail-parser.workspace = true
+# Timeouts pass in tests without waiting.
+tokio = { workspace = true, features = ["test-util"] }

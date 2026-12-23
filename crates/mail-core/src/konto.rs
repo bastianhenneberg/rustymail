@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use mail_abholer::kontoname;
+pub use mail_fetcher::account_name as kontoname;
 
 use crate::registrierung::Anbieter;
 
