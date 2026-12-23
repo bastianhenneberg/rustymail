@@ -30,6 +30,9 @@ import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
 import de.rustymail.app.einrichten.EinrichtenViewModel
 import de.rustymail.app.einrichten.Kontoformular
+import de.rustymail.app.einstellungen.AssistantActions
+import de.rustymail.app.einstellungen.AssistantScreen
+import de.rustymail.app.einstellungen.AssistantViewModel
 import de.rustymail.app.einstellungen.Aussehen
 import de.rustymail.app.einstellungen.EinstellungenAktionen
 import de.rustymail.app.einstellungen.EinstellungenScreen
@@ -39,6 +42,7 @@ import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
+import de.rustymail.app.einstellungen.SourceChoice
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
@@ -50,6 +54,7 @@ import de.rustymail.app.lesen.GespraechViewModel
 import de.rustymail.app.lesen.Gespraechsort
 import de.rustymail.app.lesen.ReadingLook
 import de.rustymail.app.lesen.Stapel
+import de.rustymail.app.lesen.SummaryViewModel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -98,6 +103,7 @@ fun RustyMailNav(
                 entry<Route.Suche> { route -> Suche(graph, navigation, route) }
                 entry<Route.Einstellungen> { Einstellungen(graph, navigation) }
                 entry<Route.Konto> { route -> Konto(graph, navigation, route) }
+                entry<Route.Assistant> { Assistant(graph, navigation) }
             },
     )
 }
@@ -285,11 +291,16 @@ private fun Gespraech(
                 graph.quittungen::melden,
             )
         }
-    // Wieder oben im Stapel, also zurück aus der Schreibmaske.
+    val summary =
+        viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId)) }
+    // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
     var verdeckt by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(oben) {
-        if (oben && verdeckt) gespraech.lesestand.eigeneHolen()
+        if (oben && verdeckt) {
+            gespraech.lesestand.eigeneHolen()
+            summary.refresh()
+        }
         verdeckt = !oben
     }
     val zustand by gespraech.zustand.collectAsStateWithLifecycle()
@@ -322,15 +333,26 @@ private fun Gespraech(
                 override fun verschieben(nachOrdnerId: String) = gespraech.verschieben(nachOrdnerId)
 
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
+
+                override fun summarize() = summary.summarize()
+
+                override fun closeSummary() = summary.close()
+
+                override fun assistantSettings() = navigation.oeffnen(Route.Assistant)
             }
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
+    val summaryState by summary.state.collectAsStateWithLifecycle()
     GespraechScreen(
         route.betreff,
         zustand,
         aktionen,
         gespraech.bilder,
-        ReadingLook(newestFirst = order == ReadingOrder.NEWEST_FIRST, avatar = ::senderAvatar),
+        ReadingLook(
+            newestFirst = order == ReadingOrder.NEWEST_FIRST,
+            avatar = ::senderAvatar,
+            summary = summaryState,
+        ),
     )
 }
 
@@ -417,6 +439,8 @@ private fun Einstellungen(
 
                 override fun kontoHinzufuegen() = navigation.oeffnen(Route.Einrichten(erstes = false))
 
+                override fun assistant() = navigation.oeffnen(Route.Assistant)
+
                 override fun darstellung(modus: Modus) = graph.darstellung.setzen(modus)
 
                 override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
@@ -488,4 +512,39 @@ private fun Konto(
             }
         }
     KontoScreen(zustand, aktionen)
+}
+
+@Composable
+private fun Assistant(
+    graph: AppGraph,
+    navigation: AppViewModel,
+) {
+    val assistant = viewModel { AssistantViewModel(graph.kern) }
+    val state by assistant.state.collectAsStateWithLifecycle()
+    val actions =
+        remember(assistant) {
+            object : AssistantActions {
+                override fun back() = navigation.zurueck()
+
+                override fun choose(choice: SourceChoice) = assistant.choose(choice)
+
+                override fun claudeModel(model: String) = assistant.claudeModel(model)
+
+                override fun storeKey(key: String) = assistant.storeKey(key)
+
+                override fun removeKey() = assistant.removeKey()
+
+                override fun ollamaAddress(address: String) = assistant.ollamaAddress(address)
+
+                override fun fetchModels() = assistant.fetchModels()
+
+                override fun ollamaModel(model: String) = assistant.ollamaModel(model)
+
+                override fun consent(
+                    kontoId: String,
+                    on: Boolean,
+                ) = assistant.consent(kontoId, on)
+            }
+        }
+    AssistantScreen(state, actions)
 }

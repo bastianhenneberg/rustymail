@@ -139,11 +139,12 @@ internal data class MessageTools(
     val verweis: (String) -> Unit,
 )
 
-/** How the conversation is shown: the order (per device) and the senders' circles. */
+/** How the conversation is shown: the order (per device), the senders' circles, the assistant's suggestion. */
 data class ReadingLook(
     val newestFirst: Boolean = false,
     /** The core's `senderAvatar`; nothing in tests without the core. */
     val avatar: (Adresse) -> Absenderbild? = { null },
+    val summary: SummaryState = SummaryState(),
 )
 
 /**

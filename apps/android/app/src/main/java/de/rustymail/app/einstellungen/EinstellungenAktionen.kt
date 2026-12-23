@@ -31,6 +31,9 @@ interface EinstellungenAktionen {
 
     fun kontoHinzufuegen()
 
+    /** The page „Assistent“. */
+    fun assistant()
+
     fun darstellung(modus: Modus)
 
     fun farbschema(schema: Farbschema)

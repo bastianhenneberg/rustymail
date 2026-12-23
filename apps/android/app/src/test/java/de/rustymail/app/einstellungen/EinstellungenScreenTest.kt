@@ -39,6 +39,8 @@ class EinstellungenScreenTest {
 
             override fun kontoHinzufuegen() = Unit
 
+            override fun assistant() = Unit
+
             override fun darstellung(modus: Modus) {
                 aussehen = aussehen.copy(modus = modus)
             }

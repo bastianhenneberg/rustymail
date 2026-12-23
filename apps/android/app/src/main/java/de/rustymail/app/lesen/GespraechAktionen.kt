@@ -4,7 +4,7 @@ import de.rustymail.kern.NachrichtAnsicht
 import de.rustymail.kern.Schreibart
 
 /** Was die Leseansicht tun kann. */
-interface GespraechAktionen {
+interface GespraechAktionen : SummaryActions {
     fun zurueck()
 
     fun schreiben(
@@ -30,4 +30,15 @@ interface GespraechAktionen {
     fun verschieben(nachOrdnerId: String)
 
     fun meldungGezeigt()
+}
+
+/** The assistant in a conversation. */
+interface SummaryActions {
+    /** Asks the assistant for a summary of this conversation. */
+    fun summarize()
+
+    fun closeSummary()
+
+    /** The page „Assistent“, from a summary that the settings can fix. */
+    fun assistantSettings()
 }

@@ -59,6 +59,12 @@ class GespraechStapelTest {
             override fun verschieben(nachOrdnerId: String) = Unit
 
             override fun meldungGezeigt() = Unit
+
+            override fun summarize() = Unit
+
+            override fun closeSummary() = Unit
+
+            override fun assistantSettings() = Unit
         }
 
     private val bilder =

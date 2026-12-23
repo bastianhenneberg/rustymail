@@ -72,6 +72,13 @@ fun EinstellungenScreen(
                         .selectable(selected = false, role = Role.Button, onClick = aktionen::kontoHinzufuegen),
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            ListItem(
+                headlineContent = { Text("Assistent") },
+                supportingContent = { Text("Gespräche zusammenfassen mit Claude oder Ollama") },
+                trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                modifier = Modifier.selectable(selected = false, role = Role.Button, onClick = aktionen::assistant),
+            )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Aussehenwahl(aussehen, aktionen)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Benachrichtigungen(meldestand, aktionen)

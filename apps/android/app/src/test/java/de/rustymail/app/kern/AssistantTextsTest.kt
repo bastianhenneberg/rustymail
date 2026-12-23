@@ -1,0 +1,63 @@
+package de.rustymail.app.kern
+
+import de.rustymail.kern.Assistentquelle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AssistantTextsTest {
+    private fun ollama(address: String) = Assistentquelle.Ollama(address, "qwen3:8b")
+
+    /** Every source names its target; off has none. As on the desktop, „Rechner“ becomes „Gerät“. */
+    @Test
+    fun the_target_sentence_says_where_the_text_goes() {
+        assertNull(targetSentence(Assistentquelle.Aus))
+        assertEquals(
+            "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
+            targetSentence(Assistentquelle.Anthropic("claude-sonnet-5-5")),
+        )
+        assertEquals(
+            "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter http://100.97.10.160:11434.",
+            targetSentence(ollama("http://100.97.10.160:11434")),
+        )
+        assertEquals(
+            "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät " +
+                "(Ollama unter http://127.0.0.1:11434).",
+            targetSentence(ollama("http://127.0.0.1:11434")),
+        )
+    }
+
+    /** Claude (subscription) is a computer's; a phone offers and names nothing for it. */
+    @Test
+    fun claude_subscription_has_no_sentence_on_the_phone() {
+        assertNull(targetSentence(Assistentquelle.ClaudeAbo(null, null)))
+        assertNull(origin(Assistentquelle.ClaudeAbo(null, null)))
+    }
+
+    @Test
+    fun these_addresses_are_this_device() {
+        listOf("http://127.0.0.1:11434", "http://localhost:11434", "http://LOCALHOST:11434/", "http://[::1]:11434")
+            .forEach { assertTrue(it, onThisDevice(it)) }
+    }
+
+    /** Counter-check: names and other networks are not this device. */
+    @Test
+    fun other_addresses_are_not_this_device() {
+        listOf(
+            "http://192.168.1.20:11434",
+            "http://localhost.example.org:11434",
+            "http://127.example.org",
+            "",
+            "kein url",
+        ).forEach { assertFalse(it, onThisDevice(it)) }
+    }
+
+    @Test
+    fun the_origin_names_the_model() {
+        assertEquals("von Ollama qwen3:8b", origin(ollama("http://x:1")))
+        assertEquals("von Claude", origin(Assistentquelle.Anthropic("claude-opus-5-5")))
+        assertNull(origin(Assistentquelle.Aus))
+    }
+}

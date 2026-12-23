@@ -49,6 +49,7 @@ class GespraechScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var gezeigt = 0
+    private var summarized = 0
     private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
@@ -77,6 +78,14 @@ class GespraechScreenTest {
             override fun schlummern(bis: Long) = Unit
 
             override fun ordnerHolen() = Unit
+
+            override fun summarize() {
+                summarized++
+            }
+
+            override fun closeSummary() = Unit
+
+            override fun assistantSettings() = Unit
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
@@ -148,6 +157,29 @@ class GespraechScreenTest {
         }
         assertFalse("nicht abgeschnitten", zeilen.single().hasVisualOverflow)
         assertTrue("mehrzeilig", zeilen.single().lineCount > 1)
+    }
+
+    /** The assistant's suggestion stands above the messages, marked as one; the menu asks for it. */
+    @Test
+    fun a_summary_is_marked_as_a_suggestion_and_the_menu_asks_for_one() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        val summary =
+            SummaryState(available = true, shown = Summary.Done("Lena fragt nach einem Termin.", "von Ollama qwen3:8b"))
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder, ReadingLook(summary = summary)) }
+        compose.onNodeWithText("Zusammenfassung · Vorschlag von Ollama qwen3:8b").assertExists()
+        compose.onNodeWithText("Lena fragt nach einem Termin.").assertExists()
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Zusammenfassen").performClick()
+        assertEquals(1, summarized)
+    }
+
+    /** Counter-check: with the assistant off the menu does not offer it. */
+    @Test
+    fun without_a_source_there_is_no_summarize() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Zusammenfassen").assertDoesNotExist()
     }
 
     @Test
