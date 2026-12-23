@@ -521,6 +521,7 @@ pub(crate) fn testbau_anthropic_adresse(
     }
 }
 
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Kern {
     // --- Einstellung -------------------------------------------------------
 
@@ -666,16 +667,6 @@ impl Kern {
         Ok(self.anthropic_schluessel()?.is_some())
     }
 
-    fn anthropic_schluessel(&self) -> Result<Option<String>, Assistentfehler> {
-        Ok(self
-            .tresor
-            .lies(TRESOR_ANTHROPIC.into())
-            .map_err(|fehler| Assistentfehler::Tresor {
-                grund: fehler.to_string(),
-            })?
-            .filter(|schluessel| !schluessel.trim().is_empty()))
-    }
-
     // --- Einwilligung ------------------------------------------------------
 
     /// Seit wann (ms seit 1970) die Mails dieses Kontos an die gewählte
@@ -791,6 +782,21 @@ impl Kern {
                 *konto != konto_id || *thread != thread_id || *stand == Assistentstand::Laeuft
             });
         Ok(())
+    }
+}
+
+/// Not exported: `uniffi::export` takes every method of its block
+/// regardless of visibility. The key never crosses the boundary, and
+/// everything about Claude (subscription) exists only on the desktop.
+impl Kern {
+    fn anthropic_schluessel(&self) -> Result<Option<String>, Assistentfehler> {
+        Ok(self
+            .tresor
+            .lies(TRESOR_ANTHROPIC.into())
+            .map_err(|fehler| Assistentfehler::Tresor {
+                grund: fehler.to_string(),
+            })?
+            .filter(|schluessel| !schluessel.trim().is_empty()))
     }
 
     /// Baut die gewählte Quelle. Für Anthropic aus dem Schlüssel im Tresor.

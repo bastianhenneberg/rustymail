@@ -4,6 +4,8 @@ import de.rustymail.kern.Anbieter
 import de.rustymail.kern.Angemeldet
 import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Anhanginhalt
+import de.rustymail.kern.Assistentlage
+import de.rustymail.kern.Assistentquelle
 import de.rustymail.kern.Beobachtung
 import de.rustymail.kern.Bild
 import de.rustymail.kern.Bilderstand
@@ -20,8 +22,10 @@ import de.rustymail.kern.Kontoentwurf
 import de.rustymail.kern.Listenfilter
 import de.rustymail.kern.Nachgeholt
 import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.kern.Ollamaangabe
 import de.rustymail.kern.OrdnerAnsicht
 import de.rustymail.kern.Ordnerrolle
+import de.rustymail.kern.Ordnervorschlag
 import de.rustymail.kern.Schreibart
 import de.rustymail.kern.Schreibdokument
 import de.rustymail.kern.Schreibvorlage
@@ -309,4 +313,57 @@ class HintergrundKern(
 
     override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) =
         auf { verschiebenRueckgaengig(verschiebung) }
+
+    // The assistant. The core's synchronous calls (SQLite, Keystore vault)
+    // cannot be moved here without changing their signature: callers run
+    // them on the IO dispatcher themselves (AssistantSettingsViewModel).
+
+    override fun assistentEinstellung(): Assistentquelle = kern.assistentEinstellung()
+
+    override fun assistentEinstellen(quelle: Assistentquelle): Assistentquelle = kern.assistentEinstellen(quelle)
+
+    override fun assistentEinschalten(): Assistentquelle = kern.assistentEinschalten()
+
+    override fun assistentOllamaPruefen(adresse: String): Ollamaangabe = kern.assistentOllamaPruefen(adresse)
+
+    override suspend fun assistentOllamaModelle(adresse: String): List<String> = auf { assistentOllamaModelle(adresse) }
+
+    override fun assistentSchluesselSetzen(schluessel: String) = kern.assistentSchluesselSetzen(schluessel)
+
+    override fun assistentSchluesselLoeschen() = kern.assistentSchluesselLoeschen()
+
+    override fun assistentSchluesselVorhanden(): Boolean = kern.assistentSchluesselVorhanden()
+
+    override fun assistentEinwilligung(kontoId: String): Long? = kern.assistentEinwilligung(kontoId)
+
+    override fun assistentEinwilligen(
+        kontoId: String,
+        ja: Boolean,
+    ): Long? = kern.assistentEinwilligen(kontoId, ja)
+
+    override suspend fun assistentZusammenfassen(
+        ordnerId: String,
+        threadId: String,
+    ): String = auf { assistentZusammenfassen(ordnerId, threadId) }
+
+    override suspend fun assistentAntwortVorschlagen(
+        ordnerId: String,
+        threadId: String,
+        hinweis: String?,
+    ): String = auf { assistentAntwortVorschlagen(ordnerId, threadId, hinweis) }
+
+    override suspend fun assistentOrdnerVorschlagen(
+        ordnerId: String,
+        threadId: String,
+    ): Ordnervorschlag = auf { assistentOrdnerVorschlagen(ordnerId, threadId) }
+
+    override fun assistentLage(
+        ordnerId: String,
+        threadId: String,
+    ): Assistentlage = kern.assistentLage(ordnerId, threadId)
+
+    override fun assistentLageVergessen(
+        ordnerId: String,
+        threadId: String,
+    ) = kern.assistentLageVergessen(ordnerId, threadId)
 }

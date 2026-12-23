@@ -86,6 +86,13 @@ pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option
     ordner.iter().find(|ansicht| ansicht.pfad == pfad)
 }
 
+/// [`ordner_fuer_rolle`] for the apps: takes and returns owned values,
+/// because a borrowed slice does not cross the FFI boundary.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn folder_for_role(folders: Vec<OrdnerAnsicht>, role: Ordnerrolle) -> Option<OrdnerAnsicht> {
+    ordner_fuer_rolle(&folders, role).cloned()
+}
+
 /// Die Rolle, wie der Server sie nennt (SPECIAL-USE ohne Rückstrich).
 fn server_rolle(rolle: &Ordnerrolle) -> Option<&'static str> {
     match rolle {
@@ -593,5 +600,16 @@ mod tests {
             ordner_fuer_rolle(&ordner, Ordnerrolle::Archiv).map(|o| o.pfad.as_str()),
             Some("Ablage")
         );
+    }
+
+    /// The exported form finds the same folder as `ordner_fuer_rolle`.
+    #[test]
+    fn folder_for_role_returns_an_owned_copy() {
+        let folders = vec![
+            ansicht("INBOX", Ordnerrolle::Eingang),
+            ansicht("INBOX/Junk", Ordnerrolle::Sonstiger),
+        ];
+        let found = folder_for_role(folders, Ordnerrolle::Spam).map(|o| o.pfad);
+        assert_eq!(found.as_deref(), Some("INBOX/Junk"));
     }
 }

@@ -85,7 +85,7 @@ pub use schreibdokument::{
 pub use nachholen::Nachgeholt;
 pub use sortierung::{Listenfilter, Sortierung};
 pub use tresor::Tresor;
-pub use ziehen::{Verschiebung, ordner_fuer_rolle};
+pub use ziehen::{Verschiebung, folder_for_role, ordner_fuer_rolle};
 #[cfg(feature = "test-support")]
 pub use versand::{Sendestelle, absturz_vormerken};
 
