@@ -32,14 +32,14 @@ fun targetSentence(
         }
 
         is AssistantSource.Anthropic -> {
-            texts.get(R.string.target_anthropic)
+            texts.get(R.string.assistant_target_anthropic)
         }
 
         is AssistantSource.Ollama -> {
             if (onThisDevice(source.address)) {
-                texts.get(R.string.target_ollama_this_device, source.address)
+                texts.get(R.string.assistant_target_ollama_this_device, source.address)
             } else {
-                texts.get(R.string.target_ollama_remote, source.address)
+                texts.get(R.string.assistant_target_ollama_remote, source.address)
             }
         }
 

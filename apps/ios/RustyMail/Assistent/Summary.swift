@@ -82,7 +82,7 @@ final class SummaryModel {
         } catch let error as AssistantError {
             if case .NoConsent = error {
                 // The core's sentence, and what the person wants to know next.
-                state = .hint(assistantMessage(error) + " " + T.nothingWasSent)
+                state = .hint(T.assistantNotEnabledNothingSent)
             } else {
                 state = .failed(assistantMessage(error), settings: settingsHelp(error))
             }

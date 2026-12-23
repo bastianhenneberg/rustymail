@@ -26,6 +26,7 @@ struct AssistantSettingsScreen: View {
                 Text(T.source)
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
+                    Text(T.assistantPageHint)
                     Text(T.sourceExplained)
                     if !model.consents.isEmpty { Text(switchSentence) }
                 }
@@ -149,7 +150,7 @@ struct AssistantSettingsScreen: View {
             Text(T.accounts)
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(T.consentExplained)
+                Text(T.assistantAccountsHint)
                 if model.source == .off { Text(T.pickSourceFirst) }
             }
         }

@@ -80,8 +80,9 @@ fun AssistantScreen(
         },
     ) { inner ->
         Column(Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Note(stringResource(R.string.assistant_page_explained))
+            Note(stringResource(R.string.assistant_page_hint))
             Heading(stringResource(R.string.source))
+            Note(stringResource(R.string.source_explained))
             Choices(
                 listOf(
                     SourceChoice.OFF to stringResource(R.string.off),
@@ -184,7 +185,7 @@ private fun Accounts(
     actions: AssistantActions,
 ) {
     Heading(stringResource(R.string.accounts))
-    Note(stringResource(R.string.assistant_accounts_explained))
+    Note(stringResource(R.string.assistant_accounts_hint))
     val texts = texts()
     val off = state.source == AssistantSource.Off
     state.accounts.forEach { account ->

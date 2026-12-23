@@ -150,7 +150,7 @@ internal fun display(
 ): Summary =
     when (fehler) {
         is AssistantException.NoConsent -> {
-            Summary.Hint(texts.get(R.string.assistant_not_on_for_account))
+            Summary.Hint(texts.get(R.string.assistant_not_enabled_nothing_sent))
         }
 
         is AssistantException.MissingKey -> {

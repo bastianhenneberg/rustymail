@@ -90,7 +90,7 @@ struct EinstellungenBildschirm: View {
                     .foregroundStyle(.primary)
                     .accessibilityIdentifier("assistent")
                 } footer: {
-                    Text(T.assistantExplained)
+                    Text(T.assistantSettingsHint)
                 }
             }
             .schemazeile(farben.formzeile)

@@ -58,16 +58,15 @@ func onThisDevice(_ address: String) -> Bool {
 /// with no promise about what happens there.
 func targetSentence(_ source: AssistantSource) -> String? {
     switch source {
-    case .off:
+    // Claude (subscription) exists only on a computer.
+    case .off, .claudeSubscription:
         return nil
     case .anthropic:
-        return T.targetAnthropic
-    case .claudeSubscription:
-        return T.targetSubscription
+        return T.assistantTargetAnthropic
     case let .ollama(adresse, _) where onThisDevice(adresse):
-        return T.targetOllamaThisDevice(adresse)
+        return T.assistantTargetOllamaThisDevice(adresse)
     case let .ollama(adresse, _):
-        return T.targetOllamaRemote(adresse)
+        return T.assistantTargetOllamaRemote(adresse)
     }
 }
 

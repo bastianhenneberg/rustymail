@@ -16,16 +16,23 @@ class AssistantTextsTest {
     fun the_target_sentence_says_where_the_text_goes() {
         assertNull(targetSentence(XmlTexts.GERMAN, AssistantSource.Off))
         assertEquals(
-            "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
+            "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, " +
+                "beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die " +
+                "Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
             targetSentence(XmlTexts.GERMAN, AssistantSource.Anthropic("claude-sonnet-5-5")),
         )
         assertEquals(
-            "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter http://100.97.10.160:11434.",
+            "An das Ollama unter http://100.97.10.160:11434 geht nur, was du auf Knopfdruck bearbeiten " +
+                "lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, " +
+                "beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren " +
+                "dein eigener Entwurfstext.",
             targetSentence(XmlTexts.GERMAN, ollama("http://100.97.10.160:11434")),
         )
         assertEquals(
-            "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät " +
-                "(Ollama unter http://127.0.0.1:11434).",
+            "Alles bleibt auf diesem Gerät (Ollama unter http://127.0.0.1:11434). Gelesen wird nur, was " +
+                "du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim " +
+                "Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei " +
+                "Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
             targetSentence(XmlTexts.GERMAN, ollama("http://127.0.0.1:11434")),
         )
     }
@@ -65,7 +72,10 @@ class AssistantTextsTest {
     @Test
     fun english_sentences() {
         assertEquals(
-            "The text of the mails you have summarized goes to Anthropic (USA).",
+            "Anthropic (USA) receives only what you have processed at the press of a button: the " +
+                "conversation when summarizing, suggesting a reply and suggesting a folder, along with the " +
+                "names of your folders when suggesting a folder, your own draft text when proofreading and " +
+                "rephrasing.",
             targetSentence(XmlTexts.ENGLISH, AssistantSource.Anthropic("claude-sonnet-5-5")),
         )
         assertEquals("by Ollama qwen3:8b", origin(XmlTexts.ENGLISH, ollama("http://x:1")))
