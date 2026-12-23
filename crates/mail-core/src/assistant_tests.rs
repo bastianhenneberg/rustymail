@@ -423,6 +423,20 @@ async fn without_consent_nothing_goes_out() {
             .core
             .assistant_suggest_folder(setup.inbox.clone(), THREAD.into())
             .await,
+        Err(expected.clone())
+    );
+    assert_eq!(
+        setup
+            .core
+            .assistant_proofread(setup.account.clone(), "vielen dank".into())
+            .await,
+        Err(expected.clone())
+    );
+    assert_eq!(
+        setup
+            .core
+            .assistant_rephrase(setup.account.clone(), "vielen dank".into(), Tone::Shorter)
+            .await,
         Err(expected)
     );
     assert_eq!(fake.count(), 0);
@@ -1181,4 +1195,45 @@ fn assistant_error_text_is_the_core_sentence() {
         assistant_error_text(AssistantError::MissingKey),
         "Für Anthropic ist kein API-Schlüssel hinterlegt."
     );
+}
+
+/// Own text goes out alone, comes back line by line, and nothing is sent or
+/// stored: `FolderServer::send` and `append` would abort the test.
+#[tokio::test]
+async fn proofread_and_rephrase_only_the_own_text() {
+    let setup = setup(MAIL).await;
+    let fake = Fake::start(|_| ok(anthropic(r#"{"zeilen":["Hallo Eva,","vielen **Dank**."]}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let text = "hallo Eva,\n\nvielen dank.";
+
+    let proofread = setup
+        .core
+        .assistant_proofread(setup.account.clone(), text.into())
+        .await;
+    assert_eq!(proofread.as_deref(), Ok("Hallo Eva,\n\nvielen Dank."));
+    assert!(fake.last().contains("Korrigiere Rechtschreibung"));
+    assert!(!fake.last().contains("anbei unser Angebot"));
+
+    let rephrased = setup
+        .core
+        .assistant_rephrase(setup.account.clone(), text.into(), Tone::MoreFormal)
+        .await;
+    assert_eq!(rephrased.as_deref(), Ok("Hallo Eva,\n\nvielen Dank."));
+    assert!(fake.last().contains("Geschäftsbrief"));
+    assert_eq!(schema(&fake.last())["required"], json!(["zeilen"]));
+    assert_eq!(fake.count(), 2);
+
+    // An answer with another number of lines is none.
+    let error = setup
+        .core
+        .assistant_proofread(setup.account.clone(), "eine Zeile".into())
+        .await;
+    assert!(matches!(error, Err(AssistantError::Unusable { .. })), "{error:?}");
+    let drafts = setup
+        .core
+        .drafts(format!("{}/Drafts", setup.account))
+        .await
+        .expect("drafts");
+    assert!(drafts.is_empty());
 }
