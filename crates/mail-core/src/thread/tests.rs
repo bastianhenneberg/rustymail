@@ -75,9 +75,9 @@ fn inner(whole: &str) -> &str {
 const FIRST: &str = "<p class=MsoNormal>Guten Morgen, wir müssen festlegen, unter welchen Domains \
 Test- und Live-System des Kundenportals laufen sollen. Haben Sie einen Vorschlag?</p>\
 <p class=MsoNormal>Viele Grüße<br>Jana Albrecht</p>";
-const REPLY_ME: &str = "<p>Mein Vorschlag: test.hafenkontor.de für das Testsystem und \
-portal.hafenkontor.de für das Live-System. Beide bekommen ein eigenes Zertifikat.</p><p>Viele Grüße</p>";
-const THIRD: &str = "<p class=MsoNormal>Danke für den Vorschlag. Wir nehmen portal.hafenkontor.de, \
+const REPLY_ME: &str = "<p>Mein Vorschlag: test.hafenkontor.example für das Testsystem und \
+portal.hafenkontor.example für das Live-System. Beide bekommen ein eigenes Zertifikat.</p><p>Viele Grüße</p>";
+const THIRD: &str = "<p class=MsoNormal>Danke für den Vorschlag. Wir nehmen portal.hafenkontor.example, \
 das Testsystem bitte ohne öffentlichen Eintrag in Suchmaschinen.</p>\
 <p class=MsoNormal>Viele Grüße<br>Jana Albrecht</p>";
 

@@ -86,12 +86,12 @@ mod tests {
 
     #[test]
     fn the_format_matches_exactly() {
-        let response = XOauth2::new("post@beispiel.de", "ya29.TOKEN").response();
+        let response = XOauth2::new("post@beispiel.example", "ya29.TOKEN").response();
         let text = String::from_utf8(response).expect("UTF-8");
 
         assert_eq!(
             text,
-            "user=post@beispiel.de\u{1}auth=Bearer ya29.TOKEN\u{1}\u{1}"
+            "user=post@beispiel.example\u{1}auth=Bearer ya29.TOKEN\u{1}\u{1}"
         );
         // The two separators at the end are not cosmetic: with only one
         // Google rejects the login without naming the reason.
@@ -108,7 +108,7 @@ mod tests {
         // The mistake the documentation invites: it says "^A", meaning the
         // byte 0x01. Whoever types the characters builds a login that is
         // rejected everywhere.
-        let response = XOauth2::new("a@b.de", "T").response();
+        let response = XOauth2::new("a@b.example", "T").response();
         assert!(
             !response.windows(2).any(|pair| pair == b"^A"),
             "literal ^A written"
@@ -121,21 +121,21 @@ mod tests {
         // Happens when the keyring yields nothing. The form has to be right
         // so that the server answers with a clear rejection instead of a
         // protocol error.
-        let text = String::from_utf8(XOauth2::new("a@b.de", "").response()).expect("UTF-8");
-        assert_eq!(text, "user=a@b.de\u{1}auth=Bearer \u{1}\u{1}");
+        let text = String::from_utf8(XOauth2::new("a@b.example", "").response()).expect("UTF-8");
+        assert_eq!(text, "user=a@b.example\u{1}auth=Bearer \u{1}\u{1}");
     }
 
     #[test]
     fn rejection_is_followed_by_an_empty_response() {
         use async_imap::Authenticator;
-        let mut login = XOauth2::new("a@b.de", "T");
+        let mut login = XOauth2::new("a@b.example", "T");
         assert_eq!(login.process(b""), login.response());
         assert!(login.process(br#"{"status":"400"}"#).is_empty());
     }
 
     #[test]
     fn the_short_form_carries_the_same_login() {
-        let login = XOauth2::new("a@b.de", "T");
+        let login = XOauth2::new("a@b.example", "T");
         let mechanism = login.mechanism();
         let encoded = mechanism.strip_prefix("XOAUTH2 ").expect("mechanism");
         let raw = base64::engine::general_purpose::STANDARD
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_token_appears_in_no_error_message() {
-        let login = XOauth2::new("a@b.de", "ya29.GEHEIM");
+        let login = XOauth2::new("a@b.example", "ya29.GEHEIM");
         let text = format!("NO ya29.GEHEIM / {}", login.mechanism());
         let clean = login.sanitized(&text);
         assert_eq!(clean, "NO … / XOAUTH2 …");

@@ -231,8 +231,8 @@ mod tests {
     fn personal_microsoft_accounts_send_through_their_own_server() {
         let profile = ProviderProfile::for_provider(Provider::Microsoft);
         let person = |tenant: &str| Person {
-            address: "a@b.de".into(),
-            username: "a@b.de".into(),
+            address: "a@b.example".into(),
+            username: "a@b.example".into(),
             tenant: Some(tenant.into()),
         };
         let private_account = profile.connection(Provider::Microsoft, &person(MICROSOFT_PERSONAL));

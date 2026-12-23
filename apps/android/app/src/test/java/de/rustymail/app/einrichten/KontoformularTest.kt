@@ -20,9 +20,9 @@ class KontoformularTest {
                 XmlTexts.GERMAN,
                 jmap
                     .copy(
-                        adresse = "rustymail-test@beispiel.de",
+                        adresse = "rustymail-test@beispiel.example",
                         passwort = "x",
-                        imapHost = "mail.beispiel.de",
+                        imapHost = "mail.beispiel.example",
                         smtpHost = "smtp",
                     ),
             )
@@ -39,28 +39,28 @@ class KontoformularTest {
     @Test
     fun jmap_belegt_keinen_imap_server_vor() {
         val leer = Kontoformular(protokoll = MailProtocol.JMAP, imapPort = "443")
-        assertEquals("", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de")).imapHost)
+        assertEquals("", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.example")).imapHost)
         // Der Postausgang zieht weiter mit: Er bleibt für einen Wechsel zurück stehen.
-        assertEquals("smtp.beispiel.de", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.de")).smtpHost)
+        assertEquals("smtp.beispiel.example", vorbelegen(leer, leer.copy(adresse = "lena@beispiel.example")).smtpHost)
 
         // Erst IMAP mit Vorbelegung, dann JMAP: Die Vorbelegung geht mit,
         // zurück zu IMAP kommt sie wieder.
-        val imap = vorbelegen(Kontoformular(), Kontoformular(adresse = "lena@beispiel.de"))
-        assertEquals("imap.beispiel.de", imap.imapHost)
+        val imap = vorbelegen(Kontoformular(), Kontoformular(adresse = "lena@beispiel.example"))
+        assertEquals("imap.beispiel.example", imap.imapHost)
         val jmap = protokollWechseln(imap, MailProtocol.JMAP)
         assertEquals("", jmap.imapHost)
-        assertEquals("imap.beispiel.de", protokollWechseln(jmap, MailProtocol.IMAP).imapHost)
+        assertEquals("imap.beispiel.example", protokollWechseln(jmap, MailProtocol.IMAP).imapHost)
 
         // Selbst Eingetragenes bleibt in beide Richtungen stehen.
-        val eigen = imap.copy(imapHost = "mail.beispiel.de")
-        assertEquals("mail.beispiel.de", protokollWechseln(eigen, MailProtocol.JMAP).imapHost)
+        val eigen = imap.copy(imapHost = "mail.beispiel.example")
+        assertEquals("mail.beispiel.example", protokollWechseln(eigen, MailProtocol.JMAP).imapHost)
         val jmapEigen = protokollWechseln(eigen, MailProtocol.JMAP)
-        assertEquals("mail.beispiel.de", protokollWechseln(jmapEigen, MailProtocol.IMAP).imapHost)
+        assertEquals("mail.beispiel.example", protokollWechseln(jmapEigen, MailProtocol.IMAP).imapHost)
     }
 
     @Test
     fun die_leseverschluesselung_setzt_den_port() {
-        val tls = Kontoformular(adresse = "a@b.de", passwort = "x", imapHost = "mail.b.de")
+        val tls = Kontoformular(adresse = "a@b.example", passwort = "x", imapHost = "mail.b.example")
         assertEquals(false, tls.starttls)
         val starttls = leseverschluesselungWaehlen(tls, starttls = true)
         assertEquals("143", starttls.imapPort)

@@ -142,14 +142,14 @@ mod tests {
 
     const EXISTING_DATA: &str = "
         INSERT INTO konten (id, beschriftung, adresse, protokoll)
-          VALUES ('k', 'Ich', 'ich@beispiel.de', 'imap');
+          VALUES ('k', 'Ich', 'ich@beispiel.example', 'imap');
         INSERT INTO ordner (id, konto_id, pfad) VALUES ('k/Sent', 'k', 'Sent');
         INSERT INTO nachrichten (id, konto_id, ordner_id, server_kennung, thread_schluessel,
                                  betreff, von_adresse, gesendet_am, koerper_geholt)
-          VALUES ('geholt', 'k', 'k/Sent', '1', 't1', 'Eins', 'ich@beispiel.de', 1, 1),
-                 ('offen', 'k', 'k/Sent', '2', 't2', 'Zwei', 'ich@beispiel.de', 2, 0);
+          VALUES ('geholt', 'k', 'k/Sent', '1', 't1', 'Eins', 'ich@beispiel.example', 1, 1),
+                 ('offen', 'k', 'k/Sent', '2', 't2', 'Zwei', 'ich@beispiel.example', 2, 0);
         INSERT INTO koerper (nachricht_id, text, roh)
-          VALUES ('geholt', 'Hallo', CAST('To: eva@beispiel.de' AS BLOB));";
+          VALUES ('geholt', 'Hallo', CAST('To: eva@beispiel.example' AS BLOB));";
 
     /// A database as it was before version 11: everything stays, the recipients
     /// are unknown at first, and only what can be read is filled in. Opening a
@@ -190,7 +190,7 @@ mod tests {
         let pending = s.without_recipients(10).expect("pending");
         assert_eq!(pending.len(), 1, "without a raw message there is nothing to fill in");
         assert_eq!(pending[0].0, "geholt");
-        assert_eq!(pending[0].2, b"To: eva@beispiel.de");
+        assert_eq!(pending[0].2, b"To: eva@beispiel.example");
 
         s.fill_in_recipients("geholt", "[[],[]]", Some("Ich"))
             .expect("fill in");

@@ -43,11 +43,11 @@ class MailbilderTest {
                 localIds.map {
                     val freigabe =
                         when {
-                            "shop@beispiel.de" !in freigaben -> RemoteContentPermission.NOT_ALLOWED
+                            "shop@beispiel.example" !in freigaben -> RemoteContentPermission.NOT_ALLOWED
                             it == "n1" -> RemoteContentPermission.ALLOWED
                             else -> RemoteContentPermission.UNVERIFIED
                         }
-                    RemoteContentState(it, "shop@beispiel.de", freigabe)
+                    RemoteContentState(it, "shop@beispiel.example", freigabe)
                 }
 
             override suspend fun setRemoteContent(sender: String) {
@@ -86,11 +86,11 @@ class MailbilderTest {
             bilder.nachsehen(listOf("n1", "n2"))
             assertEquals(403, bilder.anfrage("n1", pixel).status)
 
-            bilder.freigeben("shop@beispiel.de", immer = true)
+            bilder.freigeben("shop@beispiel.example", immer = true)
             assertEquals(200, bilder.anfrage("n1", pixel).status)
             assertEquals(403, bilder.anfrage("n2", pixel).status)
 
-            bilder.freigeben("shop@beispiel.de", immer = false)
+            bilder.freigeben("shop@beispiel.example", immer = false)
             assertEquals(403, bilder.anfrage("n1", pixel).status)
             assertEquals(listOf(pixel), geholt)
         }

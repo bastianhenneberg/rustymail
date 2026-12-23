@@ -378,7 +378,7 @@ mod tests {
             .write_account(&AccountRow {
                 id: "k1".into(),
                 label: "Test".into(),
-                address: "test@beispiel.de".into(),
+                address: "test@beispiel.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,
@@ -396,15 +396,15 @@ mod tests {
     fn header(id: &str, flags: Vec<Flag>) -> Headers {
         Headers {
             id: id.into(),
-            message_id: Some(format!("<{id}@beispiel.de>")),
+            message_id: Some(format!("<{id}@beispiel.example>")),
             in_reply_to: None,
             references: Vec::new(),
             subject: format!("Nachricht {id}"),
             from_name: Some("Lena Sommer".into()),
-            from: "a@beispiel.de".into(),
+            from: "a@beispiel.example".into(),
             to: vec![mail_proto::Address {
                 name: Some("Eva Klein".into()),
-                address: "eva@beispiel.de".into(),
+                address: "eva@beispiel.example".into(),
             }],
             cc: Vec::new(),
             sent_at: NOW,
@@ -465,15 +465,15 @@ mod tests {
         let store = read_in();
         let thread = &store.threads(FOLDER, None, 1).expect("list")[0].thread_key;
         let sender = store
-            .other_senders("k1", Some(FOLDER), thread, "test@beispiel.de")
+            .other_senders("k1", Some(FOLDER), thread, "test@beispiel.example")
             .expect("read")
             .remove(0);
         assert_eq!(sender.name.as_deref(), Some("Lena Sommer"));
-        assert_eq!(sender.address, "a@beispiel.de");
+        assert_eq!(sender.address, "a@beispiel.example");
         let to = store.recipients_of_newest(FOLDER, thread).expect("read");
         assert_eq!(
             to.recipients.as_deref(),
-            Some(r#"[[["Eva Klein","eva@beispiel.de"]],[]]"#)
+            Some(r#"[[["Eva Klein","eva@beispiel.example"]],[]]"#)
         );
     }
 
@@ -531,7 +531,7 @@ mod tests {
                 new_unread: vec![NewMessage {
                     local_id: format!("{FOLDER}/4"),
                     thread_id,
-                    from: "a@beispiel.de".into(),
+                    from: "a@beispiel.example".into(),
                     subject: "Nachricht 4".into(),
                     sent_at: NOW,
                 }],

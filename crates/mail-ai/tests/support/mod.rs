@@ -168,7 +168,7 @@ pub fn test_mail(text: &str) -> MailContent {
     MailContent {
         messages: vec![Message {
             sender_name: Some("Eva Klein".into()),
-            sender_address: "eva@beispiel.de".into(),
+            sender_address: "eva@beispiel.example".into(),
             date_ms: 1_798_207_380_000,
             subject: "Angebot Fenster".into(),
             text: text.into(),

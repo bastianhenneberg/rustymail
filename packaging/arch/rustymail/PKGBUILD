@@ -50,7 +50,7 @@ sha256sums=('SKIP')
 # ihn nur mit dem Feature `test-support` (crates/mail-proto/src/tls.rs). Als
 # `#[derive(Debug)]` steht der Name als Zeichenkette im Binary und übersteht
 # das Strippen. Steht er im Paket, ist es ein Testbau und darf nicht raus.
-_testbau_merkmal='AlleszulasserPruefer'
+_testbau_merkmal='AcceptAnyVerifier'
 
 pkgver() {
   cd "$srcdir/rustymail"

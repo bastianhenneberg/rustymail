@@ -13,8 +13,8 @@
 //! sends, moves and sets flags.
 //!
 //! ```sh
-//! RUSTYMAIL_TEST_HOST=mail.example.de \
-//! RUSTYMAIL_TEST_USER=rustymail-test@example.de \
+//! RUSTYMAIL_TEST_HOST=mail.example.com \
+//! RUSTYMAIL_TEST_USER=rustymail-test@example.com \
 //! RUSTYMAIL_TEST_PASS=… \
 //!   cargo test -p mail-core --test round_trip_against_stalwart -- --ignored --nocapture
 //! ```
@@ -64,8 +64,11 @@ impl EventListener for Deaf {
 }
 
 fn env() -> (String, String, String) {
+    let host = std::env::var("RUSTYMAIL_TEST_HOST").expect("set RUSTYMAIL_TEST_HOST");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
     (
-        std::env::var("RUSTYMAIL_TEST_HOST").expect("set RUSTYMAIL_TEST_HOST"),
+        host,
         std::env::var("RUSTYMAIL_TEST_USER").expect("set RUSTYMAIL_TEST_USER"),
         std::env::var("RUSTYMAIL_TEST_PASS").expect("set RUSTYMAIL_TEST_PASS"),
     )
@@ -99,7 +102,7 @@ async fn store_message(tag: &str) -> String {
         "From: {username}\r\n\
          To: {username}\r\n\
          Subject: {subject}\r\n\
-         Message-ID: <rundlauf-{tag}@beispiel.de>\r\n\
+         Message-ID: <rundlauf-{tag}@beispiel.example>\r\n\
          Date: Thu, 13 Nov 2026 09:00:00 +0000\r\n\
          Content-Type: text/plain; charset=utf-8\r\n\
          \r\n\
@@ -421,7 +424,7 @@ async fn server_search_finds_what_was_never_here() {
                 char::from(b'a' + digit.to_digit(10).expect("digit") as u8).to_string()
             }))
             .collect();
-    let message_id = format!("serversuche-{nanos}@beispiel.de");
+    let message_id = format!("serversuche-{nanos}@beispiel.example");
 
     let imap = imap_access();
     let raw_data = format!(

@@ -40,8 +40,8 @@ struct Transcript {
     logins: usize,
 }
 
-const HEADER: &str = "Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=\r\nFrom: a@b.de\r\n\
-                    Date: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@b.de>\r\n\r\n";
+const HEADER: &str = "Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=\r\nFrom: a@b.example\r\n\
+                    Date: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@b.example>\r\n\r\n";
 
 /// A server with three folders: INBOX searches, "Kaputt" rejects the search
 /// (`NO [BADCHARSET]`), "Gesperrt" cannot be opened.

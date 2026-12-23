@@ -401,17 +401,17 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO konten (id, beschriftung, adresse, protokoll)
-                 VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
+                 VALUES ('k1', 'Ich', 'ich@beispiel.example', 'imap')",
                 [],
             )
             .expect("existing data");
 
         let store = Store::set_up(connection, None, MIGRATIONS).expect("migrate");
         assert!(store.remote_content().expect("empty").is_empty());
-        store.set_remote_content("b@x.de").expect("set");
-        store.set_remote_content("a@x.de").expect("set");
-        store.set_remote_content("a@x.de").expect("duplicate");
-        assert_eq!(store.remote_content().expect("read"), ["a@x.de", "b@x.de"]);
+        store.set_remote_content("b@x.example").expect("set");
+        store.set_remote_content("a@x.example").expect("set");
+        store.set_remote_content("a@x.example").expect("duplicate");
+        assert_eq!(store.remote_content().expect("read"), ["a@x.example", "b@x.example"]);
         assert!(store.account("k1").expect("read").is_some());
     }
 
@@ -435,7 +435,7 @@ mod tests {
         connection
             .execute_batch(
                 "INSERT INTO konten (id, beschriftung, adresse, protokoll)
-                   VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap');
+                   VALUES ('k1', 'Ich', 'ich@beispiel.example', 'imap');
                  INSERT INTO ordner (id, konto_id, pfad, uidnext)
                    VALUES ('k1/INBOX', 'k1', 'INBOX', 7), ('k1/Sent', 'k1', 'Sent', 9);",
             )
@@ -546,7 +546,7 @@ mod tests {
         connection
             .execute_batch(
                 "INSERT INTO konten (id, beschriftung, adresse, protokoll)
-                   VALUES ('k', 'Ich', 'ich@beispiel.de', 'imap');
+                   VALUES ('k', 'Ich', 'ich@beispiel.example', 'imap');
                  INSERT INTO ordner (id, konto_id, pfad) VALUES ('k/INBOX', 'k', 'INBOX');
                  INSERT INTO nachrichten
                     (id, konto_id, ordner_id, server_kennung, thread_schluessel, betreff, gesendet_am)

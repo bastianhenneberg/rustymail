@@ -244,6 +244,10 @@ async fn fetch_token(
 ) -> Result<serde_json::Value> {
     crate::tls::ensure_crypto_provider();
     let unreachable_error = |error: reqwest::Error| {
+        #[cfg(feature = "test-support")]
+        if let Some(refused) = crate::test_net::refusal(&error) {
+            return ProtocolError::Unreachable(refused.to_string());
+        }
         // `without_url`: the URL carries no token here, but it does not help
         // the reader of the message either.
         ProtocolError::Unreachable(mail_texts::proto_login_service(error.without_url()))
@@ -428,7 +432,7 @@ mod tests {
             "http://127.0.0.1:4711",
             "zustand",
             &pkce,
-            Some("ich+post@example.de"),
+            Some("ich+post@example.com"),
         )
         .expect("URL");
         let url = reqwest::Url::parse(&url).expect("valid");
@@ -442,7 +446,7 @@ mod tests {
             ("code_challenge", pkce.challenge()),
             ("code_challenge_method", "S256".to_owned()),
             ("prompt", "consent".to_owned()),
-            ("login_hint", "ich+post@example.de".to_owned()),
+            ("login_hint", "ich+post@example.com".to_owned()),
         ]
         .map(|(name, value)| (name.to_owned(), value));
         assert_eq!(pairs, expected);
@@ -472,36 +476,36 @@ mod tests {
 
     #[test]
     fn the_person_comes_from_the_id_token() {
-        let google = id_token(serde_json::json!({"aud": "kennung-1", "email": "a@gmail.com"}));
+        let google = id_token(serde_json::json!({"aud": "kennung-1", "email": "a@example.com"}));
         assert_eq!(
             read_person(&google, "kennung-1").expect("readable"),
             Person {
-                address: "a@gmail.com".into(),
-                username: "a@gmail.com".into(),
+                address: "a@example.com".into(),
+                username: "a@example.com".into(),
                 tenant: None
             }
         );
         let company = id_token(serde_json::json!({
-            "aud": "kennung-1", "email": "vorname.name@firma.de",
-            "preferred_username": "vn@firma.onmicrosoft.com", "tid": "t-1"
+            "aud": "kennung-1", "email": "vorname.name@firma.example",
+            "preferred_username": "vn@tenant.example", "tid": "t-1"
         }));
         let person = read_person(&company, "kennung-1").expect("readable");
-        assert_eq!(person.address, "vorname.name@firma.de");
-        assert_eq!(person.username, "vn@firma.onmicrosoft.com");
+        assert_eq!(person.address, "vorname.name@firma.example");
+        assert_eq!(person.username, "vn@tenant.example");
         assert_eq!(person.tenant.as_deref(), Some("t-1"));
         // A phone number as login name does not count.
         let phone = id_token(serde_json::json!({
-            "aud": "kennung-1", "email": "a@outlook.com", "preferred_username": "+49170"
+            "aud": "kennung-1", "email": "a@example.net", "preferred_username": "+49170"
         }));
         assert_eq!(
             read_person(&phone, "kennung-1").expect("readable").username,
-            "a@outlook.com"
+            "a@example.net"
         );
     }
 
     #[test]
     fn an_id_token_for_another_program_is_rejected() {
-        let foreign = id_token(serde_json::json!({"aud": "andere", "email": "a@gmail.com"}));
+        let foreign = id_token(serde_json::json!({"aud": "andere", "email": "a@example.com"}));
         assert!(read_person(&foreign, "kennung-1").is_err());
     }
 

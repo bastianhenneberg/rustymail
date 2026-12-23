@@ -152,7 +152,7 @@ fn backend(port: u16) -> ImapBackend {
     ImapBackend::new_unverified(ServerAccess {
         host: "localhost".into(),
         port,
-        username: "ich@example.de".into(),
+        username: "ich@example.com".into(),
         secret: "geheim".into(),
         tls_mode: TlsMode::Starttls,
         auth_method: AuthMethod::Password,

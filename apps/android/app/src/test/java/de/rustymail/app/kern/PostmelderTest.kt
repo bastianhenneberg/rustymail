@@ -48,7 +48,7 @@ class PostmelderTest {
 
     private fun neu(
         id: String,
-        von: String = "kunde@beispiel.de",
+        von: String = "kunde@beispiel.example",
         betreff: String = "Angebot $id",
     ) = NewMessage(id, "t-$id", von, betreff, 1_000)
 
@@ -62,7 +62,7 @@ class PostmelderTest {
         runTest {
             melder.melden(post(neu("a")))
             val (gemeldet, ueberschrift, text) = schirm.gezeigt.single()
-            assertEquals("kunde@beispiel.de", ueberschrift)
+            assertEquals("kunde@beispiel.example", ueberschrift)
             assertEquals("Angebot a", text)
             assertEquals(Postziel("k1", "k1/INBOX", "t-a", "Angebot a"), gemeldet.ziel)
         }
@@ -112,7 +112,7 @@ class PostmelderTest {
             melder.gesehen()
             assertEquals(1, schirm.weggenommen)
             melder.melden(post(neu("c")))
-            assertEquals("kunde@beispiel.de", schirm.gezeigt.last().second)
+            assertEquals("kunde@beispiel.example", schirm.gezeigt.last().second)
         }
 
     @Test
@@ -122,7 +122,7 @@ class PostmelderTest {
             melder.melden(post(neu("a")))
             melder.melden(post(neu("b"), konto = "k2"))
             assertEquals(listOf("k1", "k2"), schirm.gezeigt.map { it.first.kontoId })
-            assertEquals("kunde@beispiel.de · Arbeit", schirm.gezeigt.last().second)
+            assertEquals("kunde@beispiel.example · Arbeit", schirm.gezeigt.last().second)
             val (zweites, _, _) = schirm.gezeigt.last()
             assertEquals(1, zweites.nachrichten.size)
         }
@@ -150,9 +150,9 @@ class PostmelderTest {
         assertEquals("5 neue Nachrichten", ueberschrift)
         assertEquals(
             """
-            kunde@beispiel.de: Angebot a
-            kunde@beispiel.de: (kein Betreff)
-            kunde@beispiel.de: Angebot c
+            kunde@beispiel.example: Angebot a
+            kunde@beispiel.example: (kein Betreff)
+            kunde@beispiel.example: Angebot c
             … und 2 weitere
             """.trimIndent(),
             text,
@@ -165,7 +165,7 @@ class PostmelderTest {
         val (ueberschrift, text) =
             Postmelder.meldung(XmlTexts.ENGLISH, null, listOf(neu("a"), neu("b", betreff = " "), neu("c"), neu("d")))
         assertEquals("4 new messages", ueberschrift)
-        assertEquals("kunde@beispiel.de: (no subject)", text.lines()[1])
+        assertEquals("kunde@beispiel.example: (no subject)", text.lines()[1])
         assertEquals("… and 1 more", text.lines().last())
     }
 }

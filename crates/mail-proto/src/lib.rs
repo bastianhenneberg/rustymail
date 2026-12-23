@@ -22,6 +22,8 @@ pub mod oauth;
 pub mod reference;
 pub mod role;
 pub mod sasl;
+#[cfg(feature = "test-support")]
+pub mod test_net;
 pub mod timestamp;
 pub mod tls;
 
@@ -47,7 +49,7 @@ pub struct ServerAccess {
     pub auth_method: AuthMethod,
     /// Where mail is sent. A separate setting, because outgoing and incoming
     /// servers live on different hosts at almost every provider
-    /// (`imap.example.de` vs. `smtp.example.de`) — and at some on
+    /// (`imap.example.com` vs. `smtp.example.com`) — and at some on
     /// different ports of the same host.
     pub send: Option<OutgoingServer>,
 }

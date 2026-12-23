@@ -454,13 +454,16 @@ mod tests {
     #[test]
     fn a_link_carries_its_target() {
         let document =
-            from_html(r#"<p>Siehe <a href="https://beispiel.de/angebot">Angebot</a>.</p>"#);
+            from_html(r#"<p>Siehe <a href="https://beispiel.example/angebot">Angebot</a>.</p>"#);
         let Block::Paragraph { sections, .. } = &document.blocks[0] else {
             panic!("no paragraph");
         };
         let link = sections.iter().find(|a| a.link.is_some()).expect("no link");
         assert_eq!(link.text, "Angebot");
-        assert_eq!(link.link.as_deref(), Some("https://beispiel.de/angebot"));
+        assert_eq!(
+            link.link.as_deref(),
+            Some("https://beispiel.example/angebot")
+        );
     }
 
     #[test]

@@ -47,7 +47,10 @@ struct Server {
 }
 
 fn jmap_base() -> String {
-    std::env::var("RUSTYMAIL_ANSWERED_JMAP").expect("set RUSTYMAIL_ANSWERED_JMAP")
+    let base = std::env::var("RUSTYMAIL_ANSWERED_JMAP").expect("set RUSTYMAIL_ANSWERED_JMAP");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&base);
+    base
 }
 
 async fn imap() -> Server {
@@ -104,7 +107,7 @@ impl Server {
         let date = chrono_date(at);
         let raw = format!(
             "From: Kunde <{}>\r\nTo: {}\r\nSubject: {subject}\r\nDate: {date}\r\n\
-             Message-ID: <{}@beispiel.de>\r\n\r\nWann kommen die Ziegel?\r\n",
+             Message-ID: <{}@beispiel.example>\r\n\r\nWann kommen die Ziegel?\r\n",
             self.customer,
             self.address,
             now.as_nanos(),

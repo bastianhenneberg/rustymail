@@ -200,18 +200,26 @@ mod tests {
     #[test]
     fn a_message_shows_sender_and_subject() {
         assert_eq!(
-            notice(None, &[new("kunde@beispiel.de", "Angebot")]),
-            ("kunde@beispiel.de".to_owned(), "Angebot".to_owned())
+            notice(None, &[new("kunde@beispiel.example", "Angebot")]),
+            ("kunde@beispiel.example".to_owned(), "Angebot".to_owned())
         );
-        assert_eq!(notice(None, &[new("a@b.de", "  ")]).1, "(kein Betreff)");
+        assert_eq!(
+            notice(None, &[new("a@b.example", "  ")]).1,
+            "(kein Betreff)"
+        );
     }
 
     #[test]
     fn several_are_counted_and_the_first_named() {
-        let new_items: Vec<_> = (1..=5).map(|n| new("a@b.de", &format!("B{n}"))).collect();
+        let new_items: Vec<_> = (1..=5)
+            .map(|n| new("a@b.example", &format!("B{n}")))
+            .collect();
         let (heading, text) = notice(Some("Arbeit"), &new_items);
         assert_eq!(heading, "5 neue Nachrichten · Arbeit");
-        assert_eq!(text, "a@b.de: B1\na@b.de: B2\na@b.de: B3\n… und 2 weitere");
+        assert_eq!(
+            text,
+            "a@b.example: B1\na@b.example: B2\na@b.example: B3\n… und 2 weitere"
+        );
     }
 
     #[test]

@@ -67,7 +67,7 @@ fn everything() -> ComposeDocument {
             ComposeBlock::paragraph(vec![
                 run("Siehe "),
                 Run {
-                    link: Some("https://peppermint.de/a?b=1&c=2".into()),
+                    link: Some("https://peppermint.example/a?b=1&c=2".into()),
                     ..run("die Seite")
                 },
                 run(" und "),
@@ -110,7 +110,7 @@ fn html_is_fit_for_mail() {
         "<b>fett</b>",
         "<i><u>kursiv unterstrichen</u></i>",
         "<span style=\"color:#c0392b\"><s>rot durch</s></span>",
-        "<a href=\"https://peppermint.de/a?b=1&amp;c=2\">die Seite</a>",
+        "<a href=\"https://peppermint.example/a?b=1&amp;c=2\">die Seite</a>",
         "<img src=\"cid:bild.1@rustymail\" alt=\"Logo\" width=\"120\" height=\"40\"",
         "<blockquote type=\"cite\"",
         "<ul style=",
@@ -153,7 +153,7 @@ fn text_version() {
         "- zwei",
         "1. erstens",
         "2. zweitens",
-        "Siehe die Seite <https://peppermint.de/a?b=1&c=2> und [Logo]",
+        "Siehe die Seite <https://peppermint.example/a?b=1&c=2> und [Logo]",
         "> Ursprünglicher Text",
         ">> - Punkt im Zitat",
         "Kleingedrucktes",
@@ -169,11 +169,11 @@ fn text_version() {
 fn link_with_itself_as_text_appears_once() {
     let document = ComposeDocument {
         blocks: vec![ComposeBlock::paragraph(vec![Run {
-            link: Some("https://a.de".into()),
-            ..run("https://a.de")
+            link: Some("https://a.example".into()),
+            ..run("https://a.example")
         }])],
     };
-    assert_eq!(document.as_text(), "https://a.de");
+    assert_eq!(document.as_text(), "https://a.example");
 }
 
 #[test]
@@ -181,7 +181,7 @@ fn insert_sanitizes() {
     let inserted = insert_from_html(
         r#"<p onclick="x()">Hallo <b>Welt</b></p><script>alert(1)</script>
            <img src="cid:x" onerror="stehlen()"><a href="javascript:boese()">Klick</a>
-           <a href="data:text/html,boese">Daten</a><iframe src="https://fremd.de"></iframe>
+           <a href="data:text/html,boese">Daten</a><iframe src="https://fremd.example"></iframe>
            <img src="https://tracker.example/p.gif"><style>body{}</style>"#,
     );
     let html = as_html(&inserted.document).to_lowercase();
@@ -205,8 +205,8 @@ fn insert_sanitizes() {
         "the text of a removed link stays: {text}"
     );
     // Counter-check: an allowed link stays.
-    let good = insert_from_html(r#"<a href="https://peppermint.de">gut</a>"#);
-    assert!(as_html(&good.document).contains("href=\"https://peppermint.de\""));
+    let good = insert_from_html(r#"<a href="https://peppermint.example">gut</a>"#);
+    assert!(as_html(&good.document).contains("href=\"https://peppermint.example\""));
     assert!(inserted.hints.iter().any(|h| h.contains("fremden Servern")));
 }
 
@@ -401,16 +401,16 @@ fn set_edit_remove_link() {
         &mut d,
         s(0, 4),
         s(0, 9),
-        Some("peppermint.de".into())
+        Some("peppermint.example".into())
     ));
     assert_eq!(
         d.blocks[0].runs[1].link.as_deref(),
-        Some("https://peppermint.de")
+        Some("https://peppermint.example")
     );
     let (from, until, target) = link_range(&d, s(0, 6)).unwrap();
     assert_eq!(
         (from, until, target.as_str()),
-        (s(0, 4), s(0, 9), "https://peppermint.de")
+        (s(0, 4), s(0, 9), "https://peppermint.example")
     );
     // After the link, typing continues without the link.
     assert_eq!(typing_style(&d, s(0, 9)).link, None);
@@ -428,7 +428,10 @@ fn set_edit_remove_link() {
         until,
         Some("data:text/html,x".into())
     ));
-    assert_eq!(complete_link("a@b.de").as_deref(), Some("mailto:a@b.de"));
+    assert_eq!(
+        complete_link("a@b.example").as_deref(),
+        Some("mailto:a@b.example")
+    );
     set_link(&mut d, from, until, None);
     assert_eq!(d.blocks[0].runs, vec![run("Zur Seite gehen")]);
 }
@@ -449,13 +452,16 @@ fn link_from_the_dialog() {
         target("lena@localhost").as_deref(),
         Some("mailto:lena@localhost")
     );
-    assert_eq!(target("mailto:a@b.de").as_deref(), Some("mailto:a@b.de"));
+    assert_eq!(
+        target("mailto:a@b.example").as_deref(),
+        Some("mailto:a@b.example")
+    );
     // Counter-check: what must not be a target.
     assert_eq!(target("javascript:alert(1)"), None);
     assert_eq!(target("javascript:alert(document.cookie)"), None);
     assert_eq!(target("data:text/html,x"), None);
     assert_eq!(target("file:///etc/passwd"), None);
-    assert_eq!(target("zwei woerter.de"), None);
+    assert_eq!(target("zwei woerter.example"), None);
     assert_eq!(target(""), None);
     assert_eq!(target("hallo"), None);
 }
@@ -699,7 +705,7 @@ fn preserved_goes_out_only_sanitized() {
 /// block.
 #[test]
 fn harmless_preserved_stays_byte_identical() {
-    let table = r#"<table cellpadding="0" style="border:0"><tbody><tr><td style="color:#333"><a href="https://beispiel.de/a?b=1&amp;c=2">Web</a> <a href="mailto:k@beispiel.de">Mail</a><br><img src="cid:logo.1@rustymail" width="80" alt="Logo"></td></tr></tbody></table>"#;
+    let table = r#"<table cellpadding="0" style="border:0"><tbody><tr><td style="color:#333"><a href="https://beispiel.example/a?b=1&amp;c=2">Web</a> <a href="mailto:k@beispiel.example">Mail</a><br><img src="cid:logo.1@rustymail" width="80" alt="Logo"></td></tr></tbody></table>"#;
     let document = ComposeDocument {
         blocks: vec![block(BlockKind::Preserved { html: table.into() }, vec![])],
     };

@@ -484,12 +484,12 @@ mod tests {
             .create_account(NewAccount {
                 sender_name: None,
                 label: "Arbeit".into(),
-                address: "post@beispiel.de".into(),
+                address: "post@beispiel.example".into(),
                 protocol: MailProtocol::Imap,
                 connection: ConnectionSettings {
-                    host: "mail.beispiel.de".into(),
+                    host: "mail.beispiel.example".into(),
                     port: 993,
-                    username: "post@beispiel.de".into(),
+                    username: "post@beispiel.example".into(),
                     tls_mode: TlsMode::Tls,
                     auth_method: AuthMethod::Password,
                     provider: None,
@@ -515,12 +515,12 @@ mod tests {
                     account_id: account.clone(),
                     folder_id: inbox.clone(),
                     server_id: (number + 1).to_string(),
-                    message_id: Some(format!("{message}@beispiel.de")),
+                    message_id: Some(format!("{message}@beispiel.example")),
                     thread_key: (*thread).into(),
                     subject: (*thread).into(),
                     subject_normalized: (*thread).into(),
                     from_name: None,
-                    from_address: "kunde@beispiel.de".into(),
+                    from_address: "kunde@beispiel.example".into(),
                     sent_at: number as i64 + 1,
                     size: 1,
                     flags: String::new(),
@@ -571,7 +571,7 @@ mod tests {
             .await
             .expect("receipt despite the failure");
         assert_eq!(receipt.threads, 2);
-        assert_eq!(receipt.message_ids, ["a@beispiel.de", "b@beispiel.de"]);
+        assert_eq!(receipt.message_ids, ["a@beispiel.example", "b@beispiel.example"]);
         let failure = receipt.failure.clone().expect("the reason");
         assert!(failure.contains("disk full"), "{failure}");
         assert_eq!(setup.server.moved.lock().unwrap().len(), 2);
@@ -585,7 +585,7 @@ mod tests {
         setup.core.undo_move(receipt).await.expect("undo");
         assert_eq!(
             *setup.server.looked_for.lock().unwrap(),
-            ["a@beispiel.de", "b@beispiel.de"]
+            ["a@beispiel.example", "b@beispiel.example"]
         );
     }
 
@@ -602,7 +602,7 @@ mod tests {
             .await
             .expect("receipt");
         assert_eq!(receipt.threads, 0);
-        assert_eq!(receipt.message_ids, ["a1@beispiel.de"]);
+        assert_eq!(receipt.message_ids, ["a1@beispiel.example"]);
         assert!(receipt.failure.is_some());
 
         let again = setup
@@ -627,7 +627,7 @@ mod tests {
             .await
             .expect("archive");
         assert_eq!(receipt.to_folder_id, format!("{account}/Archive"));
-        assert_eq!(receipt.message_ids, ["a@beispiel.de"]);
+        assert_eq!(receipt.message_ids, ["a@beispiel.example"]);
         let receipt = core
             .put_threads_away(inbox.clone(), vec!["b".into()], FolderRole::Trash)
             .await

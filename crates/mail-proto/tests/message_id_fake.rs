@@ -187,7 +187,7 @@ async fn finds_it_even_if_the_server_search_says_nothing() {
 async fn only_the_exact_id_is_a_hit() {
     let seen = CommandLog::default();
     let special = &[
-        (2, "nanohive-a1@rustymail.de"),
+        (2, "nanohive-a1@rustymail.example"),
         (3, "xnanohive-a1@rustymail"),
         (4, "nanohive-a10@rustymail"),
     ];
@@ -206,7 +206,7 @@ async fn even_from_the_server_search_only_the_exact_one_counts() {
     let special = &[
         (2, "nanohive-a1@rustymail"),
         (3, "xnanohive-a1@rustymail"),
-        (4, "nanohive-a1@rustymail.de"),
+        (4, "nanohive-a1@rustymail.example"),
     ];
     let port = server(seen.clone(), 5, special, true).await;
 

@@ -209,7 +209,7 @@ fn mail(n: u32) -> Headers {
         references: Vec::new(),
         subject: format!("Mail {n}"),
         from_name: None,
-        from: "eva@x.de".into(),
+        from: "eva@x.example".into(),
         to: Vec::new(),
         cc: Vec::new(),
         sent_at: i64::from(n) * TAG_MS,
@@ -246,7 +246,7 @@ impl Setup {
             .write_account(&mail_store::AccountRow {
                 id: "k1".into(),
                 label: "Ich".into(),
-                address: "ich@x.de".into(),
+                address: "ich@x.example".into(),
                 protocol: "imap".into(),
                 server_access_json: None,
                 keyring_id: None,

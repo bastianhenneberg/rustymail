@@ -2480,12 +2480,12 @@ mod tests {
         NewAccount {
             sender_name: None,
             label: "Arbeit".into(),
-            address: "post@beispiel.de".into(),
+            address: "post@beispiel.example".into(),
             protocol: MailProtocol::Imap,
             connection: ConnectionSettings {
-                host: "mail.beispiel.de".into(),
+                host: "mail.beispiel.example".into(),
                 port: 993,
-                username: "post@beispiel.de".into(),
+                username: "post@beispiel.example".into(),
                 tls_mode: TlsMode::Tls,
                 auth_method: crate::account::AuthMethod::Password,
                 provider: None,
@@ -2521,13 +2521,13 @@ mod tests {
 
         let accounts = core.accounts().await.expect("list");
         assert_eq!(accounts.len(), 1);
-        assert_eq!(accounts[0].address, "post@beispiel.de");
+        assert_eq!(accounts[0].address, "post@beispiel.example");
         // Never connected yet is not an error.
         assert_eq!(accounts[0].health, Health::Unknown);
 
         // Both halves come together again.
         let (connection, secret) = core.server_access(&id).expect("server access");
-        assert_eq!(connection.host, "mail.beispiel.de");
+        assert_eq!(connection.host, "mail.beispiel.example");
         assert_eq!(connection.port, 993);
         assert_eq!(secret, "Streng-geheim-42");
 
@@ -2638,7 +2638,7 @@ mod tests {
                 account_id: id,
                 kind: ComposeKind::New,
                 reference_local_id: None,
-                to: "kunde@beispiel.de".into(),
+                to: "kunde@beispiel.example".into(),
                 cc: String::new(),
                 bcc: String::new(),
                 subject: "Zu groß".into(),
@@ -2714,7 +2714,7 @@ mod tests {
         core.create_account(without).await.expect("create");
 
         let accounts = core.accounts().await.expect("list");
-        assert_eq!(accounts[0].label, "post@beispiel.de");
+        assert_eq!(accounts[0].label, "post@beispiel.example");
     }
 
     /// #11523: Stored HTML comes from the sanitizer at the time of fetching.
@@ -2742,7 +2742,7 @@ mod tests {
                 subject: "Versand".into(),
                 subject_normalized: "versand".into(),
                 from_name: None,
-                from_address: "a@beispiel.de".into(),
+                from_address: "a@beispiel.example".into(),
                 sent_at: 1,
                 size: 1,
                 flags: String::new(),
@@ -2752,7 +2752,7 @@ mod tests {
                 recipients: None,
             };
             store.write_messages(&[row]).expect("write");
-            let raw = "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: Versand\r\n\
+            let raw = "From: a@beispiel.example\r\nTo: b@beispiel.example\r\nSubject: Versand\r\n\
                        Content-Type: text/html; charset=utf-8\r\n\r\n\
                        <p>Davor</p><!-- chokes on web fonts --><p>Zustellung morgen</p>\r\n";
             // This is how the old sanitizer stored it: comment without an end.
@@ -2797,7 +2797,7 @@ mod tests {
                     subject: "Angebot".into(),
                     subject_normalized: "angebot".into(),
                     from_name: None,
-                    from_address: "a@beispiel.de".into(),
+                    from_address: "a@beispiel.example".into(),
                     sent_at: position,
                     size: 1,
                     flags: String::new(),
@@ -2869,8 +2869,8 @@ mod tests {
                 .unwrap()
                 .push((path.to_owned(), id.to_owned()));
             Ok(
-                b"From: Kunde <kunde@beispiel.de>\r\nTo: post@beispiel.de\r\n\
-                Subject: Ziegel\r\nMessage-ID: <ziegel@beispiel.de>\r\nMIME-Version: 1.0\r\n\
+                b"From: Kunde <kunde@beispiel.example>\r\nTo: post@beispiel.example\r\n\
+                Subject: Ziegel\r\nMessage-ID: <ziegel@beispiel.example>\r\nMIME-Version: 1.0\r\n\
                 Content-Type: multipart/mixed; boundary=g\r\n\r\n\
                 --g\r\nContent-Type: text/plain\r\n\r\nWann kommen sie?\r\n\
                 --g\r\nContent-Type: application/pdf; name=plan.pdf\r\n\
@@ -2944,12 +2944,12 @@ mod tests {
                     account_id: account.clone(),
                     folder_id: folders,
                     server_id: "7".into(),
-                    message_id: Some("ziegel@beispiel.de".into()),
+                    message_id: Some("ziegel@beispiel.example".into()),
                     thread_key: "t".into(),
                     subject: "Ziegel".into(),
                     subject_normalized: "ziegel".into(),
                     from_name: None,
-                    from_address: "kunde@beispiel.de".into(),
+                    from_address: "kunde@beispiel.example".into(),
                     sent_at: 1,
                     size: 1,
                     flags: String::new(),
@@ -2985,7 +2985,10 @@ mod tests {
             "fetched exactly once — after that it is in the contents"
         );
         let mail = String::from_utf8_lossy(&server.sent.lock().unwrap()[0]).into_owned();
-        assert!(mail.contains("In-Reply-To: <ziegel@beispiel.de>"), "{mail}");
+        assert!(
+            mail.contains("In-Reply-To: <ziegel@beispiel.example>"),
+            "{mail}"
+        );
         // Replying is not opening: the core sets nothing to seen while doing it.
         let page = core
             .threads(format!("{account}/Kunden/Nord"), None, 10)
@@ -3001,7 +3004,7 @@ mod tests {
             account_id: account.clone(),
             kind: ComposeKind::Forward,
             reference_local_id: Some(format!("{account}/Kunden/Nord/7")),
-            to: "bau@beispiel.de".into(),
+            to: "bau@beispiel.example".into(),
             cc: String::new(),
             bcc: String::new(),
             subject: "Fwd: Ziegel".into(),
@@ -3067,7 +3070,7 @@ mod tests {
                 subject: "Angebot".into(),
                 subject_normalized: "angebot".into(),
                 from_name: None,
-                from_address: "kunde@beispiel.de".into(),
+                from_address: "kunde@beispiel.example".into(),
                 sent_at,
                 size: 1,
                 flags: String::new(),
@@ -3089,7 +3092,7 @@ mod tests {
     #[tokio::test]
     async fn quote_without_date_takes_the_received_date() {
         const INBOX: i64 = 1_765_706_400_000;
-        let without = "From: kunde@beispiel.de\r\nTo: ich@beispiel.de\r\nSubject: Angebot\r\n\
+        let without = "From: kunde@beispiel.example\r\nTo: ich@beispiel.example\r\nSubject: Angebot\r\n\
                     Content-Type: text/plain; charset=utf-8\r\n\r\nHallo\r\n";
         let (core, account, id, _dir) = one_message(without, INBOX).await;
         let template = core
@@ -3112,11 +3115,11 @@ mod tests {
     /// template nor in the mail built from it. Ordinary links stay.
     #[tokio::test]
     async fn quote_carries_nothing_executable() {
-        let raw = "From: kunde@beispiel.de\r\nTo: ich@beispiel.de\r\nSubject: Angebot\r\n\
+        let raw = "From: kunde@beispiel.example\r\nTo: ich@beispiel.example\r\nSubject: Angebot\r\n\
                    Content-Type: text/html; charset=utf-8\r\n\r\n\
-                   <table><tr><td><a href=\"https://beispiel.de/web\">Web</a> \
+                   <table><tr><td><a href=\"https://beispiel.example/web\">Web</a> \
                    <a href=\"javascript:alert(1)\" onclick=\"boese()\">J</a> \
-                   <a href=\"mailto:k@beispiel.de\">Mail</a>\
+                   <a href=\"mailto:k@beispiel.example\">Mail</a>\
                    <img src=\"cid:x\" onerror=\"boese()\"><script>boese()</script></td></tr></table>\r\n";
         let (core, account, id, _dir) = one_message(raw, 1).await;
         for kind in [
@@ -3142,8 +3145,8 @@ mod tests {
                     assert!(!lower.contains(evil), "{kind:?}: {evil} in {html}");
                 }
                 for stays in [
-                    r#"href="https://beispiel.de/web""#,
-                    r#"href="mailto:k@beispiel.de""#,
+                    r#"href="https://beispiel.example/web""#,
+                    r#"href="mailto:k@beispiel.example""#,
                 ] {
                     assert!(html.contains(stays), "{kind:?}: {stays} missing in {html}");
                 }
@@ -3175,7 +3178,7 @@ mod tests {
                     subject: format!("Mail {position}"),
                     subject_normalized: format!("mail {position}"),
                     from_name: None,
-                    from_address: "a@beispiel.de".into(),
+                    from_address: "a@beispiel.example".into(),
                     sent_at: position,
                     size: 1,
                     flags: String::new(),
@@ -3189,7 +3192,7 @@ mod tests {
             store.write_messages(&rows).expect("write");
             for position in 0..3 {
                 let raw = format!(
-                    "From: a@beispiel.de\r\nTo: Bauleitung <bau@firma.de>\r\n\
+                    "From: a@beispiel.example\r\nTo: Bauleitung <bau@firma.example>\r\n\
                      Subject: Mail {position}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDie Ziegel kommen am Montag.\r\n"
                 );
                 store
@@ -3288,12 +3291,12 @@ mod tests {
                 path: path.into(),
                 headers: mail_proto::Headers {
                     id: id.into(),
-                    message_id: Some(format!("{id}@beispiel.de")),
+                    message_id: Some(format!("{id}@beispiel.example")),
                     in_reply_to: None,
                     references: Vec::new(),
                     subject: "Alte Unterlagen".into(),
                     from_name: None,
-                    from: "archiv@beispiel.de".into(),
+                    from: "archiv@beispiel.example".into(),
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 1_551_686_400_000,
@@ -3317,9 +3320,11 @@ mod tests {
         }
         async fn raw_message(&self, path: &str, id: &str) -> mail_proto::Result<Vec<u8>> {
             assert_eq!((path, id), ("Archiv", "8"), "only the new hit");
-            Ok(b"From: archiv@beispiel.de\r\nSubject: Alte Unterlagen\r\n\
-                 Message-ID: <8@beispiel.de>\r\n\r\nIm Keller lag ein Kellerfund.\r\n"
-                .to_vec())
+            Ok(
+                b"From: archiv@beispiel.example\r\nSubject: Alte Unterlagen\r\n\
+                 Message-ID: <8@beispiel.example>\r\n\r\nIm Keller lag ein Kellerfund.\r\n"
+                    .to_vec(),
+            )
         }
         async fn set_flags(
             &self,
@@ -3431,12 +3436,12 @@ mod sent_tests {
     #[test]
     fn jmap_takes_the_port_only_if_it_differs_from_the_usual() {
         assert_eq!(
-            crate::core::jmap_base("mail.beispiel.de", 443),
-            "https://mail.beispiel.de"
+            crate::core::jmap_base("mail.beispiel.example", 443),
+            "https://mail.beispiel.example"
         );
         assert_eq!(
-            crate::core::jmap_base("mail.beispiel.de", 8443),
-            "https://mail.beispiel.de:8443"
+            crate::core::jmap_base("mail.beispiel.example", 8443),
+            "https://mail.beispiel.example:8443"
         );
     }
 

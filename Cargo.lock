@@ -5075,6 +5075,7 @@ dependencies = [
  "log",
  "mail-builder",
  "mail-parser",
+ "mail-proto",
  "mail-send",
  "mail-texts",
  "reqwest",

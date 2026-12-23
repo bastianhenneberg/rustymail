@@ -163,11 +163,11 @@ struct EditorTests {
         #expect(Abbildung.lesen(text).blocks[0].runs[0].link == "https://www.example.org")
         #expect(Bearbeitung.verweisVervollstaendigen("anna@example.org") == "mailto:anna@example.org")
         #expect(Bearbeitung.verweisVervollstaendigen("data:text/html,x") == nil)
-        #expect(Bearbeitung.verweisVervollstaendigen("zwei worte.de") == nil)
+        #expect(Bearbeitung.verweisVervollstaendigen("zwei worte.example") == nil)
     }
 
     @Test func formatierungEntfernenLaesstLinksUndListen() {
-        let text = text("<h2><b>Titel</b></h2><ul><li><a href=\"https://x.de\"><i>link</i></a></li></ul>")
+        let text = text("<h2><b>Titel</b></h2><ul><li><a href=\"https://x.example\"><i>link</i></a></li></ul>")
         var ende: Blockform?
         Bearbeitung.formatierungEntfernen(text, NSRange(location: 0, length: text.length), endform: &ende)
         let dokument = Abbildung.lesen(text)
@@ -175,13 +175,13 @@ struct EditorTests {
         #expect(dokument.blocks[0].runs[0].bold == false)
         #expect(dokument.blocks[1].kind == .bullet(depth: 0))
         #expect(dokument.blocks[1].runs[0].italic == false)
-        #expect(dokument.blocks[1].runs[0].link == "https://x.de")
+        #expect(dokument.blocks[1].runs[0].link == "https://x.example")
     }
 
     @Test func tippenHinterEinemLinkVerlaengertIhnNicht() {
-        let text = text("<p><a href=\"https://x.de\">link</a> und</p>")
+        let text = text("<p><a href=\"https://x.example\">link</a> und</p>")
         let mitten = Bearbeitung.tippattribute(text, 2, endform: nil)
-        #expect(mitten[.rmVerweis] as? String == "https://x.de")
+        #expect(mitten[.rmVerweis] as? String == "https://x.example")
         let dahinter = Bearbeitung.tippattribute(text, 4, endform: nil)
         #expect(dahinter[.rmVerweis] == nil)
         let fett = Bearbeitung.tippattributeUmschalten(dahinter, .fett)
@@ -226,13 +226,13 @@ struct EditorTests {
         let steuerung = EditorSteuerung()
         steuerung.laden(ComposeDocument(blocks: [leer()]), bilder: [:])
         steuerung.htmlEinfuegen("""
-        <p><b>fett</b> und <a href="https://x.de">link</a></p><script>alert(1)</script>\
+        <p><b>fett</b> und <a href="https://x.example">link</a></p><script>alert(1)</script>\
         <p><img src="data:image/png;base64,\(Self.pixel.base64EncodedString())" alt="p"></p>
         """)
         let dokument = steuerung.dokument()
         let laeufe = dokument.blocks.flatMap(\.runs)
         #expect(laeufe.contains { $0.bold && $0.text == "fett" })
-        #expect(laeufe.contains { $0.link == "https://x.de" })
+        #expect(laeufe.contains { $0.link == "https://x.example" })
         #expect(!composeDocumentToText(document: dokument).contains("alert"))
         let bild = laeufe.first { $0.image != nil }?.image
         #expect(bild != nil)
@@ -305,7 +305,7 @@ struct FormatiertSchreibenTests {
     private func vorlage(art: ComposeKind = .new, formatiert: Bool = true, zitat: Quote? = nil, html: Bool = false) -> ComposeTemplate {
         ComposeTemplate(
             accountId: "k", kind: art, draftId: "e1", signature: html ? nil : "-- \nAnna", htmlSignature: html, formatted: formatiert,
-            referenceLocalId: zitat == nil ? nil : "n1", to: [Address(name: "Bob", address: "b@x.de")], cc: [],
+            referenceLocalId: zitat == nil ? nil : "n1", to: [Address(name: "Bob", address: "b@x.example")], cc: [],
             subject: "Hallo", quote: zitat, attachments: []
         )
     }
@@ -330,7 +330,7 @@ struct FormatiertSchreibenTests {
 
     @Test func antwortZitiertFormatiert() async {
         let original = composeDocumentFromHtml(html: "<ul><li><b>Punkt</b></li></ul><table><tr><td>T</td></tr></table>")
-        let zitat = Quote(from: Address(name: "Bob", address: "b@x.de"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> Punkt", document: original)
+        let zitat = Quote(from: Address(name: "Bob", address: "b@x.example"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> Punkt", document: original)
         let modell = await modell(vorlage(art: .reply, zitat: zitat))
         let dokument = modell.editor.dokument()
         let zitiert = dokument.blocks.filter { $0.quote == 1 }

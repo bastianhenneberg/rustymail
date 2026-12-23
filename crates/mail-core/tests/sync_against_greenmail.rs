@@ -103,10 +103,10 @@ fn other_device() -> mail_proto::imap::ImapBackend {
 
 fn raw_mail(tag: &str, subject: &str) -> String {
     format!(
-        "From: absender@beispiel.de\r\n\
+        "From: absender@beispiel.example\r\n\
          To: {USERNAME}@localhost\r\n\
          Subject: {subject}\r\n\
-         Message-ID: <{tag}@beispiel.de>\r\n\
+         Message-ID: <{tag}@beispiel.example>\r\n\
          Date: Mon, 14 Dec 2026 10:00:00 +0000\r\n\
          \r\n\
          Diese Nachricht gehört dem Abgleich-Test.\r\n"
@@ -450,7 +450,7 @@ async fn a_read_message_reaches_the_server_on_its_own() {
     let first = raw_mail(&tag, &subject);
     let second = raw_mail(&format!("{tag}-b"), &format!("Re: {subject}")).replacen(
         "Date: Mon, 14 Dec 2026 10:00:00",
-        &format!("In-Reply-To: <{tag}@beispiel.de>\r\nDate: Mon, 14 Dec 2026 10:05:00"),
+        &format!("In-Reply-To: <{tag}@beispiel.example>\r\nDate: Mon, 14 Dec 2026 10:05:00"),
         1,
     );
     for raw in [&first, &second] {

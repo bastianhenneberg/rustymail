@@ -138,7 +138,7 @@ mod tests {
             "#1",
             "Preis* zzgl. Porto",
             "[Datum] oder [Betrag]",
-            "a_b_c und info_x@beispiel.de",
+            "a_b_c und info_x@beispiel.example",
         ] {
             assert_eq!(plain_text(text), text);
         }

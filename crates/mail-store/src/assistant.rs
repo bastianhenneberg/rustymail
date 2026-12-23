@@ -117,7 +117,7 @@ mod tests {
             .connection()
             .execute(
                 "INSERT INTO accounts (id, label, address, protocol)
-                 VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
+                 VALUES ('k1', 'Ich', 'ich@beispiel.example', 'imap')",
                 [],
             )
             .expect("account");

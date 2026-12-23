@@ -271,7 +271,7 @@ final class ParityTour: XCTestCase {
     @MainActor
     private func setUpAccount() throws -> XCUIApplication {
         _ = try testpasswort()
-        let app = frischStarten()
+        let app = frischStarten(testHosts: Self.ollama)
         // GreenMail takes the address as the password of an account it made itself.
         greenmailEintragen(app, konto: Self.account, passwort: Self.account.adresse)
         anlegen(app)

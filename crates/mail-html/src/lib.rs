@@ -2885,7 +2885,7 @@ mod tests {
     #[test]
     fn hit_target_knows_link_with_text_and_selectable_text() {
         let (page, _) = render_with(
-            r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Nur Text</p><a href="https://boese.example/x" style="display:block">www.bank.de</a><div style="height:60px"></div></body>"#,
+            r#"<body style="margin:0;font-size:20px;line-height:30px"><p style="margin:0">Nur Text</p><a href="https://boese.example/x" style="display:block">www.bank.example</a><div style="height:60px"></div></body>"#,
             300.0,
             HashMap::new(),
         );
@@ -2896,7 +2896,7 @@ mod tests {
             link.link,
             Some(Link {
                 target: "https://boese.example/x".to_owned(),
-                text: "www.bank.de".to_owned()
+                text: "www.bank.example".to_owned()
             })
         );
         let empty = selection::hit_target(&page.document, 5.0, 80.0);
@@ -3376,7 +3376,7 @@ mod tests {
         let renderer = Renderer::spawn();
         let request = RenderRequest {
             html: Arc::from(
-                r#"<body style="margin:0"><a href="mailto:a@b.de" style="display:block;height:50px">x</a></body>"#,
+                r#"<body style="margin:0"><a href="mailto:a@b.example" style="display:block;height:50px">x</a></body>"#,
             ),
             width: 300.0,
             scale: 2.0,
@@ -3393,7 +3393,7 @@ mod tests {
         assert_eq!(
             target,
             Some(Link {
-                target: "mailto:a@b.de".to_owned(),
+                target: "mailto:a@b.example".to_owned(),
                 text: "x".to_owned()
             })
         );

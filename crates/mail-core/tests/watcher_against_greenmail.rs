@@ -150,11 +150,11 @@ async fn submit(subject: &str) {
     response(&mut read, &mut row).await;
     for command in [
         "HELO test\r\n".to_owned(),
-        "MAIL FROM:<absender@beispiel.de>\r\n".to_owned(),
+        "MAIL FROM:<absender@beispiel.example>\r\n".to_owned(),
         format!("RCPT TO:<{USERNAME}@localhost>\r\n"),
         "DATA\r\n".to_owned(),
         format!(
-            "From: absender@beispiel.de\r\nTo: {USERNAME}@localhost\r\nSubject: {subject}\r\n\
+            "From: absender@beispiel.example\r\nTo: {USERNAME}@localhost\r\nSubject: {subject}\r\n\
              Date: Mon, 14 Dec 2026 10:00:00 +0000\r\n\r\nGehört dem Beobachter-Test.\r\n.\r\n"
         ),
         "QUIT\r\n".to_owned(),

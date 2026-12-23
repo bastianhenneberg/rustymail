@@ -94,7 +94,7 @@ const SEND_CAPABILITIES: &[&str] = &[
 const MAX_MESSAGE_ID_SCAN: usize = 200;
 
 pub struct JmapBackend {
-    /// Base address of the server, e.g. `https://mail.beispiel.de`.
+    /// Base address of the server, e.g. `https://mail.beispiel.example`.
     base_url: String,
     username: String,
     secret: String,
@@ -1821,7 +1821,7 @@ mod tests {
 
     fn email(id: &str, mailbox: &str) -> Value {
         json!({
-            "id": id, "subject": format!("Betreff {id}"), "from": [{ "email": "a@b.de" }],
+            "id": id, "subject": format!("Betreff {id}"), "from": [{ "email": "a@b.example" }],
             "receivedAt": "2026-12-14T10:00:00Z", "size": 10,
             "keywords": { "$seen": true }, "mailboxIds": { mailbox: true }
         })
@@ -1886,8 +1886,8 @@ mod tests {
                 // In two searched Mailboxes: two hits.
                 {
                     "id": "e1", "subject": "Grüße",
-                    "from": [{ "name": "Eva Klein", "email": "a@b.de" }],
-                    "to": [{ "name": "Max Muster", "email": "m@b.de" }, { "name": null, "email": "e@b.de" }],
+                    "from": [{ "name": "Eva Klein", "email": "a@b.example" }],
+                    "to": [{ "name": "Max Muster", "email": "m@b.example" }, { "name": null, "email": "e@b.example" }],
                     "cc": null,
                     "receivedAt": "2026-12-14T10:00:00Z", "size": 10, "keywords": {},
                     "mailboxIds": { "eingang": true, "archiv": true }
@@ -1936,13 +1936,16 @@ mod tests {
         let header = &result.hits[0].headers;
         assert_eq!(header.subject, "Grüße");
         assert_eq!(header.from_name.as_deref(), Some("Eva Klein"));
-        assert_eq!(header.from, "a@b.de");
+        assert_eq!(header.from, "a@b.example");
         let to: Vec<_> = header
             .to
             .iter()
             .map(|p| (p.name.as_deref(), p.address.as_str()))
             .collect();
-        assert_eq!(to, [(Some("Max Muster"), "m@b.de"), (None, "e@b.de")]);
+        assert_eq!(
+            to,
+            [(Some("Max Muster"), "m@b.example"), (None, "e@b.example")]
+        );
         assert_eq!(header.cc, []);
         for field in ["to", "cc"] {
             assert!(

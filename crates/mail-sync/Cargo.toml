@@ -13,3 +13,7 @@ serde = { workspace = true }
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# The test net guard: no test reaches a foreign machine.
+mail-proto = { workspace = true, features = ["test-support"] }

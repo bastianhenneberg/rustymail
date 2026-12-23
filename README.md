@@ -66,6 +66,23 @@ Der Kern baut **ohne NDK, ohne Xcode und ohne JVM**, und das soll so bleiben:
 Es ist der Unterschied zwischen „ich kann die Logik prüfen" und „ich erfahre
 nach 15 Minuten Cloud-Build, ob sie stimmt".
 
+### Kein Test erreicht einen fremden Rechner
+
+Jeder Testbau (`test-support`; `cargo test` schaltet es in allen Kisten ein,
+die Verbindungen öffnen) spricht nur mit dem eigenen Rechner. Alles andere
+lehnt er ab, bevor ein Name aufgelöst wird, und nennt den Host:
+`test build: refused to connect to mail.example.org; …`. Der Wächter steht in
+`crates/mail-proto/src/test_net.rs`; im Release-Bau gibt es ihn nicht (#11844).
+
+Einen Testserver gibt man ausdrücklich frei: mit
+`RUSTYMAIL_TEST_HOSTS=host1,host2` vor dem Start, auch bei einer App im
+Testbau, oder im Test mit `mail_proto::test_net::allow_host`. Die ignorierten
+Tests geben den Server frei, den man ihnen in ihrer eigenen Variable nennt. Im
+Android-Testbau gilt auch `10.0.2.2`, der Rechner hinter dem Emulator.
+
+Erfundene Adressen und Hosts enden auf `.example`, `.invalid`, `.test` oder
+heißen `example.com`/`.org`/`.net` (RFC 2606). `beispiel.de` gehört jemandem.
+
 ### Gegen einen echten IMAP-Server testen
 
 Die Protokollschicht wird gegen **GreenMail** im Container geprüft, nicht

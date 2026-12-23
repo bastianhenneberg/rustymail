@@ -202,10 +202,10 @@ mod tests {
         );
         for text in [
             format!("passwort={SECRET}\n"),
-            format!("adresse=a@b.de\nhost={SECRET}\npasswort=x\n"),
-            format!("adresse=a@b.de\n{SECRET}\n"),
-            format!("adresse=a@b.de\npasswort=x\npasswort={SECRET}\n"),
-            "adresse=a@b.de\nQx9\n".to_owned(),
+            format!("adresse=a@b.example\nhost={SECRET}\npasswort=x\n"),
+            format!("adresse=a@b.example\n{SECRET}\n"),
+            format!("adresse=a@b.example\npasswort=x\npasswort={SECRET}\n"),
+            "adresse=a@b.example\nQx9\n".to_owned(),
         ] {
             refusal(job_from(&text));
         }

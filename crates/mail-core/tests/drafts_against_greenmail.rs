@@ -400,7 +400,7 @@ async fn nothing_is_deleted_on_another_uidvalidity() {
     let subject = subject("Fremd");
     let folder = path(&g.drafts);
     let server = server();
-    let message_id = format!("fremd.{}@beispiel.de", subject.replace(' ', "."));
+    let message_id = format!("fremd.{}@beispiel.example", subject.replace(' ', "."));
     let location = server
         .append_and_locate(
             folder,

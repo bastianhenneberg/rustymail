@@ -7072,7 +7072,11 @@ mod tests {
     /// not an "external image" that could be loaded after consent.
     #[test]
     fn only_http_images_count_as_loadable_from_the_network() {
-        for source in ["https://x.de/a.png", "HTTP://x.de/a.png", " http://x.de/a"] {
+        for source in [
+            "https://x.example/a.png",
+            "HTTP://x.example/a.png",
+            " http://x.example/a",
+        ] {
             assert!(from_the_network(source), "{source}");
         }
         for source in [
@@ -7140,7 +7144,7 @@ mod tests {
             subject: "Angebot".into(),
             from: Address {
                 name: None,
-                address: "a@beispiel.de".into(),
+                address: "a@beispiel.example".into(),
             },
             to: Vec::new(),
             cc: Vec::new(),
@@ -7400,12 +7404,12 @@ mod tests {
             tls_mode: TlsMode::Tls,
             label: String::new(),
             sender_name: "  ".into(),
-            address: " post@beispiel.de ".into(),
-            host: "mail.beispiel.de".into(),
+            address: " post@beispiel.example ".into(),
+            host: "mail.beispiel.example".into(),
             port: String::new(),
             username: String::new(),
             password: "geheim".into(),
-            smtp_host: "smtp.beispiel.de".into(),
+            smtp_host: "smtp.beispiel.example".into(),
             smtp_port: "465".into(),
             jmap_session: String::new(),
         }
@@ -7435,7 +7439,7 @@ mod tests {
         assert_eq!(draft.connection.smtp_host, None);
         assert_eq!(draft.connection.smtp_port, None);
         assert_eq!(draft.sender_name, None, "an empty name is no name");
-        assert_eq!(draft.connection.username, "post@beispiel.de");
+        assert_eq!(draft.connection.username, "post@beispiel.example");
     }
 
     #[test]
@@ -7446,7 +7450,7 @@ mod tests {
         assert_eq!(draft.connection.port, 993);
         assert_eq!(
             draft.connection.smtp_host.as_deref(),
-            Some("smtp.beispiel.de")
+            Some("smtp.beispiel.example")
         );
         assert_eq!(draft.connection.smtp_port, Some(465));
     }
@@ -7470,19 +7474,23 @@ mod tests {
 
     #[test]
     fn addresses_in_text_become_links_without_punctuation() {
-        let sections = find_links("Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke");
+        let sections =
+            find_links("Siehe https://beispiel.example/a?b=1. Oder mailto:x@y.example, danke");
         let links: Vec<&str> = sections
             .iter()
             .filter_map(|section| section.link.as_deref())
             .collect();
-        assert_eq!(links, ["https://beispiel.de/a?b=1", "mailto:x@y.de"]);
+        assert_eq!(
+            links,
+            ["https://beispiel.example/a?b=1", "mailto:x@y.example"]
+        );
         let whole: String = sections
             .iter()
             .map(|section| section.text.as_str())
             .collect();
         assert_eq!(
             whole,
-            "Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke"
+            "Siehe https://beispiel.example/a?b=1. Oder mailto:x@y.example, danke"
         );
     }
 

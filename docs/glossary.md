@@ -26,6 +26,12 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 - Prompt texts sent to the model, including the JSON field names the model is told
   to produce.
 
+## Test builds
+
+| German | English | Note |
+|---|---|---|
+| Netz-Wächter (Testbau) | test net guard (`mail_proto::test_net`) | Refuses every host but this machine and named test servers (#11844). `test-support` only. |
+
 ## Crate names
 
 | German | English | Note |

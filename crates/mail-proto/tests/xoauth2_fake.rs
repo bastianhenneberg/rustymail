@@ -39,7 +39,7 @@ fn tls() -> TlsAcceptor {
 
 fn encoded(token: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(format!(
-        "user=ich@example.de\x01auth=Bearer {token}\x01\x01"
+        "user=ich@example.com\x01auth=Bearer {token}\x01\x01"
     ))
 }
 
@@ -193,7 +193,7 @@ fn backend(imap: u16, smtp: u16, token_source: Arc<FakeTokenSource>) -> ImapBack
     ImapBackend::new_unverified(ServerAccess {
         host: "localhost".into(),
         port: imap,
-        username: "ich@example.de".into(),
+        username: "ich@example.com".into(),
         secret: String::new(),
         tls_mode: TlsMode::Tls,
         auth_method: AuthMethod::XOauth2,

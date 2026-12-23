@@ -420,7 +420,7 @@ mod tests {
                 contents: StdMutex::new(vec![(
                     "INBOX".into(),
                     "1".into(),
-                    "angebot@beispiel.de".into(),
+                    "angebot@beispiel.example".into(),
                     Vec::new(),
                 )]),
                 next: StdMutex::new(2),
@@ -465,7 +465,7 @@ mod tests {
                     references: Vec::new(),
                     subject: "Angebot".into(),
                     from_name: None,
-                    from: "Kunde <kunde@beispiel.de>".into(),
+                    from: "Kunde <kunde@beispiel.example>".into(),
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 1_000,
@@ -598,12 +598,12 @@ mod tests {
             .create_account(NewAccount {
                 sender_name: None,
                 label: "Arbeit".into(),
-                address: "post@beispiel.de".into(),
+                address: "post@beispiel.example".into(),
                 protocol: MailProtocol::Imap,
                 connection: ConnectionSettings {
-                    host: "mail.beispiel.de".into(),
+                    host: "mail.beispiel.example".into(),
                     port: 993,
-                    username: "post@beispiel.de".into(),
+                    username: "post@beispiel.example".into(),
                     tls_mode: TlsMode::Tls,
                     auth_method: AuthMethod::Password,
                     provider: None,
@@ -661,7 +661,7 @@ mod tests {
         let entry = a
             .store()
             .unwrap()
-            .snooze_entry(&account_a, "angebot@beispiel.de")
+            .snooze_entry(&account_a, "angebot@beispiel.example")
             .unwrap()
             .expect("the time is here");
         assert_eq!(entry.keyword, "");
@@ -705,7 +705,7 @@ mod tests {
         let at_b = b
             .store()
             .unwrap()
-            .snooze_entry(&account_b, "angebot@beispiel.de")
+            .snooze_entry(&account_b, "angebot@beispiel.example")
             .unwrap()
             .expect("B knows the time");
         assert_eq!(at_b.keyword, word);

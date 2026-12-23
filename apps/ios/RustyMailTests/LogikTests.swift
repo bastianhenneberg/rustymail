@@ -87,9 +87,9 @@ struct ZeitTests {
 @Suite("Vorbelegung")
 struct VorbelegungTests {
     @Test func adresseMitKommaImNamen() {
-        #expect(adresseLesbar(Address(name: "Müller, Anna", address: "a@x.de")) == "\"Müller, Anna\" <a@x.de>")
-        #expect(adresseLesbar(Address(name: "Anna", address: "a@x.de")) == "Anna <a@x.de>")
-        #expect(adresseLesbar(Address(name: nil, address: "a@x.de")) == "a@x.de")
+        #expect(adresseLesbar(Address(name: "Müller, Anna", address: "a@x.example")) == "\"Müller, Anna\" <a@x.example>")
+        #expect(adresseLesbar(Address(name: "Anna", address: "a@x.example")) == "Anna <a@x.example>")
+        #expect(adresseLesbar(Address(name: nil, address: "a@x.example")) == "a@x.example")
     }
 
     @Test func signaturVorZitat() {
@@ -99,12 +99,12 @@ struct VorbelegungTests {
 
     @Test func weiterleitungMitKopf() {
         let zitat = Quote(
-            from: Address(name: "Bob", address: "b@x.de"), to: [Address(name: nil, address: "a@x.de")], cc: [],
+            from: Address(name: "Bob", address: "b@x.example"), to: [Address(name: nil, address: "a@x.example")], cc: [],
             subject: "Hallo", sentAt: 0, text: "Text", document: ComposeDocument(blocks: [])
         )
         let text = zitatEinleiten(.forward, zitat, zone: TimeZone(identifier: "UTC")!)
-        #expect(text.hasPrefix("---------- Weitergeleitete Nachricht ----------\nVon: Bob <b@x.de>\n"))
-        #expect(text.hasSuffix("An: a@x.de\n\nText"))
+        #expect(text.hasPrefix("---------- Weitergeleitete Nachricht ----------\nVon: Bob <b@x.example>\n"))
+        #expect(text.hasSuffix("An: a@x.example\n\nText"))
         #expect(zitatEinleiten(.reply, zitat).hasPrefix("Am "))
     }
 

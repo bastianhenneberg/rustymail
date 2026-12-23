@@ -190,7 +190,7 @@ mod tests {
             ("  Lena \t Sommer  ", "LS"),
         ] {
             assert_eq!(
-                initials(Some(name), "x@beispiel.de").as_deref(),
+                initials(Some(name), "x@beispiel.example").as_deref(),
                 Some(expected),
                 "{name}"
             );
@@ -205,16 +205,16 @@ mod tests {
             Some("  "),
             Some("🎉"),
             Some("\"\""),
-            Some("wer@anders.de"),
+            Some("wer@anders.example"),
         ] {
             assert_eq!(
-                initials(name, "info@beispiel.de").as_deref(),
+                initials(name, "info@beispiel.example").as_deref(),
                 Some("I"),
                 "{name:?}"
             );
         }
-        assert_eq!(initials(None, "_4711@x.de").as_deref(), Some("4"));
-        assert_eq!(initials(None, "@x.de"), None);
+        assert_eq!(initials(None, "_4711@x.example").as_deref(), Some("4"));
+        assert_eq!(initials(None, "@x.example"), None);
         assert_eq!(initials(Some("🎉"), ""), None);
     }
 
@@ -222,11 +222,19 @@ mod tests {
     /// different than on the device next to it.
     #[test]
     fn color_depends_only_on_the_address_and_stays() {
-        assert_eq!(color("lena@beispiel.de"), color(" Lena@Beispiel.DE "));
-        let with = |name| SenderAvatar::from(&person(Some(name), "lena@beispiel.de")).unwrap();
+        assert_eq!(
+            color("lena@beispiel.example"),
+            color(" Lena@Beispiel.EXAMPLE ")
+        );
+        let with = |name| SenderAvatar::from(&person(Some(name), "lena@beispiel.example")).unwrap();
         assert_eq!(with("Lena Sommer").color, with("Sommer, L.").color);
-        let measured = ["info@beispiel.de", "lena@beispiel.de", "max@beispiel.de"].map(color);
-        assert_eq!(measured, [0x8261CD, 0x007CB7, 0x0C864D]);
+        let measured = [
+            "info@beispiel.example",
+            "lena@beispiel.example",
+            "max@beispiel.example",
+        ]
+        .map(color);
+        assert_eq!(measured, [0xC5496E, 0xB55E06, 0x8261CD]);
     }
 
     #[test]
@@ -237,7 +245,7 @@ mod tests {
         for company in 0..1_000 {
             for name in names {
                 *count
-                    .entry(color(&format!("{name}@firma{company}.de")))
+                    .entry(color(&format!("{name}@firma{company}.example")))
                     .or_insert(0_u32) += 1;
             }
         }
@@ -280,10 +288,10 @@ mod tests {
 
     #[test]
     fn the_first_foreign_recipient_counts() {
-        let me = person(Some("Ich Selbst"), "ich@beispiel.de");
-        let eva = person(Some("Eva Klein"), "eva@beispiel.de");
+        let me = person(Some("Ich Selbst"), "ich@beispiel.example");
+        let eva = person(Some("Eva Klein"), "eva@beispiel.example");
         let image = |to: &[Address]| {
-            SenderAvatar::for_recipients(to, "ICH@beispiel.de").map(|image| image.initials)
+            SenderAvatar::for_recipients(to, "ICH@beispiel.example").map(|image| image.initials)
         };
         assert_eq!(image(&[me.clone(), eva]).as_deref(), Some("EK"));
         assert_eq!(image(&[me]).as_deref(), Some("IS"), "note to oneself");
@@ -331,7 +339,7 @@ mod tests {
                     .write_account(&mail_store::AccountRow {
                         id: "k1".into(),
                         label: "Ich".into(),
-                        address: "ich@beispiel.de".into(),
+                        address: "ich@beispiel.example".into(),
                         protocol: "imap".into(),
                         server_access_json: None,
                         keyring_id: None,
@@ -367,7 +375,7 @@ mod tests {
                     account_id: "k1".into(),
                     folder_id: format!("k1/{path}"),
                     server_id: at.to_string(),
-                    message_id: Some(format!("{at}@beispiel.de")),
+                    message_id: Some(format!("{at}@beispiel.example")),
                     thread_key: thread.into(),
                     subject: "Angebot".into(),
                     subject_normalized: "angebot".into(),
@@ -410,19 +418,19 @@ mod tests {
             row(core, path).await.participants.join(", ")
         }
 
-        const ME: (&str, &str) = ("Ich Selbst", "Ich@beispiel.de");
-        const LENA: (&str, &str) = ("Lena Sommer", "lena@beispiel.de");
-        const MAX: (&str, &str) = ("Muster, Max", "max@beispiel.de");
+        const ME: (&str, &str) = ("Ich Selbst", "Ich@beispiel.example");
+        const LENA: (&str, &str) = ("Lena Sommer", "lena@beispiel.example");
+        const MAX: (&str, &str) = ("Muster, Max", "max@beispiel.example");
 
         #[tokio::test]
         async fn the_last_foreign_sender_heads_the_thread() {
             let (core, _folder) = mailbox();
             mail(&core, "INBOX", "t", 1, LENA, None);
             mail(&core, "INBOX", "t", 2, MAX, None);
-            mail(&core, "INBOX", "t", 3, ME, Some("lena@beispiel.de"));
+            mail(&core, "INBOX", "t", 3, ME, Some("lena@beispiel.example"));
             let image = image(&core, "INBOX").await.expect("avatar");
             assert_eq!(image.initials, "MM");
-            assert_eq!(image.color, color("max@beispiel.de"));
+            assert_eq!(image.color, color("max@beispiel.example"));
 
             let hits = core
                 .search("k1".into(), "Angebot".into(), 10)
@@ -435,18 +443,18 @@ mod tests {
         async fn in_sent_the_recipient_is_shown() {
             let (core, _folder) = mailbox();
             // Sent under a second address: that is oneself too.
-            let second = ("Ich Selbst", "vertrieb@beispiel.de");
+            let second = ("Ich Selbst", "vertrieb@beispiel.example");
             mail(
                 &core,
                 "Sent",
                 "t",
                 1,
                 second,
-                Some("\"Sommer, Lena\" <lena@beispiel.de>"),
+                Some("\"Sommer, Lena\" <lena@beispiel.example>"),
             );
             let image = image(&core, "Sent").await.expect("avatar");
             assert_eq!(image.initials, "LS");
-            assert_eq!(image.color, color("lena@beispiel.de"));
+            assert_eq!(image.color, color("lena@beispiel.example"));
         }
 
         /// Until #11648 the sync did not store the name. These mails do not
@@ -471,7 +479,7 @@ mod tests {
                         "k1/INBOX/1",
                         None,
                         None,
-                        b"From: \"Sommer, Lena\" <Lena@beispiel.de>\r\n\r\nHallo\r\n",
+                        b"From: \"Sommer, Lena\" <Lena@beispiel.example>\r\n\r\nHallo\r\n",
                     )
                     .expect("body");
             });
@@ -485,7 +493,7 @@ mod tests {
             let (core, _folder) = mailbox();
             mail(&core, "INBOX", "t", 1, LENA, None);
             assert_eq!(who(&core, "INBOX").await, "Lena Sommer");
-            mail(&core, "INBOX", "t", 2, ME, Some("lena@beispiel.de"));
+            mail(&core, "INBOX", "t", 2, ME, Some("lena@beispiel.example"));
             assert_eq!(who(&core, "INBOX").await, "Lena Sommer");
             mail(&core, "INBOX", "t", 3, MAX, None);
             assert_eq!(who(&core, "INBOX").await, "Max Muster, Lena S.");
@@ -495,7 +503,7 @@ mod tests {
                 "INBOX",
                 "t",
                 4,
-                ("Lena Sommer", "Lena@beispiel.de"),
+                ("Lena Sommer", "Lena@beispiel.example"),
                 None,
             );
             assert_eq!(who(&core, "INBOX").await, "Lena Sommer, Max M.");
@@ -511,13 +519,13 @@ mod tests {
         #[tokio::test]
         async fn sent_mail_names_the_recipient() {
             for (to, expected) in [
-                ("Eva Klein <eva@beispiel.de>", "An: Eva Klein"),
-                ("eva@beispiel.de", "An: eva@beispiel.de"),
+                ("Eva Klein <eva@beispiel.example>", "An: Eva Klein"),
+                ("eva@beispiel.example", "An: eva@beispiel.example"),
                 (
-                    "ich@beispiel.de, Eva Klein <eva@beispiel.de>, Max Muster <max@beispiel.de>",
+                    "ich@beispiel.example, Eva Klein <eva@beispiel.example>, Max Muster <max@beispiel.example>",
                     "An: Eva Klein, Max M.",
                 ),
-                ("Ich Selbst <ich@beispiel.de>", "An: mich"),
+                ("Ich Selbst <ich@beispiel.example>", "An: mich"),
                 ("", "(ohne Empfänger)"),
             ] {
                 let (core, _folder) = mailbox();
@@ -548,7 +556,7 @@ mod tests {
                 "s",
                 1,
                 ME,
-                Some("Eva Klein <eva@beispiel.de>"),
+                Some("Eva Klein <eva@beispiel.example>"),
             );
             mail(
                 &core,
@@ -556,15 +564,15 @@ mod tests {
                 "s",
                 2,
                 ME,
-                Some("\"Muster, Max\" <max@beispiel.de>"),
+                Some("\"Muster, Max\" <max@beispiel.example>"),
             );
-            mail(&core, "INBOX", "t", 3, LENA, Some("ich@beispiel.de"));
+            mail(&core, "INBOX", "t", 3, LENA, Some("ich@beispiel.example"));
             let command = |sql: &str| {
                 let store = core.store().expect("store");
                 store.connection().execute(sql, []).expect(sql);
             };
             command(
-                "UPDATE bodies SET raw = CAST('From: \"Sommer, Lena\" <lena@beispiel.de>' AS BLOB)
+                "UPDATE bodies SET raw = CAST('From: \"Sommer, Lena\" <lena@beispiel.example>' AS BLOB)
                  WHERE local_id = 'k1/INBOX/3'",
             );
             command("UPDATE messages SET from_name = NULL");
@@ -596,7 +604,7 @@ mod tests {
                 for at in 1..=1_200 {
                     let customer = (
                         format!("Kunde Nummer{at}"),
-                        format!("kunde{at}@beispiel.de"),
+                        format!("kunde{at}@beispiel.example"),
                     );
                     let customer = (customer.0.as_str(), customer.1.as_str());
                     let (from, to) = if folder == 0 {
@@ -683,7 +691,7 @@ mod tests {
     /// The exported form gives the same circle as the list.
     #[test]
     fn sender_avatar_matches_the_list() {
-        let jana = person(Some("Jana Albrecht"), "jana@beispiel.de");
+        let jana = person(Some("Jana Albrecht"), "jana@beispiel.example");
         assert_eq!(sender_avatar(jana.clone()), SenderAvatar::from(&jana));
         assert_eq!(
             sender_avatar(jana).map(|image| image.initials).as_deref(),

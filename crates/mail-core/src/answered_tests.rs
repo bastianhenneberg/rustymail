@@ -11,9 +11,9 @@ use crate::draft::DraftContent;
 use crate::event::EventListener;
 use crate::keyring::Keyring;
 
-const ME: &str = "ich@beispiel.de";
-const RAW: &[u8] = b"From: Kunde <kunde@beispiel.de>\r\nTo: ich@beispiel.de\r\n\
-    Subject: Ziegel\r\nMessage-ID: <ziegel@beispiel.de>\r\n\r\nWann kommen sie?\r\n";
+const ME: &str = "ich@beispiel.example";
+const RAW: &[u8] = b"From: Kunde <kunde@beispiel.example>\r\nTo: ich@beispiel.example\r\n\
+    Subject: Ziegel\r\nMessage-ID: <ziegel@beispiel.example>\r\n\r\nWann kommen sie?\r\n";
 
 // ------------------------------------------------------------------ Showing
 
@@ -28,7 +28,7 @@ fn message(folder: &str, from: &str, at: i64, subject: &str, flags: &str) -> Thr
 }
 
 fn foreign(at: i64, flags: &str) -> ThreadMessage {
-    message("k/INBOX", "eva@x.de", at, "Ziegel", flags)
+    message("k/INBOX", "eva@x.example", at, "Ziegel", flags)
 }
 
 fn sent(at: i64, subject: &str, flags: &str) -> ThreadMessage {
@@ -65,12 +65,12 @@ fn an_own_message_afterwards_counts_without_the_flag() {
         "answered, and then came another one"
     );
     let mut alias = sent(20, "Re: Ziegel", "");
-    alias.from_address = "vertrieb@beispiel.de".into();
+    alias.from_address = "vertrieb@beispiel.example".into();
     assert!(
         shows(&[foreign(10, ""), alias]),
         "sent under another own address"
     );
-    let copy = message("k/INBOX", " Ich@Beispiel.de", 20, "Re: Ziegel", "");
+    let copy = message("k/INBOX", " Ich@Beispiel.example", 20, "Re: Ziegel", "");
     assert!(
         shows(&[foreign(10, ""), copy]),
         "a copy to oneself in the inbox"
@@ -220,12 +220,12 @@ impl Setup {
                 account_id: self.account.clone(),
                 folder_id,
                 server_id: number.into(),
-                message_id: Some("ziegel@beispiel.de".into()),
+                message_id: Some("ziegel@beispiel.example".into()),
                 thread_key: "t".into(),
                 subject: "Ziegel".into(),
                 subject_normalized: "ziegel".into(),
                 from_name: None,
-                from_address: "kunde@beispiel.de".into(),
+                from_address: "kunde@beispiel.example".into(),
                 sent_at: 1,
                 size: 1,
                 flags: "gelesen,$wichtig".into(),
@@ -246,7 +246,7 @@ impl Setup {
                     account_id: self.account.clone(),
                     kind,
                     reference_local_id: Some(format!("{}/1", self.inbox())),
-                    to: "kunde@beispiel.de".into(),
+                    to: "kunde@beispiel.example".into(),
                     cc: String::new(),
                     bcc: String::new(),
                     subject: "Re: Ziegel".into(),

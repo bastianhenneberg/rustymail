@@ -8,8 +8,11 @@ use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
 
 #[tokio::main]
 async fn main() {
+    let host = std::env::var("PROBE_HOST").unwrap();
+    // Examples are test builds too; whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
     let access = ServerAccess {
-        host: std::env::var("PROBE_HOST").unwrap(),
+        host,
         port: 993,
         username: std::env::var("PROBE_USER").unwrap(),
         secret: std::env::var("PROBE_PASS").unwrap(),

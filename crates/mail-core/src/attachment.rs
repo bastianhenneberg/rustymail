@@ -131,8 +131,8 @@ pub fn safe_file_name(name: &str) -> String {
 mod tests {
     use super::*;
 
-    const MAIL: &[u8] = b"From: a@beispiel.de\r\n\
-To: b@beispiel.de\r\n\
+    const MAIL: &[u8] = b"From: a@beispiel.example\r\n\
+To: b@beispiel.example\r\n\
 Subject: Test\r\n\
 MIME-Version: 1.0\r\n\
 Content-Type: multipart/related; boundary=\"g\"\r\n\

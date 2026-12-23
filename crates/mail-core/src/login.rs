@@ -319,6 +319,10 @@ impl Core {
                 return;
             }
         };
+        // Whoever writes these details means these servers.
+        for host in [&details.service, &details.imap.0, &details.smtp.0] {
+            mail_proto::test_net::allow_host(host);
+        }
         for provider in [Provider::Google, Provider::Microsoft] {
             let replaced = self.replace_provider(provider, |profile| {
                 profile.oauth.id = "test-kennung".to_owned();

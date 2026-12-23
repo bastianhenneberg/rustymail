@@ -13,10 +13,12 @@ struct Testkonto {
 /// Bilder ablegen. Die Bilder holt `build.sh` aus dem Ergebnis.
 extension XCTestCase {
     @MainActor
-    func frischStarten() -> XCUIApplication {
+    func frischStarten(testHosts: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-rm-frisch"]
         app.launchEnvironment["RUSTYMAIL_UI_TEST"] = "1"
+        // The test build talks to this machine only; anything else is named here.
+        app.launchEnvironment["RUSTYMAIL_TEST_HOSTS"] = testHosts
         app.launch()
         return app
     }
