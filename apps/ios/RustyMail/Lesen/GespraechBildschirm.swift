@@ -175,7 +175,8 @@ struct GespraechBildschirm: View {
             verweis: { verweis = $0 },
             above: above,
             below: below,
-            font: umgebung.reading.font
+            font: umgebung.reading.font,
+            quelle: umgebung.quelle
         )
     }
 

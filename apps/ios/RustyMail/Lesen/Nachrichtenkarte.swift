@@ -23,6 +23,8 @@ struct Nachrichtenkarte: View {
     let below: Bool
     /// The mail font from the settings, for mails that name none.
     let font: GenericFamily
+    /// For attachments, fetched only when opened or shared.
+    let quelle: any KernQuelle
     @State private var schlicht = false
     @Environment(\.farben) private var farben
 
@@ -46,6 +48,14 @@ struct Nachrichtenkarte: View {
             }
             .padding(.trailing, 16)
             .padding(.vertical, TimelineMetrics.top)
+            let attachments = nachricht.anhaenge.filter { !$0.inline }
+            if !attachments.isEmpty {
+                // Outside the header: it is a button that folds the message.
+                AttachmentList(attachments: attachments, quelle: quelle)
+                    .padding(.leading, TimelineMetrics.content)
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 8)
+            }
             Faltleiste(nachricht: nachricht, stapel: stapel, umklappen: umklappen)
             if let html {
                 switch sperre {
@@ -127,14 +137,6 @@ private struct Nachrichtenkopf: View {
             Text(timeOfDay(nachricht.gesendetAm))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ForEach(nachricht.anhaenge.filter { !$0.inline }, id: \.id) { anhang in
-                Label(
-                    "\(anhang.dateiname) · \(ByteCountFormatter.string(fromByteCount: Int64(anhang.groesse), countStyle: .file))",
-                    systemImage: "paperclip"
-                )
-                .font(.footnote)
-                .padding(.top, 4)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .schemaschrift(farben)

@@ -405,7 +405,7 @@ actor Attrappe: KernDienst {
     func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht] {
         try ruf("entwurfSpeichern")
         gespeichert.append((stand, inhalt))
-        return []
+        return draftAttachments
     }
 
     func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {

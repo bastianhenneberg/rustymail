@@ -1,4 +1,6 @@
+import Foundation
 import Observation
+import UniformTypeIdentifiers
 @preconcurrency import RustyMailKern
 
 /// Schreiben, Antworten, Weiterleiten — immer über einen Entwurf: Er wird
@@ -21,6 +23,11 @@ final class SchreibenModell {
     private(set) var fortgesetzt = false
     /// Die HTML-Signatur des Kontos, für die Vorschau unter dem Text.
     private(set) var htmlSignatur: Signatur?
+    /// Files that go with the mail — attached here or carried over when
+    /// forwarding. Images in the text are not among them.
+    private(set) var attachments: [AnhangAnsicht] = []
+    /// Attaching or removing is under way.
+    private(set) var attaching = false
 
     /// Der formatierte Text (#11456). Wahr ist das Dokument, das er liefert;
     /// gilt nur, solange `formatiert`.
@@ -89,6 +96,7 @@ final class SchreibenModell {
                     mitSignatur: vorlage.htmlSignatur,
                     dokument: dokument
                 )
+                attachments = vorlage.anhaenge.filter { !$0.inline }
                 if let dokument { editor.laden(dokument, bilder: [:]) }
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
@@ -105,6 +113,7 @@ final class SchreibenModell {
                 gesichert = geoeffnet
                 inhalt = geoeffnet
                 versandUnklarSeit = entwurf.versandUnklarSeit
+                attachments = entwurf.anhaenge.filter { !$0.inline }
                 fortgesetzt = true
             }
             if inhalt?.mitSignatur == true, let kontoId = inhalt?.kontoId {
@@ -280,7 +289,7 @@ final class SchreibenModell {
         stand += 1
         do {
             let kern = try await quelle.kern()
-            _ = try await kern.entwurfSpeichern(entwurfId: entwurfId, stand: stand, inhalt: inhalt)
+            attachments = try await kern.entwurfSpeichern(entwurfId: entwurfId, stand: stand, inhalt: inhalt).filter { !$0.inline }
             // Die Bilder im Text liegen beim Entwurf, nicht im Dokument.
             if !bilder.isEmpty {
                 try await kern.entwurfBilderAblegen(entwurfId: entwurfId, bilder: bilder)
@@ -290,6 +299,43 @@ final class SchreibenModell {
             throw error
         }
         gesichert = inhalt
+    }
+
+    /// Attaches files chosen by the person. The core attaches only to a saved
+    /// draft and refuses beyond its size limit (25 MB); then nothing is attached.
+    func attach(_ files: [URL]) async {
+        guard let entwurfId, !files.isEmpty else { return }
+        attaching = true
+        defer { attaching = false }
+        do {
+            let dateien = try files.map(Self.readFile)
+            try await sichern(auchLeer: true)
+            attachments = try await quelle.kern().entwurfAnhaengen(entwurfId: entwurfId, dateien: dateien).filter { !$0.inline }
+            meldung = nil
+        } catch {
+            meldung = "Nicht angehängt: \(alsMeldung(error))"
+        }
+    }
+
+    func removeAttachment(_ id: String) async {
+        guard let entwurfId else { return }
+        attaching = true
+        defer { attaching = false }
+        do {
+            attachments = try await quelle.kern().entwurfAnhangEntfernen(entwurfId: entwurfId, anhangId: id).filter { !$0.inline }
+        } catch {
+            meldung = alsMeldung(error)
+        }
+    }
+
+    /// A file from the Files app lies outside the app: it may be read only
+    /// while access is granted.
+    private static func readFile(_ url: URL) throws -> Datei {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        let content = try Data(contentsOf: url, options: .mappedIfSafe)
+        let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+        return Datei(dateiname: url.lastPathComponent, medientyp: type, inhalt: content)
     }
 
     /// Geändert und nicht unberührt leer. Jedes Kopffeld zählt, auch ein
