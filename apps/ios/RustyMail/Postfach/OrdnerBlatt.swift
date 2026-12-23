@@ -20,7 +20,7 @@ struct OrdnerBlatt: View {
                                     Task { await modell.kontoWaehlen(konto.id) }
                                 } label: {
                                     HStack {
-                                        Label(konto.beschriftung, systemImage: "person.crop.circle")
+                                        Label(konto.label, systemImage: "person.crop.circle")
                                         Spacer()
                                         if konto.id == modell.kontoId {
                                             Image(systemName: "checkmark").foregroundStyle(.tint)
@@ -30,7 +30,7 @@ struct OrdnerBlatt: View {
                             }
                         }
                     }
-                    Section(modell.gewaehltesKonto?.beschriftung ?? "Ordner") {
+                    Section(modell.gewaehltesKonto?.label ?? "Ordner") {
                         ForEach(folderTree(modell.ordner), id: \.folder.id) { entry in
                             let ordner = entry.folder
                             Button {
@@ -38,17 +38,17 @@ struct OrdnerBlatt: View {
                                 Task { await modell.ordnerWaehlen(ordner.id) }
                             } label: {
                                 HStack {
-                                    Label(ordner.beschriftung, systemImage: symbol(ordner.rolle))
+                                    Label(ordner.label, systemImage: symbol(ordner.role))
                                         // A subfolder one step in under its parent.
                                         .padding(.leading, CGFloat(entry.level) * 20)
                                     Spacer()
-                                    if ordner.ungelesen > 0 {
-                                        Zaehler(anzahl: ordner.ungelesen)
+                                    if ordner.unread > 0 {
+                                        Zaehler(anzahl: ordner.unread)
                                     }
                                 }
                                 .fontWeight(ordner.id == modell.ordnerId ? .semibold : .regular)
                             }
-                            .accessibilityIdentifier("ordner-\(ordner.beschriftung)")
+                            .accessibilityIdentifier("ordner-\(ordner.label)")
                         }
                     }
                     Section {
@@ -92,15 +92,15 @@ private struct Zaehler: View {
     }
 }
 
-func symbol(_ rolle: Ordnerrolle) -> String {
+func symbol(_ rolle: FolderRole) -> String {
     switch rolle {
-    case .eingang: "tray"
-    case .gesendet: "paperplane"
-    case .entwuerfe: "doc"
-    case .papierkorb: "trash"
+    case .inbox: "tray"
+    case .sent: "paperplane"
+    case .drafts: "doc"
+    case .trash: "trash"
     case .spam: "xmark.bin"
-    case .archiv: "archivebox"
-    case .schlummern: "alarm"
-    case .sonstiger: "folder"
+    case .archive: "archivebox"
+    case .snoozed: "alarm"
+    case .other: "folder"
     }
 }

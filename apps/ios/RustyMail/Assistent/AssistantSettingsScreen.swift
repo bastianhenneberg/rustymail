@@ -132,11 +132,11 @@ struct AssistantSettingsScreen: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle(isOn: Binding(get: { since != nil }, set: { on in Task { await model.setConsent(account.id, on) } })) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(account.beschriftung)
-                            Text(account.adresse).font(.footnote).foregroundStyle(.secondary)
+                            Text(account.label)
+                            Text(account.address).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    .disabled(model.source == .aus && since == nil)
+                    .disabled(model.source == .off && since == nil)
                     .accessibilityIdentifier("einwilligung")
                     if let since, let target = targetSentence(model.source) {
                         Text("\(target) Eingeschaltet am \(Date(millisekunden: since).formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))))."
@@ -151,7 +151,7 @@ struct AssistantSettingsScreen: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.")
-                if model.source == .aus { Text("Erst eine Quelle wählen.") }
+                if model.source == .off { Text("Erst eine Quelle wählen.") }
             }
         }
     }

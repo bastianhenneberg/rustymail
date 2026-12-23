@@ -39,8 +39,8 @@ struct KontoBildschirm: View {
                     }
                     Section {
                         Picker("Signatur", selection: $modell.signatureKind) {
-                            Text("Text").tag(Signaturart.text)
-                            Text("Formatiert").tag(Signaturart.html)
+                            Text("Text").tag(SignatureKind.text)
+                            Text("Formatiert").tag(SignatureKind.html)
                         }
                         .pickerStyle(.segmented)
                         .listRowSeparator(.hidden)

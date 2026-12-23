@@ -79,9 +79,9 @@ struct PostfachBildschirm: View {
                 .contextMenu {
                     if !modell.istEntwuerfe {
                         Section {
-                            replyButton("Antworten", "arrowshape.turn.up.left", .antworten, zeile)
-                            replyButton("Allen antworten", "arrowshape.turn.up.left.2", .allenAntworten, zeile)
-                            replyButton("Weiterleiten", "arrowshape.turn.up.right", .weiterleiten, zeile)
+                            replyButton("Antworten", "arrowshape.turn.up.left", .reply, zeile)
+                            replyButton("Allen antworten", "arrowshape.turn.up.left.2", .replyAll, zeile)
+                            replyButton("Weiterleiten", "arrowshape.turn.up.right", .forward, zeile)
                         }
                         Section {
                             readButton(zeile)
@@ -96,7 +96,7 @@ struct PostfachBildschirm: View {
                         }
                         Menu("Verschieben nach", systemImage: "folder") {
                             ForEach(verschiebeziele, id: \.id) { ziel in
-                                Button(ziel.beschriftung) {
+                                Button(ziel.label) {
                                     Task { await modell.verschieben([zeile.threadId], nachOrdnerId: ziel.id) }
                                 }
                             }
@@ -128,11 +128,11 @@ struct PostfachBildschirm: View {
             if modell.laedt, modell.zeilen.isEmpty {
                 ProgressView()
             } else if modell.zeilen.isEmpty, modell.listenende == nil {
-                ContentUnavailableView(leerHinweis(filter: modell.filter, ordner: modell.gewaehlterOrdner?.beschriftung), systemImage: symbol(modell.gewaehlterOrdner?.rolle ?? .eingang))
+                ContentUnavailableView(leerHinweis(filter: modell.filter, ordner: modell.gewaehlterOrdner?.label), systemImage: symbol(modell.gewaehlterOrdner?.role ?? .inbox))
             }
         }
         .refreshable { await modell.aktualisieren() }
-        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.beschriftung ?? "Postfach"))
+        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.label ?? "Postfach"))
         // Der grosse Titel läge unter der Filterleiste.
         .navigationBarTitleDisplayMode(leisteOffen || editing ? .inline : .automatic)
         .toolbar {
@@ -169,7 +169,7 @@ struct PostfachBildschirm: View {
             }
             ToolbarItem(placement: .status) {
                 if !editing {
-                    Text(modell.gleichtAb ? "Wird abgeglichen …" : (modell.gewaehltesKonto?.adresse ?? ""))
+                    Text(modell.gleichtAb ? "Wird abgeglichen …" : (modell.gewaehltesKonto?.address ?? ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -180,15 +180,15 @@ struct PostfachBildschirm: View {
                         count: selection.count,
                         targets: verschiebeziele,
                         spam: modell.spamFolder,
-                        anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.ungelesen },
-                        anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.markiert },
+                        anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.unread },
+                        anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.flagged },
                         act: actOnSelection,
                         pickDay: { schlummerTagFuer = Array(selection) }
                     )
                 } else {
                     Button("Schreiben", systemImage: "square.and.pencil") {
                         if let kontoId = modell.kontoId {
-                            app.schreiben = .vorlage(kontoId: kontoId, art: .neu, bezugNachrichtId: nil)
+                            app.schreiben = .vorlage(kontoId: kontoId, art: .new, bezugNachrichtId: nil)
                         }
                     }
                     .accessibilityIdentifier("schreiben")
@@ -255,24 +255,24 @@ struct PostfachBildschirm: View {
         }
     }
 
-    private func readButton(_ zeile: ThreadZeile) -> some View {
+    private func readButton(_ zeile: ThreadSummary) -> some View {
         Button(
-            zeile.ungelesen ? "Als gelesen markieren" : "Als ungelesen markieren",
-            systemImage: zeile.ungelesen ? "envelope.open" : "envelope.badge"
+            zeile.unread ? "Als gelesen markieren" : "Als ungelesen markieren",
+            systemImage: zeile.unread ? "envelope.open" : "envelope.badge"
         ) {
-            Task { await modell.markRead([zeile.threadId], read: zeile.ungelesen) }
+            Task { await modell.markRead([zeile.threadId], read: zeile.unread) }
         }
         .tint(farben.verweis ?? Color(uiColor: .systemBlue))
     }
 
-    private func flagButton(_ zeile: ThreadZeile) -> some View {
-        Button(zeile.markiert ? "Markierung entfernen" : "Markieren", systemImage: zeile.markiert ? "star.slash" : "star") {
-            Task { await modell.flag([zeile.threadId], flagged: !zeile.markiert) }
+    private func flagButton(_ zeile: ThreadSummary) -> some View {
+        Button(zeile.flagged ? "Markierung entfernen" : "Markieren", systemImage: zeile.flagged ? "star.slash" : "star") {
+            Task { await modell.flag([zeile.threadId], flagged: !zeile.flagged) }
         }
         .tint(farben.stern)
     }
 
-    private func replyButton(_ title: String, _ symbol: String, _ art: Schreibart, _ zeile: ThreadZeile) -> some View {
+    private func replyButton(_ title: String, _ symbol: String, _ art: ComposeKind, _ zeile: ThreadSummary) -> some View {
         Button(title, systemImage: symbol) {
             Task {
                 guard let kontoId = modell.kontoId, let target = await modell.replyTarget(zeile.threadId) else { return }
@@ -283,25 +283,25 @@ struct PostfachBildschirm: View {
 
     private var leisteOffen: Bool { modell.listeWaehlbar && !modell.listeInVorgabe }
 
-    private var verschiebeziele: [OrdnerAnsicht] {
-        modell.ordner.filter { $0.id != modell.ordnerId && $0.rolle != .entwuerfe }
+    private var verschiebeziele: [FolderInfo] {
+        modell.ordner.filter { $0.id != modell.ordnerId && $0.role != .drafts }
     }
 
     private var kontoHinweis: String? {
-        switch modell.gewaehltesKonto?.gesundheit {
-        case let .kaputt(grund): "Keine Verbindung: \(grund)"
-        case let .anmeldungNoetig(grund): "Neu anmelden: \(grund)"
-        case let .wacklig(grund): "Verbindung wacklig: \(grund)"
+        switch modell.gewaehltesKonto?.health {
+        case let .broken(grund): "Keine Verbindung: \(grund)"
+        case let .loginRequired(grund): "Neu anmelden: \(grund)"
+        case let .degraded(grund): "Verbindung wacklig: \(grund)"
         default: nil
         }
     }
 
-    private func oeffnen(_ zeile: ThreadZeile) {
+    private func oeffnen(_ zeile: ThreadSummary) {
         guard let ordnerId = modell.ordnerId, !editing else { return }
         if modell.istEntwuerfe {
             app.schreiben = .entwurf(ordnerId: ordnerId, schluessel: zeile.threadId)
         } else {
-            app.oeffnen(.gespraech(ordnerId: ordnerId, threadId: zeile.threadId, betreff: zeile.betreff, markiert: zeile.markiert))
+            app.oeffnen(.gespraech(ordnerId: ordnerId, threadId: zeile.threadId, betreff: zeile.subject, markiert: zeile.flagged))
         }
     }
 }

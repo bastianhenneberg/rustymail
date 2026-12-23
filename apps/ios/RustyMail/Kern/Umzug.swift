@@ -5,17 +5,17 @@
 /// mit Message-ID dabei) gibt es kein Rückgängig, nur den Satz.
 struct Quittung: Equatable, Sendable {
     let text: String
-    let verschiebung: Verschiebung?
+    let verschiebung: MoveReceipt?
 }
 
 /// Wohin Archivieren und Löschen gehen.
 enum Ziel: Sendable {
     case archiv, papierkorb
 
-    var rolle: Ordnerrolle {
+    var rolle: FolderRole {
         switch self {
-        case .archiv: .archiv
-        case .papierkorb: .papierkorb
+        case .archiv: .archive
+        case .papierkorb: .trash
         }
     }
 
@@ -37,9 +37,9 @@ extension KernDienst {
 }
 
 /// „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen".
-func quittung(_ verschiebung: Verschiebung, _ was: String) -> Quittung {
-    let satz = "\(anzahlGespraeche(Int(verschiebung.gespraeche))) \(was)"
-    let ohne = Int(verschiebung.ohneKennung)
+func quittung(_ verschiebung: MoveReceipt, _ was: String) -> Quittung {
+    let satz = "\(anzahlGespraeche(Int(verschiebung.threads))) \(was)"
+    let ohne = Int(verschiebung.withoutId)
     if verschiebung.messageIds.isEmpty {
         return Quittung(text: "\(satz) — nicht zurücknehmbar (ohne Message-ID)", verschiebung: nil)
     }

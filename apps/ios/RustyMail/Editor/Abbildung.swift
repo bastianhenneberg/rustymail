@@ -14,21 +14,21 @@ enum Abbildung {
 
     // MARK: Dokument → Text
 
-    static func aufbauen(_ dokument: Schreibdokument, bilder: [String: Data]) -> NSMutableAttributedString {
+    static func aufbauen(_ dokument: ComposeDocument, bilder: [String: Data]) -> NSMutableAttributedString {
         let aus = NSMutableAttributedString()
-        let bloecke = dokument.bloecke.isEmpty ? [leererBlock] : dokument.bloecke
+        let bloecke = dokument.blocks.isEmpty ? [leererBlock] : dokument.blocks
         for (nummer, block) in bloecke.enumerated() {
             let form = Blockform(block)
-            if case let .bewahrt(html) = block.art {
+            if case let .preserved(html) = block.kind {
                 aus.append(NSAttributedString(
                     string: objektzeichen,
                     attributes: [.attachment: BewahrtAnhang(html: html, bilder: bilder), .rmBlock: form]
                 ))
             } else {
-                for lauf in block.laeufe where !lauf.text.isEmpty {
+                for lauf in block.runs where !lauf.text.isEmpty {
                     var attribute = wahrheit(lauf)
                     attribute[.rmBlock] = form
-                    if let bild = lauf.bild {
+                    if let bild = lauf.image {
                         attribute[.attachment] = Bildanhang(bild, daten: bilder[bild.contentId])
                         aus.append(NSAttributedString(string: objektzeichen, attributes: attribute))
                     } else {
@@ -48,23 +48,23 @@ enum Abbildung {
 
     /// Die Form des letzten Blocks. Ist er leer, hat er kein Zeichen, das sie
     /// tragen könnte — der Editor hält sie dann selbst.
-    static func endform(_ dokument: Schreibdokument) -> Blockform {
-        dokument.bloecke.last.map(Blockform.init) ?? .standard
+    static func endform(_ dokument: ComposeDocument) -> Blockform {
+        dokument.blocks.last.map(Blockform.init) ?? .standard
     }
 
-    static var leererBlock: Schreibblock {
-        Schreibblock(art: .absatz, zitat: 0, groesse: .normal, ausrichtung: .links, laeufe: [])
+    static var leererBlock: ComposeBlock {
+        ComposeBlock(kind: .paragraph, quote: 0, size: .normal, align: .left, runs: [])
     }
 
     /// Die Attribute, die einen Lauf ausmachen (ohne Bild).
-    static func wahrheit(_ lauf: Lauf) -> [NSAttributedString.Key: Any] {
+    static func wahrheit(_ lauf: Run) -> [NSAttributedString.Key: Any] {
         var attribute: [NSAttributedString.Key: Any] = [:]
-        if lauf.fett { attribute[.rmFett] = true }
-        if lauf.kursiv { attribute[.rmKursiv] = true }
-        if lauf.unterstrichen { attribute[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if lauf.durchgestrichen { attribute[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-        if let farbe = lauf.farbe { attribute[.rmFarbe] = farbe }
-        if let verweis = lauf.verweis { attribute[.rmVerweis] = verweis }
+        if lauf.bold { attribute[.rmFett] = true }
+        if lauf.italic { attribute[.rmKursiv] = true }
+        if lauf.underline { attribute[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if lauf.strikethrough { attribute[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if let farbe = lauf.color { attribute[.rmFarbe] = farbe }
+        if let verweis = lauf.link { attribute[.rmVerweis] = verweis }
         return attribute
     }
 
@@ -72,9 +72,9 @@ enum Abbildung {
 
     /// `endform`: die Form eines leeren letzten Absatzes (siehe `endform(_:)`);
     /// `nil` nimmt die des Absatzes davor, wie ein neuer Absatz sie erbt.
-    static func lesen(_ text: NSAttributedString, endform: Blockform? = nil) -> Schreibdokument {
+    static func lesen(_ text: NSAttributedString, endform: Blockform? = nil) -> ComposeDocument {
         let s = text.string as NSString
-        var bloecke: [Schreibblock] = []
+        var bloecke: [ComposeBlock] = []
         for absatz in alleAbsaetze(s) {
             let form: Blockform
             if absatz.length > 0 {
@@ -86,7 +86,7 @@ enum Abbildung {
             }
             bloecke.append(contentsOf: lesenAbsatz(text, absatz, form))
         }
-        return Schreibdokument(bloecke: bloecke.isEmpty ? [leererBlock] : bloecke)
+        return ComposeDocument(blocks: bloecke.isEmpty ? [leererBlock] : bloecke)
     }
 
     static func blockform(_ text: NSAttributedString, _ stelle: Int) -> Blockform {
@@ -97,17 +97,17 @@ enum Abbildung {
     /// Meist ein Block. Steht neben einem bewahrten Block noch Text (er kam
     /// über die Zwischenablage hinein), wird der Text ein eigener Absatz —
     /// der bewahrte Block bleibt, wie er war.
-    private static func lesenAbsatz(_ text: NSAttributedString, _ absatz: NSRange, _ form: Blockform) -> [Schreibblock] {
-        var bloecke: [Schreibblock] = []
-        var laeufe: [Lauf] = []
-        func block(_ art: Blockart, _ laeufe: [Lauf]) -> Schreibblock {
-            Schreibblock(art: art, zitat: form.zitat, groesse: form.groesse, ausrichtung: form.ausrichtung, laeufe: geordnet(laeufe))
+    private static func lesenAbsatz(_ text: NSAttributedString, _ absatz: NSRange, _ form: Blockform) -> [ComposeBlock] {
+        var bloecke: [ComposeBlock] = []
+        var laeufe: [Run] = []
+        func block(_ art: BlockKind, _ laeufe: [Run]) -> ComposeBlock {
+            ComposeBlock(kind: art, quote: form.zitat, size: form.groesse, align: form.ausrichtung, runs: geordnet(laeufe))
         }
         text.enumerateAttributes(in: absatz, options: []) { attribute, bereich, _ in
             if let bewahrt = attribute[.attachment] as? BewahrtAnhang {
-                if !geordnet(laeufe).isEmpty { bloecke.append(block(.absatz, laeufe)) }
+                if !geordnet(laeufe).isEmpty { bloecke.append(block(.paragraph, laeufe)) }
                 laeufe = []
-                bloecke.append(block(.bewahrt(html: bewahrt.html), []))
+                bloecke.append(block(.preserved(html: bewahrt.html), []))
                 return
             }
             let z = auszeichnung(attribute)
@@ -150,22 +150,22 @@ enum Abbildung {
         )
     }
 
-    private static func lauf(_ text: String, _ z: Zeichen, bild: Inlinebild?) -> Lauf {
-        Lauf(
-            text: text, fett: z.fett, kursiv: z.kursiv, unterstrichen: z.unterstrichen,
-            durchgestrichen: z.durchgestrichen, farbe: z.farbe, verweis: z.verweis, bild: bild
+    private static func lauf(_ text: String, _ z: Zeichen, bild: InlineImage?) -> Run {
+        Run(
+            text: text, bold: z.fett, italic: z.kursiv, underline: z.unterstrichen,
+            strikethrough: z.durchgestrichen, color: z.farbe, link: z.verweis, image: bild
         )
     }
 
     /// Wie `Schreibblock::ordnen` im Kern: gleich ausgezeichnete Nachbarn
     /// zusammen, leere Läufe weg, Bilder immer einzeln.
-    static func geordnet(_ laeufe: [Lauf]) -> [Lauf] {
-        var aus: [Lauf] = []
+    static func geordnet(_ laeufe: [Run]) -> [Run] {
+        var aus: [Run] = []
         for lauf in laeufe where !lauf.text.isEmpty {
-            if let letzter = aus.last, letzter.bild == nil, lauf.bild == nil,
-               letzter.fett == lauf.fett, letzter.kursiv == lauf.kursiv,
-               letzter.unterstrichen == lauf.unterstrichen, letzter.durchgestrichen == lauf.durchgestrichen,
-               letzter.farbe == lauf.farbe, letzter.verweis == lauf.verweis {
+            if let letzter = aus.last, letzter.image == nil, lauf.image == nil,
+               letzter.bold == lauf.bold, letzter.italic == lauf.italic,
+               letzter.underline == lauf.underline, letzter.strikethrough == lauf.strikethrough,
+               letzter.color == lauf.color, letzter.link == lauf.link {
                 aus[aus.count - 1].text += lauf.text
             } else {
                 aus.append(lauf)
@@ -263,9 +263,9 @@ enum Abbildung {
         stil.firstLineHeadIndent = links
         stil.headIndent = links
         stil.alignment = switch form.ausrichtung {
-        case .links: .natural
-        case .mitte: .center
-        case .rechts: .right
+        case .left: .natural
+        case .center: .center
+        case .right: .right
         }
         if form.istUeberschrift {
             stil.paragraphSpacingBefore = 6
@@ -276,7 +276,7 @@ enum Abbildung {
     }
 
     static func schriftgroesse(_ form: Blockform) -> CGFloat {
-        if case let .ueberschrift(stufe) = form.art {
+        if case let .heading(stufe) = form.art {
             return switch stufe {
             case ...1: 26
             case 2: 22
@@ -284,9 +284,9 @@ enum Abbildung {
             }
         }
         return switch form.groesse {
-        case .klein: 14
+        case .small: 14
         case .normal: 17
-        case .gross: 21
+        case .large: 21
         }
     }
 

@@ -6,58 +6,58 @@ import Foundation
 /// Bildschirme rufen, steht in `aufrufe`. Ein Akteur, weil die Modelle ihn
 /// abseits des Hauptakteurs rufen.
 actor Attrappe: KernDienst {
-    var kontenListe: [KontoAnsicht] = []
-    var ordnerJeKonto: [String: [OrdnerAnsicht]] = [:]
-    var zeilenJeOrdner: [String: [ThreadZeile]] = [:]
+    var kontenListe: [AccountInfo] = []
+    var ordnerJeKonto: [String: [FolderInfo]] = [:]
+    var zeilenJeOrdner: [String: [ThreadSummary]] = [:]
     /// Was erst `abgleichen` in den Ordner holt.
-    var beimServer: [String: [ThreadZeile]] = [:]
+    var beimServer: [String: [ThreadSummary]] = [:]
     var weitereMarke: String?
-    var folgeseite: [ThreadZeile] = []
+    var folgeseite: [ThreadSummary] = []
     var aeltereBeimServer = false
     /// Blättert wie der Kern durch `zeilenJeOrdner`: Die Marke ist die Stelle, dahinter `markenart`.
     var seitenweise = false
     var markenart = "a"
     /// Was jedes `aeltereNachholen` der Reihe nach in den Ordner holt.
-    var schuebe: [[ThreadZeile]] = []
+    var schuebe: [[ThreadSummary]] = []
     /// Hält das nächste Nachholen an, bis `weiterholen` kommt.
     var nachholenAnhalten = false
     private var angehaltenesNachholen: CheckedContinuation<Void, Never>?
     /// Was `sortierungSetzen` je Ordner gemerkt hat.
-    var sortierungen: [String: Sortierung] = [:]
+    var sortierungen: [String: RustyMailKern.SortOrder] = [:]
     /// Jede Frage nach der Liste, mit der Sortierung, die dabei galt.
     private(set) var gefragt: [Listenfrage] = []
     /// Hält die nächste Frage nach der Liste an, bis `weiterlesen` kommt.
     var listeAnhalten = false
     private var angehalten: CheckedContinuation<Void, Never>?
-    var nachrichtenJeGespraech: [String: [NachrichtAnsicht]] = [:]
-    var befund: Gesundheit = .gut
-    var vorlage: Schreibvorlage?
-    var entwurf: Entwurf?
-    var verschiebung = Verschiebung(
-        vonOrdnerId: "k/INBOX", nachOrdnerId: "k/Archiv", gespraeche: 1, messageIds: ["<a@b>"],
-        ohneKennung: 0, schluesselwort: nil, geschlummert: false
+    var nachrichtenJeGespraech: [String: [MessageInfo]] = [:]
+    var befund: Health = .good
+    var vorlage: ComposeTemplate?
+    var entwurf: Draft?
+    var verschiebung = MoveReceipt(
+        fromFolderId: "k/INBOX", toFolderId: "k/Archiv", threads: 1, messageIds: ["<a@b>"],
+        withoutId: 0, keyword: nil, snoozed: false
     )
-    var suche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: true, nichtDurchsucht: []) }
-    var serversuche: @Sendable (String) -> Suchergebnis = { Suchergebnis(abfrage: $0, treffer: [], nurLokal: false, nichtDurchsucht: []) }
-    var einstellungen: Kontoeinstellungen?
+    var suche: @Sendable (String) -> SearchResult = { SearchResult(query: $0, hits: [], localOnly: true, notSearchedFolders: []) }
+    var serversuche: @Sendable (String) -> SearchResult = { SearchResult(query: $0, hits: [], localOnly: false, notSearchedFolders: []) }
+    var einstellungen: AccountSettings?
     var ungelesen: [String: UInt32] = [:]
     /// Ob der Kern den Ordner „Gesendet“ schon kennt.
     var gesendetBekannt = true
     /// Wie viele Mails `vorladen` geholt haben will.
     var vorgeladen: UInt32 = 0
     /// Methodenname → Fehler, den sie wirft.
-    var fehler: [String: Fehler] = [:]
+    var fehler: [String: CoreError] = [:]
     private(set) var aufrufe: [String] = []
-    private(set) var gespeichert: [(stand: Int64, inhalt: Entwurfsinhalt)] = []
-    private(set) var angelegt: [Kontoentwurf] = []
+    private(set) var gespeichert: [(stand: Int64, inhalt: DraftContent)] = []
+    private(set) var angelegt: [NewAccount] = []
     private(set) var signaturen: [String?] = []
     /// Was `signatur` liefert; ohne Angabe die Klartext-Signatur der Einstellungen.
-    var signaturStand: Signatur?
+    var signaturStand: Signature?
     var formatiertSchreiben = true
-    private(set) var signaturDokumente: [(dokument: Schreibdokument, bilder: [Bild])] = []
+    private(set) var signaturDokumente: [(dokument: ComposeDocument, bilder: [ComposeImage])] = []
     private(set) var schreibweisen: [Bool] = []
-    private(set) var abgelegteBilder: [[Bild]] = []
-    private(set) var begonnen: [(anbieter: Anbieter, umleitung: String)] = []
+    private(set) var abgelegteBilder: [[ComposeImage]] = []
+    private(set) var begonnen: [(anbieter: Provider, umleitung: String)] = []
     private(set) var abgeschlossen: [String] = []
 
     func aendern(_ aenderung: @Sendable (isolated Attrappe) -> Void) {
@@ -69,24 +69,24 @@ actor Attrappe: KernDienst {
         if let fehler = fehler[name] { throw fehler }
     }
 
-    func konten() async throws -> [KontoAnsicht] {
+    func konten() async throws -> [AccountInfo] {
         try ruf("konten")
         return kontenListe
     }
 
-    func kontoAnlegen(entwurf: Kontoentwurf) async throws -> String {
+    func kontoAnlegen(entwurf: NewAccount) async throws -> String {
         try ruf("kontoAnlegen")
         angelegt.append(entwurf)
         return "neu"
     }
 
-    func kontoBearbeiten(kontoId: String, aenderung: Kontoaenderung) async throws {
+    func kontoBearbeiten(kontoId: String, aenderung: AccountChange) async throws {
         try ruf("kontoBearbeiten")
     }
 
-    func kontoEinstellungen(kontoId: String) async throws -> Kontoeinstellungen {
+    func kontoEinstellungen(kontoId: String) async throws -> AccountSettings {
         try ruf("kontoEinstellungen")
-        guard let einstellungen else { throw Fehler.NichtGefunden(was: kontoId) }
+        guard let einstellungen else { throw CoreError.NotFound(what: kontoId) }
         return einstellungen
     }
 
@@ -94,7 +94,7 @@ actor Attrappe: KernDienst {
         try ruf("kontoEntfernen")
     }
 
-    func entwurfPruefen(entwurf: Kontoentwurf, kontoId: String?) async throws -> Gesundheit {
+    func entwurfPruefen(entwurf: NewAccount, kontoId: String?) async throws -> Health {
         try ruf("entwurfPruefen")
         return befund
     }
@@ -104,28 +104,28 @@ actor Attrappe: KernDienst {
         signaturen.append(signatur)
     }
 
-    func signatur(kontoId: String) async throws -> Signatur {
+    func signatur(kontoId: String) async throws -> Signature {
         try ruf("signatur")
-        return signaturStand ?? Signatur(
-            art: .text, text: einstellungen?.signatur, html: nil, bilder: [], textfassung: einstellungen?.signatur ?? "",
-            fremdeBilder: 0, hinweise: []
+        return signaturStand ?? Signature(
+            kind: .text, text: einstellungen?.signature, html: nil, images: [], textVersion: einstellungen?.signature ?? "",
+            remoteImages: 0, hints: []
         )
     }
 
-    func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signatur {
+    func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signature {
         try ruf("htmlSignaturSetzen")
-        let stand = Signatur(art: .html, text: nil, html: html, bilder: [], textfassung: "", fremdeBilder: 0, hinweise: ["Bereinigt."])
+        let stand = Signature(kind: .html, text: nil, html: html, images: [], textVersion: "", remoteImages: 0, hints: ["Bereinigt."])
         signaturStand = stand
         return stand
     }
 
-    func signaturDokumentSetzen(kontoId: String, dokument: Schreibdokument, bilder: [Bild]) async throws -> Signatur {
+    func signaturDokumentSetzen(kontoId: String, dokument: ComposeDocument, bilder: [ComposeImage]) async throws -> Signature {
         try ruf("signaturDokumentSetzen")
         signaturDokumente.append((dokument, bilder))
-        return Signatur(art: .html, text: nil, html: schreibdokumentAlsHtml(dokument: dokument), bilder: [], textfassung: "", fremdeBilder: 0, hinweise: [])
+        return Signature(kind: .html, text: nil, html: composeDocumentToHtml(document: dokument), images: [], textVersion: "", remoteImages: 0, hints: [])
     }
 
-    func signaturBilderUebernehmen(kontoId: String) async throws -> Signatur {
+    func signaturBilderUebernehmen(kontoId: String) async throws -> Signature {
         try ruf("signaturBilderUebernehmen")
         return try await signatur(kontoId: kontoId)
     }
@@ -140,19 +140,19 @@ actor Attrappe: KernDienst {
         schreibweisen.append(formatiert)
     }
 
-    func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung {
+    func anmeldungBeginnen(anbieter: Provider, umleitung: String, kontoId: String?) async throws -> BrowserLogin {
         try ruf("anmeldungBeginnen")
         begonnen.append((anbieter, umleitung))
-        return Browseranmeldung(adresse: "https://anbieter.example/anmelden?state=z", kennung: "z")
+        return BrowserLogin(address: "https://anbieter.example/anmelden?state=z", id: "z")
     }
 
-    func anmeldungAbschliessen(rueckkehr: String) async throws -> Angemeldet {
+    func anmeldungAbschliessen(rueckkehr: String) async throws -> LoginResult {
         try ruf("anmeldungAbschliessen")
         abgeschlossen.append(rueckkehr)
-        return Angemeldet(kontoId: "neu", neu: true, gesundheit: .gut)
+        return LoginResult(accountId: "neu", new: true, health: .good)
     }
 
-    func ordner(kontoId: String) async throws -> [OrdnerAnsicht] {
+    func ordner(kontoId: String) async throws -> [FolderInfo] {
         try ruf("ordner")
         return ordnerJeKonto[kontoId] ?? []
     }
@@ -167,7 +167,7 @@ actor Attrappe: KernDienst {
         if let neue = beimServer.removeValue(forKey: ordnerId) { zeilenJeOrdner[ordnerId, default: []] += neue }
     }
 
-    func aeltereNachholen(ordnerId: String) async throws -> Nachgeholt {
+    func aeltereNachholen(ordnerId: String) async throws -> BackfillResult {
         try ruf("aeltereNachholen")
         if nachholenAnhalten {
             nachholenAnhalten = false
@@ -175,7 +175,7 @@ actor Attrappe: KernDienst {
         }
         let schub = schuebe.isEmpty ? [] : schuebe.removeFirst()
         zeilenJeOrdner[ordnerId, default: []] += schub
-        return Nachgeholt(neue: UInt32(schub.count), weitereBeimServer: !schuebe.isEmpty)
+        return BackfillResult(newOnes: UInt32(schub.count), moreAtServer: !schuebe.isEmpty)
     }
 
     /// Ob ein Nachholen gerade angehalten ist.
@@ -196,18 +196,18 @@ actor Attrappe: KernDienst {
         return vorgeladen
     }
 
-    func gespraechsliste(ordnerId: String, filter: Listenfilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadSeite {
+    func gespraechsliste(ordnerId: String, filter: ListFilter, marke: String?, anzahl: UInt32, behalten: String?) async throws -> ThreadPage {
         try ruf(marke == nil ? "gespraechsliste" : "gespraechsliste:\(marke ?? "")")
-        let sortierung = sortierungen[ordnerId] ?? .neuesteZuerst
+        let sortierung = sortierungen[ordnerId] ?? .newestFirst
         gefragt.append(Listenfrage(filter: filter, sortierung: sortierung, marke: marke, anzahl: anzahl))
         let seite = if seitenweise {
             ausschnitt(gefiltert(zeilenJeOrdner[ordnerId] ?? [], filter, sortierung), marke, Int(anzahl))
         } else if marke != nil {
-            ThreadSeite(zeilen: folgeseite, weitereMarke: nil)
+            ThreadPage(rows: folgeseite, nextCursor: nil)
         } else {
-            ThreadSeite(
-                zeilen: gefiltert(zeilenJeOrdner[ordnerId] ?? [], filter, sortierung),
-                weitereMarke: weitereMarke, aeltereBeimServer: aeltereBeimServer
+            ThreadPage(
+                rows: gefiltert(zeilenJeOrdner[ordnerId] ?? [], filter, sortierung),
+                nextCursor: weitereMarke, olderAtServer: aeltereBeimServer
             )
         }
         if listeAnhalten {
@@ -217,26 +217,26 @@ actor Attrappe: KernDienst {
         return seite
     }
 
-    private func ausschnitt(_ zeilen: [ThreadZeile], _ marke: String?, _ anzahl: Int) -> ThreadSeite {
+    private func ausschnitt(_ zeilen: [ThreadSummary], _ marke: String?, _ anzahl: Int) -> ThreadPage {
         let ab = marke.flatMap { Int($0.dropLast()) } ?? 0
         let bis = min(zeilen.count, ab + anzahl)
-        return ThreadSeite(
-            zeilen: Array(zeilen[ab..<bis]), weitereMarke: bis < zeilen.count ? "\(bis)\(markenart)" : nil,
-            aeltereBeimServer: !schuebe.isEmpty
+        return ThreadPage(
+            rows: Array(zeilen[ab..<bis]), nextCursor: bis < zeilen.count ? "\(bis)\(markenart)" : nil,
+            olderAtServer: !schuebe.isEmpty
         )
     }
 
     /// Wie der Kern, nur ohne Datenbank.
-    private func gefiltert(_ zeilen: [ThreadZeile], _ filter: Listenfilter, _ sortierung: Sortierung) -> [ThreadZeile] {
+    private func gefiltert(_ zeilen: [ThreadSummary], _ filter: ListFilter, _ sortierung: RustyMailKern.SortOrder) -> [ThreadSummary] {
         let passend = zeilen.filter { zeile in
             switch filter {
-            case .alle: true
-            case .ungelesen: zeile.ungelesen
-            case .markiert: zeile.markiert
-            case .mitAnhang: zeile.hatAnhang
+            case .all: true
+            case .unread: zeile.unread
+            case .flagged: zeile.flagged
+            case .withAttachment: zeile.hasAttachment
             }
         }
-        return sortierung == .aeltesteZuerst ? passend.reversed() : passend
+        return sortierung == .oldestFirst ? passend.reversed() : passend
     }
 
     /// Ob eine Frage nach der Liste gerade angehalten ist.
@@ -247,22 +247,22 @@ actor Attrappe: KernDienst {
         angehalten = nil
     }
 
-    func sortierung(ordnerId: String) async throws -> Sortierung {
+    func sortierung(ordnerId: String) async throws -> RustyMailKern.SortOrder {
         try ruf("sortierung")
-        return sortierungen[ordnerId] ?? .neuesteZuerst
+        return sortierungen[ordnerId] ?? .newestFirst
     }
 
-    func sortierungSetzen(ordnerId: String, sortierung: Sortierung) async throws {
+    func sortierungSetzen(ordnerId: String, sortierung: RustyMailKern.SortOrder) async throws {
         try ruf("sortierungSetzen")
         sortierungen[ordnerId] = sortierung
     }
 
-    func beobachten(kontoId: String) async throws -> any BeobachtungProtocol {
+    func beobachten(kontoId: String) async throws -> any WatchProtocol {
         try ruf("beobachten")
-        throw Fehler.NochNichtGebaut(was: "Beobachtung in der Attrappe")
+        throw CoreError.NotYetBuilt(what: "Beobachtung in der Attrappe")
     }
 
-    func gespraech(ordnerId: String, threadId: String) async throws -> [NachrichtAnsicht] {
+    func gespraech(ordnerId: String, threadId: String) async throws -> [MessageInfo] {
         try ruf("gespraech")
         return nachrichtenJeGespraech[threadId] ?? []
     }
@@ -279,14 +279,14 @@ actor Attrappe: KernDienst {
         try ruf("markieren:\(markiert)")
     }
 
-    func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt {
+    func inlineBild(nachrichtId: String, contentId: String) async throws -> AttachmentContent {
         try ruf("inlineBild:\(contentId)")
-        return Anhanginhalt(dateiname: "bild.png", medientyp: "image/png", inhalt: Data([1, 2, 3]))
+        return AttachmentContent(fileName: "bild.png", mediaType: "image/png", content: Data([1, 2, 3]))
     }
 
-    func fremdesBild(adresse: String) async throws -> Anhanginhalt {
+    func fremdesBild(adresse: String) async throws -> AttachmentContent {
         try ruf("fremdesBild")
-        return Anhanginhalt(dateiname: "x", medientyp: "text/html", inhalt: Data())
+        return AttachmentContent(fileName: "x", mediaType: "text/html", content: Data())
     }
 
     // MARK: Images, attachments, signature kind (#11776)
@@ -294,20 +294,20 @@ actor Attrappe: KernDienst {
     /// Sender → approved, like the core's `bilderfreigaben`.
     var imageApprovals: Set<String> = []
     /// Message → what `bilderstand` reports for it; missing ones: no approval.
-    var imageStates: [String: Bilderstand] = [:]
+    var imageStates: [String: RemoteContentState] = [:]
     /// What `entwurfAnhaengen` received, call by call.
-    private(set) var attached: [[Datei]] = []
-    var draftAttachments: [AnhangAnsicht] = []
+    private(set) var attached: [[DraftFile]] = []
+    var draftAttachments: [AttachmentInfo] = []
 
-    func anhang(anhangId: String) async throws -> Anhanginhalt {
+    func anhang(anhangId: String) async throws -> AttachmentContent {
         try ruf("anhang:\(anhangId)")
-        return Anhanginhalt(dateiname: "rechnung.pdf", medientyp: "application/pdf", inhalt: Data("%PDF".utf8))
+        return AttachmentContent(fileName: "rechnung.pdf", mediaType: "application/pdf", content: Data("%PDF".utf8))
     }
 
-    func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand] {
+    func bilderstand(nachrichtIds: [String]) async throws -> [RemoteContentState] {
         try ruf("bilderstand")
         return nachrichtIds.map { id in
-            imageStates[id] ?? Bilderstand(nachrichtId: id, absender: "", freigabe: .keine)
+            imageStates[id] ?? RemoteContentState(localId: id, sender: "", permission: .notAllowed)
         }
     }
 
@@ -326,68 +326,68 @@ actor Attrappe: KernDienst {
         return imageApprovals.sorted()
     }
 
-    func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht] {
+    func entwurfAnhaengen(entwurfId: String, dateien: [DraftFile]) async throws -> [AttachmentInfo] {
         try ruf("entwurfAnhaengen")
         attached.append(dateien)
         draftAttachments += dateien.enumerated().map { offset, datei in
-            AnhangAnsicht(
-                id: "\(entwurfId)/\(draftAttachments.count + offset)", dateiname: datei.dateiname,
-                medientyp: datei.medientyp ?? "application/octet-stream", groesse: UInt64(datei.inhalt.count),
+            AttachmentInfo(
+                id: "\(entwurfId)/\(draftAttachments.count + offset)", fileName: datei.fileName,
+                mediaType: datei.mediaType ?? "application/octet-stream", size: UInt64(datei.content.count),
                 inline: false, contentId: nil
             )
         }
         return draftAttachments
     }
 
-    func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht] {
+    func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AttachmentInfo] {
         try ruf("entwurfAnhangEntfernen:\(anhangId)")
         draftAttachments.removeAll { $0.id == anhangId }
         return draftAttachments
     }
 
-    func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur {
+    func signaturArtSetzen(kontoId: String, art: SignatureKind) async throws -> Signature {
         try ruf("signaturArtSetzen:\(art)")
         let stand = try await signatur(kontoId: kontoId)
-        let neu = Signatur(
-            art: art, text: stand.text, html: stand.html, bilder: stand.bilder, textfassung: stand.textfassung,
-            fremdeBilder: stand.fremdeBilder, hinweise: []
+        let neu = Signature(
+            kind: art, text: stand.text, html: stand.html, images: stand.images, textVersion: stand.textVersion,
+            remoteImages: stand.remoteImages, hints: []
         )
         signaturStand = neu
         return neu
     }
 
     /// Wie der Kern: Was umzieht, fehlt danach im Ordner.
-    private func umziehen(_ ordnerId: String, _ threadIds: [String]) -> Verschiebung {
+    private func umziehen(_ ordnerId: String, _ threadIds: [String]) -> MoveReceipt {
         zeilenJeOrdner[ordnerId]?.removeAll { threadIds.contains($0.threadId) }
         return verschiebung
     }
 
-    func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung {
+    func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: FolderRole) async throws -> MoveReceipt {
         try ruf("wegraeumen:\(ziel)")
         return umziehen(ordnerId, threadIds)
     }
 
-    func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung {
+    func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> MoveReceipt {
         try ruf("verschieben:\(nachOrdnerId)")
         return umziehen(ordnerId, threadIds)
     }
 
-    func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> Verschiebung {
+    func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> MoveReceipt {
         try ruf("schlummern")
         return umziehen(ordnerId, threadIds)
     }
 
-    func verschiebenRueckgaengig(verschiebung: Verschiebung) async throws {
+    func verschiebenRueckgaengig(verschiebung: MoveReceipt) async throws {
         try ruf("rueckgaengig")
     }
 
-    func schreibvorlage(kontoId: String, art: Schreibart, bezugNachrichtId: String?) async throws -> Schreibvorlage {
+    func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate {
         try ruf("schreibvorlage")
-        guard let vorlage else { throw Fehler.NichtGefunden(was: "Vorlage") }
+        guard let vorlage else { throw CoreError.NotFound(what: "Vorlage") }
         return vorlage
     }
 
-    func entwuerfe(ordnerId: String) async throws -> [ThreadZeile] {
+    func entwuerfe(ordnerId: String) async throws -> [ThreadSummary] {
         try ruf("entwuerfe")
         return zeilenJeOrdner[ordnerId] ?? []
     }
@@ -396,19 +396,19 @@ actor Attrappe: KernDienst {
         try ruf("entwuerfeAbgleichen")
     }
 
-    func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Entwurf {
+    func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Draft {
         try ruf("entwurfOeffnen")
-        guard let entwurf else { throw Fehler.NichtGefunden(was: schluessel) }
+        guard let entwurf else { throw CoreError.NotFound(what: schluessel) }
         return entwurf
     }
 
-    func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht] {
+    func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: DraftContent) async throws -> [AttachmentInfo] {
         try ruf("entwurfSpeichern")
         gespeichert.append((stand, inhalt))
         return draftAttachments
     }
 
-    func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {
+    func entwurfBilderAblegen(entwurfId: String, bilder: [ComposeImage]) async throws {
         try ruf("entwurfBilderAblegen")
         abgelegteBilder.append(bilder)
     }
@@ -425,12 +425,12 @@ actor Attrappe: KernDienst {
         try ruf("versandKlaeren:\(gesendet)")
     }
 
-    func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
+    func suchen(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> SearchResult {
         try ruf("suchen")
         return suche(abfrage)
     }
 
-    func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> Suchergebnis {
+    func suchenAufServer(kontoId: String, abfrage: String, anzahl: UInt32) async throws -> SearchResult {
         try ruf("suchenAufServer")
         return serversuche(abfrage)
     }
@@ -442,40 +442,40 @@ actor Attrappe: KernDienst {
 
     // MARK: The assistant (#11776)
 
-    var assistantSource: Assistentquelle = .aus
+    var assistantSource: AssistantSource = .off
     var assistantKey = false
     var consents: [String: Int64] = [:]
     var ollamaModels: [String] = []
     /// What summarizing answers, or how it fails.
     var summary = "Kurz gesagt."
-    var summaryFailure: Assistentfehler?
-    var situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+    var summaryFailure: AssistantError?
+    var situation = AssistantState(summary: nil, response: nil, folder: nil)
 
-    func assistentEinstellung() async throws -> Assistentquelle {
+    func assistentEinstellung() async throws -> AssistantSource {
         try ruf("assistentEinstellung")
         return assistantSource
     }
 
     /// Like the core: another target revokes every consent.
-    func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle {
+    func assistentEinstellen(quelle: AssistantSource) async throws -> AssistantSource {
         try ruf("assistentEinstellen")
         if target(assistantSource) != target(quelle) { consents = [:] }
         assistantSource = quelle
         return quelle
     }
 
-    private func target(_ quelle: Assistentquelle) -> String? {
+    private func target(_ quelle: AssistantSource) -> String? {
         switch quelle {
-        case .aus: nil
+        case .off: nil
         case .anthropic: "anthropic"
         case .claudeAbo: "claude_abo"
         case let .ollama(adresse, _): "ollama \(adresse)"
         }
     }
 
-    func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe {
+    func assistentOllamaPruefen(adresse: String) async throws -> OllamaAddressInfo {
         try ruf("assistentOllamaPruefen")
-        return Ollamaangabe(adresse: adresse.trimmingCharacters(in: .whitespaces), hinweis: nil)
+        return OllamaAddressInfo(address: adresse.trimmingCharacters(in: .whitespaces), hint: nil)
     }
 
     func assistentOllamaModelle(adresse: String) async throws -> [String] {
@@ -515,21 +515,21 @@ actor Attrappe: KernDienst {
         return summary
     }
 
-    func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage {
+    func assistentLage(ordnerId: String, threadId: String) async throws -> AssistantState {
         try ruf("assistentLage")
         return situation
     }
 
     func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
         try ruf("assistentLageVergessen")
-        situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+        situation = AssistantState(summary: nil, response: nil, folder: nil)
     }
 }
 
 /// Eine Frage nach der Mailliste.
 struct Listenfrage: Equatable {
-    var filter = Listenfilter.alle
-    var sortierung = Sortierung.neuesteZuerst
+    var filter = ListFilter.all
+    var sortierung = RustyMailKern.SortOrder.newestFirst
     var marke: String?
     var anzahl = PostfachModell.seite
 }
@@ -545,30 +545,30 @@ struct FesteQuelle: KernQuelle {
 
 // MARK: Bausteine
 
-func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false, anhang: Bool = false) -> ThreadZeile {
-    ThreadZeile(
-        threadId: id, betreff: betreff, beteiligte: ["Anna"], vorschau: "", letzteNachrichtAm: am,
-        anzahl: 1, ungelesen: ungelesen, markiert: markiert, hatAnhang: anhang, schlummertBis: nil
+func zeile(_ id: String, betreff: String = "Betreff", am: Int64 = 1_000, ungelesen: Bool = false, markiert: Bool = false, anhang: Bool = false) -> ThreadSummary {
+    ThreadSummary(
+        threadId: id, subject: betreff, participants: ["Anna"], preview: "", lastMessageAt: am,
+        count: 1, unread: ungelesen, flagged: markiert, hasAttachment: anhang, snoozedUntil: nil
     )
 }
 
-func ordner(_ id: String, _ rolle: Ordnerrolle, _ name: String) -> OrdnerAnsicht {
-    OrdnerAnsicht(id: id, pfad: name, beschriftung: name, rolle: rolle, gesamt: 0, ungelesen: 0)
+func ordner(_ id: String, _ rolle: FolderRole, _ name: String) -> FolderInfo {
+    FolderInfo(id: id, path: name, label: name, role: rolle, total: 0, unread: 0)
 }
 
-func konto(_ id: String, gesundheit: Gesundheit = .gut) -> KontoAnsicht {
-    KontoAnsicht(id: id, beschriftung: "\(id)@example.org", adresse: "\(id)@example.org", absendername: nil, gesundheit: gesundheit, ungelesen: 0)
+func konto(_ id: String, gesundheit: Health = .good) -> AccountInfo {
+    AccountInfo(id: id, label: "\(id)@example.org", address: "\(id)@example.org", senderName: nil, health: gesundheit, unread: 0)
 }
 
-func nachricht(_ id: String, ungelesen: Bool = false, koerper: Koerper = .text(inhalt: "Hallo")) -> NachrichtAnsicht {
-    NachrichtAnsicht(
-        id: id, threadId: "t", betreff: "Betreff", von: Adresse(name: "Anna", adresse: "anna@example.org"),
-        an: [], kopie: [], blindkopie: [], gesendetAm: 0, ungelesen: ungelesen, koerper: koerper, anhaenge: []
+func nachricht(_ id: String, ungelesen: Bool = false, koerper: Body = .text(content: "Hallo")) -> MessageInfo {
+    MessageInfo(
+        id: id, threadId: "t", subject: "Betreff", from: Address(name: "Anna", address: "anna@example.org"),
+        to: [], cc: [], bcc: [], sentAt: 0, unread: ungelesen, body: koerper, attachments: []
     )
 }
 
-func inhalt(art: Schreibart = .neu, an: String = "", betreff: String = "", text: String = "") -> Entwurfsinhalt {
-    Entwurfsinhalt(kontoId: "k", art: art, bezugNachrichtId: nil, an: an, kopie: "", blindkopie: "", betreff: betreff, text: text, mitSignatur: false, dokument: nil)
+func inhalt(art: ComposeKind = .new, an: String = "", betreff: String = "", text: String = "") -> DraftContent {
+    DraftContent(accountId: "k", kind: art, referenceLocalId: nil, to: an, cc: "", bcc: "", subject: betreff, text: text, withSignature: false, document: nil)
 }
 
 /// Lässt den Hauptakteur laufen, bis geplante Aufgaben dran waren.

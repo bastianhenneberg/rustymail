@@ -29,43 +29,43 @@ struct EditorTests {
     <p>Äöü ß — „Anführung“ 😀</p>
     """
 
-    private func leer() -> Schreibblock {
+    private func leer() -> ComposeBlock {
         Abbildung.leererBlock
     }
 
-    private func absatz(_ text: String, art: Blockart = .absatz, zitat: UInt32 = 0, groesse: Schriftgroesse = .normal, fett: Bool = false) -> Schreibblock {
-        Schreibblock(art: art, zitat: zitat, groesse: groesse, ausrichtung: .links, laeufe: [
-            Lauf(text: text, fett: fett, kursiv: false, unterstrichen: false, durchgestrichen: false, farbe: nil, verweis: nil, bild: nil),
+    private func absatz(_ text: String, art: BlockKind = .paragraph, zitat: UInt32 = 0, groesse: FontSize = .normal, fett: Bool = false) -> ComposeBlock {
+        ComposeBlock(kind: art, quote: zitat, size: groesse, align: .left, runs: [
+            Run(text: text, bold: fett, italic: false, underline: false, strikethrough: false, color: nil, link: nil, image: nil),
         ])
     }
 
     // MARK: Rundlauf
 
     @Test func rundlaufOhneVerlust() {
-        let dokument = schreibdokumentAusHtml(html: Self.reich)
+        let dokument = composeDocumentFromHtml(html: Self.reich)
         // Die Probe taugt nur, wenn das Dokument die Fälle auch enthält.
-        let arten = dokument.bloecke.map(\.art)
-        #expect(arten.contains { if case .bewahrt = $0 { true } else { false } })
-        #expect(arten.contains { if case .aufzaehlung(1) = $0 { true } else { false } })
-        #expect(arten.contains { if case .nummeriert = $0 { true } else { false } })
-        #expect(arten.contains { if case .ueberschrift(3) = $0 { true } else { false } })
-        #expect(dokument.bloecke.contains { $0.zitat == 2 })
-        #expect(dokument.bloecke.contains { $0.ausrichtung == .mitte })
-        #expect(dokument.bloecke.flatMap(\.laeufe).contains { $0.bild != nil })
-        #expect(dokument.bloecke.flatMap(\.laeufe).contains { $0.text.contains("\n") })
-        #expect(dokument.bloecke.flatMap(\.laeufe).contains { $0.farbe != nil && $0.text == "rot" })
+        let arten = dokument.blocks.map(\.kind)
+        #expect(arten.contains { if case .preserved = $0 { true } else { false } })
+        #expect(arten.contains { if case .bullet(1) = $0 { true } else { false } })
+        #expect(arten.contains { if case .numbered = $0 { true } else { false } })
+        #expect(arten.contains { if case .heading(3) = $0 { true } else { false } })
+        #expect(dokument.blocks.contains { $0.quote == 2 })
+        #expect(dokument.blocks.contains { $0.align == .center })
+        #expect(dokument.blocks.flatMap(\.runs).contains { $0.image != nil })
+        #expect(dokument.blocks.flatMap(\.runs).contains { $0.text.contains("\n") })
+        #expect(dokument.blocks.flatMap(\.runs).contains { $0.color != nil && $0.text == "rot" })
 
         let text = Abbildung.aufbauen(dokument, bilder: ["bild.eins@rustymail": Self.pixel])
         #expect(Abbildung.lesen(text, endform: Abbildung.endform(dokument)) == dokument)
     }
 
     @Test func rundlaufMitGroessenUndLeeremSchluss() {
-        let dokument = Schreibdokument(bloecke: [
-            absatz("klein", groesse: .klein),
+        let dokument = ComposeDocument(blocks: [
+            absatz("klein", groesse: .small),
             leer(),
-            absatz("groß", groesse: .gross, fett: true),
-            absatz("Punkt", art: .nummeriert(ebene: 2), zitat: 1),
-            Schreibblock(art: .nummeriert(ebene: 2), zitat: 1, groesse: .normal, ausrichtung: .rechts, laeufe: []),
+            absatz("groß", groesse: .large, fett: true),
+            absatz("Punkt", art: .numbered(depth: 2), zitat: 1),
+            ComposeBlock(kind: .numbered(depth: 2), quote: 1, size: .normal, align: .right, runs: []),
         ])
         let text = Abbildung.aufbauen(dokument, bilder: [:])
         #expect(text.string == "klein\n\ngroß\nPunkt\n")
@@ -73,15 +73,15 @@ struct EditorTests {
     }
 
     @Test func rundlaufUeberDieSteuerung() {
-        let dokument = schreibdokumentAusHtml(html: Self.reich)
+        let dokument = composeDocumentFromHtml(html: Self.reich)
         let steuerung = EditorSteuerung()
         steuerung.laden(dokument, bilder: [:])
         #expect(steuerung.dokument() == dokument)
-        #expect(schreibdokumentAlsHtml(dokument: steuerung.dokument()) == schreibdokumentAlsHtml(dokument: dokument))
+        #expect(composeDocumentToHtml(document: steuerung.dokument()) == composeDocumentToHtml(document: dokument))
     }
 
     @Test func darstellungFolgtDerForm() {
-        let dokument = schreibdokumentAusHtml(html: "<h1>Titel</h1><p><b>fett</b></p><blockquote><p>alt</p></blockquote>")
+        let dokument = composeDocumentFromHtml(html: "<h1>Titel</h1><p><b>fett</b></p><blockquote><p>alt</p></blockquote>")
         let text = Abbildung.aufbauen(dokument, bilder: [:])
         let titel = text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
         #expect(titel?.pointSize == 26)
@@ -94,12 +94,12 @@ struct EditorTests {
     // MARK: Bearbeiten
 
     private func text(_ html: String) -> NSMutableAttributedString {
-        Abbildung.aufbauen(schreibdokumentAusHtml(html: html), bilder: [:])
+        Abbildung.aufbauen(composeDocumentFromHtml(html: html), bilder: [:])
     }
 
     /// Absätze ohne die Leerabsätze, die der Kern zwischen zwei `<p>` setzt.
     private func absaetze(_ texte: String...) -> NSMutableAttributedString {
-        Abbildung.aufbauen(Schreibdokument(bloecke: texte.map { absatz($0) }), bilder: [:])
+        Abbildung.aufbauen(ComposeDocument(blocks: texte.map { absatz($0) }), bilder: [:])
     }
 
     private func bereich(_ text: NSAttributedString, _ stueck: String) -> NSRange {
@@ -111,10 +111,10 @@ struct EditorTests {
         let welt = bereich(text, "Welt")
         #expect(Bearbeitung.umschalten(text, welt, .fett))
         let mitte = Abbildung.lesen(text)
-        #expect(mitte.bloecke[0].laeufe.map(\.fett) == [false, true])
-        #expect(mitte.bloecke[0].laeufe.map(\.text) == ["Hallo ", "Welt"])
+        #expect(mitte.blocks[0].runs.map(\.bold) == [false, true])
+        #expect(mitte.blocks[0].runs.map(\.text) == ["Hallo ", "Welt"])
         #expect(!Bearbeitung.umschalten(text, welt, .fett))
-        #expect(Abbildung.lesen(text) == Schreibdokument(bloecke: [absatz("Hallo Welt")]))
+        #expect(Abbildung.lesen(text) == ComposeDocument(blocks: [absatz("Hallo Welt")]))
     }
 
     @Test func listeAnUndAus() {
@@ -122,14 +122,14 @@ struct EditorTests {
         var ende: Blockform?
         let beide = NSRange(location: 0, length: bereich(text, "zwei").upperBound)
         Bearbeitung.absatzformSetzen(text, beide, .aufzaehlung, endform: &ende)
-        #expect(Abbildung.lesen(text).bloecke.map(\.art) == [.aufzaehlung(ebene: 0), .aufzaehlung(ebene: 0), .absatz])
+        #expect(Abbildung.lesen(text).blocks.map(\.kind) == [.bullet(depth: 0), .bullet(depth: 0), .paragraph])
         #expect(Bearbeitung.einruecken(text, bereich(text, "zwei"), 1, endform: &ende))
-        #expect(Abbildung.lesen(text).bloecke[1].art == .aufzaehlung(ebene: 1))
+        #expect(Abbildung.lesen(text).blocks[1].kind == .bullet(depth: 1))
         Bearbeitung.absatzformSetzen(text, beide, .nummeriert, endform: &ende)
-        #expect(Abbildung.lesen(text).bloecke.map(\.art) == [.nummeriert(ebene: 0), .nummeriert(ebene: 1), .absatz])
+        #expect(Abbildung.lesen(text).blocks.map(\.kind) == [.numbered(depth: 0), .numbered(depth: 1), .paragraph])
         // Derselbe Knopf noch einmal: wieder Absätze.
         Bearbeitung.absatzformSetzen(text, beide, .nummeriert, endform: &ende)
-        #expect(Abbildung.lesen(text).bloecke.map(\.art) == [.absatz, .absatz, .absatz])
+        #expect(Abbildung.lesen(text).blocks.map(\.kind) == [.paragraph, .paragraph, .paragraph])
     }
 
     @Test func dreifachGetippterAbsatzAendertNurIhn() {
@@ -137,7 +137,7 @@ struct EditorTests {
         var ende: Blockform?
         // „eins\n“ — wie ein dreifaches Tippen es wählt.
         Bearbeitung.absatzformSetzen(text, NSRange(location: 0, length: 5), .ueberschrift(2), endform: &ende)
-        #expect(Abbildung.lesen(text).bloecke.map(\.art) == [.ueberschrift(stufe: 2), .absatz])
+        #expect(Abbildung.lesen(text).blocks.map(\.kind) == [.heading(level: 2), .paragraph])
     }
 
     @Test func zitatGroesseAusrichtung() {
@@ -145,14 +145,14 @@ struct EditorTests {
         var ende: Blockform?
         let alles = NSRange(location: 0, length: text.length)
         Bearbeitung.zitatUmschalten(text, alles, endform: &ende)
-        Bearbeitung.groesseSetzen(text, alles, .klein, endform: &ende)
-        Bearbeitung.ausrichtungSetzen(text, bereich(text, "zwei"), .mitte, endform: &ende)
+        Bearbeitung.groesseSetzen(text, alles, .small, endform: &ende)
+        Bearbeitung.ausrichtungSetzen(text, bereich(text, "zwei"), .center, endform: &ende)
         let dokument = Abbildung.lesen(text)
-        #expect(dokument.bloecke.map(\.zitat) == [1, 1])
-        #expect(dokument.bloecke.map(\.groesse) == [.klein, .klein])
-        #expect(dokument.bloecke.map(\.ausrichtung) == [.links, .mitte])
+        #expect(dokument.blocks.map(\.quote) == [1, 1])
+        #expect(dokument.blocks.map(\.size) == [.small, .small])
+        #expect(dokument.blocks.map(\.align) == [.left, .center])
         Bearbeitung.zitatUmschalten(text, alles, endform: &ende)
-        #expect(Abbildung.lesen(text).bloecke.map(\.zitat) == [0, 0])
+        #expect(Abbildung.lesen(text).blocks.map(\.quote) == [0, 0])
     }
 
     @Test func verweisNurMitSicheremZiel() {
@@ -160,7 +160,7 @@ struct EditorTests {
         let hier = bereich(text, "hier")
         #expect(!Bearbeitung.verweisSetzen(text, hier, "javascript:alert(1)"))
         #expect(Bearbeitung.verweisSetzen(text, hier, "www.example.org"))
-        #expect(Abbildung.lesen(text).bloecke[0].laeufe[0].verweis == "https://www.example.org")
+        #expect(Abbildung.lesen(text).blocks[0].runs[0].link == "https://www.example.org")
         #expect(Bearbeitung.verweisVervollstaendigen("anna@example.org") == "mailto:anna@example.org")
         #expect(Bearbeitung.verweisVervollstaendigen("data:text/html,x") == nil)
         #expect(Bearbeitung.verweisVervollstaendigen("zwei worte.de") == nil)
@@ -171,11 +171,11 @@ struct EditorTests {
         var ende: Blockform?
         Bearbeitung.formatierungEntfernen(text, NSRange(location: 0, length: text.length), endform: &ende)
         let dokument = Abbildung.lesen(text)
-        #expect(dokument.bloecke[0].art == .absatz)
-        #expect(dokument.bloecke[0].laeufe[0].fett == false)
-        #expect(dokument.bloecke[1].art == .aufzaehlung(ebene: 0))
-        #expect(dokument.bloecke[1].laeufe[0].kursiv == false)
-        #expect(dokument.bloecke[1].laeufe[0].verweis == "https://x.de")
+        #expect(dokument.blocks[0].kind == .paragraph)
+        #expect(dokument.blocks[0].runs[0].bold == false)
+        #expect(dokument.blocks[1].kind == .bullet(depth: 0))
+        #expect(dokument.blocks[1].runs[0].italic == false)
+        #expect(dokument.blocks[1].runs[0].link == "https://x.de")
     }
 
     @Test func tippenHinterEinemLinkVerlaengertIhnNicht() {
@@ -189,7 +189,7 @@ struct EditorTests {
     }
 
     @Test func nummernWieImKern() {
-        let dokument = schreibdokumentAusHtml(html: "<ol><li>a</li><li>b<ol><li>b1</li><li>b2</li></ol></li><li>c</li></ol><p>x</p><ol><li>neu</li></ol>")
+        let dokument = composeDocumentFromHtml(html: "<ol><li>a</li><li>b<ol><li>b1</li><li>b2</li></ol></li><li>c</li></ol><p>x</p><ol><li>neu</li></ol>")
         let text = Abbildung.aufbauen(dokument, bilder: [:])
         let s = text.string as NSString
         func nummer(_ stueck: String) -> Int {
@@ -206,35 +206,35 @@ struct EditorTests {
     // MARK: Steuerung: Rückgängig, Einfügen, Bilder
 
     @Test func leisteGehtRueckgaengig() {
-        let dokument = Schreibdokument(bloecke: [absatz("Hallo Welt"), absatz("zwei")])
+        let dokument = ComposeDocument(blocks: [absatz("Hallo Welt"), absatz("zwei")])
         let steuerung = EditorSteuerung()
         steuerung.laden(dokument, bilder: [:])
         steuerung.auswahl = NSRange(location: 6, length: 4)
         steuerung.merkmal(.fett)
         steuerung.absatzform(.aufzaehlung)
-        #expect(steuerung.dokument().bloecke[0].art == .aufzaehlung(ebene: 0))
+        #expect(steuerung.dokument().blocks[0].kind == .bullet(depth: 0))
         steuerung.zurueck()
-        #expect(steuerung.dokument().bloecke[0].art == .absatz)
-        #expect(steuerung.dokument().bloecke[0].laeufe.count == 2)
+        #expect(steuerung.dokument().blocks[0].kind == .paragraph)
+        #expect(steuerung.dokument().blocks[0].runs.count == 2)
         steuerung.zurueck()
         #expect(steuerung.dokument() == dokument)
         steuerung.vor()
-        #expect(steuerung.dokument().bloecke[0].laeufe.map(\.fett) == [false, true])
+        #expect(steuerung.dokument().blocks[0].runs.map(\.bold) == [false, true])
     }
 
     @Test func eingefuegtesHtmlGehtDurchDenKern() {
         let steuerung = EditorSteuerung()
-        steuerung.laden(Schreibdokument(bloecke: [leer()]), bilder: [:])
+        steuerung.laden(ComposeDocument(blocks: [leer()]), bilder: [:])
         steuerung.htmlEinfuegen("""
         <p><b>fett</b> und <a href="https://x.de">link</a></p><script>alert(1)</script>\
         <p><img src="data:image/png;base64,\(Self.pixel.base64EncodedString())" alt="p"></p>
         """)
         let dokument = steuerung.dokument()
-        let laeufe = dokument.bloecke.flatMap(\.laeufe)
-        #expect(laeufe.contains { $0.fett && $0.text == "fett" })
-        #expect(laeufe.contains { $0.verweis == "https://x.de" })
-        #expect(!schreibdokumentAlsText(dokument: dokument).contains("alert"))
-        let bild = laeufe.first { $0.bild != nil }?.bild
+        let laeufe = dokument.blocks.flatMap(\.runs)
+        #expect(laeufe.contains { $0.bold && $0.text == "fett" })
+        #expect(laeufe.contains { $0.link == "https://x.de" })
+        #expect(!composeDocumentToText(document: dokument).contains("alert"))
+        let bild = laeufe.first { $0.image != nil }?.image
         #expect(bild != nil)
         let neue = steuerung.neueBilderNehmen()
         #expect(neue.map(\.contentId) == [bild?.contentId])
@@ -243,31 +243,31 @@ struct EditorTests {
 
     @Test func einfuegenInEinenListenpunktLaesstIhnListe() {
         let steuerung = EditorSteuerung()
-        steuerung.laden(schreibdokumentAusHtml(html: "<ul><li>Punkt</li></ul>"), bilder: [:])
+        steuerung.laden(composeDocumentFromHtml(html: "<ul><li>Punkt</li></ul>"), bilder: [:])
         steuerung.auswahl = NSRange(location: 0, length: 0)
         steuerung.htmlEinfuegen("<p>Neu</p>")
         let dokument = steuerung.dokument()
-        #expect(dokument.bloecke.count == 1)
-        #expect(dokument.bloecke[0].art == .aufzaehlung(ebene: 0))
-        #expect(schreibdokumentAlsText(dokument: dokument).contains("NeuPunkt"))
+        #expect(dokument.blocks.count == 1)
+        #expect(dokument.blocks[0].kind == .bullet(depth: 0))
+        #expect(composeDocumentToText(document: dokument).contains("NeuPunkt"))
     }
 
     @Test func bildEinfuegenUndLesen() throws {
         let steuerung = EditorSteuerung()
-        steuerung.laden(Schreibdokument(bloecke: [absatz("vorher nachher")]), bilder: [:])
+        steuerung.laden(ComposeDocument(blocks: [absatz("vorher nachher")]), bilder: [:])
         steuerung.auswahl = NSRange(location: 7, length: 0)
-        let eingebettet = try bildVorbereiten(datei: Datei(dateiname: "punkt.png", medientyp: nil, inhalt: Self.pixel))
+        let eingebettet = try prepareImage(file: DraftFile(fileName: "punkt.png", mediaType: nil, content: Self.pixel))
         steuerung.bildEinfuegen(eingebettet)
-        let laeufe = steuerung.dokument().bloecke[0].laeufe
+        let laeufe = steuerung.dokument().blocks[0].runs
         #expect(laeufe.count == 3)
-        #expect(laeufe[1].bild == eingebettet.inline)
-        #expect(steuerung.bilder[eingebettet.bild.contentId] == Self.pixel)
-        #expect(steuerung.neueBilderNehmen() == [eingebettet.bild])
+        #expect(laeufe[1].image == eingebettet.inline)
+        #expect(steuerung.bilder[eingebettet.image.contentId] == Self.pixel)
+        #expect(steuerung.neueBilderNehmen() == [eingebettet.image])
     }
 
     @Test func linkOhneAuswahlSetztDieAdresseAlsText() {
         let steuerung = EditorSteuerung()
-        steuerung.laden(Schreibdokument(bloecke: [absatz("Siehe ")]), bilder: [:])
+        steuerung.laden(ComposeDocument(blocks: [absatz("Siehe ")]), bilder: [:])
         steuerung.auswahl = NSRange(location: 6, length: 0)
         steuerung.verweisFragen()
         guard let frage = steuerung.verweisFrage else {
@@ -276,9 +276,9 @@ struct EditorTests {
         }
         #expect(frage.ziel.isEmpty)
         #expect(steuerung.verweisSetzen(frage, ziel: "rustymail.example"))
-        let laeufe = steuerung.dokument().bloecke[0].laeufe
+        let laeufe = steuerung.dokument().blocks[0].runs
         #expect(laeufe.last?.text == "rustymail.example")
-        #expect(laeufe.last?.verweis == "https://rustymail.example")
+        #expect(laeufe.last?.link == "https://rustymail.example")
     }
 
     @Test func grossesFotoWirdKleinesJpeg() {
@@ -289,11 +289,11 @@ struct EditorTests {
             ctx.fill(CGRect(x: 0, y: 0, width: 3000, height: 1000))
         }
         let datei = Bildvorbereitung.datei(bild.pngData() ?? Data(), name: "Foto.png")
-        #expect(datei.dateiname == "Foto.jpg")
-        #expect(datei.inhalt.starts(with: [0xFF, 0xD8, 0xFF]))
-        #expect(UIImage(data: datei.inhalt).map { $0.size.width * $0.scale } == 2048)
+        #expect(datei.fileName == "Foto.jpg")
+        #expect(datei.content.starts(with: [0xFF, 0xD8, 0xFF]))
+        #expect(UIImage(data: datei.content).map { $0.size.width * $0.scale } == 2048)
         let png = Bildvorbereitung.datei(Self.pixel, name: "p.png")
-        #expect(png.inhalt == Self.pixel)
+        #expect(png.content == Self.pixel)
     }
 }
 
@@ -302,19 +302,19 @@ struct EditorTests {
 struct FormatiertSchreibenTests {
     let attrappe = Attrappe()
 
-    private func vorlage(art: Schreibart = .neu, formatiert: Bool = true, zitat: Zitat? = nil, html: Bool = false) -> Schreibvorlage {
-        Schreibvorlage(
-            kontoId: "k", art: art, entwurfId: "e1", signatur: html ? nil : "-- \nAnna", htmlSignatur: html, formatiert: formatiert,
-            bezugNachrichtId: zitat == nil ? nil : "n1", an: [Adresse(name: "Bob", adresse: "b@x.de")], kopie: [],
-            betreff: "Hallo", zitat: zitat, anhaenge: []
+    private func vorlage(art: ComposeKind = .new, formatiert: Bool = true, zitat: Quote? = nil, html: Bool = false) -> ComposeTemplate {
+        ComposeTemplate(
+            accountId: "k", kind: art, draftId: "e1", signature: html ? nil : "-- \nAnna", htmlSignature: html, formatted: formatiert,
+            referenceLocalId: zitat == nil ? nil : "n1", to: [Address(name: "Bob", address: "b@x.de")], cc: [],
+            subject: "Hallo", quote: zitat, attachments: []
         )
     }
 
-    private func modell(_ vorlage: Schreibvorlage) async -> SchreibenModell {
+    private func modell(_ vorlage: ComposeTemplate) async -> SchreibenModell {
         await attrappe.aendern { $0.vorlage = vorlage }
         let modell = SchreibenModell(
             quelle: FesteQuelle(attrappe: attrappe),
-            auftrag: .vorlage(kontoId: "k", art: vorlage.art, bezugNachrichtId: vorlage.bezugNachrichtId),
+            auftrag: .vorlage(kontoId: "k", art: vorlage.kind, bezugNachrichtId: vorlage.referenceLocalId),
             pause: .milliseconds(10)
         )
         await modell.laden()
@@ -324,31 +324,31 @@ struct FormatiertSchreibenTests {
     @Test func neueMailBeginntMitDemDokument() async {
         let modell = await modell(vorlage())
         #expect(modell.formatiert)
-        #expect(modell.editor.dokument() == neuesDokument(signatur: "-- \nAnna"))
-        #expect(modell.inhalt?.text == schreibdokumentAlsText(dokument: neuesDokument(signatur: "-- \nAnna")))
+        #expect(modell.editor.dokument() == newDocument(signature: "-- \nAnna"))
+        #expect(modell.inhalt?.text == composeDocumentToText(document: newDocument(signature: "-- \nAnna")))
     }
 
     @Test func antwortZitiertFormatiert() async {
-        let original = schreibdokumentAusHtml(html: "<ul><li><b>Punkt</b></li></ul><table><tr><td>T</td></tr></table>")
-        let zitat = Zitat(von: Adresse(name: "Bob", adresse: "b@x.de"), an: [], kopie: [], betreff: "Hallo", gesendetAm: 0, text: "> Punkt", dokument: original)
-        let modell = await modell(vorlage(art: .antworten, zitat: zitat))
+        let original = composeDocumentFromHtml(html: "<ul><li><b>Punkt</b></li></ul><table><tr><td>T</td></tr></table>")
+        let zitat = Quote(from: Address(name: "Bob", address: "b@x.de"), to: [], cc: [], subject: "Hallo", sentAt: 0, text: "> Punkt", document: original)
+        let modell = await modell(vorlage(art: .reply, zitat: zitat))
         let dokument = modell.editor.dokument()
-        let zitiert = dokument.bloecke.filter { $0.zitat == 1 }
-        #expect(zitiert.contains { $0.art == .aufzaehlung(ebene: 0) && $0.laeufe.first?.fett == true })
-        #expect(zitiert.contains { if case .bewahrt = $0.art { true } else { false } })
-        #expect(dokument.bloecke.contains { $0.zitat == 0 && $0.laeufe.first?.text.hasPrefix("Am ") == true })
+        let zitiert = dokument.blocks.filter { $0.quote == 1 }
+        #expect(zitiert.contains { $0.kind == .bullet(depth: 0) && $0.runs.first?.bold == true })
+        #expect(zitiert.contains { if case .preserved = $0.kind { true } else { false } })
+        #expect(dokument.blocks.contains { $0.quote == 0 && $0.runs.first?.text.hasPrefix("Am ") == true })
     }
 
     @Test func sichernNimmtDasDokumentUndDieBilder() async throws {
         let modell = await modell(vorlage())
         modell.editor.auswahl = NSRange(location: 0, length: 0)
         modell.editor.htmlEinfuegen("<p><b>Wichtig</b></p>")
-        modell.editor.bildEinfuegen(try bildVorbereiten(datei: Datei(dateiname: "p.png", medientyp: nil, inhalt: EditorTests.pixel)))
+        modell.editor.bildEinfuegen(try prepareImage(file: DraftFile(fileName: "p.png", mediaType: nil, content: EditorTests.pixel)))
         try? await Task.sleep(for: .milliseconds(80))
         await bisRuhig()
         let gespeichert = await attrappe.gespeichert
         #expect(gespeichert.count == 1)
-        #expect(gespeichert.last?.inhalt.dokument == modell.editor.dokument())
+        #expect(gespeichert.last?.inhalt.document == modell.editor.dokument())
         #expect(gespeichert.last?.inhalt.text.hasPrefix("Wichtig") == true)
         let aufrufe = await attrappe.aufrufe
         #expect(aufrufe.suffix(2) == ["entwurfSpeichern", "entwurfBilderAblegen"])
@@ -363,27 +363,27 @@ struct FormatiertSchreibenTests {
         modell.editor.htmlEinfuegen("<ul><li><b>eins</b></li></ul>")
         modell.schreibweiseWechseln(formatiert: false)
         #expect(!modell.formatiert)
-        #expect(modell.inhalt?.dokument == nil)
+        #expect(modell.inhalt?.document == nil)
         let text = modell.inhalt?.text ?? ""
         #expect(text.hasPrefix("- eins"))
         modell.schreibweiseWechseln(formatiert: true)
         #expect(modell.formatiert)
-        #expect(modell.editor.dokument() == schreibdokumentAusText(text: text))
+        #expect(modell.editor.dokument() == composeDocumentFromText(text: text))
     }
 
     @Test func formatierterEntwurfOeffnetMitBildern() async throws {
-        let eingebettet = try bildVorbereiten(datei: Datei(dateiname: "p.png", medientyp: nil, inhalt: EditorTests.pixel))
-        var dokument = schreibdokumentAusHtml(html: "<p><i>weiter</i></p>")
-        dokument.bloecke[0].laeufe.append(Lauf(text: "\u{FFFC}", fett: false, kursiv: false, unterstrichen: false, durchgestrichen: false, farbe: nil, verweis: nil, bild: eingebettet.inline))
+        let eingebettet = try prepareImage(file: DraftFile(fileName: "p.png", mediaType: nil, content: EditorTests.pixel))
+        var dokument = composeDocumentFromHtml(html: "<p><i>weiter</i></p>")
+        dokument.blocks[0].runs.append(Run(text: "\u{FFFC}", bold: false, italic: false, underline: false, strikethrough: false, color: nil, link: nil, image: eingebettet.inline))
         var stand = inhalt(text: "weiter")
-        stand.dokument = dokument
-        let entwurf = Entwurf(id: "e1", stand: 3, inhalt: stand, anhaenge: [], bilder: [eingebettet.bild], verliertFormatierung: false, versandUnklarSeit: nil)
+        stand.document = dokument
+        let entwurf = Draft(id: "e1", state: 3, content: stand, attachments: [], images: [eingebettet.image], losesFormatting: false, sendingUnclearSince: nil)
         await attrappe.aendern { $0.entwurf = entwurf }
         let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .entwurf(ordnerId: "k/Entwuerfe", schluessel: "1"), pause: .milliseconds(10))
         await modell.laden()
         #expect(modell.formatiert)
         #expect(modell.editor.dokument() == dokument)
-        #expect(modell.editor.bilder[eingebettet.bild.contentId] == EditorTests.pixel)
+        #expect(modell.editor.bilder[eingebettet.image.contentId] == EditorTests.pixel)
         // Unverändert wieder zu: kein neuer Stand.
         await modell.sichernOderMelden()
         #expect(await attrappe.gespeichert.isEmpty)
@@ -391,20 +391,20 @@ struct FormatiertSchreibenTests {
 
     @Test func htmlSignaturLaesstSichAbschalten() async {
         await attrappe.aendern {
-            $0.signaturStand = Signatur(art: .html, text: nil, html: "<b>Anna</b>", bilder: [], textfassung: "Anna", fremdeBilder: 0, hinweise: [])
+            $0.signaturStand = Signature(kind: .html, text: nil, html: "<b>Anna</b>", images: [], textVersion: "Anna", remoteImages: 0, hints: [])
         }
         let modell = await modell(vorlage(html: true))
         #expect(modell.htmlSignatur?.html == "<b>Anna</b>")
-        #expect(modell.inhalt?.mitSignatur == true)
+        #expect(modell.inhalt?.withSignature == true)
         modell.signaturMitsenden(false)
-        #expect(modell.inhalt?.mitSignatur == false)
+        #expect(modell.inhalt?.withSignature == false)
     }
 
     @Test func kontoSchreibweiseUndUnberuehrteSignatur() async throws {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
-        let werte = Kontoeinstellungen(id: "k", beschriftung: "Arbeit", adresse: "anna@example.org", absendername: nil,
-                                       protokoll: .imap, verbindung: try entwurf(aus: formular).verbindung, signatur: "Anna")
+        let werte = AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
+                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "Anna")
         await attrappe.aendern { $0.einstellungen = werte }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
@@ -419,16 +419,16 @@ struct FormatiertSchreibenTests {
     @Test func importierteSignaturStehtImEditor() async throws {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
-        let werte = Kontoeinstellungen(id: "k", beschriftung: "Arbeit", adresse: "anna@example.org", absendername: nil,
-                                       protokoll: .imap, verbindung: try entwurf(aus: formular).verbindung, signatur: nil)
+        let werte = AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
+                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: nil)
         await attrappe.aendern { $0.einstellungen = werte }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
         await modell.signaturHtmlEinsetzen("<table><tr><td><b>Anna</b></td><td>Firma</td></tr></table><p>Gruß</p>")
         #expect(modell.signaturHinweise == ["Bereinigt."])
         let dokument = modell.signaturEditor.dokument()
-        #expect(dokument.bloecke.contains { if case .bewahrt = $0.art { true } else { false } })
-        #expect(dokument.bloecke.contains { $0.laeufe.first?.text == "Gruß" })
+        #expect(dokument.blocks.contains { if case .preserved = $0.kind { true } else { false } })
+        #expect(dokument.blocks.contains { $0.runs.first?.text == "Gruß" })
         #expect(!modell.signaturGeaendert)
     }
 }

@@ -16,9 +16,9 @@ struct SucheBildschirm: View {
         List {
             ForEach(Array(modell.treffer.enumerated()), id: \.offset) { _, treffer in
                 Button {
-                    let zeile = treffer.zeile
+                    let zeile = treffer.row
                     app.oeffnen(.gespraech(
-                        ordnerId: treffer.ordnerId, threadId: zeile.threadId, betreff: zeile.betreff, markiert: zeile.markiert
+                        ordnerId: treffer.folderId, threadId: zeile.threadId, betreff: zeile.subject, markiert: zeile.flagged
                     ))
                 } label: {
                     Trefferzeile(treffer: treffer)
@@ -75,33 +75,33 @@ struct SucheBildschirm: View {
 
 /// Ein Treffer: Betreff und Ausschnitt mit den gefundenen Stellen hervorgehoben.
 private struct Trefferzeile: View {
-    let treffer: Suchtreffer
+    let treffer: SearchHit
     @Environment(\.farben) private var farben
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Absenderkreis(bild: treffer.zeile.absenderbild)
+            Absenderkreis(bild: treffer.row.senderAvatar)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(beteiligteLesbar(treffer.zeile, entwurf: false))
-                        .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
+                    Text(beteiligteLesbar(treffer.row, entwurf: false))
+                        .font(.subheadline.weight(treffer.row.unread ? .bold : .regular))
                         .lineLimit(1)
-                    if treffer.zeile.anzahl > 1 { MessageCount(count: treffer.zeile.anzahl) }
+                    if treffer.row.count > 1 { MessageCount(count: treffer.row.count) }
                     Spacer()
-                    Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
+                    Text(kurzeZeit(treffer.row.lastMessageAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(hervorgehoben(treffer.betreff.isEmpty ? [Textstueck(text: treffer.zeile.betreff, hervorgehoben: false)] : treffer.betreff))
+                Text(hervorgehoben(treffer.subject.isEmpty ? [TextPiece(text: treffer.row.subject, highlighted: false)] : treffer.subject))
                     .font(.subheadline)
                     .lineLimit(1)
-                if !treffer.ausschnitt.isEmpty {
-                    Text(hervorgehoben(treffer.ausschnitt))
+                if !treffer.snippet.isEmpty {
+                    Text(hervorgehoben(treffer.snippet))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                Text(treffer.ordnerPfad)
+                Text(treffer.folderPath)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -113,11 +113,11 @@ private struct Trefferzeile: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func hervorgehoben(_ stuecke: [Textstueck]) -> AttributedString {
+    private func hervorgehoben(_ stuecke: [TextPiece]) -> AttributedString {
         var text = AttributedString()
         for stueck in stuecke {
             var teil = AttributedString(stueck.text)
-            if stueck.hervorgehoben {
+            if stueck.highlighted {
                 teil.inlinePresentationIntent = .stronglyEmphasized
                 teil.backgroundColor = farben.treffergrund
                 teil.foregroundColor = farben.trefferschrift

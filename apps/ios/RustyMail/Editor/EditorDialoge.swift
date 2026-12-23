@@ -9,15 +9,15 @@ import UniformTypeIdentifiers
 enum Bildvorbereitung {
     static let laengsteSeite: CGFloat = 2048
 
-    static func datei(_ daten: Data, name: String) -> Datei {
+    static func datei(_ daten: Data, name: String) -> DraftFile {
         if istMailtauglich(daten), let bild = UIImage(data: daten), max(bild.size.width, bild.size.height) * bild.scale <= laengsteSeite {
-            return Datei(dateiname: name, medientyp: nil, inhalt: daten)
+            return DraftFile(fileName: name, mediaType: nil, content: daten)
         }
         guard let bild = UIImage(data: daten), let jpeg = tauglich(bild) else {
-            return Datei(dateiname: name, medientyp: nil, inhalt: daten)
+            return DraftFile(fileName: name, mediaType: nil, content: daten)
         }
         let stamm = (name as NSString).deletingPathExtension
-        return Datei(dateiname: (stamm.isEmpty ? "Bild" : stamm) + ".jpg", medientyp: "image/jpeg", inhalt: jpeg)
+        return DraftFile(fileName: (stamm.isEmpty ? "Bild" : stamm) + ".jpg", mediaType: "image/jpeg", content: jpeg)
     }
 
     /// Als JPEG, höchstens `laengsteSeite` lang.
@@ -118,7 +118,7 @@ struct EditorDialoge: ViewModifier {
 
     private func einfuegen(_ daten: Data, name: String) {
         do {
-            steuerung.bildEinfuegen(try bildVorbereiten(datei: Bildvorbereitung.datei(daten, name: name)))
+            steuerung.bildEinfuegen(try prepareImage(file: Bildvorbereitung.datei(daten, name: name)))
         } catch {
             steuerung.hinweis = alsMeldung(error)
         }

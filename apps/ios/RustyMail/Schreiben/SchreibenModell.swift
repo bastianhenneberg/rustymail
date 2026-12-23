@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 @Observable
 final class SchreibenModell {
     /// `nil`, solange Vorlage oder Entwurf noch kommen.
-    private(set) var inhalt: Entwurfsinhalt?
+    private(set) var inhalt: DraftContent?
     private(set) var laeuft = false
     var meldung: String?
     /// Ein früherer Versand brach ab; die Person entscheidet (Zeitpunkt in ms).
@@ -22,10 +22,10 @@ final class SchreibenModell {
     /// Ein gespeicherter Entwurf, der weitergeschrieben wird.
     private(set) var fortgesetzt = false
     /// Die HTML-Signatur des Kontos, für die Vorschau unter dem Text.
-    private(set) var htmlSignatur: Signatur?
+    private(set) var htmlSignatur: Signature?
     /// Files that go with the mail — attached here or carried over when
     /// forwarding. Images in the text are not among them.
-    private(set) var attachments: [AnhangAnsicht] = []
+    private(set) var attachments: [AttachmentInfo] = []
     /// Attaching or removing is under way.
     private(set) var attaching = false
 
@@ -39,7 +39,7 @@ final class SchreibenModell {
 
     /// Formatiert geschrieben (`inhalt.dokument` gesetzt) oder „Nur Text“.
     var formatiert: Bool {
-        inhalt?.dokument != nil
+        inhalt?.document != nil
     }
 
     private let quelle: any KernQuelle
@@ -47,7 +47,7 @@ final class SchreibenModell {
     private let pause: Duration
     private var entwurfId: String?
     private var stand: Int64 = 0
-    private var gesichert: Entwurfsinhalt?
+    private var gesichert: DraftContent?
     private var sichernPlan: Task<Void, Never>?
     /// Sicherungen nacheinander: Zwei gleichzeitige würden sich überholen.
     private var letzteSicherung: Task<Void, any Error>?
@@ -66,57 +66,57 @@ final class SchreibenModell {
             switch auftrag {
             case let .vorlage(kontoId, art, bezug):
                 let vorlage = try await kern.schreibvorlage(kontoId: kontoId, art: art, bezugNachrichtId: bezug)
-                entwurfId = vorlage.entwurfId
+                entwurfId = vorlage.draftId
                 // Formatiert: das Zitat als Dokument (Tabellen bewahrt), die
                 // Klartext-Signatur als Zeilen. Sonst wie bisher Klartext.
-                var dokument: Schreibdokument?
-                if vorlage.formatiert, let zitat = vorlage.zitat {
-                    dokument = zitatDokument(
-                        antwort: vorlage.art != .weiterleiten,
-                        signatur: vorlage.signatur,
-                        einleitung: zitatKopf(vorlage.art, zitat),
-                        original: zitat.dokument
+                var dokument: ComposeDocument?
+                if vorlage.formatted, let zitat = vorlage.quote {
+                    dokument = quoteDocument(
+                        response: vorlage.kind != .forward,
+                        signature: vorlage.signature,
+                        attribution: zitatKopf(vorlage.kind, zitat),
+                        original: zitat.document
                     )
-                } else if vorlage.formatiert {
-                    dokument = neuesDokument(signatur: vorlage.signatur)
+                } else if vorlage.formatted {
+                    dokument = newDocument(signature: vorlage.signature)
                 }
-                inhalt = Entwurfsinhalt(
-                    kontoId: vorlage.kontoId,
-                    art: vorlage.art,
-                    bezugNachrichtId: vorlage.bezugNachrichtId,
-                    an: adressfeld(vorlage.an),
-                    kopie: adressfeld(vorlage.kopie),
-                    blindkopie: "",
-                    betreff: vorlage.betreff,
-                    text: dokument.map { schreibdokumentAlsText(dokument: $0) }
-                        ?? vorbelegung(signatur: vorlage.signatur, zitat: vorlage.zitat.map { zitatEinleiten(vorlage.art, $0) }),
+                inhalt = DraftContent(
+                    accountId: vorlage.accountId,
+                    kind: vorlage.kind,
+                    referenceLocalId: vorlage.referenceLocalId,
+                    to: adressfeld(vorlage.to),
+                    cc: adressfeld(vorlage.cc),
+                    bcc: "",
+                    subject: vorlage.subject,
+                    text: dokument.map { composeDocumentToText(document: $0) }
+                        ?? vorbelegung(signatur: vorlage.signature, zitat: vorlage.quote.map { zitatEinleiten(vorlage.kind, $0) }),
                     // Eine HTML-Signatur des Kontos geht mit (#11448); die
                     // Maske kann sie je Mail abschalten. Eine Klartext-Signatur
                     // steht im Text und hängt nicht an diesem Feld.
-                    mitSignatur: vorlage.htmlSignatur,
-                    dokument: dokument
+                    withSignature: vorlage.htmlSignature,
+                    document: dokument
                 )
-                attachments = vorlage.anhaenge.filter { !$0.inline }
+                attachments = vorlage.attachments.filter { !$0.inline }
                 if let dokument { editor.laden(dokument, bilder: [:]) }
             case let .entwurf(ordnerId, schluessel):
                 let entwurf = try await kern.entwurfOeffnen(ordnerId: ordnerId, schluessel: schluessel)
                 entwurfId = entwurf.id
-                stand = entwurf.stand
-                var geoeffnet = entwurf.inhalt
-                if let dokument = geoeffnet.dokument {
-                    editor.laden(dokument, bilder: Dictionary(entwurf.bilder.map { ($0.contentId, $0.inhalt) }, uniquingKeysWith: { erstes, _ in erstes }))
+                stand = entwurf.state
+                var geoeffnet = entwurf.content
+                if let dokument = geoeffnet.document {
+                    editor.laden(dokument, bilder: Dictionary(entwurf.images.map { ($0.contentId, $0.content) }, uniquingKeysWith: { erstes, _ in erstes }))
                     // Die Textfassung, wie sie beim Sichern entstünde — sonst
                     // gälte ein unberührt geschlossener Entwurf als geändert.
-                    geoeffnet.dokument = editor.dokument()
-                    geoeffnet.text = schreibdokumentAlsText(dokument: editor.dokument())
+                    geoeffnet.document = editor.dokument()
+                    geoeffnet.text = composeDocumentToText(document: editor.dokument())
                 }
                 gesichert = geoeffnet
                 inhalt = geoeffnet
-                versandUnklarSeit = entwurf.versandUnklarSeit
-                attachments = entwurf.anhaenge.filter { !$0.inline }
+                versandUnklarSeit = entwurf.sendingUnclearSince
+                attachments = entwurf.attachments.filter { !$0.inline }
                 fortgesetzt = true
             }
-            if inhalt?.mitSignatur == true, let kontoId = inhalt?.kontoId {
+            if inhalt?.withSignature == true, let kontoId = inhalt?.accountId {
                 // Nur für die Vorschau: Fehlt sie, geht die Mail trotzdem.
                 htmlSignatur = try? await kern.signatur(kontoId: kontoId)
             }
@@ -126,7 +126,7 @@ final class SchreibenModell {
     }
 
     /// Eine Änderung im Formular; gesichert wird nach einer Pause im Tippen.
-    func aendern(_ aenderung: (inout Entwurfsinhalt) -> Void) {
+    func aendern(_ aenderung: (inout DraftContent) -> Void) {
         guard let alt = inhalt else { return }
         var neu = alt
         aenderung(&neu)
@@ -151,13 +151,13 @@ final class SchreibenModell {
     func schreibweiseWechseln(formatiert neu: Bool) {
         guard var stand = inhalt, neu != formatiert else { return }
         if neu {
-            let dokument = schreibdokumentAusText(text: stand.text)
-            stand.dokument = dokument
+            let dokument = composeDocumentFromText(text: stand.text)
+            stand.document = dokument
             editor.laden(dokument, bilder: [:])
         } else {
             let dokument = editor.dokument()
-            stand.text = schreibdokumentAlsText(dokument: dokument)
-            stand.dokument = nil
+            stand.text = composeDocumentToText(document: dokument)
+            stand.document = nil
         }
         inhalt = stand
         sichernSpaeter()
@@ -165,15 +165,15 @@ final class SchreibenModell {
 
     /// Die HTML-Signatur für diese Mail an oder aus.
     func signaturMitsenden(_ an: Bool) {
-        aendern { $0.mitSignatur = an }
+        aendern { $0.withSignature = an }
     }
 
     /// Holt den Stand des Editors ins Formular: Dokument und Textfassung.
     private func editorUebernehmen() {
-        guard var stand = inhalt, stand.dokument != nil else { return }
+        guard var stand = inhalt, stand.document != nil else { return }
         let dokument = editor.dokument()
-        stand.dokument = dokument
-        stand.text = schreibdokumentAlsText(dokument: dokument)
+        stand.document = dokument
+        stand.text = composeDocumentToText(document: dokument)
         inhalt = stand
     }
 
@@ -191,7 +191,7 @@ final class SchreibenModell {
         editorUebernehmen()
         guard let inhalt, !laeuft else { return }
         // Eine Weiterleitung trägt die alte Nachricht und darf ohne eigenen Text gehen.
-        if inhalt.art != .weiterleiten, ohneEigenenText(inhalt.art, inhalt.text) {
+        if inhalt.kind != .forward, ohneEigenenText(inhalt.kind, inhalt.text) {
             meldung = "Die Nachricht ist leer."
             return
         }
@@ -205,7 +205,7 @@ final class SchreibenModell {
             try await quelle.kern().entwurfSenden(entwurfId: entwurfId)
             ergebnis = "Gesendet."
             fertig = true
-        } catch Fehler.VersandUnklar(let seit) {
+        } catch CoreError.SendingUnclear(let seit) {
             versandUnklarSeit = seit
         } catch {
             // Die Maske bleibt offen: Wer sie bei einer Ablehnung schliesst, verliert den Text.
@@ -239,7 +239,7 @@ final class SchreibenModell {
                 try await kern.entwurfVerwerfen(entwurfId: entwurfId)
                 // Die Serverkopie gleich mitnehmen, sonst läge sie bis zum
                 // nächsten Abgleich noch in „Entwürfe“. Ohne Netz: später.
-                if let kontoId = inhalt?.kontoId {
+                if let kontoId = inhalt?.accountId {
                     Task.detached { try? await kern.entwuerfeAbgleichen(kontoId: kontoId) }
                 }
             }
@@ -330,17 +330,17 @@ final class SchreibenModell {
 
     /// A file from the Files app lies outside the app: it may be read only
     /// while access is granted.
-    private static func readFile(_ url: URL) throws -> Datei {
+    private static func readFile(_ url: URL) throws -> DraftFile {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let content = try Data(contentsOf: url, options: .mappedIfSafe)
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-        return Datei(dateiname: url.lastPathComponent, medientyp: type, inhalt: content)
+        return DraftFile(fileName: url.lastPathComponent, mediaType: type, content: content)
     }
 
     /// Geändert und nicht unberührt leer. Jedes Kopffeld zählt, auch ein
     /// Betreff allein; die Signatur allein zählt nicht.
-    private func lohnt(_ inhalt: Entwurfsinhalt, auchLeer: Bool) -> Bool {
+    private func lohnt(_ inhalt: DraftContent, auchLeer: Bool) -> Bool {
         let unberuehrt = gesichert == nil && ohneInhalt(inhalt)
         return inhalt != gesichert && (auchLeer || !unberuehrt)
     }

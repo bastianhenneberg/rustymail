@@ -23,7 +23,7 @@ final class SummaryModel {
     private let ordnerId: String
     private let threadId: String
     private(set) var state = Phase.unavailable
-    private var source: Assistentquelle = .aus
+    private var source: AssistantSource = .off
 
     init(quelle: any KernQuelle, ordnerId: String, threadId: String) {
         self.quelle = quelle
@@ -47,12 +47,12 @@ final class SummaryModel {
             state = .idle
             while true {
                 let situation = try await kern.assistentLage(ordnerId: ordnerId, threadId: threadId)
-                switch situation.zusammenfassung {
-                case let .zusammenfassung(text)?:
+                switch situation.summary {
+                case let .summary(text)?:
                     state = .done(text: text, origin: origin(source) ?? "")
-                case let .fehler(meldung)?:
+                case let .coreError(meldung)?:
                     state = .failed(meldung, settings: false)
-                case .laeuft?:
+                case .running?:
                     state = runningState
                     try await Task.sleep(for: .seconds(1))
                     continue
@@ -79,8 +79,8 @@ final class SummaryModel {
         do {
             let text = try await quelle.kern().assistentZusammenfassen(ordnerId: ordnerId, threadId: threadId)
             state = .done(text: text, origin: origin(source) ?? "")
-        } catch let error as Assistentfehler {
-            if case .KeineEinwilligung = error {
+        } catch let error as AssistantError {
+            if case .NoConsent = error {
                 // The core's sentence, and what the person wants to know next.
                 state = .hint(assistantMessage(error) + " Es wurde nichts verschickt.")
             } else {

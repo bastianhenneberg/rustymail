@@ -29,7 +29,7 @@ struct Mailblatt: UIViewRepresentable {
     let blatt: Blattkennung
     let anfang: Blattmass
     let regeln: WKContentRuleList
-    let holen: (Abschottung.Anfrage) async -> Anhanginhalt?
+    let holen: (Abschottung.Anfrage) async -> AttachmentContent?
     let gemessen: (CGFloat, Int?) -> Void
     let abgestuerzt: () -> Void
     let verweis: (URL) -> Void
@@ -90,7 +90,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     private let html: String
     private let fremdeErlaubt: Bool
     private let font: GenericFamily
-    private let holen: (Abschottung.Anfrage) async -> Anhanginhalt?
+    private let holen: (Abschottung.Anfrage) async -> AttachmentContent?
     private let gemessen: (CGFloat, Int?) -> Void
     private let abgestuerzt: () -> Void
     private let verweis: (URL) -> Void
@@ -113,7 +113,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
         font: GenericFamily = .sansSerif,
         anfangshoehe: CGFloat = 1,
         mailbreite: Int? = nil,
-        holen: @escaping (Abschottung.Anfrage) async -> Anhanginhalt?,
+        holen: @escaping (Abschottung.Anfrage) async -> AttachmentContent?,
         gemessen: @escaping (CGFloat, Int?) -> Void,
         abgestuerzt: @escaping () -> Void = {},
         verweis: @escaping (URL) -> Void
@@ -217,10 +217,10 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
             }
             let antwort = HTTPURLResponse(
                 url: adresse, statusCode: 200, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": bild.medientyp, "Content-Length": String(bild.inhalt.count)]
+                headerFields: ["Content-Type": bild.mediaType, "Content-Length": String(bild.content.count)]
             )
             if let antwort { urlSchemeTask.didReceive(antwort) }
-            urlSchemeTask.didReceive(bild.inhalt)
+            urlSchemeTask.didReceive(bild.content)
             urlSchemeTask.didFinish()
         }
     }

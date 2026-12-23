@@ -8,17 +8,17 @@ import Testing
 struct NachholenTests {
     let attrappe = Attrappe()
 
-    private func mails(_ nummern: ClosedRange<Int>) -> [ThreadZeile] {
+    private func mails(_ nummern: ClosedRange<Int>) -> [ThreadSummary] {
         nummern.map { zeile("\($0)", am: Int64(100_000 - $0)) }
     }
 
     /// `hier` Mails auf dem Gerät, dahinter die Schübe beim Server.
-    private func eingerichtet(hier: Int, schuebe: [[ThreadZeile]]) async -> PostfachModell {
+    private func eingerichtet(hier: Int, schuebe: [[ThreadSummary]]) async -> PostfachModell {
         let bestand = mails(1...hier)
         await attrappe.aendern {
             $0.kontenListe = [konto("k")]
             $0.ordnerJeKonto["k"] = [
-                ordner("k/INBOX", .eingang, "Posteingang"), ordner("k/Sent", .gesendet, "Gesendet"), ordner("k/Drafts", .entwuerfe, "Entwürfe"),
+                ordner("k/INBOX", .inbox, "Posteingang"), ordner("k/Sent", .sent, "Gesendet"), ordner("k/Drafts", .drafts, "Entwürfe"),
             ]
             $0.zeilenJeOrdner["k/INBOX"] = bestand
             $0.zeilenJeOrdner["k/Sent"] = bestand
@@ -26,7 +26,7 @@ struct NachholenTests {
             $0.seitenweise = true
             $0.schuebe = schuebe
         }
-        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.label })
         await modell.laden()
         await modell.vorladenAbwarten()
         return modell
@@ -72,7 +72,7 @@ struct NachholenTests {
 
     @Test func offlineWartetBisDerServerWiederDaIst() async {
         let modell = await eingerichtet(hier: 10, schuebe: [mails(11...20)])
-        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .NichtErreichbar(grund: "kein Netz") }
+        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .Unreachable(reason: "kein Netz") }
         await modell.mehr()
         #expect(modell.listenende == .offline)
         #expect(modell.meldung == nil, "Ruhig, keine Leiste")
@@ -80,9 +80,9 @@ struct NachholenTests {
         #expect(await nachgeholt() == 1, "Nicht von allein noch einmal")
 
         await attrappe.aendern { $0.fehler = [:] }
-        await modell.verarbeiten(.abgleichFertig(kontoId: "k", ordnerId: "k/Sent", neue: 0, geaendert: false))
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/Sent", newOnes: 0, changed: false))
         #expect(modell.listenende == .offline, "Ein anderer Ordner sagt nichts")
-        await modell.verarbeiten(.abgleichFertig(kontoId: "k", ordnerId: "k/INBOX", neue: 0, geaendert: false))
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 0, changed: false))
         #expect(modell.listenende == .laedt)
         await modell.mehr()
         #expect(kennungen(modell) == nummern(1...20))
@@ -90,7 +90,7 @@ struct NachholenTests {
 
     @Test func einFehlerBleibtStehenBisJemandEsErneutVersucht() async {
         let modell = await eingerichtet(hier: 10, schuebe: [mails(11...20)])
-        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .Unerwartet(grund: "NO") }
+        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .Unexpected(reason: "NO") }
         await modell.mehr()
         #expect(modell.listenende == .fehler("Der Server antwortet unerwartet: NO"))
         #expect(modell.meldung == nil)
@@ -115,16 +115,16 @@ struct NachholenTests {
     @Test func gefiltertOderAndersSortiertHoltNurDerKnopf() async {
         let modell = await eingerichtet(hier: 10, schuebe: [mails(11...20)])
         #expect(modell.nachholhinweis == nil)
-        await modell.filtern(.ungelesen)
+        await modell.filtern(.unread)
         await modell.mehr()
         #expect(modell.nachholhinweis == .knopf)
-        await modell.filtern(.alle)
-        await modell.sortieren(.aeltesteZuerst)
+        await modell.filtern(.all)
+        await modell.sortieren(.oldestFirst)
         await modell.mehr()
         #expect(await nachgeholt() == 0)
         #expect(modell.listenende == nil)
         #expect(modell.nachholhinweis == .knopf)
-        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .NichtErreichbar(grund: "kein Netz") }
+        await attrappe.aendern { $0.fehler["aeltereNachholen"] = .Unreachable(reason: "kein Netz") }
         await modell.aeltereHolen()
         #expect(modell.nachholhinweis == .offline)
         await attrappe.aendern { $0.fehler = [:] }
@@ -136,9 +136,9 @@ struct NachholenTests {
     /// Noch steht die alte, kurze Liste da; ihr Ende sagt nichts über die neue.
     @Test func zwischenWahlUndNeuerListeWirdNichtGeholt() async {
         let modell = await eingerichtet(hier: 10, schuebe: [mails(11...20)])
-        await modell.filtern(.ungelesen)
+        await modell.filtern(.unread)
         await attrappe.aendern { $0.listeAnhalten = true }
-        let liest = Task { await modell.filtern(.alle) }
+        let liest = Task { await modell.filtern(.all) }
         while await !attrappe.haelt { await Task.yield() }
         #expect(modell.listenende == nil)
         await modell.mehr()
@@ -154,7 +154,7 @@ struct NachholenTests {
         await attrappe.aendern { $0.nachholenAnhalten = true }
         let holt = Task { await modell.mehr() }
         while await !attrappe.haeltNachholen { await Task.yield() }
-        await modell.sortieren(.aeltesteZuerst)
+        await modell.sortieren(.oldestFirst)
         #expect(kennungen(modell) == nummern(1...10).reversed())
         await attrappe.weiterholen()
         await holt.value
@@ -182,7 +182,7 @@ struct NachholenTests {
         let haengt = Task { await modell.mehr() }
         while await !attrappe.haelt { await Task.yield() }
         await attrappe.aendern { $0.markenart = "b" }
-        await modell.verarbeiten(.abgleichFertig(kontoId: "k", ordnerId: "k/INBOX", neue: 1, geaendert: true))
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 1, changed: true))
         #expect(modell.weitereMarke == "50b")
         await modell.mehr()
         #expect(kennungen(modell) == nummern(1...100))
@@ -198,7 +198,7 @@ struct NachholenTests {
         await modell.mehr()
         await attrappe.aendern { $0.listeAnhalten = true }
         let liest = Task {
-            await modell.verarbeiten(.abgleichFertig(kontoId: "k", ordnerId: "k/INBOX", neue: 1, geaendert: true))
+            await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 1, changed: true))
         }
         while await !attrappe.haelt { await Task.yield() }
         await modell.mehr()

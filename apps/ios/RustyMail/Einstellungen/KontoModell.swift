@@ -19,10 +19,10 @@ final class KontoModell {
     var formatiert = true
     /// Which signature applies, plain text or formatted — as on Android. The
     /// other one stays stored.
-    var signatureKind: Signaturart = .text
+    var signatureKind: SignatureKind = .text
     /// The plain-text signature, edited in a simple field.
     var plainSignature = ""
-    private var loadedKind: Signaturart = .text
+    private var loadedKind: SignatureKind = .text
     private var loadedPlain = ""
     /// Was beim letzten Laden oder Einsetzen der Signatur bekannt wurde.
     private(set) var signaturHinweise: [String] = []
@@ -39,7 +39,7 @@ final class KontoModell {
 
     let kontoId: String
     private let quelle: any KernQuelle
-    private var anmeldeart: Anmeldeart = .passwort
+    private var anmeldeart: AuthMethod = .password
     private var formatiertGeladen = true
 
     init(quelle: any KernQuelle, kontoId: String) {
@@ -52,12 +52,12 @@ final class KontoModell {
         guard formular == nil else { return }
         do {
             let einstellungen = try await quelle.kern().kontoEinstellungen(kontoId: kontoId)
-            anmeldeart = einstellungen.verbindung.anmeldeart
+            anmeldeart = einstellungen.connection.authMethod
             formular = RustyMail.formular(aus: einstellungen)
-            beschriftung = einstellungen.beschriftung
-            browseranmeldung = einstellungen.verbindung.anbieter != nil
+            beschriftung = einstellungen.label
+            browseranmeldung = einstellungen.connection.provider != nil
             let kern = try await quelle.kern()
-            signaturZeigen(try await kern.signatur(kontoId: kontoId), klartext: einstellungen.signatur)
+            signaturZeigen(try await kern.signatur(kontoId: kontoId), klartext: einstellungen.signature)
             formatiert = try await kern.schreibweise(kontoId: kontoId)
             formatiertGeladen = formatiert
         } catch {
@@ -74,7 +74,7 @@ final class KontoModell {
 
     func speichern() async {
         guard let formular, !laeuft else { return }
-        let aenderung: Kontoaenderung
+        let aenderung: AccountChange
         do {
             aenderung = try RustyMail.aenderung(aus: formular, beschriftung: beschriftung, anmeldeart: anmeldeart)
         } catch {
@@ -150,20 +150,20 @@ final class KontoModell {
         }
     }
 
-    private func signaturZeigen(_ signatur: Signatur, klartext: String?) {
-        let bilder = Dictionary(signatur.bilder.map { ($0.contentId, $0.inhalt) }, uniquingKeysWith: { erstes, _ in erstes })
-        let dokument: Schreibdokument
-        if signatur.art == .html, let html = signatur.html, !html.isEmpty {
-            dokument = schreibdokumentAusHtml(html: html)
+    private func signaturZeigen(_ signatur: Signature, klartext: String?) {
+        let bilder = Dictionary(signatur.images.map { ($0.contentId, $0.content) }, uniquingKeysWith: { erstes, _ in erstes })
+        let dokument: ComposeDocument
+        if signatur.kind == .html, let html = signatur.html, !html.isEmpty {
+            dokument = composeDocumentFromHtml(html: html)
         } else {
-            dokument = schreibdokumentAusText(text: signatur.text ?? klartext ?? "")
+            dokument = composeDocumentFromText(text: signatur.text ?? klartext ?? "")
         }
         signaturEditor.laden(dokument, bilder: bilder)
-        signaturHinweise = signatur.hinweise
-        fremdeBilder = signatur.fremdeBilder
+        signaturHinweise = signatur.hints
+        fremdeBilder = signatur.remoteImages
         signaturGeaendert = false
-        signatureKind = signatur.art
-        loadedKind = signatur.art
+        signatureKind = signatur.kind
+        loadedKind = signatur.kind
         plainSignature = signatur.text ?? klartext ?? ""
         loadedPlain = plainSignature
     }

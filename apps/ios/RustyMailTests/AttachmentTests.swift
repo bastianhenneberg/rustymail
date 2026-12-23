@@ -10,10 +10,10 @@ struct AttachmentTests {
 
     private func newMail() async -> SchreibenModell {
         await attrappe.aendern {
-            $0.vorlage = Schreibvorlage(kontoId: "k", art: .neu, entwurfId: "e1", signatur: nil, htmlSignatur: false, formatiert: false, bezugNachrichtId: nil,
-                                        an: [], kopie: [], betreff: "", zitat: nil, anhaenge: [])
+            $0.vorlage = ComposeTemplate(accountId: "k", kind: .new, draftId: "e1", signature: nil, htmlSignature: false, formatted: false, referenceLocalId: nil,
+                                        to: [], cc: [], subject: "", quote: nil, attachments: [])
         }
-        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .neu, bezugNachrichtId: nil))
+        let modell = SchreibenModell(quelle: FesteQuelle(attrappe: attrappe), auftrag: .vorlage(kontoId: "k", art: .new, bezugNachrichtId: nil))
         await modell.laden()
         return modell
     }
@@ -32,21 +32,21 @@ struct AttachmentTests {
         await modell.attach([try file("rechnung.pdf", "%PDF")])
         #expect(await attrappe.aufrufe.suffix(2) == ["entwurfSpeichern", "entwurfAnhaengen"])
         let sent = await attrappe.attached
-        #expect(sent.first?.first?.dateiname == "rechnung.pdf")
-        #expect(sent.first?.first?.medientyp == "application/pdf")
-        #expect(modell.attachments.map(\.dateiname) == ["rechnung.pdf"])
+        #expect(sent.first?.first?.fileName == "rechnung.pdf")
+        #expect(sent.first?.first?.mediaType == "application/pdf")
+        #expect(modell.attachments.map(\.fileName) == ["rechnung.pdf"])
     }
 
     @Test func removingTakesItOff() async throws {
         let modell = await newMail()
         await modell.attach([try file("a.txt", "a"), try file("b.txt", "b")])
         await modell.removeAttachment(modell.attachments[0].id)
-        #expect(modell.attachments.map(\.dateiname) == ["b.txt"])
+        #expect(modell.attachments.map(\.fileName) == ["b.txt"])
     }
 
     /// Over the limit the core refuses; the mask says so and keeps what it had.
     @Test func aRefusalIsShown() async throws {
-        await attrappe.aendern { $0.fehler["entwurfAnhaengen"] = .Eingabe(grund: "Zu gross.") }
+        await attrappe.aendern { $0.fehler["entwurfAnhaengen"] = .InvalidInput(reason: "Zu gross.") }
         let modell = await newMail()
         await modell.attach([try file("gross.bin", "x")])
         #expect(modell.attachments.isEmpty)
@@ -61,7 +61,7 @@ struct AttachmentTests {
     }
 
     @Test func anOpenedAttachmentLandsInAFileOfItsOwn() throws {
-        let url = try AttachmentFile.write(Anhanginhalt(dateiname: "../x.pdf", medientyp: "application/pdf", inhalt: Data("%PDF".utf8)))
+        let url = try AttachmentFile.write(AttachmentContent(fileName: "../x.pdf", mediaType: "application/pdf", content: Data("%PDF".utf8)))
         #expect(url.lastPathComponent == "x.pdf")
         #expect(try Data(contentsOf: url) == Data("%PDF".utf8))
     }

@@ -40,7 +40,7 @@ enum TimelineEntry: Identifiable {
 /// order — the first message and the two before an open one stay visible, in
 /// either direction — and only then turned round.
 func timeline(
-    _ messages: [NachrichtAnsicht],
+    _ messages: [MessageInfo],
     _ stapel: Stapel,
     order: TimeOrder,
     calendar: Calendar = .current
@@ -53,15 +53,15 @@ func timeline(
             if position == bundled.lowerBound {
                 chronological.append((
                     .buendel(bundled.count),
-                    messages[bundled.lowerBound].gesendetAm,
-                    messages[bundled.upperBound - 1].gesendetAm
+                    messages[bundled.lowerBound].sentAt,
+                    messages[bundled.upperBound - 1].sentAt
                 ))
             }
             continue
         }
         let reply = bezug(messages, position)
         let entry: Eintrag = stapel.offen.contains(message.id) ? .offen(message, bezug: reply) : .zu(message, bezug: reply)
-        chronological.append((entry, message.gesendetAm, message.gesendetAm))
+        chronological.append((entry, message.sentAt, message.sentAt))
     }
     let shown = order == .oldestFirst ? chronological : chronological.reversed()
 
@@ -86,8 +86,8 @@ func timeline(
 /// Where the view scrolls on opening: the first unread message, otherwise the
 /// newest — where reading goes on. With its day row right above it, to that
 /// one, so the date is in view.
-func scrollTarget(_ messages: [NachrichtAnsicht], _ entries: [TimelineEntry]) -> String? {
-    guard let target = messages.first(where: \.ungelesen) ?? messages.last,
+func scrollTarget(_ messages: [MessageInfo], _ entries: [TimelineEntry]) -> String? {
+    guard let target = messages.first(where: \.unread) ?? messages.last,
           let position = entries.firstIndex(where: { $0.id == target.id })
     else { return nil }
     if position > 0, case .day = entries[position - 1] { return entries[position - 1].id }

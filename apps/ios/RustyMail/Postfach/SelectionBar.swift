@@ -20,9 +20,9 @@ func selectionTitle(_ count: Int) -> String {
 /// Nothing chosen: all of it greyed out.
 struct SelectionBar: View {
     let count: Int
-    let targets: [OrdnerAnsicht]
+    let targets: [FolderInfo]
     /// “Als Spam” only when the account has such a folder.
-    let spam: OrdnerAnsicht?
+    let spam: FolderInfo?
     /// Decides between “gelesen” and “ungelesen”, “Markieren” and “Markierung entfernen”.
     let anyUnread: Bool
     let anyUnflagged: Bool
@@ -36,7 +36,7 @@ struct SelectionBar: View {
             Spacer()
             Menu("Verschieben", systemImage: "folder") {
                 ForEach(targets, id: \.id) { target in
-                    Button(target.beschriftung) { act(.move(target.id)) }
+                    Button(target.label) { act(.move(target.id)) }
                 }
             }
             .accessibilityIdentifier("auswahlVerschieben")

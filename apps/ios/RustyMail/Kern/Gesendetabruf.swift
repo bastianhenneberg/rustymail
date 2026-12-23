@@ -14,9 +14,9 @@ final class Gesendetabruf {
         self.quelle = quelle
     }
 
-    func hoeren(_ strom: AsyncStream<Ereignis>) async {
+    func hoeren(_ strom: AsyncStream<Event>) async {
         for await ereignis in strom {
-            guard case let .abgleichFertig(kontoId, _, _, _) = ereignis, !erledigt.contains(kontoId) else { continue }
+            guard case let .syncFinished(kontoId, _, _, _) = ereignis, !erledigt.contains(kontoId) else { continue }
             if await holen(kontoId) { erledigt.insert(kontoId) }
         }
     }

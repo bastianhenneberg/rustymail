@@ -23,7 +23,7 @@ final class Mailbilder {
     }
 
     /// What the core says about each message's remote images.
-    private(set) var states: [String: Bilderstand] = [:]
+    private(set) var states: [String: RemoteContentState] = [:]
 
     func erlauben(_ nachrichtId: String) {
         erlaubt.insert(nachrichtId)
@@ -31,7 +31,7 @@ final class Mailbilder {
 
     /// Whether this message may load remote images now.
     func allowed(_ messageId: String) -> Bool {
-        erlaubt.contains(messageId) || states[messageId]?.freigabe == .sofort
+        erlaubt.contains(messageId) || states[messageId]?.permission == .allowed
     }
 
     /// Asks the core again, for these messages. A failure leaves the images
@@ -40,7 +40,7 @@ final class Mailbilder {
         guard !messageIds.isEmpty,
               let fresh = try? await quelle.kern().bilderstand(nachrichtIds: messageIds)
         else { return }
-        for state in fresh { states[state.nachrichtId] = state }
+        for state in fresh { states[state.localId] = state }
     }
 
     /// “Immer von … laden”: this sender from now on, on every account of the device.
@@ -53,15 +53,15 @@ final class Mailbilder {
     /// images have been fetched already; the next mail asks again.
     func revoke(_ sender: String) async throws {
         try await quelle.kern().bilderfreigabeEntfernen(absender: sender)
-        for state in states.values where state.absender == sender && state.freigabe == .sofort {
-            erlaubt.insert(state.nachrichtId)
+        for state in states.values where state.sender == sender && state.permission == .allowed {
+            erlaubt.insert(state.localId)
         }
         await refresh(Array(states.keys))
     }
 
     /// Für die WebView einer Nachricht. Ein Fehler des Kerns heisst „gibt es
     /// nicht“; fremde Bilder nur nach Zustimmung — ihr Abruf ist eine Lesebestätigung.
-    func holen(_ nachrichtId: String, _ anfrage: Abschottung.Anfrage) async -> Anhanginhalt? {
+    func holen(_ nachrichtId: String, _ anfrage: Abschottung.Anfrage) async -> AttachmentContent? {
         switch anfrage {
         case let .inline(kennung):
             return Abschottung.nurBild(try? await quelle.kern().inlineBild(nachrichtId: nachrichtId, contentId: kennung))

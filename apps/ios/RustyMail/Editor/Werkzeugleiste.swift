@@ -109,17 +109,17 @@ final class Werkzeugleiste: UIInputView {
             knopf("zitat", "text.quote", "Zitat") { s.zitat() },
             trenner(),
             menueknopf("groesse", "textformat.size.larger", "Schriftgröße", UIMenu(children: [
-                UIAction(title: "Klein") { _ in s.groesse(.klein) },
+                UIAction(title: "Klein") { _ in s.groesse(.small) },
                 UIAction(title: "Normal") { _ in s.groesse(.normal) },
-                UIAction(title: "Groß") { _ in s.groesse(.gross) },
+                UIAction(title: "Groß") { _ in s.groesse(.large) },
             ])),
             menueknopf("farbe", "paintpalette", "Textfarbe", UIMenu(children: Self.farben.map { name, wert in
                 UIAction(title: name, image: Self.farbfleck(wert)) { _ in s.farbe(wert) }
             } + [UIAction(title: "Ohne Farbe", image: UIImage(systemName: "circle.slash")) { _ in s.farbe(nil) }])),
             menueknopf("ausrichtung", "text.aligncenter", "Ausrichtung", UIMenu(children: [
-                UIAction(title: "Links", image: UIImage(systemName: "text.alignleft")) { _ in s.ausrichtung(.links) },
-                UIAction(title: "Mitte", image: UIImage(systemName: "text.aligncenter")) { _ in s.ausrichtung(.mitte) },
-                UIAction(title: "Rechts", image: UIImage(systemName: "text.alignright")) { _ in s.ausrichtung(.rechts) },
+                UIAction(title: "Links", image: UIImage(systemName: "text.alignleft")) { _ in s.ausrichtung(.left) },
+                UIAction(title: "Mitte", image: UIImage(systemName: "text.aligncenter")) { _ in s.ausrichtung(.center) },
+                UIAction(title: "Rechts", image: UIImage(systemName: "text.alignright")) { _ in s.ausrichtung(.right) },
             ])),
             knopf("verweis", "link", "Link") { s.verweisFragen() },
             menueknopf("bild", "photo", "Bild einfügen", UIMenu(children: [

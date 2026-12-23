@@ -10,20 +10,20 @@ struct ImageBar: View {
     @State private var failure: String?
     @Environment(\.farben) private var farben
 
-    private var state: Bilderstand? { bilder.states[messageId] }
-    private var sender: String { state?.absender ?? "" }
+    private var state: RemoteContentState? { bilder.states[messageId] }
+    private var sender: String { state?.sender ?? "" }
 
     var body: some View {
         if !bilder.allowed(messageId) {
             bar(blockedText) {
                 Button("Bilder laden") { bilder.erlauben(messageId) }
                     .accessibilityIdentifier("bilderLaden")
-                if state?.freigabe == .keine, !sender.isEmpty {
+                if state?.permission == .notAllowed, !sender.isEmpty {
                     Button("Immer von \(sender) laden") { act { try await bilder.approve(sender) } }
                         .accessibilityIdentifier("bilderImmer")
                 }
             }
-        } else if state?.freigabe == .sofort, !bilder.erlaubt.contains(messageId) {
+        } else if state?.permission == .allowed, !bilder.erlaubt.contains(messageId) {
             bar("Bilder von \(sender) laden automatisch.") {
                 Button("Nicht mehr automatisch laden") { act { try await bilder.revoke(sender) } }
                     .accessibilityIdentifier("bilderNichtMehr")
@@ -33,7 +33,7 @@ struct ImageBar: View {
 
     private var blockedText: String {
         if let failure { return failure }
-        if state?.freigabe == .nichtBestaetigt {
+        if state?.permission == .unverified {
             return "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt \(sender), aber dein Mailserver konnte das nicht bestätigen."
         }
         return "Bilder gesperrt: Sie verraten dem Absender, wann du liest."

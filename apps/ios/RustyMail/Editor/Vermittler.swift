@@ -68,7 +68,7 @@ final class Vermittler: NSObject, UITextViewDelegate, NSTextStorageDelegate, NST
             let s = speicher.string as NSString
             let absatz = Abbildung.absaetze(s, in: NSRange(location: min(stelle, s.length), length: 0))[0]
             let ganz = Abbildung.mitZeilenende(absatz, s.length)
-            let form = Abbildung.blockform(speicher, max(stelle - 1, 0)).mit(art: .absatz)
+            let form = Abbildung.blockform(speicher, max(stelle - 1, 0)).mit(art: .paragraph)
             if ganz.length > 0 {
                 speicher.addAttribute(.rmBlock, value: form, range: ganz)
                 Abbildung.darstellen(speicher, ganz)

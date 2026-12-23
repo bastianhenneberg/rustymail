@@ -26,7 +26,7 @@ struct EinrichtenBildschirm: View {
                         .accessibilityIdentifier("imBrowser")
                     } else {
                         HStack {
-                            ForEach([Anbieter.google, .microsoft], id: \.self) { anbieter in
+                            ForEach([Provider.google, .microsoft], id: \.self) { anbieter in
                                 Button("Mit \(name(anbieter))") {
                                     Task { await modell.mitAnbieter(anbieter, browser: anmeldeseiteZeigen) }
                                 }
@@ -48,8 +48,8 @@ struct EinrichtenBildschirm: View {
 
                 Section("Konto") {
                     Picker("Protokoll", selection: Binding(get: { modell.formular.protokoll }, set: { modell.protokollWaehlen($0) })) {
-                        Text("IMAP").tag(Protokoll.imap)
-                        Text("JMAP").tag(Protokoll.jmap)
+                        Text("IMAP").tag(MailProtocol.imap)
+                        Text("JMAP").tag(MailProtocol.jmap)
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("protokoll")
@@ -110,7 +110,7 @@ struct EinrichtenBildschirm: View {
         }
     }
 
-    private func name(_ anbieter: Anbieter) -> String {
+    private func name(_ anbieter: Provider) -> String {
         anbieter == .google ? "Google" : "Microsoft"
     }
 

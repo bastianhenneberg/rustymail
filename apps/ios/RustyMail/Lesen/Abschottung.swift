@@ -105,8 +105,8 @@ enum Abschottung {
     }
 
     /// Nur Bilder: Was der Kern sonst liefert, ist hier nicht gefragt.
-    static func nurBild(_ inhalt: Anhanginhalt?) -> Anhanginhalt? {
-        guard let inhalt, inhalt.medientyp.lowercased().hasPrefix("image/") else { return nil }
+    static func nurBild(_ inhalt: AttachmentContent?) -> AttachmentContent? {
+        guard let inhalt, inhalt.mediaType.lowercased().hasPrefix("image/") else { return nil }
         return inhalt
     }
 

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// button hands it to another app. The content comes from the core only when
 /// it is asked for (`anhang`).
 struct AttachmentList: View {
-    let attachments: [AnhangAnsicht]
+    let attachments: [AttachmentInfo]
     let quelle: any KernQuelle
     @State private var preview: URL?
     @State private var opening: String?
@@ -24,13 +24,13 @@ struct AttachmentList: View {
                         Task { await open(attachment) }
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: symbol(attachment.medientyp))
+                            Image(systemName: symbol(attachment.mediaType))
                                 .frame(width: 20)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(attachment.dateiname)
+                                Text(attachment.fileName)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.groesse), countStyle: .file))
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -44,13 +44,13 @@ struct AttachmentList: View {
                     .accessibilityIdentifier("anhang")
                     ShareLink(
                         item: AttachmentFile(id: attachment.id, quelle: quelle),
-                        preview: SharePreview(attachment.dateiname)
+                        preview: SharePreview(attachment.fileName)
                     ) {
                         Label("Teilen", systemImage: "square.and.arrow.up")
                             .labelStyle(.iconOnly)
                             .frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("\(attachment.dateiname) teilen")
+                    .accessibilityLabel("\(attachment.fileName) teilen")
                     .accessibilityIdentifier("anhangTeilen")
                 }
                 .font(.footnote)
@@ -62,7 +62,7 @@ struct AttachmentList: View {
         .quickLookPreview($preview)
     }
 
-    private func open(_ attachment: AnhangAnsicht) async {
+    private func open(_ attachment: AttachmentInfo) async {
         opening = attachment.id
         defer { opening = nil }
         do {
@@ -100,13 +100,13 @@ struct AttachmentFile: Transferable {
     /// Into a folder of its own under the app's temporary files, with the
     /// name from the mail made harmless: no folders, no hidden file. The
     /// system clears the folder; leaving it costs nothing.
-    static func write(_ content: Anhanginhalt) throws -> URL {
+    static func write(_ content: AttachmentContent) throws -> URL {
         let folder = URL.temporaryDirectory
             .appending(path: "attachments", directoryHint: .isDirectory)
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appending(path: safeFileName(content.dateiname))
-        try content.inhalt.write(to: file, options: [.atomic, .completeFileProtection])
+        let file = folder.appending(path: safeFileName(content.fileName))
+        try content.content.write(to: file, options: [.atomic, .completeFileProtection])
         return file
     }
 }

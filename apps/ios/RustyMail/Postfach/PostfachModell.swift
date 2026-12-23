@@ -12,17 +12,17 @@ import Observation
 @MainActor
 @Observable
 final class PostfachModell {
-    private(set) var konten: [KontoAnsicht] = []
+    private(set) var konten: [AccountInfo] = []
     private(set) var kontoId: String?
-    private(set) var ordner: [OrdnerAnsicht] = []
+    private(set) var ordner: [FolderInfo] = []
     private(set) var ordnerId: String?
-    private(set) var zeilen: [ThreadZeile] = []
+    private(set) var zeilen: [ThreadSummary] = []
     /// Gibt es ältere Zeilen? Dann die Marke für die nächste Seite.
     private(set) var weitereMarke: String?
     /// Gilt, bis ein Ordner gewählt wird.
-    private(set) var filter = Listenfilter.alle
+    private(set) var filter = ListFilter.all
     /// Merkt sich der Kern je Ordner.
-    private(set) var sortierung = Sortierung.neuesteZuerst
+    private(set) var sortierung = RustyMailKern.SortOrder.newestFirst
     /// Beim Server können ältere Mails liegen, die diese Liste nicht kennt.
     private(set) var aeltereBeimServer = false
     /// Ältere Mails vom Server: läuft, wartet, scheiterte.
@@ -38,11 +38,11 @@ final class PostfachModell {
     /// Etwas für die Leiste, einmal.
     var meldung: String?
 
-    var gewaehlterOrdner: OrdnerAnsicht? { ordner.first { $0.id == ordnerId } }
-    var istEntwuerfe: Bool { gewaehlterOrdner?.rolle == .entwuerfe }
-    var gewaehltesKonto: KontoAnsicht? { konten.first { $0.id == kontoId } }
+    var gewaehlterOrdner: FolderInfo? { ordner.first { $0.id == ordnerId } }
+    var istEntwuerfe: Bool { gewaehlterOrdner?.role == .drafts }
+    var gewaehltesKonto: AccountInfo? { konten.first { $0.id == kontoId } }
     /// Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen.
-    var listeInVorgabe: Bool { filter == .alle && sortierung == .neuesteZuerst }
+    var listeInVorgabe: Bool { filter == .all && sortierung == .newestFirst }
     /// Entwürfe sind eine eigene, kurze Liste ohne Filter und Sortierung.
     var listeWaehlbar: Bool { ordnerId != nil && !istEntwuerfe }
 
@@ -52,7 +52,7 @@ final class PostfachModell {
     /// Wohin eine Quittung geht — die Leiste.
     private let melden: (Quittung) -> Void
     /// Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich.
-    private let anzeigename: (OrdnerAnsicht) -> String
+    private let anzeigename: (FolderInfo) -> String
     /// Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr.
     private var listenstand = 0
     /// Welche Seite gerade geholt wird. Mit Marke: Liest ein Abgleich die Liste
@@ -72,7 +72,7 @@ final class PostfachModell {
         quelle: any KernQuelle,
         zeigen: @escaping (String, String?) -> Void = { _, _ in },
         melden: @escaping (Quittung) -> Void = { _ in },
-        anzeigename: @escaping (OrdnerAnsicht) -> String = { ordnerAnzeigename(rolle: $0.rolle, beschriftung: $0.beschriftung) }
+        anzeigename: @escaping (FolderInfo) -> String = { folderDisplayName(role: $0.role, label: $0.label) }
     ) {
         self.quelle = quelle
         self.zeigen = zeigen
@@ -102,7 +102,7 @@ final class PostfachModell {
             let ordner = try await benannteOrdner(kontoId)
             guard self.kontoId == kontoId else { return }
             self.ordner = ordner
-            if let ziel = ordner.first(where: { $0.rolle == .eingang }) ?? ordner.first {
+            if let ziel = ordner.first(where: { $0.role == .inbox }) ?? ordner.first {
                 await ordnerWaehlen(ziel.id)
             } else {
                 laedt = false
@@ -165,8 +165,8 @@ final class PostfachModell {
             // Inzwischen neu gelesen, und sie endet woanders: Angehängt fehlten dazwischen Zeilen.
             guard listenstand == stand, weitereMarke == marke else { return }
             let schon = Set(zeilen.map(\.threadId))
-            zeilen += seite.zeilen.filter { !schon.contains($0.threadId) }
-            weitereMarke = seite.weitereMarke
+            zeilen += seite.rows.filter { !schon.contains($0.threadId) }
+            weitereMarke = seite.nextCursor
             geblaettert = true
         }
     }
@@ -189,7 +189,7 @@ final class PostfachModell {
                 try await lokalLesen()
             }
             danach = zeilen.count > vorher ? .bereit : .aufKnopfdruck
-        } catch Fehler.NichtErreichbar {
+        } catch CoreError.Unreachable {
             danach = .offline
         } catch {
             danach = .gescheitert(alsMeldung(error))
@@ -200,15 +200,15 @@ final class PostfachModell {
     }
 
     /// Liest die Ereignisse des Kerns, bis der Bildschirm geht.
-    func hoeren(_ strom: AsyncStream<Ereignis>) async {
+    func hoeren(_ strom: AsyncStream<Event>) async {
         for await ereignis in strom {
             await verarbeiten(ereignis)
         }
     }
 
-    func verarbeiten(_ ereignis: Ereignis) async {
+    func verarbeiten(_ ereignis: Event) async {
         switch ereignis {
-        case let .abgleichFertig(kontoId, ordnerId, _, geaendert):
+        case let .syncFinished(kontoId, ordnerId, _, geaendert):
             // Gelungen, der Server ist also wieder da.
             if ordnerId == self.ordnerId, nachschub == .offline { nachschub = .bereit }
             guard geaendert, kontoId == self.kontoId else { return }
@@ -216,7 +216,7 @@ final class PostfachModell {
                 if ordnerId == self.ordnerId { try await lokalLesen() }
                 try await zaehlen()
             }
-        case let .zeilenGeaendert(ordnerId, neue):
+        case let .rowsChanged(ordnerId, neue):
             guard ordnerId == self.ordnerId else { return }
             guard listeInVorgabe else {
                 // Ob und wo eine Zeile hingehört, weiss dann nur der Kern.
@@ -227,21 +227,21 @@ final class PostfachModell {
             let alt = zeilen.map { nachKennung[$0.threadId] ?? $0 }
             let bekannt = Set(alt.map(\.threadId))
             zeilen = (alt + neue.filter { !bekannt.contains($0.threadId) })
-                .sorted { $0.letzteNachrichtAm > $1.letzteNachrichtAm }
-        case let .zeilenWeg(ordnerId, threadIds):
+                .sorted { $0.lastMessageAt > $1.lastMessageAt }
+        case let .rowsGone(ordnerId, threadIds):
             guard ordnerId == self.ordnerId else { return }
             let weg = Set(threadIds)
             zeilen.removeAll { weg.contains($0.threadId) }
-        case let .kontoZustand(kontoId, gesundheit):
+        case let .accountHealth(kontoId, gesundheit):
             konten = konten.map { konto in
                 guard konto.id == kontoId else { return konto }
                 var neu = konto
-                neu.gesundheit = gesundheit
+                neu.health = gesundheit
                 return neu
             }
-        case let .stoerung(text):
+        case let .failure(text):
             meldung = text
-        case .abgleichLaeuft, .neuePost:
+        case .syncRunning, .newMail:
             // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
             break
         }
@@ -251,14 +251,14 @@ final class PostfachModell {
 
     // Gerechnet und gemerkt wird im Kern (#11664); hier wird nur neu gelesen.
 
-    func filtern(_ filter: Listenfilter) async {
+    func filtern(_ filter: ListFilter) async {
         guard filter != self.filter else { return }
         self.filter = filter
         neueWahl()
         await versuchen { try await lokalLesen(vonVorn: true) }
     }
 
-    func sortieren(_ sortierung: Sortierung) async {
+    func sortieren(_ sortierung: RustyMailKern.SortOrder) async {
         guard sortierung != self.sortierung, let ordnerId else { return }
         self.sortierung = sortierung
         neueWahl()
@@ -281,8 +281,8 @@ final class PostfachModell {
     private func listeLeeren() {
         neueWahl()
         zeilen = []
-        filter = .alle
-        sortierung = .neuesteZuerst
+        filter = .all
+        sortierung = .newestFirst
         aeltereBeimServer = false
         geblaettert = false
         laedt = true
@@ -299,13 +299,13 @@ final class PostfachModell {
 
     /// The account's spam folder, which the core finds by role or name
     /// (`folder_for_role`); `nil` there and when the list already shows it.
-    var spamFolder: OrdnerAnsicht? {
+    var spamFolder: FolderInfo? {
         guard let spam = folderForRole(folders: ordner, role: .spam), spam.id != ordnerId else { return nil }
         return spam
     }
 
     func verschieben(_ threadIds: [String], nachOrdnerId: String) async {
-        let name = ordner.first { $0.id == nachOrdnerId }?.beschriftung ?? "anderswo"
+        let name = ordner.first { $0.id == nachOrdnerId }?.label ?? "anderswo"
         await umziehen(threadIds) { kern, ordnerId in
             quittung(
                 try await kern.gespraecheVerschieben(ordnerId: ordnerId, threadIds: threadIds, nachOrdnerId: nachOrdnerId),
@@ -327,7 +327,7 @@ final class PostfachModell {
     /// at once; the core and the server follow.
     func markRead(_ threadIds: [String], read: Bool) async {
         guard let ordnerId, !threadIds.isEmpty else { return }
-        change(threadIds) { $0.ungelesen = !read }
+        change(threadIds) { $0.unread = !read }
         await versuchen {
             let kern = try await quelle.kern()
             for threadId in threadIds {
@@ -339,7 +339,7 @@ final class PostfachModell {
 
     func flag(_ threadIds: [String], flagged: Bool) async {
         guard let ordnerId, !threadIds.isEmpty else { return }
-        change(threadIds) { $0.markiert = flagged }
+        change(threadIds) { $0.flagged = flagged }
         await versuchen {
             let kern = try await quelle.kern()
             for threadId in threadIds {
@@ -360,7 +360,7 @@ final class PostfachModell {
         }
     }
 
-    private func change(_ threadIds: [String], _ edit: (inout ThreadZeile) -> Void) {
+    private func change(_ threadIds: [String], _ edit: (inout ThreadSummary) -> Void) {
         let chosen = Set(threadIds)
         for position in zeilen.indices where chosen.contains(zeilen[position].threadId) {
             edit(&zeilen[position])
@@ -458,7 +458,7 @@ final class PostfachModell {
         let kern = try await quelle.kern()
         if entwuerfe {
             let zeilen = try await kern.entwuerfe(ordnerId: ordnerId)
-            uebernehmen(stand, ThreadSeite(zeilen: zeilen, weitereMarke: nil), .neuesteZuerst)
+            uebernehmen(stand, ThreadPage(rows: zeilen, nextCursor: nil), .newestFirst)
             return
         }
         while listenstand == stand {
@@ -477,12 +477,12 @@ final class PostfachModell {
     }
 
     /// Zeigt `seite` — wenn seit der Frage weder Ordner noch Filter noch Sortierung gewechselt wurden.
-    private func uebernehmen(_ stand: Int, _ seite: ThreadSeite, _ sortierung: Sortierung) {
+    private func uebernehmen(_ stand: Int, _ seite: ThreadPage, _ sortierung: RustyMailKern.SortOrder) {
         guard listenstand == stand else { return }
-        zeilen = seite.zeilen
-        weitereMarke = seite.weitereMarke
+        zeilen = seite.rows
+        weitereMarke = seite.nextCursor
         self.sortierung = sortierung
-        aeltereBeimServer = seite.aeltereBeimServer
+        aeltereBeimServer = seite.olderAtServer
         if nachschub == .wartet { nachschub = .bereit }
         gezeigterStand = stand
         laedt = false
@@ -495,15 +495,15 @@ final class PostfachModell {
         guard self.kontoId == kontoId else { return }
         ordner = ordner.map { eintrag in
             var neu = eintrag
-            neu.ungelesen = zahlen[eintrag.id] ?? eintrag.ungelesen
+            neu.unread = zahlen[eintrag.id] ?? eintrag.unread
             return neu
         }
     }
 
-    private func benannteOrdner(_ kontoId: String) async throws -> [OrdnerAnsicht] {
+    private func benannteOrdner(_ kontoId: String) async throws -> [FolderInfo] {
         try await sortiert(quelle.kern().ordner(kontoId: kontoId)).map { eintrag in
             var neu = eintrag
-            neu.beschriftung = anzeigename(eintrag)
+            neu.label = anzeigename(eintrag)
             return neu
         }
     }
@@ -519,13 +519,13 @@ final class PostfachModell {
 }
 
 /// Erst die Systemordner in fester Folge, dann die eigenen nach Namen.
-func sortiert(_ ordner: [OrdnerAnsicht]) -> [OrdnerAnsicht] {
-    let folge: [Ordnerrolle] = [.eingang, .schlummern, .entwuerfe, .gesendet, .archiv, .spam, .papierkorb, .sonstiger]
+func sortiert(_ ordner: [FolderInfo]) -> [FolderInfo] {
+    let folge: [FolderRole] = [.inbox, .snoozed, .drafts, .sent, .archive, .spam, .trash, .other]
     return ordner.sorted { links, rechts in
-        let a = folge.firstIndex(of: links.rolle) ?? folge.count
-        let b = folge.firstIndex(of: rechts.rolle) ?? folge.count
+        let a = folge.firstIndex(of: links.role) ?? folge.count
+        let b = folge.firstIndex(of: rechts.role) ?? folge.count
         if a != b { return a < b }
-        return links.beschriftung.lowercased() < rechts.beschriftung.lowercased()
+        return links.label.lowercased() < rechts.label.lowercased()
     }
 }
 
@@ -534,7 +534,7 @@ func sortiert(_ ordner: [OrdnerAnsicht]) -> [OrdnerAnsicht] {
 /// core (`parent_id`); nothing is guessed from names. `sorted` gives the order
 /// among siblings. A folder whose parent is not listed stays on level 0, and
 /// folders in a cycle (no server should send one) come last on level 0.
-func folderTree(_ sorted: [OrdnerAnsicht]) -> [(folder: OrdnerAnsicht, level: Int)] {
+func folderTree(_ sorted: [FolderInfo]) -> [(folder: FolderInfo, level: Int)] {
     let position = Dictionary(sorted.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
     var children = Array(repeating: [Int](), count: sorted.count)
     var roots: [Int] = []
@@ -545,7 +545,7 @@ func folderTree(_ sorted: [OrdnerAnsicht]) -> [(folder: OrdnerAnsicht, level: In
             roots.append(index)
         }
     }
-    var shown: [(folder: OrdnerAnsicht, level: Int)] = []
+    var shown: [(folder: FolderInfo, level: Int)] = []
     var seen = Array(repeating: false, count: sorted.count)
     var stack = roots.reversed().map { ($0, 0) }
     while let (index, level) = stack.popLast() {

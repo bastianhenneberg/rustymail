@@ -18,7 +18,7 @@ enum Route: Hashable {
 /// Womit die Schreibmaske beginnt. Sie liegt als Blatt über allem.
 enum Schreibauftrag: Hashable, Identifiable {
     /// Neu, Antwort oder Weiterleitung — vorbelegt vom Kern (`schreibvorlage`).
-    case vorlage(kontoId: String, art: Schreibart, bezugNachrichtId: String?)
+    case vorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?)
     /// Ein Entwurf zum Weiterschreiben (`entwurfOeffnen`).
     case entwurf(ordnerId: String, schluessel: String)
 

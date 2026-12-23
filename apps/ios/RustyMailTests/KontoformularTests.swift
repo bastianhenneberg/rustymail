@@ -51,34 +51,34 @@ struct KontoformularTests {
         formular.adresse = adresse
         formular.passwort = passwort
         formular.imapHost = server
-        #expect(throws: Fehler.Eingabe(grund: grund)) { try entwurf(aus: formular) }
+        #expect(throws: CoreError.InvalidInput(reason: grund)) { try entwurf(aus: formular) }
     }
 
     @Test func portMussEineZahlSein() {
         var formular = gueltig()
         formular.imapPort = "abc"
-        #expect(throws: Fehler.Eingabe(grund: "Der Port für den Posteingang ist keine Zahl zwischen 1 und 65535.")) {
+        #expect(throws: CoreError.InvalidInput(reason: "Der Port für den Posteingang ist keine Zahl zwischen 1 und 65535.")) {
             try entwurf(aus: formular)
         }
     }
 
     @Test func entwurfMitAdresseAlsBenutzer() throws {
         let entwurf = try entwurf(aus: gueltig())
-        #expect(entwurf.verbindung.benutzer == "anna@example.org")
-        #expect(entwurf.verbindung.port == 993)
-        #expect(entwurf.verbindung.smtpHost == "smtp.example.org")
-        #expect(entwurf.verbindung.smtpPort == 465)
-        #expect(entwurf.verbindung.verschluesselung == .tls)
-        #expect(entwurf.absendername == nil)
+        #expect(entwurf.connection.username == "anna@example.org")
+        #expect(entwurf.connection.port == 993)
+        #expect(entwurf.connection.smtpHost == "smtp.example.org")
+        #expect(entwurf.connection.smtpPort == 465)
+        #expect(entwurf.connection.tlsMode == .tls)
+        #expect(entwurf.senderName == nil)
     }
 
     @Test func jmapOhneSmtp() throws {
         var formular = protokollWechseln(gueltig(), zu: .jmap)
         formular.imapHost = "jmap.example.org"
         let entwurf = try entwurf(aus: formular)
-        #expect(entwurf.verbindung.port == 443)
-        #expect(entwurf.verbindung.smtpHost == nil)
-        #expect(entwurf.verbindung.smtpPort == nil)
+        #expect(entwurf.connection.port == 443)
+        #expect(entwurf.connection.smtpHost == nil)
+        #expect(entwurf.connection.smtpPort == nil)
     }
 
     @Test func protokollWechselNimmtVorgabenMit() {
@@ -100,11 +100,11 @@ struct KontoformularTests {
     }
 
     @Test func formularAusEinstellungen() throws {
-        let einstellungen = Kontoeinstellungen(
-            id: "k", beschriftung: "Arbeit", adresse: "anna@example.org", absendername: "Anna",
-            protokoll: .imap,
-            verbindung: try entwurf(aus: gueltig()).verbindung,
-            signatur: nil
+        let einstellungen = AccountSettings(
+            id: "k", label: "Arbeit", address: "anna@example.org", senderName: "Anna",
+            protocol: .imap,
+            connection: try entwurf(aus: gueltig()).connection,
+            signature: nil
         )
         let formular = formular(aus: einstellungen)
         #expect(formular.benutzer == "")
@@ -116,9 +116,9 @@ struct KontoformularTests {
     @Test func leeresPasswortLaesstDasGespeicherte() throws {
         var formular = gueltig()
         formular.passwort = ""
-        let aenderung = try aenderung(aus: formular, beschriftung: " Arbeit ", anmeldeart: .passwort)
-        #expect(aenderung.geheimnis == nil)
-        #expect(aenderung.beschriftung == "Arbeit")
+        let aenderung = try aenderung(aus: formular, beschriftung: " Arbeit ", anmeldeart: .password)
+        #expect(aenderung.secret == nil)
+        #expect(aenderung.label == "Arbeit")
     }
 
     private func gueltig() -> Kontoformular {

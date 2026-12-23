@@ -6,17 +6,17 @@ import SwiftUI
 /// zeigt stattdessen das flache Dokument des Kerns. Beide zeigen die gefaltete
 /// Fassung, und die ``Faltleiste`` sagt, was fehlt.
 struct Nachrichtenkarte: View {
-    let nachricht: NachrichtAnsicht
+    let nachricht: MessageInfo
     let bezug: String?
     /// Was davon zu sehen ist, ohne Verlauf und wiederholte Signatur.
-    let koerper: Koerper
+    let koerper: Body
     let stapel: Stapel
     let umklappen: (@escaping (inout Stapel) -> Void) -> Void
     /// `nil`: Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
     let zuklappen: (() -> Void)?
     let bilder: Mailbilder
     let sperre: Sperre
-    let schreiben: (Schreibart) -> Void
+    let schreiben: (ComposeKind) -> Void
     let verweis: (URL) -> Void
     /// The timeline line comes from above / goes on below.
     let above: Bool
@@ -48,7 +48,7 @@ struct Nachrichtenkarte: View {
             }
             .padding(.trailing, 16)
             .padding(.vertical, TimelineMetrics.top)
-            let attachments = nachricht.anhaenge.filter { !$0.inline }
+            let attachments = nachricht.attachments.filter { !$0.inline }
             if !attachments.isEmpty {
                 // Outside the header: it is a button that folds the message.
                 AttachmentList(attachments: attachments, quelle: quelle)
@@ -74,7 +74,7 @@ struct Nachrichtenkarte: View {
             }
         }
         .timelineRail(above: above, below: below)
-        .background(nachricht.vonMir ? farben.ownMessage : .clear)
+        .background(nachricht.fromMe ? farben.ownMessage : .clear)
     }
 
     private var html: String? {
@@ -96,9 +96,9 @@ struct Nachrichtenkarte: View {
 
     private var menue: some View {
         Menu {
-            Button("Antworten", systemImage: "arrowshape.turn.up.left") { schreiben(.antworten) }
-            Button("Allen antworten", systemImage: "arrowshape.turn.up.left.2") { schreiben(.allenAntworten) }
-            Button("Weiterleiten", systemImage: "arrowshape.turn.up.right") { schreiben(.weiterleiten) }
+            Button("Antworten", systemImage: "arrowshape.turn.up.left") { schreiben(.reply) }
+            Button("Allen antworten", systemImage: "arrowshape.turn.up.left.2") { schreiben(.replyAll) }
+            Button("Weiterleiten", systemImage: "arrowshape.turn.up.right") { schreiben(.forward) }
             if html != nil, case .da = sperre {
                 Divider()
                 Button(schlicht ? "Originalansicht" : "Schlichte Ansicht", systemImage: schlicht ? "doc.richtext" : "doc.plaintext") {
@@ -118,7 +118,7 @@ struct Nachrichtenkarte: View {
 
 /// Absender, Empfänger, Datum, Anhänge.
 private struct Nachrichtenkopf: View {
-    let nachricht: NachrichtAnsicht
+    let nachricht: MessageInfo
     let bezug: String?
     @Environment(\.farben) private var farben
 
@@ -126,7 +126,7 @@ private struct Nachrichtenkopf: View {
         VStack(alignment: .leading, spacing: 2) {
             Absendername(nachricht: nachricht, schrift: .headline)
             if let bezug { Bezugszeile(text: bezug) }
-            let an = nachricht.an + nachricht.kopie
+            let an = nachricht.to + nachricht.cc
             if !an.isEmpty {
                 Text("an " + an.map(name).joined(separator: ", "))
                     .font(.caption)
@@ -134,7 +134,7 @@ private struct Nachrichtenkopf: View {
                     .lineLimit(2)
             }
             // The date stands in the day row above.
-            Text(timeOfDay(nachricht.gesendetAm))
+            Text(timeOfDay(nachricht.sentAt))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -146,7 +146,7 @@ private struct Nachrichtenkopf: View {
 
 /// Eine bekannte Nachricht als Zeile: Absender, Zeit, Anfang des Textes. Antippen klappt auf.
 struct Zugeklappt: View {
-    let nachricht: NachrichtAnsicht
+    let nachricht: MessageInfo
     let bezug: String?
     let above: Bool
     let below: Bool
@@ -165,7 +165,7 @@ struct Zugeklappt: View {
             .schemaschrift(farben)
             .contentShape(Rectangle())
             .timelineRail(above: above, below: below)
-            .background(nachricht.vonMir ? farben.ownMessage : .clear)
+            .background(nachricht.fromMe ? farben.ownMessage : .clear)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Klappt die Nachricht auf")
@@ -175,18 +175,18 @@ struct Zugeklappt: View {
     private var closedText: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                if nachricht.ungelesen {
+                if nachricht.unread {
                     Circle().fill(farben.ungelesen).frame(width: 8, height: 8)
                         .accessibilityLabel("ungelesen")
                 }
-                Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.ungelesen ? .bold : .regular))
+                Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.unread ? .bold : .regular))
                 Spacer(minLength: 0)
-                Text(timeOfDay(nachricht.gesendetAm))
+                Text(timeOfDay(nachricht.sentAt))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             if let bezug { Bezugszeile(text: bezug) }
-            Text(vorschau(nachricht.koerper))
+            Text(vorschau(nachricht.body))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -218,15 +218,15 @@ struct Buendelzeile: View {
 
 /// Der Name, bei eigenen Nachrichten mit „Du“ dahinter. Ein langer Name weicht der Marke.
 private struct Absendername: View {
-    let nachricht: NachrichtAnsicht
+    let nachricht: MessageInfo
     let schrift: Font
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(name(nachricht.von))
+            Text(name(nachricht.from))
                 .font(schrift)
                 .lineLimit(1)
-            if nachricht.vonMir { DuMarke() }
+            if nachricht.fromMe { DuMarke() }
         }
     }
 }
@@ -261,7 +261,7 @@ private struct Bezugszeile: View {
 }
 
 /// Der Name, sonst die Adresse.
-func name(_ adresse: Adresse) -> String {
-    guard let name = adresse.name, !name.allSatisfy(\.isWhitespace) else { return adresse.adresse }
+func name(_ adresse: Address) -> String {
+    guard let name = adresse.name, !name.allSatisfy(\.isWhitespace) else { return adresse.address }
     return name
 }

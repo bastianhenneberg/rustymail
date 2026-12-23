@@ -6,36 +6,36 @@ import Foundation
 // formatiert jede Oberfläche selbst, der Kern liefert die Teile (`Zitat`).
 
 /// „Name <adresse>", ein Komma im Namen in Anführungszeichen.
-func adresseLesbar(_ adresse: Adresse) -> String {
-    guard let name = adresse.name, !name.trimmingCharacters(in: .whitespaces).isEmpty, name != adresse.adresse else {
-        return adresse.adresse
+func adresseLesbar(_ adresse: Address) -> String {
+    guard let name = adresse.name, !name.trimmingCharacters(in: .whitespaces).isEmpty, name != adresse.address else {
+        return adresse.address
     }
-    return name.contains(",") ? "\"\(name)\" <\(adresse.adresse)>" : "\(name) <\(adresse.adresse)>"
+    return name.contains(",") ? "\"\(name)\" <\(adresse.address)>" : "\(name) <\(adresse.address)>"
 }
 
-func adressfeld(_ adressen: [Adresse]) -> String {
+func adressfeld(_ adressen: [Address]) -> String {
     adressen.map(adresseLesbar).joined(separator: ", ")
 }
 
 /// Die Zeile über dem Zitat, bei Weiterleitungen der Kopf der weitergeleiteten Nachricht.
-func zitatEinleiten(_ art: Schreibart, _ zitat: Zitat, zone: TimeZone = .current) -> String {
+func zitatEinleiten(_ art: ComposeKind, _ zitat: Quote, zone: TimeZone = .current) -> String {
     let kopf = zitatKopf(art, zitat, zone: zone)
-    return art == .weiterleiten ? "\(kopf)\n\n\(zitat.text)" : "\(kopf)\n\(zitat.text)"
+    return art == .forward ? "\(kopf)\n\n\(zitat.text)" : "\(kopf)\n\(zitat.text)"
 }
 
 /// Nur die Einleitung, ohne das Original — für `zitat_dokument`, das das
 /// Original formatiert dahinter setzt.
-func zitatKopf(_ art: Schreibart, _ zitat: Zitat, zone: TimeZone = .current) -> String {
-    let datum = zitatZeit(zitat.gesendetAm, zone: zone)
-    guard art == .weiterleiten else {
-        return "Am \(datum) schrieb \(adresseLesbar(zitat.von)):"
+func zitatKopf(_ art: ComposeKind, _ zitat: Quote, zone: TimeZone = .current) -> String {
+    let datum = zitatZeit(zitat.sentAt, zone: zone)
+    guard art == .forward else {
+        return "Am \(datum) schrieb \(adresseLesbar(zitat.from)):"
     }
     var kopf = "---------- Weitergeleitete Nachricht ----------\n"
-    kopf += "Von: \(adresseLesbar(zitat.von))\n"
+    kopf += "Von: \(adresseLesbar(zitat.from))\n"
     kopf += "Datum: \(datum)\n"
-    kopf += "Betreff: \(zitat.betreff)\n"
-    kopf += "An: \(adressfeld(zitat.an))"
-    if !zitat.kopie.isEmpty { kopf += "\nKopie: \(adressfeld(zitat.kopie))" }
+    kopf += "Betreff: \(zitat.subject)\n"
+    kopf += "An: \(adressfeld(zitat.to))"
+    if !zitat.cc.isEmpty { kopf += "\nKopie: \(adressfeld(zitat.cc))" }
     return kopf
 }
 
@@ -46,14 +46,14 @@ func vorbelegung(signatur: String?, zitat: String?) -> String {
 }
 
 /// Nichts geschrieben. In einer neuen Mail zählt die Signatur allein nicht.
-func ohneEigenenText(_ art: Schreibart, _ text: String) -> Bool {
+func ohneEigenenText(_ art: ComposeKind, _ text: String) -> Bool {
     let rein = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    return rein.isEmpty || (art == .neu && rein.hasPrefix("-- \n"))
+    return rein.isEmpty || (art == .new && rein.hasPrefix("-- \n"))
 }
 
 /// Nichts eingetragen: kein Kopffeld und kein eigener Text. Ein Betreff allein ist Inhalt.
-func ohneInhalt(_ inhalt: Entwurfsinhalt) -> Bool {
-    [inhalt.an, inhalt.kopie, inhalt.blindkopie, inhalt.betreff]
+func ohneInhalt(_ inhalt: DraftContent) -> Bool {
+    [inhalt.to, inhalt.cc, inhalt.bcc, inhalt.subject]
         .allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        && ohneEigenenText(inhalt.art, inhalt.text)
+        && ohneEigenenText(inhalt.kind, inhalt.text)
 }

@@ -8,7 +8,7 @@
 @MainActor
 final class Wache {
     private let quelle: any KernQuelle
-    private var laufende: [String: any BeobachtungProtocol] = [:]
+    private var laufende: [String: any WatchProtocol] = [:]
     private var vorn = false
     /// Der gezeigte Ordner je Konto: Er wird im kurzen Takt nachgefragt.
     private var gezeigt: [String: String] = [:]
@@ -25,8 +25,8 @@ final class Wache {
             wache.vorn = true
             await wache.starten()
             for (kontoId, beobachtung) in wache.laufende {
-                beobachtung.ordnerZeigen(ordnerId: wache.gezeigt[kontoId])
-                beobachtung.anstossen()
+                beobachtung.showFolder(folderId: wache.gezeigt[kontoId])
+                beobachtung.nudge()
             }
         }
     }
@@ -35,7 +35,7 @@ final class Wache {
         nacheinander { wache in
             wache.vorn = false
             for beobachtung in wache.laufende.values {
-                beobachtung.beenden()
+                beobachtung.stop()
             }
             wache.laufende.removeAll()
         }
@@ -47,7 +47,7 @@ final class Wache {
     func kontenGeaendert(neuStarten: String? = nil) {
         nacheinander { wache in
             if let neuStarten, let alt = wache.laufende.removeValue(forKey: neuStarten) {
-                alt.beenden()
+                alt.stop()
             }
             if wache.vorn {
                 await wache.starten()
@@ -58,7 +58,7 @@ final class Wache {
     func ordnerZeigen(kontoId: String, ordnerId: String?) {
         gezeigt[kontoId] = ordnerId
         if vorn {
-            laufende[kontoId]?.ordnerZeigen(ordnerId: ordnerId)
+            laufende[kontoId]?.showFolder(folderId: ordnerId)
         }
     }
 
@@ -75,13 +75,13 @@ final class Wache {
         guard let kern = try? await quelle.kern(), let konten = try? await kern.konten() else { return }
         let ids = Set(konten.map(\.id))
         for weg in laufende.keys where !ids.contains(weg) {
-            laufende.removeValue(forKey: weg)?.beenden()
+            laufende.removeValue(forKey: weg)?.stop()
         }
         for kontoId in ids where laufende[kontoId] == nil {
             // Scheitert es, meldet das Konto seinen Zustand über die Ereignisse;
             // beim nächsten Vordergrund wird es wieder versucht.
             guard let beobachtung = try? await kern.beobachten(kontoId: kontoId) else { continue }
-            beobachtung.ordnerZeigen(ordnerId: gezeigt[kontoId])
+            beobachtung.showFolder(folderId: gezeigt[kontoId])
             laufende[kontoId] = beobachtung
         }
     }

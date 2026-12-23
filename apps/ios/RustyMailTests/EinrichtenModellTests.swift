@@ -10,7 +10,7 @@ struct EinrichtenModellTests {
     let attrappe = Attrappe()
 
     @Test func kaputteVerbindungLegtNichtsAn() async {
-        await attrappe.aendern { $0.befund = .kaputt(grund: "Zertifikat unbekannt") }
+        await attrappe.aendern { $0.befund = .broken(reason: "Zertifikat unbekannt") }
         let modell = ausgefuellt()
         await modell.anlegen()
         #expect(modell.meldung == "Zertifikat unbekannt")
@@ -22,7 +22,7 @@ struct EinrichtenModellTests {
         let modell = ausgefuellt()
         await modell.anlegen()
         #expect(modell.fertig)
-        #expect(await attrappe.angelegt.first?.adresse == "anna@example.org")
+        #expect(await attrappe.angelegt.first?.address == "anna@example.org")
     }
 
     @Test func eingabefehlerFragtDenKernNicht() async {
@@ -34,7 +34,7 @@ struct EinrichtenModellTests {
 
     @Test func anbieterknopfZeigtDieAblehnungDesKerns() async {
         await attrappe.aendern {
-            $0.fehler["anmeldungBeginnen"] = .Eingabe(grund: "RustyMail ist bei Google noch nicht registriert.")
+            $0.fehler["anmeldungBeginnen"] = .InvalidInput(reason: "RustyMail ist bei Google noch nicht registriert.")
         }
         let lauscher = LauscherAttrappe()
         let modell = EinrichtenModell(quelle: FesteQuelle(attrappe: attrappe), lauscher: { lauscher })
@@ -105,15 +105,15 @@ final class LauscherAttrappe: Lauscher {
         stand.withLock { $0.rueckkehr = adresse }
     }
 
-    func umleitung(_ anbieter: Anbieter) -> String {
+    func umleitung(_ anbieter: Provider) -> String {
         anbieter == .google ? "http://127.0.0.1:4711" : "http://localhost:4711"
     }
 
-    func warten(_ anmeldung: Browseranmeldung) async throws -> String {
+    func warten(_ anmeldung: BrowserLogin) async throws -> String {
         while true {
             let jetzt = stand.withLock { $0 }
             if let rueckkehr = jetzt.rueckkehr { return rueckkehr }
-            if jetzt.geschlossen > 0 { throw Fehler.Eingabe(grund: "Die Anmeldung wurde abgebrochen.") }
+            if jetzt.geschlossen > 0 { throw CoreError.InvalidInput(reason: "Die Anmeldung wurde abgebrochen.") }
             try await Task.sleep(for: .milliseconds(5))
         }
     }

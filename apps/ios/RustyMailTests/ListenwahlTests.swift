@@ -13,29 +13,29 @@ struct ListenwahlTests {
         await attrappe.aendern {
             $0.kontenListe = [konto("k"), konto("l")]
             $0.ordnerJeKonto["k"] = [
-                ordner("k/INBOX", .eingang, "Posteingang"), ordner("k/Archiv", .archiv, "Archiv"), ordner("k/Drafts", .entwuerfe, "Entwürfe"),
+                ordner("k/INBOX", .inbox, "Posteingang"), ordner("k/Archiv", .archive, "Archiv"), ordner("k/Drafts", .drafts, "Entwürfe"),
             ]
-            $0.ordnerJeKonto["l"] = [ordner("l/INBOX", .eingang, "Posteingang")]
+            $0.ordnerJeKonto["l"] = [ordner("l/INBOX", .inbox, "Posteingang")]
             $0.zeilenJeOrdner["k/INBOX"] = [
                 zeile("neu", am: 3_000), zeile("mitte", am: 2_000, ungelesen: true, anhang: true), zeile("alt", am: 1_000, markiert: true),
             ]
         }
-        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.beschriftung })
+        let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.label })
         await modell.laden()
         return modell
     }
 
     private func kennungen(_ modell: PostfachModell) -> [String] { modell.zeilen.map(\.threadId) }
 
-    @Test(arguments: [(Listenfilter.ungelesen, ["mitte"]), (.markiert, ["alt"]), (.mitAnhang, ["mitte"])])
-    func derKernFiltert(filter: Listenfilter, bleibt: [String]) async {
+    @Test(arguments: [(ListFilter.unread, ["mitte"]), (.flagged, ["alt"]), (.withAttachment, ["mitte"])])
+    func derKernFiltert(filter: ListFilter, bleibt: [String]) async {
         let modell = await eingerichtet()
         await modell.filtern(filter)
         #expect(modell.filter == filter)
         #expect(!modell.listeInVorgabe)
         #expect(kennungen(modell) == bleibt)
         // Das X am Chip.
-        await modell.filtern(.alle)
+        await modell.filtern(.all)
         #expect(modell.listeInVorgabe)
         #expect(kennungen(modell) == ["neu", "mitte", "alt"])
     }
@@ -46,64 +46,64 @@ struct ListenwahlTests {
             $0.folgeseite = [zeile("frueher", ungelesen: true)]
         }
         let modell = await eingerichtet()
-        await modell.filtern(.ungelesen)
+        await modell.filtern(.unread)
         await modell.mehr()
-        #expect(await attrappe.gefragt.last == Listenfrage(filter: .ungelesen, marke: "m"))
+        #expect(await attrappe.gefragt.last == Listenfrage(filter: .unread, marke: "m"))
         #expect(kennungen(modell) == ["mitte", "frueher"])
-        await modell.verarbeiten(.abgleichFertig(kontoId: "k", ordnerId: "k/INBOX", neue: 1, geaendert: true))
-        #expect(await attrappe.gefragt.last == Listenfrage(filter: .ungelesen))
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 1, changed: true))
+        #expect(await attrappe.gefragt.last == Listenfrage(filter: .unread))
     }
 
     @Test func derFilterEndetBeimOrdnerwechsel() async {
         let modell = await eingerichtet()
-        await modell.filtern(.markiert)
+        await modell.filtern(.flagged)
         await modell.ordnerWaehlen("k/Archiv")
-        #expect(modell.filter == .alle)
-        #expect(await attrappe.gefragt.last?.filter == .alle)
-        await modell.filtern(.ungelesen)
+        #expect(modell.filter == .all)
+        #expect(await attrappe.gefragt.last?.filter == .all)
+        await modell.filtern(.unread)
         await modell.kontoWaehlen("l")
-        #expect(modell.filter == .alle)
-        #expect(await attrappe.gefragt.last?.filter == .alle)
+        #expect(modell.filter == .all)
+        #expect(await attrappe.gefragt.last?.filter == .all)
     }
 
     @Test func dieSortierungGehoertDemOrdner() async {
         let modell = await eingerichtet()
-        await modell.sortieren(.aeltesteZuerst)
-        #expect(await attrappe.sortierungen == ["k/INBOX": .aeltesteZuerst])
+        await modell.sortieren(.oldestFirst)
+        #expect(await attrappe.sortierungen == ["k/INBOX": .oldestFirst])
         // Gelesen wurde erst nach dem Merken.
-        #expect(await attrappe.gefragt.last?.sortierung == .aeltesteZuerst)
+        #expect(await attrappe.gefragt.last?.sortierung == .oldestFirst)
         #expect(kennungen(modell) == ["alt", "mitte", "neu"])
         await modell.ordnerWaehlen("k/Archiv")
-        #expect(modell.sortierung == .neuesteZuerst)
+        #expect(modell.sortierung == .newestFirst)
         await modell.ordnerWaehlen("k/INBOX")
-        #expect(modell.sortierung == .aeltesteZuerst)
+        #expect(modell.sortierung == .oldestFirst)
         #expect(kennungen(modell) == ["alt", "mitte", "neu"])
     }
 
     @Test func dasXAmSortierchipSetztDenOrdnerZurueckUndLaesstDenFilter() async {
         let modell = await eingerichtet()
-        await modell.filtern(.ungelesen)
-        await modell.sortieren(.absender)
-        await modell.sortieren(.neuesteZuerst)
-        #expect(await attrappe.sortierungen["k/INBOX"] == .neuesteZuerst)
-        #expect(modell.sortierung == .neuesteZuerst)
-        #expect(modell.filter == .ungelesen)
+        await modell.filtern(.unread)
+        await modell.sortieren(.sender)
+        await modell.sortieren(.newestFirst)
+        #expect(await attrappe.sortierungen["k/INBOX"] == .newestFirst)
+        #expect(modell.sortierung == .newestFirst)
+        #expect(modell.filter == .unread)
     }
 
     @Test func scheitertDasMerkenGiltDieAlteSortierung() async {
         let modell = await eingerichtet()
-        await attrappe.aendern { $0.fehler["sortierungSetzen"] = .Speicher(grund: "voll") }
-        await modell.sortieren(.aeltesteZuerst)
-        #expect(modell.sortierung == .neuesteZuerst)
+        await attrappe.aendern { $0.fehler["sortierungSetzen"] = .Store(reason: "voll") }
+        await modell.sortieren(.oldestFirst)
+        #expect(modell.sortierung == .newestFirst)
         #expect(modell.meldung?.contains("voll") == true)
     }
 
     /// Eine geänderte Zeile würde sonst nach der Zeit eingereiht, ungefiltert.
     @Test func geaenderteZeilenOrdnetDerKernEin() async {
         let modell = await eingerichtet()
-        await modell.sortieren(.aeltesteZuerst)
-        await modell.filtern(.ungelesen)
-        await modell.verarbeiten(.zeilenGeaendert(ordnerId: "k/INBOX", zeilen: [zeile("fremd", am: 9_000)]))
+        await modell.sortieren(.oldestFirst)
+        await modell.filtern(.unread)
+        await modell.verarbeiten(.rowsChanged(folderId: "k/INBOX", rows: [zeile("fremd", am: 9_000)]))
         #expect(kennungen(modell) == ["mitte"])
     }
 
@@ -112,12 +112,12 @@ struct ListenwahlTests {
         let modell = await eingerichtet()
         await modell.vorladenAbwarten()
         await attrappe.aendern { $0.listeAnhalten = true }
-        let langsam = Task { await modell.filtern(.markiert) }
+        let langsam = Task { await modell.filtern(.flagged) }
         while await !attrappe.haelt { await Task.yield() }
-        await modell.filtern(.ungelesen)
+        await modell.filtern(.unread)
         await attrappe.weiterlesen()
         await langsam.value
-        #expect(modell.filter == .ungelesen)
+        #expect(modell.filter == .unread)
         #expect(kennungen(modell) == ["mitte"])
     }
 
@@ -131,7 +131,7 @@ struct ListenwahlTests {
         await modell.neuLesen()
         #expect(await attrappe.gefragt.last?.anzahl == 80)
         #expect(modell.gezeigterStand == vorher)
-        await modell.sortieren(.absender)
+        await modell.sortieren(.sender)
         #expect(await attrappe.gefragt.last?.anzahl == PostfachModell.seite)
         #expect(modell.gezeigterStand != vorher)
     }
@@ -153,13 +153,13 @@ struct ListenwahlTests {
     }
 
     @Test func jederFilterHatSeinenNamen() {
-        #expect([Listenfilter.alle, .ungelesen, .markiert, .mitAnhang].map(filterName) == ["Alle", "Ungelesen", "Markiert", "Mit Anhang"])
+        #expect([ListFilter.all, .unread, .flagged, .withAttachment].map(filterName) == ["Alle", "Ungelesen", "Markiert", "Mit Anhang"])
     }
 
     @Test func leeresErgebnisNenntFilterUndOrdner() {
-        #expect(leerHinweis(filter: .ungelesen, ordner: "Archiv") == "Keine ungelesenen Mails in Archiv")
-        #expect(leerHinweis(filter: .markiert, ordner: nil) == "Keine markierten Mails in diesem Ordner")
-        #expect(leerHinweis(filter: .mitAnhang, ordner: "Archiv") == "Keine Mails mit Anhang in Archiv")
-        #expect(leerHinweis(filter: .alle, ordner: "Archiv") == "Keine Gespräche")
+        #expect(leerHinweis(filter: .unread, ordner: "Archiv") == "Keine ungelesenen Mails in Archiv")
+        #expect(leerHinweis(filter: .flagged, ordner: nil) == "Keine markierten Mails in diesem Ordner")
+        #expect(leerHinweis(filter: .withAttachment, ordner: "Archiv") == "Keine Mails mit Anhang in Archiv")
+        #expect(leerHinweis(filter: .all, ordner: "Archiv") == "Keine Gespräche")
     }
 }

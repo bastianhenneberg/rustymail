@@ -29,9 +29,9 @@ func claudeModelChoices(stored: String?) -> [(id: String, name: String)] {
 enum SourceChoice: CaseIterable, Hashable {
     case off, claude, ollama
 
-    init(_ source: Assistentquelle) {
+    init(_ source: AssistantSource) {
         switch source {
-        case .aus, .claudeAbo: self = .off
+        case .off, .claudeAbo: self = .off
         case .anthropic: self = .claude
         case .ollama: self = .ollama
         }
@@ -56,10 +56,10 @@ func onThisDevice(_ address: String) -> Bool {
 
 /// The sentence at the consent: where the text of the mails goes. Factual,
 /// with no promise about what happens there.
-func targetSentence(_ source: Assistentquelle) -> String? {
+func targetSentence(_ source: AssistantSource) -> String? {
     let start = "Der Text der Mails, die du zusammenfassen lässt,"
     switch source {
-    case .aus:
+    case .off:
         return nil
     case .anthropic:
         return "\(start) geht an Anthropic (USA)."
@@ -73,9 +73,9 @@ func targetSentence(_ source: Assistentquelle) -> String? {
 }
 
 /// Who wrote a suggestion, for the mark above a summary.
-func origin(_ source: Assistentquelle) -> String? {
+func origin(_ source: AssistantSource) -> String? {
     switch source {
-    case .aus: nil
+    case .off: nil
     case .anthropic: "von Claude"
     case .claudeAbo: "von Claude (Abo)"
     case let .ollama(_, modell): "von Ollama \(modell)"
@@ -83,7 +83,7 @@ func origin(_ source: Assistentquelle) -> String? {
 }
 
 /// What stands under the page after a source was saved.
-func savedSentence(_ source: Assistentquelle, consentsReset: Bool) -> String {
+func savedSentence(_ source: AssistantSource, consentsReset: Bool) -> String {
     var sentence = targetSentence(source).map { "Gespeichert. \($0)" } ?? "Der Assistent ist aus."
     if consentsReset {
         sentence += " Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
@@ -105,15 +105,15 @@ func runningSentence(origin: String, ollama: Bool) -> String {
 /// The core's sentence for an assistant error (`assistant_error_text`):
 /// UniFFI's Swift errors carry only the fields, so the app asks the core
 /// instead of keeping its own copy of the words.
-func assistantMessage(_ error: Assistentfehler) -> String {
+func assistantMessage(_ error: AssistantError) -> String {
     assistantErrorText(error: error)
 }
 
 /// Whether the settings can fix it: then the card offers the way there.
-func settingsHelp(_ error: Assistentfehler) -> Bool {
+func settingsHelp(_ error: AssistantError) -> Bool {
     switch error {
-    case .Aus, .KeineEinwilligung, .KeinSchluessel, .SchluesselAbgelehnt, .ModellNichtGefunden,
-         .OllamaNichtErreichbar, .ModellNichtGeladen, .AdresseUngueltig:
+    case .Off, .NoConsent, .MissingKey, .KeyRejected, .ModelNotFound,
+         .OllamaUnreachable, .ModelNotLoaded, .InvalidAddress:
         true
     default:
         false
