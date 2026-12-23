@@ -33,6 +33,7 @@
     <string name="assistant">Assistant</string>
     <string name="assistant_accounts_explained">Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation.</string>
     <string name="assistant_accounts_off_again">The accounts are switched off again; switch them on below.</string>
+    <string name="assistant_consent_since">Switched on since %1$s.</string>
     <string name="assistant_is_off">The assistant is off.</string>
     <string name="assistant_not_on_for_account">The assistant is not switched on for this account. Nothing was sent.</string>
     <string name="assistant_page_explained">Summarizes a conversation at the press of a button. Without a source RustyMail is a mail client without an assistant.</string>
@@ -76,7 +77,6 @@
     <string name="color_scheme_beehive">Beehive</string>
     <string name="color_scheme_standard">Standard</string>
     <string name="compose">Compose</string>
-    <string name="consent_since">Switched on since %1$s.</string>
     <string name="continues_after_consent">Once you agree, it carries on here by itself.</string>
     <string name="conversations">Conversations</string>
     <string name="day_month_pattern">d MMM</string>
@@ -246,8 +246,8 @@
         <item quantity="one">1 quoted message hidden, it is in the conversation</item>
         <item quantity="other">%1$d quoted messages hidden, all are in the conversation</item>
     </plurals>
-    <string name="receipt_not_undoable">%1$s — can\'t be undone (no Message-ID)</string>
-    <plurals name="receipt_some_stay">
+    <string name="receipt_cannot_undo">%1$s — can\'t be undone (no Message-ID)</string>
+    <plurals name="receipt_some_without_id">
         <item quantity="one">%1$s — %2$d of them has no Message-ID and stays</item>
         <item quantity="other">%1$s — %2$d of them have no Message-ID and stay</item>
     </plurals>
@@ -255,7 +255,7 @@
     <string name="relogin_reason">Log in again: %1$s</string>
     <string name="remove">Remove</string>
     <string name="remove_account">Remove account</string>
-    <string name="remove_account_explained">The app forgets the account, its mail on this device and the password. On the server everything stays as it is.</string>
+    <string name="remove_account_forgets">The app forgets the account, its mail on this device and the password. On the server everything stays as it is.</string>
     <string name="remove_account_question">Remove account?</string>
     <string name="remove_item">Remove %1$s</string>
     <string name="reopen_page">Open the page again</string>
@@ -302,8 +302,8 @@
         <item quantity="one">The saved signature loads %1$d image from another server. Many recipients block that, and the editor does not show it — “Take over images” fetches it once and embeds it.</item>
         <item quantity="other">The saved signature loads %1$d images from another server. Many recipients block that, and the editor does not show them — “Take over images” fetches them once and embeds them.</item>
     </plurals>
-    <string name="signed_in_via_browser">Signed in via the browser: the provider takes care of server and sign-in.</string>
-    <string name="signing_in_with_in_browser">Signing in to %1$s in the browser …</string>
+    <string name="signed_in_by_provider">Signed in via the browser: the provider takes care of server and sign-in.</string>
+    <string name="signing_in_to_provider">Signing in to %1$s in the browser …</string>
     <string name="size_large">Large</string>
     <string name="size_small">Small</string>
     <string name="snooze">Snooze</string>
@@ -340,7 +340,7 @@
         <item quantity="other">%1$d conversations</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_field">To</string>
+    <string name="to_label">To</string>
     <string name="to_recipients">to %1$s</string>
     <string name="to_settings">Go to settings</string>
     <string name="to_the_setting">Go to setting</string>

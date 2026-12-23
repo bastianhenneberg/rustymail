@@ -151,7 +151,7 @@ private fun ImBrowser(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Text(
-                stringResource(R.string.signing_in_with_in_browser, anbieter.anzeigename),
+                stringResource(R.string.signing_in_to_provider, anbieter.anzeigename),
                 style = MaterialTheme.typography.bodyLarge,
             )
         }

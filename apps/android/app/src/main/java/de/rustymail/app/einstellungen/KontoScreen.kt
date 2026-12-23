@@ -71,7 +71,7 @@ fun KontoScreen(
             onDismissRequest = { entfernenFragen = false },
             title = { Text(stringResource(R.string.remove_account_question)) },
             text = {
-                Text(stringResource(R.string.remove_account_explained))
+                Text(stringResource(R.string.remove_account_forgets))
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -111,7 +111,7 @@ private fun Kontoseite(
         )
         if (zustand.browseranmeldung) {
             Text(
-                stringResource(R.string.signed_in_via_browser),
+                stringResource(R.string.signed_in_by_provider),
                 style = MaterialTheme.typography.bodyMedium,
             )
         } else {

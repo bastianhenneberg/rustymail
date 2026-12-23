@@ -64,8 +64,8 @@ fun quittung(
     val satz = "${anzahl(texts, verschiebung.threads.toInt())} $was"
     val ohne = verschiebung.withoutId.toInt()
     return when {
-        verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_not_undoable, satz), null)
-        ohne > 0 -> Quittung(texts.plural(R.plurals.receipt_some_stay, ohne, satz, ohne), verschiebung)
+        verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_cannot_undo, satz), null)
+        ohne > 0 -> Quittung(texts.plural(R.plurals.receipt_some_without_id, ohne, satz, ohne), verschiebung)
         else -> Quittung(satz, verschiebung)
     }
 }

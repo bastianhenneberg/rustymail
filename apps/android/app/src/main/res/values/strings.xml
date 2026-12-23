@@ -33,6 +33,7 @@
     <string name="assistant">Assistent</string>
     <string name="assistant_accounts_explained">Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.</string>
     <string name="assistant_accounts_off_again">Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.</string>
+    <string name="assistant_consent_since">Eingeschaltet am %1$s.</string>
     <string name="assistant_is_off">Der Assistent ist aus.</string>
     <string name="assistant_not_on_for_account">Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.</string>
     <string name="assistant_page_explained">Fasst ein Gespräch auf Knopfdruck zusammen. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.</string>
@@ -76,7 +77,6 @@
     <string name="color_scheme_beehive">Bienenstock</string>
     <string name="color_scheme_standard">Standard</string>
     <string name="compose">Schreiben</string>
-    <string name="consent_since">Eingeschaltet am %1$s.</string>
     <string name="continues_after_consent">Nach der Zustimmung geht es hier von selbst weiter.</string>
     <string name="conversations">Gespräche</string>
     <string name="day_month_pattern">d. MMM</string>
@@ -246,8 +246,8 @@
         <item quantity="one">1 zitierte Nachricht ausgeblendet, sie steht im Gespräch</item>
         <item quantity="other">%1$d zitierte Nachrichten ausgeblendet, alle stehen im Gespräch</item>
     </plurals>
-    <string name="receipt_not_undoable">%1$s — nicht zurücknehmbar (ohne Message-ID)</string>
-    <plurals name="receipt_some_stay">
+    <string name="receipt_cannot_undo">%1$s — nicht zurücknehmbar (ohne Message-ID)</string>
+    <plurals name="receipt_some_without_id">
         <item quantity="one">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
         <item quantity="other">%1$s — %2$d davon ohne Message-ID, die bleiben</item>
     </plurals>
@@ -255,7 +255,7 @@
     <string name="relogin_reason">Neu anmelden: %1$s</string>
     <string name="remove">Entfernen</string>
     <string name="remove_account">Konto entfernen</string>
-    <string name="remove_account_explained">Die App vergisst das Konto, seine Mails auf diesem Gerät und das Passwort. Beim Server bleibt alles, wie es ist.</string>
+    <string name="remove_account_forgets">Die App vergisst das Konto, seine Mails auf diesem Gerät und das Passwort. Beim Server bleibt alles, wie es ist.</string>
     <string name="remove_account_question">Konto entfernen?</string>
     <string name="remove_item">%1$s entfernen</string>
     <string name="reopen_page">Seite wieder öffnen</string>
@@ -302,8 +302,8 @@
         <item quantity="one">Die gespeicherte Signatur lädt %1$d Bild(er) von einem fremden Server. Viele Empfänger blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und bettet sie ein.</item>
         <item quantity="other">Die gespeicherte Signatur lädt %1$d Bild(er) von einem fremden Server. Viele Empfänger blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und bettet sie ein.</item>
     </plurals>
-    <string name="signed_in_via_browser">Angemeldet über den Browser: Server und Anmeldung stellt der Anbieter.</string>
-    <string name="signing_in_with_in_browser">Anmeldung bei %1$s im Browser …</string>
+    <string name="signed_in_by_provider">Angemeldet über den Browser: Server und Anmeldung stellt der Anbieter.</string>
+    <string name="signing_in_to_provider">Anmeldung bei %1$s im Browser …</string>
     <string name="size_large">Groß</string>
     <string name="size_small">Klein</string>
     <string name="snooze">Schlummern</string>
@@ -340,7 +340,7 @@
         <item quantity="other">%1$d Gespräche</item>
     </plurals>
     <string name="time_pattern">HH:mm</string>
-    <string name="to_field">An</string>
+    <string name="to_label">An</string>
     <string name="to_recipients">an %1$s</string>
     <string name="to_settings">Zu den Einstellungen</string>
     <string name="to_the_setting">Zur Einstellung</string>

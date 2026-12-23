@@ -93,12 +93,12 @@ de = "gelöscht"
 en = "deleted"
 note = "After a count: „2 Gespräche gelöscht“ (thread_count + this). In the undo bar."
 
-[receipt_not_undoable]
+[receipt_cannot_undo]
 de = "{sentence} — nicht zurücknehmbar (ohne Message-ID)"
 en = "{sentence} — can't be undone (no Message-ID)"
 note = "{sentence} is e.g. „2 Gespräche gelöscht“. Before: sentence + suffix joined in code."
 
-[receipt_some_stay]
+[receipt_some_without_id]
 de.one = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
 de.other = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
 en.one = "{sentence} — {without:n} of them has no Message-ID and stays"
@@ -269,7 +269,7 @@ de = "Schliessen"
 en = "Close"
 note = "Closes the compose screen (the draft is kept). Spelt with ss as it was; shared [close] has „Schließen“."
 
-[to_field]
+[to_label]
 de = "An"
 en = "To"
 note = "Label of the recipients field."
@@ -491,7 +491,7 @@ de = "Mit {provider}"
 en = "With {provider}"
 note = "Button; {provider} is Google or Microsoft."
 
-[signing_in_with_in_browser]
+[signing_in_to_provider]
 de = "Anmeldung bei {provider} im Browser …"
 en = "Signing in to {provider} in the browser …"
 
@@ -565,7 +565,7 @@ en = "Allow"
 de = "Konto bearbeiten"
 en = "Edit account"
 
-[remove_account_explained]
+[remove_account_forgets]
 de = "Die App vergisst das Konto, seine Mails auf diesem Gerät und das Passwort. Beim Server bleibt alles, wie es ist."
 en = "The app forgets the account, its mail on this device and the password. On the server everything stays as it is."
 note = "Before: two literals joined with +."
@@ -574,7 +574,7 @@ note = "Before: two literals joined with +."
 de = "Name des Kontos in der App"
 en = "Name of the account in the app"
 
-[signed_in_via_browser]
+[signed_in_by_provider]
 de = "Angemeldet über den Browser: Server und Anmeldung stellt der Anbieter."
 en = "Signed in via the browser: the provider takes care of server and sign-in."
 
@@ -611,7 +611,7 @@ de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du i
 en = "Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation."
 note = "Before: two literals joined with +."
 
-[consent_since]
+[assistant_consent_since]
 de = "Eingeschaltet am {date}."
 en = "Switched on since {date}."
 

@@ -195,7 +195,7 @@ private fun Accounts(
                 Text(
                     listOfNotNull(
                         account.address.takeIf { it != account.label },
-                        since?.let { texts.get(R.string.consent_since, langeZeit(texts, it)) },
+                        since?.let { texts.get(R.string.assistant_consent_since, langeZeit(texts, it)) },
                     ).joinToString("\n"),
                 )
             },
