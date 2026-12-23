@@ -15,7 +15,7 @@
 /// melden dürfen. `lettre` und `imap_proto` sind heute nicht im Baum (SMTP
 /// spricht `mail_send`, imap-proto schreibt nichts) und stehen trotzdem da:
 /// Eine Kiste, die später dazukommt, soll nicht erst ein Leck brauchen.
-pub const GESPRAECHIGE_ZIELE: &[&str] = &[
+pub const VERBOSE_TARGETS: &[&str] = &[
     "async_imap",
     "imap_proto",
     "mail_send",
@@ -30,14 +30,15 @@ pub const GESPRAECHIGE_ZIELE: &[&str] = &[
 
 /// Darf eine Meldung von `ziel` auf `stufe` ins Protokoll? `ziel` ist das
 /// Ziel der Meldung, z. B. `async_imap::imap_stream`.
-pub fn protokoll_erlaubt(ziel: &str, stufe: tracing::Level) -> bool {
+pub fn log_allowed(target: &str, level: tracing::Level) -> bool {
     // Bei `tracing` ist die gesprächigere Stufe die grössere: TRACE > DEBUG.
-    stufe <= tracing::Level::DEBUG || !gespraechig(ziel)
+    level <= tracing::Level::DEBUG || !verbose(target)
 }
 
-fn gespraechig(ziel: &str) -> bool {
-    GESPRAECHIGE_ZIELE.iter().any(|kiste| {
-        ziel.strip_prefix(kiste)
+fn verbose(target: &str) -> bool {
+    VERBOSE_TARGETS.iter().any(|crate_name| {
+        target
+            .strip_prefix(crate_name)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
     })
 }
@@ -48,19 +49,19 @@ mod tests {
     use tracing::Level;
 
     #[test]
-    fn die_anmeldezeile_von_async_imap_kommt_nicht_durch() {
+    fn the_login_line_from_async_imap_does_not_get_through() {
         // Das Ziel der Zeile, die im Log stand (Bug #1840).
-        assert!(!protokoll_erlaubt("async_imap::imap_stream", Level::TRACE));
-        assert!(!protokoll_erlaubt("reqwest::connect", Level::TRACE));
-        assert!(protokoll_erlaubt("async_imap::imap_stream", Level::DEBUG));
-        assert!(protokoll_erlaubt("async_imap", Level::WARN));
+        assert!(!log_allowed("async_imap::imap_stream", Level::TRACE));
+        assert!(!log_allowed("reqwest::connect", Level::TRACE));
+        assert!(log_allowed("async_imap::imap_stream", Level::DEBUG));
+        assert!(log_allowed("async_imap", Level::WARN));
     }
 
     #[test]
-    fn eigene_und_aehnlich_benannte_ziele_behalten_alle_stufen() {
-        assert!(protokoll_erlaubt("mail_core::kern", Level::TRACE));
-        assert!(protokoll_erlaubt("rustymail", Level::TRACE));
-        assert!(protokoll_erlaubt("hyperlink", Level::TRACE));
-        assert!(protokoll_erlaubt("async_imapx", Level::TRACE));
+    fn own_and_similarly_named_targets_keep_all_levels() {
+        assert!(log_allowed("mail_core::kern", Level::TRACE));
+        assert!(log_allowed("rustymail", Level::TRACE));
+        assert!(log_allowed("hyperlink", Level::TRACE));
+        assert!(log_allowed("async_imapx", Level::TRACE));
     }
 }

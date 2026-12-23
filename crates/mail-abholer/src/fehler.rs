@@ -1,6 +1,6 @@
 //! Warum es nicht ging. Die Texte sind für Menschen und gleich denen des Kerns.
 
-use mail_proto::Protokollfehler;
+use mail_proto::ProtocolError;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -25,13 +25,13 @@ pub enum Fehler {
 
 pub type Ergebnis<T> = Result<T, Fehler>;
 
-impl From<Protokollfehler> for Fehler {
-    fn from(fehler: Protokollfehler) -> Self {
+impl From<ProtocolError> for Fehler {
+    fn from(fehler: ProtocolError) -> Self {
         match fehler {
-            Protokollfehler::NichtErreichbar(grund) => Self::NichtErreichbar { grund },
-            Protokollfehler::AnmeldungAbgelehnt(grund) => Self::AnmeldungAbgelehnt { grund },
-            Protokollfehler::Unerwartet(grund) => Self::Unerwartet { grund },
-            Protokollfehler::NochNichtGebaut(was) => Self::NochNichtGebaut {
+            ProtocolError::Unreachable(grund) => Self::NichtErreichbar { grund },
+            ProtocolError::LoginRejected(grund) => Self::AnmeldungAbgelehnt { grund },
+            ProtocolError::Unexpected(grund) => Self::Unerwartet { grund },
+            ProtocolError::NotImplemented(was) => Self::NochNichtGebaut {
                 was: was.to_owned(),
             },
         }

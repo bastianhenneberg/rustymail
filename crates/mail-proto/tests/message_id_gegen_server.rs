@@ -23,30 +23,30 @@
 #![cfg(feature = "test-support")]
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Fundlage, Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, AuthMethod, Lookup, ServerAccess, TlsMode};
 
-fn umgebung(name: &str) -> String {
+fn env_var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} setzen — siehe Kopf dieser Datei"))
 }
 
 fn backend() -> ImapBackend {
     // Ungeprüftes Zertifikat: Jeder Container stellt sich sein eigenes aus.
-    ImapBackend::neu_ungeprueft(Zugang {
-        host: umgebung("RUSTYMAIL_SUCHE_HOST"),
-        port: umgebung("RUSTYMAIL_SUCHE_PORT").parse().expect("Port"),
-        benutzer: umgebung("RUSTYMAIL_SUCHE_BENUTZER"),
-        geheimnis: umgebung("RUSTYMAIL_SUCHE_GEHEIMNIS"),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: Anmeldeart::Passwort,
-        senden: None,
+    ImapBackend::new_unverified(ServerAccess {
+        host: env_var("RUSTYMAIL_SUCHE_HOST"),
+        port: env_var("RUSTYMAIL_SUCHE_PORT").parse().expect("Port"),
+        username: env_var("RUSTYMAIL_SUCHE_BENUTZER"),
+        secret: env_var("RUSTYMAIL_SUCHE_GEHEIMNIS"),
+        tls_mode: TlsMode::Tls,
+        auth_method: AuthMethod::Password,
+        send: None,
     })
 }
 
-fn nachricht(message_id: &str, betreff: &str) -> Vec<u8> {
+fn message(message_id: &str, subject: &str) -> Vec<u8> {
     format!(
         "From: probe@example.org\r\n\
          To: probe@example.org\r\n\
-         Subject: {betreff}\r\n\
+         Subject: {subject}\r\n\
          Message-ID: <{message_id}>\r\n\
          Date: Mon, 21 Dec 2026 22:00:00 +0000\r\n\
          \r\n\
@@ -57,21 +57,21 @@ fn nachricht(message_id: &str, betreff: &str) -> Vec<u8> {
 
 #[tokio::test]
 #[ignore = "braucht einen IMAP-Server im eigenen Container"]
-async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
+async fn a_just_appended_message_is_found_by_its_message_id() {
     let backend = backend();
-    let einmalig = std::time::SystemTime::now()
+    let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("Uhr")
         .as_nanos();
-    let gesucht = format!("nanohive-suche-{einmalig}@rustymail");
+    let wanted = format!("nanohive-suche-{unique}@rustymail");
     // Eine Nachbarin, deren Kennung die gesuchte enthält. `HEADER` sucht
     // einen Teil und findet beide; ein Treffer ist trotzdem nur die eine.
-    let nachbarin = format!("x{gesucht}");
-    for (message_id, betreff) in [(&gesucht, "Gesucht"), (&nachbarin, "Nachbarin")] {
+    let neighbour = format!("x{wanted}");
+    for (message_id, subject) in [(&wanted, "Gesucht"), (&neighbour, "Nachbarin")] {
         backend
-            .anhaengen(
+            .append(
                 "INBOX",
-                &nachricht(message_id, betreff),
+                &message(message_id, subject),
                 1_797_890_400_000,
                 &[],
             )
@@ -79,39 +79,35 @@ async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
             .expect("ablegen");
     }
 
-    let funde = backend
-        .nach_message_id("INBOX", &gesucht)
+    let hits = backend
+        .find_by_message_id("INBOX", &wanted)
         .await
         .expect("suchen")
-        .fundorte();
-    let nie_da = backend
-        .nach_message_id("INBOX", &format!("nie-abgelegt-{einmalig}@rustymail"))
+        .locations();
+    let never_there = backend
+        .find_by_message_id("INBOX", &format!("nie-abgelegt-{unique}@rustymail"))
         .await
         .expect("suchen");
-    let nachbarin_funde = backend
-        .nach_message_id("INBOX", &nachbarin)
+    let neighbour_hits = backend
+        .find_by_message_id("INBOX", &neighbour)
         .await
         .expect("suchen")
-        .fundorte();
+        .locations();
 
     // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
-    for fundort in funde.iter().chain(&nachbarin_funde) {
+    for location in hits.iter().chain(&neighbour_hits) {
         backend
-            .endgueltig_loeschen("INBOX", fundort)
+            .delete_permanently("INBOX", location)
             .await
             .expect("aufräumen");
     }
 
-    println!("gesucht: {funde:?}, Nachbarin: {nachbarin_funde:?}, nie da: {nie_da:?}");
-    assert_eq!(funde.len(), 1, "die eben abgelegte Nachricht: {funde:?}");
-    assert_eq!(
-        nachbarin_funde.len(),
-        1,
-        "die Nachbarin: {nachbarin_funde:?}"
-    );
-    assert_ne!(funde[0].kennung, nachbarin_funde[0].kennung);
+    println!("gesucht: {hits:?}, Nachbarin: {neighbour_hits:?}, nie da: {never_there:?}");
+    assert_eq!(hits.len(), 1, "die eben abgelegte Nachricht: {hits:?}");
+    assert_eq!(neighbour_hits.len(), 1, "die Nachbarin: {neighbour_hits:?}");
+    assert_ne!(hits[0].id, neighbour_hits[0].id);
     // Ein kleiner Ordner ist ganz durchgesehen: Das Nein ist sicher.
-    assert_eq!(nie_da, Fundlage::NichtDa);
+    assert_eq!(never_there, Lookup::Absent);
 }
 
 /// Was die eigene Durchsicht kostet. Auf Stalwart trifft jeder neue Entwurf
@@ -120,47 +116,47 @@ async fn eine_eben_abgelegte_nachricht_findet_sich_ueber_ihre_message_id() {
 /// `Message-ID: <fuellung-{ordner}-{nummer}@rustymail>`, Nummern ab 0.
 #[tokio::test]
 #[ignore = "braucht einen gefüllten IMAP-Server im eigenen Container"]
-async fn durchsicht_messen() {
+async fn measure_scan() {
     let backend = backend();
     // Die Anmeldung soll nicht mitgemessen werden.
-    backend.ordner().await.expect("anmelden");
-    for ordner in umgebung("RUSTYMAIL_SUCHE_ORDNER").split(',') {
-        let anzahl = backend
-            .kopfzeilen(ordner, None, 1)
+    backend.folders().await.expect("anmelden");
+    for folders in env_var("RUSTYMAIL_SUCHE_ORDNER").split(',') {
+        let count = backend
+            .headers(folders, None, 1)
             .await
             .expect("Ordner")
-            .kopfzeilen
+            .headers
             .len();
-        assert_eq!(anzahl, 1, "{ordner} ist leer");
-        for (was, message_id) in [
+        assert_eq!(count, 1, "{folders} ist leer");
+        for (what, message_id) in [
             ("fehlt", "gibt-es-nicht@rustymail".to_owned()),
-            ("neueste", neueste(&backend, ordner).await),
+            ("neueste", newest(&backend, folders).await),
         ] {
-            let mut zeiten = Vec::new();
-            let mut lage = None;
+            let mut times = Vec::new();
+            let mut lookup = None;
             for _ in 0..3 {
-                let anfang = std::time::Instant::now();
-                lage = Some(
+                let start = std::time::Instant::now();
+                lookup = Some(
                     backend
-                        .nach_message_id(ordner, &message_id)
+                        .find_by_message_id(folders, &message_id)
                         .await
                         .expect("suchen"),
                 );
-                zeiten.push(anfang.elapsed().as_millis());
+                times.push(start.elapsed().as_millis());
             }
-            println!("{ordner}, {was}: {zeiten:?} ms, {lage:?}");
+            println!("{folders}, {what}: {times:?} ms, {lookup:?}");
         }
     }
 }
 
-async fn neueste(backend: &ImapBackend, ordner: &str) -> String {
+async fn newest(backend: &ImapBackend, folders: &str) -> String {
     backend
-        .kopfzeilen(ordner, None, 1)
+        .headers(folders, None, 1)
         .await
         .expect("Ordner")
-        .kopfzeilen
+        .headers
         .into_iter()
         .next()
-        .and_then(|kopf| kopf.message_id)
+        .and_then(|header| header.message_id)
         .expect("Message-ID der neuesten")
 }

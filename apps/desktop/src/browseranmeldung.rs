@@ -283,9 +283,9 @@ pub(crate) fn testanbieter(kern: &mail_core::Kern) {
         return;
     };
     let ersetzt = kern.anbieter_ersetzen(Anbieter::Google, |profil| {
-        profil.oauth.kennung = "test-kennung".to_owned();
-        profil.oauth.anmelde_adresse = format!("{dienst}/anmelden");
-        profil.oauth.token_adresse = format!("{dienst}/token");
+        profil.oauth.id = "test-kennung".to_owned();
+        profil.oauth.authorization_endpoint = format!("{dienst}/anmelden");
+        profil.oauth.token_endpoint = format!("{dienst}/token");
         profil.imap = ("localhost".to_owned(), 3993);
         profil.smtp = ("localhost".to_owned(), 3465);
         profil.benutzer = std::env::var("RUSTYMAIL_TEST_OAUTH_BENUTZER").ok();

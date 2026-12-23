@@ -116,21 +116,21 @@ impl Kern {
         let backend = self.backend(&konto_id)?;
         loop {
             let schub = backend
-                .fehlende(&pfad, &bekannte, &ohne_bezuege, ERSTES_FENSTER)
+                .backfill(&pfad, &bekannte, &ohne_bezuege, ERSTES_FENSTER)
                 .await?;
             // Andere UIDVALIDITY: Jede Kennung meint dann eine andere Mail.
             if schub.uidvalidity != uidvalidity {
                 return Ok(None);
             }
-            if schub.kopfzeilen.is_empty() && !schub.vollstaendig {
+            if schub.headers.is_empty() && !schub.complete {
                 return Err(Fehler::Unerwartet {
                     grund: format!("{pfad}: keine Kopfzeilen zu Mails, die der Server nennt"),
                 });
             }
             let (nochmal, neue): (Vec<_>, Vec<_>) = schub
-                .kopfzeilen
+                .headers
                 .into_iter()
-                .partition(|kopf| bekannte.contains(&kopf.kennung));
+                .partition(|kopf| bekannte.contains(&kopf.id));
             let anzahl = neue.len() as u32;
 
             let mut speicher = self.speicher()?;
@@ -139,16 +139,16 @@ impl Kern {
             abgleich::einordnen(&mut speicher, &konto_id, ordner_id, neue, jetzt_ms())
                 .map_err(speicherfehler)?;
             speicher
-                .save_complete(ordner_id, schub.vollstaendig && alles_erledigt)
+                .save_complete(ordner_id, schub.complete && alles_erledigt)
                 .map_err(speicherfehler)?;
             // Auf einem Gerät von vor #11666 bringt die erste Runde nur die
             // Bezüge der neuesten Mails — danach weiter, bis etwas Älteres
             // kommt.
-            if anzahl > 0 || schub.vollstaendig {
+            if anzahl > 0 || schub.complete {
                 return Ok(Some(anzahl));
             }
             for kopf in &nochmal {
-                ohne_bezuege.remove(&kopf.kennung);
+                ohne_bezuege.remove(&kopf.id);
             }
         }
     }

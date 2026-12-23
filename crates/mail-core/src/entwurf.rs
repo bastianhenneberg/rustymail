@@ -20,7 +20,7 @@
 //! archiviert — und damit hat es eine andere Kennung.
 
 use mail_parser::MessageParser;
-use mail_proto::{Flagge, Fundort, Kontobackend, Protokollfehler};
+use mail_proto::{Flag, Location, AccountBackend, ProtocolError};
 use mail_store::{
     DraftImage, DraftFileContent, DraftFields, DraftHeader, DraftCopy, DraftRow,
     Saved,
@@ -29,7 +29,7 @@ use mail_store::{
 use crate::absenderbild::Absenderbild;
 use crate::ansicht::{Adresse, AnhangAnsicht, ThreadZeile};
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::{Kern, jetzt_ms, kennung_zerlegen, ordner_mit_rolle, speicherfehler, zerlege};
+use crate::kern::{Kern, jetzt_ms, kennung_zerlegen, folder_with_role, speicherfehler, zerlege};
 use crate::koerper;
 use crate::schreibdokument::{self, Bild, Schreibdokument};
 use crate::schreiben::{self, Beilage, Datei, Schreibart};
@@ -459,11 +459,11 @@ impl Kern {
 
         if !hochzuladen.is_empty() {
             let backend = self.backend(konto_id)?;
-            let ordner = backend.ordner().await?;
-            let pfad = match ordner_mit_rolle(&ordner, "drafts") {
+            let ordner = backend.folders().await?;
+            let pfad = match folder_with_role(&ordner, "drafts") {
                 Some(pfad) => pfad,
                 None => {
-                    let pfad = backend.entwuerfe_ordner_anlegen().await?;
+                    let pfad = backend.create_drafts_folder().await?;
                     tracing::info!(%pfad, "Entwürfe-Ordner angelegt");
                     pfad
                 }
@@ -498,7 +498,7 @@ impl Kern {
                         tracing::warn!(kopie = kopie.id, %fehler, "Alte Fassung nicht gelöscht");
                         // Ohne Verbindung ist es kein Fehlversuch: Wer einen
                         // Tag offline ist, soll danach keine Reste behalten.
-                        if !matches!(fehler, Protokollfehler::NichtErreichbar(_)) {
+                        if !matches!(fehler, ProtocolError::Unreachable(_)) {
                             speicher
                                 .draft_copy_failed(kopie.id)
                                 .map_err(speicherfehler)?;
@@ -513,7 +513,7 @@ impl Kern {
 
     async fn entwurf_hochladen(
         &self,
-        gemerktes: &dyn Kontobackend,
+        gemerktes: &dyn AccountBackend,
         konto_id: &str,
         pfad: &str,
         id: &str,
@@ -579,11 +579,11 @@ impl Kern {
             .schedule_draft_copy(id, &format!("{konto_id}/{pfad}"), &message_id)
             .map_err(speicherfehler)?;
         let fundort = backend
-            .anhaengen_und_finden(
+            .append_and_locate(
                 pfad,
                 &roh,
                 jetzt,
-                &[Flagge::Entwurf, Flagge::Gelesen],
+                &[Flag::Draft, Flag::Seen],
                 &message_id,
             )
             .await?;
@@ -591,7 +591,7 @@ impl Kern {
             .draft_copy_stored(
                 kopie,
                 entwurf.revision,
-                fundort.as_ref().map(|ort| ort.kennung.as_str()),
+                fundort.as_ref().map(|ort| ort.id.as_str()),
                 fundort.as_ref().and_then(|ort| ort.uidvalidity),
             )
             .map_err(speicherfehler)?;
@@ -732,16 +732,16 @@ impl Kern {
 }
 
 async fn kopie_loeschen(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     pfad: &str,
     kopie: &DraftCopy,
-) -> Result<(), Protokollfehler> {
+) -> Result<(), ProtocolError> {
     if let Some(kennung) = &kopie.remote_id {
-        let fundort = Fundort {
-            kennung: kennung.clone(),
+        let fundort = Location {
+            id: kennung.clone(),
             uidvalidity: kopie.uidvalidity,
         };
-        if backend.endgueltig_loeschen(pfad, &fundort).await? {
+        if backend.delete_permanently(pfad, &fundort).await? {
             return Ok(());
         }
     }
@@ -749,8 +749,8 @@ async fn kopie_loeschen(
     // ihre Message-Id. Eine fremde bleibt liegen: lieber ein alter Entwurf
     // zu viel als eine gelöschte fremde Mail.
     if let Some(message_id) = &kopie.own_message_id {
-        for fundort in backend.nach_message_id(pfad, message_id).await?.fundorte() {
-            backend.endgueltig_loeschen(pfad, &fundort).await?;
+        for fundort in backend.find_by_message_id(pfad, message_id).await?.locations() {
+            backend.delete_permanently(pfad, &fundort).await?;
         }
     }
     Ok(())

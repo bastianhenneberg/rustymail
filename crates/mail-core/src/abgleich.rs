@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use mail_proto::{Aenderungen, Flagge, Kopfzeilen, Stand};
+use mail_proto::{Changes, Flag, Headers, SyncState};
 use mail_store::{References, FlagState, MessageRow, FolderSyncState, Store, StoreError};
 use mail_sync::threading::{self, BekannteGespraeche, Eingang};
 
@@ -78,7 +78,7 @@ pub fn einordnen(
     speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    kopfzeilen: Vec<Kopfzeilen>,
+    kopfzeilen: Vec<Headers>,
     jetzt_ms: i64,
 ) -> Result<Ergebnis, mail_store::StoreError> {
     let stapel: Vec<Eingang> = kopfzeilen
@@ -87,8 +87,8 @@ pub fn einordnen(
             message_id: kopf.message_id.clone(),
             in_reply_to: kopf.in_reply_to.clone(),
             references: kopf.references.clone(),
-            betreff: kopf.betreff.clone(),
-            gesendet_am: kopf.gesendet_am,
+            betreff: kopf.subject.clone(),
+            gesendet_am: kopf.sent_at,
         })
         .collect();
 
@@ -111,26 +111,26 @@ pub fn einordnen(
             // Die Kennung muss stabil sein: Derselbe Abgleich darf dieselbe
             // Nachricht nicht zweimal anlegen, und nach einem Neustart muss
             // sie wieder genauso heissen.
-            id: format!("{ordner_id}/{}", kopf.kennung),
+            id: format!("{ordner_id}/{}", kopf.id),
             account_id: konto_id.to_owned(),
             folder_id: ordner_id.to_owned(),
-            server_id: kopf.kennung.clone(),
-            message_id: kopf.message_id.as_deref().map(threading::saeubere_id),
+            server_id: kopf.id.clone(),
+            message_id: kopf.message_id.as_deref().map(threading::clean_id),
             thread_key: schluessel.clone(),
-            subject: kopf.betreff.clone(),
-            subject_normalized: threading::normalisiere_betreff(&kopf.betreff),
-            from_name: kopf.von_name.clone(),
-            from_address: kopf.von.clone(),
-            sent_at: kopf.gesendet_am,
-            size: kopf.groesse,
-            flags: flaggen_als_text(&kopf.flaggen),
-            seen: kopf.flaggen.contains(&Flagge::Gelesen),
-            flagged: kopf.flaggen.contains(&Flagge::Markiert),
+            subject: kopf.subject.clone(),
+            subject_normalized: threading::normalisiere_betreff(&kopf.subject),
+            from_name: kopf.from_name.clone(),
+            from_address: kopf.from.clone(),
+            sent_at: kopf.sent_at,
+            size: kopf.size,
+            flags: flaggen_als_text(&kopf.flags),
+            seen: kopf.flags.contains(&Flag::Seen),
+            flagged: kopf.flags.contains(&Flag::Flagged),
             // Stellt danach `Kern::anhaenge_erkennen` fest.
             has_attachment: false,
             recipients: Some(gegenueber::als_json(
-                &gegenueber::adressen(&kopf.an),
-                &gegenueber::adressen(&kopf.kopie),
+                &gegenueber::adressen(&kopf.to),
+                &gegenueber::adressen(&kopf.cc),
             )),
         })
         .collect();
@@ -157,16 +157,16 @@ pub fn einordnen(
         .iter()
         .zip(&zeilen)
         .filter(|(kopf, _)| {
-            !bekannt.contains(&kopf.kennung)
-                && !kopf.flaggen.contains(&Flagge::Gelesen)
-                && !kopf.flaggen.contains(&Flagge::Entwurf)
+            !bekannt.contains(&kopf.id)
+                && !kopf.flags.contains(&Flag::Seen)
+                && !kopf.flags.contains(&Flag::Draft)
         })
         .map(|(kopf, zeile)| NeueNachricht {
             nachricht_id: zeile.id.clone(),
             thread_id: endgueltig(&zeile.thread_key),
-            von: kopf.von.clone(),
-            betreff: kopf.betreff.clone(),
-            gesendet_am: kopf.gesendet_am,
+            von: kopf.from.clone(),
+            betreff: kopf.subject.clone(),
+            gesendet_am: kopf.sent_at,
         })
         .collect();
 
@@ -182,17 +182,17 @@ pub fn einordnen(
 pub fn bezuege_merken(
     speicher: &mut Store,
     ordner_id: &str,
-    kopfzeilen: &[Kopfzeilen],
+    kopfzeilen: &[Headers],
 ) -> Result<(), StoreError> {
     let bezuege: Vec<References> = kopfzeilen
         .iter()
         .map(|kopf| References {
-            server_id: kopf.kennung.clone(),
+            server_id: kopf.id.clone(),
             message_ids: kopf
                 .in_reply_to
                 .iter()
                 .chain(&kopf.references)
-                .map(|wert| threading::saeubere_id(wert))
+                .map(|wert| threading::clean_id(wert))
                 .filter(|wert| !wert.is_empty())
                 .collect(),
         })
@@ -251,9 +251,9 @@ pub fn seite_anwenden(
     speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    kopfzeilen: Vec<Kopfzeilen>,
+    kopfzeilen: Vec<Headers>,
     vollstaendig: bool,
-    stand: Option<&Stand>,
+    stand: Option<&SyncState>,
     jetzt_ms: i64,
 ) -> Result<Angeglichen, StoreError> {
     let geliefert = kopfzeilen.len();
@@ -261,7 +261,7 @@ pub fn seite_anwenden(
     if vollstaendig {
         let auf_dem_server: HashSet<&str> = kopfzeilen
             .iter()
-            .map(|kopf| kopf.kennung.as_str())
+            .map(|kopf| kopf.id.as_str())
             .collect();
         let fehlend: Vec<String> = speicher
             .server_ids(ordner_id)?
@@ -296,37 +296,37 @@ pub fn aenderungen_anwenden(
     speicher: &mut Store,
     konto_id: &str,
     ordner_id: &str,
-    aenderungen: Aenderungen,
+    aenderungen: Changes,
     jetzt_ms: i64,
 ) -> Result<Angeglichen, StoreError> {
-    let entfernt = speicher.remove_messages(ordner_id, &aenderungen.entfernt)?;
+    let entfernt = speicher.remove_messages(ordner_id, &aenderungen.removed)?;
 
     let staende: Vec<FlagState> = aenderungen
-        .flaggen
+        .flags
         .iter()
         .map(|(kennung, flaggen)| FlagState {
             server_id: kennung.clone(),
             flags: flaggen_als_text(flaggen),
-            seen: flaggen.contains(&Flagge::Gelesen),
-            flagged: flaggen.contains(&Flagge::Markiert),
+            seen: flaggen.contains(&Flag::Seen),
+            flagged: flaggen.contains(&Flag::Flagged),
         })
         .collect();
     let flaggen = speicher.update_flags(ordner_id, &staende)?;
 
-    let geliefert = aenderungen.kopfzeilen.len();
+    let geliefert = aenderungen.headers.len();
     let mut neu_ungelesen = Vec::new();
     if geliefert > 0 {
         neu_ungelesen = einordnen(
             speicher,
             konto_id,
             ordner_id,
-            aenderungen.kopfzeilen,
+            aenderungen.headers,
             jetzt_ms,
         )?
         .neu_ungelesen;
     }
 
-    speicher.save_folder_sync_state(ordner_id, &als_ordnerstand(&aenderungen.stand), jetzt_ms)?;
+    speicher.save_folder_sync_state(ordner_id, &als_ordnerstand(&aenderungen.sync_state), jetzt_ms)?;
 
     Ok(Angeglichen {
         kopfzeilen: geliefert,
@@ -336,23 +336,23 @@ pub fn aenderungen_anwenden(
     })
 }
 
-pub fn als_ordnerstand(stand: &Stand) -> FolderSyncState {
+pub fn als_ordnerstand(stand: &SyncState) -> FolderSyncState {
     FolderSyncState {
         uidvalidity: stand.uidvalidity,
         uidnext: stand.uidnext,
-        count: stand.anzahl,
+        count: stand.count,
         highestmodseq: stand.highestmodseq,
-        state: stand.zustand.clone(),
+        state: stand.state.clone(),
     }
 }
 
-pub fn als_stand(stand: &FolderSyncState) -> Stand {
-    Stand {
+pub fn als_stand(stand: &FolderSyncState) -> SyncState {
+    SyncState {
         uidvalidity: stand.uidvalidity,
         uidnext: stand.uidnext,
-        anzahl: stand.count,
+        count: stand.count,
         highestmodseq: stand.highestmodseq,
-        zustand: stand.state.clone(),
+        state: stand.state.clone(),
     }
 }
 
@@ -362,7 +362,7 @@ pub fn stand_traegt(stand: &FolderSyncState) -> bool {
     stand.uidnext.is_some() || stand.state.is_some()
 }
 
-fn flaggen_als_text(flaggen: &[Flagge]) -> String {
+fn flaggen_als_text(flaggen: &[Flag]) -> String {
     flaggen
         .iter()
         .map(flagge_als_text)
@@ -370,15 +370,15 @@ fn flaggen_als_text(flaggen: &[Flagge]) -> String {
         .join(",")
 }
 
-fn flagge_als_text(flagge: &Flagge) -> String {
+fn flagge_als_text(flagge: &Flag) -> String {
     match flagge {
-        Flagge::Gelesen => "gelesen".to_owned(),
-        Flagge::Markiert => "markiert".to_owned(),
-        Flagge::Beantwortet => "beantwortet".to_owned(),
-        Flagge::Weitergeleitet => "weitergeleitet".to_owned(),
-        Flagge::Entwurf => "entwurf".to_owned(),
-        Flagge::Geloescht => "geloescht".to_owned(),
-        Flagge::Eigen(name) => name.clone(),
+        Flag::Seen => "gelesen".to_owned(),
+        Flag::Flagged => "markiert".to_owned(),
+        Flag::Answered => "beantwortet".to_owned(),
+        Flag::Forwarded => "weitergeleitet".to_owned(),
+        Flag::Draft => "entwurf".to_owned(),
+        Flag::Deleted => "geloescht".to_owned(),
+        Flag::Keyword(name) => name.clone(),
     }
 }
 
@@ -411,33 +411,33 @@ mod tests {
         speicher
     }
 
-    fn kopf(kennung: &str, flaggen: Vec<Flagge>) -> Kopfzeilen {
-        Kopfzeilen {
-            kennung: kennung.into(),
+    fn kopf(kennung: &str, flaggen: Vec<Flag>) -> Headers {
+        Headers {
+            id: kennung.into(),
             message_id: Some(format!("<{kennung}@beispiel.de>")),
             in_reply_to: None,
             references: Vec::new(),
-            betreff: format!("Nachricht {kennung}"),
-            von_name: Some("Lena Sommer".into()),
-            von: "a@beispiel.de".into(),
-            an: vec![mail_proto::Anschrift {
+            subject: format!("Nachricht {kennung}"),
+            from_name: Some("Lena Sommer".into()),
+            from: "a@beispiel.de".into(),
+            to: vec![mail_proto::Address {
                 name: Some("Eva Klein".into()),
-                adresse: "eva@beispiel.de".into(),
+                address: "eva@beispiel.de".into(),
             }],
-            kopie: Vec::new(),
-            gesendet_am: JETZT,
-            groesse: 100,
-            flaggen,
+            cc: Vec::new(),
+            sent_at: JETZT,
+            size: 100,
+            flags: flaggen,
         }
     }
 
-    fn imap_stand(uidnext: u32, anzahl: u32) -> Stand {
-        Stand {
+    fn imap_stand(uidnext: u32, anzahl: u32) -> SyncState {
+        SyncState {
             uidvalidity: Some(7),
             uidnext: Some(uidnext),
-            anzahl: Some(anzahl),
+            count: Some(anzahl),
             highestmodseq: None,
-            zustand: None,
+            state: None,
         }
     }
 
@@ -527,10 +527,10 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                kopfzeilen: vec![kopf("4", vec![])],
-                stand: imap_stand(5, 4),
-                ..Aenderungen::default()
+            Changes {
+                headers: vec![kopf("4", vec![])],
+                sync_state: imap_stand(5, 4),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -572,14 +572,14 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                flaggen: vec![
+            Changes {
+                flags: vec![
                     ("1".into(), vec![]),
-                    ("2".into(), vec![Flagge::Gelesen, Flagge::Markiert]),
+                    ("2".into(), vec![Flag::Seen, Flag::Flagged]),
                     ("3".into(), vec![]),
                 ],
-                stand: imap_stand(4, 3),
-                ..Aenderungen::default()
+                sync_state: imap_stand(4, 3),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -613,12 +613,12 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
+            Changes {
                 // „99" gab es hier nie — bei JMAP meldet `Email/changes` das
                 // ganze Konto, nicht nur diesen Ordner.
-                entfernt: vec!["2".into(), "99".into()],
-                stand: imap_stand(4, 2),
-                ..Aenderungen::default()
+                removed: vec!["2".into(), "99".into()],
+                sync_state: imap_stand(4, 2),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -689,11 +689,11 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
+            Changes {
                 // 2 ist bekannt und kommt (ungelesen) noch einmal mit.
-                kopfzeilen: vec![kopf("2", vec![]), kopf("4", vec![])],
-                stand: imap_stand(5, 4),
-                ..Aenderungen::default()
+                headers: vec![kopf("2", vec![]), kopf("4", vec![])],
+                sync_state: imap_stand(5, 4),
+                ..Changes::default()
             },
             JETZT,
         )
@@ -716,14 +716,14 @@ mod tests {
             &mut speicher,
             "k1",
             ORDNER,
-            Aenderungen {
-                kopfzeilen: vec![
-                    kopf("4", vec![Flagge::Gelesen]),
-                    kopf("5", vec![Flagge::Entwurf]),
-                    kopf("6", vec![Flagge::Markiert]),
+            Changes {
+                headers: vec![
+                    kopf("4", vec![Flag::Seen]),
+                    kopf("5", vec![Flag::Draft]),
+                    kopf("6", vec![Flag::Flagged]),
                 ],
-                stand: imap_stand(7, 6),
-                ..Aenderungen::default()
+                sync_state: imap_stand(7, 6),
+                ..Changes::default()
             },
             JETZT,
         )

@@ -16,86 +16,87 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use mail_proto::imap::ImapBackend;
 use mail_proto::{
-    Anmeldeart, Ergebnis, Kontobackend, Protokollfehler, Sendeziel, Tokenquelle, Verschluesselung,
-    Zugang,
+    AccountBackend, AuthMethod, OutgoingServer, ProtocolError, Result, ServerAccess, TlsMode,
+    TokenSource,
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 fn tls() -> TlsAcceptor {
-    mail_proto::tls::anbieter_sicherstellen();
-    let zertifikat = include_bytes!("zertifikat/zertifikat.der").to_vec();
-    let schluessel = include_bytes!("zertifikat/schluessel.der").to_vec();
-    let einrichtung = rustls::ServerConfig::builder()
+    mail_proto::tls::ensure_crypto_provider();
+    let certificate = include_bytes!("zertifikat/zertifikat.der").to_vec();
+    let key = include_bytes!("zertifikat/schluessel.der").to_vec();
+    let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(
-            vec![zertifikat.into()],
-            rustls::pki_types::PrivateKeyDer::Pkcs8(schluessel.into()),
+            vec![certificate.into()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
         .expect("Testzertifikat");
-    TlsAcceptor::from(Arc::new(einrichtung))
+    TlsAcceptor::from(Arc::new(config))
 }
 
-fn kodiert(token: &str) -> String {
+fn encoded(token: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(format!(
         "user=ich@example.de\x01auth=Bearer {token}\x01\x01"
     ))
 }
 
-type Protokoll = Arc<Mutex<Vec<String>>>;
+type CommandLog = Arc<Mutex<Vec<String>>>;
 
-async fn zeile<S: AsyncRead + Unpin>(strom: &mut BufReader<S>, gesehen: &Protokoll) -> String {
-    let mut zeile = String::new();
-    let _ = strom.read_line(&mut zeile).await;
-    let zeile = zeile.trim_end().to_owned();
-    gesehen.lock().expect("Protokoll").push(zeile.clone());
-    zeile
+async fn line<S: AsyncRead + Unpin>(stream: &mut BufReader<S>, seen: &CommandLog) -> String {
+    let mut line = String::new();
+    let _ = stream.read_line(&mut line).await;
+    let line = line.trim_end().to_owned();
+    seen.lock().expect("Protokoll").push(line.clone());
+    line
 }
 
-async fn sende<S: AsyncWrite + Unpin>(strom: &mut S, text: &str) {
-    let _ = strom.write_all(text.as_bytes()).await;
-    let _ = strom.flush().await;
+async fn send_line<S: AsyncWrite + Unpin>(stream: &mut S, text: &str) {
+    let _ = stream.write_all(text.as_bytes()).await;
+    let _ = stream.flush().await;
 }
 
 /// Ein IMAP-Server, der nur das Token „gut" nimmt und wie Gmail ablehnt.
-async fn imap(gesehen: Protokoll) -> u16 {
-    let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = lauscher.local_addr().expect("Adresse").port();
+async fn imap(seen: CommandLog) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
+    let port = listener.local_addr().expect("Adresse").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = lauscher.accept().await.expect("Verbindung");
-            let gesehen = gesehen.clone();
+            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let seen = seen.clone();
             tokio::spawn(async move {
-                let Ok(strom) = tls().accept(tcp).await else {
+                let Ok(stream) = tls().accept(tcp).await else {
                     return;
                 };
-                let mut strom = BufReader::new(strom);
-                sende(&mut strom, "* OK bereit\r\n").await;
+                let mut stream = BufReader::new(stream);
+                send_line(&mut stream, "* OK bereit\r\n").await;
                 loop {
-                    let befehl = zeile(&mut strom, &gesehen).await;
-                    let Some((marke, rest)) = befehl.split_once(' ') else {
+                    let command = line(&mut stream, &seen).await;
+                    let Some((cursor, rest)) = command.split_once(' ') else {
                         return;
                     };
-                    if rest == format!("AUTHENTICATE XOAUTH2 {}", kodiert("gut")) {
-                        sende(&mut strom, &format!("{marke} OK angemeldet\r\n")).await;
+                    if rest == format!("AUTHENTICATE XOAUTH2 {}", encoded("gut")) {
+                        send_line(&mut stream, &format!("{cursor} OK angemeldet\r\n")).await;
                     } else if rest.starts_with("AUTHENTICATE") {
-                        let grund = base64::engine::general_purpose::STANDARD
+                        let reason = base64::engine::general_purpose::STANDARD
                             .encode(r#"{"status":"400","schemes":"Bearer"}"#);
-                        sende(&mut strom, &format!("+ {grund}\r\n")).await;
-                        let antwort = zeile(&mut strom, &gesehen).await;
-                        assert_eq!(antwort, "", "auf die Ablehnung gehört eine leere Antwort");
-                        sende(&mut strom, &format!("{marke} NO Invalid credentials\r\n")).await;
+                        send_line(&mut stream, &format!("+ {reason}\r\n")).await;
+                        let response = line(&mut stream, &seen).await;
+                        assert_eq!(response, "", "auf die Ablehnung gehört eine leere Antwort");
+                        send_line(&mut stream, &format!("{cursor} NO Invalid credentials\r\n"))
+                            .await;
                     } else if rest.starts_with("LIST") {
-                        sende(
-                            &mut strom,
+                        send_line(
+                            &mut stream,
                             &format!(
-                                "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n{marke} OK fertig\r\n"
+                                "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n{cursor} OK fertig\r\n"
                             ),
                         )
                         .await;
                     } else {
-                        sende(&mut strom, &format!("{marke} OK\r\n")).await;
+                        send_line(&mut stream, &format!("{cursor} OK\r\n")).await;
                     }
                 }
             });
@@ -106,48 +107,48 @@ async fn imap(gesehen: Protokoll) -> u16 {
 
 /// Ein Postausgang wie bei Microsoft: Klartext nur bis STARTTLS, AUTH erst
 /// danach. Mit `starttls: false` bietet er den Aufstieg nicht an.
-async fn smtp(gesehen: Protokoll, starttls: bool) -> u16 {
-    let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = lauscher.local_addr().expect("Adresse").port();
+async fn smtp(seen: CommandLog, starttls: bool) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
+    let port = listener.local_addr().expect("Adresse").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = lauscher.accept().await.expect("Verbindung");
-            let gesehen = gesehen.clone();
+            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let seen = seen.clone();
             tokio::spawn(async move {
-                let mut klar = BufReader::new(tcp);
-                sende(&mut klar, "220 bereit\r\n").await;
+                let mut plain = BufReader::new(tcp);
+                send_line(&mut plain, "220 bereit\r\n").await;
                 loop {
-                    let befehl = zeile(&mut klar, &gesehen).await;
-                    if befehl.starts_with("EHLO") && starttls {
-                        sende(&mut klar, "250-localhost\r\n250 STARTTLS\r\n").await;
-                    } else if befehl.starts_with("EHLO") {
-                        sende(&mut klar, "250-localhost\r\n250 AUTH XOAUTH2\r\n").await;
-                    } else if befehl == "STARTTLS" {
-                        sende(&mut klar, "220 los\r\n").await;
+                    let command = line(&mut plain, &seen).await;
+                    if command.starts_with("EHLO") && starttls {
+                        send_line(&mut plain, "250-localhost\r\n250 STARTTLS\r\n").await;
+                    } else if command.starts_with("EHLO") {
+                        send_line(&mut plain, "250-localhost\r\n250 AUTH XOAUTH2\r\n").await;
+                    } else if command == "STARTTLS" {
+                        send_line(&mut plain, "220 los\r\n").await;
                         break;
                     } else {
                         return;
                     }
                 }
-                gesehen.lock().expect("Protokoll").push("--TLS--".into());
-                let Ok(strom) = tls().accept(klar.into_inner()).await else {
+                seen.lock().expect("Protokoll").push("--TLS--".into());
+                let Ok(stream) = tls().accept(plain.into_inner()).await else {
                     return;
                 };
-                let mut strom = BufReader::new(strom);
+                let mut stream = BufReader::new(stream);
                 loop {
-                    let befehl = zeile(&mut strom, &gesehen).await;
-                    let antwort = if befehl.starts_with("EHLO") {
+                    let command = line(&mut stream, &seen).await;
+                    let response = if command.starts_with("EHLO") {
                         "250-localhost\r\n250 AUTH LOGIN XOAUTH2\r\n"
-                    } else if befehl == format!("AUTH XOAUTH2 {}", kodiert("gut")) {
+                    } else if command == format!("AUTH XOAUTH2 {}", encoded("gut")) {
                         "235 2.7.0 angemeldet\r\n"
-                    } else if befehl.starts_with("AUTH") {
+                    } else if command.starts_with("AUTH") {
                         "535 5.7.3 Authentication unsuccessful\r\n"
-                    } else if befehl.starts_with("QUIT") {
+                    } else if command.starts_with("QUIT") {
                         "221 bis dann\r\n"
                     } else {
                         return;
                     };
-                    sende(&mut strom, antwort).await;
+                    send_line(&mut stream, response).await;
                 }
             });
         }
@@ -156,136 +157,136 @@ async fn smtp(gesehen: Protokoll, starttls: bool) -> u16 {
 }
 
 /// Liefert `erstes`, und nach einer Ablehnung `zweites`.
-struct Quelle {
-    erstes: &'static str,
-    zweites: Option<&'static str>,
-    ablehnungen: AtomicUsize,
+struct FakeTokenSource {
+    first_secret: &'static str,
+    second_secret: Option<&'static str>,
+    rejections: AtomicUsize,
 }
 
-impl Quelle {
-    fn neu(erstes: &'static str, zweites: Option<&'static str>) -> Arc<Self> {
+impl FakeTokenSource {
+    fn new(first_secret: &'static str, second_secret: Option<&'static str>) -> Arc<Self> {
         Arc::new(Self {
-            erstes,
-            zweites,
-            ablehnungen: AtomicUsize::new(0),
+            first_secret,
+            second_secret,
+            rejections: AtomicUsize::new(0),
         })
     }
 }
 
 #[async_trait::async_trait]
-impl Tokenquelle for Quelle {
-    async fn token(&self) -> Ergebnis<String> {
-        Ok(self.erstes.to_owned())
+impl TokenSource for FakeTokenSource {
+    async fn token(&self) -> Result<String> {
+        Ok(self.first_secret.to_owned())
     }
 
-    async fn nach_ablehnung(&self, abgelehnt: &str) -> Ergebnis<Option<String>> {
-        assert_eq!(abgelehnt, self.erstes);
-        self.ablehnungen.fetch_add(1, Ordering::SeqCst);
-        Ok(self.zweites.map(str::to_owned))
+    async fn after_rejection(&self, rejected: &str) -> Result<Option<String>> {
+        assert_eq!(rejected, self.first_secret);
+        self.rejections.fetch_add(1, Ordering::SeqCst);
+        Ok(self.second_secret.map(str::to_owned))
     }
 }
 
-fn backend(imap: u16, smtp: u16, quelle: Arc<Quelle>) -> ImapBackend {
-    ImapBackend::neu_ungeprueft(Zugang {
+fn backend(imap: u16, smtp: u16, token_source: Arc<FakeTokenSource>) -> ImapBackend {
+    ImapBackend::new_unverified(ServerAccess {
         host: "localhost".into(),
         port: imap,
-        benutzer: "ich@example.de".into(),
-        geheimnis: String::new(),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: Anmeldeart::XOauth2,
-        senden: Some(Sendeziel {
+        username: "ich@example.de".into(),
+        secret: String::new(),
+        tls_mode: TlsMode::Tls,
+        auth_method: AuthMethod::XOauth2,
+        send: Some(OutgoingServer {
             host: "localhost".into(),
             port: smtp,
-            verschluesselung: Verschluesselung::Starttls,
+            tls_mode: TlsMode::Starttls,
         }),
     })
-    .mit_tokenquelle(quelle)
+    .with_token_source(token_source)
 }
 
 #[tokio::test]
-async fn ein_abgelehntes_token_wird_einmal_erneuert() {
-    let gesehen = Protokoll::default();
-    let quelle = Quelle::neu("alt", Some("gut"));
-    let backend = backend(imap(gesehen.clone()).await, 1, quelle.clone());
+async fn a_rejected_token_is_refreshed_once() {
+    let seen = CommandLog::default();
+    let token_source = FakeTokenSource::new("alt", Some("gut"));
+    let backend = backend(imap(seen.clone()).await, 1, token_source.clone());
 
-    let ordner = backend
-        .ordner()
+    let folders = backend
+        .folders()
         .await
         .expect("nach dem Erneuern angemeldet");
 
-    assert_eq!(ordner.len(), 1);
-    assert_eq!(quelle.ablehnungen.load(Ordering::SeqCst), 1);
-    let anmeldungen = gesehen
+    assert_eq!(folders.len(), 1);
+    assert_eq!(token_source.rejections.load(Ordering::SeqCst), 1);
+    let logins = seen
         .lock()
         .expect("Protokoll")
         .iter()
-        .filter(|zeile| zeile.contains("AUTHENTICATE"))
+        .filter(|line| line.contains("AUTHENTICATE"))
         .count();
-    assert_eq!(anmeldungen, 2);
+    assert_eq!(logins, 2);
 }
 
 #[tokio::test]
-async fn bleibt_es_bei_der_ablehnung_endet_es_nach_dem_zweiten_versuch() {
-    let gesehen = Protokoll::default();
-    let quelle = Quelle::neu("alt", Some("auch-schlecht"));
-    let backend = backend(imap(gesehen.clone()).await, 1, quelle.clone());
+async fn if_the_rejection_stays_it_ends_after_the_second_attempt() {
+    let seen = CommandLog::default();
+    let token_source = FakeTokenSource::new("alt", Some("auch-schlecht"));
+    let backend = backend(imap(seen.clone()).await, 1, token_source.clone());
 
-    let fehler = backend.ordner().await.expect_err("abgelehnt");
+    let error = backend.folders().await.expect_err("abgelehnt");
 
     assert!(
-        matches!(fehler, Protokollfehler::AnmeldungAbgelehnt(_)),
-        "{fehler:?}"
+        matches!(error, ProtocolError::LoginRejected(_)),
+        "{error:?}"
     );
-    assert_eq!(quelle.ablehnungen.load(Ordering::SeqCst), 1);
+    assert_eq!(token_source.rejections.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
-async fn senden_steigt_auf_tls_und_meldet_sich_erst_dann_an() {
-    let gesehen = Protokoll::default();
-    let quelle = Quelle::neu("alt", Some("gut"));
+async fn send_upgrades_to_tls_and_only_then_logs_in() {
+    let seen = CommandLog::default();
+    let token_source = FakeTokenSource::new("alt", Some("gut"));
     let backend = backend(
-        imap(Protokoll::default()).await,
-        smtp(gesehen.clone(), true).await,
-        quelle.clone(),
+        imap(CommandLog::default()).await,
+        smtp(seen.clone(), true).await,
+        token_source.clone(),
     );
 
-    backend.pruefen().await.expect("beide Richtungen");
+    backend.check_connection().await.expect("beide Richtungen");
 
     // Einmal für IMAP, einmal für SMTP: Beide haben „alt" abgelehnt.
-    assert_eq!(quelle.ablehnungen.load(Ordering::SeqCst), 2);
-    let gesehen = gesehen.lock().expect("Protokoll");
-    let mut verschluesselt = false;
-    for zeile in gesehen.iter() {
-        match zeile.as_str() {
-            "--TLS--" => verschluesselt = true,
+    assert_eq!(token_source.rejections.load(Ordering::SeqCst), 2);
+    let seen = seen.lock().expect("Protokoll");
+    let mut encrypted = false;
+    for line in seen.iter() {
+        match line.as_str() {
+            "--TLS--" => encrypted = true,
             // Jede neue Verbindung beginnt im Klartext.
-            "STARTTLS" => verschluesselt = false,
-            zeile if zeile.starts_with("AUTH") => {
-                assert!(verschluesselt, "Token im Klartext: {gesehen:?}");
+            "STARTTLS" => encrypted = false,
+            line if line.starts_with("AUTH") => {
+                assert!(encrypted, "Token im Klartext: {seen:?}");
             }
             _ => {}
         }
     }
-    assert!(gesehen.iter().any(|zeile| zeile.starts_with("AUTH")));
+    assert!(seen.iter().any(|line| line.starts_with("AUTH")));
 }
 
 #[tokio::test]
-async fn ohne_starttls_geht_kein_token_ueber_die_leitung() {
-    let gesehen = Protokoll::default();
+async fn without_starttls_no_token_goes_over_the_wire() {
+    let seen = CommandLog::default();
     let backend = backend(
-        imap(Protokoll::default()).await,
-        smtp(gesehen.clone(), false).await,
-        Quelle::neu("gut", None),
+        imap(CommandLog::default()).await,
+        smtp(seen.clone(), false).await,
+        FakeTokenSource::new("gut", None),
     );
 
     backend
-        .pruefen()
+        .check_connection()
         .await
         .expect_err("kein Rückfall auf Klartext");
 
-    let gesehen = gesehen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("Protokoll");
     assert!(
-        !gesehen.iter().any(|zeile| zeile.starts_with("AUTH")),
-        "{gesehen:?}"
+        !seen.iter().any(|line| line.starts_with("AUTH")),
+        "{seen:?}"
     );
 }

@@ -16,7 +16,7 @@ use mail_core::{
     Einrichtung, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf, Protokoll, Tresor,
     Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 
 #[derive(Default)]
 struct Taschentresor {
@@ -90,14 +90,14 @@ fn entwurf() -> Kontoentwurf {
 /// Eine eigene Verbindung neben dem Kern — sie spielt „das Telefon", das
 /// auf dem Server etwas ändert, während der Rechner nichts davon weiss.
 fn fremdes_geraet() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -118,10 +118,10 @@ fn rohnachricht(kennzeichen: &str, betreff: &str) -> String {
 async fn eingang_auffuellen(mindestens: usize) {
     let geraet = fremdes_geraet();
     let vorhanden = geraet
-        .kopfzeilen("INBOX", None, u32::MAX)
+        .headers("INBOX", None, u32::MAX)
         .await
         .expect("Bestand lesen")
-        .kopfzeilen
+        .headers
         .len();
     for nummer in vorhanden..mindestens {
         let roh = rohnachricht(
@@ -129,7 +129,7 @@ async fn eingang_auffuellen(mindestens: usize) {
             &format!("Füllpost Nummer {nummer}"),
         );
         geraet
-            .anhaengen("INBOX", roh.as_bytes(), 1_765_706_400_000, &[])
+            .append("INBOX", roh.as_bytes(), 1_765_706_400_000, &[])
             .await
             .expect("einliefern");
     }
@@ -258,7 +258,7 @@ async fn neu_flagge_geloescht_kommen_an() {
     );
     let betreff = format!("Abgleich-Probe {kennzeichen}");
     geraet
-        .anhaengen(
+        .append(
             "INBOX",
             rohnachricht(&kennzeichen, &betreff).as_bytes(),
             1_765_710_000_000,
@@ -267,13 +267,13 @@ async fn neu_flagge_geloescht_kommen_an() {
         .await
         .expect("einliefern");
     let neueste = geraet
-        .kopfzeilen("INBOX", None, 1)
+        .headers("INBOX", None, 1)
         .await
         .expect("Kopfzeilen")
-        .kopfzeilen
+        .headers
         .remove(0);
-    assert_eq!(neueste.betreff, betreff, "die Probe ist nicht die neueste");
-    let uid = neueste.kennung;
+    assert_eq!(neueste.subject, betreff, "die Probe ist nicht die neueste");
+    let uid = neueste.id;
 
     let (_, anzahl_vorher) = in_der_datenbank(&verzeichnis, &eingang.id, &uid);
     kern.abgleichen(eingang.id.clone())
@@ -290,10 +290,10 @@ async fn neu_flagge_geloescht_kommen_an() {
 
     // 2. Flagge — gelesen und markiert, auf dem anderen Gerät.
     geraet
-        .flaggen_setzen(
+        .set_flags(
             "INBOX",
             &uid,
-            &[mail_proto::Flagge::Gelesen, mail_proto::Flagge::Markiert],
+            &[mail_proto::Flag::Seen, mail_proto::Flag::Flagged],
             &[],
         )
         .await
@@ -324,7 +324,7 @@ async fn neu_flagge_geloescht_kommen_an() {
 
     // Flagge wieder weg.
     geraet
-        .flaggen_setzen("INBOX", &uid, &[], &[mail_proto::Flagge::Markiert])
+        .set_flags("INBOX", &uid, &[], &[mail_proto::Flag::Flagged])
         .await
         .expect("Flagge löschen");
     kern.abgleichen(eingang.id.clone())
@@ -339,10 +339,10 @@ async fn neu_flagge_geloescht_kommen_an() {
 
     // 3. Gelöscht (EXPUNGE auf dem anderen Gerät).
     geraet
-        .flaggen_setzen("INBOX", &uid, &[mail_proto::Flagge::Geloescht], &[])
+        .set_flags("INBOX", &uid, &[mail_proto::Flag::Deleted], &[])
         .await
         .expect("als gelöscht markieren");
-    geraet.ausfegen("INBOX").await.expect("EXPUNGE");
+    geraet.sweep("INBOX").await.expect("EXPUNGE");
     kern.abgleichen(eingang.id.clone())
         .await
         .expect("Abgleich nach Löschen");
@@ -363,7 +363,7 @@ async fn neu_flagge_geloescht_kommen_an() {
 async fn verschoben_auf_dem_server_kommt_an() {
     let geraet = fremdes_geraet();
     geraet
-        .ordner_anlegen("Ablage")
+        .create_folder("Ablage")
         .await
         .expect("Ablage anlegen");
     eingang_auffuellen(3).await;
@@ -395,7 +395,7 @@ async fn verschoben_auf_dem_server_kommt_an() {
     );
     let betreff = format!("Umzugs-Probe {kennzeichen}");
     geraet
-        .anhaengen(
+        .append(
             "INBOX",
             rohnachricht(&kennzeichen, &betreff).as_bytes(),
             1_765_710_000_000,
@@ -404,12 +404,12 @@ async fn verschoben_auf_dem_server_kommt_an() {
         .await
         .expect("einliefern");
     let uid = geraet
-        .kopfzeilen("INBOX", None, 1)
+        .headers("INBOX", None, 1)
         .await
         .expect("Kopfzeilen")
-        .kopfzeilen
+        .headers
         .remove(0)
-        .kennung;
+        .id;
     kern.abgleichen(eingang.clone())
         .await
         .expect("Eingang nach neu");
@@ -419,7 +419,7 @@ async fn verschoben_auf_dem_server_kommt_an() {
     );
 
     geraet
-        .verschieben("INBOX", &uid, "Ablage")
+        .move_message("INBOX", &uid, "Ablage")
         .await
         .expect("verschieben");
 
@@ -487,7 +487,7 @@ async fn eine_gelesene_nachricht_kommt_einzeln_auf_dem_server_an() {
     );
     for roh in [&erste, &zweite] {
         geraet
-            .anhaengen("INBOX", roh.as_bytes(), 1_765_710_000_000, &[])
+            .append("INBOX", roh.as_bytes(), 1_765_710_000_000, &[])
             .await
             .expect("einliefern");
     }
@@ -524,15 +524,15 @@ async fn eine_gelesene_nachricht_kommt_einzeln_auf_dem_server_an() {
 
     let gelesen_auf_dem_server = || async {
         let mut seite = geraet
-            .kopfzeilen("INBOX", None, 2)
+            .headers("INBOX", None, 2)
             .await
             .expect("Kopfzeilen")
-            .kopfzeilen;
-        seite.sort_by_key(|kopf| kopf.betreff.starts_with("Re:"));
-        assert!(seite.iter().all(|kopf| kopf.betreff.contains(&betreff)));
+            .headers;
+        seite.sort_by_key(|kopf| kopf.subject.starts_with("Re:"));
+        assert!(seite.iter().all(|kopf| kopf.subject.contains(&betreff)));
         seite
             .iter()
-            .map(|kopf| kopf.flaggen.contains(&mail_proto::Flagge::Gelesen))
+            .map(|kopf| kopf.flags.contains(&mail_proto::Flag::Seen))
             .collect::<Vec<_>>()
     };
     assert_eq!(gelesen_auf_dem_server().await, [false, true]);
@@ -550,20 +550,20 @@ async fn eine_gelesene_nachricht_kommt_einzeln_auf_dem_server_an() {
 
     // Aufräumen, damit der nächste Lauf nicht mehr Post vorfindet.
     for kopf in geraet
-        .kopfzeilen("INBOX", None, 2)
+        .headers("INBOX", None, 2)
         .await
         .expect("Kopfzeilen")
-        .kopfzeilen
+        .headers
     {
         geraet
-            .flaggen_setzen(
+            .set_flags(
                 "INBOX",
-                &kopf.kennung,
-                &[mail_proto::Flagge::Geloescht],
+                &kopf.id,
+                &[mail_proto::Flag::Deleted],
                 &[],
             )
             .await
             .expect("als gelöscht markieren");
     }
-    geraet.ausfegen("INBOX").await.expect("EXPUNGE");
+    geraet.sweep("INBOX").await.expect("EXPUNGE");
 }

@@ -7,121 +7,121 @@
 
 use async_imap::imap_proto::{MailboxDatum, Response, ResponseCode, Status};
 
-use super::{Sitzung, uebersetze, verbindung_weg};
-use crate::{Ergebnis, Kontonotiz, Protokollfehler};
+use super::{ServerSession, connection_lost, convert_error};
+use crate::{AccountMetadata, ProtocolError, Result};
 
 /// Privat: nur für dieses Konto sichtbar, aber auf jedem seiner Geräte.
-fn eintrag(schluessel: &str) -> String {
-    format!("/private/vendor/rustymail/{schluessel}")
+fn entry(key: &str) -> String {
+    format!("/private/vendor/rustymail/{key}")
 }
 
 /// `METADATA` gilt für Ordner und Server, `METADATA-SERVER` nur für den
 /// Server. Gebraucht wird nur der (leerer Ordnername).
-async fn kann(sitzung: &mut Sitzung) -> Ergebnis<bool> {
-    let faehigkeiten = sitzung.capabilities().await.map_err(uebersetze)?;
-    Ok(faehigkeiten.has_str("METADATA") || faehigkeiten.has_str("METADATA-SERVER"))
+async fn supported(session: &mut ServerSession) -> Result<bool> {
+    let capabilities = session.capabilities().await.map_err(convert_error)?;
+    Ok(capabilities.has_str("METADATA") || capabilities.has_str("METADATA-SERVER"))
 }
 
-pub(super) async fn lesen(sitzung: &mut Sitzung, schluessel: &str) -> Ergebnis<Kontonotiz> {
-    if !kann(sitzung).await? {
-        return Ok(Kontonotiz::KannNicht);
+pub(super) async fn read(session: &mut ServerSession, key: &str) -> Result<AccountMetadata> {
+    if !supported(session).await? {
+        return Ok(AccountMetadata::Unsupported);
     }
-    let eintrag = eintrag(schluessel);
-    let mut wert = None;
-    let abgelehnt = ausfuehren(sitzung, &format!("GETMETADATA \"\" {eintrag}"), |antwort| {
-        if let Response::MailboxData(MailboxDatum::MetadataSolicited { values, .. }) = antwort {
-            for gelesen in values {
-                if gelesen.entry.eq_ignore_ascii_case(&eintrag) {
-                    wert = gelesen.value.clone();
+    let entry = entry(key);
+    let mut value = None;
+    let rejected = execute(session, &format!("GETMETADATA \"\" {entry}"), |response| {
+        if let Response::MailboxData(MailboxDatum::MetadataSolicited { values, .. }) = response {
+            for fetched in values {
+                if fetched.entry.eq_ignore_ascii_case(&entry) {
+                    value = fetched.value.clone();
                 }
             }
         }
     })
     .await?;
-    match abgelehnt {
-        Some(ablehnung) => Err(ablehnung.fehler()),
-        None => Ok(wert
-            .filter(|wert| !wert.is_empty())
-            .map_or(Kontonotiz::Leer, Kontonotiz::Wert)),
+    match rejected {
+        Some(rejection) => Err(rejection.error()),
+        None => Ok(value
+            .filter(|value| !value.is_empty())
+            .map_or(AccountMetadata::Empty, AccountMetadata::Value)),
     }
 }
 
 /// `None` löscht. `false`: Der Server kann keine privaten Einträge.
-pub(super) async fn schreiben(
-    sitzung: &mut Sitzung,
-    schluessel: &str,
-    wert: Option<&str>,
-) -> Ergebnis<bool> {
-    if !kann(sitzung).await? {
+pub(super) async fn write(
+    session: &mut ServerSession,
+    key: &str,
+    value: Option<&str>,
+) -> Result<bool> {
+    if !supported(session).await? {
         return Ok(false);
     }
-    let wert = match wert {
+    let value = match value {
         None => "NIL".to_owned(),
         // Nur, was in Anführungszeichen ohne Maskierung auskommt: Die
         // Bibliothek nimmt Maskierungen beim Lesen nicht zurück.
-        Some(wert)
-            if wert
+        Some(value)
+            if value
                 .bytes()
                 .all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\\')) =>
         {
-            format!("\"{wert}\"")
+            format!("\"{value}\"")
         }
         Some(_) => {
-            return Err(Protokollfehler::Unerwartet(
+            return Err(ProtocolError::Unexpected(
                 "unzulässige Zeichen in einem METADATA-Wert".to_owned(),
             ));
         }
     };
-    let befehl = format!("SETMETADATA \"\" ({} {wert})", eintrag(schluessel));
-    match ausfuehren(sitzung, &befehl, |_| {}).await? {
+    let command = format!("SETMETADATA \"\" ({} {value})", entry(key));
+    match execute(session, &command, |_| {}).await? {
         None => Ok(true),
-        Some(ablehnung) if ablehnung.nicht_privat => Ok(false),
-        Some(ablehnung) => Err(ablehnung.fehler()),
+        Some(rejection) if rejection.no_private => Ok(false),
+        Some(rejection) => Err(rejection.error()),
     }
 }
 
-struct Ablehnung {
-    grund: String,
+struct Rejection {
+    reason: String,
     /// `NO [METADATA NOPRIVATE]`: Private Einträge gibt es hier nicht.
-    nicht_privat: bool,
+    no_private: bool,
 }
 
-impl Ablehnung {
-    fn fehler(self) -> Protokollfehler {
-        Protokollfehler::Unerwartet(format!("METADATA abgelehnt: {}", self.grund))
+impl Rejection {
+    fn error(self) -> ProtocolError {
+        ProtocolError::Unexpected(format!("METADATA abgelehnt: {}", self.reason))
     }
 }
 
 /// Schickt einen Befehl und liest bis zu seiner Schlusszeile. Außen ein
 /// Verbindungsfehler; innen die Ablehnung, wenn der Server `NO`/`BAD` sagt.
-async fn ausfuehren(
-    sitzung: &mut Sitzung,
-    befehl: &str,
-    mut hoeren: impl FnMut(&Response<'_>),
-) -> Ergebnis<Option<Ablehnung>> {
-    let marke = sitzung.run_command(befehl).await.map_err(uebersetze)?;
+async fn execute(
+    session: &mut ServerSession,
+    command: &str,
+    mut on_response: impl FnMut(&Response<'_>),
+) -> Result<Option<Rejection>> {
+    let cursor = session.run_command(command).await.map_err(convert_error)?;
     loop {
-        let antwort = sitzung
+        let response = session
             .read_response()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
-            .ok_or_else(verbindung_weg)?;
-        match antwort.parsed() {
+            .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
+            .ok_or_else(connection_lost)?;
+        match response.parsed() {
             Response::Done {
                 tag,
                 status,
                 outcome,
-            } if *tag == marke => {
-                return Ok((*status != Status::Ok).then(|| Ablehnung {
-                    grund: outcome
+            } if *tag == cursor => {
+                return Ok((*status != Status::Ok).then(|| Rejection {
+                    reason: outcome
                         .information
                         .as_deref()
                         .unwrap_or_default()
                         .to_owned(),
-                    nicht_privat: matches!(outcome.code, Some(ResponseCode::MetadataNoPrivate)),
+                    no_private: matches!(outcome.code, Some(ResponseCode::MetadataNoPrivate)),
                 }));
             }
-            andere => hoeren(andere),
+            other => on_response(other),
         }
     }
 }

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mail_proto::{
-    Ergebnis, Flagge, Fundlage, Fundort, Kennungsliste, Kontobackend, Kontonotiz, Kopfzeilen,
-    Ordner, Protokollfehler, Seite,
+    Result, Flag, Lookup, Location, IdList, AccountBackend, AccountMetadata, Headers,
+    Folder, ProtocolError, Page,
 };
 
 /// Was beim nächsten Schreiben schiefgeht.
@@ -38,7 +38,7 @@ pub(crate) struct Testpostfach {
     pub suche_blind: bool,
     pub kann_notizen: bool,
     /// Was [`Kontobackend::ordner`] meldet. Ohne Angabe ein Fehler.
-    pub ordner: Option<Vec<Ordner>>,
+    pub ordner: Option<Vec<Folder>>,
 }
 
 impl Testpostfach {
@@ -67,15 +67,15 @@ impl Testpostfach {
 }
 
 impl Zustand {
-    fn erreichbar(&self) -> Ergebnis<()> {
+    fn erreichbar(&self) -> Result<()> {
         if self.weg {
-            return Err(Protokollfehler::NichtErreichbar("weg".into()));
+            return Err(ProtocolError::Unreachable("weg".into()));
         }
         Ok(())
     }
 
     /// Schreibt, falls die Störung es zulässt, und meldet sie danach.
-    fn schreiben(&mut self, was: impl FnOnce(&mut Self)) -> Ergebnis<()> {
+    fn schreiben(&mut self, was: impl FnOnce(&mut Self)) -> Result<()> {
         self.erreichbar()?;
         let stoerung = self.stoerung.take();
         if matches!(stoerung, None | Some(Stoerung::ReisstNachher)) {
@@ -83,50 +83,50 @@ impl Zustand {
         }
         match stoerung {
             None => Ok(()),
-            Some(Stoerung::Anmeldung) => Err(Protokollfehler::AnmeldungAbgelehnt("nein".into())),
+            Some(Stoerung::Anmeldung) => Err(ProtocolError::LoginRejected("nein".into())),
             Some(stoerung) => {
                 self.weg = stoerung == Stoerung::BleibtWeg;
-                Err(Protokollfehler::NichtErreichbar("gerissen".into()))
+                Err(ProtocolError::Unreachable("gerissen".into()))
             }
         }
     }
 }
 
 #[async_trait::async_trait]
-impl Kontobackend for Testpostfach {
-    async fn kopfzeilen(&self, _: &str, _: Option<&str>, anzahl: u32) -> Ergebnis<Seite> {
+impl AccountBackend for Testpostfach {
+    async fn headers(&self, _: &str, _: Option<&str>, anzahl: u32) -> Result<Page> {
         let zustand = self.zustand.lock().unwrap();
         zustand.erreichbar()?;
-        Ok(Seite {
-            kopfzeilen: zustand
+        Ok(Page {
+            headers: zustand
                 .mails
                 .iter()
                 .enumerate()
                 .rev()
                 .take(anzahl as usize)
-                .map(|(stelle, message_id)| Kopfzeilen {
-                    kennung: (stelle + 1).to_string(),
+                .map(|(stelle, message_id)| Headers {
+                    id: (stelle + 1).to_string(),
                     message_id: Some(message_id.clone()),
                     in_reply_to: None,
                     references: Vec::new(),
-                    betreff: String::new(),
-                    von_name: None,
-                    von: String::new(),
-                    an: Vec::new(),
-                    kopie: Vec::new(),
-                    gesendet_am: 0,
-                    groesse: 0,
-                    flaggen: Vec::new(),
+                    subject: String::new(),
+                    from_name: None,
+                    from: String::new(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    sent_at: 0,
+                    size: 0,
+                    flags: Vec::new(),
                 })
                 .collect(),
             // Wie ein Server: Eine Marke heisst, es kommt noch mehr.
-            weiter_ab: (zustand.mails.len() > anzahl as usize).then(|| "weiter".to_owned()),
+            next_cursor: (zustand.mails.len() > anzahl as usize).then(|| "weiter".to_owned()),
             uidvalidity: Some(1),
-            stand: None,
+            sync_state: None,
         })
     }
 
-    async fn anhaengen(&self, _: &str, roh: &[u8], _: i64, _: &[Flagge]) -> Ergebnis<()> {
+    async fn append(&self, _: &str, roh: &[u8], _: i64, _: &[Flag]) -> Result<()> {
         let message_id = mail_parser::MessageParser::default()
             .parse(roh)
             .and_then(|mail| mail.message_id().map(|id| id.to_string()))
@@ -137,38 +137,38 @@ impl Kontobackend for Testpostfach {
             .schreiben(|zustand| zustand.mails.push(message_id))
     }
 
-    async fn nach_message_id(&self, _: &str, gesucht: &str) -> Ergebnis<Fundlage> {
+    async fn find_by_message_id(&self, _: &str, gesucht: &str) -> Result<Lookup> {
         let zustand = self.zustand.lock().unwrap();
         zustand.erreichbar()?;
         // Wie Stalwart: Die Suche sagt nichts, also ist nichts sicher.
         if self.suche_blind {
-            return Ok(Fundlage::Unklar);
+            return Ok(Lookup::Unclear);
         }
-        Ok(Fundlage::aus(
+        Ok(Lookup::from_locations(
             zustand
                 .mails
                 .iter()
                 .enumerate()
                 .filter(|(_, message_id)| *message_id == gesucht)
-                .map(|(stelle, _)| Fundort {
-                    kennung: (stelle + 1).to_string(),
+                .map(|(stelle, _)| Location {
+                    id: (stelle + 1).to_string(),
                     uidvalidity: Some(1),
                 })
                 .collect(),
         ))
     }
 
-    async fn kontonotiz(&self, schluessel: &str) -> Ergebnis<Kontonotiz> {
+    async fn account_metadata(&self, schluessel: &str) -> Result<AccountMetadata> {
         let zustand = self.zustand.lock().unwrap();
         zustand.erreichbar()?;
         Ok(match (self.kann_notizen, zustand.notizen.get(schluessel)) {
-            (false, _) => Kontonotiz::KannNicht,
-            (true, None) => Kontonotiz::Leer,
-            (true, Some(wert)) => Kontonotiz::Wert(wert.clone()),
+            (false, _) => AccountMetadata::Unsupported,
+            (true, None) => AccountMetadata::Empty,
+            (true, Some(wert)) => AccountMetadata::Value(wert.clone()),
         })
     }
 
-    async fn kontonotiz_setzen(&self, schluessel: &str, wert: Option<&str>) -> Ergebnis<bool> {
+    async fn set_account_metadata(&self, schluessel: &str, wert: Option<&str>) -> Result<bool> {
         if !self.kann_notizen {
             return Ok(false);
         }
@@ -185,36 +185,36 @@ impl Kontobackend for Testpostfach {
         Ok(true)
     }
 
-    async fn kennungen(&self, _: &str) -> Ergebnis<Kennungsliste> {
+    async fn ids(&self, _: &str) -> Result<IdList> {
         self.zustand.lock().unwrap().erreichbar()?;
-        Ok(Kennungsliste {
-            kennungen: Vec::new(),
+        Ok(IdList {
+            ids: Vec::new(),
             uidvalidity: Some(1),
-            marke: Some("1".into()),
+            cursor: Some("1".into()),
         })
     }
 
-    async fn ordner(&self) -> Ergebnis<Vec<Ordner>> {
+    async fn folders(&self) -> Result<Vec<Folder>> {
         self.ordner
             .clone()
-            .ok_or(Protokollfehler::NochNichtGebaut("Test"))
+            .ok_or(ProtocolError::NotImplemented("Test"))
     }
-    async fn rohfassung(&self, _: &str, _: &str) -> Ergebnis<Vec<u8>> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn raw_message(&self, _: &str, _: &str) -> Result<Vec<u8>> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn flaggen_setzen(&self, _: &str, _: &str, _: &[Flagge], _: &[Flagge]) -> Ergebnis<()> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn set_flags(&self, _: &str, _: &str, _: &[Flag], _: &[Flag]) -> Result<()> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn verschieben(&self, _: &str, _: &str, _: &str) -> Ergebnis<()> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn move_message(&self, _: &str, _: &str, _: &str) -> Result<()> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn endgueltig_loeschen(&self, _: &str, _: &Fundort) -> Ergebnis<bool> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn delete_permanently(&self, _: &str, _: &Location) -> Result<bool> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn create_drafts_folder(&self) -> Result<String> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> Ergebnis<()> {
+    async fn send(&self, _: &[u8], _: &str, _: &[String]) -> Result<()> {
         panic!("hier wird nie gesendet")
     }
 }

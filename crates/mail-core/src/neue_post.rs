@@ -163,7 +163,7 @@ impl Kern {
 mod tests {
     use std::sync::Arc;
 
-    use mail_proto::{Aenderungen, Flagge, Kopfzeilen, Seite, Stand};
+    use mail_proto::{Changes, Flag, Headers, Page, SyncState};
 
     use super::*;
     use crate::konto::{Anmeldeart, Kontoentwurf, Protokoll, Verbindungsdaten, Verschluesselung};
@@ -217,85 +217,85 @@ mod tests {
     #[derive(Default)]
     struct Probepostfach {
         uidvalidity: Mutex<u32>,
-        ordner: Mutex<HashMap<String, Vec<Kopfzeilen>>>,
+        ordner: Mutex<HashMap<String, Vec<Headers>>>,
         jmap_art: bool,
     }
 
     impl Probepostfach {
-        fn einwerfen(&self, pfad: &str, kennung: &str, betreff: &str, flaggen: Vec<Flagge>) {
+        fn einwerfen(&self, pfad: &str, kennung: &str, betreff: &str, flaggen: Vec<Flag>) {
             self.ordner
                 .lock()
                 .unwrap()
                 .entry(pfad.to_owned())
                 .or_default()
-                .push(Kopfzeilen {
-                    kennung: kennung.into(),
+                .push(Headers {
+                    id: kennung.into(),
                     message_id: Some(format!("<{betreff}@beispiel.de>")),
                     in_reply_to: None,
                     references: Vec::new(),
-                    betreff: betreff.into(),
-                    von_name: None,
-                    von: "kunde@beispiel.de".into(),
-                    an: Vec::new(),
-                    kopie: Vec::new(),
-                    gesendet_am: 1_765_706_400_000,
-                    groesse: 100,
-                    flaggen,
+                    subject: betreff.into(),
+                    from_name: None,
+                    from: "kunde@beispiel.de".into(),
+                    to: Vec::new(),
+                    cc: Vec::new(),
+                    sent_at: 1_765_706_400_000,
+                    size: 100,
+                    flags: flaggen,
                 });
         }
 
-        fn flagge(&self, pfad: &str, kennung: &str, flagge: Flagge) {
+        fn flagge(&self, pfad: &str, kennung: &str, flagge: Flag) {
             let mut ordner = self.ordner.lock().unwrap();
             for kopf in ordner.get_mut(pfad).into_iter().flatten() {
-                if kopf.kennung == kennung {
-                    kopf.flaggen.push(flagge.clone());
+                if kopf.id == kennung {
+                    kopf.flags.push(flagge.clone());
                 }
             }
         }
 
-        fn stand(&self, kopfzeilen: &[Kopfzeilen]) -> Stand {
+        fn stand(&self, kopfzeilen: &[Headers]) -> SyncState {
             let hoechste = kopfzeilen
                 .iter()
-                .filter_map(|kopf| kopf.kennung.parse::<u32>().ok())
+                .filter_map(|kopf| kopf.id.parse::<u32>().ok())
                 .max()
                 .unwrap_or(0);
-            Stand {
+            SyncState {
                 uidvalidity: Some(*self.uidvalidity.lock().unwrap()),
                 uidnext: Some(hoechste + 1),
-                anzahl: Some(kopfzeilen.len() as u32),
+                count: Some(kopfzeilen.len() as u32),
                 highestmodseq: None,
-                zustand: None,
+                state: None,
             }
         }
     }
 
-    fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
-        mail_proto::Ordner {
-            pfad: pfad.into(),
+    fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: pfad.into(),
             name: pfad.into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: rolle.map(Into::into),
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: rolle.map(Into::into),
             uidvalidity: None,
             highestmodseq: None,
         }
     }
 
     #[async_trait::async_trait]
-    impl mail_proto::Kontobackend for Probepostfach {
-        async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+    impl mail_proto::AccountBackend for Probepostfach {
+        async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
             Ok(vec![
                 ordner("INBOX", None),
                 ordner("Archiv", Some("archive")),
             ])
         }
-        async fn kopfzeilen(
+        async fn headers(
             &self,
             pfad: &str,
             _marke: Option<&str>,
             _anzahl: u32,
-        ) -> mail_proto::Ergebnis<Seite> {
+        ) -> mail_proto::Result<Page> {
             let kopfzeilen = self
                 .ordner
                 .lock()
@@ -304,19 +304,19 @@ mod tests {
                 .cloned()
                 .unwrap_or_default();
             let stand = self.stand(&kopfzeilen);
-            Ok(Seite {
-                kopfzeilen,
-                weiter_ab: None,
+            Ok(Page {
+                headers: kopfzeilen,
+                next_cursor: None,
                 uidvalidity: stand.uidvalidity,
-                stand: Some(stand),
+                sync_state: Some(stand),
             })
         }
-        async fn aenderungen(
+        async fn changes(
             &self,
             pfad: &str,
-            stand: &Stand,
+            stand: &SyncState,
             bekannte: &[String],
-        ) -> mail_proto::Ergebnis<Option<Aenderungen>> {
+        ) -> mail_proto::Result<Option<Changes>> {
             if stand.uidvalidity != Some(*self.uidvalidity.lock().unwrap()) {
                 return Ok(None);
             }
@@ -327,69 +327,69 @@ mod tests {
                 .get(pfad)
                 .cloned()
                 .unwrap_or_default();
-            let bekannt = |kopf: &Kopfzeilen| bekannte.contains(&kopf.kennung);
-            Ok(Some(Aenderungen {
-                kopfzeilen: alle
+            let bekannt = |kopf: &Headers| bekannte.contains(&kopf.id);
+            Ok(Some(Changes {
+                headers: alle
                     .iter()
                     .filter(|kopf| self.jmap_art || !bekannt(kopf))
                     .cloned()
                     .collect(),
-                flaggen: alle
+                flags: alle
                     .iter()
                     .filter(|kopf| bekannt(kopf))
-                    .map(|kopf| (kopf.kennung.clone(), kopf.flaggen.clone()))
+                    .map(|kopf| (kopf.id.clone(), kopf.flags.clone()))
                     .collect(),
-                entfernt: bekannte
+                removed: bekannte
                     .iter()
-                    .filter(|kennung| !alle.iter().any(|kopf| &kopf.kennung == *kennung))
+                    .filter(|kennung| !alle.iter().any(|kopf| &kopf.id == *kennung))
                     .cloned()
                     .collect(),
-                stand: self.stand(&alle),
+                sync_state: self.stand(&alle),
             }))
         }
-        async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
-        async fn flaggen_setzen(
+        async fn set_flags(
             &self,
             _: &str,
             _: &str,
-            _: &[Flagge],
-            _: &[Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            _: &[Flag],
+            _: &[Flag],
+        ) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+        async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn anhaengen(
+        async fn append(
             &self,
             _: &str,
             _: &[u8],
             _: i64,
-            _: &[Flagge],
-        ) -> mail_proto::Ergebnis<()> {
+            _: &[Flag],
+        ) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+        async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
             Ok(())
         }
-        async fn nach_message_id(
+        async fn find_by_message_id(
             &self,
             _: &str,
             _: &str,
-        ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-            Ok(mail_proto::Fundlage::NichtDa)
+        ) -> mail_proto::Result<mail_proto::Lookup> {
+            Ok(mail_proto::Lookup::Absent)
         }
-        async fn endgueltig_loeschen(
+        async fn delete_permanently(
             &self,
             _: &str,
-            _: &mail_proto::Fundort,
-        ) -> mail_proto::Ergebnis<bool> {
+            _: &mail_proto::Location,
+        ) -> mail_proto::Result<bool> {
             Ok(true)
         }
-        async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-            Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+        async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+            Err(mail_proto::ProtocolError::NotImplemented("Test"))
         }
     }
 
@@ -506,12 +506,12 @@ mod tests {
             probe.postfach.einwerfen("INBOX", "2", "Zwei", vec![]);
             probe.abgleichen("INBOX").await;
 
-            probe.postfach.flagge("INBOX", "1", Flagge::Gelesen);
+            probe.postfach.flagge("INBOX", "1", Flag::Seen);
             assert!(
                 probe.abgleichen("INBOX").await.is_empty(),
                 "gelesen, {jmap_art}"
             );
-            probe.postfach.flagge("INBOX", "2", Flagge::Markiert);
+            probe.postfach.flagge("INBOX", "2", Flag::Flagged);
             assert!(
                 probe.abgleichen("INBOX").await.is_empty(),
                 "markiert, {jmap_art}"
@@ -531,7 +531,7 @@ mod tests {
 
         probe
             .postfach
-            .einwerfen("INBOX", "1", "Gelesen", vec![Flagge::Gelesen]);
+            .einwerfen("INBOX", "1", "Gelesen", vec![Flag::Seen]);
         assert!(probe.abgleichen("INBOX").await.is_empty());
 
         probe.postfach.einwerfen("INBOX", "2", "A", vec![]);

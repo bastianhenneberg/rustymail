@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use mail_proto::{Klingel, Meldung};
+use mail_proto::{Notifier, Notice};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -137,7 +137,7 @@ pub(crate) trait Postamt: Send + Sync {
     fn lebt(&self) -> bool;
     /// Kennung und Serverpfad des Eingangs.
     async fn eingang(&self) -> Ergebnis<(String, String)>;
-    async fn klingel(&self, pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>>;
+    async fn klingel(&self, pfad: &str) -> Ergebnis<Option<Box<dyn Notifier>>>;
     async fn abgleichen(&self, ordner_id: &str) -> Ergebnis<()>;
     fn abgeglichene_ordner(&self) -> Ergebnis<Vec<String>>;
 }
@@ -196,7 +196,7 @@ struct Lage {
 }
 
 enum Ausgang {
-    Klingel(mail_proto::Ergebnis<Meldung>),
+    Klingel(mail_proto::Result<Notice>),
     Aufgewacht,
     Neuversuch,
     Ende,
@@ -331,7 +331,7 @@ async fn laufen(
 ) {
     let mut lage = Lage::neu(takte);
     let mut uhr = Uhr::neu();
-    let mut klingel: Option<Box<dyn Klingel>> = None;
+    let mut klingel: Option<Box<dyn Notifier>> = None;
     let mut klingel_seit = Instant::now();
 
     loop {
@@ -383,7 +383,7 @@ async fn laufen(
             let erneuern = lage.takte.erneuern;
             let warten = async {
                 match klingel.as_mut() {
-                    Some(klingel) => klingel.warten(erneuern).await,
+                    Some(klingel) => klingel.wait(erneuern).await,
                     None => std::future::pending().await,
                 }
             };
@@ -431,7 +431,7 @@ async fn laufen(
 
         match ausgang {
             Ausgang::Ende => return,
-            Ausgang::Klingel(Ok(Meldung::Geaendert)) => {
+            Ausgang::Klingel(Ok(Notice::Changed)) => {
                 // Der Eingang sofort. Der gezeigte Ordner auch: Bei JMAP
                 // gilt die Klingel dem ganzen Konto, und eine Mail, die ein
                 // anderes Gerät in diesen Ordner verschoben hat, soll nicht
@@ -440,7 +440,7 @@ async fn laufen(
                 lage.gezeigt_faellig = Instant::now();
                 lage.fehlversuche = 0;
             }
-            Ausgang::Klingel(Ok(Meldung::Still)) => lage.fehlversuche = 0,
+            Ausgang::Klingel(Ok(Notice::Quiet)) => lage.fehlversuche = 0,
             Ausgang::Klingel(Err(fehler)) => {
                 klingel = None;
                 if klingel_seit.elapsed() < lage.takte.kurzlebig {
@@ -482,12 +482,12 @@ mod tests {
     }
 
     #[async_trait]
-    impl Klingel for Testklingel {
-        async fn warten(&mut self, hoechstens: Duration) -> mail_proto::Ergebnis<Meldung> {
+    impl Notifier for Testklingel {
+        async fn wait(&mut self, hoechstens: Duration) -> mail_proto::Result<Notice> {
             match tokio::time::timeout(hoechstens, self.laeuten.recv()).await {
-                Err(_) => Ok(Meldung::Still),
-                Ok(Some(Some(()))) => Ok(Meldung::Geaendert),
-                Ok(_) => Err(mail_proto::Protokollfehler::NichtErreichbar("weg".into())),
+                Err(_) => Ok(Notice::Quiet),
+                Ok(Some(Some(()))) => Ok(Notice::Changed),
+                Ok(_) => Err(mail_proto::ProtocolError::Unreachable("weg".into())),
             }
         }
     }
@@ -510,7 +510,7 @@ mod tests {
         async fn eingang(&self) -> Ergebnis<(String, String)> {
             Ok(("k/INBOX".into(), "INBOX".into()))
         }
-        async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
+        async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Notifier>>> {
             if !self.kann_push.load(Ordering::SeqCst) {
                 return Ok(None);
             }

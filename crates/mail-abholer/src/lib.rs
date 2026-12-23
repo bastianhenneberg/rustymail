@@ -50,7 +50,7 @@ pub fn kontoname(adresse: &str) -> String {
         .collect();
     format!(
         "{lesbar}-{}",
-        &mail_proto::pruefsumme(adresse.as_bytes())[..8]
+        &mail_proto::checksum(adresse.as_bytes())[..8]
     )
 }
 

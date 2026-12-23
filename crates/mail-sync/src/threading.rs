@@ -21,8 +21,8 @@
 //! Zerrissene sieht man, das Verschmolzene führt dazu, dass jemand die
 //! falsche Mail beantwortet.
 
-use mail_proto::bezug::praefix_laenge;
-pub use mail_proto::bezug::{ist_antwort, saeubere_id};
+use mail_proto::reference::prefix_len;
+pub use mail_proto::reference::{is_reply, clean_id};
 
 /// Was die Zuordnung ergeben hat.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,7 +141,7 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
         .map(|eingang| {
             let normalisiert = normalisiere_betreff(&eingang.betreff);
             match eingang.message_id.as_deref() {
-                Some(kennung) if !kennung.trim().is_empty() => saeubere_id(kennung),
+                Some(kennung) if !kennung.trim().is_empty() => clean_id(kennung),
                 _ => format!("betreff:{normalisiert}"),
             }
         })
@@ -155,7 +155,7 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
     let mut kennungen: HashMap<String, usize> = HashMap::new();
     for (stelle, eingang) in stapel.iter().enumerate() {
         if let Some(kennung) = eingang.message_id.as_deref() {
-            kennungen.insert(saeubere_id(kennung), stelle);
+            kennungen.insert(clean_id(kennung), stelle);
         }
     }
 
@@ -163,9 +163,9 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
     for (stelle, eingang) in stapel.iter().enumerate() {
         let mut kandidaten: Vec<String> = Vec::new();
         if let Some(eltern) = eingang.in_reply_to.as_deref() {
-            kandidaten.push(saeubere_id(eltern));
+            kandidaten.push(clean_id(eltern));
         }
-        kandidaten.extend(eingang.references.iter().rev().map(|wert| saeubere_id(wert)));
+        kandidaten.extend(eingang.references.iter().rev().map(|wert| clean_id(wert)));
 
         let mut verbunden = false;
         for kandidat in &kandidaten {
@@ -185,7 +185,7 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
         let antworten = eingang
             .message_id
             .as_deref()
-            .map(saeubere_id)
+            .map(clean_id)
             .filter(|kennung| !kennung.is_empty())
             .map(|kennung| bekannt.mit_bezug_auf(&kennung))
             .unwrap_or_default();
@@ -198,7 +198,7 @@ pub fn gruppieren(stapel: &[Eingang], bekannt: &impl BekannteGespraeche) -> Grup
 
         // Schritt 3: der enge Betreff-Rückfall — nur ohne Referenztreffer
         // und nur bei einem Antwortpräfix.
-        if !verbunden && ist_antwort(&eingang.betreff) {
+        if !verbunden && is_reply(&eingang.betreff) {
             let normalisiert = normalisiere_betreff(&eingang.betreff);
             if normalisiert.is_empty() {
                 continue;
@@ -309,7 +309,7 @@ pub fn zuordnen(
 pub fn normalisiere_betreff(betreff: &str) -> String {
     let mut rest = betreff.trim();
     loop {
-        let laenge = praefix_laenge(rest);
+        let laenge = prefix_len(rest);
         if laenge == 0 {
             break;
         }
@@ -516,7 +516,7 @@ mod tests {
         // „Rechnung" beginnt mit „Re" — wer auf Zeichen statt auf das
         // Doppelpunkt-Muster prüft, schneidet hier zwei Buchstaben ab.
         assert_eq!(normalisiere_betreff("Rechnung 2026-1147"), "rechnung 2026-1147");
-        assert!(!ist_antwort("Rechnung 2026-1147"));
+        assert!(!is_reply("Rechnung 2026-1147"));
     }
 
     #[test]

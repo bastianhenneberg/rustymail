@@ -13,157 +13,166 @@
 //! ```
 
 use mail_proto::jmap::JmapBackend;
-use mail_proto::{Flagge, Kontobackend};
+use mail_proto::{AccountBackend, Flag};
 
 fn backend() -> JmapBackend {
     // Das Kennwort steht nicht im Quelltext: Es wird beim ersten Start des
     // Containers erzeugt und ist bei jedem neuen Container ein anderes.
-    let passwort = std::env::var("RUSTYMAIL_STALWART_PASSWORT").expect(
-        "RUSTYMAIL_STALWART_PASSWORT setzen — siehe Kopf dieser Datei",
-    );
-    JmapBackend::neu(
+    let password = std::env::var("RUSTYMAIL_STALWART_PASSWORT")
+        .expect("RUSTYMAIL_STALWART_PASSWORT setzen — siehe Kopf dieser Datei");
+    JmapBackend::new(
         "http://localhost:18080".to_owned(),
         "admin".to_owned(),
-        passwort,
+        password,
     )
 }
 
 #[tokio::test]
 #[ignore = "braucht den Stalwart-Container"]
-async fn die_sitzung_findet_konto_und_ordner() {
+async fn the_session_finds_account_and_folders() {
     let backend = backend();
-    let ordner = backend.ordner().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("Ordnerliste");
 
-    assert!(!ordner.is_empty(), "keine Ordner");
+    assert!(!folders.is_empty(), "keine Ordner");
 
     // Die Kennung ist die Mailbox-Id, NICHT der Name: Sie bleibt gleich,
     // wenn jemand den Ordner umbenennt.
-    let eingang = ordner
+    let inbox = folders
         .iter()
-        .find(|o| o.rolle.as_deref() == Some("inbox"))
+        .find(|o| o.role.as_deref() == Some("inbox"))
         .expect("kein Eingang mit Rolle `inbox`");
-    assert!(!eingang.pfad.is_empty());
+    assert!(!inbox.path.is_empty());
     assert_ne!(
-        eingang.pfad, eingang.name,
+        inbox.path, inbox.name,
         "Kennung und Name sind dasselbe — dann ist die Id nicht durchgereicht"
     );
 
     // Die Rollen heissen wie bei IMAP — darauf baut der Kern auf.
-    let rollen: Vec<&str> = ordner.iter().filter_map(|o| o.rolle.as_deref()).collect();
-    for erwartet in ["inbox", "sent", "trash"] {
-        assert!(rollen.contains(&erwartet), "Rolle {erwartet} fehlt: {rollen:?}");
+    let roles: Vec<&str> = folders.iter().filter_map(|o| o.role.as_deref()).collect();
+    for expected in ["inbox", "sent", "trash"] {
+        assert!(
+            roles.contains(&expected),
+            "Rolle {expected} fehlt: {roles:?}"
+        );
     }
 }
 
 #[tokio::test]
 #[ignore = "braucht den Stalwart-Container"]
-async fn kopfzeilen_kommen_mit_kennung_datum_und_bezug() {
+async fn headers_arrive_with_id_date_and_references() {
     let backend = backend();
-    let ordner = backend.ordner().await.expect("Ordnerliste");
-    let eingang = ordner
+    let folders = backend.folders().await.expect("Ordnerliste");
+    let inbox = folders
         .iter()
-        .find(|o| o.rolle.as_deref() == Some("inbox"))
+        .find(|o| o.role.as_deref() == Some("inbox"))
         .expect("Eingang");
 
-    let seite = backend
-        .kopfzeilen(&eingang.pfad, None, 50)
+    let page = backend
+        .headers(&inbox.path, None, 50)
         .await
         .expect("Kopfzeilen");
 
-    assert!(!seite.kopfzeilen.is_empty(), "keine Nachricht im Eingang");
-    let erste = &seite.kopfzeilen[0];
+    assert!(!page.headers.is_empty(), "keine Nachricht im Eingang");
+    let first_entry = &page.headers[0];
 
     // Eine JMAP-Kennung ist KEINE Zahl. Genau dafür wurde der Vertrag auf
     // Zeichenketten umgestellt.
-    assert!(!erste.kennung.is_empty());
+    assert!(!first_entry.id.is_empty());
     assert!(
-        erste.kennung.parse::<u32>().is_err(),
+        first_entry.id.parse::<u32>().is_err(),
         "die Kennung sieht aus wie eine UID — dann stimmt der Vertrag nicht: {}",
-        erste.kennung
+        first_entry.id
     );
 
     // Der Betreff muss dekodiert sein — er kam als =?utf-8?q?…?= an.
     assert!(
-        erste.betreff.contains("Grünflächenpflege"),
+        first_entry.subject.contains("Grünflächenpflege"),
         "Betreff nicht dekodiert: {:?}",
-        erste.betreff
+        first_entry.subject
     );
-    assert!(!erste.von.is_empty(), "kein Absender");
-    assert!(erste.gesendet_am > 0, "kein Zeitpunkt — RFC-3339 nicht gelesen");
-    assert!(erste.groesse > 0, "keine Grösse");
+    assert!(!first_entry.from.is_empty(), "kein Absender");
+    assert!(
+        first_entry.sent_at > 0,
+        "kein Zeitpunkt — RFC-3339 nicht gelesen"
+    );
+    assert!(first_entry.size > 0, "keine Grösse");
 }
 
 #[tokio::test]
 #[ignore = "braucht den Stalwart-Container"]
-async fn die_rohfassung_kommt_ueber_den_blob() {
+async fn the_raw_message_comes_via_the_blob() {
     let backend = backend();
-    let ordner = backend.ordner().await.expect("Ordnerliste");
-    let eingang = ordner
+    let folders = backend.folders().await.expect("Ordnerliste");
+    let inbox = folders
         .iter()
-        .find(|o| o.rolle.as_deref() == Some("inbox"))
+        .find(|o| o.role.as_deref() == Some("inbox"))
         .expect("Eingang");
-    let seite = backend
-        .kopfzeilen(&eingang.pfad, None, 1)
+    let page = backend
+        .headers(&inbox.path, None, 1)
         .await
         .expect("Kopfzeilen");
 
-    let rohdaten = backend
-        .rohfassung(&eingang.pfad, &seite.kopfzeilen[0].kennung)
+    let raw_data = backend
+        .raw_message(&inbox.path, &page.headers[0].id)
         .await
         .expect("Rohfassung");
 
-    let text = String::from_utf8_lossy(&rohdaten);
-    assert!(text.contains("Message-ID"), "keine Kopfzeilen: {}", &text[..text.len().min(120)]);
+    let text = String::from_utf8_lossy(&raw_data);
+    assert!(
+        text.contains("Message-ID"),
+        "keine Kopfzeilen: {}",
+        &text[..text.len().min(120)]
+    );
     assert!(text.contains("Angebot anpassen"), "kein Inhalt");
 }
 
 #[tokio::test]
 #[ignore = "braucht den Stalwart-Container"]
-async fn flaggen_setzen_und_wieder_wegnehmen() {
+async fn set_and_remove_flags() {
     let backend = backend();
-    let ordner = backend.ordner().await.expect("Ordnerliste");
-    let eingang = ordner
+    let folders = backend.folders().await.expect("Ordnerliste");
+    let inbox = folders
         .iter()
-        .find(|o| o.rolle.as_deref() == Some("inbox"))
+        .find(|o| o.role.as_deref() == Some("inbox"))
         .expect("Eingang");
-    let seite = backend
-        .kopfzeilen(&eingang.pfad, None, 1)
+    let page = backend
+        .headers(&inbox.path, None, 1)
         .await
         .expect("Kopfzeilen");
-    let kennung = seite.kopfzeilen[0].kennung.clone();
+    let id = page.headers[0].id.clone();
 
     // Ausgangszustand selbst herstellen, nicht voraussetzen.
     backend
-        .flaggen_setzen(&eingang.pfad, &kennung, &[], &[Flagge::Markiert])
+        .set_flags(&inbox.path, &id, &[], &[Flag::Flagged])
         .await
         .expect("zurücksetzen");
 
     backend
-        .flaggen_setzen(&eingang.pfad, &kennung, &[Flagge::Markiert], &[])
+        .set_flags(&inbox.path, &id, &[Flag::Flagged], &[])
         .await
         .expect("setzen");
 
-    let markiert = backend
-        .kopfzeilen(&eingang.pfad, None, 1)
+    let flagged = backend
+        .headers(&inbox.path, None, 1)
         .await
         .expect("Kopfzeilen");
     assert!(
-        markiert.kopfzeilen[0].flaggen.contains(&Flagge::Markiert),
+        flagged.headers[0].flags.contains(&Flag::Flagged),
         "Schlüsselwort kam nicht an: {:?}",
-        markiert.kopfzeilen[0].flaggen
+        flagged.headers[0].flags
     );
 
     backend
-        .flaggen_setzen(&eingang.pfad, &kennung, &[], &[Flagge::Markiert])
+        .set_flags(&inbox.path, &id, &[], &[Flag::Flagged])
         .await
         .expect("wegnehmen");
 
-    let sauber = backend
-        .kopfzeilen(&eingang.pfad, None, 1)
+    let clean = backend
+        .headers(&inbox.path, None, 1)
         .await
         .expect("Kopfzeilen");
     assert!(
-        !sauber.kopfzeilen[0].flaggen.contains(&Flagge::Markiert),
+        !clean.headers[0].flags.contains(&Flag::Flagged),
         "Schlüsselwort blieb stehen"
     );
 }

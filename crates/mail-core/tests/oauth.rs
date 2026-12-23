@@ -25,7 +25,7 @@ async fn ohne_registrierung_erklaert_der_kern_statt_zu_brechen() {
     let aufbau = aufbau(dienst, None, 1, 1).await;
     aufbau
         .kern
-        .anbieter_ersetzen(Anbieter::Microsoft, |profil| profil.oauth.kennung.clear())
+        .anbieter_ersetzen(Anbieter::Microsoft, |profil| profil.oauth.id.clear())
         .expect("Ersatz");
 
     let fehler = aufbau

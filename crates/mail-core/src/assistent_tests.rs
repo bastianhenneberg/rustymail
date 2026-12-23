@@ -41,14 +41,14 @@ impl EreignisHoerer for Taub {
     fn hoere(&self, _ereignis: Ereignis) {}
 }
 
-fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
-    mail_proto::Ordner {
-        pfad: pfad.into(),
+fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Folder {
+    mail_proto::Folder {
+        path: pfad.into(),
         name: pfad.into(),
-        trenner: '/',
-        gesamt: 0,
-        ungelesen: 0,
-        rolle: rolle.map(str::to_owned),
+        delimiter: '/',
+        total: 0,
+        unread: 0,
+        role: rolle.map(str::to_owned),
         uidvalidity: None,
         highestmodseq: None,
     }
@@ -58,8 +58,8 @@ fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
 struct Ordnerserver;
 
 #[async_trait::async_trait]
-impl mail_proto::Kontobackend for Ordnerserver {
-    async fn ordner(&self) -> mail_proto::Ergebnis<Vec<mail_proto::Ordner>> {
+impl mail_proto::AccountBackend for Ordnerserver {
+    async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
         Ok(vec![
             ordner("INBOX", None),
             ordner("Rechnungen", None),
@@ -69,57 +69,57 @@ impl mail_proto::Kontobackend for Ordnerserver {
             ordner("Trash", Some("trash")),
         ])
     }
-    async fn kopfzeilen(
+    async fn headers(
         &self,
         _: &str,
         _: Option<&str>,
         _: u32,
-    ) -> mail_proto::Ergebnis<mail_proto::Seite> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    ) -> mail_proto::Result<mail_proto::Page> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn flaggen_setzen(
+    async fn set_flags(
         &self,
         _: &str,
         _: &str,
-        _: &[mail_proto::Flagge],
-        _: &[mail_proto::Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[mail_proto::Flag],
+        _: &[mail_proto::Flag],
+    ) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+    async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
         panic!("Der Assistent verschiebt nichts");
     }
-    async fn anhaengen(
+    async fn append(
         &self,
         _: &str,
         _: &[u8],
         _: i64,
-        _: &[mail_proto::Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[mail_proto::Flag],
+    ) -> mail_proto::Result<()> {
         panic!("Der Assistent legt nichts ab");
     }
-    async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+    async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
         panic!("Der Assistent sendet nichts");
     }
-    async fn nach_message_id(
+    async fn find_by_message_id(
         &self,
         _: &str,
         _: &str,
-    ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-        Ok(mail_proto::Fundlage::NichtDa)
+    ) -> mail_proto::Result<mail_proto::Lookup> {
+        Ok(mail_proto::Lookup::Absent)
     }
-    async fn endgueltig_loeschen(
+    async fn delete_permanently(
         &self,
         _: &str,
-        _: &mail_proto::Fundort,
-    ) -> mail_proto::Ergebnis<bool> {
+        _: &mail_proto::Location,
+    ) -> mail_proto::Result<bool> {
         panic!("Der Assistent löscht nichts");
     }
-    async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-        Err(mail_proto::Protokollfehler::NochNichtGebaut("Test"))
+    async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+        Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
 }
 

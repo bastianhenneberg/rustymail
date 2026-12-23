@@ -15,64 +15,60 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use mail_proto::imap::ImapBackend;
 use mail_proto::jmap::JmapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Sendeziel, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, AuthMethod, OutgoingServer, ServerAccess, TlsMode};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-const BENUTZER: &str = "ich@example.de";
-const GEHEIMNIS: &str = "Streng-geheim-4711";
+const USERNAME: &str = "ich@example.de";
+const SECRET: &str = "Streng-geheim-4711";
 
-type Mitschrift = Arc<Mutex<Vec<u8>>>;
+type Transcript = Arc<Mutex<Vec<u8>>>;
 
 #[derive(Clone, Default)]
-struct Log(Mitschrift);
+struct Log(Transcript);
 
 /// Eine Meldung, wie sie beim Abnehmer ankam: über welchen Weg, von wem, mit
 /// welchem Inhalt (alle Felder).
 #[derive(Clone, Debug)]
-struct Meldung {
+struct Notice {
     /// `log` für Meldungen der Kiste `log` (über tracing-log umgeleitet),
     /// sonst `tracing`. Das Merkmal `max_level_debug` wirkt nur auf `log`.
-    herkunft: &'static str,
-    ziel: String,
-    stufe: tracing::Level,
-    inhalt: String,
+    origin: &'static str,
+    target: String,
+    level: tracing::Level,
+    content: String,
 }
 
 #[derive(Clone, Default)]
-struct Herkunft(Arc<Mutex<Vec<Meldung>>>);
+struct OriginLayer(Arc<Mutex<Vec<Notice>>>);
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Herkunft {
-    fn on_event(
-        &self,
-        ereignis: &tracing::Event<'_>,
-        _: tracing_subscriber::layer::Context<'_, S>,
-    ) {
-        struct Felder(String, Option<String>);
-        impl tracing::field::Visit for Felder {
-            fn record_debug(&mut self, feld: &tracing::field::Field, wert: &dyn std::fmt::Debug) {
-                let wert = format!("{wert:?}");
-                if feld.name() == "log.target" {
-                    self.1 = Some(wert.trim_matches('"').to_owned());
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OriginLayer {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        struct Fields(String, Option<String>);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                let value = format!("{value:?}");
+                if field.name() == "log.target" {
+                    self.1 = Some(value.trim_matches('"').to_owned());
                 }
-                self.0.push_str(&format!("{}={wert} ", feld.name()));
+                self.0.push_str(&format!("{}={value} ", field.name()));
             }
-            fn record_str(&mut self, feld: &tracing::field::Field, wert: &str) {
-                if feld.name() == "log.target" {
-                    self.1 = Some(wert.to_owned());
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                if field.name() == "log.target" {
+                    self.1 = Some(value.to_owned());
                 }
-                self.0.push_str(&format!("{}={wert} ", feld.name()));
+                self.0.push_str(&format!("{}={value} ", field.name()));
             }
         }
-        let mut felder = Felder(String::new(), None);
-        ereignis.record(&mut felder);
-        let metadaten = ereignis.metadata();
-        self.0.lock().expect("Herkunft").push(Meldung {
-            herkunft: if felder.1.is_some() { "log" } else { "tracing" },
-            ziel: felder.1.unwrap_or_else(|| metadaten.target().to_owned()),
-            stufe: *metadaten.level(),
-            inhalt: felder.0,
+        let mut fields = Fields(String::new(), None);
+        event.record(&mut fields);
+        let metadata = event.metadata();
+        self.0.lock().expect("Herkunft").push(Notice {
+            origin: if fields.1.is_some() { "log" } else { "tracing" },
+            target: fields.1.unwrap_or_else(|| metadata.target().to_owned()),
+            level: *metadata.level(),
+            content: fields.0,
         });
     }
 }
@@ -88,88 +84,87 @@ impl Write for Log {
 }
 
 fn tls() -> TlsAcceptor {
-    mail_proto::tls::anbieter_sicherstellen();
-    let zertifikat = include_bytes!("zertifikat/zertifikat.der").to_vec();
-    let schluessel = include_bytes!("zertifikat/schluessel.der").to_vec();
-    let einrichtung = rustls::ServerConfig::builder()
+    mail_proto::tls::ensure_crypto_provider();
+    let certificate = include_bytes!("zertifikat/zertifikat.der").to_vec();
+    let key = include_bytes!("zertifikat/schluessel.der").to_vec();
+    let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(
-            vec![zertifikat.into()],
-            rustls::pki_types::PrivateKeyDer::Pkcs8(schluessel.into()),
+            vec![certificate.into()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
         .expect("Testzertifikat");
-    TlsAcceptor::from(Arc::new(einrichtung))
+    TlsAcceptor::from(Arc::new(config))
 }
 
 #[derive(Clone, Copy)]
-enum Art {
+enum Kind {
     Imap,
     Smtp,
     Http,
 }
 
-fn antwort(art: Art, zeile: &str) -> Option<String> {
-    match art {
-        Art::Imap => {
-            let (marke, rest) = zeile.split_once(' ')?;
-            let liste = if rest.starts_with("LIST") {
+fn response(kind: Kind, line: &str) -> Option<String> {
+    match kind {
+        Kind::Imap => {
+            let (cursor, rest) = line.split_once(' ')?;
+            let list = if rest.starts_with("LIST") {
                 "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n"
             } else {
                 ""
             };
-            Some(format!("{liste}{marke} OK\r\n"))
+            Some(format!("{list}{cursor} OK\r\n"))
         }
-        Art::Smtp if zeile.starts_with("EHLO") => {
+        Kind::Smtp if line.starts_with("EHLO") => {
             Some("250-localhost\r\n250 AUTH PLAIN XOAUTH2\r\n".into())
         }
-        Art::Smtp if zeile.starts_with("AUTH") => Some("235 angemeldet\r\n".into()),
-        Art::Smtp => Some("221 bis dann\r\n".into()),
+        Kind::Smtp if line.starts_with("AUTH") => Some("235 angemeldet\r\n".into()),
+        Kind::Smtp => Some("221 bis dann\r\n".into()),
         // Erst am Ende der Kopfzeilen antworten.
-        Art::Http if zeile.is_empty() => {
+        Kind::Http if line.is_empty() => {
             Some("HTTP/1.1 401 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into())
         }
-        Art::Http => Some(String::new()),
+        Kind::Http => Some(String::new()),
     }
 }
 
-async fn bedienen<S: AsyncRead + AsyncWrite + Unpin>(strom: S, art: Art, gesehen: Mitschrift) {
-    let mut strom = BufReader::new(strom);
-    let gruss = match art {
-        Art::Imap => "* OK bereit\r\n",
-        Art::Smtp => "220 bereit\r\n",
-        Art::Http => "",
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, kind: Kind, seen: Transcript) {
+    let mut stream = BufReader::new(stream);
+    let banner = match kind {
+        Kind::Imap => "* OK bereit\r\n",
+        Kind::Smtp => "220 bereit\r\n",
+        Kind::Http => "",
     };
-    let _ = strom.write_all(gruss.as_bytes()).await;
-    let _ = strom.flush().await;
+    let _ = stream.write_all(banner.as_bytes()).await;
+    let _ = stream.flush().await;
     loop {
-        let mut zeile = String::new();
-        if strom.read_line(&mut zeile).await.unwrap_or(0) == 0 {
+        let mut line = String::new();
+        if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
             return;
         }
-        gesehen
-            .lock()
+        seen.lock()
             .expect("Mitschrift")
-            .extend_from_slice(zeile.as_bytes());
-        let Some(text) = antwort(art, zeile.trim_end()) else {
+            .extend_from_slice(line.as_bytes());
+        let Some(text) = response(kind, line.trim_end()) else {
             return;
         };
-        let _ = strom.write_all(text.as_bytes()).await;
-        let _ = strom.flush().await;
+        let _ = stream.write_all(text.as_bytes()).await;
+        let _ = stream.flush().await;
     }
 }
 
 /// Ein nachgeahmter Server, der jede Anmeldung nimmt und mitschreibt.
-async fn server(art: Art, gesehen: Mitschrift) -> u16 {
-    let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = lauscher.local_addr().expect("Adresse").port();
+async fn server(kind: Kind, seen: Transcript) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
+    let port = listener.local_addr().expect("Adresse").port();
     tokio::spawn(async move {
-        while let Ok((tcp, _)) = lauscher.accept().await {
-            let gesehen = gesehen.clone();
+        while let Ok((tcp, _)) = listener.accept().await {
+            let seen = seen.clone();
             tokio::spawn(async move {
-                if matches!(art, Art::Http) {
-                    bedienen(tcp, art, gesehen).await;
-                } else if let Ok(strom) = tls().accept(tcp).await {
-                    bedienen(strom, art, gesehen).await;
+                if matches!(kind, Kind::Http) {
+                    serve(tcp, kind, seen).await;
+                } else if let Ok(stream) = tls().accept(tcp).await {
+                    serve(stream, kind, seen).await;
                 }
             });
         }
@@ -178,80 +173,78 @@ async fn server(art: Art, gesehen: Mitschrift) -> u16 {
 }
 
 /// Alle Gestalten, in denen das Geheimnis über die Leitung geht.
-fn gestalten() -> Vec<(&'static str, String)> {
-    let kodiert = |text: String| base64::engine::general_purpose::STANDARD.encode(text);
-    let als_bytes = format!("{:?}", GEHEIMNIS.as_bytes());
+fn encodings() -> Vec<(&'static str, String)> {
+    let encoded = |text: String| base64::engine::general_purpose::STANDARD.encode(text);
+    let byte_list = format!("{:?}", SECRET.as_bytes());
     vec![
-        ("Klartext", GEHEIMNIS.to_owned()),
-        ("base64", kodiert(GEHEIMNIS.to_owned())),
-        ("SASL PLAIN", kodiert(format!("\0{BENUTZER}\0{GEHEIMNIS}"))),
+        ("Klartext", SECRET.to_owned()),
+        ("base64", encoded(SECRET.to_owned())),
+        ("SASL PLAIN", encoded(format!("\0{USERNAME}\0{SECRET}"))),
         (
             "XOAUTH2",
-            kodiert(format!(
-                "user={BENUTZER}\x01auth=Bearer {GEHEIMNIS}\x01\x01"
-            )),
+            encoded(format!("user={USERNAME}\x01auth=Bearer {SECRET}\x01\x01")),
         ),
-        ("HTTP Basic", kodiert(format!("{BENUTZER}:{GEHEIMNIS}"))),
+        ("HTTP Basic", encoded(format!("{USERNAME}:{SECRET}"))),
         // `{:?}` auf einem Byte-Feld: 83, 116, 114, …
-        ("Bytes", als_bytes.trim_matches(['[', ']']).to_owned()),
+        ("Bytes", byte_list.trim_matches(['[', ']']).to_owned()),
     ]
 }
 
 #[tokio::test]
-async fn auf_keiner_stufe_steht_ein_geheimnis_im_log() {
+async fn no_level_writes_a_secret_to_the_log() {
     use tracing_subscriber::prelude::*;
     // Ungefiltert, auf TRACE: Der Test soll hören, was ein Logger ohne den
     // festen Filter (`protokoll_erlaubt`) zu sehen bekäme.
     let log = Log::default();
-    let abnehmer = log.clone();
-    let herkunft = Herkunft::default();
+    let writer_handle = log.clone();
+    let origin = OriginLayer::default();
     tracing_subscriber::registry()
         .with(tracing_subscriber::filter::LevelFilter::TRACE)
-        .with(herkunft.clone())
+        .with(origin.clone())
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
-                .with_writer(move || abnehmer.clone()),
+                .with_writer(move || writer_handle.clone()),
         )
         .init();
 
-    let gesehen = Mitschrift::default();
-    let imap = server(Art::Imap, gesehen.clone()).await;
-    let smtp = server(Art::Smtp, gesehen.clone()).await;
-    let http = server(Art::Http, gesehen.clone()).await;
+    let seen = Transcript::default();
+    let imap = server(Kind::Imap, seen.clone()).await;
+    let smtp = server(Kind::Smtp, seen.clone()).await;
+    let http = server(Kind::Http, seen.clone()).await;
 
-    for anmeldeart in [Anmeldeart::Passwort, Anmeldeart::XOauth2] {
-        ImapBackend::neu_ungeprueft(Zugang {
+    for auth_method in [AuthMethod::Password, AuthMethod::XOauth2] {
+        ImapBackend::new_unverified(ServerAccess {
             host: "localhost".into(),
             port: imap,
-            benutzer: BENUTZER.into(),
-            geheimnis: GEHEIMNIS.into(),
-            verschluesselung: Verschluesselung::Tls,
-            anmeldeart,
-            senden: Some(Sendeziel {
+            username: USERNAME.into(),
+            secret: SECRET.into(),
+            tls_mode: TlsMode::Tls,
+            auth_method,
+            send: Some(OutgoingServer {
                 host: "localhost".into(),
                 port: smtp,
-                verschluesselung: Verschluesselung::Tls,
+                tls_mode: TlsMode::Tls,
             }),
         })
-        .pruefen()
+        .check_connection()
         .await
         .expect("beide Richtungen angemeldet");
     }
-    JmapBackend::neu(
+    JmapBackend::new(
         format!("http://127.0.0.1:{http}"),
-        BENUTZER.into(),
-        GEHEIMNIS.into(),
+        USERNAME.into(),
+        SECRET.into(),
     )
-    .pruefen()
+    .check_connection()
     .await
     .expect_err("der nachgeahmte Server lehnt ab");
 
     // Gegenprobe: Das Geheimnis ging wirklich auf jedem Weg hinaus …
-    let gesehen = String::from_utf8_lossy(&gesehen.lock().expect("Mitschrift")).into_owned();
-    for (name, gestalt) in gestalten() {
+    let seen = String::from_utf8_lossy(&seen.lock().expect("Mitschrift")).into_owned();
+    for (name, encoding) in encodings() {
         if matches!(name, "Klartext" | "SASL PLAIN" | "XOAUTH2" | "HTTP Basic") {
-            assert!(gesehen.contains(&gestalt), "{name} nie gesendet: {gesehen}");
+            assert!(seen.contains(&encoding), "{name} nie gesendet: {seen}");
         }
     }
     // … und der Abnehmer hört beide Wege: `log` und `tracing`.
@@ -263,58 +256,55 @@ async fn auf_keiner_stufe_steht_ein_geheimnis_im_log() {
 
     // Der Abnehmer unterscheidet die Wege — sonst sagte „nichts gefunden"
     // nichts darüber, welcher Weg geschützt ist.
-    let meldungen = herkunft.0.lock().expect("Herkunft").clone();
+    let notices = origin.0.lock().expect("Herkunft").clone();
     let probe = |text: &str| {
-        meldungen
+        notices
             .iter()
-            .find(|meldung| meldung.inhalt.contains(text))
-            .map(|meldung| meldung.herkunft)
+            .find(|notice| notice.content.contains(text))
+            .map(|notice| notice.origin)
     };
     assert_eq!(probe("Hörprobe über log"), Some("log"));
     assert_eq!(probe("Hörprobe über tracing"), Some("tracing"));
-    let beschreiben = |meldung: &Meldung| {
+    let describe = |notice: &Notice| {
         format!(
             "{} über {} ({})",
-            meldung.ziel, meldung.herkunft, meldung.stufe
+            notice.target, notice.origin, notice.level
         )
     };
-    let mut wege: Vec<String> = meldungen
+    let mut routes: Vec<String> = notices
         .iter()
-        .filter(|meldung| !meldung.ziel.starts_with("kein_geheimnis_im_log"))
-        .map(beschreiben)
+        .filter(|notice| !notice.target.starts_with("kein_geheimnis_im_log"))
+        .map(describe)
         .collect();
-    wege.sort();
-    wege.dedup();
-    println!("Gehört, ohne den Test selbst:\n{}", wege.join("\n"));
+    routes.sort();
+    routes.dedup();
+    println!("Gehört, ohne den Test selbst:\n{}", routes.join("\n"));
 
-    for (name, gestalt) in gestalten() {
-        let zeilen: Vec<&str> = log
+    for (name, encoding) in encodings() {
+        let lines: Vec<&str> = log
             .lines()
-            .filter(|zeile| zeile.contains(&gestalt))
+            .filter(|line| line.contains(&encoding))
             .collect();
-        let wege: Vec<String> = meldungen
+        let routes: Vec<String> = notices
             .iter()
-            .filter(|meldung| meldung.inhalt.contains(&gestalt))
-            .map(beschreiben)
+            .filter(|notice| notice.content.contains(&encoding))
+            .map(describe)
             .collect();
         assert!(
-            zeilen.is_empty() && wege.is_empty(),
-            "{name} steht im Log, {wege:?}:\n{}",
-            zeilen.join("\n")
+            lines.is_empty() && routes.is_empty(),
+            "{name} steht im Log, {routes:?}:\n{}",
+            lines.join("\n")
         );
     }
 
     // Was über `tracing` kommt, deckt das Merkmal von `log` nicht. Davon darf
     // nichts aus den gesprächigen Kisten auf `trace` stehen — der feste
     // Filter der Hüllen (`protokoll_erlaubt`) hält es dann ab, nicht das Glück.
-    for meldung in meldungen
-        .iter()
-        .filter(|meldung| meldung.herkunft == "tracing")
-    {
+    for notice in notices.iter().filter(|notice| notice.origin == "tracing") {
         assert!(
-            mail_proto::protokoll::protokoll_erlaubt(&meldung.ziel, meldung.stufe)
-                || !meldung.inhalt.contains(GEHEIMNIS),
-            "{meldung:?}"
+            mail_proto::logging::log_allowed(&notice.target, notice.level)
+                || !notice.content.contains(SECRET),
+            "{notice:?}"
         );
     }
 }

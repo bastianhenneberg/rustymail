@@ -19,7 +19,7 @@ use mail_core::{
     Einrichtung, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf, Protokoll, Tresor,
     Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::{Flagge, Kontobackend};
+use mail_proto::{Flag, AccountBackend};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -116,14 +116,14 @@ fn entwurf(port: u16) -> Kontoentwurf {
 
 /// „Ein anderes Gerät" — direkt am Server, nicht über den Zwischenstecker.
 fn fremdes_geraet() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -330,18 +330,18 @@ async fn neue_post_kommt_ueber_idle_und_nach_dem_kappen_wieder() {
 
     // 2. Auf einem anderen Gerät gelesen.
     let kennung = fremdes_geraet()
-        .kopfzeilen("INBOX", None, 5)
+        .headers("INBOX", None, 5)
         .await
         .expect("Kopfzeilen")
-        .kopfzeilen
+        .headers
         .into_iter()
-        .find(|k| k.betreff == betreff)
+        .find(|k| k.subject == betreff)
         .expect("die neue Mail")
-        .kennung;
+        .id;
     aufbau.leeren();
     let start = Instant::now();
     fremdes_geraet()
-        .flaggen_setzen("INBOX", &kennung, &[Flagge::Gelesen], &[])
+        .set_flags("INBOX", &kennung, &[Flag::Seen], &[])
         .await
         .expect("gelesen setzen");
     let gelesen = loop {
@@ -476,17 +476,17 @@ async fn neue_post_nur_fuer_neues_nicht_fuer_flaggen() {
     assert!(neue_post_seit(&mut aufbau).0.is_empty(), "nur einmal");
 
     let kennung = fremdes_geraet()
-        .kopfzeilen("INBOX", None, 5)
+        .headers("INBOX", None, 5)
         .await
         .expect("Kopfzeilen")
-        .kopfzeilen
+        .headers
         .into_iter()
-        .find(|k| k.betreff == betreff)
+        .find(|k| k.subject == betreff)
         .expect("die neue Mail")
-        .kennung;
-    for flagge in [Flagge::Gelesen, Flagge::Markiert] {
+        .id;
+    for flagge in [Flag::Seen, Flag::Flagged] {
         fremdes_geraet()
-            .flaggen_setzen("INBOX", &kennung, std::slice::from_ref(&flagge), &[])
+            .set_flags("INBOX", &kennung, std::slice::from_ref(&flagge), &[])
             .await
             .expect("Flagge setzen");
         aufbau

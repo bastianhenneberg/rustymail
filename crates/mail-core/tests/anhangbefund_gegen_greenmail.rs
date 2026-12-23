@@ -17,7 +17,7 @@ use mail_core::{
     Verschluesselung,
 };
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Flagge, Kontobackend};
+use mail_proto::{Flag, AccountBackend};
 
 const BENUTZER: &str = "anhang";
 
@@ -29,14 +29,14 @@ fn port() -> u16 {
 }
 
 fn geraet() -> ImapBackend {
-    ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".into(),
         port: port(),
-        benutzer: BENUTZER.into(),
-        geheimnis: "geheim".into(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.into(),
+        secret: "geheim".into(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -179,7 +179,7 @@ async fn ordner_mit(zweck: &str, mails: &[(String, String)]) -> String {
     let jetzt = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let pfad = format!("{zweck}{}", jetzt.as_nanos());
     let geraet = geraet();
-    geraet.ordner_anlegen(&pfad).await.expect("Ordner");
+    geraet.create_folder(&pfad).await.expect("Ordner");
     for (n, (betreff, inhalt)) in mails.iter().enumerate() {
         let am = 1_700_000_000 + n as i64 * 3_600;
         let roh = format!(
@@ -188,7 +188,7 @@ async fn ordner_mit(zweck: &str, mails: &[(String, String)]) -> String {
             mail_parser::DateTime::from_timestamp(am).to_rfc822()
         );
         geraet
-            .anhaengen(&pfad, roh.as_bytes(), am * 1_000, &[Flagge::Gelesen])
+            .append(&pfad, roh.as_bytes(), am * 1_000, &[Flag::Seen])
             .await
             .expect("einlegen");
     }

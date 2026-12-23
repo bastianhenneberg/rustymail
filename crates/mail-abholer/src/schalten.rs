@@ -8,7 +8,7 @@
 
 use std::fmt::Display;
 
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 
 use crate::eingang::{self, Eingangsstelle};
 use crate::fehler::{Ergebnis, Fehler};
@@ -155,7 +155,7 @@ pub async fn einschalten<F: Display>(
 /// Nach einem Fehler steht die Marke vielleicht noch; dann noch einmal rufen.
 ///
 /// Hat inzwischen ein anderes Gerät übernommen, bleibt seine stehen.
-pub async fn ausschalten(backend: &dyn Kontobackend, eigene: &str) -> Ergebnis<()> {
+pub async fn ausschalten(backend: &dyn AccountBackend, eigene: &str) -> Ergebnis<()> {
     if let Markenstand::An(marke) = marke::stand(backend).await?
         && marke.kennung == eigene
     {

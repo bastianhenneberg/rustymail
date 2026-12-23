@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use mail_proto::oauth::Anbieterdaten;
+use mail_proto::oauth::ProviderConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::konto::{Anmeldeart, Verbindungsdaten, Verschluesselung};
@@ -73,7 +73,7 @@ impl Anbieter {
 /// wo das Postfach liegt.
 #[derive(Debug, Clone)]
 pub struct Anbieterprofil {
-    pub oauth: Anbieterdaten,
+    pub oauth: ProviderConfig,
     pub imap: (String, u16),
     pub smtp: (String, u16),
     /// Der Postausgang für persönliche Konten, wenn er ein anderer ist.
@@ -88,16 +88,16 @@ impl Anbieterprofil {
         let paar = |name: &str, wert: &str| (name.to_owned(), wert.to_owned());
         match anbieter {
             Anbieter::Google => Self {
-                oauth: Anbieterdaten {
-                    kennung: GOOGLE_KENNUNG.to_owned(),
-                    geheimnis: (!GOOGLE_GEHEIMNIS.is_empty()).then(|| GOOGLE_GEHEIMNIS.to_owned()),
-                    anmelde_adresse: "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
-                    token_adresse: "https://oauth2.googleapis.com/token".to_owned(),
-                    bereiche: "https://mail.google.com/ openid email".to_owned(),
-                    pflichtbereich: Some("https://mail.google.com/".to_owned()),
+                oauth: ProviderConfig {
+                    id: GOOGLE_KENNUNG.to_owned(),
+                    secret: (!GOOGLE_GEHEIMNIS.is_empty()).then(|| GOOGLE_GEHEIMNIS.to_owned()),
+                    authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth".to_owned(),
+                    token_endpoint: "https://oauth2.googleapis.com/token".to_owned(),
+                    scopes: "https://mail.google.com/ openid email".to_owned(),
+                    required_scope: Some("https://mail.google.com/".to_owned()),
                     // Ohne `offline` gibt es kein Refresh-Token, und ohne
                     // `consent` nur beim allerersten Mal eines.
-                    zusatz: vec![paar("access_type", "offline"), paar("prompt", "consent")],
+                    extra_params: vec![paar("access_type", "offline"), paar("prompt", "consent")],
                 },
                 imap: ("imap.gmail.com".to_owned(), 993),
                 smtp: ("smtp.gmail.com".to_owned(), 465),
@@ -106,25 +106,25 @@ impl Anbieterprofil {
                 benutzer: None,
             },
             Anbieter::Microsoft => Self {
-                oauth: Anbieterdaten {
-                    kennung: MICROSOFT_KENNUNG.to_owned(),
+                oauth: ProviderConfig {
+                    id: MICROSOFT_KENNUNG.to_owned(),
                     // Eine öffentliche Anwendung; ein Secret lehnt Microsoft
                     // hier sogar ab.
-                    geheimnis: None,
-                    anmelde_adresse:
+                    secret: None,
+                    authorization_endpoint:
                         "https://login.microsoftonline.com/common/oauth2/v2.0/authorize".to_owned(),
-                    token_adresse: "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+                    token_endpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token"
                         .to_owned(),
                     // `profile` bringt `preferred_username` (der Anmeldename,
                     // der von der Adresse abweichen kann) und `tid`.
-                    bereiche: "https://outlook.office.com/IMAP.AccessAsUser.All \
+                    scopes: "https://outlook.office.com/IMAP.AccessAsUser.All \
                                https://outlook.office.com/SMTP.Send offline_access openid email \
                                profile"
                         .to_owned(),
-                    pflichtbereich: None,
+                    required_scope: None,
                     // Sonst nimmt Microsoft wortlos das Konto, das im Browser
                     // gerade angemeldet ist.
-                    zusatz: vec![paar("prompt", "select_account")],
+                    extra_params: vec![paar("prompt", "select_account")],
                 },
                 imap: ("outlook.office365.com".to_owned(), 993),
                 // 465 ist dort zu (gemessen am 14.12.2026); 587 ist STARTTLS.
@@ -141,7 +141,7 @@ impl Anbieterprofil {
         anbieter: Anbieter,
         person: &mail_proto::oauth::Person,
     ) -> Verbindungsdaten {
-        let persoenlich = person.mandant.as_deref() == Some(MICROSOFT_PERSOENLICH);
+        let persoenlich = person.tenant.as_deref() == Some(MICROSOFT_PERSOENLICH);
         let smtp = match &self.smtp_persoenlich {
             Some(eigener) if persoenlich => eigener,
             _ => &self.smtp,
@@ -164,23 +164,23 @@ impl Anbieterprofil {
         if let Some(benutzer) = &self.benutzer {
             return benutzer.clone();
         }
-        person.benutzer.clone()
+        person.username.clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mail_proto::oauth::{Person, Pkce, anmelde_url};
+    use mail_proto::oauth::{Person, Pkce, authorization_url};
 
     fn url(anbieter: Anbieter) -> String {
         let mut profil = Anbieterprofil::fuer(anbieter);
-        profil.oauth.kennung = "kennung".into();
-        anmelde_url(
+        profil.oauth.id = "kennung".into();
+        authorization_url(
             &profil.oauth,
             &anbieter.umleitung(4711),
             "z",
-            &Pkce::aus_verifizierer("v"),
+            &Pkce::from_verifier("v"),
             None,
         )
         .expect("Adresse")
@@ -227,9 +227,9 @@ mod tests {
     fn persoenliche_microsoft_konten_senden_ueber_ihren_eigenen_server() {
         let profil = Anbieterprofil::fuer(Anbieter::Microsoft);
         let person = |mandant: &str| Person {
-            adresse: "a@b.de".into(),
-            benutzer: "a@b.de".into(),
-            mandant: Some(mandant.into()),
+            address: "a@b.de".into(),
+            username: "a@b.de".into(),
+            tenant: Some(mandant.into()),
         };
         let privat = profil.verbindung(Anbieter::Microsoft, &person(MICROSOFT_PERSOENLICH));
         let firma = profil.verbindung(Anbieter::Microsoft, &person("eine-firma"));

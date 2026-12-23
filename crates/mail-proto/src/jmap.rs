@@ -23,31 +23,31 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::anhang;
-use crate::zeitpunkt;
+use crate::attachment;
+use crate::timestamp;
 use crate::{
-    Aenderungen, Anschrift, Ergebnis, Flagge, Fundlage, Fundort, Klingel, Kontobackend, Kopfzeilen, Meldung,
-    Kennungsliste, Nachschub, Ordner,
-    Protokollfehler, Rohfund, Seite, Serverfund, Serversuche, Stand, was_fehlt,
+    AccountBackend, Address, Backfill, Changes, Flag, Folder, Headers, IdList, Location, Lookup,
+    Notice, Notifier, Page, ProtocolError, RawLookup, Result, ServerHit, ServerSearch, SyncState,
+    missing_ids,
 };
 
 /// Was aus dem Sitzungsdokument gebraucht wird.
 #[derive(Debug, Clone)]
-struct Sitzung {
-    api_adresse: String,
-    download_vorlage: String,
-    upload_vorlage: String,
-    konto_id: String,
+struct ServerSession {
+    api_url: String,
+    download_template: String,
+    upload_template: String,
+    account_id: String,
     /// Ob der Server Senden über JMAP anbietet. Nicht jeder tut es —
     /// manche lesen nur und erwarten SMTP für den Versand.
-    kann_senden: bool,
+    can_send: bool,
     /// `eventSourceUrl` (RFC 8620 §7.3): die Vorlage für den Push-Strom.
     /// Ohne sie bleibt nur der Takt.
-    ereignis_vorlage: Option<String>,
+    event_source_template: Option<String>,
 }
 
 /// Was eine Zeile der Gesprächsliste von einer Email braucht.
-const KOPF_EIGENSCHAFTEN: &[&str] = &[
+const HEADER_PROPERTIES: &[&str] = &[
     "id",
     "blobId",
     "subject",
@@ -65,500 +65,484 @@ const KOPF_EIGENSCHAFTEN: &[&str] = &[
 
 /// Höchstens so viele Runden `Email/changes` (je bis zu 500 Änderungen) —
 /// danach ist der volle Abgleich billiger als das Nachlaufen.
-const AENDERUNGEN_RUNDEN: usize = 4;
+const MAX_CHANGES_ROUNDS: usize = 4;
 
 /// Mehr geänderte Emails als das holt der Änderungsweg nicht einzeln: Viele
 /// Server begrenzen `Email/get` (`maxObjectsInGet`, oft 500).
-const AENDERUNGEN_HOECHSTENS: usize = 500;
+const MAX_CHANGES: usize = 500;
 
 /// So viele Emails je `Email/get`: Das muss jeder Server können (RFC 8620,
 /// Abschnitt 2, empfiehlt mindestens 500 für `maxObjectsInGet`).
-const JE_ANFRAGE: usize = 500;
+const PER_REQUEST: usize = 500;
 
 /// So oft fängt `kennungen` von vorn an, wenn die Mail, an der es
 /// weiterblättert, gerade verschwindet.
-const KENNUNGEN_VERSUCHE: usize = 5;
+const IDS_ATTEMPTS: usize = 5;
 
-const LESEN: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
-const SENDEN: &[&str] = &[
+const READ_CAPABILITIES: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
+const SEND_CAPABILITIES: &[&str] = &[
     "urn:ietf:params:jmap:core",
     "urn:ietf:params:jmap:mail",
     "urn:ietf:params:jmap:submission",
 ];
 
 /// So viele der neuesten Nachrichten sieht `nach_message_id` an.
-const NACH_MESSAGE_ID_HOECHSTENS: usize = 200;
+const MAX_MESSAGE_ID_SCAN: usize = 200;
 
 pub struct JmapBackend {
     /// Grundadresse des Servers, z. B. `https://mail.beispiel.de`.
-    basis: String,
-    benutzer: String,
-    geheimnis: String,
+    base_url: String,
+    username: String,
+    secret: String,
     /// Scheitert der Bau (TLS nicht einrichtbar), meldet das der erste
     /// Aufruf — `neu` bleibt unfehlbar wie bei IMAP.
-    klient: Result<reqwest::Client, String>,
-    sitzung: tokio::sync::OnceCell<Sitzung>,
+    client: std::result::Result<reqwest::Client, String>,
+    session: tokio::sync::OnceCell<ServerSession>,
 }
 
 impl JmapBackend {
-    pub fn neu(basis: String, benutzer: String, geheimnis: String) -> Self {
+    pub fn new(base_url: String, username: String, secret: String) -> Self {
         // Muss VOR dem Bau des HTTP-Klienten passieren: reqwest greift beim
         // ersten Aufruf auf den Anbieter des Prozesses zu.
-        crate::tls::anbieter_sicherstellen();
+        crate::tls::ensure_crypto_provider();
         Self {
-            basis: basis.trim_end_matches('/').to_owned(),
-            benutzer,
-            geheimnis,
-            klient: crate::tls::http_klient(
-                crate::tls::Vertrauen::Plattform,
+            base_url: base_url.trim_end_matches('/').to_owned(),
+            username,
+            secret,
+            client: crate::tls::http_client(
+                crate::tls::Trust::Platform,
                 reqwest::Client::builder(),
             ),
-            sitzung: tokio::sync::OnceCell::new(),
+            session: tokio::sync::OnceCell::new(),
         }
     }
 
-    fn klient(&self) -> Ergebnis<&reqwest::Client> {
-        self.klient
+    fn client(&self) -> Result<&reqwest::Client> {
+        self.client
             .as_ref()
-            .map_err(|grund| Protokollfehler::NichtErreichbar(grund.clone()))
+            .map_err(|reason| ProtocolError::Unreachable(reason.clone()))
     }
 
-    async fn sitzung(&self) -> Ergebnis<&Sitzung> {
-        self.sitzung
+    async fn session(&self) -> Result<&ServerSession> {
+        self.session
             .get_or_try_init(|| async {
-                let adresse = format!("{}/.well-known/jmap", self.basis);
-                let antwort = self
-                    .klient()?
-                    .get(&adresse)
-                    .basic_auth(&self.benutzer, Some(&self.geheimnis))
+                let address = format!("{}/.well-known/jmap", self.base_url);
+                let response = self
+                    .client()?
+                    .get(&address)
+                    .basic_auth(&self.username, Some(&self.secret))
                     .send()
                     .await
-                    .map_err(|fehler| {
-                        Protokollfehler::NichtErreichbar(format!(
-                            "{adresse}: {}",
-                            crate::tls::mit_ursachen(&fehler)
+                    .map_err(|error| {
+                        ProtocolError::Unreachable(format!(
+                            "{address}: {}",
+                            crate::tls::with_causes(&error)
                         ))
                     })?;
 
-                if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
-                    return Err(Protokollfehler::AnmeldungAbgelehnt(
+                if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                    return Err(ProtocolError::LoginRejected(
                         "JMAP-Sitzung abgelehnt".to_owned(),
                     ));
                 }
 
-                let dokument: Value = antwort.json().await.map_err(|fehler| {
-                    Protokollfehler::Unerwartet(format!("Sitzungsdokument: {fehler}"))
+                let document: Value = response.json().await.map_err(|error| {
+                    ProtocolError::Unexpected(format!("Sitzungsdokument: {error}"))
                 })?;
 
                 // Das Konto für Mail steht in `primaryAccounts` — NICHT
                 // einfach das erste aus `accounts`: Dort stehen auch geteilte
                 // Postfächer und Kalender-Konten.
-                let konto_id = dokument
+                let account_id = document
                     .pointer("/primaryAccounts/urn:ietf:params:jmap:mail")
                     .and_then(Value::as_str)
                     .ok_or_else(|| {
-                        Protokollfehler::Unerwartet(
-                            "kein Mail-Konto im Sitzungsdokument".to_owned(),
-                        )
+                        ProtocolError::Unexpected("kein Mail-Konto im Sitzungsdokument".to_owned())
                     })?
                     .to_owned();
 
-                let api_adresse = self.vervollstaendigen(
-                    dokument
+                let api_url = self.complete_url(
+                    document
                         .get("apiUrl")
                         .and_then(Value::as_str)
                         .unwrap_or("/jmap/"),
                 );
-                let download_vorlage = self.vervollstaendigen(
-                    dokument
+                let download_template = self.complete_url(
+                    document
                         .get("downloadUrl")
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
                 );
 
-                let upload_vorlage = self.vervollstaendigen(
-                    dokument
+                let upload_template = self.complete_url(
+                    document
                         .get("uploadUrl")
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
                 );
-                let kann_senden = dokument
+                let can_send = document
                     .pointer("/capabilities/urn:ietf:params:jmap:submission")
                     .is_some();
-                let ereignis_vorlage = dokument
+                let event_source_template = document
                     .get("eventSourceUrl")
                     .and_then(Value::as_str)
-                    .filter(|vorlage| !vorlage.is_empty())
-                    .map(|vorlage| self.vervollstaendigen(vorlage));
+                    .filter(|template| !template.is_empty())
+                    .map(|template| self.complete_url(template));
 
-                Ok(Sitzung {
-                    api_adresse,
-                    download_vorlage,
-                    upload_vorlage,
-                    konto_id,
-                    kann_senden,
-                    ereignis_vorlage,
+                Ok(ServerSession {
+                    api_url,
+                    download_template,
+                    upload_template,
+                    account_id,
+                    can_send,
+                    event_source_template,
                 })
             })
             .await
     }
 
     /// Die Adressen im Sitzungsdokument dürfen relativ sein.
-    fn vervollstaendigen(&self, adresse: &str) -> String {
-        if adresse.starts_with("http://") || adresse.starts_with("https://") {
-            adresse.to_owned()
+    fn complete_url(&self, address: &str) -> String {
+        if address.starts_with("http://") || address.starts_with("https://") {
+            address.to_owned()
         } else {
-            format!("{}{}", self.basis, adresse)
+            format!("{}{}", self.base_url, address)
         }
     }
 
     /// Ein Methodenaufruf, eine Antwort.
-    async fn aufrufen(&self, methode: &str, argumente: Value) -> Ergebnis<Value> {
-        self.aufrufen_mit(LESEN, methode, argumente).await
+    async fn call(&self, method: &str, arguments: Value) -> Result<Value> {
+        self.call_with(READ_CAPABILITIES, method, arguments).await
     }
 
     /// Wie `aufrufen`, mit eigener Liste der benutzten Fähigkeiten. Die
     /// Senden-Fähigkeit steht nicht in jedem Aufruf: Ein Server, der sie
     /// nicht kennt, lehnt sonst auch das Lesen ab.
-    async fn aufrufen_mit(
-        &self,
-        benutzt: &[&str],
-        methode: &str,
-        argumente: Value,
-    ) -> Ergebnis<Value> {
-        let sitzung = self.sitzung().await?;
+    async fn call_with(&self, using: &[&str], method: &str, arguments: Value) -> Result<Value> {
+        let session = self.session().await?;
 
-        let rumpf = json!({
-            "using": benutzt,
-            "methodCalls": [[methode, argumente, "0"]]
+        let body = json!({
+            "using": using,
+            "methodCalls": [[method, arguments, "0"]]
         });
 
-        let antwort = self
-            .klient()?
-            .post(&sitzung.api_adresse)
-            .basic_auth(&self.benutzer, Some(&self.geheimnis))
-            .json(&rumpf)
+        let response = self
+            .client()?
+            .post(&session.api_url)
+            .basic_auth(&self.username, Some(&self.secret))
+            .json(&body)
             .send()
             .await
-            .map_err(|fehler| {
-                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
-            })?;
+            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
 
-        if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(Protokollfehler::AnmeldungAbgelehnt(
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ProtocolError::LoginRejected(
                 "JMAP-Aufruf abgelehnt".to_owned(),
             ));
         }
 
-        let dokument: Value = antwort
+        let document: Value = response
             .json()
             .await
-            .map_err(|fehler| Protokollfehler::Unerwartet(fehler.to_string()))?;
+            .map_err(|error| ProtocolError::Unexpected(error.to_string()))?;
 
-        let erster = dokument
+        let first = document
             .pointer("/methodResponses/0")
-            .ok_or_else(|| Protokollfehler::Unerwartet(format!("keine Antwort auf {methode}")))?;
+            .ok_or_else(|| ProtocolError::Unexpected(format!("keine Antwort auf {method}")))?;
 
         // Ein Fehler kommt als eigene „Methode" zurück, nicht als
         // HTTP-Status. Wer nur den Status prüft, hält eine Fehlermeldung für
         // ein Ergebnis und arbeitet mit einer leeren Liste weiter.
-        let name = erster.get(0).and_then(Value::as_str).unwrap_or_default();
+        let name = first.get(0).and_then(Value::as_str).unwrap_or_default();
         if name == "error" {
-            let art = erster
+            let kind = first
                 .pointer("/1/type")
                 .and_then(Value::as_str)
                 .unwrap_or("unbekannt");
-            return Err(Protokollfehler::Unerwartet(format!("{methode}: {art}")));
+            return Err(ProtocolError::Unexpected(format!("{method}: {kind}")));
         }
 
-        erster
+        first
             .get(1)
             .cloned()
-            .ok_or_else(|| Protokollfehler::Unerwartet(format!("leere Antwort auf {methode}")))
+            .ok_or_else(|| ProtocolError::Unexpected(format!("leere Antwort auf {method}")))
     }
 
-    async fn konto_id(&self) -> Ergebnis<String> {
-        Ok(self.sitzung().await?.konto_id.clone())
+    async fn account_id(&self) -> Result<String> {
+        Ok(self.session().await?.account_id.clone())
     }
 
     /// Lädt eine Rohfassung hoch und gibt die Blob-Kennung zurück.
-    async fn hochladen(&self, roh: &[u8]) -> Ergebnis<String> {
-        let sitzung = self.sitzung().await?;
-        if sitzung.upload_vorlage.is_empty() {
-            return Err(Protokollfehler::Unerwartet(
+    async fn upload(&self, raw: &[u8]) -> Result<String> {
+        let session = self.session().await?;
+        if session.upload_template.is_empty() {
+            return Err(ProtocolError::Unexpected(
                 "Server nennt keine Adresse zum Hochladen".to_owned(),
             ));
         }
-        let adresse = sitzung
-            .upload_vorlage
-            .replace("{accountId}", &sitzung.konto_id);
-        let antwort = self
-            .klient()?
-            .post(&adresse)
-            .basic_auth(&self.benutzer, Some(&self.geheimnis))
+        let address = session
+            .upload_template
+            .replace("{accountId}", &session.account_id);
+        let response = self
+            .client()?
+            .post(&address)
+            .basic_auth(&self.username, Some(&self.secret))
             .header(reqwest::header::CONTENT_TYPE, "message/rfc822")
-            .body(roh.to_vec())
+            .body(raw.to_vec())
             .send()
             .await
-            .map_err(|fehler| {
-                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
-            })?;
-        if !antwort.status().is_success() {
-            return Err(Protokollfehler::Unerwartet(format!(
+            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
+        if !response.status().is_success() {
+            return Err(ProtocolError::Unexpected(format!(
                 "Hochladen abgelehnt: {}",
-                antwort.status()
+                response.status()
             )));
         }
-        let dokument: Value = antwort
+        let document: Value = response
             .json()
             .await
-            .map_err(|fehler| Protokollfehler::Unerwartet(fehler.to_string()))?;
-        dokument
+            .map_err(|error| ProtocolError::Unexpected(error.to_string()))?;
+        document
             .get("blobId")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| Protokollfehler::Unerwartet("Hochladen ohne blobId".to_owned()))
+            .ok_or_else(|| ProtocolError::Unexpected("Hochladen ohne blobId".to_owned()))
     }
 
     /// Legt eine hochgeladene Nachricht in einen Ordner und gibt ihre
     /// Kennung zurück.
-    async fn einlegen(
+    async fn import_message(
         &self,
-        ordner: &str,
-        roh: &[u8],
-        empfangen_am: i64,
-        schluesselwoerter: &[String],
-    ) -> Ergebnis<String> {
-        let konto = self.konto_id().await?;
-        let blob = self.hochladen(roh).await?;
-        let woerter: serde_json::Map<String, Value> = schluesselwoerter
+        folders: &str,
+        raw: &[u8],
+        received_at: i64,
+        keywords: &[String],
+    ) -> Result<String> {
+        let account = self.account_id().await?;
+        let blob = self.upload(raw).await?;
+        let words: serde_json::Map<String, Value> = keywords
             .iter()
-            .map(|wort| (wort.clone(), json!(true)))
+            .map(|word| (word.clone(), json!(true)))
             .collect();
-        let antwort = self
-            .aufrufen(
+        let response = self
+            .call(
                 "Email/import",
                 json!({
-                    "accountId": konto,
+                    "accountId": account,
                     "emails": { "neu": {
                         "blobId": blob,
-                        "mailboxIds": { ordner: true },
-                        "keywords": woerter,
+                        "mailboxIds": { folders: true },
+                        "keywords": words,
                         // Das Datum MUSS mit, aus demselben Grund wie bei IMAP
                         // APPEND: sonst trägt die Kopie den Zeitpunkt des
                         // Einlegens.
-                        "receivedAt": zeitpunkt::als_rfc3339(empfangen_am),
+                        "receivedAt": timestamp::to_rfc3339(received_at),
                     }}
                 }),
             )
             .await?;
-        if let Some(fehler) = antwort.pointer("/notCreated/neu") {
-            return Err(Protokollfehler::Unerwartet(format!(
+        if let Some(error) = response.pointer("/notCreated/neu") {
+            return Err(ProtocolError::Unexpected(format!(
                 "Email/import abgelehnt: {}",
-                fehler
+                error
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("unbekannt")
             )));
         }
-        antwort
+        response
             .pointer("/created/neu/id")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| Protokollfehler::Unerwartet("Email/import ohne Kennung".to_owned()))
+            .ok_or_else(|| ProtocolError::Unexpected("Email/import ohne Kennung".to_owned()))
     }
 
     /// Der `state` der Email-Objekte, ohne eine einzige zu holen.
-    async fn email_zustand(&self, konto: &str) -> Ergebnis<Option<String>> {
-        let leer = self
-            .aufrufen("Email/get", json!({ "accountId": konto, "ids": [] }))
+    async fn email_state(&self, account: &str) -> Result<Option<String>> {
+        let empty = self
+            .call("Email/get", json!({ "accountId": account, "ids": [] }))
             .await?;
-        Ok(leer.get("state").and_then(Value::as_str).map(str::to_owned))
+        Ok(empty
+            .get("state")
+            .and_then(Value::as_str)
+            .map(str::to_owned))
     }
 
     /// Alle angelegten oder geänderten Emails des Kontos seit `zustand`.
     /// `None`: Der Server reicht nicht so weit zurück, oder es ist so viel,
     /// dass ganz durchzublättern billiger ist.
-    async fn geaendert_seit(&self, konto: &str, zustand: &str) -> Ergebnis<Option<Geaendert>> {
-        let mut seit = zustand.to_owned();
-        let mut kennungen: Vec<String> = Vec::new();
-        for _ in 0..AENDERUNGEN_RUNDEN {
-            let antwort = match self
-                .aufrufen(
+    async fn changed_since(&self, account: &str, state: &str) -> Result<Option<Changed>> {
+        let mut since = state.to_owned();
+        let mut ids: Vec<String> = Vec::new();
+        for _ in 0..MAX_CHANGES_ROUNDS {
+            let response = match self
+                .call(
                     "Email/changes",
-                    json!({ "accountId": konto, "sinceState": seit, "maxChanges": 500 }),
+                    json!({ "accountId": account, "sinceState": since, "maxChanges": 500 }),
                 )
                 .await
             {
-                Err(Protokollfehler::Unerwartet(text))
+                Err(ProtocolError::Unexpected(text))
                     if text.ends_with("cannotCalculateChanges") =>
                 {
                     return Ok(None);
                 }
-                antwort => antwort?,
+                response => response?,
             };
-            for feld in ["created", "updated"] {
-                kennungen.extend(
-                    liste(&antwort, feld)?
+            for field in ["created", "updated"] {
+                ids.extend(
+                    list(&response, field)?
                         .iter()
                         .filter_map(Value::as_str)
                         .map(str::to_owned),
                 );
             }
-            seit = antwort
+            since = response
                 .get("newState")
                 .and_then(Value::as_str)
-                .ok_or_else(|| Protokollfehler::Unerwartet("Email/changes ohne newState".into()))?
+                .ok_or_else(|| ProtocolError::Unexpected("Email/changes ohne newState".into()))?
                 .to_owned();
-            if antwort.get("hasMoreChanges").and_then(Value::as_bool) != Some(true) {
-                kennungen.sort();
-                kennungen.dedup();
-                return Ok(Some(Geaendert {
-                    kennungen,
-                    zustand: seit,
-                }));
+            if response.get("hasMoreChanges").and_then(Value::as_bool) != Some(true) {
+                ids.sort();
+                ids.dedup();
+                return Ok(Some(Changed { ids, state: since }));
             }
         }
         Ok(None)
     }
 
     /// Lädt eine Rohfassung herunter.
-    async fn blob_laden(&self, konto: &str, blob_id: &str) -> Ergebnis<Vec<u8>> {
-        let adresse = self
-            .sitzung()
+    async fn download_blob(&self, account: &str, blob_id: &str) -> Result<Vec<u8>> {
+        let address = self
+            .session()
             .await?
-            .download_vorlage
-            .replace("{accountId}", konto)
+            .download_template
+            .replace("{accountId}", account)
             .replace("{blobId}", blob_id)
             .replace("{name}", "nachricht.eml")
             .replace("{type}", "message/rfc822");
-        let antwort = self
-            .klient()?
-            .get(&adresse)
-            .basic_auth(&self.benutzer, Some(&self.geheimnis))
+        let response = self
+            .client()?
+            .get(&address)
+            .basic_auth(&self.username, Some(&self.secret))
             .send()
             .await
-            .map_err(|fehler| {
-                Protokollfehler::NichtErreichbar(crate::tls::mit_ursachen(&fehler))
-            })?;
+            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
         // Ohne diese Frage gilt die Fehlerseite des Servers als Mail.
-        let status = antwort.status();
+        let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(Protokollfehler::AnmeldungAbgelehnt(
+            return Err(ProtocolError::LoginRejected(
                 "Herunterladen abgelehnt".to_owned(),
             ));
         }
         if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(Protokollfehler::NichtErreichbar(format!(
+            return Err(ProtocolError::Unreachable(format!(
                 "Herunterladen: {status}"
             )));
         }
         if !status.is_success() {
-            return Err(Protokollfehler::Unerwartet(format!(
+            return Err(ProtocolError::Unexpected(format!(
                 "Herunterladen: {status}"
             )));
         }
-        Ok(antwort
+        Ok(response
             .bytes()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(fehler.to_string()))?
+            .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
             .to_vec())
     }
 
     /// Die Kennung des Ordners mit einer Rolle (`drafts`, `sent` …).
-    async fn ordner_mit_rolle(&self, rolle: &str) -> Ergebnis<Option<String>> {
+    async fn folder_with_role(&self, role: &str) -> Result<Option<String>> {
         Ok(self
-            .ordner()
+            .folders()
             .await?
             .into_iter()
-            .find(|ordner| ordner.rolle.as_deref() == Some(rolle))
-            .map(|ordner| ordner.pfad))
+            .find(|folders| folders.role.as_deref() == Some(role))
+            .map(|folders| folders.path))
     }
 
     /// Die Identität, unter der gesendet wird: die mit der Absenderadresse,
     /// sonst die erste. Ohne Identität nimmt der Server keine Einlieferung an.
-    async fn identitaet(&self, absender: &str) -> Ergebnis<String> {
-        let konto = self.konto_id().await?;
-        let antwort = self
-            .aufrufen_mit(
-                SENDEN,
+    async fn identity(&self, sender: &str) -> Result<String> {
+        let account = self.account_id().await?;
+        let response = self
+            .call_with(
+                SEND_CAPABILITIES,
                 "Identity/get",
-                json!({ "accountId": konto, "ids": null }),
+                json!({ "accountId": account, "ids": null }),
             )
             .await?;
-        let liste = antwort
+        let list = response
             .get("list")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let passend = liste.iter().find(|identitaet| {
-            identitaet
+        let matching = list.iter().find(|identity| {
+            identity
                 .get("email")
                 .and_then(Value::as_str)
-                .is_some_and(|adresse| adresse.eq_ignore_ascii_case(absender))
+                .is_some_and(|address| address.eq_ignore_ascii_case(sender))
         });
-        passend
-            .or_else(|| liste.first())
-            .and_then(|identitaet| identitaet.get("id"))
+        matching
+            .or_else(|| list.first())
+            .and_then(|identity| identity.get("id"))
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                Protokollfehler::Unerwartet("der Server kennt keine Absender-Identität".to_owned())
+                ProtocolError::Unexpected("der Server kennt keine Absender-Identität".to_owned())
             })
     }
 }
 
 #[async_trait]
-impl Kontobackend for JmapBackend {
-    async fn ordner(&self) -> Ergebnis<Vec<Ordner>> {
-        let konto = self.konto_id().await?;
-        let antwort = self
-            .aufrufen(
+impl AccountBackend for JmapBackend {
+    async fn folders(&self) -> Result<Vec<Folder>> {
+        let account = self.account_id().await?;
+        let response = self
+            .call(
                 "Mailbox/get",
                 json!({
-                    "accountId": konto,
+                    "accountId": account,
                     "ids": null,
                     "properties": ["id", "name", "role", "totalEmails", "unreadEmails"]
                 }),
             )
             .await?;
 
-        let liste = antwort
+        let list = response
             .get("list")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
 
-        Ok(liste
+        Ok(list
             .into_iter()
-            .filter_map(|eintrag| {
-                let id = eintrag.get("id")?.as_str()?.to_owned();
-                let name = eintrag
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?.to_owned();
+                let name = entry
                     .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                Some(Ordner {
+                Some(Folder {
                     // Der Pfad ist die Mailbox-Id: Sie bleibt gleich, wenn
                     // jemand den Ordner umbenennt. Der Name ist nur zum
                     // Anzeigen da.
-                    pfad: id,
+                    path: id,
                     name,
-                    trenner: '/',
-                    gesamt: eintrag
+                    delimiter: '/',
+                    total: entry
                         .get("totalEmails")
                         .and_then(Value::as_u64)
                         .unwrap_or(0) as u32,
-                    ungelesen: eintrag
+                    unread: entry
                         .get("unreadEmails")
                         .and_then(Value::as_u64)
                         .unwrap_or(0) as u32,
                     // JMAP-Rollen heissen wie die SPECIAL-USE-Merkmale,
                     // nur klein — „sent", „drafts", „trash", „junk".
-                    rolle: eintrag
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    role: entry.get("role").and_then(Value::as_str).map(str::to_owned),
                     uidvalidity: None,
                     highestmodseq: None,
                 })
@@ -566,81 +550,84 @@ impl Kontobackend for JmapBackend {
             .collect())
     }
 
-    async fn kopfzeilen(&self, pfad: &str, marke: Option<&str>, anzahl: u32) -> Ergebnis<Seite> {
-        let konto = self.konto_id().await?;
-        let beginn: u64 = marke.and_then(|wert| wert.parse().ok()).unwrap_or(0);
+    async fn headers(&self, path: &str, cursor: Option<&str>, count: u32) -> Result<Page> {
+        let account = self.account_id().await?;
+        let begin: u64 = cursor.and_then(|value| value.parse().ok()).unwrap_or(0);
 
         // Den `state` VOR dem Lesen nehmen. Was zwischen ihm und der Abfrage
         // geschieht, meldet `Email/changes` beim nächsten Mal noch einmal —
         // doppelt eingeordnet schadet nicht, verschluckt schon.
-        let stand = match marke {
+        let sync_state = match cursor {
             Some(_) => None,
             None => {
-                let leer = self
-                    .aufrufen("Email/get", json!({ "accountId": konto, "ids": [] }))
+                let empty = self
+                    .call("Email/get", json!({ "accountId": account, "ids": [] }))
                     .await?;
-                Some(Stand {
-                    zustand: leer.get("state").and_then(Value::as_str).map(str::to_owned),
-                    ..Stand::default()
+                Some(SyncState {
+                    state: empty
+                        .get("state")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    ..SyncState::default()
                 })
             }
         };
 
-        let gefunden = self
-            .aufrufen(
+        let found = self
+            .call(
                 "Email/query",
                 json!({
-                    "accountId": konto,
-                    "filter": { "inMailbox": pfad },
+                    "accountId": account,
+                    "filter": { "inMailbox": path },
                     "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "position": beginn,
-                    "limit": anzahl,
+                    "position": begin,
+                    "limit": count,
                     "calculateTotal": true
                 }),
             )
             .await?;
 
-        let ids: Vec<Value> = gefunden
+        let ids: Vec<Value> = found
             .get("ids")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
 
         if ids.is_empty() {
-            return Ok(Seite {
-                kopfzeilen: Vec::new(),
-                weiter_ab: None,
+            return Ok(Page {
+                headers: Vec::new(),
+                next_cursor: None,
                 uidvalidity: None,
-                stand,
+                sync_state,
             });
         }
 
-        let gesamt = gefunden.get("total").and_then(Value::as_u64).unwrap_or(0);
-        let gelesen = beginn + ids.len() as u64;
-        let weiter_ab = (gelesen < gesamt).then(|| gelesen.to_string());
+        let total = found.get("total").and_then(Value::as_u64).unwrap_or(0);
+        let fetched = begin + ids.len() as u64;
+        let next_cursor = (fetched < total).then(|| fetched.to_string());
 
-        let nachrichten = self
-            .aufrufen(
+        let messages = self
+            .call(
                 "Email/get",
                 json!({
-                    "accountId": konto,
+                    "accountId": account,
                     "ids": ids,
-                    "properties": KOPF_EIGENSCHAFTEN
+                    "properties": HEADER_PROPERTIES
                 }),
             )
             .await?;
 
-        let liste = nachrichten
+        let list = messages
             .get("list")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
 
-        Ok(Seite {
-            kopfzeilen: liste.iter().filter_map(als_kopfzeilen).collect(),
-            weiter_ab,
+        Ok(Page {
+            headers: list.iter().filter_map(to_headers).collect(),
+            next_cursor,
             uidvalidity: None,
-            stand,
+            sync_state,
         })
     }
 
@@ -648,39 +635,39 @@ impl Kontobackend for JmapBackend {
     /// wird gleich nach einer mehr, als bekannt sind und geholt werden
     /// sollen: Ohne Lücken reicht damit eine Anfrage. Gibt der Server weniger
     /// heraus, geht es dahinter weiter.
-    async fn fehlende(
+    async fn backfill(
         &self,
-        pfad: &str,
-        bekannte: &HashSet<String>,
-        nochmal: &HashSet<String>,
-        anzahl: u32,
-    ) -> Ergebnis<Nachschub> {
-        let konto = self.konto_id().await?;
-        let mut kennungen: Vec<String> = Vec::new();
-        let mut zustand: Option<Value> = None;
-        let mut unveraendert = true;
-        let (fehlt, vollstaendig) = loop {
-            let gefunden = self
-                .aufrufen(
+        path: &str,
+        known: &HashSet<String>,
+        refetch: &HashSet<String>,
+        count: u32,
+    ) -> Result<Backfill> {
+        let account = self.account_id().await?;
+        let mut ids: Vec<String> = Vec::new();
+        let mut state: Option<Value> = None;
+        let mut unchanged = true;
+        let (missing, complete) = loop {
+            let found = self
+                .call(
                     "Email/query",
                     json!({
-                        "accountId": konto,
-                        "filter": { "inMailbox": pfad },
+                        "accountId": account,
+                        "filter": { "inMailbox": path },
                         "sort": [{ "property": "receivedAt", "isAscending": false }],
-                        "position": kennungen.len(),
-                        "limit": bekannte.len() + anzahl as usize + 1
+                        "position": ids.len(),
+                        "limit": known.len() + count as usize + 1
                     }),
                 )
                 .await?;
             // Ändert sich der Ordner zwischen zwei Anfragen, verschieben sich
             // die Stellen, und eine Mail kann dazwischen durchrutschen.
-            let jetzt = gefunden.get("queryState").cloned();
-            unveraendert &= zustand.is_none() || zustand == jetzt;
-            zustand = jetzt;
+            let now = found.get("queryState").cloned();
+            unchanged &= state.is_none() || state == now;
+            state = now;
 
-            let vorher = kennungen.len();
-            kennungen.extend(
-                gefunden
+            let before = ids.len();
+            ids.extend(
+                found
                     .get("ids")
                     .and_then(Value::as_array)
                     .into_iter()
@@ -688,93 +675,92 @@ impl Kontobackend for JmapBackend {
                     .filter_map(Value::as_str)
                     .map(str::to_owned),
             );
-            let (fehlt, alle) =
-                was_fehlt(kennungen.iter().cloned(), bekannte, nochmal, anzahl);
+            let (missing, all) = missing_ids(ids.iter().cloned(), known, refetch, count);
             // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele der
             // Server höchstens herausgibt, muss er nicht sagen.
-            if !alle || kennungen.len() == vorher {
-                break (fehlt, alle);
+            if !all || ids.len() == before {
+                break (missing, all);
             }
         };
 
-        let mut kopfzeilen = Vec::new();
-        if !fehlt.is_empty() {
-            let nachrichten = self
-                .aufrufen(
+        let mut headers = Vec::new();
+        if !missing.is_empty() {
+            let messages = self
+                .call(
                     "Email/get",
                     json!({
-                        "accountId": konto,
-                        "ids": fehlt,
-                        "properties": KOPF_EIGENSCHAFTEN
+                        "accountId": account,
+                        "ids": missing,
+                        "properties": HEADER_PROPERTIES
                     }),
                 )
                 .await?;
-            kopfzeilen.extend(
-                nachrichten
+            headers.extend(
+                messages
                     .get("list")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(als_kopfzeilen),
+                    .filter_map(to_headers),
             );
         }
-        Ok(Nachschub {
-            kopfzeilen,
-            vollstaendig: vollstaendig && unveraendert,
+        Ok(Backfill {
+            headers,
+            complete: complete && unchanged,
             uidvalidity: None,
         })
     }
 
     /// Blättert mit `anchor` statt nach Stelle: Verschwindet unterwegs eine
     /// Mail, rücken die Stellen auf, und eine andere rutschte ungesehen durch.
-    async fn kennungen(&self, pfad: &str) -> Ergebnis<Kennungsliste> {
-        let konto = self.konto_id().await?;
+    async fn ids(&self, path: &str) -> Result<IdList> {
+        let account = self.account_id().await?;
         // Vor dem Blättern: Was währenddessen kommt, meldet `neue_kennungen`.
-        let marke = self.email_zustand(&konto).await?;
-        'von_vorn: for _ in 0..KENNUNGEN_VERSUCHE {
-            let mut kennungen: Vec<String> = Vec::new();
-            let mut gesehen: HashSet<String> = HashSet::new();
+        let cursor = self.email_state(&account).await?;
+        'from_scratch: for _ in 0..IDS_ATTEMPTS {
+            let mut ids: Vec<String> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
             loop {
-                let mut frage = json!({
-                    "accountId": konto,
-                    "filter": { "inMailbox": pfad },
+                let mut question = json!({
+                    "accountId": account,
+                    "filter": { "inMailbox": path },
                     "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "limit": JE_ANFRAGE
+                    "limit": PER_REQUEST
                 });
-                if let Some(letzte) = kennungen.last() {
-                    frage["anchor"] = json!(letzte);
-                    frage["anchorOffset"] = json!(1);
+                if let Some(last_id) = ids.last() {
+                    question["anchor"] = json!(last_id);
+                    question["anchorOffset"] = json!(1);
                 }
-                let seite = match self.aufrufen("Email/query", frage).await {
-                    Err(Protokollfehler::Unerwartet(text)) if text.ends_with("anchorNotFound") => {
-                        continue 'von_vorn;
+                let page = match self.call("Email/query", question).await {
+                    Err(ProtocolError::Unexpected(text)) if text.ends_with("anchorNotFound") => {
+                        continue 'from_scratch;
                     }
-                    antwort => liste(&antwort?, "ids")?,
+                    response => list(&response?, "ids")?,
                 };
                 // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele
                 // der Server höchstens herausgibt, muss er nicht sagen.
-                if seite.is_empty() {
-                    kennungen.reverse();
-                    return Ok(Kennungsliste {
-                        kennungen,
+                if page.is_empty() {
+                    ids.reverse();
+                    return Ok(IdList {
+                        ids,
                         uidvalidity: None,
-                        marke,
+                        cursor,
                     });
                 }
-                let vorher = kennungen.len();
-                for id in seite.iter().filter_map(Value::as_str) {
-                    if gesehen.insert(id.to_owned()) {
-                        kennungen.push(id.to_owned());
+                let before = ids.len();
+                for id in page.iter().filter_map(Value::as_str) {
+                    if seen.insert(id.to_owned()) {
+                        ids.push(id.to_owned());
                     }
                 }
-                if kennungen.len() == vorher {
-                    return Err(Protokollfehler::Unerwartet(
+                if ids.len() == before {
+                    return Err(ProtocolError::Unexpected(
                         "Der Server blättert nicht weiter".to_owned(),
                     ));
                 }
             }
         }
-        Err(Protokollfehler::Unerwartet(
+        Err(ProtocolError::Unexpected(
             "Der Ordner ändert sich zu schnell zum Durchblättern".to_owned(),
         ))
     }
@@ -782,120 +768,120 @@ impl Kontobackend for JmapBackend {
     /// `Email/changes` gilt für das ganze Konto: Welche der geänderten Emails
     /// im Ordner liegen, sagt erst `Email/get`. Ohne Änderung bleibt es bei
     /// einer Anfrage.
-    async fn neue_kennungen(
+    async fn new_ids(
         &self,
-        pfad: &str,
+        path: &str,
         _uidvalidity: Option<u32>,
-        marke: &str,
-    ) -> Ergebnis<Option<Kennungsliste>> {
-        let konto = self.konto_id().await?;
-        let Some(geaendert) = self.geaendert_seit(&konto, marke).await? else {
+        cursor: &str,
+    ) -> Result<Option<IdList>> {
+        let account = self.account_id().await?;
+        let Some(changed) = self.changed_since(&account, cursor).await? else {
             return Ok(None);
         };
-        let mut im_ordner: Vec<(i64, String)> = Vec::new();
-        for teil in geaendert.kennungen.chunks(JE_ANFRAGE) {
-            let antwort = self
-                .aufrufen(
+        let mut in_folder: Vec<(i64, String)> = Vec::new();
+        for part in changed.ids.chunks(PER_REQUEST) {
+            let response = self
+                .call(
                     "Email/get",
                     json!({
-                        "accountId": konto,
-                        "ids": teil,
+                        "accountId": account,
+                        "ids": part,
                         "properties": ["id", "mailboxIds", "receivedAt"]
                     }),
                 )
                 .await?;
-            for eintrag in liste(&antwort, "list")? {
-                if !liegt_in(&eintrag, pfad) {
+            for entry in list(&response, "list")? {
+                if !is_in(&entry, path) {
                     continue;
                 }
-                if let Some(id) = eintrag.get("id").and_then(Value::as_str) {
-                    let empfangen = eintrag
+                if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    let received = entry
                         .get("receivedAt")
                         .and_then(Value::as_str)
-                        .and_then(zeitpunkt::aus_rfc3339)
+                        .and_then(timestamp::from_rfc3339)
                         .unwrap_or(0);
-                    im_ordner.push((empfangen, id.to_owned()));
+                    in_folder.push((received, id.to_owned()));
                 }
             }
         }
-        im_ordner.sort();
-        Ok(Some(Kennungsliste {
-            kennungen: im_ordner.into_iter().map(|(_, id)| id).collect(),
+        in_folder.sort();
+        Ok(Some(IdList {
+            ids: in_folder.into_iter().map(|(_, id)| id).collect(),
             uidvalidity: None,
-            marke: Some(geaendert.zustand),
+            cursor: Some(changed.state),
         }))
     }
 
-    async fn kopfzeilen_von(
+    async fn headers_of(
         &self,
-        _pfad: &str,
+        _path: &str,
         _uidvalidity: Option<u32>,
-        kennungen: &[String],
-    ) -> Ergebnis<Option<Vec<Kopfzeilen>>> {
-        let konto = self.konto_id().await?;
-        let mut kopfzeilen = Vec::new();
-        for teil in kennungen.chunks(JE_ANFRAGE) {
-            let antwort = self
-                .aufrufen(
+        ids: &[String],
+    ) -> Result<Option<Vec<Headers>>> {
+        let account = self.account_id().await?;
+        let mut headers = Vec::new();
+        for part in ids.chunks(PER_REQUEST) {
+            let response = self
+                .call(
                     "Email/get",
                     json!({
-                        "accountId": konto,
-                        "ids": teil,
-                        "properties": KOPF_EIGENSCHAFTEN
+                        "accountId": account,
+                        "ids": part,
+                        "properties": HEADER_PROPERTIES
                     }),
                 )
                 .await?;
-            kopfzeilen.extend(liste(&antwort, "list")?.iter().filter_map(als_kopfzeilen));
+            headers.extend(list(&response, "list")?.iter().filter_map(to_headers));
         }
-        Ok(Some(kopfzeilen))
+        Ok(Some(headers))
     }
 
-    async fn rohfassung_von(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<Rohfund> {
-        let konto = self.konto_id().await?;
-        let antwort = self
-            .aufrufen(
+    async fn raw_message_at(&self, path: &str, location: &Location) -> Result<RawLookup> {
+        let account = self.account_id().await?;
+        let response = self
+            .call(
                 "Email/get",
                 json!({
-                    "accountId": konto,
-                    "ids": [fundort.kennung],
+                    "accountId": account,
+                    "ids": [location.id],
                     "properties": ["id", "blobId", "mailboxIds"]
                 }),
             )
             .await?;
-        let gefunden = liste(&antwort, "list")?;
-        let Some(eintrag) = gefunden.first().filter(|eintrag| liegt_in(eintrag, pfad)) else {
-            return Ok(Rohfund::Weg);
+        let found = list(&response, "list")?;
+        let Some(entry) = found.first().filter(|entry| is_in(entry, path)) else {
+            return Ok(RawLookup::Gone);
         };
-        let blob_id = eintrag
+        let blob_id = entry
             .get("blobId")
             .and_then(Value::as_str)
-            .ok_or_else(|| {
-                Protokollfehler::Unerwartet(format!("kein Blob zu {}", fundort.kennung))
-            })?;
-        Ok(Rohfund::Da(self.blob_laden(&konto, blob_id).await?))
+            .ok_or_else(|| ProtocolError::Unexpected(format!("kein Blob zu {}", location.id)))?;
+        Ok(RawLookup::Found(
+            self.download_blob(&account, blob_id).await?,
+        ))
     }
 
-    async fn mit_anhang(&self, _pfad: &str, kennungen: &[String]) -> Ergebnis<Vec<(String, bool)>> {
-        let konto = self.konto_id().await?;
-        let nachrichten = self
-            .aufrufen(
+    async fn has_attachments(&self, _path: &str, ids: &[String]) -> Result<Vec<(String, bool)>> {
+        let account = self.account_id().await?;
+        let messages = self
+            .call(
                 "Email/get",
                 json!({
-                    "accountId": konto,
-                    "ids": kennungen,
+                    "accountId": account,
+                    "ids": ids,
                     "properties": ["id", "bodyStructure"],
-                    "bodyProperties": anhang::JMAP_TEIL
+                    "bodyProperties": attachment::JMAP_PART_PROPERTIES
                 }),
             )
             .await?;
-        Ok(nachrichten
+        Ok(messages
             .get("list")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|eintrag| {
-                let kennung = eintrag.get("id")?.as_str()?.to_owned();
-                Some((kennung, anhang::in_jmap(eintrag.get("bodyStructure")?)))
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?.to_owned();
+                Some((id, attachment::in_jmap(entry.get("bodyStructure")?)))
             })
             .collect())
     }
@@ -908,234 +894,215 @@ impl Kontobackend for JmapBackend {
     /// eingeordnet; liegt sie nicht mehr darin, ist sie hier entfernt.
     /// `Email/queryChanges` wäre ordnerbezogen, meldet aber keine
     /// Flaggenänderungen — `keywords` ist weder Filter noch Sortierung.
-    async fn aenderungen(
+    async fn changes(
         &self,
-        pfad: &str,
-        stand: &Stand,
-        _bekannte: &[String],
-    ) -> Ergebnis<Option<Aenderungen>> {
-        let Some(mut seit) = stand.zustand.clone() else {
+        path: &str,
+        sync_state: &SyncState,
+        _known: &[String],
+    ) -> Result<Option<Changes>> {
+        let Some(mut since) = sync_state.state.clone() else {
             return Ok(None);
         };
-        let konto = self.konto_id().await?;
+        let account = self.account_id().await?;
 
-        let mut geaendert: Vec<String> = Vec::new();
-        let mut entfernt: Vec<String> = Vec::new();
-        let mut runde = 0;
+        let mut changed: Vec<String> = Vec::new();
+        let mut removed: Vec<String> = Vec::new();
+        let mut round = 0;
         loop {
-            if runde == AENDERUNGEN_RUNDEN {
+            if round == MAX_CHANGES_ROUNDS {
                 return Ok(None);
             }
-            runde += 1;
+            round += 1;
 
-            let antwort = match self
-                .aufrufen(
+            let response = match self
+                .call(
                     "Email/changes",
-                    json!({ "accountId": konto, "sinceState": seit, "maxChanges": 500 }),
+                    json!({ "accountId": account, "sinceState": since, "maxChanges": 500 }),
                 )
                 .await
             {
-                Ok(antwort) => antwort,
+                Ok(response) => response,
                 // Der Server führt das Protokoll nicht so weit zurück (oder
                 // gar nicht). Kein Fehler — nur kein Abkürzungsweg.
-                Err(Protokollfehler::Unerwartet(text))
+                Err(ProtocolError::Unexpected(text))
                     if text.ends_with("cannotCalculateChanges") =>
                 {
                     return Ok(None);
                 }
-                Err(fehler) => return Err(fehler),
+                Err(error) => return Err(error),
             };
 
-            let kennungen = |feld: &str| -> Vec<String> {
-                antwort
-                    .get(feld)
+            let ids = |field: &str| -> Vec<String> {
+                response
+                    .get(field)
                     .and_then(Value::as_array)
-                    .map(|liste| {
-                        liste
-                            .iter()
+                    .map(|list| {
+                        list.iter()
                             .filter_map(Value::as_str)
                             .map(str::to_owned)
                             .collect()
                     })
                     .unwrap_or_default()
             };
-            geaendert.extend(kennungen("created"));
-            geaendert.extend(kennungen("updated"));
-            entfernt.extend(kennungen("destroyed"));
+            changed.extend(ids("created"));
+            changed.extend(ids("updated"));
+            removed.extend(ids("destroyed"));
 
-            seit = antwort
+            since = response
                 .get("newState")
                 .and_then(Value::as_str)
-                .ok_or_else(|| Protokollfehler::Unerwartet("Email/changes ohne newState".into()))?
+                .ok_or_else(|| ProtocolError::Unexpected("Email/changes ohne newState".into()))?
                 .to_owned();
 
-            let mehr = antwort
+            let has_more = response
                 .get("hasMoreChanges")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if !mehr {
+            if !has_more {
                 break;
             }
         }
 
-        geaendert.sort();
-        geaendert.dedup();
-        if geaendert.len() > AENDERUNGEN_HOECHSTENS {
+        changed.sort();
+        changed.dedup();
+        if changed.len() > MAX_CHANGES {
             return Ok(None);
         }
 
-        let mut kopfzeilen = Vec::new();
-        if !geaendert.is_empty() {
-            let mut eigenschaften = KOPF_EIGENSCHAFTEN.to_vec();
-            eigenschaften.push("mailboxIds");
-            let nachrichten = self
-                .aufrufen(
+        let mut headers = Vec::new();
+        if !changed.is_empty() {
+            let mut properties = HEADER_PROPERTIES.to_vec();
+            properties.push("mailboxIds");
+            let messages = self
+                .call(
                     "Email/get",
                     json!({
-                        "accountId": konto,
-                        "ids": geaendert,
-                        "properties": eigenschaften
+                        "accountId": account,
+                        "ids": changed,
+                        "properties": properties
                     }),
                 )
                 .await?;
 
-            for eintrag in nachrichten
+            for entry in messages
                 .get("list")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
             {
-                let im_ordner = eintrag
-                    .pointer(&format!("/mailboxIds/{}", json_zeiger(pfad)))
+                let in_folder = entry
+                    .pointer(&format!("/mailboxIds/{}", json_pointer(path)))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                if im_ordner {
-                    kopfzeilen.extend(als_kopfzeilen(eintrag));
-                } else if let Some(id) = eintrag.get("id").and_then(Value::as_str) {
-                    entfernt.push(id.to_owned());
+                if in_folder {
+                    headers.extend(to_headers(entry));
+                } else if let Some(id) = entry.get("id").and_then(Value::as_str) {
+                    removed.push(id.to_owned());
                 }
             }
             // Zwischen `changes` und `get` gelöscht.
-            for id in nachrichten
+            for id in messages
                 .get("notFound")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
             {
-                entfernt.push(id.to_owned());
+                removed.push(id.to_owned());
             }
         }
 
-        Ok(Some(Aenderungen {
-            kopfzeilen,
-            flaggen: Vec::new(),
-            entfernt,
-            stand: Stand {
-                zustand: Some(seit),
-                ..Stand::default()
+        Ok(Some(Changes {
+            headers,
+            flags: Vec::new(),
+            removed,
+            sync_state: SyncState {
+                state: Some(since),
+                ..SyncState::default()
             },
         }))
     }
 
-    async fn rohfassung(&self, _pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>> {
-        let konto = self.konto_id().await?;
-        let nachricht = self
-            .aufrufen(
+    async fn raw_message(&self, _path: &str, id: &str) -> Result<Vec<u8>> {
+        let account = self.account_id().await?;
+        let message = self
+            .call(
                 "Email/get",
-                json!({ "accountId": konto, "ids": [kennung], "properties": ["blobId"] }),
+                json!({ "accountId": account, "ids": [id], "properties": ["blobId"] }),
             )
             .await?;
 
-        let blob_id = nachricht
+        let blob_id = message
             .pointer("/list/0/blobId")
             .and_then(Value::as_str)
-            .ok_or_else(|| Protokollfehler::Unerwartet(format!("kein Blob zu {kennung}")))?;
+            .ok_or_else(|| ProtocolError::Unexpected(format!("kein Blob zu {id}")))?;
 
-        self.blob_laden(&konto, blob_id).await
+        self.download_blob(&account, blob_id).await
     }
 
-    async fn flaggen_setzen(
-        &self,
-        _pfad: &str,
-        kennung: &str,
-        setzen: &[Flagge],
-        loeschen: &[Flagge],
-    ) -> Ergebnis<()> {
-        let konto = self.konto_id().await?;
+    async fn set_flags(&self, _path: &str, id: &str, add: &[Flag], remove: &[Flag]) -> Result<()> {
+        let account = self.account_id().await?;
 
         // JMAP setzt einzelne Schlüsselwörter über Pfadangaben:
         // `keywords/$seen: true` statt einer ganzen Menge. Das ist die
         // Form, die nebenläufige Änderungen anderer Geräte nicht wegwirft.
-        let mut aenderungen = serde_json::Map::new();
-        for flagge in setzen {
-            aenderungen.insert(
-                format!("keywords/{}", als_schluesselwort(flagge)),
-                json!(true),
-            );
+        let mut changes = serde_json::Map::new();
+        for flag in add {
+            changes.insert(format!("keywords/{}", to_keyword(flag)), json!(true));
         }
-        for flagge in loeschen {
-            aenderungen.insert(
-                format!("keywords/{}", als_schluesselwort(flagge)),
-                Value::Null,
-            );
+        for flag in remove {
+            changes.insert(format!("keywords/{}", to_keyword(flag)), Value::Null);
         }
 
-        let antwort = self
-            .aufrufen(
+        let response = self
+            .call(
                 "Email/set",
-                json!({ "accountId": konto, "update": { kennung: aenderungen } }),
+                json!({ "accountId": account, "update": { id: changes } }),
             )
             .await?;
 
-        pruefe_nicht_geaendert(&antwort, kennung)
+        check_not_updated(&response, id)
     }
 
-    async fn verschieben(&self, _von: &str, kennung: &str, nach: &str) -> Ergebnis<()> {
-        let konto = self.konto_id().await?;
+    async fn move_message(&self, _from: &str, id: &str, destination: &str) -> Result<()> {
+        let account = self.account_id().await?;
 
         // Die Zugehörigkeit wird ERSETZT, nicht verschoben: Eine Nachricht
         // kann in JMAP in mehreren Ordnern liegen, und „eine Zugehörigkeit
         // weg, eine dazu" wäre bei einer Wiederholung nicht dasselbe.
-        let antwort = self
-            .aufrufen(
+        let response = self
+            .call(
                 "Email/set",
                 json!({
-                    "accountId": konto,
-                    "update": { kennung: { "mailboxIds": { nach: true } } }
+                    "accountId": account,
+                    "update": { id: { "mailboxIds": { destination: true } } }
                 }),
             )
             .await?;
 
-        pruefe_nicht_geaendert(&antwort, kennung)
+        check_not_updated(&response, id)
     }
 
-    async fn anhaengen(
-        &self,
-        pfad: &str,
-        roh: &[u8],
-        empfangen_am: i64,
-        flaggen: &[Flagge],
-    ) -> Ergebnis<()> {
-        let woerter: Vec<String> = flaggen.iter().map(als_schluesselwort).collect();
-        self.einlegen(pfad, roh, empfangen_am, &woerter)
+    async fn append(&self, path: &str, raw: &[u8], received_at: i64, flags: &[Flag]) -> Result<()> {
+        let words: Vec<String> = flags.iter().map(to_keyword).collect();
+        self.import_message(path, raw, received_at, &words)
             .await
             .map(|_| ())
     }
 
     /// JMAP nennt die Kennung gleich beim Einlegen — kein Suchen nötig.
-    async fn anhaengen_und_finden(
+    async fn append_and_locate(
         &self,
-        pfad: &str,
-        roh: &[u8],
-        empfangen_am: i64,
-        flaggen: &[Flagge],
+        path: &str,
+        raw: &[u8],
+        received_at: i64,
+        flags: &[Flag],
         _message_id: &str,
-    ) -> Ergebnis<Option<Fundort>> {
-        let woerter: Vec<String> = flaggen.iter().map(als_schluesselwort).collect();
-        let kennung = self.einlegen(pfad, roh, empfangen_am, &woerter).await?;
-        Ok(Some(Fundort {
-            kennung,
+    ) -> Result<Option<Location>> {
+        let words: Vec<String> = flags.iter().map(to_keyword).collect();
+        let id = self.import_message(path, raw, received_at, &words).await?;
+        Ok(Some(Location {
+            id,
             uidvalidity: None,
         }))
     }
@@ -1144,52 +1111,55 @@ impl Kontobackend for JmapBackend {
     /// `header`: Den muss ein Server nicht können (RFC 8621 §4.4.1). Gesucht
     /// wird nur eine eben erst eingelegte Nachricht. Hat der Ordner mehr als
     /// `NACH_MESSAGE_ID_HOECHSTENS`, ist „nicht gefunden" unklar.
-    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Fundlage> {
-        let konto = self.konto_id().await?;
-        let treffer = self
-            .aufrufen(
+    async fn find_by_message_id(&self, path: &str, message_id: &str) -> Result<Lookup> {
+        let account = self.account_id().await?;
+        let matches_found = self
+            .call(
                 "Email/query",
                 json!({
-                    "accountId": konto,
-                    "filter": { "inMailbox": pfad },
+                    "accountId": account,
+                    "filter": { "inMailbox": path },
                     "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "limit": NACH_MESSAGE_ID_HOECHSTENS
+                    "limit": MAX_MESSAGE_ID_SCAN
                 }),
             )
             .await?;
-        let kennungen = treffer.get("ids").cloned().unwrap_or_else(|| json!([]));
-        let gesehen = kennungen.as_array().map_or(0, Vec::len);
-        let ganz = gesehen < NACH_MESSAGE_ID_HOECHSTENS;
-        if gesehen == 0 {
-            return Ok(Fundlage::NichtDa);
+        let ids = matches_found
+            .get("ids")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let seen = ids.as_array().map_or(0, Vec::len);
+        let whole = seen < MAX_MESSAGE_ID_SCAN;
+        if seen == 0 {
+            return Ok(Lookup::Absent);
         }
-        let nachrichten = self
-            .aufrufen(
+        let messages = self
+            .call(
                 "Email/get",
-                json!({ "accountId": konto, "ids": kennungen, "properties": ["id", "messageId"] }),
+                json!({ "accountId": account, "ids": ids, "properties": ["id", "messageId"] }),
             )
             .await?;
-        let fundorte: Vec<Fundort> = nachrichten
+        let locations: Vec<Location> = messages
             .get("list")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter(|eintrag| {
-                eintrag
+            .filter(|entry| {
+                entry
                     .get("messageId")
                     .and_then(Value::as_array)
-                    .is_some_and(|liste| liste.iter().any(|id| id == message_id))
+                    .is_some_and(|list| list.iter().any(|id| id == message_id))
             })
-            .filter_map(|eintrag| eintrag.get("id").and_then(Value::as_str))
-            .map(|kennung| Fundort {
-                kennung: kennung.to_owned(),
+            .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+            .map(|id| Location {
+                id: id.to_owned(),
                 uidvalidity: None,
             })
             .collect();
-        Ok(if fundorte.is_empty() && !ganz {
-            Fundlage::Unklar
+        Ok(if locations.is_empty() && !whole {
+            Lookup::Unclear
         } else {
-            Fundlage::aus(fundorte)
+            Lookup::from_locations(locations)
         })
     }
 
@@ -1198,153 +1168,156 @@ impl Kontobackend for JmapBackend {
     /// Ordner, der in `pfade` steht. Mailboxen sucht JMAP nicht einzeln ab,
     /// abgelehnt werden kann deshalb nur alles oder nichts — dann ist es ein
     /// Fehler.
-    async fn suchen(&self, pfade: &[String], abfrage: &str, anzahl: u32) -> Ergebnis<Serversuche> {
-        let abfrage = abfrage.trim();
-        if abfrage.is_empty() || pfade.is_empty() {
-            return Ok(Serversuche::default());
+    async fn search(&self, paths: &[String], query: &str, count: u32) -> Result<ServerSearch> {
+        let query = query.trim();
+        if query.is_empty() || paths.is_empty() {
+            return Ok(ServerSearch::default());
         }
-        let konto = self.konto_id().await?;
-        let treffer = self
-            .aufrufen(
+        let account = self.account_id().await?;
+        let matches_found = self
+            .call(
                 "Email/query",
                 json!({
-                    "accountId": konto,
-                    "filter": { "text": abfrage },
+                    "accountId": account,
+                    "filter": { "text": query },
                     "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "limit": anzahl.max(1)
+                    "limit": count.max(1)
                 }),
             )
             .await?;
-        let kennungen = treffer.get("ids").cloned().unwrap_or_else(|| json!([]));
-        if kennungen.as_array().is_none_or(Vec::is_empty) {
-            return Ok(Serversuche::default());
+        let ids = matches_found
+            .get("ids")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        if ids.as_array().is_none_or(Vec::is_empty) {
+            return Ok(ServerSearch::default());
         }
 
-        let mut eigenschaften: Vec<&str> = KOPF_EIGENSCHAFTEN.to_vec();
-        eigenschaften.push("mailboxIds");
-        let nachrichten = self
-            .aufrufen(
+        let mut properties: Vec<&str> = HEADER_PROPERTIES.to_vec();
+        properties.push("mailboxIds");
+        let messages = self
+            .call(
                 "Email/get",
-                json!({ "accountId": konto, "ids": kennungen, "properties": eigenschaften }),
+                json!({ "accountId": account, "ids": ids, "properties": properties }),
             )
             .await?;
 
-        let mut funde = Vec::new();
-        for eintrag in nachrichten
+        let mut hits = Vec::new();
+        for entry in messages
             .get("list")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
         {
-            let Some(kopfzeilen) = als_kopfzeilen(eintrag) else {
+            let Some(headers) = to_headers(entry) else {
                 continue;
             };
-            let Some(ordner) = eintrag.get("mailboxIds").and_then(Value::as_object) else {
+            let Some(folders) = entry.get("mailboxIds").and_then(Value::as_object) else {
                 continue;
             };
-            for (pfad, drin) in ordner {
-                if drin.as_bool() == Some(true) && pfade.iter().any(|gesucht| gesucht == pfad) {
-                    funde.push(Serverfund {
-                        pfad: pfad.clone(),
-                        kopfzeilen: kopfzeilen.clone(),
+            for (path, contained) in folders {
+                if contained.as_bool() == Some(true) && paths.iter().any(|wanted| wanted == path) {
+                    hits.push(ServerHit {
+                        path: path.clone(),
+                        headers: headers.clone(),
                         uidvalidity: None,
                     });
                 }
             }
         }
-        Ok(Serversuche {
-            funde,
-            abgelehnt: Vec::new(),
+        Ok(ServerSearch {
+            hits,
+            rejected: Vec::new(),
         })
     }
 
-    async fn endgueltig_loeschen(&self, _pfad: &str, fundort: &Fundort) -> Ergebnis<bool> {
-        let konto = self.konto_id().await?;
-        let antwort = self
-            .aufrufen(
+    async fn delete_permanently(&self, _path: &str, location: &Location) -> Result<bool> {
+        let account = self.account_id().await?;
+        let response = self
+            .call(
                 "Email/set",
-                json!({ "accountId": konto, "destroy": [fundort.kennung] }),
+                json!({ "accountId": account, "destroy": [location.id] }),
             )
             .await?;
-        let fehler = antwort
+        let error = response
             .get("notDestroyed")
-            .and_then(|liste| liste.get(&fundort.kennung))
-            .map(|fehler| {
-                fehler
+            .and_then(|list| list.get(&location.id))
+            .map(|error| {
+                error
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("unbekannt")
                     .to_owned()
             });
-        match fehler.as_deref() {
+        match error.as_deref() {
             // Schon weg ist auch weg.
             None | Some("notFound") => Ok(true),
-            Some(art) => Err(Protokollfehler::Unerwartet(format!(
-                "{} nicht gelöscht: {art}",
-                fundort.kennung
+            Some(kind) => Err(ProtocolError::Unexpected(format!(
+                "{} nicht gelöscht: {kind}",
+                location.id
             ))),
         }
     }
 
-    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String> {
-        let konto = self.konto_id().await?;
-        let antwort = self
-            .aufrufen(
+    async fn create_drafts_folder(&self) -> Result<String> {
+        let account = self.account_id().await?;
+        let response = self
+            .call(
                 "Mailbox/set",
                 json!({
-                    "accountId": konto,
+                    "accountId": account,
                     "create": { "neu": { "name": "Drafts", "role": "drafts" } }
                 }),
             )
             .await?;
-        antwort
+        response
             .pointer("/created/neu/id")
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                Protokollfehler::Unerwartet("Der Entwürfe-Ordner ließ sich nicht anlegen".to_owned())
+                ProtocolError::Unexpected("Der Entwürfe-Ordner ließ sich nicht anlegen".to_owned())
             })
     }
 
     /// JMAP kennt keine PERMANENTFLAGS: Schlüsselwörter sind Teil des
     /// Protokolls (RFC 8621, 4.1.1), jede Mailbox trägt sie.
-    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+    async fn supports_own_keywords(&self, _path: &str) -> Result<bool> {
         Ok(true)
     }
 
-    async fn ordner_sicherstellen(&self, name: &str) -> Ergebnis<String> {
-        let konto = self.konto_id().await?;
-        let liste = self
-            .aufrufen(
+    async fn ensure_folder(&self, name: &str) -> Result<String> {
+        let account = self.account_id().await?;
+        let list = self
+            .call(
                 "Mailbox/get",
-                json!({ "accountId": konto, "properties": ["id", "name", "parentId"] }),
+                json!({ "accountId": account, "properties": ["id", "name", "parentId"] }),
             )
             .await?;
-        let vorhanden = liste
+        let present = list
             .get("list")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .find(|ordner| {
-                ordner.get("name").and_then(Value::as_str) == Some(name)
-                    && ordner.get("parentId").is_none_or(Value::is_null)
+            .find(|folders| {
+                folders.get("name").and_then(Value::as_str) == Some(name)
+                    && folders.get("parentId").is_none_or(Value::is_null)
             })
-            .and_then(|ordner| ordner.get("id").and_then(Value::as_str));
-        if let Some(id) = vorhanden {
+            .and_then(|folders| folders.get("id").and_then(Value::as_str));
+        if let Some(id) = present {
             return Ok(id.to_owned());
         }
-        let antwort = self
-            .aufrufen(
+        let response = self
+            .call(
                 "Mailbox/set",
-                json!({ "accountId": konto, "create": { "neu": { "name": name } } }),
+                json!({ "accountId": account, "create": { "neu": { "name": name } } }),
             )
             .await?;
-        antwort
+        response
             .pointer("/created/neu/id")
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                Protokollfehler::Unerwartet(format!("Der Ordner „{name}“ ließ sich nicht anlegen"))
+                ProtocolError::Unexpected(format!("Der Ordner „{name}“ ließ sich nicht anlegen"))
             })
     }
 
@@ -1353,53 +1326,53 @@ impl Kontobackend for JmapBackend {
     /// selbst gelöscht (`onSuccessDestroyEmail`) — die Kopie in „Gesendet"
     /// legt der Kern danach getrennt ab, mit Blindkopie-Zeile, die hier
     /// fehlen muss.
-    async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()> {
-        if !self.sitzung().await?.kann_senden {
-            return Err(Protokollfehler::Unerwartet(
+    async fn send(&self, raw: &[u8], sender: &str, recipients: &[String]) -> Result<()> {
+        if !self.session().await?.can_send {
+            return Err(ProtocolError::Unexpected(
                 "dieser Server bietet Senden über JMAP nicht an".to_owned(),
             ));
         }
-        let konto = self.konto_id().await?;
-        let identitaet = self.identitaet(absender).await?;
+        let account = self.account_id().await?;
+        let identity = self.identity(sender).await?;
 
-        let ablage = match self.ordner_mit_rolle("drafts").await? {
-            Some(ordner) => ordner,
-            None => self.ordner_mit_rolle("sent").await?.ok_or_else(|| {
-                Protokollfehler::Unerwartet(
+        let target_folder = match self.folder_with_role("drafts").await? {
+            Some(folders) => folders,
+            None => self.folder_with_role("sent").await?.ok_or_else(|| {
+                ProtocolError::Unexpected(
                     "weder Entwürfe- noch Gesendet-Ordner zum Einliefern".to_owned(),
                 )
             })?,
         };
-        let jetzt = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|dauer| dauer.as_millis() as i64)
+            .map(|duration| duration.as_millis() as i64)
             .unwrap_or(0);
-        let entwurf = self
-            .einlegen(
-                &ablage,
-                roh,
-                jetzt,
+        let draft = self
+            .import_message(
+                &target_folder,
+                raw,
+                now,
                 &["$draft".to_owned(), "$seen".to_owned()],
             )
             .await?;
 
-        let antwort = self
-            .aufrufen_mit(
-                SENDEN,
+        let response = self
+            .call_with(
+                SEND_CAPABILITIES,
                 "EmailSubmission/set",
                 json!({
-                    "accountId": konto,
+                    "accountId": account,
                     "create": { "auftrag": {
-                        "identityId": identitaet,
-                        "emailId": entwurf,
+                        "identityId": identity,
+                        "emailId": draft,
                         // Der Umschlag ausdrücklich: Ohne ihn liest der
                         // Server die Empfänger aus den Kopfzeilen — und dort
                         // steht die Blindkopie nicht.
                         "envelope": {
-                            "mailFrom": { "email": absender },
-                            "rcptTo": empfaenger
+                            "mailFrom": { "email": sender },
+                            "rcptTo": recipients
                                 .iter()
-                                .map(|adresse| json!({ "email": adresse }))
+                                .map(|address| json!({ "email": address }))
                                 .collect::<Vec<_>>(),
                         }
                     }},
@@ -1408,83 +1381,83 @@ impl Kontobackend for JmapBackend {
             )
             .await;
 
-        let fehler = match &antwort {
-            Ok(antwort) => antwort.pointer("/notCreated/auftrag").map(|fehler| {
-                let art = fehler
+        let error = match &response {
+            Ok(response) => response.pointer("/notCreated/auftrag").map(|error| {
+                let kind = error
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("unbekannt");
-                let beschreibung = fehler
+                let description = error
                     .get("description")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                Protokollfehler::Unerwartet(format!("Einlieferung abgelehnt: {art} {beschreibung}"))
+                ProtocolError::Unexpected(format!("Einlieferung abgelehnt: {kind} {description}"))
             }),
             Err(_) => None,
         };
-        if antwort.is_err() || fehler.is_some() {
+        if response.is_err() || error.is_some() {
             // Den Entwurf nicht liegen lassen: Sonst steht nach jedem
             // gescheiterten Versuch eine Kopie mehr in den Entwürfen.
             let _ = self
-                .aufrufen(
+                .call(
                     "Email/set",
-                    json!({ "accountId": konto, "destroy": [entwurf] }),
+                    json!({ "accountId": account, "destroy": [draft] }),
                 )
                 .await;
         }
-        antwort?;
-        match fehler {
-            Some(fehler) => Err(fehler),
+        response?;
+        match error {
+            Some(error) => Err(error),
             None => Ok(()),
         }
     }
 
-    async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
-        let Some(vorlage) = self.sitzung().await?.ereignis_vorlage.clone() else {
-            tracing::info!(basis = %self.basis, "JMAP-Server ohne eventSourceUrl — es bleibt der Takt");
+    async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
+        let Some(template) = self.session().await?.event_source_template.clone() else {
+            tracing::info!(base_url = %self.base_url, "JMAP-Server ohne eventSourceUrl — es bleibt der Takt");
             return Ok(None);
         };
         // Nur Email und Mailbox: Das sind die Typen, nach denen ein Abgleich
         // fragt. `closeafter=no` hält den Strom offen; `ping` lässt den
         // Server ein Lebenszeichen schicken, an dessen Ausbleiben eine tote
         // Verbindung zu erkennen ist.
-        let adresse = vorlage
+        let address = template
             .replace("{types}", "Email,Mailbox")
             .replace("{closeafter}", "no")
             .replace("{ping}", &PING.as_secs().to_string());
-        let antwort = self
-            .klient()?
-            .get(&adresse)
-            .basic_auth(&self.benutzer, Some(&self.geheimnis))
+        let response = self
+            .client()?
+            .get(&address)
+            .basic_auth(&self.username, Some(&self.secret))
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .send()
             .await
-            .map_err(|fehler| Protokollfehler::NichtErreichbar(format!("Push: {fehler}")))?;
-        if antwort.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(Protokollfehler::AnmeldungAbgelehnt(
+            .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(ProtocolError::LoginRejected(
                 "JMAP-Push abgelehnt".to_owned(),
             ));
         }
-        if !antwort.status().is_success() {
-            return Err(Protokollfehler::NichtErreichbar(format!(
+        if !response.status().is_success() {
+            return Err(ProtocolError::Unreachable(format!(
                 "Push: HTTP {}",
-                antwort.status()
+                response.status()
             )));
         }
-        tracing::debug!(basis = %self.basis, "JMAP-Klingel steht");
-        Ok(Some(Box::new(JmapKlingel {
-            antwort,
-            puffer: Vec::new(),
-            lebenszeichen: tokio::time::Instant::now(),
+        tracing::debug!(base_url = %self.base_url, "JMAP-Klingel steht");
+        Ok(Some(Box::new(JmapNotifier {
+            response,
+            buffer: Vec::new(),
+            last_activity: tokio::time::Instant::now(),
         })))
     }
 
-    async fn pruefen(&self) -> Ergebnis<()> {
-        self.ordner().await?;
+    async fn check_connection(&self) -> Result<()> {
+        self.folders().await?;
         // Kein Fehler, wenn der Server JMAP-Senden nicht anbietet: Dann
         // scheitert erst das Senden, mit einer klaren Meldung. Hier wird nur
         // protokolliert.
-        if !self.sitzung().await?.kann_senden {
+        if !self.session().await?.can_send {
             tracing::warn!("JMAP-Server bietet kein Senden an");
         }
         Ok(())
@@ -1497,93 +1470,93 @@ const PING: std::time::Duration = std::time::Duration::from_secs(30);
 /// Kommt so lange gar nichts — nicht einmal ein Ping —, gilt der Strom als
 /// tot. Zwei Pings und etwas Luft: Ein einzelner verspäteter soll nicht
 /// gleich eine neue Verbindung kosten.
-const STILLE_TOT: std::time::Duration = std::time::Duration::from_secs(75);
+const DEAD_AFTER_SILENCE: std::time::Duration = std::time::Duration::from_secs(75);
 
 /// JMAP-Push über Server-Sent Events, von Hand gelesen: Das Format sind
 /// Zeilen `event:` und `data:`, getrennt durch eine Leerzeile — dafür keine
 /// eigene Abhängigkeit.
-pub struct JmapKlingel {
-    antwort: reqwest::Response,
+pub struct JmapNotifier {
+    response: reqwest::Response,
     /// Was vom Strom gelesen, aber noch keine vollständige Nachricht ist.
-    puffer: Vec<u8>,
+    buffer: Vec<u8>,
     /// Wann zuletzt irgendetwas kam.
-    lebenszeichen: tokio::time::Instant,
+    last_activity: tokio::time::Instant,
 }
 
 /// Eine vollständige SSE-Nachricht vorn aus dem Puffer, falls schon da.
 /// Gibt den Ereignisnamen zurück (`message`, wenn keiner angegeben ist).
-fn sse_nachricht(puffer: &mut Vec<u8>) -> Option<String> {
-    let ende = puffer
+fn sse_message(buffer: &mut Vec<u8>) -> Option<String> {
+    let end = buffer
         .windows(2)
-        .position(|zwei| zwei == b"\n\n")
-        .map(|stelle| (stelle, 2))
+        .position(|pair_bytes| pair_bytes == b"\n\n")
+        .map(|index| (index, 2))
         .into_iter()
         .chain(
-            puffer
+            buffer
                 .windows(4)
-                .position(|vier| vier == b"\r\n\r\n")
-                .map(|stelle| (stelle, 4)),
+                .position(|quad_bytes| quad_bytes == b"\r\n\r\n")
+                .map(|index| (index, 4)),
         )
-        .min_by_key(|(stelle, _)| *stelle)?;
-    let nachricht: Vec<u8> = puffer.drain(..ende.0 + ende.1).collect();
-    let text = String::from_utf8_lossy(&nachricht);
+        .min_by_key(|(index, _)| *index)?;
+    let message: Vec<u8> = buffer.drain(..end.0 + end.1).collect();
+    let text = String::from_utf8_lossy(&message);
     let mut name = None;
-    let mut daten = false;
-    for zeile in text.lines() {
-        if let Some(wert) = zeile.strip_prefix("event:") {
-            name = Some(wert.trim().to_owned());
-        } else if zeile.starts_with("data:") {
-            daten = true;
+    let mut data = false;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("event:") {
+            name = Some(value.trim().to_owned());
+        } else if line.starts_with("data:") {
+            data = true;
         }
     }
     // Nur Kommentare (`: …`) oder leer: keine Nachricht, aber verbraucht.
-    if name.is_none() && !daten {
+    if name.is_none() && !data {
         return Some(String::new());
     }
     Some(name.unwrap_or_else(|| "message".to_owned()))
 }
 
 #[async_trait]
-impl Klingel for JmapKlingel {
-    async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung> {
-        let ende = tokio::time::Instant::now() + hoechstens;
+impl Notifier for JmapNotifier {
+    async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice> {
+        let end = tokio::time::Instant::now() + at_most;
         loop {
             // Erst, was schon im Puffer liegt. Kamen mehrere Änderungen
             // auf einmal, läutet es EINMAL — ein Abgleich holt sie alle.
-            let mut geaendert = false;
-            while let Some(name) = sse_nachricht(&mut self.puffer) {
+            let mut changed = false;
+            while let Some(name) = sse_message(&mut self.buffer) {
                 // `state` ist die Zustandsänderung (RFC 8620 §7.3); ein
                 // Server, der den Namen weglässt, schickt sie als `message`.
                 // `ping` und Kommentare sind nur Lebenszeichen.
                 if name == "state" || name == "message" {
-                    geaendert = true;
+                    changed = true;
                 }
             }
-            if geaendert {
-                return Ok(Meldung::Geaendert);
+            if changed {
+                return Ok(Notice::Changed);
             }
 
-            let tot_ab = self.lebenszeichen + STILLE_TOT;
-            let bis = ende.min(tot_ab);
-            match tokio::time::timeout_at(bis, self.antwort.chunk()).await {
-                Ok(Ok(Some(stueck))) => {
-                    self.lebenszeichen = tokio::time::Instant::now();
-                    self.puffer.extend_from_slice(&stueck);
+            let dead_at = self.last_activity + DEAD_AFTER_SILENCE;
+            let until = end.min(dead_at);
+            match tokio::time::timeout_at(until, self.response.chunk()).await {
+                Ok(Ok(Some(chunk))) => {
+                    self.last_activity = tokio::time::Instant::now();
+                    self.buffer.extend_from_slice(&chunk);
                 }
                 Ok(Ok(None)) => {
-                    return Err(Protokollfehler::NichtErreichbar(
+                    return Err(ProtocolError::Unreachable(
                         "der Server hat den Push-Strom beendet".to_owned(),
                     ));
                 }
-                Ok(Err(fehler)) => {
-                    return Err(Protokollfehler::NichtErreichbar(format!("Push: {fehler}")));
+                Ok(Err(error)) => {
+                    return Err(ProtocolError::Unreachable(format!("Push: {error}")));
                 }
-                Err(_) if tokio::time::Instant::now() >= tot_ab => {
-                    return Err(Protokollfehler::NichtErreichbar(
+                Err(_) if tokio::time::Instant::now() >= dead_at => {
+                    return Err(ProtocolError::Unreachable(
                         "Push-Strom ohne Lebenszeichen".to_owned(),
                     ));
                 }
-                Err(_) => return Ok(Meldung::Still),
+                Err(_) => return Ok(Notice::Quiet),
             }
         }
     }
@@ -1594,147 +1567,146 @@ impl Klingel for JmapKlingel {
 /// müssen maskiert werden. Mailbox-Ids sind meist harmlos, aber nicht
 /// zugesichert.
 /// Was `Email/changes` gemeldet hat.
-struct Geaendert {
-    kennungen: Vec<String>,
+struct Changed {
+    ids: Vec<String>,
     /// Bis hierhin reicht es.
-    zustand: String,
+    state: String,
 }
 
 /// Ein Feld, das eine Liste sein MUSS. Fehlt es, ist das ein Fehler und keine
 /// leere Liste.
-fn liste(antwort: &Value, feld: &str) -> Ergebnis<Vec<Value>> {
-    antwort
-        .get(feld)
+fn list(response: &Value, field: &str) -> Result<Vec<Value>> {
+    response
+        .get(field)
         .and_then(Value::as_array)
         .cloned()
-        .ok_or_else(|| Protokollfehler::Unerwartet(format!("Antwort ohne `{feld}`")))
+        .ok_or_else(|| ProtocolError::Unexpected(format!("Antwort ohne `{field}`")))
 }
 
-fn liegt_in(eintrag: &Value, pfad: &str) -> bool {
-    eintrag
-        .pointer(&format!("/mailboxIds/{}", json_zeiger(pfad)))
+fn is_in(entry: &Value, path: &str) -> bool {
+    entry
+        .pointer(&format!("/mailboxIds/{}", json_pointer(path)))
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
 
-fn json_zeiger(schluessel: &str) -> String {
-    schluessel.replace('~', "~0").replace('/', "~1")
+fn json_pointer(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
 }
 
-fn pruefe_nicht_geaendert(antwort: &Value, kennung: &str) -> Ergebnis<()> {
-    if let Some(fehler) = antwort.pointer(&format!("/notUpdated/{kennung}")) {
-        let art = fehler
+fn check_not_updated(response: &Value, id: &str) -> Result<()> {
+    if let Some(error) = response.pointer(&format!("/notUpdated/{id}")) {
+        let kind = error
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("unbekannt");
-        return Err(Protokollfehler::Unerwartet(format!(
-            "{kennung} nicht geändert: {art}"
+        return Err(ProtocolError::Unexpected(format!(
+            "{id} nicht geändert: {kind}"
         )));
     }
     Ok(())
 }
 
-fn als_schluesselwort(flagge: &Flagge) -> String {
-    match flagge {
-        Flagge::Gelesen => "$seen".to_owned(),
-        Flagge::Markiert => "$flagged".to_owned(),
-        Flagge::Beantwortet => "$answered".to_owned(),
-        Flagge::Weitergeleitet => "$forwarded".to_owned(),
-        Flagge::Entwurf => "$draft".to_owned(),
-        Flagge::Geloescht => "$deleted".to_owned(),
-        Flagge::Eigen(name) => name.to_lowercase(),
+fn to_keyword(flag: &Flag) -> String {
+    match flag {
+        Flag::Seen => "$seen".to_owned(),
+        Flag::Flagged => "$flagged".to_owned(),
+        Flag::Answered => "$answered".to_owned(),
+        Flag::Forwarded => "$forwarded".to_owned(),
+        Flag::Draft => "$draft".to_owned(),
+        Flag::Deleted => "$deleted".to_owned(),
+        Flag::Keyword(name) => name.to_lowercase(),
     }
 }
 
-fn aus_schluesselwort(wort: &str) -> Flagge {
-    match wort {
-        "$seen" => Flagge::Gelesen,
-        "$flagged" => Flagge::Markiert,
-        "$answered" => Flagge::Beantwortet,
-        "$forwarded" => Flagge::Weitergeleitet,
-        "$draft" => Flagge::Entwurf,
-        "$deleted" => Flagge::Geloescht,
-        sonstiges => Flagge::Eigen(sonstiges.to_owned()),
+fn from_keyword(word: &str) -> Flag {
+    match word {
+        "$seen" => Flag::Seen,
+        "$flagged" => Flag::Flagged,
+        "$answered" => Flag::Answered,
+        "$forwarded" => Flag::Forwarded,
+        "$draft" => Flag::Draft,
+        "$deleted" => Flag::Deleted,
+        other_keyword => Flag::Keyword(other_keyword.to_owned()),
     }
 }
 
-fn als_kopfzeilen(eintrag: &Value) -> Option<Kopfzeilen> {
-    let kennung = eintrag.get("id")?.as_str()?.to_owned();
+fn to_headers(entry: &Value) -> Option<Headers> {
+    let id = entry.get("id")?.as_str()?.to_owned();
 
-    let zeitpunkt_text = eintrag
+    let timestamp_text = entry
         .get("sentAt")
         .and_then(Value::as_str)
-        .or_else(|| eintrag.get("receivedAt").and_then(Value::as_str))
+        .or_else(|| entry.get("receivedAt").and_then(Value::as_str))
         .unwrap_or_default();
 
-    let einzelne_kennung = |feld: &str| -> Option<String> {
-        eintrag
-            .get(feld)
+    let single_id = |field: &str| -> Option<String> {
+        entry
+            .get(field)
             .and_then(Value::as_array)
-            .and_then(|liste| liste.first())
+            .and_then(|list| list.first())
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
 
-    let anschriften = |feld: &str| -> Vec<Anschrift> {
-        eintrag
-            .get(feld)
+    let addresses = |field: &str| -> Vec<Address> {
+        entry
+            .get(field)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|person| {
-                Some(Anschrift {
+                Some(Address {
                     name: person
                         .get("name")
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|name| !name.is_empty())
                         .map(str::to_owned),
-                    adresse: person.get("email")?.as_str()?.to_owned(),
+                    address: person.get("email")?.as_str()?.to_owned(),
                 })
             })
             .collect()
     };
 
-    Some(Kopfzeilen {
-        kennung,
-        message_id: einzelne_kennung("messageId"),
-        in_reply_to: einzelne_kennung("inReplyTo"),
-        references: eintrag
+    Some(Headers {
+        id,
+        message_id: single_id("messageId"),
+        in_reply_to: single_id("inReplyTo"),
+        references: entry
             .get("references")
             .and_then(Value::as_array)
-            .map(|liste| {
-                liste
-                    .iter()
+            .map(|list| {
+                list.iter()
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect()
             })
             .unwrap_or_default(),
-        betreff: eintrag
+        subject: entry
             .get("subject")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        von_name: eintrag
+        from_name: entry
             .pointer("/from/0/name")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
-        von: eintrag
+        from: entry
             .pointer("/from/0/email")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
-        an: anschriften("to"),
-        kopie: anschriften("cc"),
-        gesendet_am: zeitpunkt::aus_rfc3339(zeitpunkt_text).unwrap_or(0),
-        groesse: eintrag.get("size").and_then(Value::as_u64).unwrap_or(0) as u32,
-        flaggen: eintrag
+        to: addresses("to"),
+        cc: addresses("cc"),
+        sent_at: timestamp::from_rfc3339(timestamp_text).unwrap_or(0),
+        size: entry.get("size").and_then(Value::as_u64).unwrap_or(0) as u32,
+        flags: entry
             .get("keywords")
             .and_then(Value::as_object)
-            .map(|wörter| wörter.keys().map(|wort| aus_schluesselwort(wort)).collect())
+            .map(|wörter| wörter.keys().map(|word| from_keyword(word)).collect())
             .unwrap_or_default(),
     })
 }
@@ -1745,82 +1717,84 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    type Drehbuch = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
+    type Script = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
 
     /// Ein JMAP-Server zum Anfassen: beantwortet jeden Methodenaufruf mit dem,
     /// was das Drehbuch sagt, und schreibt mit, was gefragt wurde. Kein
     /// Stalwart nötig, und die Grenzfälle (`cannotCalculateChanges`,
     /// `hasMoreChanges`) lassen sich gezielt auslösen — was ein echter Server
     /// nur selten tut.
-    async fn nachahmer(drehbuch: Drehbuch) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
-        let horcher = tokio::net::TcpListener::bind("127.0.0.1:0")
+    async fn fake_server(script: Script) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binden");
-        let basis = format!("http://{}", horcher.local_addr().expect("Adresse"));
-        let mitschrift = Arc::new(Mutex::new(Vec::new()));
-        let protokoll = mitschrift.clone();
-        let api = basis.clone();
+        let base_url = format!("http://{}", http_listener.local_addr().expect("Adresse"));
+        let transcript = Arc::new(Mutex::new(Vec::new()));
+        let logging = transcript.clone();
+        let api = base_url.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((mut strom, _)) = horcher.accept().await else {
+                let Ok((mut stream, _)) = http_listener.accept().await else {
                     return;
                 };
-                let mut puffer = Vec::new();
-                let mut stueck = [0u8; 4096];
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
                 // Kopf lesen, dann so viel Rumpf, wie Content-Length sagt.
-                let (kopf_ende, laenge) = loop {
-                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                let (header_end, length) = loop {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
                     if n == 0 {
                         break (None, 0);
                     }
-                    puffer.extend_from_slice(&stueck[..n]);
-                    if let Some(stelle) = puffer.windows(4).position(|w| w == b"\r\n\r\n") {
-                        let kopf = String::from_utf8_lossy(&puffer[..stelle]).to_lowercase();
-                        let laenge = kopf
+                    buffer.extend_from_slice(&chunk[..n]);
+                    if let Some(index) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header = String::from_utf8_lossy(&buffer[..index]).to_lowercase();
+                        let length = header
                             .lines()
                             .find_map(|z| z.strip_prefix("content-length:"))
                             .and_then(|w| w.trim().parse::<usize>().ok())
                             .unwrap_or(0);
-                        break (Some(stelle + 4), laenge);
+                        break (Some(index + 4), length);
                     }
                 };
-                let Some(kopf_ende) = kopf_ende else { continue };
-                while puffer.len() < kopf_ende + laenge {
-                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                let Some(header_end) = header_end else {
+                    continue;
+                };
+                while buffer.len() < header_end + length {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
                     if n == 0 {
                         break;
                     }
-                    puffer.extend_from_slice(&stueck[..n]);
+                    buffer.extend_from_slice(&chunk[..n]);
                 }
 
-                let antwort = if puffer.starts_with(b"GET") {
+                let response = if buffer.starts_with(b"GET") {
                     json!({
                         "apiUrl": format!("{api}/api"),
                         "primaryAccounts": { "urn:ietf:params:jmap:mail": "konto1" }
                     })
                 } else {
-                    let rumpf: Value =
-                        serde_json::from_slice(&puffer[kopf_ende..]).expect("JSON-Rumpf");
-                    let methode = rumpf.pointer("/methodCalls/0/0").and_then(Value::as_str);
-                    let argumente = rumpf.pointer("/methodCalls/0/1").cloned();
-                    let (methode, argumente) = (
-                        methode.unwrap_or_default().to_owned(),
-                        argumente.unwrap_or_default(),
+                    let body: Value =
+                        serde_json::from_slice(&buffer[header_end..]).expect("JSON-Rumpf");
+                    let method = body.pointer("/methodCalls/0/0").and_then(Value::as_str);
+                    let arguments = body.pointer("/methodCalls/0/1").cloned();
+                    let (method, arguments) = (
+                        method.unwrap_or_default().to_owned(),
+                        arguments.unwrap_or_default(),
                     );
-                    protokoll
+                    logging
                         .lock()
                         .unwrap()
-                        .push((methode.clone(), argumente.clone()));
-                    let ergebnis = drehbuch(&methode, &argumente);
-                    let name = if ergebnis.get("type").is_some() {
+                        .push((method.clone(), arguments.clone()));
+                    let result = script(&method, &arguments);
+                    let name = if result.get("type").is_some() {
                         "error".into()
                     } else {
-                        methode
+                        method
                     };
-                    json!({ "methodResponses": [[name, ergebnis, "0"]] })
+                    json!({ "methodResponses": [[name, result, "0"]] })
                 };
-                let text = antwort.to_string();
-                let _ = strom
+                let text = response.to_string();
+                let _ = stream
                     .write_all(
                         format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -1832,7 +1806,7 @@ mod tests {
                     .await;
             }
         });
-        (basis, mitschrift)
+        (base_url, transcript)
     }
 
     fn email(id: &str, mailbox: &str) -> Value {
@@ -1843,37 +1817,60 @@ mod tests {
         })
     }
 
-    fn stand(zustand: &str) -> Stand {
-        Stand {
-            zustand: Some(zustand.into()),
-            ..Stand::default()
+    fn sync_state(state: &str) -> SyncState {
+        SyncState {
+            state: Some(state.into()),
+            ..SyncState::default()
         }
     }
 
     #[tokio::test]
-    async fn loeschen_nimmt_schon_weg_als_erfolg_und_meldet_alles_andere() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|_, argumente| {
-            match argumente.pointer("/destroy/0").and_then(Value::as_str) {
+    async fn delete_treats_already_gone_as_success_and_reports_everything_else() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, arguments| {
+            match arguments.pointer("/destroy/0").and_then(Value::as_str) {
                 Some("weg") => json!({ "notDestroyed": { "weg": { "type": "notFound" } } }),
-                Some("gesperrt") => json!({ "notDestroyed": { "gesperrt": { "type": "forbidden" } } }),
+                Some("gesperrt") => {
+                    json!({ "notDestroyed": { "gesperrt": { "type": "forbidden" } } })
+                }
                 _ => json!({ "destroyed": ["da"] }),
             }
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
-        let ort = |kennung: &str| Fundort {
-            kennung: kennung.to_owned(),
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let place = |id: &str| Location {
+            id: id.to_owned(),
             uidvalidity: None,
         };
-        assert!(backend.endgueltig_loeschen("d", &ort("da")).await.expect("da"));
-        assert!(backend.endgueltig_loeschen("d", &ort("weg")).await.expect("weg"));
-        assert!(backend.endgueltig_loeschen("d", &ort("gesperrt")).await.is_err());
-        assert!(mitschrift.lock().unwrap().iter().all(|(m, _)| m == "Email/set"));
+        assert!(
+            backend
+                .delete_permanently("d", &place("da"))
+                .await
+                .expect("da")
+        );
+        assert!(
+            backend
+                .delete_permanently("d", &place("weg"))
+                .await
+                .expect("weg")
+        );
+        assert!(
+            backend
+                .delete_permanently("d", &place("gesperrt"))
+                .await
+                .is_err()
+        );
+        assert!(
+            transcript
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(m, _)| m == "Email/set")
+        );
     }
 
     #[tokio::test]
-    async fn die_serversuche_fragt_mit_text_wie_getippt_ueber_alle_mailboxen() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|methode, _| match methode {
+    async fn the_server_search_asks_with_text_as_typed_across_all_mailboxes() {
+        let (base_url, transcript) = fake_server(Arc::new(|method, _| match method {
             "Email/query" => json!({ "ids": ["e1", "e2"] }),
             _ => json!({ "list": [
                 // In zwei gesuchten Mailboxen: zwei Funde.
@@ -1890,83 +1887,92 @@ mod tests {
             ]}),
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
-        let ergebnis = backend
-            .suchen(&["eingang".into(), "archiv".into()], "  Grüße Müller ", 25)
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let result = backend
+            .search(&["eingang".into(), "archiv".into()], "  Grüße Müller ", 25)
             .await
             .expect("suchen");
 
-        let mitschrift = mitschrift.lock().unwrap();
-        let (methode, anfrage) = &mitschrift[0];
-        assert_eq!(methode, "Email/query");
+        let transcript = transcript.lock().unwrap();
+        let (method, request) = &transcript[0];
+        assert_eq!(method, "Email/query");
         // Eingabe wie getippt (ohne Rand), keine Faltung, kein `inMailbox`.
-        assert_eq!(anfrage["filter"], json!({ "text": "Grüße Müller" }));
-        assert_eq!(anfrage["limit"], json!(25));
-        assert_eq!(anfrage["sort"][0]["property"], json!("receivedAt"));
-        let (methode, anfrage) = &mitschrift[1];
-        assert_eq!(methode, "Email/get");
-        assert_eq!(anfrage["ids"], json!(["e1", "e2"]));
+        assert_eq!(request["filter"], json!({ "text": "Grüße Müller" }));
+        assert_eq!(request["limit"], json!(25));
+        assert_eq!(request["sort"][0]["property"], json!("receivedAt"));
+        let (method, request) = &transcript[1];
+        assert_eq!(method, "Email/get");
+        assert_eq!(request["ids"], json!(["e1", "e2"]));
         assert!(
-            anfrage["properties"]
+            request["properties"]
                 .as_array()
                 .expect("Eigenschaften")
                 .contains(&json!("mailboxIds"))
         );
 
-        let mut orte: Vec<(String, String)> = ergebnis
-            .funde
+        let mut places: Vec<(String, String)> = result
+            .hits
             .iter()
-            .map(|fund| (fund.pfad.clone(), fund.kopfzeilen.kennung.clone()))
+            .map(|hit| (hit.path.clone(), hit.headers.id.clone()))
             .collect();
-        orte.sort();
+        places.sort();
         assert_eq!(
-            orte,
+            places,
             vec![
                 ("archiv".to_owned(), "e1".to_owned()),
                 ("eingang".to_owned(), "e1".to_owned())
             ]
         );
-        let kopf = &ergebnis.funde[0].kopfzeilen;
-        assert_eq!(kopf.betreff, "Grüße");
-        assert_eq!(kopf.von_name.as_deref(), Some("Eva Klein"));
-        assert_eq!(kopf.von, "a@b.de");
-        let an: Vec<_> = kopf.an.iter().map(|p| (p.name.as_deref(), p.adresse.as_str())).collect();
-        assert_eq!(an, [(Some("Max Muster"), "m@b.de"), (None, "e@b.de")]);
-        assert_eq!(kopf.kopie, []);
-        for feld in ["to", "cc"] {
-            assert!(anfrage["properties"].as_array().expect("Liste").contains(&json!(feld)));
+        let header = &result.hits[0].headers;
+        assert_eq!(header.subject, "Grüße");
+        assert_eq!(header.from_name.as_deref(), Some("Eva Klein"));
+        assert_eq!(header.from, "a@b.de");
+        let to: Vec<_> = header
+            .to
+            .iter()
+            .map(|p| (p.name.as_deref(), p.address.as_str()))
+            .collect();
+        assert_eq!(to, [(Some("Max Muster"), "m@b.de"), (None, "e@b.de")]);
+        assert_eq!(header.cc, []);
+        for field in ["to", "cc"] {
+            assert!(
+                request["properties"]
+                    .as_array()
+                    .expect("Liste")
+                    .contains(&json!(field))
+            );
         }
-        assert!(ergebnis.abgelehnt.is_empty());
+        assert!(result.rejected.is_empty());
     }
 
     #[tokio::test]
-    async fn eine_leere_serversuche_fragt_nicht_erst() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| json!({ "ids": [] }))).await;
-        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
-        let ergebnis = backend
-            .suchen(&["eingang".into()], "   ", 25)
+    async fn an_empty_server_search_does_not_ask() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, _| json!({ "ids": [] }))).await;
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let result = backend
+            .search(&["eingang".into()], "   ", 25)
             .await
             .expect("leer");
-        assert!(ergebnis.funde.is_empty());
-        assert!(mitschrift.lock().unwrap().is_empty());
+        assert!(result.hits.is_empty());
+        assert!(transcript.lock().unwrap().is_empty());
         // Kein Treffer: kein Email/get hinterher.
-        let ergebnis = backend
-            .suchen(&["eingang".into()], "nichts", 25)
+        let result = backend
+            .search(&["eingang".into()], "nichts", 25)
             .await
             .expect("keins");
-        assert!(ergebnis.funde.is_empty());
-        let methoden: Vec<String> = mitschrift
+        assert!(result.hits.is_empty());
+        let methods: Vec<String> = transcript
             .lock()
             .unwrap()
             .iter()
             .map(|(m, _)| m.clone())
             .collect();
-        assert_eq!(methoden, vec!["Email/query"]);
+        assert_eq!(methods, vec!["Email/query"]);
     }
 
     #[tokio::test]
-    async fn die_message_id_findet_genau_ihre_nachricht() {
-        let (basis, _) = nachahmer(Arc::new(|methode, _| match methode {
+    async fn the_message_id_finds_exactly_its_message() {
+        let (base_url, _) = fake_server(Arc::new(|method, _| match method {
             "Email/query" => json!({ "ids": ["e1", "e2"] }),
             _ => json!({ "list": [
                 { "id": "e1", "messageId": ["entwurf.a.1@rustymail"] },
@@ -1974,78 +1980,78 @@ mod tests {
             ]}),
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "a".into(), "b".into());
-        let treffer = backend
-            .nach_message_id("d", "entwurf.a.1@rustymail")
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let matches_found = backend
+            .find_by_message_id("d", "entwurf.a.1@rustymail")
             .await
             .expect("suchen")
-            .fundorte();
-        assert_eq!(treffer.len(), 1);
-        assert_eq!(treffer[0].kennung, "e1");
+            .locations();
+        assert_eq!(matches_found.len(), 1);
+        assert_eq!(matches_found[0].id, "e1");
     }
 
     #[tokio::test]
-    async fn ohne_zustand_kein_aenderungsweg_und_keine_anfrage() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| json!({}))).await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let ergebnis = backend
-            .aenderungen("m1", &Stand::default(), &[])
+    async fn without_state_no_changes_path_and_no_request() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, _| json!({}))).await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let result = backend
+            .changes("m1", &SyncState::default(), &[])
             .await
             .expect("Ergebnis");
-        assert!(ergebnis.is_none());
-        assert!(mitschrift.lock().unwrap().is_empty());
+        assert!(result.is_none());
+        assert!(transcript.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
-    async fn cannot_calculate_changes_heisst_voller_abgleich() {
-        let (basis, _) = nachahmer(Arc::new(|methode, _| match methode {
+    async fn cannot_calculate_changes_means_full_sync() {
+        let (base_url, _) = fake_server(Arc::new(|method, _| match method {
             "Email/changes" => json!({ "type": "cannotCalculateChanges" }),
             _ => json!({}),
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let ergebnis = backend
-            .aenderungen("m1", &stand("s1"), &[])
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let result = backend
+            .changes("m1", &sync_state("s1"), &[])
             .await
             .expect("kein Fehler");
-        assert!(ergebnis.is_none(), "muss auf den vollen Weg zurückfallen");
+        assert!(result.is_none(), "muss auf den vollen Weg zurückfallen");
     }
 
     #[tokio::test]
-    async fn ein_anderer_fehler_bleibt_ein_fehler() {
-        let (basis, _) = nachahmer(Arc::new(|_, _| json!({ "type": "serverFail" }))).await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        assert!(backend.aenderungen("m1", &stand("s1"), &[]).await.is_err());
+    async fn another_error_stays_an_error() {
+        let (base_url, _) = fake_server(Arc::new(|_, _| json!({ "type": "serverFail" }))).await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        assert!(backend.changes("m1", &sync_state("s1"), &[]).await.is_err());
     }
 
     #[tokio::test]
-    async fn keine_aenderung_kostet_genau_einen_aufruf() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| {
+    async fn no_change_costs_exactly_one_call() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, _| {
             json!({ "newState": "s1", "hasMoreChanges": false,
                     "created": [], "updated": [], "destroyed": [] })
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let ergebnis = backend
-            .aenderungen("m1", &stand("s1"), &[])
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let result = backend
+            .changes("m1", &sync_state("s1"), &[])
             .await
             .expect("Ergebnis")
             .expect("Änderungsweg");
-        assert!(ergebnis.kopfzeilen.is_empty() && ergebnis.entfernt.is_empty());
-        assert_eq!(ergebnis.stand.zustand.as_deref(), Some("s1"));
-        let aufrufe: Vec<String> = mitschrift
+        assert!(result.headers.is_empty() && result.removed.is_empty());
+        assert_eq!(result.sync_state.state.as_deref(), Some("s1"));
+        let calls: Vec<String> = transcript
             .lock()
             .unwrap()
             .iter()
             .map(|(m, _)| m.clone())
             .collect();
-        assert_eq!(aufrufe, vec!["Email/changes"]);
+        assert_eq!(calls, vec!["Email/changes"]);
     }
 
     #[tokio::test]
-    async fn aenderungen_ueber_mehrere_runden_nach_ordner_sortiert() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|methode, argumente| {
-            match (methode, argumente.get("sinceState").and_then(Value::as_str)) {
+    async fn changes_over_several_rounds_sorted_by_folder() {
+        let (base_url, transcript) = fake_server(Arc::new(|method, arguments| {
+            match (method, arguments.get("sinceState").and_then(Value::as_str)) {
                 ("Email/changes", Some("s1")) => json!({
                     "newState": "s2", "hasMoreChanges": true,
                     "created": ["neu"], "updated": [], "destroyed": ["weg"]
@@ -2064,34 +2070,25 @@ mod tests {
             }
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let ergebnis = backend
-            .aenderungen("m1", &stand("s1"), &[])
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let result = backend
+            .changes("m1", &sync_state("s1"), &[])
             .await
             .expect("Ergebnis")
             .expect("Änderungsweg");
 
-        let mut im_ordner: Vec<_> = ergebnis
-            .kopfzeilen
-            .iter()
-            .map(|k| k.kennung.as_str())
-            .collect();
-        im_ordner.sort();
-        assert_eq!(im_ordner, vec!["gelesen", "neu"]);
-        assert!(
-            ergebnis
-                .kopfzeilen
-                .iter()
-                .all(|k| k.flaggen.contains(&Flagge::Gelesen))
-        );
-        let mut entfernt = ergebnis.entfernt.clone();
-        entfernt.sort();
-        assert_eq!(entfernt, vec!["verschoben", "verschwunden", "weg"]);
-        assert_eq!(ergebnis.stand.zustand.as_deref(), Some("s3"));
+        let mut in_folder: Vec<_> = result.headers.iter().map(|k| k.id.as_str()).collect();
+        in_folder.sort();
+        assert_eq!(in_folder, vec!["gelesen", "neu"]);
+        assert!(result.headers.iter().all(|k| k.flags.contains(&Flag::Seen)));
+        let mut removed = result.removed.clone();
+        removed.sort();
+        assert_eq!(removed, vec!["verschoben", "verschwunden", "weg"]);
+        assert_eq!(result.sync_state.state.as_deref(), Some("s3"));
 
         // Email/get fragt nur nach den Geänderten — und nach `mailboxIds`.
-        let mitschrift = mitschrift.lock().unwrap();
-        let (_, get) = mitschrift
+        let transcript = transcript.lock().unwrap();
+        let (_, get) = transcript
             .iter()
             .find(|(m, _)| m == "Email/get")
             .expect("Email/get");
@@ -2106,98 +2103,103 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn die_erste_seite_bringt_den_zustand_mit() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|methode, _| match methode {
+    async fn the_first_page_brings_the_state() {
+        let (base_url, transcript) = fake_server(Arc::new(|method, _| match method {
             "Email/query" => json!({ "ids": ["e1"], "total": 1 }),
             "Email/get" => json!({ "state": "s9", "list": [email("e1", "m1")] }),
             _ => json!({ "type": "unknownMethod" }),
         }))
         .await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let seite = backend.kopfzeilen("m1", None, 50).await.expect("Seite");
-        assert_eq!(seite.stand.and_then(|s| s.zustand).as_deref(), Some("s9"));
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let page = backend.headers("m1", None, 50).await.expect("Seite");
+        assert_eq!(page.sync_state.and_then(|s| s.state).as_deref(), Some("s9"));
 
         // Der Zustand kommt VOR der Abfrage — sonst ginge verloren, was
         // dazwischen ankommt.
-        let reihenfolge: Vec<String> = mitschrift
+        let order: Vec<String> = transcript
             .lock()
             .unwrap()
             .iter()
             .map(|(m, _)| m.clone())
             .collect();
-        assert_eq!(reihenfolge, vec!["Email/get", "Email/query", "Email/get"]);
+        assert_eq!(order, vec!["Email/get", "Email/query", "Email/get"]);
 
-        let weitere = backend
-            .kopfzeilen("m1", Some("1"), 50)
-            .await
-            .expect("Seite 2");
+        let further = backend.headers("m1", Some("1"), 50).await.expect("Seite 2");
         assert!(
-            weitere.stand.is_none(),
+            further.sync_state.is_none(),
             "nur die erste Seite trägt einen Stand"
         );
     }
 
     /// Ein Server, der höchstens drei Kennungen je Anfrage herausgibt.
-    async fn knauseriger_server(wackelt: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
-        nachahmer(Arc::new(move |methode, argumente| match methode {
+    async fn stingy_server(unstable: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+        fake_server(Arc::new(move |method, arguments| match method {
             "Email/query" => {
-                let ab = argumente["position"].as_u64().unwrap();
-                let ids: Vec<String> = (ab..8).take(3).map(|n| format!("e{n}")).collect();
-                let stand = if wackelt { format!("q{ab}") } else { "q".into() };
-                json!({ "ids": ids, "queryState": stand })
+                let start_at = arguments["position"].as_u64().unwrap();
+                let ids: Vec<String> = (start_at..8).take(3).map(|n| format!("e{n}")).collect();
+                let sync_state = if unstable {
+                    format!("q{start_at}")
+                } else {
+                    "q".into()
+                };
+                json!({ "ids": ids, "queryState": sync_state })
             }
             _ => {
-                let ids = argumente["ids"].as_array().unwrap();
-                let liste: Vec<Value> = ids
+                let ids = arguments["ids"].as_array().unwrap();
+                let list: Vec<Value> = ids
                     .iter()
                     .map(|id| email(id.as_str().unwrap(), "m1"))
                     .collect();
-                json!({ "list": liste })
+                json!({ "list": list })
             }
         }))
         .await
     }
 
-    fn menge(kennungen: &[&str]) -> HashSet<String> {
-        kennungen.iter().map(|id| (*id).to_owned()).collect()
+    fn set(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
     }
 
-    async fn nachschub(basis: String, bekannte: &[&str], nochmal: &[&str]) -> (Vec<String>, bool) {
-        let schub = JmapBackend::neu(basis, "u".into(), "p".into())
-            .fehlende("m1", &menge(bekannte), &menge(nochmal), 2)
+    async fn fetch_backfill(
+        base_url: String,
+        known: &[&str],
+        refetch: &[&str],
+    ) -> (Vec<String>, bool) {
+        let batch = JmapBackend::new(base_url, "u".into(), "p".into())
+            .backfill("m1", &set(known), &set(refetch), 2)
             .await
             .expect("Nachschub");
-        let ids = schub.kopfzeilen.into_iter().map(|kopf| kopf.kennung);
-        (ids.collect(), schub.vollstaendig)
+        let ids = batch.headers.into_iter().map(|header| header.id);
+        (ids.collect(), batch.complete)
     }
 
     #[tokio::test]
-    async fn nachgeholt_werden_die_neuesten_fehlenden() {
-        let (basis, mitschrift) = knauseriger_server(false).await;
+    async fn backfill_fetches_the_newest_missing() {
+        let (base_url, transcript) = stingy_server(false).await;
         // e0 ist neu seit dem Abgleich und gehört ihm; e2 ist eine Lücke.
-        let (ids, vollstaendig) = nachschub(basis.clone(), &["e1", "e3"], &[]).await;
-        assert_eq!((ids, vollstaendig), (vec!["e2".into(), "e4".into()], false));
+        let (ids, complete) = fetch_backfill(base_url.clone(), &["e1", "e3"], &[]).await;
+        assert_eq!((ids, complete), (vec!["e2".into(), "e4".into()], false));
         // Nicht weiter gefragt als nötig.
-        let anfragen = mitschrift.lock().unwrap().len();
-        assert_eq!(anfragen, 3, "zwei Email/query und ein Email/get");
+        let requests = transcript.lock().unwrap().len();
+        assert_eq!(requests, 3, "zwei Email/query und ein Email/get");
 
-        let (ids, vollstaendig) =
-            nachschub(basis.clone(), &["e1", "e2", "e3", "e4", "e5"], &[]).await;
-        assert_eq!((ids, vollstaendig), (vec!["e6".into(), "e7".into()], true));
-        let (ids, _) = nachschub(basis, &["e1", "e2"], &["e2"]).await;
+        let (ids, complete) =
+            fetch_backfill(base_url.clone(), &["e1", "e2", "e3", "e4", "e5"], &[]).await;
+        assert_eq!((ids, complete), (vec!["e6".into(), "e7".into()], true));
+        let (ids, _) = fetch_backfill(base_url, &["e1", "e2"], &["e2"]).await;
         assert_eq!(ids, ["e2", "e3"]);
     }
 
     #[tokio::test]
-    async fn ein_ordner_in_bewegung_gilt_nicht_als_vollstaendig() {
-        let (basis, _) = knauseriger_server(true).await;
-        let (ids, vollstaendig) = nachschub(basis, &["e1", "e2", "e3", "e4", "e5"], &[]).await;
-        assert_eq!((ids, vollstaendig), (vec!["e6".into(), "e7".into()], false));
+    async fn a_folder_in_motion_does_not_count_as_complete() {
+        let (base_url, _) = stingy_server(true).await;
+        let (ids, complete) = fetch_backfill(base_url, &["e1", "e2", "e3", "e4", "e5"], &[]).await;
+        assert_eq!((ids, complete), (vec!["e6".into(), "e7".into()], false));
     }
 
     #[tokio::test]
-    async fn der_aufbau_wird_ohne_die_mails_geholt() {
-        let (basis, mitschrift) = nachahmer(Arc::new(|_, _| {
+    async fn the_structure_is_fetched_without_the_mails() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, _| {
             json!({ "list": [
                 { "id": "a", "bodyStructure": { "type": "multipart/mixed", "subParts": [
                     { "type": "text/plain" },
@@ -2207,62 +2209,62 @@ mod tests {
             ], "notFound": ["c"] })
         }))
         .await;
-        let kennungen = ["a", "b", "c"].map(str::to_owned);
-        let befunde = JmapBackend::neu(basis, "u".into(), "p".into())
-            .mit_anhang("m1", &kennungen)
+        let ids = ["a", "b", "c"].map(str::to_owned);
+        let findings = JmapBackend::new(base_url, "u".into(), "p".into())
+            .has_attachments("m1", &ids)
             .await
             .expect("Befunde");
-        assert_eq!(befunde, [("a".to_owned(), true), ("b".to_owned(), false)]);
-        let (methode, anfrage) = mitschrift.lock().unwrap()[0].clone();
-        assert_eq!(methode, "Email/get");
-        assert_eq!(anfrage["properties"], json!(["id", "bodyStructure"]));
-        assert_eq!(anfrage["ids"], json!(["a", "b", "c"]));
+        assert_eq!(findings, [("a".to_owned(), true), ("b".to_owned(), false)]);
+        let (method, request) = transcript.lock().unwrap()[0].clone();
+        assert_eq!(method, "Email/get");
+        assert_eq!(request["properties"], json!(["id", "bodyStructure"]));
+        assert_eq!(request["ids"], json!(["a", "b", "c"]));
     }
 
     /// Ein Server mit Push-Strom: `/.well-known/jmap` nennt eine
     /// `eventSourceUrl`, und was der Test in den Kanal legt, geht wörtlich in
     /// den offenen Strom. Fällt der Kanal, legt der Server auf.
-    async fn push_nachahmer() -> (
+    async fn fake_push_server() -> (
         String,
         tokio::sync::mpsc::UnboundedSender<&'static str>,
         Arc<Mutex<Vec<String>>>,
     ) {
-        let horcher = tokio::net::TcpListener::bind("127.0.0.1:0")
+        let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("binden");
-        let basis = format!("http://{}", horcher.local_addr().expect("Adresse"));
-        let (sender, empfaenger) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
-        let empfaenger = Arc::new(tokio::sync::Mutex::new(empfaenger));
-        let anfragen = Arc::new(Mutex::new(Vec::new()));
-        let mitschrift = anfragen.clone();
+        let base_url = format!("http://{}", http_listener.local_addr().expect("Adresse"));
+        let (sender, recipients) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
+        let recipients = Arc::new(tokio::sync::Mutex::new(recipients));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let transcript = requests.clone();
         tokio::spawn(async move {
             loop {
-                let Ok((mut strom, _)) = horcher.accept().await else {
+                let Ok((mut stream, _)) = http_listener.accept().await else {
                     return;
                 };
-                let mut puffer = Vec::new();
-                let mut stueck = [0u8; 4096];
-                while !puffer.windows(4).any(|w| w == b"\r\n\r\n") {
-                    let n = strom.read(&mut stueck).await.unwrap_or(0);
+                let mut buffer = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buffer.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
                     if n == 0 {
                         break;
                     }
-                    puffer.extend_from_slice(&stueck[..n]);
+                    buffer.extend_from_slice(&chunk[..n]);
                 }
-                let zeile = String::from_utf8_lossy(&puffer)
+                let line = String::from_utf8_lossy(&buffer)
                     .lines()
                     .next()
                     .unwrap_or_default()
                     .to_owned();
-                mitschrift.lock().unwrap().push(zeile.clone());
-                if zeile.contains("/.well-known/jmap") {
+                transcript.lock().unwrap().push(line.clone());
+                if line.contains("/.well-known/jmap") {
                     let text = json!({
                         "apiUrl": "/api",
                         "eventSourceUrl": "/ereignisse?types={types}&closeafter={closeafter}&ping={ping}",
                         "primaryAccounts": { "urn:ietf:params:jmap:mail": "konto1" }
                     })
                     .to_string();
-                    let _ = strom
+                    let _ = stream
                         .write_all(
                             format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
@@ -2274,67 +2276,67 @@ mod tests {
                         .await;
                     continue;
                 }
-                let empfaenger = empfaenger.clone();
+                let recipients = recipients.clone();
                 tokio::spawn(async move {
-                    let _ = strom
+                    let _ = stream
                         .write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
                               Connection: close\r\n\r\n",
                         )
                         .await;
-                    let mut empfaenger = empfaenger.lock().await;
-                    while let Some(teil) = empfaenger.recv().await {
-                        if strom.write_all(teil.as_bytes()).await.is_err() {
+                    let mut recipients = recipients.lock().await;
+                    while let Some(part) = recipients.recv().await {
+                        if stream.write_all(part.as_bytes()).await.is_err() {
                             return;
                         }
                     }
                 });
             }
         });
-        (basis, sender, anfragen)
+        (base_url, sender, requests)
     }
 
     #[tokio::test]
-    async fn push_laeutet_bei_zustandsaenderung_und_nicht_beim_ping() {
-        let (basis, strom, anfragen) = push_nachahmer().await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let mut klingel = backend
-            .klingel("egal")
+    async fn push_rings_on_state_change_and_not_on_ping() {
+        let (base_url, stream, requests) = fake_push_server().await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let mut notifier = backend
+            .notifier("egal")
             .await
             .expect("Klingel")
             .expect("Server kann Push");
 
-        strom
+        stream
             .send("event: ping\ndata: {\"interval\":30}\n\n")
             .unwrap();
-        let meldung = klingel
-            .warten(std::time::Duration::from_millis(300))
+        let notice = notifier
+            .wait(std::time::Duration::from_millis(300))
             .await
             .expect("warten");
-        assert_eq!(meldung, Meldung::Still, "ein Ping ist keine Änderung");
+        assert_eq!(notice, Notice::Quiet, "ein Ping ist keine Änderung");
 
         // Zwei Änderungen in einem Stück, eine davon mit CRLF: läutet
         // einmal, nicht zweimal.
-        strom
+        stream
             .send(
                 "event: state\ndata: {\"@type\":\"StateChange\",\"changed\":{\"konto1\":{\"Email\":\"s2\"}}}\n\n\
                  event: state\r\ndata: {\"@type\":\"StateChange\"}\r\n\r\n",
             )
             .unwrap();
         let start = std::time::Instant::now();
-        let meldung = klingel
-            .warten(std::time::Duration::from_secs(5))
+        let notice = notifier
+            .wait(std::time::Duration::from_secs(5))
             .await
             .expect("warten");
-        assert_eq!(meldung, Meldung::Geaendert);
+        assert_eq!(notice, Notice::Changed);
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
-        let meldung = klingel
-            .warten(std::time::Duration::from_millis(200))
+        let notice = notifier
+            .wait(std::time::Duration::from_millis(200))
             .await
             .expect("warten");
-        assert_eq!(meldung, Meldung::Still, "beide Änderungen in einem Läuten");
+        assert_eq!(notice, Notice::Quiet, "beide Änderungen in einem Läuten");
 
-        let ereignisse = anfragen
+        let events = requests
             .lock()
             .unwrap()
             .iter()
@@ -2342,34 +2344,31 @@ mod tests {
             .cloned()
             .expect("Push-Strom angefragt");
         assert!(
-            ereignisse.contains("types=Email,Mailbox&closeafter=no&ping=30"),
-            "{ereignisse}"
+            events.contains("types=Email,Mailbox&closeafter=no&ping=30"),
+            "{events}"
         );
     }
 
     #[tokio::test]
-    async fn ein_beendeter_push_strom_ist_ein_verbindungsfehler() {
-        let (basis, strom, _) = push_nachahmer().await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
-        let mut klingel = backend.klingel("egal").await.unwrap().unwrap();
-        drop(strom);
-        let fehler = klingel
-            .warten(std::time::Duration::from_secs(5))
+    async fn an_ended_push_stream_is_a_connection_error() {
+        let (base_url, stream, _) = fake_push_server().await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let mut notifier = backend.notifier("egal").await.unwrap().unwrap();
+        drop(stream);
+        let error = notifier
+            .wait(std::time::Duration::from_secs(5))
             .await
             .expect_err("Ende des Stroms");
-        assert!(
-            matches!(fehler, Protokollfehler::NichtErreichbar(_)),
-            "{fehler:?}"
-        );
+        assert!(matches!(error, ProtocolError::Unreachable(_)), "{error:?}");
     }
 
     #[tokio::test]
-    async fn ohne_event_source_keine_klingel() {
-        let (basis, _) = nachahmer(Arc::new(|_, _| json!({}))).await;
-        let backend = JmapBackend::neu(basis, "u".into(), "p".into());
+    async fn no_event_source_no_notifier() {
+        let (base_url, _) = fake_server(Arc::new(|_, _| json!({}))).await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
         assert!(
             backend
-                .klingel("egal")
+                .notifier("egal")
                 .await
                 .expect("kein Fehler")
                 .is_none()

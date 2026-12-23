@@ -22,7 +22,7 @@
 //! Eine Marke wird nach dem Setzen nie noch einmal geschrieben: Es könnte
 //! inzwischen die eines anderen Geräts dastehen.
 
-use mail_proto::{Kontobackend, Kontonotiz};
+use mail_proto::{AccountBackend, AccountMetadata};
 
 use crate::fehler::{Ergebnis, Fehler};
 use crate::jetzt_ms;
@@ -79,11 +79,11 @@ pub enum Einschaltung {
 }
 
 /// Wer dieses Konto abholt. Ändert nichts.
-pub async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
-    Ok(match backend.kontonotiz(SCHLUESSEL).await? {
-        Kontonotiz::KannNicht => Markenstand::Unbekannt,
-        Kontonotiz::Leer => Markenstand::Aus,
-        Kontonotiz::Wert(wert) => Markenstand::An(aus_wert(&wert)),
+pub async fn stand(backend: &dyn AccountBackend) -> Ergebnis<Markenstand> {
+    Ok(match backend.account_metadata(SCHLUESSEL).await? {
+        AccountMetadata::Unsupported => Markenstand::Unbekannt,
+        AccountMetadata::Empty => Markenstand::Aus,
+        AccountMetadata::Value(wert) => Markenstand::An(aus_wert(&wert)),
     })
 }
 
@@ -93,7 +93,7 @@ pub async fn stand(backend: &dyn Kontobackend) -> Ergebnis<Markenstand> {
 ///
 /// Ein Fehler heißt: nicht eingeschaltet.
 pub async fn einschalten(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     geraet: &str,
     kanal: &str,
     uebernehmen: bool,
@@ -110,12 +110,12 @@ pub async fn einschalten(
 
 /// Schaltet das Abholen ab, gleich auf welchem Gerät es läuft. `false`: Der
 /// Server kann keine Marke; abschalten geht nur auf dem Gerät selbst.
-pub async fn entfernen(backend: &dyn Kontobackend) -> Ergebnis<bool> {
-    Ok(backend.kontonotiz_setzen(SCHLUESSEL, None).await?)
+pub async fn entfernen(backend: &dyn AccountBackend) -> Ergebnis<bool> {
+    Ok(backend.set_account_metadata(SCHLUESSEL, None).await?)
 }
 
 async fn setzen(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     mut neue: Marke,
     uebernehmen: bool,
 ) -> Ergebnis<Einschaltung> {
@@ -132,7 +132,7 @@ async fn setzen(
         Markenstand::Aus => {}
     }
     let nachgelesen = match backend
-        .kontonotiz_setzen(SCHLUESSEL, Some(&als_wert(&neue)))
+        .set_account_metadata(SCHLUESSEL, Some(&als_wert(&neue)))
         .await
     {
         Ok(false) => return Ok(Einschaltung::OhneMarke),
@@ -161,11 +161,11 @@ async fn setzen(
     }
 }
 
-async fn zuruecknehmen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()> {
+async fn zuruecknehmen(backend: &dyn AccountBackend, kennung: &str) -> Ergebnis<()> {
     if let Markenstand::An(marke) = stand(backend).await?
         && marke.kennung == kennung
     {
-        backend.kontonotiz_setzen(SCHLUESSEL, None).await?;
+        backend.set_account_metadata(SCHLUESSEL, None).await?;
     }
     Ok(())
 }
@@ -177,7 +177,7 @@ async fn zuruecknehmen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()
 /// `kennung` ist die der eigenen Marke, `None` nach `OhneMarke`. Kann der
 /// Server keine Marke, ist die Antwort ohne Kennung ja. Mit Kennung ist es ein
 /// Fehler: Er konnte es beim Einschalten noch.
-pub async fn gilt(backend: &dyn Kontobackend, kennung: Option<&str>) -> Ergebnis<bool> {
+pub async fn gilt(backend: &dyn AccountBackend, kennung: Option<&str>) -> Ergebnis<bool> {
     Ok(match stand(backend).await? {
         Markenstand::Unbekannt if kennung.is_none() => true,
         Markenstand::Unbekannt => {

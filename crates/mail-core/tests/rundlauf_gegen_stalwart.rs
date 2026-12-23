@@ -86,7 +86,7 @@ fn protokoll_und_port() -> (Protokoll, u16) {
 /// Der Test versorgt sich selbst. Ein Test, der vorhandene Post voraussetzt,
 /// ist beim zweiten Lauf rot — oder schlimmer: Er verbraucht sie.
 async fn nachricht_ablegen(kennzeichen: &str) -> String {
-    use mail_proto::Kontobackend;
+    use mail_proto::AccountBackend;
 
     let (_, benutzer, _) = umgebung();
     let backend = imap_zugang();
@@ -111,7 +111,7 @@ async fn nachricht_ablegen(kennzeichen: &str) -> String {
     );
 
     backend
-        .anhaengen("INBOX", rohdaten.as_bytes(), 1_763_020_800_000, &[])
+        .append("INBOX", rohdaten.as_bytes(), 1_763_020_800_000, &[])
         .await
         .expect("APPEND gegen den echten Server");
 
@@ -121,14 +121,14 @@ async fn nachricht_ablegen(kennzeichen: &str) -> String {
 /// IMAP-Zugang zum Testpostfach, am Kern vorbei: zum Ablegen und Aufräumen.
 fn imap_zugang() -> mail_proto::imap::ImapBackend {
     let (host, benutzer, geheimnis) = umgebung();
-    mail_proto::imap::ImapBackend::neu(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new(mail_proto::ServerAccess {
         host,
         port: 993,
-        benutzer,
-        geheimnis,
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: benutzer,
+        secret: geheimnis,
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -394,7 +394,7 @@ async fn entwurf_rundlauf(
 #[tokio::test]
 #[ignore = "braucht ein eigenes Postfach auf einem echten Server"]
 async fn die_serversuche_findet_was_hier_nie_lag() {
-    use mail_proto::Kontobackend;
+    use mail_proto::AccountBackend;
 
     let (_, benutzer, _) = umgebung();
     let (_verzeichnis, kern, konto) = kern_mit_konto().await;
@@ -424,7 +424,7 @@ async fn die_serversuche_findet_was_hier_nie_lag() {
          \r\n\
          Im Keller lag noch etwas: {wort}.\r\n"
     );
-    imap.anhaengen("INBOX", rohdaten.as_bytes(), 1_551_690_000_000, &[])
+    imap.append("INBOX", rohdaten.as_bytes(), 1_551_690_000_000, &[])
         .await
         .expect("APPEND gegen den echten Server");
 
@@ -452,12 +452,12 @@ async fn die_serversuche_findet_was_hier_nie_lag() {
 
     // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
     let fundorte = imap
-        .nach_message_id("INBOX", &message_id)
+        .find_by_message_id("INBOX", &message_id)
         .await
         .expect("wiederfinden")
-        .fundorte();
+        .locations();
     for fundort in &fundorte {
-        imap.endgueltig_loeschen("INBOX", fundort)
+        imap.delete_permanently("INBOX", fundort)
             .await
             .expect("aufräumen");
     }

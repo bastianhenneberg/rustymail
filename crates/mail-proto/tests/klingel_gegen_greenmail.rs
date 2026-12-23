@@ -9,100 +9,97 @@
 use std::time::{Duration, Instant};
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Klingel, Kontobackend, Meldung, Protokollfehler, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, Notice, Notifier, ProtocolError, ServerAccess, TlsMode};
 
 /// Benutzer `abgleich` — wie der Abgleich- und der Sitzungstest.
-fn verbinden() -> ImapBackend {
-    ImapBackend::neu_ungeprueft(Zugang {
+fn connect_backend() -> ImapBackend {
+    ImapBackend::new_unverified(ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: "abgleich".to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: "abgleich".to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
-fn rohnachricht(betreff: &str) -> String {
+fn raw_message_text(subject: &str) -> String {
     format!(
-        "From: absender@beispiel.de\r\nTo: abgleich@localhost\r\nSubject: {betreff}\r\n\
+        "From: absender@beispiel.de\r\nTo: abgleich@localhost\r\nSubject: {subject}\r\n\
          Date: Mon, 14 Dec 2026 10:00:00 +0000\r\n\r\nKlingeltest.\r\n"
     )
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
-async fn idle_laeutet_bei_neuer_post() {
-    let backend = verbinden();
-    let mut klingel = backend
-        .klingel("INBOX")
+async fn idle_rings_on_new_mail() {
+    let backend = connect_backend();
+    let mut notifier = backend
+        .notifier("INBOX")
         .await
         .expect("Klingel")
         .expect("GreenMail kann IDLE");
 
     // Ohne neue Post: still, und die Verbindung steht danach noch.
-    let meldung = klingel
-        .warten(Duration::from_millis(500))
+    let notice = notifier
+        .wait(Duration::from_millis(500))
         .await
         .expect("warten");
-    assert_eq!(meldung, Meldung::Still);
+    assert_eq!(notice, Notice::Quiet);
 
-    let geraet = verbinden();
-    let warten = tokio::spawn(async move {
-        let meldung = klingel.warten(Duration::from_secs(30)).await;
-        (meldung, Instant::now(), klingel)
+    let device = connect_backend();
+    let wait = tokio::spawn(async move {
+        let notice = notifier.wait(Duration::from_secs(30)).await;
+        (notice, Instant::now(), notifier)
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let eingeliefert = Instant::now();
-    geraet
-        .anhaengen(
+    let delivered = Instant::now();
+    device
+        .append(
             "INBOX",
-            rohnachricht("Klingelt es?").as_bytes(),
+            raw_message_text("Klingelt es?").as_bytes(),
             1_765_706_400_000,
             &[],
         )
         .await
         .expect("einliefern");
-    let (meldung, gelaeutet, mut klingel) = warten.await.expect("Aufgabe");
-    assert_eq!(meldung.expect("warten"), Meldung::Geaendert);
-    let dauer = gelaeutet.saturating_duration_since(eingeliefert);
+    let (notice, rang, mut notifier) = wait.await.expect("Aufgabe");
+    assert_eq!(notice.expect("warten"), Notice::Changed);
+    let duration = rang.saturating_duration_since(delivered);
     println!(
         "IDLE: geläutet {} ms nach dem Einliefern",
-        dauer.as_millis()
+        duration.as_millis()
     );
-    assert!(dauer < Duration::from_secs(5), "{dauer:?}");
+    assert!(duration < Duration::from_secs(5), "{duration:?}");
 
     // Nach dem Läuten wartet sie weiter — dieselbe Verbindung.
-    let meldung = klingel
-        .warten(Duration::from_millis(300))
+    let notice = notifier
+        .wait(Duration::from_millis(300))
         .await
         .expect("weiter warten");
-    assert_eq!(meldung, Meldung::Still);
+    assert_eq!(notice, Notice::Quiet);
 }
 
 #[tokio::test]
 #[ignore = "braucht den GreenMail-Container"]
-async fn eine_tote_verbindung_ist_ein_fehler_und_nicht_stille() {
-    let backend = verbinden();
-    let mut klingel = backend
-        .klingel_imap("INBOX")
+async fn a_dead_connection_is_an_error_not_silence() {
+    let backend = connect_backend();
+    let mut notifier = backend
+        .imap_notifier("INBOX")
         .await
         .expect("Klingel")
         .expect("GreenMail kann IDLE");
-    klingel.kappen();
+    notifier.drop_connection();
     let start = Instant::now();
-    let fehler = klingel
-        .warten(Duration::from_secs(30))
+    let error = notifier
+        .wait(Duration::from_secs(30))
         .await
         .expect_err("gekappte Verbindung");
-    assert!(
-        matches!(fehler, Protokollfehler::NichtErreichbar(_)),
-        "{fehler:?}"
-    );
+    assert!(matches!(error, ProtocolError::Unreachable(_)), "{error:?}");
     // Nicht erst nach Ablauf der Wartezeit.
     assert!(start.elapsed() < Duration::from_secs(5));
 
     // Und danach ist sie verbraucht, statt so zu tun, als warte sie.
-    assert!(klingel.warten(Duration::from_millis(100)).await.is_err());
+    assert!(notifier.wait(Duration::from_millis(100)).await.is_err());
 }

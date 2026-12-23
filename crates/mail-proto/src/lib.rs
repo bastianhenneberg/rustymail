@@ -13,17 +13,17 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 
-pub mod anhang;
-pub mod bezug;
-pub mod bild;
+pub mod attachment;
+pub mod image;
 pub mod imap;
 pub mod jmap;
+pub mod logging;
 pub mod oauth;
-pub mod protokoll;
-pub mod rolle;
+pub mod reference;
+pub mod role;
 pub mod sasl;
+pub mod timestamp;
 pub mod tls;
-pub mod zeitpunkt;
 
 // async-imap meldet auf `trace` jede gesendete Zeile, auch die Anmeldung mit
 // Passwort oder Token. Das Merkmal `max_level_debug` (Cargo.toml des
@@ -35,28 +35,28 @@ const _: () = assert!(
 );
 
 #[derive(Debug, Clone)]
-pub struct Zugang {
+pub struct ServerAccess {
     pub host: String,
     pub port: u16,
-    pub benutzer: String,
+    pub username: String,
     /// Passwort oder OAuth2-Zugriffstoken. Kommt vom `Tresor` der Plattform
     /// und wird hier nur durchgereicht, nie abgelegt.
-    pub geheimnis: String,
-    pub verschluesselung: Verschluesselung,
+    pub secret: String,
+    pub tls_mode: TlsMode,
     /// Wie angemeldet wird. Entscheidet, wie `geheimnis` zu lesen ist.
-    pub anmeldeart: Anmeldeart,
+    pub auth_method: AuthMethod,
     /// Wohin gesendet wird. Eigene Angabe, weil Postausgang und Posteingang
     /// bei fast jedem Anbieter auf verschiedenen Rechnern liegen
     /// (`imap.example.de` gegen `smtp.example.de`) — und bei manchen auf
     /// verschiedenen Ports desselben.
-    pub senden: Option<Sendeziel>,
+    pub send: Option<OutgoingServer>,
 }
 
 #[derive(Debug, Clone)]
-pub struct Sendeziel {
+pub struct OutgoingServer {
     pub host: String,
     pub port: u16,
-    pub verschluesselung: Verschluesselung,
+    pub tls_mode: TlsMode,
 }
 
 /// Woher ein Backend sein Zugriffstoken bekommt, wenn `Anmeldeart::XOauth2`
@@ -67,13 +67,13 @@ pub struct Sendeziel {
 /// wieder neu an (Leerlauf, IDLE, Senden). Es fragt deshalb vor JEDER
 /// Anmeldung hier nach; wer antwortet, erneuert bei Bedarf.
 #[async_trait]
-pub trait Tokenquelle: Send + Sync {
+pub trait TokenSource: Send + Sync {
     /// Ein Token, das noch eine Weile gilt.
-    async fn token(&self) -> Ergebnis<String>;
+    async fn token(&self) -> Result<String>;
 
     /// Der Server hat `abgelehnt` nicht angenommen. Ein neues Token — oder
     /// `None`, wenn ein weiteres nichts ändern würde. Dann gilt die Ablehnung.
-    async fn nach_ablehnung(&self, abgelehnt: &str) -> Ergebnis<Option<String>>;
+    async fn after_rejection(&self, rejected: &str) -> Result<Option<String>>;
 }
 
 /// Wie sich der Client ausweist.
@@ -84,16 +84,16 @@ pub trait Tokenquelle: Send + Sync {
 /// werden muss (siehe `Tokenquelle`) — wer das übersieht, baut einen Client,
 /// der nach einer Stunde stumm aufhört zu arbeiten.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Anmeldeart {
+pub enum AuthMethod {
     #[default]
-    Passwort,
+    Password,
     /// SASL XOAUTH2. Das, was Gmail und Outlook verlangen — beide nehmen
     /// seit Jahren kein gewöhnliches Passwort mehr an.
     XOauth2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verschluesselung {
+pub enum TlsMode {
     /// Implizites TLS, Regelfall (993 / 465).
     Tls,
     /// Klartext mit anschließendem STARTTLS (143 / 587).
@@ -101,21 +101,21 @@ pub enum Verschluesselung {
 }
 
 #[derive(Debug, Clone)]
-pub struct Ordner {
+pub struct Folder {
     /// Die Kennung, unter der der Server den Ordner anspricht. Bei IMAP der
     /// Pfad, bei JMAP die Mailbox-Id — deshalb eine Zeichenkette und keine
     /// Struktur.
-    pub pfad: String,
+    pub path: String,
     /// Der anzuzeigende Name. Bei IMAP der letzte Pfadteil, bei JMAP der
     /// Name der Mailbox.
     pub name: String,
-    pub trenner: char,
-    pub gesamt: u32,
-    pub ungelesen: u32,
+    pub delimiter: char,
+    pub total: u32,
+    pub unread: u32,
     /// Was der Server selbst über die Rolle sagt (SPECIAL-USE bei IMAP,
     /// `role` bei JMAP). Nicht aus dem Namen erraten: ein Ordner „Archiv"
     /// kann ein gewöhnlicher Ordner sein, und „[Gmail]/All Mail" ist keiner.
-    pub rolle: Option<String>,
+    pub role: Option<String>,
     /// IMAP-UIDVALIDITY. Ändert sie sich, ist jede gespeicherte UID dieses
     /// Ordners wertlos und der Ordner muss neu gelesen werden.
     pub uidvalidity: Option<u32>,
@@ -123,52 +123,52 @@ pub struct Ordner {
 }
 
 #[derive(Debug, Clone)]
-pub struct Kopfzeilen {
+pub struct Headers {
     /// Die Kennung der Nachricht beim Server.
     ///
     /// Zeichenkette und nicht Zahl: IMAP hat UIDs, JMAP hat `Email/id` —
     /// und eine erfundene Zahl fuer JMAP waere eine Luege, die erst beim
     /// zweiten Abgleich auffliegt.
-    pub kennung: String,
+    pub id: String,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
-    pub betreff: String,
+    pub subject: String,
     /// Der Anzeigename des Absenders, entschlüsselt. `None`, wenn er fehlt.
-    pub von_name: Option<String>,
+    pub from_name: Option<String>,
     /// Seine Adresse.
-    pub von: String,
-    pub an: Vec<Anschrift>,
-    pub kopie: Vec<Anschrift>,
-    pub gesendet_am: i64,
-    pub groesse: u32,
-    pub flaggen: Vec<Flagge>,
+    pub from: String,
+    pub to: Vec<Address>,
+    pub cc: Vec<Address>,
+    pub sent_at: i64,
+    pub size: u32,
+    pub flags: Vec<Flag>,
 }
 
 /// Ein Empfänger. Der Name entschlüsselt, `None`, wenn er fehlt.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Anschrift {
+pub struct Address {
     pub name: Option<String>,
-    pub adresse: String,
+    pub address: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Flagge {
-    Gelesen,
-    Markiert,
-    Beantwortet,
-    Weitergeleitet,
-    Entwurf,
-    Geloescht,
+pub enum Flag {
+    Seen,
+    Flagged,
+    Answered,
+    Forwarded,
+    Draft,
+    Deleted,
     /// Alles, was der Server als eigenes Schlüsselwort führt.
-    Eigen(String),
+    Keyword(String),
 }
 
 #[derive(Debug, Clone)]
-pub struct Seite {
-    pub kopfzeilen: Vec<Kopfzeilen>,
+pub struct Page {
+    pub headers: Vec<Headers>,
     /// Marke für die nächste Seite — oder `None`, wenn der Ordner durch ist.
-    pub weiter_ab: Option<String>,
+    pub next_cursor: Option<String>,
     /// Die UIDVALIDITY, die beim Lesen galt.
     ///
     /// Sie gehört an die Seite und nicht bloss in die Ordnerliste: Zwischen
@@ -180,7 +180,7 @@ pub struct Seite {
     /// ersten Seite (ohne `marke`), denn nur von dort aus beginnt der nächste
     /// Abgleich. Genommen VOR dem Lesen: Was dazwischen geschieht, liefert
     /// der nächste Abgleich noch einmal, statt es zu verschlucken.
-    pub stand: Option<Stand>,
+    pub sync_state: Option<SyncState>,
 }
 
 /// Woran ein Ordner sich beim nächsten Abgleich messen lässt.
@@ -189,26 +189,26 @@ pub struct Seite {
 /// auch wenn sich nichts getan hat. Jedes Feld ist optional, weil jedes
 /// Protokoll nur einen Teil liefert: IMAP die Zähler, JMAP den `state`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Stand {
+pub struct SyncState {
     /// IMAP-UIDVALIDITY. Weicht sie ab, ist der ganze Stand wertlos.
     pub uidvalidity: Option<u32>,
     /// IMAP-UIDNEXT: Alles ab hier ist neu.
     pub uidnext: Option<u32>,
     /// IMAP-EXISTS: Wie viele Nachrichten der Ordner beim Server hatte.
-    pub anzahl: Option<u32>,
+    pub count: Option<u32>,
     /// IMAP-HIGHESTMODSEQ (CONDSTORE). Nur Server mit CONDSTORE liefern ihn.
     pub highestmodseq: Option<u64>,
     /// JMAP-`state` der Email-Objekte.
-    pub zustand: Option<String>,
+    pub state: Option<String>,
 }
 
 /// Ältere Nachrichten eines Ordners, die der Aufrufer noch nicht hat.
 #[derive(Debug, Clone)]
-pub struct Nachschub {
+pub struct Backfill {
     /// Neueste zuerst.
-    pub kopfzeilen: Vec<Kopfzeilen>,
+    pub headers: Vec<Headers>,
     /// Damit hat der Aufrufer alles: Dahinter fehlt nichts mehr.
-    pub vollstaendig: bool,
+    pub complete: bool,
     /// Zu welchem Bestand die Kennungen gehören (nur IMAP).
     pub uidvalidity: Option<u32>,
 }
@@ -220,48 +220,48 @@ pub struct Nachschub {
 /// Was VOR der ersten bekannten steht, zählt nicht als fehlend: Das ist seit
 /// dem letzten Abgleich angekommen und gehört ihm. Holte es jemand anderes,
 /// wäre es danach bekannt und würde nie als neue Post gemeldet.
-pub fn was_fehlt(
-    absteigend: impl IntoIterator<Item = String>,
-    bekannte: &HashSet<String>,
-    nochmal: &HashSet<String>,
-    anzahl: u32,
+pub fn missing_ids(
+    descending: impl IntoIterator<Item = String>,
+    known: &HashSet<String>,
+    refetch: &HashSet<String>,
+    count: u32,
 ) -> (Vec<String>, bool) {
-    let mut fehlt: Vec<String> = absteigend
+    let mut missing: Vec<String> = descending
         .into_iter()
-        .skip_while(|kennung| !bekannte.contains(kennung))
-        .filter(|kennung| !bekannte.contains(kennung) || nochmal.contains(kennung))
-        .take(anzahl as usize + 1)
+        .skip_while(|id| !known.contains(id))
+        .filter(|id| !known.contains(id) || refetch.contains(id))
+        .take(count as usize + 1)
         .collect();
-    let alle = fehlt.len() <= anzahl as usize;
-    fehlt.truncate(anzahl as usize);
-    (fehlt, alle)
+    let all = missing.len() <= count as usize;
+    missing.truncate(count as usize);
+    (missing, all)
 }
 
 /// Kennungen eines Ordners, die älteste Mail zuerst.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Kennungsliste {
-    pub kennungen: Vec<String>,
+pub struct IdList {
+    pub ids: Vec<String>,
     /// Zu welchem Bestand sie gehören (nur IMAP).
     pub uidvalidity: Option<u32>,
     /// Ab hier fragt `neue_kennungen` weiter. Bei IMAP die UID nach der
     /// höchsten GESEHENEN, nicht UIDNEXT: Mehr als gesehen ist nicht belegt.
     /// Bei JMAP der `state`. `None`: Der Server gibt keine her.
-    pub marke: Option<String>,
+    pub cursor: Option<String>,
 }
 
 /// Was beim Holen einer bestimmten Mail herauskam.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Rohfund {
-    Da(Vec<u8>),
+pub enum RawLookup {
+    Found(Vec<u8>),
     /// Der Ordner hat sie nicht mehr.
-    Weg,
+    Gone,
     /// Andere UIDVALIDITY: Die Kennung meint jetzt eine fremde Mail.
-    AndererBestand,
+    UidValidityChanged,
 }
 
 /// SHA-256 als Hexzahl.
-pub fn pruefsumme(daten: &[u8]) -> String {
-    ring::digest::digest(&ring::digest::SHA256, daten)
+pub fn checksum(data: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, data)
         .as_ref()
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -270,46 +270,46 @@ pub fn pruefsumme(daten: &[u8]) -> String {
 
 /// Was sich in einem Ordner seit einem `Stand` getan hat.
 #[derive(Debug, Clone, Default)]
-pub struct Aenderungen {
+pub struct Changes {
     /// Nachrichten, die neu im Ordner sind — oder deren Kopfzeilen der
     /// Server ohnehin mitliefert (JMAP). Sie werden eingeordnet wie beim
     /// vollen Abgleich.
-    pub kopfzeilen: Vec<Kopfzeilen>,
+    pub headers: Vec<Headers>,
     /// Bekannte Nachrichten mit ihrem JETZIGEN Flaggenstand — vollständig,
     /// nicht als Unterschied. Ein Unterschied liesse sich nur gegen einen
     /// Stand rechnen, den die Warteschlange gerade verändert.
-    pub flaggen: Vec<(String, Vec<Flagge>)>,
+    pub flags: Vec<(String, Vec<Flag>)>,
     /// Kennungen, die der Ordner nicht mehr hat: gelöscht oder verschoben.
-    pub entfernt: Vec<String>,
+    pub removed: Vec<String>,
     /// Der Stand nach diesen Änderungen.
-    pub stand: Stand,
+    pub sync_state: SyncState,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum Protokollfehler {
+pub enum ProtocolError {
     #[error("nicht erreichbar: {0}")]
-    NichtErreichbar(String),
+    Unreachable(String),
     #[error("Anmeldung abgelehnt: {0}")]
-    AnmeldungAbgelehnt(String),
+    LoginRejected(String),
     #[error("Server antwortet unerwartet: {0}")]
-    Unerwartet(String),
+    Unexpected(String),
     #[error("noch nicht gebaut: {0}")]
-    NochNichtGebaut(&'static str),
+    NotImplemented(&'static str),
 }
 
-pub type Ergebnis<T> = Result<T, Protokollfehler>;
+pub type Result<T> = std::result::Result<T, ProtocolError>;
 
 /// Was eine `Klingel` nach dem Warten zu sagen hat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Meldung {
+pub enum Notice {
     /// Der Server hat etwas gemeldet: neue Post, geänderte Flaggen,
     /// Verschwundenes. Was genau, sagt der nächste Abgleich — die Klingel
     /// läutet nur.
-    Geaendert,
+    Changed,
     /// Die Wartezeit ist um, ohne dass etwas kam. Die Verbindung steht noch;
     /// wer weiter warten will, ruft `warten` noch einmal (und erneuert damit
     /// bei IMAP das IDLE, bevor der Server es nach 30 Minuten verwirft).
-    Still,
+    Quiet,
 }
 
 /// Ein Weg, auf dem der Server von sich aus meldet, dass sich etwas getan
@@ -325,14 +325,14 @@ pub enum Meldung {
 /// ein `warten` abgebrochen (fallengelassen) wird — mitten im IDLE weiss
 /// niemand, in welchem Zustand die Verbindung steht.
 #[async_trait]
-pub trait Klingel: Send {
-    async fn warten(&mut self, hoechstens: std::time::Duration) -> Ergebnis<Meldung>;
+pub trait Notifier: Send {
+    async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice>;
 }
 
 /// Wo eine Nachricht in ihrem Ordner liegt.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Fundort {
-    pub kennung: String,
+pub struct Location {
+    pub id: String,
     /// Zu welchem Bestand die Kennung gehört (nur IMAP).
     pub uidvalidity: Option<u32>,
 }
@@ -344,30 +344,30 @@ pub struct Fundort {
 /// durchsucht die Kopfzeile nicht, #1964), weiss es nicht. Darauf hin etwas
 /// ein zweites Mal ablegen hiesse, es womöglich zu verdoppeln.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Fundlage {
+pub enum Lookup {
     /// Liegt dort, einmal oder öfter. Nie leer.
-    Gefunden(Vec<Fundort>),
+    Found(Vec<Location>),
     /// Der ganze Ordner ist befragt: Sie liegt nicht dort.
-    NichtDa,
+    Absent,
     /// Nicht gefunden, aber nicht der ganze Ordner befragt.
-    Unklar,
+    Unclear,
 }
 
-impl Fundlage {
+impl Lookup {
     /// Aus den Fundorten einer Suche, die den ganzen Ordner erfasst hat.
-    pub fn aus(fundorte: Vec<Fundort>) -> Self {
-        if fundorte.is_empty() {
-            Self::NichtDa
+    pub fn from_locations(locations: Vec<Location>) -> Self {
+        if locations.is_empty() {
+            Self::Absent
         } else {
-            Self::Gefunden(fundorte)
+            Self::Found(locations)
         }
     }
 
     /// Wo sie liegt; leer bei `NichtDa` und `Unklar`.
-    pub fn fundorte(self) -> Vec<Fundort> {
+    pub fn locations(self) -> Vec<Location> {
         match self {
-            Self::Gefunden(fundorte) => fundorte,
-            Self::NichtDa | Self::Unklar => Vec::new(),
+            Self::Found(locations) => locations,
+            Self::Absent | Self::Unclear => Vec::new(),
         }
     }
 }
@@ -376,9 +376,9 @@ impl Fundlage {
 /// in dem sie liegt. Liegt dieselbe Email (JMAP) in zwei Mailboxen, sind das
 /// zwei Funde — lokal sind es auch zwei Nachrichten.
 #[derive(Debug, Clone)]
-pub struct Serverfund {
-    pub pfad: String,
-    pub kopfzeilen: Kopfzeilen,
+pub struct ServerHit {
+    pub path: String,
+    pub headers: Headers,
     /// Zu welchem Bestand die Kennung gehört (nur IMAP). Der Aufrufer legt
     /// den Fund nur ab, wenn sie zu seiner gemerkten passt.
     pub uidvalidity: Option<u32>,
@@ -386,31 +386,31 @@ pub struct Serverfund {
 
 /// Was eine Suche beim Server ergeben hat.
 #[derive(Debug, Clone, Default)]
-pub struct Serversuche {
-    pub funde: Vec<Serverfund>,
+pub struct ServerSearch {
+    pub hits: Vec<ServerHit>,
     /// Ordner, die den Suchbefehl abgelehnt haben (IMAP `NO`/`BAD`, etwa ein
     /// Ordner, den der Server gerade nicht öffnen mag, oder ein Zeichensatz,
     /// den er nicht kennt). Die übrigen sind trotzdem durchsucht.
-    pub abgelehnt: Vec<String>,
+    pub rejected: Vec<String>,
 }
 
 /// Was unter einer Notiz am Konto steht (`Kontobackend::kontonotiz`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kontonotiz {
+pub enum AccountMetadata {
     /// Dieser Server kennt keine solchen Notizen.
-    KannNicht,
-    Leer,
-    Wert(String),
+    Unsupported,
+    Empty,
+    Value(String),
 }
 
 /// Was der Kern von einem Postfach braucht — und nicht mehr.
 #[async_trait]
-pub trait Kontobackend: Send + Sync {
-    async fn ordner(&self) -> Ergebnis<Vec<Ordner>>;
+pub trait AccountBackend: Send + Sync {
+    async fn folders(&self) -> Result<Vec<Folder>>;
 
     /// Kopfzeilen ab `ab_uid` absteigend, höchstens `anzahl`. Absteigend,
     /// weil jede Oberfläche mit der neuesten Nachricht anfängt.
-    async fn kopfzeilen(&self, pfad: &str, marke: Option<&str>, anzahl: u32) -> Ergebnis<Seite>;
+    async fn headers(&self, path: &str, cursor: Option<&str>, count: u32) -> Result<Page>;
 
     /// Was sich seit `stand` geändert hat — statt alles neu zu holen.
     ///
@@ -422,12 +422,12 @@ pub trait Kontobackend: Send + Sync {
     /// Ordner (UIDVALIDITY), zu viel Neues, oder der Server kann es nicht
     /// berechnen. Dann gleicht der Aufrufer vollständig ab. Die Vorgabe tut
     /// genau das, damit eine Erfüllung ohne Änderungsweg richtig bleibt.
-    async fn aenderungen(
+    async fn changes(
         &self,
-        _pfad: &str,
-        _stand: &Stand,
-        _bekannte: &[String],
-    ) -> Ergebnis<Option<Aenderungen>> {
+        _path: &str,
+        _sync_state: &SyncState,
+        _known: &[String],
+    ) -> Result<Option<Changes>> {
         Ok(None)
     }
 
@@ -437,60 +437,56 @@ pub trait Kontobackend: Send + Sync {
     ///
     /// Gefragt wird nach dem, was fehlt, und nicht ab einer Stelle: Der
     /// Bestand des Aufrufers kann Lücken haben.
-    async fn fehlende(
+    async fn backfill(
         &self,
-        _pfad: &str,
-        _bekannte: &HashSet<String>,
-        _nochmal: &HashSet<String>,
-        _anzahl: u32,
-    ) -> Ergebnis<Nachschub> {
-        Err(Protokollfehler::NochNichtGebaut("Ältere Mails nachholen"))
+        _path: &str,
+        _known: &HashSet<String>,
+        _refetch: &HashSet<String>,
+        _count: u32,
+    ) -> Result<Backfill> {
+        Err(ProtocolError::NotImplemented("Ältere Mails nachholen"))
     }
 
     /// Alle Kennungen des Ordners. Anders als `kopfzeilen` nie nur ein
     /// Fenster, und eine Ablehnung ist ein Fehler, nie ein leerer Ordner: Wer
     /// danach entscheidet, was alt ist, hielte sonst alles für neu.
-    async fn kennungen(&self, _pfad: &str) -> Ergebnis<Kennungsliste> {
-        Err(Protokollfehler::NochNichtGebaut("Alle Kennungen"))
+    async fn ids(&self, _path: &str) -> Result<IdList> {
+        Err(ProtocolError::NotImplemented("Alle Kennungen"))
     }
 
     /// Was seit `marke` in den Ordner gekommen ist, auch Hineinverschobenes.
     /// Darf Bekanntes noch einmal nennen. `None`: Das lässt sich von dort aus
     /// nicht sagen, dann hilft nur `kennungen`.
-    async fn neue_kennungen(
+    async fn new_ids(
         &self,
-        _pfad: &str,
+        _path: &str,
         _uidvalidity: Option<u32>,
-        _marke: &str,
-    ) -> Ergebnis<Option<Kennungsliste>> {
+        _cursor: &str,
+    ) -> Result<Option<IdList>> {
         Ok(None)
     }
 
     /// Die Kopfzeilen bestimmter Nachrichten, in beliebiger Reihenfolge. Was
     /// es nicht mehr gibt, fehlt. `None`: Der Ordner hat einen anderen
     /// Bestand als `uidvalidity`.
-    async fn kopfzeilen_von(
+    async fn headers_of(
         &self,
-        _pfad: &str,
+        _path: &str,
         _uidvalidity: Option<u32>,
-        _kennungen: &[String],
-    ) -> Ergebnis<Option<Vec<Kopfzeilen>>> {
-        Err(Protokollfehler::NochNichtGebaut("Kopfzeilen nach Kennung"))
+        _ids: &[String],
+    ) -> Result<Option<Vec<Headers>>> {
+        Err(ProtocolError::NotImplemented("Kopfzeilen nach Kennung"))
     }
 
     /// Wie `rohfassung`, aber nur, wenn die Nachricht noch dort liegt.
-    async fn rohfassung_von(&self, _pfad: &str, _fundort: &Fundort) -> Ergebnis<Rohfund> {
-        Err(Protokollfehler::NochNichtGebaut("Rohfassung am Fundort"))
+    async fn raw_message_at(&self, _path: &str, _location: &Location) -> Result<RawLookup> {
+        Err(ProtocolError::NotImplemented("Rohfassung am Fundort"))
     }
 
     /// Welche dieser Nachrichten einen Anhang haben (Regel: `anhang`), ohne
     /// ihren Inhalt zu holen. Worüber der Server nichts sagt, fehlt in der
     /// Antwort; die Vorgabe sagt über nichts etwas.
-    async fn mit_anhang(
-        &self,
-        _pfad: &str,
-        _kennungen: &[String],
-    ) -> Ergebnis<Vec<(String, bool)>> {
+    async fn has_attachments(&self, _path: &str, _ids: &[String]) -> Result<Vec<(String, bool)>> {
         Ok(Vec::new())
     }
 
@@ -499,17 +495,17 @@ pub trait Kontobackend: Send + Sync {
     /// bleibt dem Aufrufer nur, im Takt zu fragen; die Vorgabe sagt genau
     /// das. Bei JMAP gilt sie für das ganze Konto, `pfad` ist dort ohne
     /// Belang.
-    async fn klingel(&self, _pfad: &str) -> Ergebnis<Option<Box<dyn Klingel>>> {
+    async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
         Ok(None)
     }
 
     /// Die vollständige Nachricht als RFC-5322-Rohfassung. Geparst wird
     /// einmal, im Kern, mit `mail-parser` — nicht zweimal verschieden.
-    async fn rohfassung(&self, pfad: &str, kennung: &str) -> Ergebnis<Vec<u8>>;
+    async fn raw_message(&self, path: &str, id: &str) -> Result<Vec<u8>>;
 
-    async fn flaggen_setzen(&self, pfad: &str, kennung: &str, setzen: &[Flagge], loeschen: &[Flagge]) -> Ergebnis<()>;
+    async fn set_flags(&self, path: &str, id: &str, add: &[Flag], remove: &[Flag]) -> Result<()>;
 
-    async fn verschieben(&self, von: &str, kennung: &str, nach: &str) -> Ergebnis<()>;
+    async fn move_message(&self, from: &str, id: &str, destination: &str) -> Result<()>;
 
     /// Eine Nachricht in einen Ordner legen (IMAP APPEND).
     ///
@@ -520,7 +516,7 @@ pub trait Kontobackend: Send + Sync {
     /// Gibt KEINE Kennung zurück: Ohne die Erweiterung UIDPLUS verrät der
     /// Server die UID der eingelegten Nachricht nicht, und eine erfundene
     /// wäre schlimmer als keine.
-    async fn anhaengen(&self, pfad: &str, roh: &[u8], empfangen_am: i64, flaggen: &[Flagge]) -> Ergebnis<()>;
+    async fn append(&self, path: &str, raw: &[u8], received_at: i64, flags: &[Flag]) -> Result<()>;
 
     /// Wie `anhaengen`, und sagt, wo die Nachricht jetzt liegt. Für
     /// Entwürfe: Deren nächste Fassung muss die vorige wieder wegräumen.
@@ -529,19 +525,19 @@ pub trait Kontobackend: Send + Sync {
     /// `roh` stehen; darüber wird sie wiedergefunden. `None` heisst: Sie
     /// liegt dort, aber der Server verrät nicht wo. Das ist kein Fehler —
     /// wer es dafür hielte, legte sie ein zweites Mal ein.
-    async fn anhaengen_und_finden(
+    async fn append_and_locate(
         &self,
-        pfad: &str,
-        roh: &[u8],
-        empfangen_am: i64,
-        flaggen: &[Flagge],
+        path: &str,
+        raw: &[u8],
+        received_at: i64,
+        flags: &[Flag],
         message_id: &str,
-    ) -> Ergebnis<Option<Fundort>> {
-        self.anhaengen(pfad, roh, empfangen_am, flaggen).await?;
+    ) -> Result<Option<Location>> {
+        self.append(path, raw, received_at, flags).await?;
         Ok(self
-            .nach_message_id(pfad, message_id)
+            .find_by_message_id(path, message_id)
             .await
-            .map(Fundlage::fundorte)
+            .map(Lookup::locations)
             .unwrap_or_default()
             .into_iter()
             .next())
@@ -550,7 +546,7 @@ pub trait Kontobackend: Send + Sync {
     /// Alle Nachrichten des Ordners mit genau dieser Message-Id (ohne
     /// spitze Klammern). `Unklar`, wenn der Server nicht den ganzen Ordner
     /// befragen liess.
-    async fn nach_message_id(&self, pfad: &str, message_id: &str) -> Ergebnis<Fundlage>;
+    async fn find_by_message_id(&self, path: &str, message_id: &str) -> Result<Lookup>;
 
     /// Löscht EINE Nachricht endgültig, ohne Papierkorb. Kann der Server
     /// nicht gezielt löschen (IMAP ohne UIDPLUS), wird sie nur als gelöscht
@@ -563,33 +559,33 @@ pub trait Kontobackend: Send + Sync {
     /// `false` heisst: nicht gelöscht, weil der Ordner inzwischen einen
     /// anderen Bestand hat und die Kennung eine fremde Nachricht träfe. Gibt
     /// es die Nachricht nicht mehr, ist das ein Erfolg.
-    async fn endgueltig_loeschen(&self, pfad: &str, fundort: &Fundort) -> Ergebnis<bool>;
+    async fn delete_permanently(&self, path: &str, location: &Location) -> Result<bool>;
 
     /// Legt den Entwürfe-Ordner an und gibt seine Kennung zurück. Nur rufen,
     /// wenn der Server keinen hat.
-    async fn entwuerfe_ordner_anlegen(&self) -> Ergebnis<String>;
+    async fn create_drafts_folder(&self) -> Result<String>;
 
     /// Legt den Gesendet-Ordner an und gibt seine Kennung zurück. Nur rufen,
     /// wenn der Server keinen hat. Ohne ihn liegt keine Kopie des Gesendeten
     /// beim Server — und nach einem Absturz beim Senden lässt sich nicht
     /// mehr feststellen, ob die Mail draussen ist (Bug #1851).
-    async fn gesendet_ordner_anlegen(&self) -> Ergebnis<String> {
-        Err(Protokollfehler::NochNichtGebaut("Gesendet-Ordner anlegen"))
+    async fn create_sent_folder(&self) -> Result<String> {
+        Err(ProtocolError::NotImplemented("Gesendet-Ordner anlegen"))
     }
 
     /// Legt einen gewöhnlichen Ordner auf oberster Ebene an (ohne Rolle) und
     /// gibt seine Kennung zurück — bei IMAP den Pfad, bei JMAP die Id. Gibt
     /// es ihn schon, ist das kein Fehler. Nur ASCII-Namen: Für alles andere
     /// bräuchte IMAP modifiziertes UTF-7.
-    async fn ordner_sicherstellen(&self, _name: &str) -> Ergebnis<String> {
-        Err(Protokollfehler::NochNichtGebaut("Ordner anlegen"))
+    async fn ensure_folder(&self, _name: &str) -> Result<String> {
+        Err(ProtocolError::NotImplemented("Ordner anlegen"))
     }
 
     /// Behält der Ordner eigene Schlüsselwörter wie `$schlummer-…`? Bei IMAP
     /// nur, wenn PERMANENTFLAGS `\*` enthält — Exchange etwa lässt das
     /// meist nicht zu. Ohne Antwort: nein. Wer nicht weiß, ob ein Wort
     /// hält, verlässt sich nicht darauf.
-    async fn eigene_schluesselwoerter(&self, _pfad: &str) -> Ergebnis<bool> {
+    async fn supports_own_keywords(&self, _path: &str) -> Result<bool> {
         Ok(false)
     }
 
@@ -599,15 +595,15 @@ pub trait Kontobackend: Send + Sync {
     ///
     /// Die Vorgabe „kann nicht“ gilt auch für JMAP: Die Entsprechung dort
     /// (`urn:ietf:params:jmap:metadata`) ist noch ein Entwurf.
-    async fn kontonotiz(&self, _schluessel: &str) -> Ergebnis<Kontonotiz> {
-        Ok(Kontonotiz::KannNicht)
+    async fn account_metadata(&self, _key: &str) -> Result<AccountMetadata> {
+        Ok(AccountMetadata::Unsupported)
     }
 
     /// Schreibt die Notiz, `None` löscht sie. Es gibt keine Bedingung wie
     /// „nur, wenn leer“: Wer zuletzt schreibt, dessen Wert steht da.
     /// `false`: Der Server kann es nicht, geschrieben ist nichts. `wert`
     /// darf nur druckbares ASCII ohne `"` und `\` enthalten.
-    async fn kontonotiz_setzen(&self, _schluessel: &str, _wert: Option<&str>) -> Ergebnis<bool> {
+    async fn set_account_metadata(&self, _key: &str, _value: Option<&str>) -> Result<bool> {
         Ok(false)
     }
 
@@ -620,13 +616,8 @@ pub trait Kontobackend: Send + Sync {
     /// („grusse"), fände er die Mail nicht, in der „Grüße" steht. Mehrere
     /// Wörter müssen alle vorkommen, gleich wo. Ein Ordner, der den Befehl
     /// ablehnt, steht in `abgelehnt` und bricht die Suche nicht ab.
-    async fn suchen(
-        &self,
-        _pfade: &[String],
-        _abfrage: &str,
-        _anzahl: u32,
-    ) -> Ergebnis<Serversuche> {
-        Err(Protokollfehler::NochNichtGebaut("Suche auf dem Server"))
+    async fn search(&self, _paths: &[String], _query: &str, _count: u32) -> Result<ServerSearch> {
+        Err(ProtocolError::NotImplemented("Suche auf dem Server"))
     }
 
     /// Verschickt eine fertige Nachricht.
@@ -635,13 +626,13 @@ pub trait Kontobackend: Send + Sync {
     /// `From:`-Kopfzeile. Die beiden dürfen auseinandergehen — bei
     /// Verteilern und Weiterleitungen tun sie das regelmässig — und ein
     /// Server, der prüft, prüft den Umschlag.
-    async fn senden(&self, roh: &[u8], absender: &str, empfaenger: &[String]) -> Ergebnis<()>;
+    async fn send(&self, raw: &[u8], sender: &str, recipients: &[String]) -> Result<()>;
 
     /// Anmelden, ohne etwas zu verändern — für „Verbindung prüfen". Prüft
     /// beide Richtungen: Ein Konto, das liest, aber nicht senden kann, fällt
     /// sonst erst beim ersten Absenden auf, mit einer fertig geschriebenen
     /// Mail in der Hand.
-    async fn pruefen(&self) -> Ergebnis<()> {
-        self.ordner().await.map(|_| ())
+    async fn check_connection(&self) -> Result<()> {
+        self.folders().await.map(|_| ())
     }
 }

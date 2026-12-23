@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use mail_proto::tls::{Vertrauen, http_klient};
+use mail_proto::tls::{Trust, http_client};
 
 use crate::Assistentfehler;
 
 pub(crate) fn klient(bauer: reqwest::ClientBuilder) -> Result<reqwest::Client, Assistentfehler> {
-    http_klient(Vertrauen::Plattform, bauer).map_err(|grund| Assistentfehler::Einrichtung { grund })
+    http_client(Trust::Platform, bauer).map_err(|grund| Assistentfehler::Einrichtung { grund })
 }
 
 /// Bis die Verbindung steht. Länger heißt: nicht erreichbar.

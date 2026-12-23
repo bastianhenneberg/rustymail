@@ -22,25 +22,24 @@
 //! ```
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
 
-fn zugang(geheimnis: &str, anmeldeart: Anmeldeart) -> Zugang {
-    Zugang {
+fn access(secret: &str, auth_method: AuthMethod) -> ServerAccess {
+    ServerAccess {
         host: std::env::var("RUSTYMAIL_IMAP_HOST")
             .expect("RUSTYMAIL_IMAP_HOST setzen — siehe Kopf dieser Datei"),
         port: 993,
-        benutzer: std::env::var("RUSTYMAIL_IMAP_USER")
-            .expect("RUSTYMAIL_IMAP_USER setzen"),
-        geheimnis: geheimnis.to_owned(),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart,
-        senden: None,
+        username: std::env::var("RUSTYMAIL_IMAP_USER").expect("RUSTYMAIL_IMAP_USER setzen"),
+        secret: secret.to_owned(),
+        tls_mode: TlsMode::Tls,
+        auth_method,
+        send: None,
     }
 }
 
 #[tokio::test]
 #[ignore = "braucht einen erreichbaren echten IMAP-Server"]
-async fn ein_ungueltiges_token_kommt_als_anmeldefehler_an() {
+async fn an_invalid_token_arrives_as_a_login_error() {
     // Der Weg bis hierher ist der eigentliche Prüfpunkt: TLS mit
     // Zertifikatsprüfung gegen den Systemspeicher, `AUTHENTICATE XOAUTH2`,
     // die leere Aufforderung, die Antwort im vorgeschriebenen Format — und
@@ -50,25 +49,25 @@ async fn ein_ungueltiges_token_kommt_als_anmeldefehler_an() {
     // `AnmeldungAbgelehnt` zeigt sie „neu anmelden" statt „später nochmal
     // versuchen". Ein abgelaufenes Token sieht für den Server genauso aus
     // wie dieses erfundene.
-    let backend = ImapBackend::neu(zugang("kein-gueltiges-token", Anmeldeart::XOauth2));
+    let backend = ImapBackend::new(access("kein-gueltiges-token", AuthMethod::XOauth2));
 
-    let fehler = backend.ordner().await.expect_err("muss scheitern");
+    let error = backend.folders().await.expect_err("muss scheitern");
     assert!(
-        matches!(fehler, mail_proto::Protokollfehler::AnmeldungAbgelehnt(_)),
-        "falsche Fehlerart — die Oberfläche zeigt dann das Falsche an: {fehler:?}"
+        matches!(error, mail_proto::ProtocolError::LoginRejected(_)),
+        "falsche Fehlerart — die Oberfläche zeigt dann das Falsche an: {error:?}"
     );
 }
 
 #[tokio::test]
 #[ignore = "braucht einen erreichbaren echten IMAP-Server"]
-async fn ein_falsches_passwort_wird_anders_gemeldet_als_ein_ausfall() {
+async fn a_wrong_password_is_reported_differently_from_an_outage() {
     // Gegenprobe zur Passwort-Anmeldung, damit beide Wege dieselbe
     // Fehlerart liefern.
-    let backend = ImapBackend::neu(zugang("falsch", Anmeldeart::Passwort));
+    let backend = ImapBackend::new(access("falsch", AuthMethod::Password));
 
-    let fehler = backend.ordner().await.expect_err("muss scheitern");
+    let error = backend.folders().await.expect_err("muss scheitern");
     assert!(
-        matches!(fehler, mail_proto::Protokollfehler::AnmeldungAbgelehnt(_)),
-        "falsche Fehlerart: {fehler:?}"
+        matches!(error, mail_proto::ProtocolError::LoginRejected(_)),
+        "falsche Fehlerart: {error:?}"
     );
 }

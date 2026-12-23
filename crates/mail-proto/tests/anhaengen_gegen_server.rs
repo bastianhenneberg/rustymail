@@ -21,32 +21,32 @@
 //! ```
 //!
 //! Von Hand: `RUSTYMAIL_IMAPS=<port> RUSTYMAIL_BENUTZER=<name>
-//! RUSTYMAIL_GEHEIMNIS=<passwort> cargo test -p mail-proto --features
+//! RUSTYMAIL_GEHEIMNIS=<password> cargo test -p mail-proto --features
 //! test-support --test anhaengen_gegen_server -- --ignored --test-threads=1`
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, ServerAccess, TlsMode};
 
-fn umgebung(name: &str) -> String {
+fn env_var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} setzen, siehe Kopf dieser Datei"))
 }
 
 /// Jeder Aufruf ist eine eigene Verbindung, wie ein zweites Gerät.
 fn backend() -> ImapBackend {
-    ImapBackend::neu_ungeprueft(Zugang {
+    ImapBackend::new_unverified(ServerAccess {
         host: "localhost".to_owned(),
-        port: umgebung("RUSTYMAIL_IMAPS").parse().expect("Port"),
-        benutzer: umgebung("RUSTYMAIL_BENUTZER"),
-        geheimnis: umgebung("RUSTYMAIL_GEHEIMNIS"),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        port: env_var("RUSTYMAIL_IMAPS").parse().expect("Port"),
+        username: env_var("RUSTYMAIL_BENUTZER"),
+        secret: env_var("RUSTYMAIL_GEHEIMNIS"),
+        tls_mode: TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
-fn kennzeichen() -> u128 {
+fn unique_tag() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("Uhr")
@@ -54,26 +54,26 @@ fn kennzeichen() -> u128 {
 }
 
 /// Eine Mail mit `zeilen` Zeilen Text zu je 75 Bytes.
-fn mail(message_id: &str, zeilen: usize) -> Vec<u8> {
-    let mut roh = format!(
+fn mail(message_id: &str, lines: usize) -> Vec<u8> {
+    let mut raw = format!(
         "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: {message_id}\r\n\
          Message-ID: <{message_id}>\r\nDate: Mon, 21 Dec 2026 10:00:00 +0000\r\n\r\nHallo\r\n"
     )
     .into_bytes();
-    for _ in 0..zeilen {
-        roh.extend_from_slice(
+    for _ in 0..lines {
+        raw.extend_from_slice(
             b"Eine Zeile, damit die Antwort auf das Holen mehr als ein Paket braucht.\r\n",
         );
     }
-    roh
+    raw
 }
 
-async fn entwuerfe(backend: &ImapBackend) -> String {
-    let ordner = backend.ordner().await.expect("Ordnerliste");
-    match ordner.iter().find(|o| o.rolle.as_deref() == Some("drafts")) {
-        Some(ordner) => ordner.pfad.clone(),
+async fn drafts(backend: &ImapBackend) -> String {
+    let folders = backend.folders().await.expect("Ordnerliste");
+    match folders.iter().find(|o| o.role.as_deref() == Some("drafts")) {
+        Some(folders) => folders.path.clone(),
         None => backend
-            .entwuerfe_ordner_anlegen()
+            .create_drafts_folder()
             .await
             .expect("Entwürfe anlegen"),
     }
@@ -81,33 +81,28 @@ async fn entwuerfe(backend: &ImapBackend) -> String {
 
 /// Gezählt über die UIDs, nicht über die Suche nach der Message-ID: Stalwart
 /// findet `HEADER Message-ID` nicht (gemessen am 21.12.2026).
-async fn anzahl(backend: &ImapBackend, pfad: &str) -> usize {
-    backend
-        .kennungen(pfad)
-        .await
-        .expect("Kennungen")
-        .kennungen
-        .len()
+async fn count(backend: &ImapBackend, path: &str) -> usize {
+    backend.ids(path).await.expect("Kennungen").ids.len()
 }
 
 #[tokio::test]
 #[ignore = "braucht einen Server, siehe scripts/anhaengen-gegen-server.sh"]
-async fn neue_post_im_gewaehlten_ordner_stoert_das_ablegen_nicht() {
-    let geraet = backend();
-    let anderes = backend();
-    let ziel = entwuerfe(&geraet).await;
-    let zeichen = kennzeichen();
+async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
+    let device = backend();
+    let other_device = backend();
+    let target = drafts(&device).await;
+    let ch = unique_tag();
 
-    for (nummer, pfad) in ["INBOX", ziel.as_str()].into_iter().enumerate() {
+    for (number, path) in ["INBOX", target.as_str()].into_iter().enumerate() {
         // INBOX bleibt auf der Verbindung gewählt.
-        geraet
-            .kopfzeilen("INBOX", None, 5)
+        device
+            .headers("INBOX", None, 5)
             .await
             .expect("INBOX öffnen");
-        anderes
-            .anhaengen(
+        other_device
+            .append(
                 "INBOX",
-                &mail(&format!("aussen-{zeichen}-{nummer}@beispiel.de"), 0),
+                &mail(&format!("aussen-{ch}-{number}@beispiel.de"), 0),
                 0,
                 &[],
             )
@@ -116,78 +111,78 @@ async fn neue_post_im_gewaehlten_ordner_stoert_das_ablegen_nicht() {
         // Zeit für den Server, die neue Post der ersten Verbindung anzukündigen.
         tokio::time::sleep(Duration::from_secs(1)).await;
 
-        let vorher = anzahl(&anderes, pfad).await;
-        let eigene = mail(&format!("eigen-{zeichen}-{nummer}@beispiel.de"), 0);
-        geraet
-            .anhaengen(pfad, &eigene, 0, &[])
+        let before = count(&other_device, path).await;
+        let own = mail(&format!("eigen-{ch}-{number}@beispiel.de"), 0);
+        device
+            .append(path, &own, 0, &[])
             .await
-            .unwrap_or_else(|fehler| panic!("Ablegen in {pfad} nach neuer Post: {fehler}"));
+            .unwrap_or_else(|error| panic!("Ablegen in {path} nach neuer Post: {error}"));
         assert_eq!(
-            anzahl(&anderes, pfad).await,
-            vorher + 1,
-            "{pfad}: genau eine Mail mehr"
+            count(&other_device, path).await,
+            before + 1,
+            "{path}: genau eine Mail mehr"
         );
     }
 }
 
 #[tokio::test]
 #[ignore = "braucht einen Server, siehe scripts/anhaengen-gegen-server.sh"]
-async fn ein_abgebrochener_befehl_verdirbt_das_naechste_ablegen_nicht() {
-    let geraet = backend();
-    let anderes = backend();
-    let ziel = entwuerfe(&geraet).await;
-    let zeichen = kennzeichen();
+async fn an_aborted_command_does_not_spoil_the_next_append() {
+    let device = backend();
+    let other_device = backend();
+    let target = drafts(&device).await;
+    let ch = unique_tag();
 
     // Rund 4 MB: Das Holen dauert auch auf dem eigenen Rechner einige
     // Millisekunden, und ein Abbruch trifft mitten in die Antwort.
-    anderes
-        .anhaengen(
+    other_device
+        .append(
             "INBOX",
-            &mail(&format!("gross-{zeichen}@beispiel.de"), 55_000),
+            &mail(&format!("gross-{ch}@beispiel.de"), 55_000),
             0,
             &[],
         )
         .await
         .expect("große Mail");
-    let gross = anderes
-        .kennungen("INBOX")
+    let upper = other_device
+        .ids("INBOX")
         .await
         .expect("Kennungen")
-        .kennungen
+        .ids
         .last()
         .cloned()
         .expect("die große Mail");
 
-    let mut abgebrochen = 0;
-    for frist in [1, 2, 4, 8, 16, 32, 64] {
+    let mut aborted = 0;
+    for timeout in [1, 2, 4, 8, 16, 32, 64] {
         // Eine stehende Sitzung, damit der Abbruch im Befehl trifft und nicht
         // in der Anmeldung.
-        geraet.ordner().await.expect("Ordnerliste");
-        let holen = geraet.rohfassung("INBOX", &gross);
-        if tokio::time::timeout(Duration::from_millis(frist), holen)
+        device.folders().await.expect("Ordnerliste");
+        let fetch = device.raw_message("INBOX", &upper);
+        if tokio::time::timeout(Duration::from_millis(timeout), fetch)
             .await
             .is_ok()
         {
             continue;
         }
-        abgebrochen += 1;
+        aborted += 1;
 
-        let vorher = anzahl(&anderes, &ziel).await;
-        let eigene = mail(&format!("nach-abbruch-{zeichen}-{frist}@beispiel.de"), 0);
-        let ergebnis = geraet.anhaengen(&ziel, &eigene, 0, &[]).await;
-        let nachher = anzahl(&anderes, &ziel).await;
+        let before = count(&other_device, &target).await;
+        let own = mail(&format!("nach-abbruch-{ch}-{timeout}@beispiel.de"), 0);
+        let result = device.append(&target, &own, 0, &[]).await;
+        let after = count(&other_device, &target).await;
         assert!(
-            ergebnis.is_ok(),
-            "Abbruch nach {frist} ms, danach Ablegen: {ergebnis:?}"
+            result.is_ok(),
+            "Abbruch nach {timeout} ms, danach Ablegen: {result:?}"
         );
         assert_eq!(
-            nachher,
-            vorher + 1,
-            "Abbruch nach {frist} ms: genau eine Mail mehr"
+            after,
+            before + 1,
+            "Abbruch nach {timeout} ms: genau eine Mail mehr"
         );
     }
     assert!(
-        abgebrochen >= 2,
-        "nur {abgebrochen} Abbrüche, der Test prüft nichts"
+        aborted >= 2,
+        "nur {aborted} Abbrüche, der Test prüft nichts"
     );
 }

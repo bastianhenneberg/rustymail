@@ -48,7 +48,7 @@ pub enum Vorgehen {
     VonVorn { grund: String },
 }
 
-pub fn vorgehen_bestimmen(lokal: &Ordnerzustand, server: &mail_proto::Ordner) -> Vorgehen {
+pub fn vorgehen_bestimmen(lokal: &Ordnerzustand, server: &mail_proto::Folder) -> Vorgehen {
     match (lokal.uidvalidity, server.uidvalidity) {
         (Some(alt), Some(neu)) if alt != neu => Vorgehen::VonVorn {
             grund: format!("UIDVALIDITY {alt} → {neu}"),
@@ -108,14 +108,14 @@ pub enum AusstehendeOperation {
 mod tests {
     use super::*;
 
-    fn server_ordner(uidvalidity: Option<u32>, modseq: Option<u64>) -> mail_proto::Ordner {
-        mail_proto::Ordner {
-            pfad: "INBOX".into(),
+    fn server_ordner(uidvalidity: Option<u32>, modseq: Option<u64>) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: "INBOX".into(),
             name: "INBOX".into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: None,
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: None,
             uidvalidity,
             highestmodseq: modseq,
         }

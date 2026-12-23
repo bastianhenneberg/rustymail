@@ -9,157 +9,153 @@
 use std::sync::{Arc, Mutex};
 
 use mail_proto::imap::ImapBackend;
-use mail_proto::{Anmeldeart, Kontobackend, Verschluesselung, Zugang};
+use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 fn tls() -> TlsAcceptor {
-    mail_proto::tls::anbieter_sicherstellen();
-    let zertifikat = include_bytes!("zertifikat/zertifikat.der").to_vec();
-    let schluessel = include_bytes!("zertifikat/schluessel.der").to_vec();
-    let einrichtung = rustls::ServerConfig::builder()
+    mail_proto::tls::ensure_crypto_provider();
+    let certificate = include_bytes!("zertifikat/zertifikat.der").to_vec();
+    let key = include_bytes!("zertifikat/schluessel.der").to_vec();
+    let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(
-            vec![zertifikat.into()],
-            rustls::pki_types::PrivateKeyDer::Pkcs8(schluessel.into()),
+            vec![certificate.into()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
         .expect("Testzertifikat");
-    TlsAcceptor::from(Arc::new(einrichtung))
+    TlsAcceptor::from(Arc::new(config))
 }
 
 const TEXT: &str = r#"("text" "plain" NIL NIL NIL "7bit" 5 1 NIL NIL NIL NIL)"#;
-const MIT_PDF: &str = r#"(("text" "plain" NIL NIL NIL "7bit" 5 1 NIL NIL NIL NIL)("application" "pdf" NIL NIL NIL "base64" 9 NIL ("attachment" ("filename" "a.pdf")) NIL NIL) "mixed" ("boundary" "g") NIL NIL NIL)"#;
+const WITH_PDF: &str = r#"(("text" "plain" NIL NIL NIL "7bit" 5 1 NIL NIL NIL NIL)("application" "pdf" NIL NIL NIL "base64" 9 NIL ("attachment" ("filename" "a.pdf")) NIL NIL) "mixed" ("boundary" "g") NIL NIL NIL)"#;
 /// Die Grösse fehlt. Flach, also überliest imap-proto die Antwort.
-const OHNE_GROESSE: &str = r#"("text" "plain" NIL NIL NIL "7bit" NIL NIL)"#;
+const WITHOUT_SIZE: &str = r#"("text" "plain" NIL NIL NIL "7bit" NIL NIL)"#;
 /// `\x` gibt es nicht. Verschachtelt, also bricht der Strom ab.
-const KRUMM: &str = r#"("application" "pdf" ("name" "a\x.pdf") NIL NIL "base64" 9)"#;
+const MALFORMED: &str = r#"("application" "pdf" ("name" "a\x.pdf") NIL NIL "base64" 9)"#;
 
 /// Welche UIDs je FETCH gefragt wurden.
-type Fragen = Arc<Mutex<Vec<String>>>;
+type Queries = Arc<Mutex<Vec<String>>>;
 
 /// Ein Ordner mit den UIDs 1 bis 5. `aufbau` sagt, was der Server je UID
 /// antwortet.
-async fn imap(aufbau: fn(u32) -> &'static str, fragen: Fragen) -> ImapBackend {
-    let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = lauscher.local_addr().expect("Adresse").port();
+async fn imap(layout: fn(u32) -> &'static str, queries: Queries) -> ImapBackend {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
+    let port = listener.local_addr().expect("Adresse").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = lauscher.accept().await.expect("Verbindung");
-            let fragen = fragen.clone();
+            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let queries = queries.clone();
             tokio::spawn(async move {
-                let Ok(strom) = tls().accept(tcp).await else {
+                let Ok(stream) = tls().accept(tcp).await else {
                     return;
                 };
-                let mut strom = BufReader::new(strom);
-                let _ = strom.write_all(b"* OK bereit\r\n").await;
+                let mut stream = BufReader::new(stream);
+                let _ = stream.write_all(b"* OK bereit\r\n").await;
                 loop {
-                    let mut zeile = String::new();
-                    if strom.read_line(&mut zeile).await.unwrap_or(0) == 0 {
+                    let mut line = String::new();
+                    if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
                         return;
                     }
-                    let (marke, befehl) = zeile.trim_end().split_once(' ').expect("Befehl");
-                    let mut antwort = String::new();
-                    if befehl.starts_with("EXAMINE") {
-                        antwort.push_str("* 5 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n");
-                    } else if let Some(rest) = befehl.strip_prefix("UID FETCH ") {
-                        let (menge, _) = rest.split_once(' ').expect("Menge");
-                        fragen.lock().unwrap().push(menge.to_owned());
-                        for uid in uids(menge) {
-                            antwort.push_str(&format!(
+                    let (cursor, command) = line.trim_end().split_once(' ').expect("Befehl");
+                    let mut response = String::new();
+                    if command.starts_with("EXAMINE") {
+                        response.push_str("* 5 EXISTS\r\n* OK [UIDVALIDITY 1] ok\r\n");
+                    } else if let Some(rest) = command.strip_prefix("UID FETCH ") {
+                        let (set, _) = rest.split_once(' ').expect("Menge");
+                        queries.lock().unwrap().push(set.to_owned());
+                        for uid in uids(set) {
+                            response.push_str(&format!(
                                 "* {uid} FETCH (UID {uid} BODYSTRUCTURE {})\r\n",
-                                aufbau(uid)
+                                layout(uid)
                             ));
                         }
                     }
-                    antwort.push_str(&format!("{marke} OK fertig\r\n"));
-                    let _ = strom.write_all(antwort.as_bytes()).await;
-                    let _ = strom.flush().await;
+                    response.push_str(&format!("{cursor} OK fertig\r\n"));
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.flush().await;
                 }
             });
         }
     });
-    ImapBackend::neu_ungeprueft(Zugang {
+    ImapBackend::new_unverified(ServerAccess {
         host: "localhost".into(),
         port,
-        benutzer: "test".into(),
-        geheimnis: "geheim".into(),
-        verschluesselung: Verschluesselung::Tls,
-        anmeldeart: Anmeldeart::Passwort,
-        senden: None,
+        username: "test".into(),
+        secret: "geheim".into(),
+        tls_mode: TlsMode::Tls,
+        auth_method: AuthMethod::Password,
+        send: None,
     })
 }
 
-fn uids(menge: &str) -> Vec<u32> {
-    menge
-        .split(',')
-        .flat_map(|teil| {
-            let (von, bis) = teil.split_once(':').unwrap_or((teil, teil));
-            von.parse().expect("UID")..=bis.parse().expect("UID")
+fn uids(set: &str) -> Vec<u32> {
+    set.split(',')
+        .flat_map(|part| {
+            let (from, until) = part.split_once(':').unwrap_or((part, part));
+            from.parse().expect("UID")..=until.parse().expect("UID")
         })
         .collect()
 }
 
-async fn gefragt(backend: &ImapBackend) -> Vec<(String, bool)> {
-    let kennungen: Vec<String> = (1..=5).map(|uid: u32| uid.to_string()).collect();
-    let mut befunde = backend
-        .mit_anhang("INBOX", &kennungen)
+async fn asked(backend: &ImapBackend) -> Vec<(String, bool)> {
+    let ids: Vec<String> = (1..=5).map(|uid: u32| uid.to_string()).collect();
+    let mut findings = backend
+        .has_attachments("INBOX", &ids)
         .await
         .expect("Befunde");
-    befunde.sort();
-    befunde
+    findings.sort();
+    findings
 }
 
-fn soll(befunde: [bool; 5]) -> Vec<(String, bool)> {
+fn want(findings: [bool; 5]) -> Vec<(String, bool)> {
     (1..=5)
         .map(|uid: u32| uid.to_string())
-        .zip(befunde)
+        .zip(findings)
         .collect()
 }
 
 #[tokio::test]
-async fn ein_befehl_fuer_alle() {
-    let fragen = Fragen::default();
-    let aufbau = |uid| if uid % 2 == 0 { MIT_PDF } else { TEXT };
-    let backend = imap(aufbau, fragen.clone()).await;
+async fn one_command_for_all() {
+    let queries = Queries::default();
+    let layout = |uid| if uid % 2 == 0 { WITH_PDF } else { TEXT };
+    let backend = imap(layout, queries.clone()).await;
     assert_eq!(
-        gefragt(&backend).await,
-        soll([false, true, false, true, false])
+        asked(&backend).await,
+        want([false, true, false, true, false])
     );
-    assert_eq!(*fragen.lock().unwrap(), ["1:5"]);
+    assert_eq!(*queries.lock().unwrap(), ["1:5"]);
 }
 
 /// Mail 3 ist unlesbar: Sie allein bleibt ohne Büroklammer.
 #[tokio::test]
-async fn eine_unlesbare_antwort_kostet_nur_ihre_mail() {
-    let fragen = Fragen::default();
-    let aufbau = |uid| if uid == 3 { KRUMM } else { MIT_PDF };
-    let backend = imap(aufbau, fragen.clone()).await;
-    let befunde = gefragt(&backend).await;
-    assert_eq!(befunde, soll([true, true, false, true, true]));
-    assert_eq!(*fragen.lock().unwrap(), ["1:5", "3", "4:5"]);
+async fn an_unreadable_response_costs_only_its_mail() {
+    let queries = Queries::default();
+    let layout = |uid| if uid == 3 { MALFORMED } else { WITH_PDF };
+    let backend = imap(layout, queries.clone()).await;
+    let findings = asked(&backend).await;
+    assert_eq!(findings, want([true, true, false, true, true]));
+    assert_eq!(*queries.lock().unwrap(), ["1:5", "3", "4:5"]);
 }
 
 /// Sie gilt als beantwortet und wird nicht bei jedem Abgleich neu gefragt.
 #[tokio::test]
-async fn eine_ueberlesene_antwort_gilt_als_ohne_anhang() {
-    let fragen = Fragen::default();
-    let aufbau = |uid| if uid == 3 { OHNE_GROESSE } else { MIT_PDF };
-    let backend = imap(aufbau, fragen.clone()).await;
-    assert_eq!(
-        gefragt(&backend).await,
-        soll([true, true, false, true, true])
-    );
-    assert_eq!(*fragen.lock().unwrap(), ["1:5"]);
+async fn a_skipped_response_counts_as_without_attachment() {
+    let queries = Queries::default();
+    let layout = |uid| if uid == 3 { WITHOUT_SIZE } else { WITH_PDF };
+    let backend = imap(layout, queries.clone()).await;
+    assert_eq!(asked(&backend).await, want([true, true, false, true, true]));
+    assert_eq!(*queries.lock().unwrap(), ["1:5"]);
 }
 
 /// Versteht imap-proto diesen Server gar nicht, meldet sich der Client nicht
 /// für jede Mail neu an.
 #[tokio::test]
-async fn lauter_unlesbare_antworten_enden() {
-    let fragen = Fragen::default();
-    let backend = imap(|_| KRUMM, fragen.clone()).await;
-    let befunde = gefragt(&backend).await;
-    assert!(!befunde.is_empty() && befunde.iter().all(|(_, hat)| !hat));
-    assert!(fragen.lock().unwrap().len() <= 10);
+async fn only_unreadable_responses_end() {
+    let queries = Queries::default();
+    let backend = imap(|_| MALFORMED, queries.clone()).await;
+    let findings = asked(&backend).await;
+    assert!(!findings.is_empty() && findings.iter().all(|(_, has)| !has));
+    assert!(queries.lock().unwrap().len() <= 10);
 }

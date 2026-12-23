@@ -12,7 +12,7 @@ use mail_core::{
     Datei, Einrichtung, Entwurfsinhalt, Ereignis, EreignisHoerer, Ergebnis, Kern, Kontoentwurf,
     Ordnerrolle, Protokoll, Schreibart, Tresor, Verbindungsdaten, Verschluesselung,
 };
-use mail_proto::{Flagge, Fundort, Kontobackend};
+use mail_proto::{Flag, Location, AccountBackend};
 
 const BENUTZER: &str = "abgleich";
 
@@ -130,35 +130,35 @@ fn inhalt(konto_id: &str, betreff: &str, text: &str) -> Entwurfsinhalt {
 }
 
 fn server() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
 /// Was wirklich auf dem Server liegt: (UID, Flaggen, Rohfassung), nur mit
 /// diesem Betreff.
-async fn beim_server(pfad: &str, betreff: &str) -> Vec<(String, Vec<Flagge>, String)> {
+async fn beim_server(pfad: &str, betreff: &str) -> Vec<(String, Vec<Flag>, String)> {
     let server = server();
     let seite = server
-        .kopfzeilen(pfad, None, u32::MAX)
+        .headers(pfad, None, u32::MAX)
         .await
         .expect("Bestand");
     let mut gefunden = Vec::new();
-    for kopf in seite.kopfzeilen {
-        if kopf.betreff == betreff {
+    for kopf in seite.headers {
+        if kopf.subject == betreff {
             let roh = server
-                .rohfassung(pfad, &kopf.kennung)
+                .raw_message(pfad, &kopf.id)
                 .await
                 .expect("Rohfassung");
             gefunden.push((
-                kopf.kennung,
-                kopf.flaggen,
+                kopf.id,
+                kopf.flags,
                 String::from_utf8_lossy(&roh).into_owned(),
             ));
         }
@@ -200,7 +200,7 @@ async fn ein_entwurf_wird_abgelegt_ersetzt_und_verschwindet_beim_senden() {
     let liegt = beim_server(ordner, &betreff).await;
     assert_eq!(liegt.len(), 1);
     assert!(
-        liegt[0].1.contains(&Flagge::Entwurf),
+        liegt[0].1.contains(&Flag::Draft),
         "ohne \\Draft: {:?}",
         liegt[0].1
     );
@@ -379,7 +379,7 @@ async fn ein_abbruch_mitten_im_ablegen_hinterlaesst_keine_doppelten() {
         .schedule_draft_copy("e", &g.entwuerfe, message_id)
         .expect("vormerken");
     server()
-        .anhaengen(
+        .append(
             ordner,
             format!(
                 "From: {BENUTZER}@localhost\r\nSubject: {betreff}\r\n\
@@ -387,7 +387,7 @@ async fn ein_abbruch_mitten_im_ablegen_hinterlaesst_keine_doppelten() {
             )
             .as_bytes(),
             1_797_000_000_000,
-            &[Flagge::Entwurf],
+            &[Flag::Draft],
         )
         .await
         .expect("einlegen");
@@ -416,7 +416,7 @@ async fn bei_anderer_uidvalidity_wird_nichts_geloescht() {
     let server = server();
     let message_id = format!("fremd.{}@beispiel.de", betreff.replace(' ', "."));
     let fundort = server
-        .anhaengen_und_finden(
+        .append_and_locate(
             ordner,
             format!("Subject: {betreff}\r\nMessage-ID: <{message_id}>\r\n\r\nText\r\n").as_bytes(),
             1_797_000_000_000,
@@ -426,20 +426,20 @@ async fn bei_anderer_uidvalidity_wird_nichts_geloescht() {
         .await
         .expect("einlegen")
         .expect("GreenMail findet über die Message-Id");
-    let verkehrt = Fundort {
+    let verkehrt = Location {
         uidvalidity: fundort.uidvalidity.map(|wert| wert + 1),
         ..fundort.clone()
     };
     assert!(
         !server
-            .endgueltig_loeschen(ordner, &verkehrt)
+            .delete_permanently(ordner, &verkehrt)
             .await
             .expect("ablehnen")
     );
     assert_eq!(beim_server(ordner, &betreff).await.len(), 1);
     assert!(
         server
-            .endgueltig_loeschen(ordner, &fundort)
+            .delete_permanently(ordner, &fundort)
             .await
             .expect("löschen")
     );

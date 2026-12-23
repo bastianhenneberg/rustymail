@@ -20,15 +20,15 @@ use rustls_platform_verifier::ConfigVerifierExt;
 
 /// Wem beim Zertifikat geglaubt wird.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Vertrauen {
+pub enum Trust {
     /// Die Wurzelzertifikate des Betriebssystems. Der einzige Wert, den es
     /// in einem Release-Build gibt.
     #[default]
-    Plattform,
+    Platform,
     /// Jedes Zertifikat, ungeprüft. Nur mit `test-support`, nur für einen
     /// Testserver auf dem eigenen Rechner.
     #[cfg(feature = "test-support")]
-    Ungeprueft,
+    Unverified,
 }
 
 /// Setzt `ring` als Krypto-Anbieter des Prozesses — einmal, beim ersten
@@ -42,9 +42,9 @@ pub enum Vertrauen {
 ///
 /// Ein zweiter Aufruf tut nichts: `install_default` meldet dann einen
 /// Fehler, und der ist hier kein Fehler, sondern die Antwort „steht schon".
-pub fn anbieter_sicherstellen() {
-    static EINMAL: std::sync::Once = std::sync::Once::new();
-    EINMAL.call_once(|| {
+pub fn ensure_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
         if rustls::crypto::ring::default_provider()
             .install_default()
             .is_err()
@@ -57,21 +57,21 @@ pub fn anbieter_sicherstellen() {
 /// Scheitert, wenn der Vertrauensspeicher des Systems nicht benutzbar ist —
 /// auf Android etwa, wenn `init_with_env()` fehlt. Das ist ein echter
 /// Betriebsfehler und gehört nach oben, nicht in ein `expect`.
-pub fn einrichtung(vertrauen: Vertrauen) -> Result<Arc<ClientConfig>, rustls::Error> {
-    anbieter_sicherstellen();
-    match vertrauen {
+pub fn config(trust: Trust) -> Result<Arc<ClientConfig>, rustls::Error> {
+    ensure_crypto_provider();
+    match trust {
         // Einmal gebaut und behalten: Den Vertrauensspeicher des Systems je
         // Verbindung zu lesen kostet auf Android und macOS messbar.
-        Vertrauen::Plattform => {
-            static EINMAL: std::sync::OnceLock<Arc<ClientConfig>> = std::sync::OnceLock::new();
-            if let Some(fertig) = EINMAL.get() {
-                return Ok(Arc::clone(fertig));
+        Trust::Platform => {
+            static ONCE: std::sync::OnceLock<Arc<ClientConfig>> = std::sync::OnceLock::new();
+            if let Some(finished) = ONCE.get() {
+                return Ok(Arc::clone(finished));
             }
-            let frisch = Arc::new(ClientConfig::with_platform_verifier()?);
-            Ok(Arc::clone(EINMAL.get_or_init(|| frisch)))
+            let fresh = Arc::new(ClientConfig::with_platform_verifier()?);
+            Ok(Arc::clone(ONCE.get_or_init(|| fresh)))
         }
         #[cfg(feature = "test-support")]
-        Vertrauen::Ungeprueft => Ok(Arc::new(ungeprueft::einrichtung())),
+        Trust::Unverified => Ok(Arc::new(unverified::config())),
     }
 }
 
@@ -88,24 +88,23 @@ pub fn einrichtung(vertrauen: Vertrauen) -> Result<Arc<ClientConfig>, rustls::Er
 ///
 /// ALPN gehört nur hierher: Ein IMAP-Server, dem man `h2` anbietet, darf
 /// die Verbindung ablehnen.
-pub fn http_einrichtung(vertrauen: Vertrauen) -> Result<ClientConfig, rustls::Error> {
-    let mut einrichtung = ClientConfig::clone(&*einrichtung(vertrauen)?);
-    einrichtung.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(einrichtung)
+pub fn http_config(trust: Trust) -> Result<ClientConfig, rustls::Error> {
+    let mut config = ClientConfig::clone(&*config(trust)?);
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 /// Ein HTTP-Klient mit [`http_einrichtung`]. `bauer` trägt, was je Zweck
 /// verschieden ist (Fristen, Weiterleitungen, Kennung).
-pub fn http_klient(
-    vertrauen: Vertrauen,
-    bauer: reqwest::ClientBuilder,
+pub fn http_client(
+    trust: Trust,
+    builder: reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, String> {
-    let einrichtung =
-        http_einrichtung(vertrauen).map_err(|fehler| format!("TLS nicht einrichtbar: {fehler}"))?;
-    bauer
-        .tls_backend_preconfigured(einrichtung)
+    let config = http_config(trust).map_err(|error| format!("TLS nicht einrichtbar: {error}"))?;
+    builder
+        .tls_backend_preconfigured(config)
         .build()
-        .map_err(|fehler| fehler.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// Der ungeprüfte Weg steht absichtlich in einem eigenen, feature-geschalteten
@@ -113,7 +112,7 @@ pub fn http_klient(
 /// versehentlich setzen, ein Feature muss jemand in eine Cargo.toml
 /// schreiben. In `cargo build --release` existiert dieser Code nicht.
 #[cfg(feature = "test-support")]
-mod ungeprueft {
+mod unverified {
     use rustls::DigitallySignedStruct;
     use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
     use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
@@ -121,44 +120,44 @@ mod ungeprueft {
     use std::sync::Arc;
 
     #[derive(Debug)]
-    struct AlleszulasserPruefer(Arc<CryptoProvider>);
+    struct AcceptAnyVerifier(Arc<CryptoProvider>);
 
-    impl ServerCertVerifier for AlleszulasserPruefer {
+    impl ServerCertVerifier for AcceptAnyVerifier {
         fn verify_server_cert(
             &self,
-            _ende: &CertificateDer<'_>,
-            _zwischen: &[CertificateDer<'_>],
+            _end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
             _name: &ServerName<'_>,
             _ocsp: &[u8],
-            _jetzt: UnixTime,
+            _now: UnixTime,
         ) -> Result<ServerCertVerified, rustls::Error> {
             Ok(ServerCertVerified::assertion())
         }
 
         fn verify_tls12_signature(
             &self,
-            nachricht: &[u8],
-            zertifikat: &CertificateDer<'_>,
-            unterschrift: &DigitallySignedStruct,
+            message: &[u8],
+            certificate: &CertificateDer<'_>,
+            signature_data: &DigitallySignedStruct,
         ) -> Result<HandshakeSignatureValid, rustls::Error> {
             verify_tls12_signature(
-                nachricht,
-                zertifikat,
-                unterschrift,
+                message,
+                certificate,
+                signature_data,
                 &self.0.signature_verification_algorithms,
             )
         }
 
         fn verify_tls13_signature(
             &self,
-            nachricht: &[u8],
-            zertifikat: &CertificateDer<'_>,
-            unterschrift: &DigitallySignedStruct,
+            message: &[u8],
+            certificate: &CertificateDer<'_>,
+            signature_data: &DigitallySignedStruct,
         ) -> Result<HandshakeSignatureValid, rustls::Error> {
             verify_tls13_signature(
-                nachricht,
-                zertifikat,
-                unterschrift,
+                message,
+                certificate,
+                signature_data,
                 &self.0.signature_verification_algorithms,
             )
         }
@@ -168,13 +167,13 @@ mod ungeprueft {
         }
     }
 
-    pub fn einrichtung() -> rustls::ClientConfig {
-        let anbieter = Arc::new(rustls::crypto::ring::default_provider());
-        rustls::ClientConfig::builder_with_provider(anbieter.clone())
+    pub fn config() -> rustls::ClientConfig {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .expect("Vorgabe-Protokollfassungen")
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AlleszulasserPruefer(anbieter)))
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyVerifier(provider)))
             .with_no_client_auth()
     }
 }
@@ -182,17 +181,17 @@ mod ungeprueft {
 /// Ein Fehler mit seinen Ursachen. reqwest sagt selbst nur „error sending
 /// request“; was wirklich los war (Zertifikat, Namensauflösung, Verbindung
 /// abgewiesen), steht erst in `source()`.
-pub fn mit_ursachen(fehler: &dyn std::error::Error) -> String {
-    let mut text = fehler.to_string();
-    let mut ursache = fehler.source();
-    while let Some(naechste) = ursache {
-        let teil = naechste.to_string();
+pub fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(next) = cause {
+        let part = next.to_string();
         // Manche Schichten wiederholen den Text der darunterliegenden.
-        if !text.ends_with(&teil) {
+        if !text.ends_with(&part) {
             text.push_str(": ");
-            text.push_str(&teil);
+            text.push_str(&part);
         }
-        ursache = naechste.source();
+        cause = next.source();
     }
     text
 }
@@ -211,9 +210,9 @@ mod tests {
     /// eingebunden; wer das nächste Mal eine Kiste hinzunimmt, die ebenfalls
     /// einen Anbieter mitbringt, merkt es hier statt beim Kunden.
     #[test]
-    fn der_anbieter_laesst_sich_setzen_und_zweimal_setzen_schadet_nicht() {
-        anbieter_sicherstellen();
-        anbieter_sicherstellen();
+    fn the_provider_can_be_installed_and_installing_twice_does_no_harm() {
+        ensure_crypto_provider();
+        ensure_crypto_provider();
         assert!(
             rustls::crypto::CryptoProvider::get_default().is_some(),
             "kein Krypto-Anbieter im Prozess — jeder Netzzugriff bricht mit `No provider set` ab"
@@ -221,13 +220,13 @@ mod tests {
     }
 
     #[test]
-    fn http_bekommt_alpn_imap_nicht() {
-        let http = http_einrichtung(Vertrauen::Plattform).expect("HTTP-Einrichtung");
+    fn http_does_not_get_imap_alpn() {
+        let http = http_config(Trust::Platform).expect("HTTP-Einrichtung");
         assert_eq!(
             http.alpn_protocols,
             vec![b"h2".to_vec(), b"http/1.1".to_vec()]
         );
-        let imap = einrichtung(Vertrauen::Plattform).expect("IMAP-Einrichtung");
+        let imap = config(Trust::Platform).expect("IMAP-Einrichtung");
         assert!(
             imap.alpn_protocols.is_empty(),
             "der Klon für HTTP darf die geteilte Einrichtung nicht verändern"
@@ -235,34 +234,34 @@ mod tests {
     }
 
     #[test]
-    fn http_klient_entsteht_mit_eigener_einrichtung() {
-        let klient = http_klient(Vertrauen::Plattform, reqwest::Client::builder());
-        assert!(klient.is_ok(), "{klient:?}");
+    fn http_client_is_built_with_its_own_config() {
+        let client = http_client(Trust::Platform, reqwest::Client::builder());
+        assert!(client.is_ok(), "{client:?}");
     }
 
     #[test]
-    fn tls_einrichtung_entsteht() {
-        let einrichtung = einrichtung(Vertrauen::Plattform);
-        assert!(einrichtung.is_ok(), "TLS nicht einrichtbar: {einrichtung:?}");
+    fn tls_config_is_created() {
+        let config = config(Trust::Platform);
+        assert!(config.is_ok(), "TLS nicht einrichtbar: {config:?}");
     }
 
     #[test]
-    fn die_ursachen_kommen_mit() {
+    fn the_causes_are_included() {
         #[derive(Debug)]
-        struct Aussen(std::io::Error);
-        impl std::fmt::Display for Aussen {
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str("error sending request")
             }
         }
-        impl std::error::Error for Aussen {
+        impl std::error::Error for Outer {
             fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
                 Some(&self.0)
             }
         }
-        let innen = std::io::Error::other("invalid peer certificate: UnknownIssuer");
+        let inner = std::io::Error::other("invalid peer certificate: UnknownIssuer");
         assert_eq!(
-            mit_ursachen(&Aussen(innen)),
+            with_causes(&Outer(inner)),
             "error sending request: invalid peer certificate: UnknownIssuer"
         );
     }

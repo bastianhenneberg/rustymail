@@ -195,12 +195,12 @@ fn aus_json(json: &str) -> Option<(Vec<Adresse>, Vec<Adresse>)> {
     Some((adressen(an), adressen(kopie)))
 }
 
-pub(crate) fn adressen(anschriften: &[mail_proto::Anschrift]) -> Vec<Adresse> {
+pub(crate) fn adressen(anschriften: &[mail_proto::Address]) -> Vec<Adresse> {
     anschriften
         .iter()
         .map(|person| Adresse {
             name: person.name.clone(),
-            adresse: person.adresse.clone(),
+            adresse: person.address.clone(),
         })
         .collect()
 }

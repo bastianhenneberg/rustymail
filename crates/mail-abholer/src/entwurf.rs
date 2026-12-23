@@ -13,9 +13,9 @@
 
 use mail_builder::MessageBuilder;
 use mail_builder::headers::address::Address as Kopfadresse;
-use mail_proto::bezug::{ist_antwort, saeubere_id};
-use mail_proto::rolle::ordner_mit_rolle;
-use mail_proto::{Anschrift, Flagge, Fundlage, Kontobackend, Protokollfehler};
+use mail_proto::reference::{is_reply, clean_id};
+use mail_proto::role::folder_with_role;
+use mail_proto::{Address, Flag, Lookup, AccountBackend, ProtocolError};
 
 use crate::fehler::{Ergebnis, Fehler};
 
@@ -46,7 +46,7 @@ pub struct Antwort<'a> {
     pub aktion_id: &'a str,
     pub von_name: Option<&'a str>,
     pub von_adresse: &'a str,
-    pub an: &'a [Anschrift],
+    pub an: &'a [Address],
     /// Der Betreff der beantworteten Mail. Das „Re:" kommt davor.
     pub betreff: &'a str,
     /// Der Text ohne Signatur.
@@ -93,10 +93,10 @@ impl Antwort<'_> {
         if self.an.is_empty() {
             return eingabe("Die Antwort hat keinen Empfänger.".into());
         }
-        if let Some(schlecht) = self.an.iter().find(|an| !adresse_taugt(&an.adresse)) {
+        if let Some(schlecht) = self.an.iter().find(|an| !adresse_taugt(&an.address)) {
             return eingabe(format!(
                 "„{}“ ist keine E-Mail-Adresse.",
-                einzeilig(&schlecht.adresse)
+                einzeilig(&schlecht.address)
             ));
         }
         if self.text.trim().is_empty() {
@@ -129,7 +129,7 @@ impl Antwort<'_> {
         let an = self
             .an
             .iter()
-            .map(|an| Kopfadresse::new_address(an.name.as_deref().map(einzeilig), &*an.adresse))
+            .map(|an| Kopfadresse::new_address(an.name.as_deref().map(einzeilig), &*an.address))
             .collect();
         let mut bauer = MessageBuilder::new()
             .from(Kopfadresse::new_address(von_name, self.von_adresse))
@@ -161,10 +161,10 @@ impl Antwort<'_> {
 /// Je Aktion einmal zu rufen, nie zweimal zugleich. Wer nicht weiß, wie ein
 /// früherer Aufruf ausging, fragt [`liegt`]: Einen Entwurf, den inzwischen
 /// jemand gesendet oder gelöscht hat, legte ein zweiter Aufruf neu an.
-pub async fn ablegen(backend: &dyn Kontobackend, entwurf: &Entwurf) -> Ergebnis<Antwortablage> {
-    let pfad = match ordner_mit_rolle(&backend.ordner().await?, "drafts") {
+pub async fn ablegen(backend: &dyn AccountBackend, entwurf: &Entwurf) -> Ergebnis<Antwortablage> {
+    let pfad = match folder_with_role(&backend.folders().await?, "drafts") {
         Some(pfad) => pfad,
-        None => backend.entwuerfe_ordner_anlegen().await?,
+        None => backend.create_drafts_folder().await?,
     };
     ablegen_in(backend, &pfad, entwurf).await
 }
@@ -173,15 +173,15 @@ pub async fn ablegen(backend: &dyn Kontobackend, entwurf: &Entwurf) -> Ergebnis<
 /// Absturz: [`Lage::Da`] heißt erledigt. [`Lage::NichtDa`] heißt nur, dass er
 /// jetzt nicht dort liegt — er kann auch schon geändert, gesendet oder gelöscht
 /// sein. [`Lage::Unklar`] heißt, es ließ sich nicht sicher nachsehen.
-pub async fn liegt(backend: &dyn Kontobackend, message_id: &str) -> Ergebnis<Lage> {
-    match ordner_mit_rolle(&backend.ordner().await?, "drafts") {
+pub async fn liegt(backend: &dyn AccountBackend, message_id: &str) -> Ergebnis<Lage> {
+    match folder_with_role(&backend.folders().await?, "drafts") {
         Some(pfad) => Ok(liegt_in(backend, &pfad, message_id).await?),
         None => Ok(Lage::NichtDa),
     }
 }
 
 async fn ablegen_in(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     pfad: &str,
     entwurf: &Entwurf,
 ) -> Ergebnis<Antwortablage> {
@@ -202,17 +202,17 @@ async fn ablegen_in(
         }
     }
     let fehler = match backend
-        .anhaengen(
+        .append(
             pfad,
             &entwurf.roh,
             entwurf.am,
-            &[Flagge::Entwurf, Flagge::Gelesen],
+            &[Flag::Draft, Flag::Seen],
         )
         .await
     {
         Ok(()) => return Ok(Antwortablage::Abgelegt),
         // Ohne Anmeldung kam der Befehl nie beim Server an.
-        Err(fehler @ Protokollfehler::AnmeldungAbgelehnt(_)) => return Err(fehler.into()),
+        Err(fehler @ ProtocolError::LoginRejected(_)) => return Err(fehler.into()),
         Err(fehler) => fehler,
     };
     // Die Verbindung kann gerissen sein, nachdem der Server die Nachricht
@@ -231,24 +231,24 @@ async fn ablegen_in(
 /// Erst die Suche des Servers. Kann sie nur „unklar" sagen, die neuesten
 /// Kopfzeilen: Hat der Ordner nicht mehr, steht damit das Nein fest.
 async fn liegt_in(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     pfad: &str,
     message_id: &str,
-) -> mail_proto::Ergebnis<Lage> {
-    match backend.nach_message_id(pfad, message_id).await? {
-        Fundlage::Gefunden(_) => return Ok(Lage::Da),
-        Fundlage::NichtDa => return Ok(Lage::NichtDa),
-        Fundlage::Unklar => {}
+) -> mail_proto::Result<Lage> {
+    match backend.find_by_message_id(pfad, message_id).await? {
+        Lookup::Found(_) => return Ok(Lage::Da),
+        Lookup::Absent => return Ok(Lage::NichtDa),
+        Lookup::Unclear => {}
     }
-    let seite = backend.kopfzeilen(pfad, None, NACHSEHEN_IN).await?;
+    let seite = backend.headers(pfad, None, NACHSEHEN_IN).await?;
     Ok(
         if seite
-            .kopfzeilen
+            .headers
             .iter()
             .any(|kopf| kopf.message_id.as_deref() == Some(message_id))
         {
             Lage::Da
-        } else if seite.weiter_ab.is_none() {
+        } else if seite.next_cursor.is_none() {
             Lage::NichtDa
         } else {
             Lage::Unklar
@@ -276,7 +276,7 @@ pub fn antwortbetreff(betreff: &str) -> String {
     let betreff = einzeilig(betreff);
     if betreff.is_empty() {
         "Re:".to_owned()
-    } else if ist_antwort(&betreff) {
+    } else if is_reply(&betreff) {
         betreff
     } else {
         format!("Re: {betreff}")
@@ -295,7 +295,7 @@ pub fn einzeilig(text: &str) -> String {
 
 /// Wie [`einzeilig`], für Message-Ids: Was keine ist, fällt weg.
 pub fn bezug_sauber(id: &str) -> Option<String> {
-    let id = saeubere_id(id);
+    let id = clean_id(id);
     (!id.is_empty()
         && id
             .chars()

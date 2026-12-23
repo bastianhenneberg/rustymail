@@ -291,7 +291,7 @@ impl Kern {
         let mut ersetzt: Vec<(String, String)> = Vec::new();
         let mut bilder = self.signatur_bilder_lesen(&konto_id)?;
         for adresse in adressen {
-            let geholt = match mail_proto::bild::holen(&adresse).await {
+            let geholt = match mail_proto::image::fetch(&adresse).await {
                 Ok(geholt) => geholt,
                 Err(fehler) => {
                     hinweise.push(format!("{adresse}: nicht geladen ({fehler})"));

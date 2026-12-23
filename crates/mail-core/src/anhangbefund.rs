@@ -13,7 +13,7 @@
 //! Fehler hier keiner des Abgleichs: Dann fehlt die Büroklammer bis zum
 //! nächsten Mal.
 
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 use mail_store::Store;
 
 use crate::fehler::Ergebnis;
@@ -36,7 +36,7 @@ impl Kern {
     /// Anhang haben, höchstens `schuebe` × 200.
     pub(crate) async fn anhaenge_erkennen(
         &self,
-        backend: &dyn Kontobackend,
+        backend: &dyn AccountBackend,
         ordner_id: &str,
         pfad: &str,
         schuebe: usize,
@@ -68,7 +68,7 @@ impl Kern {
 
     async fn schub_erkennen(
         &self,
-        backend: &dyn Kontobackend,
+        backend: &dyn AccountBackend,
         ordner_id: &str,
         pfad: &str,
         ohne_antwort: &mut u32,
@@ -94,7 +94,7 @@ impl Kern {
             }
         }
         if !fragen.is_empty() {
-            let befunde = backend.mit_anhang(pfad, &fragen).await?;
+            let befunde = backend.has_attachments(pfad, &fragen).await?;
             *ohne_antwort += fragen.len().saturating_sub(befunde.len()) as u32;
             mit_anhang += self
                 .speicher()?

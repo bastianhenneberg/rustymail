@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use mail_proto::{Flagge, Kennungsliste, Ordner, Protokollfehler, Seite};
+use mail_proto::{Flag, IdList, Folder, ProtocolError, Page};
 
 use super::*;
 /// Ein Eingang, die älteste Mail zuerst: Kennung und Nummer der Mail.
@@ -24,123 +24,123 @@ impl Server {
 }
 
 #[async_trait::async_trait]
-impl Kontobackend for Server {
-    async fn ordner(&self) -> mail_proto::Ergebnis<Vec<Ordner>> {
-        Ok(vec![Ordner {
-            pfad: "m1".into(),
+impl AccountBackend for Server {
+    async fn folders(&self) -> mail_proto::Result<Vec<Folder>> {
+        Ok(vec![Folder {
+            path: "m1".into(),
             name: "Eingang".into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: Some("inbox".into()),
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: Some("inbox".into()),
             uidvalidity: None,
             highestmodseq: None,
         }])
     }
-    async fn kennungen(&self, _: &str) -> mail_proto::Ergebnis<Kennungsliste> {
+    async fn ids(&self, _: &str) -> mail_proto::Result<IdList> {
         let mut innen = self.0.lock().unwrap();
         innen.aufgezaehlt += 1;
-        Ok(Kennungsliste {
-            kennungen: innen.mails.iter().map(|(k, _)| k.clone()).collect(),
+        Ok(IdList {
+            ids: innen.mails.iter().map(|(k, _)| k.clone()).collect(),
             uidvalidity: innen.uidvalidity,
-            marke: Some(innen.mails.len().to_string()),
+            cursor: Some(innen.mails.len().to_string()),
         })
     }
-    async fn neue_kennungen(
+    async fn new_ids(
         &self,
         _: &str,
         uidvalidity: Option<u32>,
         marke: &str,
-    ) -> mail_proto::Ergebnis<Option<Kennungsliste>> {
+    ) -> mail_proto::Result<Option<IdList>> {
         let innen = self.0.lock().unwrap();
         if innen.ohne_abkuerzung || innen.uidvalidity != uidvalidity {
             return Ok(None);
         }
         let ab: usize = marke.parse().unwrap();
-        Ok(Some(Kennungsliste {
-            kennungen: innen.mails[ab..].iter().map(|(k, _)| k.clone()).collect(),
+        Ok(Some(IdList {
+            ids: innen.mails[ab..].iter().map(|(k, _)| k.clone()).collect(),
             uidvalidity,
-            marke: Some(innen.mails.len().to_string()),
+            cursor: Some(innen.mails.len().to_string()),
         }))
     }
-    async fn kopfzeilen_von(
+    async fn headers_of(
         &self,
         _: &str,
         _: Option<u32>,
         kennungen: &[String],
-    ) -> mail_proto::Ergebnis<Option<Vec<Kopfzeilen>>> {
+    ) -> mail_proto::Result<Option<Vec<Headers>>> {
         assert!(kennungen.len() <= KOPFZEILEN_JE_ANFRAGE);
         let innen = self.0.lock().unwrap();
         if innen.kopfzeilen_abgelehnt {
-            return Err(Protokollfehler::Unerwartet("Test".into()));
+            return Err(ProtocolError::Unexpected("Test".into()));
         }
         let gefragt = innen.mails.iter().filter(|(k, _)| kennungen.contains(k));
         Ok(Some(gefragt.map(|(k, n)| kopf(k, *n)).collect()))
     }
-    async fn rohfassung_von(&self, _: &str, fundort: &Fundort) -> mail_proto::Ergebnis<Rohfund> {
+    async fn raw_message_at(&self, _: &str, fundort: &Location) -> mail_proto::Result<RawLookup> {
         let innen = self.0.lock().unwrap();
         if innen.uidvalidity != fundort.uidvalidity {
-            return Ok(Rohfund::AndererBestand);
+            return Ok(RawLookup::UidValidityChanged);
         }
-        let mail = innen.mails.iter().find(|(k, _)| *k == fundort.kennung);
-        Ok(mail.map_or(Rohfund::Weg, |(_, n)| {
-            Rohfund::Da(format!("Mail {n}").into_bytes())
+        let mail = innen.mails.iter().find(|(k, _)| *k == fundort.id);
+        Ok(mail.map_or(RawLookup::Gone, |(_, n)| {
+            RawLookup::Found(format!("Mail {n}").into_bytes())
         }))
     }
 
-    async fn kopfzeilen(&self, _: &str, _: Option<&str>, _: u32) -> mail_proto::Ergebnis<Seite> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn headers(&self, _: &str, _: Option<&str>, _: u32) -> mail_proto::Result<Page> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn rohfassung(&self, _: &str, _: &str) -> mail_proto::Ergebnis<Vec<u8>> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn flaggen_setzen(
+    async fn set_flags(
         &self,
         _: &str,
         _: &str,
-        _: &[Flagge],
-        _: &[Flagge],
-    ) -> mail_proto::Ergebnis<()> {
+        _: &[Flag],
+        _: &[Flag],
+    ) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn verschieben(&self, _: &str, _: &str, _: &str) -> mail_proto::Ergebnis<()> {
+    async fn move_message(&self, _: &str, _: &str, _: &str) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn anhaengen(&self, _: &str, _: &[u8], _: i64, _: &[Flagge]) -> mail_proto::Ergebnis<()> {
+    async fn append(&self, _: &str, _: &[u8], _: i64, _: &[Flag]) -> mail_proto::Result<()> {
         Ok(())
     }
-    async fn nach_message_id(
+    async fn find_by_message_id(
         &self,
         _: &str,
         _: &str,
-    ) -> mail_proto::Ergebnis<mail_proto::Fundlage> {
-        Ok(mail_proto::Fundlage::NichtDa)
+    ) -> mail_proto::Result<mail_proto::Lookup> {
+        Ok(mail_proto::Lookup::Absent)
     }
-    async fn endgueltig_loeschen(&self, _: &str, _: &Fundort) -> mail_proto::Ergebnis<bool> {
+    async fn delete_permanently(&self, _: &str, _: &Location) -> mail_proto::Result<bool> {
         Ok(true)
     }
-    async fn entwuerfe_ordner_anlegen(&self) -> mail_proto::Ergebnis<String> {
-        Err(Protokollfehler::NochNichtGebaut("Test"))
+    async fn create_drafts_folder(&self) -> mail_proto::Result<String> {
+        Err(ProtocolError::NotImplemented("Test"))
     }
-    async fn senden(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Ergebnis<()> {
+    async fn send(&self, _: &[u8], _: &str, _: &[String]) -> mail_proto::Result<()> {
         Ok(())
     }
 }
 
-fn kopf(kennung: &str, nummer: u32) -> Kopfzeilen {
-    Kopfzeilen {
-        kennung: kennung.to_owned(),
+fn kopf(kennung: &str, nummer: u32) -> Headers {
+    Headers {
+        id: kennung.to_owned(),
         message_id: Some(format!("m{nummer}@x")),
         in_reply_to: None,
         references: Vec::new(),
-        betreff: format!("Mail {nummer}"),
-        von_name: None,
-        von: "eva@x.de".into(),
-        an: Vec::new(),
-        kopie: Vec::new(),
-        gesendet_am: i64::from(nummer),
-        groesse: 1,
-        flaggen: Vec::new(),
+        subject: format!("Mail {nummer}"),
+        from_name: None,
+        from: "eva@x.de".into(),
+        to: Vec::new(),
+        cc: Vec::new(),
+        sent_at: i64::from(nummer),
+        size: 1,
+        flags: Vec::new(),
     }
 }
 
@@ -187,7 +187,7 @@ impl Aufbau {
         for mail in stelle.offen.clone() {
             match lesen(&*self.anschluss.backend, stelle, &mail).await {
                 Ok(Eingangslesung::Post(post)) => {
-                    assert_eq!(post.id, pruefsumme(&post.roh));
+                    assert_eq!(post.id, checksum(&post.roh));
                     texte.push(String::from_utf8(post.roh).unwrap());
                     stelle.erledigt(&mail);
                 }

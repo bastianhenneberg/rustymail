@@ -211,7 +211,7 @@ fn main() -> std::process::ExitCode {
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::from_default_env())
             .with(tracing_subscriber::filter::filter_fn(|meldung| {
-                mail_core::protokoll_erlaubt(meldung.target(), *meldung.level())
+                mail_core::log_allowed(meldung.target(), *meldung.level())
             }))
             .with(tracing_subscriber::fmt::layer())
             .init();

@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use mail_proto::{Kontobackend, Kontonotiz};
+use mail_proto::{AccountBackend, AccountMetadata};
 
 use crate::eingang::{Eingangsmail, Eingangsstelle};
 use crate::fehler::{Ergebnis, Fehler};
@@ -195,12 +195,12 @@ fn schluessel(kennung: &str) -> Ergebnis<String> {
 
 /// Hinterlegt den Stand unter der eigenen Marke `kennung`.
 pub async fn hinterlegen(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     kennung: &str,
     stand: &Uebergabestand,
 ) -> Ergebnis<()> {
     let geschrieben = backend
-        .kontonotiz_setzen(&schluessel(kennung)?, Some(&stand.als_wert()))
+        .set_account_metadata(&schluessel(kennung)?, Some(&stand.als_wert()))
         .await?;
     if geschrieben {
         Ok(())
@@ -214,7 +214,7 @@ pub async fn hinterlegen(
 /// Das letzte Wort, wenn die eigene Marke nicht mehr gilt: Hat ein anderes
 /// Gerät übernommen, braucht es den Stand. Ist nur abgeschaltet, kommt er weg.
 pub async fn abgeben(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     kennung: &str,
     stand: Option<&Uebergabestand>,
 ) -> Ergebnis<()> {
@@ -225,9 +225,9 @@ pub async fn abgeben(
     }
 }
 
-pub async fn loeschen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()> {
+pub async fn loeschen(backend: &dyn AccountBackend, kennung: &str) -> Ergebnis<()> {
     backend
-        .kontonotiz_setzen(&schluessel(kennung)?, None)
+        .set_account_metadata(&schluessel(kennung)?, None)
         .await?;
     Ok(())
 }
@@ -237,7 +237,7 @@ pub async fn loeschen(backend: &dyn Kontobackend, kennung: &str) -> Ergebnis<()>
 /// der Marke. Erst zu rufen, wenn das vorige Gerät sicher fertig ist. Bei einem
 /// Fehler bleibt die Stelle, wie sie war.
 pub async fn erben(
-    backend: &dyn Kontobackend,
+    backend: &dyn AccountBackend,
     vorgaenger: &[String],
     stelle: &mut Eingangsstelle,
 ) -> Ergebnis<Erbe> {
@@ -245,7 +245,7 @@ pub async fn erben(
     for kennung in vorgaenger {
         // Hinterließ der letzte nichts, gab er auch nichts weiter: Der Stand
         // steht immer vor der ersten Übergabe da. Dann gilt der davor.
-        if let Kontonotiz::Wert(da) = backend.kontonotiz(&schluessel(kennung)?).await? {
+        if let AccountMetadata::Value(da) = backend.account_metadata(&schluessel(kennung)?).await? {
             wert = Some(da);
             break;
         }
@@ -261,7 +261,7 @@ pub async fn erben(
     let mut kopfzeilen = Vec::new();
     if !kennungen.is_empty() {
         kopfzeilen = backend
-            .kopfzeilen_von(&stelle.pfad, stelle.bestand, &kennungen)
+            .headers_of(&stelle.pfad, stelle.bestand, &kennungen)
             .await?
             .unwrap_or_default();
     }
@@ -272,8 +272,8 @@ pub async fn erben(
             .map(|mail| Unklare {
                 betreff: kopfzeilen
                     .iter()
-                    .find(|kopf| kopf.kennung == mail.kennung)
-                    .map(|kopf| kopf.betreff.clone()),
+                    .find(|kopf| kopf.id == mail.kennung)
+                    .map(|kopf| kopf.subject.clone()),
                 mail,
             })
             .collect(),

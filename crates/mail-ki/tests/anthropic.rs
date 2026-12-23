@@ -441,7 +441,7 @@ fn abonnent(mitschrift: &Mitschrift, gefiltert: bool) -> impl tracing::Subscribe
         .with_ansi(false)
         .with_writer(mitschrift.clone())
         .with_filter(tracing_subscriber::filter::filter_fn(move |daten| {
-            !gefiltert || mail_proto::protokoll::protokoll_erlaubt(daten.target(), *daten.level())
+            !gefiltert || mail_proto::logging::log_allowed(daten.target(), *daten.level())
         }));
     tracing_subscriber::registry().with(schicht)
 }

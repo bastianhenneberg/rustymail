@@ -21,7 +21,7 @@ use mail_core::{
     Einrichtung, Entwurfsinhalt, Fehler, Kern, Kontoentwurf, Ordnerrolle, Protokoll, Schreibart,
     Sendestelle, Verbindungsdaten, Verschluesselung, absturz_vormerken,
 };
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 
 const BENUTZER: &str = "abgleich";
 
@@ -60,14 +60,14 @@ async fn konto(kern: &Kern) -> String {
 }
 
 fn server() -> mail_proto::imap::ImapBackend {
-    mail_proto::imap::ImapBackend::neu_ungeprueft(mail_proto::Zugang {
+    mail_proto::imap::ImapBackend::new_unverified(mail_proto::ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        benutzer: BENUTZER.to_owned(),
-        geheimnis: "geheim".to_owned(),
-        verschluesselung: mail_proto::Verschluesselung::Tls,
-        anmeldeart: mail_proto::Anmeldeart::Passwort,
-        senden: None,
+        username: BENUTZER.to_owned(),
+        secret: "geheim".to_owned(),
+        tls_mode: mail_proto::TlsMode::Tls,
+        auth_method: mail_proto::AuthMethod::Password,
+        send: None,
     })
 }
 
@@ -77,12 +77,12 @@ fn server() -> mail_proto::imap::ImapBackend {
 async fn im_eingang(betreff: &str, mindestens: usize) -> usize {
     let zaehlen = || async {
         server()
-            .kopfzeilen("INBOX", None, u32::MAX)
+            .headers("INBOX", None, u32::MAX)
             .await
             .expect("Bestand")
-            .kopfzeilen
+            .headers
             .into_iter()
-            .filter(|kopf| kopf.betreff == betreff)
+            .filter(|kopf| kopf.subject == betreff)
             .count()
     };
     for _ in 0..20 {
@@ -293,24 +293,24 @@ async fn ohne_absturz_eine_mail_und_ihre_kopie_in_gesendet() {
     assert_eq!(im_eingang(&betreff, 1).await, 1);
     assert!(nach_dem_neustart(&kern, &konto_id, "glatt").await.is_none());
 
-    let ordner = server().ordner().await.expect("Ordner");
+    let ordner = server().folders().await.expect("Ordner");
     let gesendet = ordner
         .iter()
         // GreenMail kennt kein SPECIAL-USE; der Kern legt „Sent" an.
-        .find(|ordner| ordner.rolle.as_deref() == Some("sent") || ordner.pfad == "Sent")
+        .find(|ordner| ordner.role.as_deref() == Some("sent") || ordner.path == "Sent")
         .expect("Gesendet")
-        .pfad
+        .path
         .clone();
     let kopf = server()
-        .kopfzeilen(&gesendet, None, u32::MAX)
+        .headers(&gesendet, None, u32::MAX)
         .await
         .expect("Bestand")
-        .kopfzeilen
+        .headers
         .into_iter()
-        .find(|kopf| kopf.betreff == betreff)
+        .find(|kopf| kopf.subject == betreff)
         .expect("Kopie in Gesendet");
     let roh = server()
-        .rohfassung(&gesendet, &kopf.kennung)
+        .raw_message(&gesendet, &kopf.id)
         .await
         .expect("Rohfassung");
     assert!(

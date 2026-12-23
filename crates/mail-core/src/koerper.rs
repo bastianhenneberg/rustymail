@@ -8,7 +8,7 @@
 //! Datenbank geht.
 
 use mail_parser::{MessageParser, MessagePart};
-use mail_proto::anhang::{Teil, Teilart};
+use mail_proto::attachment::{Part, PartKind};
 
 use crate::ansicht::{Adresse, AnhangAnsicht, Koerper};
 
@@ -93,9 +93,9 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         // darunter — sonst steht unter jeder Signatur mit Logo ein
         // „1 Anhang", den niemand geschickt hat.
         let inline = match teilart(&teil) {
-            Teilart::Eingebettet => true,
-            Teilart::Koerper => teil.is_inline(),
-            Teilart::Anhang | Teilart::Signatur => false,
+            PartKind::Inline => true,
+            PartKind::Body => teil.is_inline(),
+            PartKind::Attachment | PartKind::Signature => false,
         };
 
         anhaenge.push(AnhangAnsicht {
@@ -115,37 +115,37 @@ pub fn zerlegen(rohdaten: &[u8], nachricht_id: &str) -> Option<Zerlegung> {
         hat_anhang: nachricht
             .root()
             .parts()
-            .any(|teil| teilart(&teil) == Teilart::Anhang),
+            .any(|teil| teilart(&teil) == PartKind::Attachment),
         an: adressen(nachricht.to()),
         kopie: adressen(nachricht.cc()),
     })
 }
 
-fn teilart(teil: &MessagePart<'_>) -> Teilart {
+fn teilart(teil: &MessagePart<'_>) -> PartKind {
     let typ = teil.content_type();
     let disposition = teil.content_disposition();
     let rahmen = teil.parent();
     let rahmentyp = rahmen.as_ref().and_then(|rahmen| rahmen.content_type());
-    Teil {
-        typ: typ.as_ref().map_or("text", |typ| typ.ctype()),
-        untertyp: typ
+    Part {
+        media_type: typ.as_ref().map_or("text", |typ| typ.ctype()),
+        subtype: typ
             .as_ref()
             .map_or("plain", |typ| typ.subtype().unwrap_or_default()),
         disposition: disposition.as_ref().map_or("", |art| art.ctype()),
-        benannt: teil.attachment_name().is_some_and(|name| !name.is_empty()),
+        named: teil.attachment_name().is_some_and(|name| !name.is_empty()),
         content_id: teil.content_id().is_some(),
-        rahmen: rahmentyp
+        container: rahmentyp
             .as_ref()
             .and_then(|typ| typ.subtype())
             .unwrap_or_default(),
-        erster: rahmen.is_none_or(|rahmen| {
+        first: rahmen.is_none_or(|rahmen| {
             rahmen
                 .children()
                 .next()
                 .is_some_and(|erstes| erstes.id() == teil.id())
         }),
     }
-    .art()
+    .kind()
 }
 
 /// Ein Teil, dessen `Content-Type` keinen Untertyp hat (`text` statt

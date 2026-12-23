@@ -22,12 +22,12 @@
 //! Sperre je Entwurf. Ein Abgleich, der währenddessen vorbeikommt, lässt den
 //! Versuch in Ruhe — er ist kein abgebrochener, sondern ein laufender.
 
-use mail_proto::Kontobackend;
+use mail_proto::AccountBackend;
 use mail_store::Submission;
 
 use crate::entwurf::{EIGENER, als_beilagen, kette_lesen, nicht_da};
 use crate::fehler::{Ergebnis, Fehler};
-use crate::kern::{Kern, jetzt_ms, ordner_mit_rolle, speicherfehler};
+use crate::kern::{Kern, jetzt_ms, folder_with_role, speicherfehler};
 use crate::schreiben;
 
 /// Die Stellen des Sendewegs, an denen ein Test die App „sterben" lässt
@@ -222,8 +222,8 @@ impl Kern {
         if beendet.is_empty() {
             return Ok(());
         }
-        let ordner = self.backend(konto_id)?.ordner().await?;
-        if let Some(pfad) = ordner_mit_rolle(&ordner, "drafts") {
+        let ordner = self.backend(konto_id)?.folders().await?;
+        if let Some(pfad) = folder_with_role(&ordner, "drafts") {
             self.hoerer.hoere(crate::ereignis::Ereignis::ZeilenWeg {
                 ordner_id: format!("{konto_id}/{pfad}"),
                 thread_ids: beendet
@@ -277,7 +277,7 @@ impl Kern {
     /// unter der Message-Id des Versuchs.
     async fn nachsehen(&self, konto_id: &str, versand: &Submission) -> Ergebnis<Befund> {
         let backend = self.backend(konto_id)?;
-        let ordner = backend.ordner().await?;
+        let ordner = backend.folders().await?;
         let Some(gesendet) = gesendet_ordner(&ordner) else {
             return Ok(Befund::Unklar);
         };
@@ -315,16 +315,16 @@ impl Kern {
 /// Erst über SPECIAL-USE `\Sent` („[Gmail]/Sent Mail“, „[Gmail]/Gesendet“,
 /// „Sent Items“), dann über den Namen. NICHT „[Gmail]/All Mail“: Dort läge
 /// sie zwar auch, aber auch jeder Entwurf mit derselben Kennung.
-fn gesendet_ordner(ordner: &[mail_proto::Ordner]) -> Option<String> {
-    ordner_mit_rolle(ordner, "sent")
+fn gesendet_ordner(ordner: &[mail_proto::Folder]) -> Option<String> {
+    folder_with_role(ordner, "sent")
 }
 
 /// Nur ein Fund zählt. „Nicht da" sagt hier nichts: Die Kopie kann noch
 /// fehlen, obwohl die Mail hinaus ist.
-async fn gefunden_in(backend: &dyn Kontobackend, pfad: &str, message_id: &str) -> Ergebnis<bool> {
+async fn gefunden_in(backend: &dyn AccountBackend, pfad: &str, message_id: &str) -> Ergebnis<bool> {
     Ok(matches!(
-        backend.nach_message_id(pfad, message_id).await?,
-        mail_proto::Fundlage::Gefunden(_)
+        backend.find_by_message_id(pfad, message_id).await?,
+        mail_proto::Lookup::Found(_)
     ))
 }
 
@@ -332,14 +332,14 @@ async fn gefunden_in(backend: &dyn Kontobackend, pfad: &str, message_id: &str) -
 mod tests {
     use super::gesendet_ordner;
 
-    fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Ordner {
-        mail_proto::Ordner {
-            pfad: pfad.into(),
+    fn ordner(pfad: &str, rolle: Option<&str>) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: pfad.into(),
             name: pfad.rsplit('/').next().unwrap_or(pfad).into(),
-            trenner: '/',
-            gesamt: 0,
-            ungelesen: 0,
-            rolle: rolle.map(str::to_owned),
+            delimiter: '/',
+            total: 0,
+            unread: 0,
+            role: rolle.map(str::to_owned),
             uidvalidity: None,
             highestmodseq: None,
         }
