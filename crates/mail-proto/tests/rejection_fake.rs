@@ -1,7 +1,7 @@
-//! Ein Server, der eine Frage ablehnt, sagt damit nichts über seinen Bestand
-//! (#11666). async-imap macht aus einem `NO` auf SEARCH oder FETCH eine leere
-//! Antwort; daraus darf weder „nichts Älteres da" noch „alles gelöscht"
-//! werden. Gegen einen nachgeahmten IMAP-Server, ohne Netz.
+//! A server that rejects a question says nothing about its contents by that
+//! (#11666). async-imap turns a `NO` to SEARCH or FETCH into an empty
+//! response; that must become neither "nothing older there" nor "everything
+//! deleted". Against a fake IMAP server, without network.
 #![cfg(feature = "test-support")]
 
 use std::collections::HashSet;
@@ -23,22 +23,22 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// Ein Server mit den UIDs 1 bis 9, der Befehle mit diesen Anfängen ablehnt.
+/// A server with UIDs 1 to 9 that rejects commands starting with these.
 async fn imap(rejected: &'static [&'static str]) -> u16 {
     imap_with(rejected, &[]).await
 }
 
-/// Und auf die mit diesen gar nicht antwortet.
+/// And does not answer at all to those starting with these.
 async fn imap_with(rejected: &'static [&'static str], silent: &'static [&'static str]) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
                     return;
@@ -113,7 +113,7 @@ async fn a_rejected_search_is_not_the_end() {
     }
 }
 
-/// Der Stand, zu dem die UIDs 1 bis 9 bekannt sind.
+/// The state at which UIDs 1 to 9 are known.
 fn sync_state() -> SyncState {
     SyncState {
         uidvalidity: Some(7),
@@ -131,8 +131,8 @@ async fn rejected_flags_delete_nothing() {
     let changed = backend(port)
         .changes("INBOX", &sync_state(), &known)
         .await
-        .expect("Abgleich")
-        .expect("Änderungen");
+        .expect("sync")
+        .expect("changes");
     assert_eq!(changed.removed, Vec::<String>::new());
 
     let port = imap(&["UID FETCH", "UID SEARCH"]).await;
@@ -148,13 +148,13 @@ async fn if_the_server_goes_silent_backfill_still_ends() {
         .backfill("INBOX", &uids(5..=9), &HashSet::new(), 200)
         .await;
     assert!(matches!(response, Err(ProtocolError::Unreachable(_))));
-    // Die halb gelesene Sitzung ist weg; die nächste Frage bekommt ihre
-    // eigene Antwort.
+    // The half-read session is gone; the next question gets its own
+    // answer.
     assert!(backend.supports_own_keywords("INBOX").await.is_ok());
 }
 
-/// Nach einem Netzwechsel steht die alte Verbindung nur noch hier: Auf NOOP
-/// kommt nichts, kein Fehler. Eine neue Anmeldung geht.
+/// After a network change the old connection only exists on this side: NOOP
+/// gets nothing, no error. A new login works.
 #[tokio::test]
 async fn a_half_open_connection_is_replaced() {
     let port = imap_with(&[], &["NOOP"]).await;
@@ -162,11 +162,11 @@ async fn a_half_open_connection_is_replaced() {
     backend
         .supports_own_keywords("INBOX")
         .await
-        .expect("erste Verbindung");
+        .expect("first connection");
     backend.pretend_long_idle();
     let question = backend.supports_own_keywords("INBOX");
     tokio::time::timeout(std::time::Duration::from_secs(5), question)
         .await
-        .expect("hängt nicht")
-        .expect("neu angemeldet");
+        .expect("does not hang")
+        .expect("logged in again");
 }

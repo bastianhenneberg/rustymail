@@ -1,12 +1,12 @@
-//! Kein Passwort und kein Token im Protokoll — auf keiner Stufe.
+//! No password and no token in the log — at any level.
 //!
-//! `async-imap` schreibt auf `trace` jede gesendete Zeile mit, auch die
-//! Anmeldung. Wer ein Log zur Fehlersuche weitergibt, gäbe sein Passwort
-//! mit. Dieser Test hört auf der feinsten Stufe alles ab, was irgendeine
-//! Kiste meldet, geht jeden Anmeldeweg einmal und sucht das Geheimnis.
+//! `async-imap` records every line it sends at `trace`, the login included.
+//! Whoever passes on a log for debugging would pass on their password with
+//! it. This test listens at the finest level to everything any crate
+//! reports, goes through every login path once and looks for the secret.
 //!
-//! Eine eigene Datei mit EINEM Test: Der Abnehmer gilt für den ganzen
-//! Prozess, und ein zweiter Test schriebe dazwischen.
+//! A file of its own with ONE test: the subscriber applies to the whole
+//! process, and a second test would write in between.
 #![cfg(feature = "test-support")]
 
 use std::io::Write;
@@ -28,12 +28,12 @@ type Transcript = Arc<Mutex<Vec<u8>>>;
 #[derive(Clone, Default)]
 struct Log(Transcript);
 
-/// Eine Meldung, wie sie beim Abnehmer ankam: über welchen Weg, von wem, mit
-/// welchem Inhalt (alle Felder).
+/// A notice as it reached the subscriber: by which route, from whom, with
+/// which content (all fields).
 #[derive(Clone, Debug)]
 struct Notice {
-    /// `log` für Meldungen der Kiste `log` (über tracing-log umgeleitet),
-    /// sonst `tracing`. Das Merkmal `max_level_debug` wirkt nur auf `log`.
+    /// `log` for notices of the `log` crate (redirected via tracing-log),
+    /// otherwise `tracing`. The `max_level_debug` feature only affects `log`.
     origin: &'static str,
     target: String,
     level: tracing::Level,
@@ -64,7 +64,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OriginLayer {
         let mut fields = Fields(String::new(), None);
         event.record(&mut fields);
         let metadata = event.metadata();
-        self.0.lock().expect("Herkunft").push(Notice {
+        self.0.lock().expect("origin").push(Notice {
             origin: if fields.1.is_some() { "log" } else { "tracing" },
             target: fields.1.unwrap_or_else(|| metadata.target().to_owned()),
             level: *metadata.level(),
@@ -93,7 +93,7 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
@@ -120,7 +120,7 @@ fn response(kind: Kind, line: &str) -> Option<String> {
         }
         Kind::Smtp if line.starts_with("AUTH") => Some("235 angemeldet\r\n".into()),
         Kind::Smtp => Some("221 bis dann\r\n".into()),
-        // Erst am Ende der Kopfzeilen antworten.
+        // Only answer at the end of the headers.
         Kind::Http if line.is_empty() => {
             Some("HTTP/1.1 401 x\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into())
         }
@@ -143,7 +143,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, kind: Kind, seen: T
             return;
         }
         seen.lock()
-            .expect("Mitschrift")
+            .expect("transcript")
             .extend_from_slice(line.as_bytes());
         let Some(text) = response(kind, line.trim_end()) else {
             return;
@@ -153,10 +153,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(stream: S, kind: Kind, seen: T
     }
 }
 
-/// Ein nachgeahmter Server, der jede Anmeldung nimmt und mitschreibt.
+/// A fake server that accepts every login and records it.
 async fn server(kind: Kind, seen: Transcript) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
             let seen = seen.clone();
@@ -172,12 +172,12 @@ async fn server(kind: Kind, seen: Transcript) -> u16 {
     port
 }
 
-/// Alle Gestalten, in denen das Geheimnis über die Leitung geht.
+/// Every form in which the secret goes over the wire.
 fn encodings() -> Vec<(&'static str, String)> {
     let encoded = |text: String| base64::engine::general_purpose::STANDARD.encode(text);
     let byte_list = format!("{:?}", SECRET.as_bytes());
     vec![
-        ("Klartext", SECRET.to_owned()),
+        ("plain text", SECRET.to_owned()),
         ("base64", encoded(SECRET.to_owned())),
         ("SASL PLAIN", encoded(format!("\0{USERNAME}\0{SECRET}"))),
         (
@@ -185,7 +185,7 @@ fn encodings() -> Vec<(&'static str, String)> {
             encoded(format!("user={USERNAME}\x01auth=Bearer {SECRET}\x01\x01")),
         ),
         ("HTTP Basic", encoded(format!("{USERNAME}:{SECRET}"))),
-        // `{:?}` auf einem Byte-Feld: 83, 116, 114, …
+        // `{:?}` on a byte array: 83, 116, 114, …
         ("Bytes", byte_list.trim_matches(['[', ']']).to_owned()),
     ]
 }
@@ -193,8 +193,8 @@ fn encodings() -> Vec<(&'static str, String)> {
 #[tokio::test]
 async fn no_level_writes_a_secret_to_the_log() {
     use tracing_subscriber::prelude::*;
-    // Ungefiltert, auf TRACE: Der Test soll hören, was ein Logger ohne den
-    // festen Filter (`protokoll_erlaubt`) zu sehen bekäme.
+    // Unfiltered, at TRACE: the test should hear what a logger without the
+    // fixed filter (`log_allowed`) would get to see.
     let log = Log::default();
     let writer_handle = log.clone();
     let origin = OriginLayer::default();
@@ -229,7 +229,7 @@ async fn no_level_writes_a_secret_to_the_log() {
         })
         .check_connection()
         .await
-        .expect("beide Richtungen angemeldet");
+        .expect("both directions logged in");
     }
     JmapBackend::new(
         format!("http://127.0.0.1:{http}"),
@@ -238,47 +238,43 @@ async fn no_level_writes_a_secret_to_the_log() {
     )
     .check_connection()
     .await
-    .expect_err("der nachgeahmte Server lehnt ab");
+    .expect_err("the fake server refuses");
 
-    // Gegenprobe: Das Geheimnis ging wirklich auf jedem Weg hinaus …
-    let seen = String::from_utf8_lossy(&seen.lock().expect("Mitschrift")).into_owned();
+    // Counter-check: the secret really went out on every route …
+    let seen = String::from_utf8_lossy(&seen.lock().expect("transcript")).into_owned();
     for (name, encoding) in encodings() {
-        if matches!(name, "Klartext" | "SASL PLAIN" | "XOAUTH2" | "HTTP Basic") {
-            assert!(seen.contains(&encoding), "{name} nie gesendet: {seen}");
+        if matches!(name, "plain text" | "SASL PLAIN" | "XOAUTH2" | "HTTP Basic") {
+            assert!(seen.contains(&encoding), "{name} never sent: {seen}");
         }
     }
-    // … und der Abnehmer hört beide Wege: `log` und `tracing`.
-    log::debug!("Hörprobe über log");
-    tracing::trace!("Hörprobe über tracing");
+    // … and the subscriber hears both routes: `log` and `tracing`.
+    log::debug!("listening probe via log");
+    tracing::trace!("listening probe via tracing");
     let log = String::from_utf8_lossy(&log.0.lock().expect("Log")).into_owned();
-    assert!(log.contains("Hörprobe über log"), "{log}");
-    assert!(log.contains("Hörprobe über tracing"), "{log}");
+    assert!(log.contains("listening probe via log"), "{log}");
+    assert!(log.contains("listening probe via tracing"), "{log}");
 
-    // Der Abnehmer unterscheidet die Wege — sonst sagte „nichts gefunden"
-    // nichts darüber, welcher Weg geschützt ist.
-    let notices = origin.0.lock().expect("Herkunft").clone();
+    // The subscriber tells the routes apart — otherwise "nothing found" would
+    // say nothing about which route is protected.
+    let notices = origin.0.lock().expect("origin").clone();
     let probe = |text: &str| {
         notices
             .iter()
             .find(|notice| notice.content.contains(text))
             .map(|notice| notice.origin)
     };
-    assert_eq!(probe("Hörprobe über log"), Some("log"));
-    assert_eq!(probe("Hörprobe über tracing"), Some("tracing"));
-    let describe = |notice: &Notice| {
-        format!(
-            "{} über {} ({})",
-            notice.target, notice.origin, notice.level
-        )
-    };
+    assert_eq!(probe("listening probe via log"), Some("log"));
+    assert_eq!(probe("listening probe via tracing"), Some("tracing"));
+    let describe =
+        |notice: &Notice| format!("{} via {} ({})", notice.target, notice.origin, notice.level);
     let mut routes: Vec<String> = notices
         .iter()
-        .filter(|notice| !notice.target.starts_with("kein_geheimnis_im_log"))
+        .filter(|notice| !notice.target.starts_with("no_secret_in_log"))
         .map(describe)
         .collect();
     routes.sort();
     routes.dedup();
-    println!("Gehört, ohne den Test selbst:\n{}", routes.join("\n"));
+    println!("Heard, without the test itself:\n{}", routes.join("\n"));
 
     for (name, encoding) in encodings() {
         let lines: Vec<&str> = log
@@ -292,14 +288,14 @@ async fn no_level_writes_a_secret_to_the_log() {
             .collect();
         assert!(
             lines.is_empty() && routes.is_empty(),
-            "{name} steht im Log, {routes:?}:\n{}",
+            "{name} is in the log, {routes:?}:\n{}",
             lines.join("\n")
         );
     }
 
-    // Was über `tracing` kommt, deckt das Merkmal von `log` nicht. Davon darf
-    // nichts aus den gesprächigen Kisten auf `trace` stehen — der feste
-    // Filter der Hüllen (`protokoll_erlaubt`) hält es dann ab, nicht das Glück.
+    // What comes via `tracing` is not covered by the `log` feature. None of it
+    // from the chatty crates may be at `trace` — then the shells' fixed
+    // filter (`log_allowed`) keeps it out, not luck.
     for notice in notices.iter().filter(|notice| notice.origin == "tracing") {
         assert!(
             mail_proto::logging::log_allowed(&notice.target, notice.level)

@@ -1,26 +1,26 @@
-//! SASL XOAUTH2 — die Anmeldung, die Gmail und Outlook verlangen.
+//! SASL XOAUTH2 — the login Gmail and Outlook require.
 //!
-//! Das Format steht in keinem RFC, sondern in der Dokumentation von Google
-//! und Microsoft, und beide verlangen es zeichengenau:
+//! The format is in no RFC but in the documentation of Google and
+//! Microsoft, and both require it to the character:
 //!
 //! ```text
-//! user=<adresse>^Aauth=Bearer <token>^A^A
+//! user=<address>^Aauth=Bearer <token>^A^A
 //! ```
 //!
-//! `^A` is das Steuerzeichen 0x01, nicht die Zeichenfolge „^A". Beide
-//! Trennzeichen am Ende gehören dazu — sink nur einem lehnt Google start_at, und
-//! die Fehlermeldung mentions den Grund nicht.
+//! `^A` is the control character 0x01, not the character sequence "^A". Both
+//! separators at the end belong to it — with only one Google rejects the
+//! login, and the error message does not mention the reason.
 //!
-//! Der Client schickt diese Zeichenkette base64-encoded same in der Zeile
-//! des Befehls (SASL-IR, RFC 4959) — so zeigen es beide Anbieter in ihrer
-//! Dokumentation, und beide kündigen `SASL-IR` to (gemessen am 14.12.2026).
-//! Will ein Server sie lieber erst open seine leere Aufforderung forward, bekommt
-//! er sie auch so. `async-imap` encoded die Antworten open Aufforderungen
-//! selbst; dort werden also rohe Bytes zurückgegeben.
+//! The client sends this string base64-encoded right in the command line
+//! (SASL-IR, RFC 4959) — that is how both providers show it in their
+//! documentation, and both announce `SASL-IR` (measured on 14.12.2026).
+//! If a server would rather get it only after its empty challenge, it gets
+//! it that way too. `async-imap` encodes the responses to challenges
+//! itself; so raw bytes are returned there.
 
 use base64::Engine;
 
-/// Die Antwort auf die XOAUTH2-Aufforderung.
+/// The response to the XOAUTH2 challenge.
 pub struct XOauth2 {
     username: String,
     token: String,
@@ -34,7 +34,7 @@ impl XOauth2 {
         }
     }
 
-    /// Die Zeichenkette, die gesendet wird — ohne Base64.
+    /// The string that is sent — without Base64.
     pub fn response(&self) -> Vec<u8> {
         format!(
             "user={}\x01auth=Bearer {}\x01\x01",
@@ -43,7 +43,7 @@ impl XOauth2 {
         .into_bytes()
     }
 
-    /// Das Argument für `AUTHENTICATE` mit der Anmeldung in derselben Zeile.
+    /// The argument for `AUTHENTICATE` with the login on the same line.
     pub fn mechanism(&self) -> String {
         format!("XOAUTH2 {}", self.encoded())
     }
@@ -52,9 +52,9 @@ impl XOauth2 {
         base64::engine::general_purpose::STANDARD.encode(self.response())
     }
 
-    /// Nimmt das Token aus einer Fehlermeldung. Manche Server schicken die
-    /// abgelehnte Anmeldung im Klartext zurück (Stalwart, 12.11.2026), und
-    /// Fehlermeldungen landen im Protokoll und auf dem Schirm.
+    /// Removes the token from an error message. Some servers send the
+    /// rejected login back in plain text (Stalwart, 12.11.2026), and error
+    /// messages end up in the log and on the screen.
     pub fn sanitized(&self, text: &str) -> String {
         let mut text = text.replace(&self.encoded(), "…");
         if !self.token.is_empty() {
@@ -68,10 +68,10 @@ impl async_imap::Authenticator for XOauth2 {
     type Response = Vec<u8>;
 
     fn process(&mut self, server_challenge: &[u8]) -> Self::Response {
-        // Eine leere Aufforderung heisst: Der Server hat die Kurzform nicht
-        // genommen und will die Anmeldung jetzt. Eine mit Inhalt ist die
-        // ABLEHNUNG (ein JSON-Block mit dem Grund); darauf gehört eine leere
-        // Antwort, erst danach kommt das getaggte NO.
+        // An empty challenge means: the server did not take the short form
+        // and wants the login now. One with content is the REJECTION (a JSON
+        // block with the reason); it takes an empty response, only after
+        // that does the tagged NO come.
         if server_challenge.is_empty() {
             self.response()
         } else {
@@ -93,34 +93,34 @@ mod tests {
             text,
             "user=post@beispiel.de\u{1}auth=Bearer ya29.TOKEN\u{1}\u{1}"
         );
-        // Die beiden Trennzeichen am Ende sind keine Kosmetik: Mit nur
-        // einem lehnt Google ab, ohne den Grund zu nennen.
-        assert!(text.ends_with('\u{1}'), "Abschluss fehlt");
+        // The two separators at the end are not cosmetic: with only one
+        // Google rejects the login without naming the reason.
+        assert!(text.ends_with('\u{1}'), "terminator missing");
         assert_eq!(
             text.matches('\u{1}').count(),
             3,
-            "falsche Anzahl Trennzeichen"
+            "wrong number of separators"
         );
     }
 
     #[test]
     fn no_caret_a_is_written() {
-        // Der Fehler, den die Dokumentation provoziert: Dort steht „^A",
-        // gemeint ist das Byte 0x01. Wer die Zeichen abtippt, baut eine
-        // Anmeldung, die überall abgelehnt wird.
+        // The mistake the documentation invites: it says "^A", meaning the
+        // byte 0x01. Whoever types the characters builds a login that is
+        // rejected everywhere.
         let response = XOauth2::new("a@b.de", "T").response();
         assert!(
             !response.windows(2).any(|pair| pair == b"^A"),
-            "literal ^A geschrieben"
+            "literal ^A written"
         );
         assert!(response.contains(&0x01));
     }
 
     #[test]
     fn an_empty_token_still_gives_a_valid_form() {
-        // Kommt vor, wenn der Tresor nichts hergibt. Die Form muss stimmen,
-        // damit der Server mit einer klaren Ablehnung antwortet statt mit
-        // einem Protokollfehler.
+        // Happens when the keyring yields nothing. The form has to be right
+        // so that the server answers with a clear rejection instead of a
+        // protocol error.
         let text = String::from_utf8(XOauth2::new("a@b.de", "").response()).expect("UTF-8");
         assert_eq!(text, "user=a@b.de\u{1}auth=Bearer \u{1}\u{1}");
     }
@@ -137,7 +137,7 @@ mod tests {
     fn the_short_form_carries_the_same_login() {
         let login = XOauth2::new("a@b.de", "T");
         let mechanism = login.mechanism();
-        let encoded = mechanism.strip_prefix("XOAUTH2 ").expect("Verfahren");
+        let encoded = mechanism.strip_prefix("XOAUTH2 ").expect("mechanism");
         let raw = base64::engine::general_purpose::STANDARD
             .decode(encoded)
             .expect("Base64");

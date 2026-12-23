@@ -1,9 +1,9 @@
-//! Behält ein Ordner eigene Schlüsselwörter? Gegen einen nachgeahmten
-//! IMAP-Server — ohne Netz.
+//! Does a folder keep keywords of its own? Against a fake IMAP server —
+//! without network.
 //!
-//! GreenMail meldet `\*` in PERMANENTFLAGS. Wie es bei einem Server ohne
-//! aussieht (Exchange meist), zeigt nur eine Nachahmung: Dort darf das
-//! Schlummern sich nicht auf `$schlummer-…` verlassen.
+//! GreenMail reports `\*` in PERMANENTFLAGS. What it looks like on a server
+//! without it (mostly Exchange) only a fake can show: there snoozing must not
+//! rely on `$schlummer-…`.
 #![cfg(feature = "test-support")]
 
 use std::sync::Arc;
@@ -24,17 +24,17 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// Ein Server, der auf EXAMINE die gegebenen PERMANENTFLAGS meldet.
+/// A server that reports the given PERMANENTFLAGS on EXAMINE.
 async fn imap(permanent: &'static str) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
                     return;
@@ -93,7 +93,7 @@ async fn without_star_no_own_keywords() {
         !backend(port)
             .supports_own_keywords("Schlummern")
             .await
-            .expect("fragen")
+            .expect("ask")
     );
 }
 
@@ -104,19 +104,19 @@ async fn with_star_own_keywords() {
         backend(port)
             .supports_own_keywords("Schlummern")
             .await
-            .expect("fragen")
+            .expect("ask")
     );
 }
 
 #[tokio::test]
 async fn empty_permanentflags_neither() {
-    // „PERMANENTFLAGS ()" heißt: Nichts bleibt über die Sitzung hinaus —
-    // ein eigenes Wort erst recht nicht.
+    // "PERMANENTFLAGS ()" means: nothing outlasts the session — a keyword of
+    // our own even less so.
     let port = imap("").await;
     assert!(
         !backend(port)
             .supports_own_keywords("Schlummern")
             .await
-            .expect("fragen")
+            .expect("ask")
     );
 }

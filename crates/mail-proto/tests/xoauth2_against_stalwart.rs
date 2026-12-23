@@ -1,24 +1,24 @@
-//! XOAUTH2 gegen den echten Stalwart.
+//! XOAUTH2 against the real Stalwart.
 //!
-//! Die gelungene Anmeldung prüft inzwischen `oauth_gegen_greenmail` in
-//! mail-core: Seit die Anmeldedaten in derselben Zeile stehen (SASL-IR),
-//! nimmt GreenMail sie an. Stalwart beherrscht beide Formen (gemessen am
-//! 12.11.2026); hier bleibt das echte Zertifikat und die echte Ablehnung.
+//! The successful login is now checked by `oauth_gegen_greenmail` in
+//! mail-core: since the credentials are sent on the same line (SASL-IR),
+//! GreenMail accepts them. Stalwart handles both forms (measured on
+//! 12.11.2026); what stays here is the real certificate and the real
+//! rejection.
 //!
-//! Warum nicht gegen eine Attrappe: Ein selbstgebauter IMAP-Server prüft am
-//! Ende das eigene Verständnis des Protokolls, nicht das des Servers. Die
-//! erste Fassung dieses Tests tat genau das — und blieb hängen.
+//! Why not against a mock: a home-made IMAP server ends up checking our own
+//! understanding of the protocol, not the server's. The first version of
+//! this test did exactly that — and hung.
 //!
-//! **Was dieser Test zeigt:** TLS gegen ein echtes Zertifikat, die
-//! Aushandlung von `AUTHENTICATE XOAUTH2`, die Behandlung der leeren
-//! Aufforderung und die Übersetzung der Ablehnung in `AnmeldungAbgelehnt`.
-//! **Was er nicht zeigen kann:** eine erfolgreiche Anmeldung — dafür braucht
-//! es ein echtes OAuth-Token, und das setzt eine registrierte Anwendung bei
-//! Google beziehungsweise Microsoft voraus.
+//! **What this test shows:** TLS against a real certificate, the negotiation
+//! of `AUTHENTICATE XOAUTH2`, the handling of the empty challenge and the
+//! translation of the rejection into `LoginRejected`.
+//! **What it cannot show:** a successful login — that needs a real OAuth
+//! token, which requires a registered application at Google or Microsoft.
 //!
 //! ```sh
 //! RUSTYMAIL_IMAP_HOST=mail.example.de RUSTYMAIL_IMAP_USER=post@example.de \
-//!   cargo test -p mail-proto --test xoauth2_gegen_stalwart -- --ignored
+//!   cargo test -p mail-proto --test xoauth2_against_stalwart -- --ignored
 //! ```
 
 use mail_proto::imap::ImapBackend;
@@ -27,9 +27,9 @@ use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
 fn access(secret: &str, auth_method: AuthMethod) -> ServerAccess {
     ServerAccess {
         host: std::env::var("RUSTYMAIL_IMAP_HOST")
-            .expect("RUSTYMAIL_IMAP_HOST setzen — siehe Kopf dieser Datei"),
+            .expect("set RUSTYMAIL_IMAP_HOST — see the top of this file"),
         port: 993,
-        username: std::env::var("RUSTYMAIL_IMAP_USER").expect("RUSTYMAIL_IMAP_USER setzen"),
+        username: std::env::var("RUSTYMAIL_IMAP_USER").expect("set RUSTYMAIL_IMAP_USER"),
         secret: secret.to_owned(),
         tls_mode: TlsMode::Tls,
         auth_method,
@@ -38,36 +38,35 @@ fn access(secret: &str, auth_method: AuthMethod) -> ServerAccess {
 }
 
 #[tokio::test]
-#[ignore = "braucht einen erreichbaren echten IMAP-Server"]
+#[ignore = "needs a reachable real IMAP server"]
 async fn an_invalid_token_arrives_as_a_login_error() {
-    // Der Weg bis hierher ist der eigentliche Prüfpunkt: TLS mit
-    // Zertifikatsprüfung gegen den Systemspeicher, `AUTHENTICATE XOAUTH2`,
-    // die leere Aufforderung, die Antwort im vorgeschriebenen Format — und
-    // erst ganz am Ende die Ablehnung.
+    // The path up to here is the actual check: TLS with certificate
+    // validation against the system store, `AUTHENTICATE XOAUTH2`, the empty
+    // challenge, the response in the prescribed format — and only at the very
+    // end the rejection.
     //
-    // Für die Oberfläche zählt die ART des Fehlers: Nur bei
-    // `AnmeldungAbgelehnt` zeigt sie „neu anmelden" statt „später nochmal
-    // versuchen". Ein abgelaufenes Token sieht für den Server genauso aus
-    // wie dieses erfundene.
+    // For the UI the KIND of error matters: only for `LoginRejected` does it
+    // show "log in again" instead of "try again later". To the server an
+    // expired token looks just like this made-up one.
     let backend = ImapBackend::new(access("kein-gueltiges-token", AuthMethod::XOauth2));
 
-    let error = backend.folders().await.expect_err("muss scheitern");
+    let error = backend.folders().await.expect_err("must fail");
     assert!(
         matches!(error, mail_proto::ProtocolError::LoginRejected(_)),
-        "falsche Fehlerart — die Oberfläche zeigt dann das Falsche an: {error:?}"
+        "wrong kind of error — the UI would then show the wrong thing: {error:?}"
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht einen erreichbaren echten IMAP-Server"]
+#[ignore = "needs a reachable real IMAP server"]
 async fn a_wrong_password_is_reported_differently_from_an_outage() {
-    // Gegenprobe zur Passwort-Anmeldung, damit beide Wege dieselbe
-    // Fehlerart liefern.
+    // Counter-check with password login, so that both paths return the same
+    // kind of error.
     let backend = ImapBackend::new(access("falsch", AuthMethod::Password));
 
-    let error = backend.folders().await.expect_err("muss scheitern");
+    let error = backend.folders().await.expect_err("must fail");
     assert!(
         matches!(error, mail_proto::ProtocolError::LoginRejected(_)),
-        "falsche Fehlerart: {error:?}"
+        "wrong kind of error: {error:?}"
     );
 }

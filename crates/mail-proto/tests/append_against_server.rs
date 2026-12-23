@@ -1,28 +1,28 @@
-//! Eine Mail ablegen (IMAP APPEND) auf einer gehaltenen Verbindung, gegen
-//! GreenMail, Dovecot und Stalwart (Bug #1963).
+//! Storing a mail (IMAP APPEND) on a held connection, against GreenMail,
+//! Dovecot and Stalwart (bug #1963).
 //!
-//! async-imap 0.12 liest nach `APPEND` genau eine Antwort und erwartet das
-//! `+`. Steht vorher etwas anderes an, scheitert es mit „could not append mail
-//! to mailbox“. Gemessen am 21.12.2026:
+//! async-imap 0.12 reads exactly one response after `APPEND` and expects the
+//! `+`. If something else comes first, it fails with "could not append mail
+//! to mailbox". Measured on 21.12.2026:
 //!
-//! - Neue Post von außen im gewählten Ordner: Keiner der drei Server schickt das
-//!   `* n EXISTS` vor dem `+`. Es kommt erst danach, vor dem getaggten OK, und
-//!   dort liest async-imap es richtig. Der Test hält das fest.
-//! - Ein abgebrochener Befehl auf derselben Verbindung (fallen gelassener
-//!   Future, Zeitüberschreitung beim Aufrufer): Der Rest seiner Antwort blieb
-//!   im Puffer, und das nächste APPEND las ihn als erste Antwort. Auf allen drei
-//!   Servern rot, die Mail fehlte. Seitdem nimmt `mit_sitzung!` die Sitzung für
-//!   die Dauer des Befehls aus dem Speicher.
+//! - New mail from outside in the selected folder: none of the three servers
+//!   sends the `* n EXISTS` before the `+`. It only comes afterwards, before the
+//!   tagged OK, and there async-imap reads it correctly. The test pins this down.
+//! - An aborted command on the same connection (dropped future, timeout at the
+//!   caller): the rest of its response stayed in the buffer, and the next APPEND
+//!   read it as its first response. Red on all three servers, the mail was
+//!   missing. Since then `with_session!` takes the session out of the store for
+//!   the duration of the command.
 //!
-//! Die Server startet ein Skript, jeweils einen eigenen Container:
+//! A script starts the servers, each in its own container:
 //!
 //! ```sh
 //! crates/mail-proto/scripts/append-against-server.sh
 //! ```
 //!
-//! Von Hand: `RUSTYMAIL_IMAPS=<port> RUSTYMAIL_BENUTZER=<name>
+//! By hand: `RUSTYMAIL_IMAPS=<port> RUSTYMAIL_BENUTZER=<name>
 //! RUSTYMAIL_GEHEIMNIS=<password> cargo test -p mail-proto --features
-//! test-support --test anhaengen_gegen_server -- --ignored --test-threads=1`
+//! test-support --test append_against_server -- --ignored --test-threads=1`
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,10 +30,10 @@ use mail_proto::imap::ImapBackend;
 use mail_proto::{AccountBackend, ServerAccess, TlsMode};
 
 fn env_var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} setzen, siehe Kopf dieser Datei"))
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name}, see the header of this file"))
 }
 
-/// Jeder Aufruf ist eine eigene Verbindung, wie ein zweites Gerät.
+/// Every call is its own connection, like a second device.
 fn backend() -> ImapBackend {
     ImapBackend::new_unverified(ServerAccess {
         host: "localhost".to_owned(),
@@ -49,11 +49,11 @@ fn backend() -> ImapBackend {
 fn unique_tag() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos()
 }
 
-/// Eine Mail mit `zeilen` Zeilen Text zu je 75 Bytes.
+/// A mail with `lines` lines of text of 75 bytes each.
 fn mail(message_id: &str, lines: usize) -> Vec<u8> {
     let mut raw = format!(
         "From: a@beispiel.de\r\nTo: b@beispiel.de\r\nSubject: {message_id}\r\n\
@@ -69,24 +69,21 @@ fn mail(message_id: &str, lines: usize) -> Vec<u8> {
 }
 
 async fn drafts(backend: &ImapBackend) -> String {
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
     match folders.iter().find(|o| o.role.as_deref() == Some("drafts")) {
         Some(folders) => folders.path.clone(),
-        None => backend
-            .create_drafts_folder()
-            .await
-            .expect("Entwürfe anlegen"),
+        None => backend.create_drafts_folder().await.expect("create drafts"),
     }
 }
 
-/// Gezählt über die UIDs, nicht über die Suche nach der Message-ID: Stalwart
-/// findet `HEADER Message-ID` nicht (gemessen am 21.12.2026).
+/// Counted via the UIDs, not by searching for the Message-ID: Stalwart does
+/// not find `HEADER Message-ID` (measured on 21.12.2026).
 async fn count(backend: &ImapBackend, path: &str) -> usize {
-    backend.ids(path).await.expect("Kennungen").ids.len()
+    backend.ids(path).await.expect("ids").ids.len()
 }
 
 #[tokio::test]
-#[ignore = "braucht einen Server, siehe scripts/append-against-server.sh"]
+#[ignore = "needs a server, see scripts/append-against-server.sh"]
 async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
     let device = backend();
     let other_device = backend();
@@ -94,11 +91,8 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
     let ch = unique_tag();
 
     for (number, path) in ["INBOX", target.as_str()].into_iter().enumerate() {
-        // INBOX bleibt auf der Verbindung gewählt.
-        device
-            .headers("INBOX", None, 5)
-            .await
-            .expect("INBOX öffnen");
+        // INBOX stays selected on the connection.
+        device.headers("INBOX", None, 5).await.expect("open INBOX");
         other_device
             .append(
                 "INBOX",
@@ -107,8 +101,8 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
                 &[],
             )
             .await
-            .expect("Post von außen");
-        // Zeit für den Server, die neue Post der ersten Verbindung anzukündigen.
+            .expect("mail from outside");
+        // Time for the server to announce the new mail to the first connection.
         tokio::time::sleep(Duration::from_secs(1)).await;
 
         let before = count(&other_device, path).await;
@@ -116,25 +110,25 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
         device
             .append(path, &own, 0, &[])
             .await
-            .unwrap_or_else(|error| panic!("Ablegen in {path} nach neuer Post: {error}"));
+            .unwrap_or_else(|error| panic!("append to {path} after new mail: {error}"));
         assert_eq!(
             count(&other_device, path).await,
             before + 1,
-            "{path}: genau eine Mail mehr"
+            "{path}: exactly one more mail"
         );
     }
 }
 
 #[tokio::test]
-#[ignore = "braucht einen Server, siehe scripts/append-against-server.sh"]
+#[ignore = "needs a server, see scripts/append-against-server.sh"]
 async fn an_aborted_command_does_not_spoil_the_next_append() {
     let device = backend();
     let other_device = backend();
     let target = drafts(&device).await;
     let ch = unique_tag();
 
-    // Rund 4 MB: Das Holen dauert auch auf dem eigenen Rechner einige
-    // Millisekunden, und ein Abbruch trifft mitten in die Antwort.
+    // About 4 MB: fetching takes a few milliseconds even on the local machine,
+    // and an abort lands in the middle of the response.
     other_device
         .append(
             "INBOX",
@@ -143,21 +137,21 @@ async fn an_aborted_command_does_not_spoil_the_next_append() {
             &[],
         )
         .await
-        .expect("große Mail");
+        .expect("large mail");
     let upper = other_device
         .ids("INBOX")
         .await
-        .expect("Kennungen")
+        .expect("ids")
         .ids
         .last()
         .cloned()
-        .expect("die große Mail");
+        .expect("the large mail");
 
     let mut aborted = 0;
     for timeout in [1, 2, 4, 8, 16, 32, 64] {
-        // Eine stehende Sitzung, damit der Abbruch im Befehl trifft und nicht
-        // in der Anmeldung.
-        device.folders().await.expect("Ordnerliste");
+        // An established session, so that the abort hits the command and not
+        // the login.
+        device.folders().await.expect("folder list");
         let fetch = device.raw_message("INBOX", &upper);
         if tokio::time::timeout(Duration::from_millis(timeout), fetch)
             .await
@@ -173,16 +167,16 @@ async fn an_aborted_command_does_not_spoil_the_next_append() {
         let after = count(&other_device, &target).await;
         assert!(
             result.is_ok(),
-            "Abbruch nach {timeout} ms, danach Ablegen: {result:?}"
+            "abort after {timeout} ms, then append: {result:?}"
         );
         assert_eq!(
             after,
             before + 1,
-            "Abbruch nach {timeout} ms: genau eine Mail mehr"
+            "abort after {timeout} ms: exactly one more mail"
         );
     }
     assert!(
         aborted >= 2,
-        "nur {aborted} Abbrüche, der Test prüft nichts"
+        "only {aborted} aborts, the test checks nothing"
     );
 }

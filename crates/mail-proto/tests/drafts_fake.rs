@@ -1,14 +1,14 @@
-//! Das endgültige Löschen einer überholten Entwurfsfassung, gegen einen
-//! nachgeahmten IMAP-Server — ohne Netz.
+//! Permanently deleting a superseded draft version, against a fake IMAP
+//! server — without network.
 //!
-//! GreenMail kann UIDPLUS. Was ein Server ohne UIDPLUS bekommt, zeigt nur
-//! eine Nachahmung: Dort darf nie ein nacktes EXPUNGE ankommen, denn das
-//! löschte alles, was im Ordner als `\Deleted` markiert ist, auch Fremdes.
+//! GreenMail supports UIDPLUS. What a server without UIDPLUS receives can only
+//! be shown by a fake: a bare EXPUNGE must never arrive there, because it
+//! would delete everything in the folder marked `\Deleted`, including other
+//! clients' messages.
 //!
-//! Gmail gibt es hier ebenfalls nur nachgeahmt (kein Testkonto): Die
-//! Antworten folgen dem, was Google dokumentiert
-//! (developers.google.com/workspace/gmail/imap/imap-extensions) — live
-//! gegen Gmail ist der Weg ungeprüft.
+//! Gmail is also only faked here (no test account): the responses follow what
+//! Google documents (developers.google.com/workspace/gmail/imap/imap-extensions)
+//! — the path is unverified live against Gmail.
 #![cfg(feature = "test-support")]
 
 use std::sync::{Arc, Mutex};
@@ -29,39 +29,39 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
 type CommandLog = Arc<Mutex<Vec<String>>>;
 
-/// Ein Ordner mit UIDVALIDITY 7. `uidplus` sagt, ob der Server gezielt
-/// löschen kann.
+/// A folder with UIDVALIDITY 7. `uidplus` says whether the server can delete
+/// selectively.
 async fn imap(seen: CommandLog, uidplus: bool) -> u16 {
     let capabilities = if uidplus { " UIDPLUS" } else { "" };
     fake_imap(seen, capabilities, false).await
 }
 
-/// Wie Gmail: Ordner auf Deutsch, SPECIAL-USE im LIST, X-GM-MSGID. Die
-/// Entwurfsfassung UID 5 hat X-GM-MSGID 1278455344230334865 und liegt nach
-/// dem Verschieben im Papierkorb unter UID 42.
+/// Like Gmail: folders in German, SPECIAL-USE in LIST, X-GM-MSGID. The draft
+/// version UID 5 has X-GM-MSGID 1278455344230334865 and, after the move, sits
+/// in the trash under UID 42.
 async fn gmail(seen: CommandLog, capabilities: &'static str, trash: bool) -> u16 {
     let capabilities = if trash {
         capabilities
     } else {
-        // Ein Gmail ohne \Trash im LIST — kommt nicht vor, darf aber nicht
-        // ins Leere verschieben.
+        // A Gmail without \Trash in LIST — does not happen, but must not move
+        // into nowhere.
         Box::leak(format!("{capabilities} OHNE-PAPIERKORB").into_boxed_str())
     };
     fake_imap(seen, capabilities, true).await
 }
 
 async fn fake_imap(seen: CommandLog, capabilities: &'static str, like_gmail: bool) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let seen = seen.clone();
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
@@ -78,7 +78,7 @@ async fn fake_imap(seen: CommandLog, capabilities: &'static str, like_gmail: boo
                     let Some((cursor, rest)) = command.split_once(' ') else {
                         return;
                     };
-                    seen.lock().expect("Protokoll").push(rest.to_owned());
+                    seen.lock().expect("log").push(rest.to_owned());
                     let upper = rest.to_ascii_uppercase();
                     let without_trash = capabilities.contains("OHNE-PAPIERKORB");
                     let response = if upper.starts_with("CAPABILITY") {
@@ -152,7 +152,7 @@ fn location(uidvalidity: u32) -> Location {
 
 fn commands(seen: &CommandLog) -> Vec<String> {
     seen.lock()
-        .expect("Protokoll")
+        .expect("log")
         .iter()
         .map(|command| command.to_ascii_uppercase())
         .collect()
@@ -165,8 +165,8 @@ async fn without_uidplus_only_marked_and_never_expunged() {
     let deleted = backend(port)
         .delete_permanently("Drafts", &location(7))
         .await
-        .expect("löschen");
-    assert!(deleted, "erledigt aus Sicht des Kerns");
+        .expect("delete");
+    assert!(deleted, "done from the core's point of view");
     let commands = commands(&seen);
     assert!(
         commands
@@ -176,7 +176,7 @@ async fn without_uidplus_only_marked_and_never_expunged() {
     );
     assert!(
         !commands.iter().any(|b| b.contains("EXPUNGE")),
-        "kein EXPUNGE ohne UIDPLUS: {commands:?}"
+        "no EXPUNGE without UIDPLUS: {commands:?}"
     );
 }
 
@@ -187,7 +187,7 @@ async fn with_uidplus_exactly_this_uid_is_removed() {
     backend(port)
         .delete_permanently("Drafts", &location(7))
         .await
-        .expect("löschen");
+        .expect("delete");
     let commands = commands(&seen);
     assert!(
         commands.iter().any(|b| b == "UID EXPUNGE 5"),
@@ -203,7 +203,7 @@ async fn nothing_is_touched_on_a_different_uidvalidity() {
     let deleted = backend(port)
         .delete_permanently("Drafts", &location(8))
         .await
-        .expect("prüfen");
+        .expect("check");
     assert!(!deleted);
     let commands = commands(&seen);
     assert!(
@@ -214,19 +214,19 @@ async fn nothing_is_touched_on_a_different_uidvalidity() {
     );
 }
 
-/// Die Befehle ab dem ersten SELECT — davor steht nur die Anmeldung.
+/// The commands from the first SELECT on — before it there is only the login.
 fn from_select(seen: &CommandLog) -> Vec<String> {
     let commands = commands(seen);
     let start = commands
         .iter()
         .position(|b| b.starts_with("SELECT"))
-        .expect("kein SELECT");
+        .expect("no SELECT");
     commands[start..].to_vec()
 }
 
-/// Ohne Gmail dieselben Befehle wie vorher. Nur CAPABILITY steht jetzt vor
-/// dem STORE statt dahinter: Ob es Gmail ist, muss vor dem ersten
-/// `\Deleted` feststehen.
+/// Without Gmail the same commands as before. Only CAPABILITY now comes before
+/// the STORE instead of after it: whether it is Gmail must be known before the
+/// first `\Deleted`.
 #[tokio::test]
 async fn without_gmail_no_detour_via_the_trash() {
     let seen = CommandLog::default();
@@ -234,7 +234,7 @@ async fn without_gmail_no_detour_via_the_trash() {
     backend(port)
         .delete_permanently("Drafts", &location(7))
         .await
-        .expect("löschen");
+        .expect("delete");
     assert_eq!(
         from_select(&seen),
         [
@@ -255,11 +255,11 @@ async fn gmail_deletes_the_old_version_via_the_trash() {
     let deleted = backend(port)
         .delete_permanently(GMAIL_DRAFTS, &location(7))
         .await
-        .expect("löschen");
+        .expect("delete");
     assert!(deleted);
-    // Kein \Deleted im Entwürfe-Ordner vor dem Verschieben: Gmails
-    // Auto-Expunge archivierte sie sonst nur, und sie bliebe in „Alle
-    // Nachrichten".
+    // No \Deleted in the drafts folder before the move: otherwise Gmail's
+    // auto-expunge would only archive it, and it would stay in "All Mail"
+    // ("Alle Nachrichten").
     assert_eq!(
         from_select(&seen),
         [
@@ -283,7 +283,7 @@ async fn gmail_without_move_copies_to_the_trash() {
     backend(port)
         .delete_permanently(GMAIL_DRAFTS, &location(7))
         .await
-        .expect("löschen");
+        .expect("delete");
     assert_eq!(
         from_select(&seen),
         [
@@ -309,7 +309,7 @@ async fn gmail_without_trash_deletes_as_before() {
     backend(port)
         .delete_permanently(GMAIL_DRAFTS, &location(7))
         .await
-        .expect("löschen");
+        .expect("delete");
     let commands = from_select(&seen);
     assert!(
         !commands
@@ -334,8 +334,8 @@ async fn gmail_an_already_vanished_version_is_not_searched() {
     let deleted = backend(port)
         .delete_permanently(GMAIL_DRAFTS, &vanished)
         .await
-        .expect("löschen");
-    assert!(deleted, "weg ist weg");
+        .expect("delete");
+    assert!(deleted, "gone is gone");
     let commands = from_select(&seen);
     assert_eq!(
         commands.last().map(String::as_str),

@@ -1,7 +1,7 @@
-//! Rein lesende Probe gegen den echten Stalwart.
+//! Read-only probe against the real Stalwart.
 //!
-//! Gibt KEINE Inhalte aus — nur Zahlen. Was in diesem Postfach steht, ist
-//! Kundenpost und gehoert nicht in ein Protokoll.
+//! Prints NO content — only numbers. What is in this mailbox is customer
+//! mail and does not belong in a log.
 
 use mail_proto::imap::ImapBackend;
 use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
@@ -18,16 +18,16 @@ async fn main() {
         send: None,
     };
 
-    // KEIN neu_ungeprueft: Das echte Let's-Encrypt-Zertifikat soll gegen den
-    // Vertrauensspeicher des Systems geprueft werden. Genau das ist hier mit
-    // zu beweisen.
+    // NOT new_unverified: the real Let's Encrypt certificate is to be checked
+    // against the system's trust store. Proving exactly that is part of the
+    // point here.
     let backend = ImapBackend::new(access);
 
     match backend.folders().await {
         Ok(folders) => {
-            println!("Ordner: {}", folders.len());
+            println!("folders: {}", folders.len());
             for o in &folders {
-                println!("  {} (Rolle {:?})", o.name, o.role);
+                println!("  {} (role {:?})", o.name, o.role);
             }
 
             let inbox = folders
@@ -37,7 +37,7 @@ async fn main() {
 
             match backend.headers(&inbox.path, None, 5).await {
                 Ok(page) => {
-                    println!("Kopfzeilen geholt: {}", page.headers.len());
+                    println!("headers fetched: {}", page.headers.len());
                     let with_subject = page
                         .headers
                         .iter()
@@ -51,16 +51,16 @@ async fn main() {
                         .filter(|k| k.flags.contains(&mail_proto::Flag::Seen))
                         .count();
                     println!(
-                        "  mit Betreff: {with_subject}, mit Datum: {with_date}, mit Absender: {with_sender}, davon gelesen: {fetched}"
+                        "  with subject: {with_subject}, with date: {with_date}, with sender: {with_sender}, of which seen: {fetched}"
                     );
                     println!(
-                        "  Umlaute im Betreff dekodiert: {}",
+                        "  umlauts in subject decoded: {}",
                         page.headers.iter().all(|k| !k.subject.contains("=?"))
                     );
                 }
-                Err(f) => println!("Kopfzeilen: FEHLER {f}"),
+                Err(f) => println!("headers: ERROR {f}"),
             }
         }
-        Err(f) => println!("Ordner: FEHLER {f}"),
+        Err(f) => println!("folders: ERROR {f}"),
     }
 }

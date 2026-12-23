@@ -1,9 +1,9 @@
-//! IMAP IDLE gegen GreenMail: Die Klingel läutet, wenn ein anderes Gerät
-//! etwas in den Eingang legt, und meldet eine tote Verbindung als Fehler
-//! statt still weiterzuwarten.
+//! IMAP IDLE against GreenMail: the notifier rings when another device puts
+//! something into the inbox, and reports a dead connection as an error
+//! instead of silently waiting on.
 //!
 //! ```sh
-//! cargo test -p mail-proto --features test-support --test klingel_gegen_greenmail -- --ignored --nocapture
+//! cargo test -p mail-proto --features test-support --test notifier_against_greenmail -- --ignored --nocapture
 //! ```
 
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use mail_proto::imap::ImapBackend;
 use mail_proto::{AccountBackend, Notice, Notifier, ProtocolError, ServerAccess, TlsMode};
 
-/// Benutzer `abgleich` — wie der Abgleich- und der Sitzungstest.
+/// User `abgleich` — like the sync and the session test.
 fn connect_backend() -> ImapBackend {
     ImapBackend::new_unverified(ServerAccess {
         host: "localhost".to_owned(),
@@ -32,20 +32,20 @@ fn raw_message_text(subject: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn idle_rings_on_new_mail() {
     let backend = connect_backend();
     let mut notifier = backend
         .notifier("INBOX")
         .await
-        .expect("Klingel")
-        .expect("GreenMail kann IDLE");
+        .expect("notifier")
+        .expect("GreenMail supports IDLE");
 
-    // Ohne neue Post: still, und die Verbindung steht danach noch.
+    // Without new mail: quiet, and the connection is still up afterwards.
     let notice = notifier
         .wait(Duration::from_millis(500))
         .await
-        .expect("warten");
+        .expect("wait");
     assert_eq!(notice, Notice::Quiet);
 
     let device = connect_backend();
@@ -63,43 +63,40 @@ async fn idle_rings_on_new_mail() {
             &[],
         )
         .await
-        .expect("einliefern");
-    let (notice, rang, mut notifier) = wait.await.expect("Aufgabe");
-    assert_eq!(notice.expect("warten"), Notice::Changed);
+        .expect("deliver");
+    let (notice, rang, mut notifier) = wait.await.expect("task");
+    assert_eq!(notice.expect("wait"), Notice::Changed);
     let duration = rang.saturating_duration_since(delivered);
-    println!(
-        "IDLE: geläutet {} ms nach dem Einliefern",
-        duration.as_millis()
-    );
+    println!("IDLE: rang {} ms after delivery", duration.as_millis());
     assert!(duration < Duration::from_secs(5), "{duration:?}");
 
-    // Nach dem Läuten wartet sie weiter — dieselbe Verbindung.
+    // After ringing it keeps waiting — the same connection.
     let notice = notifier
         .wait(Duration::from_millis(300))
         .await
-        .expect("weiter warten");
+        .expect("keep waiting");
     assert_eq!(notice, Notice::Quiet);
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn a_dead_connection_is_an_error_not_silence() {
     let backend = connect_backend();
     let mut notifier = backend
         .imap_notifier("INBOX")
         .await
-        .expect("Klingel")
-        .expect("GreenMail kann IDLE");
+        .expect("notifier")
+        .expect("GreenMail supports IDLE");
     notifier.drop_connection();
     let start = Instant::now();
     let error = notifier
         .wait(Duration::from_secs(30))
         .await
-        .expect_err("gekappte Verbindung");
+        .expect_err("cut connection");
     assert!(matches!(error, ProtocolError::Unreachable(_)), "{error:?}");
-    // Nicht erst nach Ablauf der Wartezeit.
+    // Not only after the wait time has run out.
     assert!(start.elapsed() < Duration::from_secs(5));
 
-    // Und danach ist sie verbraucht, statt so zu tun, als warte sie.
+    // And afterwards it is used up instead of pretending to wait.
     assert!(notifier.wait(Duration::from_millis(100)).await.is_err());
 }

@@ -7,8 +7,8 @@ license.workspace = true
 
 [features]
 default = []
-# Nur für Tests gegen einen lokalen Testserver mit selbst ausgestelltem
-# Zertifikat. NIE in einem Release-Build einschalten — siehe tls.rs.
+# Only for tests against a local test server with a self-signed
+# certificate. NEVER enable in a release build — see tls.rs.
 test-support = []
 
 [dependencies]
@@ -32,6 +32,6 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# Hört im Test `no_secret_in_log` alles ab; dieselbe Fassung wie im Desktop.
+# Captures everything in the test `no_secret_in_log`; same version as in the desktop app.
 tracing-subscriber = "0.3"
 tokio = { workspace = true, features = ["rt", "macros"] }

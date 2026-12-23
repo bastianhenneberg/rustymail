@@ -1,17 +1,17 @@
-//! IMAP gegen einen echten Server — GreenMail im Container.
+//! IMAP against a real server — GreenMail in a container.
 //!
-//! Warum nicht gegen eines der 16 Produktiv-Postfächer: Dort liegt Kundenpost.
-//! Ein Test, der verschiebt und Flaggen setzt, hat darin nichts zu suchen, und
-//! ein Test, der nur liest, prüft die halbe Schnittstelle.
+//! Why not against one of the 16 production mailboxes: they hold customer
+//! mail. A test that moves messages and sets flags has no business there, and
+//! a test that only reads checks half the interface.
 //!
-//! Alle Tests hier sind `#[ignore]`: Sie brauchen den Container. Ein Test, der
-//! ohne ihn rot ist, wird irgendwann abgeschaltet statt gelesen.
+//! All tests here are `#[ignore]`: they need the container. A test that is
+//! red without it gets switched off sooner or later instead of read.
 //!
 //! ```sh
 //! docker run -d --name rustymail-greenmail -p 3025:3025 -p 3143:3143 -p 3993:3993 \
 //!   -e GREENMAIL_OPTS='-Dgreenmail.setup.test.all -Dgreenmail.users=test:geheim@localhost -Dgreenmail.hostname=0.0.0.0' \
 //!   greenmail/standalone:latest
-//! cargo test -p mail-proto --features test-support --test imap_gegen_greenmail -- --ignored --nocapture
+//! cargo test -p mail-proto --features test-support --test imap_against_greenmail -- --ignored --nocapture
 //! ```
 
 use mail_proto::imap::ImapBackend;
@@ -21,8 +21,8 @@ fn access() -> ServerAccess {
     ServerAccess {
         host: "localhost".to_owned(),
         port: 3993,
-        // GreenMail legt den Nutzer als test@localhost an, der LOGIN-Name ist
-        // aber „test“ — mit der Adresse als Namen lehnt es ab.
+        // GreenMail creates the user as test@localhost, but the LOGIN name is
+        // "test" — with the address as the name it refuses.
         username: "test".to_owned(),
         secret: "geheim".to_owned(),
         tls_mode: TlsMode::Tls,
@@ -36,41 +36,38 @@ fn access() -> ServerAccess {
 }
 
 fn backend() -> ImapBackend {
-    // Ungeprüftes Zertifikat: GreenMail stellt sich sein eigenes aus. Diese
-    // Tür existiert nur mit `--features test-support`.
+    // Unverified certificate: GreenMail issues its own. This door only
+    // exists with `--features test-support`.
     ImapBackend::new_unverified(access())
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn folders_arrive() {
     let backend = backend();
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
 
-    assert!(!folders.is_empty(), "kein einziger Ordner");
+    assert!(!folders.is_empty(), "not a single folder");
     assert!(
         folders.iter().any(|o| o.path.eq_ignore_ascii_case("INBOX")),
-        "INBOX fehlt: {:?}",
+        "INBOX missing: {:?}",
         folders.iter().map(|o| &o.path).collect::<Vec<_>>()
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn headers_arrive_decoded() {
     let backend = backend();
-    let page = backend
-        .headers("INBOX", None, 50)
-        .await
-        .expect("Kopfzeilen");
+    let page = backend.headers("INBOX", None, 50).await.expect("headers");
 
     assert!(
         page.headers.len() >= 3,
-        "zu wenige Nachrichten: {}",
+        "too few messages: {}",
         page.headers.len()
     );
 
-    // Neueste zuerst — darauf verlässt sich die Oberfläche.
+    // Newest first — the UI relies on that.
     let uids: Vec<u32> = page
         .headers
         .iter()
@@ -78,184 +75,171 @@ async fn headers_arrive_decoded() {
         .collect();
     let mut descending = uids.clone();
     descending.sort_unstable_by(|a, b| b.cmp(a));
-    assert_eq!(uids, descending, "Reihenfolge ist nicht absteigend");
+    assert_eq!(uids, descending, "order is not descending");
 
-    // Der eigentliche Prüfpunkt: Der Betreff kam als `=?utf-8?q?…?=` über die
-    // Leitung. Steht hier noch ein `=?`, ist die Kopfzeile nicht dekodiert —
-    // und genau das sieht man in der Oberfläche als Kauderwelsch.
+    // The actual check: the subject came over the wire as `=?utf-8?q?…?=`.
+    // If there is still a `=?` here, the header is not decoded — and that is
+    // exactly what shows up as gibberish in the UI.
     let subjects: Vec<&str> = page.headers.iter().map(|k| k.subject.as_str()).collect();
     assert!(
         subjects.iter().any(|b| b.contains("Grünflächenpflege")),
-        "Umlaut-Betreff nicht dekodiert: {subjects:?}"
+        "umlaut subject not decoded: {subjects:?}"
     );
     assert!(
         !subjects.iter().any(|b| b.contains("=?")),
-        "Kopfzeile ist roh durchgereicht: {subjects:?}"
+        "header passed through raw: {subjects:?}"
     );
 
-    // Absender, Datum und Grösse müssen gefüllt sein, sonst sortiert die
-    // Liste nach 1970.
+    // Sender, date and size must be filled, otherwise the list sorts to 1970.
     for line in &page.headers {
-        assert!(!line.from.is_empty(), "Absender fehlt bei UID {}", line.id);
-        assert!(line.sent_at > 0, "Datum fehlt bei UID {}", line.id);
-        assert!(line.size > 0, "Grösse fehlt bei UID {}", line.id);
+        assert!(!line.from.is_empty(), "sender missing for UID {}", line.id);
+        assert!(line.sent_at > 0, "date missing for UID {}", line.id);
+        assert!(line.size > 0, "size missing for UID {}", line.id);
     }
 
-    // Die Antwort trägt References — daran hängt später die Gesprächsbildung.
-    // Gezielt DIESE Antwort, nicht „die erste mit Re:". Im Postfach liegen
-    // inzwischen mehrere Antworten (andere Tests senden welche), und ein
-    // Test, der sich die erstbeste greift, prüft je nach Reihenfolge etwas
-    // anderes — und schlägt irgendwann ohne erkennbaren Grund fehl.
+    // The reply carries References — conversation threading depends on that
+    // later. Specifically THIS reply, not "the first one with Re:". The mailbox
+    // now holds several replies (other tests send some), and a test that grabs
+    // the first one it finds checks something different depending on the
+    // order — and eventually fails for no apparent reason.
     let response = page
         .headers
         .iter()
         .find(|k| k.subject.starts_with("Re: ") && k.subject.contains("Grünflächenpflege"))
-        .expect("die Antwort auf das Angebot fehlt");
+        .expect("the reply to the offer is missing");
     assert_eq!(response.in_reply_to.as_deref(), Some("erste@beispiel.de"));
     assert!(
         response
             .references
             .iter()
             .any(|r| r.contains("erste@beispiel.de")),
-        "References leer: {:?}",
+        "References empty: {:?}",
         response.references
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn paging_does_not_overlap() {
     let backend = backend();
 
-    let first_entry = backend
-        .headers("INBOX", None, 2)
-        .await
-        .expect("erste Seite");
+    let first_entry = backend.headers("INBOX", None, 2).await.expect("first page");
     assert_eq!(first_entry.headers.len(), 2);
-    let cursor = first_entry
-        .next_cursor
-        .clone()
-        .expect("es muss weitergehen");
+    let cursor = first_entry.next_cursor.clone().expect("there must be more");
 
     let second_page = backend
         .headers("INBOX", Some(&cursor), 2)
         .await
-        .expect("zweite Seite");
+        .expect("second page");
 
     let first_ids: Vec<&str> = first_entry.headers.iter().map(|k| k.id.as_str()).collect();
     for line in &second_page.headers {
         assert!(
             !first_ids.contains(&line.id.as_str()),
-            "Kennung {} steht auf beiden Seiten",
+            "id {} is on both pages",
             line.id
         );
     }
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn the_raw_message_is_a_whole_message() {
     let backend = backend();
-    let page = backend
-        .headers("INBOX", None, 50)
-        .await
-        .expect("Kopfzeilen");
+    let page = backend.headers("INBOX", None, 50).await.expect("headers");
     let has_attachments = page
         .headers
         .iter()
         .find(|k| k.subject.contains("Rechnung"))
-        .expect("Rechnung nicht gefunden");
+        .expect("invoice not found");
 
     let raw_data = backend
         .raw_message("INBOX", &has_attachments.id)
         .await
-        .expect("Rohfassung");
+        .expect("raw message");
 
     let text = String::from_utf8_lossy(&raw_data);
-    assert!(
-        text.contains("Message-ID"),
-        "keine Kopfzeilen in der Rohfassung"
-    );
-    assert!(text.contains("zahlen.csv"), "der Anhang fehlt");
+    assert!(text.contains("Message-ID"), "no headers in the raw message");
+    assert!(text.contains("zahlen.csv"), "the attachment is missing");
     assert!(
         raw_data.len() as u32 >= has_attachments.size / 2,
-        "Rohfassung ist verdächtig kurz: {} statt ~{}",
+        "raw message is suspiciously short: {} instead of ~{}",
         raw_data.len(),
         has_attachments.size
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn reading_does_not_set_seen() {
     let backend = backend();
 
-    // Zweimal dieselbe Nachricht holen. Wer mit SELECT und BODY[] statt
-    // EXAMINE und BODY.PEEK[] arbeitet, dreht beim ersten Mal ungelesen auf
-    // gelesen — und bemerkt es nie, weil die Liste danach stimmt.
-    let before = backend.headers("INBOX", None, 1).await.expect("Kopfzeilen");
+    // Fetch the same message twice. Whoever works with SELECT and BODY[]
+    // instead of EXAMINE and BODY.PEEK[] turns unread into read the first
+    // time — and never notices, because the list is right afterwards.
+    let before = backend.headers("INBOX", None, 1).await.expect("headers");
     let uid = before.headers[0].id.clone();
 
-    // Den Ausgangszustand SELBST herstellen, statt ihn vorauszusetzen.
-    // Andere Tests und die Anwendung setzen in diesem Postfach Flaggen; ein
-    // Test, der „ist bestimmt noch ungelesen" annimmt, ist irgendwann rot
-    // und sagt dann nichts über den Code.
+    // Establish the initial state OURSELVES instead of assuming it. Other
+    // tests and the application set flags in this mailbox; a test that
+    // assumes "surely still unread" turns red at some point and then says
+    // nothing about the code.
     backend
         .set_flags("INBOX", &uid, &[], &[Flag::Seen])
         .await
-        .expect("Ausgangszustand herstellen");
+        .expect("establish initial state");
 
     backend
         .raw_message("INBOX", &uid)
         .await
-        .expect("Rohfassung");
+        .expect("raw message");
 
-    let after = backend.headers("INBOX", None, 1).await.expect("Kopfzeilen");
+    let after = backend.headers("INBOX", None, 1).await.expect("headers");
     assert!(
         !after.headers[0].flags.contains(&Flag::Seen),
-        "Das Öffnen hat \\Seen gesetzt"
+        "opening set \\Seen"
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn set_and_remove_flags() {
     let backend = backend();
-    let page = backend.headers("INBOX", None, 1).await.expect("Kopfzeilen");
+    let page = backend.headers("INBOX", None, 1).await.expect("headers");
     let uid = page.headers[0].id.clone();
 
     backend
         .set_flags("INBOX", &uid, &[Flag::Flagged], &[])
         .await
-        .expect("setzen");
+        .expect("set");
 
-    let flagged = backend.headers("INBOX", None, 1).await.expect("Kopfzeilen");
+    let flagged = backend.headers("INBOX", None, 1).await.expect("headers");
     assert!(
         flagged.headers[0].flags.contains(&Flag::Flagged),
-        "Flagge kam nicht an: {:?}",
+        "flag did not arrive: {:?}",
         flagged.headers[0].flags
     );
 
     backend
         .set_flags("INBOX", &uid, &[], &[Flag::Flagged])
         .await
-        .expect("wegnehmen");
+        .expect("remove");
 
-    let clean = backend.headers("INBOX", None, 1).await.expect("Kopfzeilen");
+    let clean = backend.headers("INBOX", None, 1).await.expect("headers");
     assert!(
         !clean.headers[0].flags.contains(&Flag::Flagged),
-        "Flagge blieb stehen"
+        "flag stayed set"
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn append_keeps_the_given_date() {
     let backend = backend();
 
-    // Bewusst OHNE Date-Kopfzeile: Dann ist das Datum, das die Liste zeigt,
-    // allein das internaldate des Servers — und genau das soll APPEND
-    // setzen. Mit Date-Kopfzeile würde der Test an ihr vorbeiprüfen.
+    // Deliberately WITHOUT a Date header: then the date the list shows is
+    // solely the server's internaldate — and that is exactly what APPEND is
+    // supposed to set. With a Date header the test would miss the point.
     let raw_data = b"From: alt@beispiel.de\r\n\
 To: test@localhost\r\n\
 Subject: Aus dem Archiv\r\n\
@@ -263,7 +247,7 @@ Message-ID: <archiv-pruefung@beispiel.de>\r\n\
 \r\n\
 Eine alte Nachricht.\r\n";
 
-    // 1. Juli 2021, 12:00:00 UTC.
+    // 1 July 2021, 12:00:00 UTC.
     let past: i64 = 1_625_140_800_000;
 
     backend
@@ -274,42 +258,39 @@ Eine alte Nachricht.\r\n";
     let page = backend
         .headers("Gesendet", None, 50)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
 
     let appended = page
         .headers
         .iter()
         .find(|line| line.subject == "Aus dem Archiv")
-        .expect("die eingelegte Nachricht fehlt");
+        .expect("the appended message is missing");
 
-    // Der eigentliche Prüfpunkt. Ohne internaldate stünde hier der Zeitpunkt
-    // des Einlegens — also heute — und die Nachricht rutschte in einer nach
-    // Datum sortierten Liste nach oben, als wäre sie neu.
+    // The actual check. Without internaldate this would be the time of the
+    // append — i.e. today — and the message would jump to the top of a list
+    // sorted by date, as if it were new.
     let deviation = (appended.sent_at - past).abs();
     assert!(
         deviation < 1000,
-        "Datum nicht übernommen: erwartet {past}, bekommen {} (Abweichung {deviation} ms)",
+        "date not taken over: expected {past}, got {} (deviation {deviation} ms)",
         appended.sent_at
     );
 
     assert!(
         appended.flags.contains(&Flag::Seen),
-        "die Flagge kam nicht mit: {:?}",
+        "the flag did not come along: {:?}",
         appended.flags
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn each_uid_carries_its_own_headers() {
-    // Der Prüfpunkt, der bisher gefehlt hat: Die bisherigen Tests prüften,
-    // DASS Felder gefüllt sind — nicht, dass sie zur richtigen Nachricht
-    // gehören. Eine Verschiebung um eine Stelle fällt dabei nicht auf.
+    // The check that was missing so far: the previous tests checked THAT
+    // fields are filled — not that they belong to the right message. An
+    // off-by-one shift goes unnoticed that way.
     let backend = backend();
-    let page = backend
-        .headers("INBOX", None, 100)
-        .await
-        .expect("Kopfzeilen");
+    let page = backend.headers("INBOX", None, 100).await.expect("headers");
 
     let mut seen: Vec<(u32, String, Option<String>)> = page
         .headers
@@ -325,12 +306,11 @@ async fn each_uid_carries_its_own_headers() {
     seen.sort_by_key(|(uid, _, _)| *uid);
 
     for (uid, subject, message_id) in &seen {
-        println!("uid={uid} betreff={subject:?} id={message_id:?}");
+        println!("uid={uid} subject={subject:?} id={message_id:?}");
     }
 
-    // Keine Kennung darf doppelt vorkommen — zwei UIDs mit derselben
-    // Message-Id heisst, dass eine Antwort die Kopfzeilen ihrer Nachbarin
-    // bekommen hat.
+    // No id may occur twice — two UIDs with the same Message-Id mean that a
+    // reply got the headers of its neighbour.
     let mut ids: Vec<&String> = seen.iter().filter_map(|(_, _, id)| id.as_ref()).collect();
     let before = ids.len();
     ids.sort();
@@ -338,27 +318,27 @@ async fn each_uid_carries_its_own_headers() {
     assert_eq!(
         ids.len(),
         before,
-        "zwei UIDs tragen dieselbe Message-Id: {seen:?}"
+        "two UIDs carry the same Message-Id: {seen:?}"
     );
 
-    // Und die Testpost muss vollständig sein.
+    // And the test mail must be complete.
     let subjects: Vec<&str> = seen.iter().map(|(_, b, _)| b.as_str()).collect();
     for expected in ["Notiz an mich", "Rechnung 2026-1147"] {
         assert!(
             subjects.iter().any(|b| b.contains(expected)),
-            "{expected:?} fehlt: {subjects:?}"
+            "{expected:?} missing: {subjects:?}"
         );
     }
 }
 
-// XOAUTH2 lässt sich hier NICHT prüfen: GreenMail verlangt die Anmeldedaten
-// in derselben Zeile (SASL-IR), `async-imap` schickt sie erst nach der
-// Aufforderung des Servers. Beide Formen sind zulässig, Gmail und Outlook
-// können beide — GreenMail nur die eine.
+// XOAUTH2 can NOT be checked here: GreenMail requires the credentials on the
+// same line (SASL-IR), `async-imap` only sends them after the server's
+// continuation request. Both forms are allowed, Gmail and Outlook support
+// both — GreenMail only the one.
 //
-// Ein Test dagegen wäre zudem aus dem falschen Grund grün gewesen: GreenMails
-// Ablehnung „Missing argument" kommt als `AnmeldungAbgelehnt` an, genau wie
-// ein abgelaufenes Token. Er hätte bestanden, ohne irgendetwas zu zeigen.
+// A test against it would also have been green for the wrong reason:
+// GreenMail's rejection "Missing argument" arrives as `LoginRejected`, just
+// like an expired token. It would have passed without showing anything.
 //
-// Geprüft wird XOAUTH2 deshalb in `xoauth2_gegen_stub.rs` gegen einen
-// eigenen Server, der mitschreibt, was wirklich über die Leitung geht.
+// XOAUTH2 is therefore checked in `xoauth2_fake.rs` against our own server,
+// which records what really goes over the wire.

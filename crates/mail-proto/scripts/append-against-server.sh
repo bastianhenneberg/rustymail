@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Ablegen auf einer gehaltenen IMAP-Verbindung (Bug #1963) gegen GreenMail,
-# Dovecot und Stalwart, jeder in einem eigenen Container, der nur für diesen
-# Lauf lebt. Den gemeinsamen GreenMail fasst das Skript nicht an.
+# APPEND on a held IMAP connection (bug #1963) against GreenMail, Dovecot and
+# Stalwart, each in its own container that lives only for this run. The script
+# does not touch the shared GreenMail.
 #
 #   crates/mail-proto/scripts/append-against-server.sh [greenmail|dovecot|stalwart …]
 #
-# CONTAINER_ENGINE ist docker, wenn nichts anderes dasteht.
+# CONTAINER_ENGINE is docker unless set otherwise.
 set -euo pipefail
 cd "$(dirname "$0")"
 skripte=$(pwd)
@@ -35,8 +35,8 @@ warten() {
   return 1
 }
 
-# Ein Schlüssel nur für diesen Lauf, wertlos danach. Geprüft wird das
-# Zertifikat nicht (neu_ungeprueft); Dovecot und Stalwart brauchen nur eines.
+# A key for this run only, worthless afterwards. The certificate is not
+# verified (new_unverified); Dovecot and Stalwart just need one.
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=localhost" \
   -addext "subjectAltName=DNS:localhost" \
   -keyout "$ort/server.key" -out "$ort/server.pem" 2>/dev/null
@@ -44,7 +44,7 @@ printf 'mail_max_userip_connections = 100\n' >"$ort/rustymail.conf"
 chmod 755 "$ort"
 chmod 644 "$ort"/*
 
-# Ein roter Server hält die übrigen nicht auf: Erst alle prüfen, dann urteilen.
+# One red server does not hold up the others: check all first, then judge.
 rot=()
 pruefen() {
   echo "== $1"
@@ -80,7 +80,7 @@ for s in "${server[@]}"; do
       -p 127.0.0.1::8080 -p 127.0.0.1::993 stalwartlabs/stalwart:latest >/dev/null
     verwalter=$(python3 -I "$skripte/server.py" beginnen "$(port "$name-$s" 8080)")
     "$engine" restart "$name-$s" >/dev/null
-    # Stalwart verlangt mindestens acht Zeichen.
+    # Stalwart requires at least eight characters.
     python3 -I "$skripte/server.py" fuellen "$(port "$name-$s" 8080)" "$verwalter" "$ort" \
       anhaengen geheim-geheim
     "$engine" restart "$name-$s" >/dev/null

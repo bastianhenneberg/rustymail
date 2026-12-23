@@ -1,25 +1,25 @@
-//! JMAP gegen einen echten Server — Stalwart im Container.
+//! JMAP against a real server — Stalwart in a container.
 //!
-//! GreenMail spricht kein JMAP; dieselbe Testpost lässt sich dort also nicht
-//! verwenden. Stalwart bringt beides mit und ist damit der Gegenprobe-Server
-//! für die zweite Erfüllung desselben Vertrags.
+//! GreenMail does not speak JMAP, so the same test mail cannot be used there.
+//! Stalwart brings both and is therefore the cross-check server for the
+//! second implementation of the same contract.
 //!
 //! ```sh
 //! docker run -d --name rustymail-stalwart -p 18080:8080 \
 //!   -v rustymail-stalwart-daten:/opt/stalwart stalwartlabs/stalwart:latest
-//! # Das Startkennwort steht EINMALIG im Protokoll:
+//! # The initial password appears ONCE in the log:
 //! docker logs rustymail-stalwart | grep -A3 password
-//! RUSTYMAIL_STALWART_PASSWORT=… cargo test -p mail-proto --test jmap_gegen_stalwart -- --ignored
+//! RUSTYMAIL_STALWART_PASSWORT=… cargo test -p mail-proto --test jmap_against_stalwart -- --ignored
 //! ```
 
 use mail_proto::jmap::JmapBackend;
 use mail_proto::{AccountBackend, Flag};
 
 fn backend() -> JmapBackend {
-    // Das Kennwort steht nicht im Quelltext: Es wird beim ersten Start des
-    // Containers erzeugt und ist bei jedem neuen Container ein anderes.
+    // The password is not in the source: it is generated on the container's
+    // first start and differs for every new container.
     let password = std::env::var("RUSTYMAIL_STALWART_PASSWORT")
-        .expect("RUSTYMAIL_STALWART_PASSWORT setzen — siehe Kopf dieser Datei");
+        .expect("set RUSTYMAIL_STALWART_PASSWORT — see the header of this file");
     JmapBackend::new(
         "http://localhost:18080".to_owned(),
         "admin".to_owned(),
@@ -28,151 +28,151 @@ fn backend() -> JmapBackend {
 }
 
 #[tokio::test]
-#[ignore = "braucht den Stalwart-Container"]
+#[ignore = "needs the Stalwart container"]
 async fn the_session_finds_account_and_folders() {
     let backend = backend();
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
 
-    assert!(!folders.is_empty(), "keine Ordner");
+    assert!(!folders.is_empty(), "no folders");
 
-    // Die Kennung ist die Mailbox-Id, NICHT der Name: Sie bleibt gleich,
-    // wenn jemand den Ordner umbenennt.
+    // The id is the Mailbox id, NOT the name: it stays the same when someone
+    // renames the folder.
     let inbox = folders
         .iter()
         .find(|o| o.role.as_deref() == Some("inbox"))
-        .expect("kein Eingang mit Rolle `inbox`");
+        .expect("no inbox with role `inbox`");
     assert!(!inbox.path.is_empty());
     assert_ne!(
         inbox.path, inbox.name,
-        "Kennung und Name sind dasselbe — dann ist die Id nicht durchgereicht"
+        "id and name are the same — then the id is not passed through"
     );
 
-    // Die Rollen heissen wie bei IMAP — darauf baut der Kern auf.
+    // The roles are named as in IMAP — the core builds on that.
     let roles: Vec<&str> = folders.iter().filter_map(|o| o.role.as_deref()).collect();
     for expected in ["inbox", "sent", "trash"] {
         assert!(
             roles.contains(&expected),
-            "Rolle {expected} fehlt: {roles:?}"
+            "role {expected} missing: {roles:?}"
         );
     }
 }
 
 #[tokio::test]
-#[ignore = "braucht den Stalwart-Container"]
+#[ignore = "needs the Stalwart container"]
 async fn headers_arrive_with_id_date_and_references() {
     let backend = backend();
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
     let inbox = folders
         .iter()
         .find(|o| o.role.as_deref() == Some("inbox"))
-        .expect("Eingang");
+        .expect("inbox");
 
     let page = backend
         .headers(&inbox.path, None, 50)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
 
-    assert!(!page.headers.is_empty(), "keine Nachricht im Eingang");
+    assert!(!page.headers.is_empty(), "no message in the inbox");
     let first_entry = &page.headers[0];
 
-    // Eine JMAP-Kennung ist KEINE Zahl. Genau dafür wurde der Vertrag auf
-    // Zeichenketten umgestellt.
+    // A JMAP id is NOT a number. That is exactly why the contract was switched
+    // to strings.
     assert!(!first_entry.id.is_empty());
     assert!(
         first_entry.id.parse::<u32>().is_err(),
-        "die Kennung sieht aus wie eine UID — dann stimmt der Vertrag nicht: {}",
+        "the id looks like a UID — then the contract is wrong: {}",
         first_entry.id
     );
 
-    // Der Betreff muss dekodiert sein — er kam als =?utf-8?q?…?= an.
+    // The subject must be decoded — it arrived as =?utf-8?q?…?=.
     assert!(
         first_entry.subject.contains("Grünflächenpflege"),
-        "Betreff nicht dekodiert: {:?}",
+        "subject not decoded: {:?}",
         first_entry.subject
     );
-    assert!(!first_entry.from.is_empty(), "kein Absender");
+    assert!(!first_entry.from.is_empty(), "no sender");
     assert!(
         first_entry.sent_at > 0,
-        "kein Zeitpunkt — RFC-3339 nicht gelesen"
+        "no timestamp — RFC 3339 not parsed"
     );
-    assert!(first_entry.size > 0, "keine Grösse");
+    assert!(first_entry.size > 0, "no size");
 }
 
 #[tokio::test]
-#[ignore = "braucht den Stalwart-Container"]
+#[ignore = "needs the Stalwart container"]
 async fn the_raw_message_comes_via_the_blob() {
     let backend = backend();
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
     let inbox = folders
         .iter()
         .find(|o| o.role.as_deref() == Some("inbox"))
-        .expect("Eingang");
+        .expect("inbox");
     let page = backend
         .headers(&inbox.path, None, 1)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
 
     let raw_data = backend
         .raw_message(&inbox.path, &page.headers[0].id)
         .await
-        .expect("Rohfassung");
+        .expect("raw message");
 
     let text = String::from_utf8_lossy(&raw_data);
     assert!(
         text.contains("Message-ID"),
-        "keine Kopfzeilen: {}",
+        "no headers: {}",
         &text[..text.len().min(120)]
     );
-    assert!(text.contains("Angebot anpassen"), "kein Inhalt");
+    assert!(text.contains("Angebot anpassen"), "no content");
 }
 
 #[tokio::test]
-#[ignore = "braucht den Stalwart-Container"]
+#[ignore = "needs the Stalwart container"]
 async fn set_and_remove_flags() {
     let backend = backend();
-    let folders = backend.folders().await.expect("Ordnerliste");
+    let folders = backend.folders().await.expect("folder list");
     let inbox = folders
         .iter()
         .find(|o| o.role.as_deref() == Some("inbox"))
-        .expect("Eingang");
+        .expect("inbox");
     let page = backend
         .headers(&inbox.path, None, 1)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
     let id = page.headers[0].id.clone();
 
-    // Ausgangszustand selbst herstellen, nicht voraussetzen.
+    // Establish the initial state ourselves, do not assume it.
     backend
         .set_flags(&inbox.path, &id, &[], &[Flag::Flagged])
         .await
-        .expect("zurücksetzen");
+        .expect("reset");
 
     backend
         .set_flags(&inbox.path, &id, &[Flag::Flagged], &[])
         .await
-        .expect("setzen");
+        .expect("set");
 
     let flagged = backend
         .headers(&inbox.path, None, 1)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
     assert!(
         flagged.headers[0].flags.contains(&Flag::Flagged),
-        "Schlüsselwort kam nicht an: {:?}",
+        "keyword did not arrive: {:?}",
         flagged.headers[0].flags
     );
 
     backend
         .set_flags(&inbox.path, &id, &[], &[Flag::Flagged])
         .await
-        .expect("wegnehmen");
+        .expect("remove");
 
     let clean = backend
         .headers(&inbox.path, None, 1)
         .await
-        .expect("Kopfzeilen");
+        .expect("headers");
     assert!(
         !clean.headers[0].flags.contains(&Flag::Flagged),
-        "Schlüsselwort blieb stehen"
+        "keyword stayed set"
     );
 }

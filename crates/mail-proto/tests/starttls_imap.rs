@@ -1,14 +1,15 @@
-//! STARTTLS beim Lesen (IMAP, Port 143).
+//! STARTTLS when reading (IMAP, port 143).
 //!
-//! Gegen einen nachgeahmten Server: der Aufstieg gelingt, und die Anmeldung
-//! geht erst danach über die Leitung. Bietet der Server den Aufstieg nicht
-//! an, lehnt er ihn ab oder hängt er Klartext hinter sein `OK`, endet es mit
-//! einem Fehler — und Benutzername und Passwort bleiben auf dem Gerät.
+//! Against a fake server: the upgrade succeeds, and the login only goes over
+//! the wire afterwards. If the server does not offer the upgrade, rejects it
+//! or appends plaintext after its `OK`, it ends in an error — and username
+//! and password stay on the device.
 //!
-//! Gegen GreenMail (`#[ignore]`, braucht den Container): Dessen Port 3143
-//! bietet kein STARTTLS an (gemessen am 15.12.2026: CAPABILITY ohne
-//! STARTTLS, der Befehl selbst → `BAD`). Genau damit prüft der Test den
-//! Ablehnungsweg an einem fremden Server, mit einem Mithörer dazwischen.
+//! Against GreenMail (`#[ignore]`, needs the container): its port 3143 does
+//! not offer STARTTLS (measured on 15.12.2026: CAPABILITY without STARTTLS,
+//! the command itself → `BAD`). That is exactly how the test checks the
+//! rejection path against a third-party server, with an eavesdropper in
+//! between.
 //!
 //! ```sh
 //! cargo test -p mail-proto --features test-support --test starttls_imap -- --include-ignored
@@ -33,7 +34,7 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
@@ -43,7 +44,7 @@ async fn line<S: AsyncRead + Unpin>(stream: &mut BufReader<S>, seen: &CommandLog
     let mut line = String::new();
     let _ = stream.read_line(&mut line).await;
     let line = line.trim_end().to_owned();
-    seen.lock().expect("Protokoll").push(line.clone());
+    seen.lock().expect("log").push(line.clone());
     line
 }
 
@@ -52,28 +53,28 @@ async fn send_line<S: AsyncWrite + Unpin>(stream: &mut S, text: &str) {
     let _ = stream.flush().await;
 }
 
-/// Wie sich der nachgeahmte Server beim Aufstieg verhält.
+/// How the fake server behaves during the upgrade.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    /// Wie es sein soll.
+    /// As it should be.
     Correct,
-    /// CAPABILITY ohne STARTTLS.
+    /// CAPABILITY without STARTTLS.
     WithoutStarttls,
-    /// Nennt STARTTLS, antwortet darauf aber `NO`.
+    /// Lists STARTTLS but answers it with `NO`.
     Rejecting,
-    /// Hängt hinter das `OK` noch Klartext — was ein Angreifer in der
-    /// Leitung täte, damit es nach dem Aufstieg als Serverantwort gilt.
+    /// Appends plaintext after the `OK` — what an attacker on the wire
+    /// would do, so that it counts as a server response after the upgrade.
     Injecting,
 }
 
-/// Klartext bis STARTTLS, danach TLS; LOGIN nimmt er nur verschlüsselt.
-/// Im Protokoll markiert `--TLS--` den Aufstieg.
+/// Plaintext until STARTTLS, TLS afterwards; it accepts LOGIN only encrypted.
+/// In the log, `--TLS--` marks the upgrade.
 async fn server(kind: Kind, seen: CommandLog) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let seen = seen.clone();
             tokio::spawn(async move {
                 let mut plain = BufReader::new(tcp);
@@ -102,8 +103,8 @@ async fn server(kind: Kind, seen: CommandLog) -> u16 {
                         "STARTTLS" => {
                             let mut response = format!("{cursor} OK los\r\n");
                             if kind == Kind::Injecting {
-                                // Mit der Marke, die async-imap dem LOGIN gibt: Würde
-                                // sie nach dem Aufstieg gelesen, gälte sie als Erfolg.
+                                // With the tag async-imap gives the LOGIN: if it were
+                                // read after the upgrade, it would count as success.
                                 response.push_str("A0001 OK LOGIN angeblich gelungen\r\n");
                             }
                             send_line(&mut plain, &response).await;
@@ -116,13 +117,11 @@ async fn server(kind: Kind, seen: CommandLog) -> u16 {
                 }
 
                 let Ok(stream) = tls().accept(plain.into_inner()).await else {
-                    seen.lock()
-                        .expect("Protokoll")
-                        .push("--TLS gescheitert--".into());
+                    seen.lock().expect("log").push("--TLS gescheitert--".into());
                     return;
                 };
-                seen.lock().expect("Protokoll").push("--TLS--".into());
-                // Keine zweite Begrüssung: Die kam schon im Klartext.
+                seen.lock().expect("log").push("--TLS--".into());
+                // No second greeting: it already came in plaintext.
                 let mut stream = BufReader::new(stream);
                 loop {
                     let command = line(&mut stream, &seen).await;
@@ -161,7 +160,7 @@ fn backend(port: u16) -> ImapBackend {
     })
 }
 
-/// Ob irgendeine Anmeldung vor dem Aufstieg über die Leitung ging.
+/// Whether any login went over the wire before the upgrade.
 fn login_in_plaintext(seen: &[String]) -> bool {
     seen.iter()
         .take_while(|line| line.as_str() != "--TLS--")
@@ -173,10 +172,10 @@ async fn upgrades_and_logs_in_only_when_encrypted() {
     let seen = CommandLog::default();
     let backend = backend(server(Kind::Correct, seen.clone()).await);
 
-    let folders = backend.folders().await.expect("über STARTTLS angemeldet");
+    let folders = backend.folders().await.expect("logged in over STARTTLS");
 
     assert_eq!(folders.len(), 1);
-    let seen = seen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("log");
     assert!(seen.iter().any(|line| line == "--TLS--"), "{seen:?}");
     assert!(!login_in_plaintext(&seen), "{seen:?}");
     assert!(seen.iter().any(|line| line.contains("LOGIN")), "{seen:?}");
@@ -190,13 +189,13 @@ async fn without_starttls_no_fallback_and_no_password() {
     let error = backend
         .folders()
         .await
-        .expect_err("kein Rückfall auf Klartext");
+        .expect_err("no fallback to plaintext");
 
     assert!(
         matches!(&error, ProtocolError::Unexpected(reason) if reason.contains("kein STARTTLS")),
         "{error:?}"
     );
-    let seen = seen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("log");
     assert!(!login_in_plaintext(&seen), "{seen:?}");
     assert!(!seen.iter().any(|line| line.contains("geheim")));
 }
@@ -206,13 +205,13 @@ async fn rejected_starttls_is_an_error() {
     let seen = CommandLog::default();
     let backend = backend(server(Kind::Rejecting, seen.clone()).await);
 
-    let error = backend.folders().await.expect_err("abgelehnt");
+    let error = backend.folders().await.expect_err("rejected");
 
     assert!(
         matches!(&error, ProtocolError::Unexpected(reason) if reason.contains("lehnt STARTTLS ab")),
         "{error:?}"
     );
-    assert!(!login_in_plaintext(&seen.lock().expect("Protokoll")));
+    assert!(!login_in_plaintext(&seen.lock().expect("log")));
 }
 
 #[tokio::test]
@@ -220,21 +219,21 @@ async fn injected_plaintext_does_not_count_as_a_response() {
     let seen = CommandLog::default();
     let backend = backend(server(Kind::Injecting, seen.clone()).await);
 
-    // Die eingeschleuste Zeile liegt unverschlüsselt auf der Leitung, wo
-    // TLS seinen Handschlag erwartet: Der Aufstieg muss daran scheitern,
-    // statt die Zeile als Antwort zu lesen.
-    backend.folders().await.expect_err("eingeschleust");
+    // The injected line sits unencrypted on the wire where TLS expects its
+    // handshake: the upgrade has to fail on it instead of reading the line
+    // as a response.
+    backend.folders().await.expect_err("injected");
 
-    let seen = seen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("log");
     assert!(!seen.iter().any(|line| line == "--TLS--"), "{seen:?}");
     assert!(!login_in_plaintext(&seen), "{seen:?}");
 }
 
-/// Ein Mithörer zwischen uns und GreenMail: reicht alles durch und schreibt
-/// mit, was von uns kommt.
+/// An eavesdropper between us and GreenMail: passes everything through and
+/// records what comes from us.
 async fn eavesdropper(target: u16, sink: Arc<Mutex<Vec<u8>>>) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         while let Ok((client, _)) = listener.accept().await {
             let sink = sink.clone();
@@ -251,7 +250,7 @@ async fn eavesdropper(target: u16, sink: Arc<Mutex<Vec<u8>>>) -> u16 {
                             break;
                         }
                         sink.lock()
-                            .expect("Mitschrift")
+                            .expect("transcript")
                             .extend_from_slice(&buffer[..n]);
                         if server_write.write_all(&buffer[..n]).await.is_err() {
                             break;
@@ -267,7 +266,7 @@ async fn eavesdropper(target: u16, sink: Arc<Mutex<Vec<u8>>>) -> u16 {
 }
 
 #[tokio::test]
-#[ignore = "braucht den GreenMail-Container"]
+#[ignore = "needs the GreenMail container"]
 async fn greenmail_without_starttls_gets_no_password() {
     let transcript = Arc::new(Mutex::new(Vec::new()));
     let port = eavesdropper(3143, transcript.clone()).await;
@@ -284,15 +283,12 @@ async fn greenmail_without_starttls_gets_no_password() {
     let error = backend
         .folders()
         .await
-        .expect_err("GreenMail kann kein STARTTLS");
+        .expect_err("GreenMail cannot do STARTTLS");
 
     assert!(
         matches!(&error, ProtocolError::Unexpected(reason) if reason.contains("kein STARTTLS")),
         "{error:?}"
     );
-    let sent = String::from_utf8_lossy(&transcript.lock().expect("Mitschrift")).into_owned();
-    assert_eq!(
-        sent, "s0 CAPABILITY\r\n",
-        "mehr ging nicht über die Leitung"
-    );
+    let sent = String::from_utf8_lossy(&transcript.lock().expect("transcript")).into_owned();
+    assert_eq!(sent, "s0 CAPABILITY\r\n", "nothing more went over the wire");
 }

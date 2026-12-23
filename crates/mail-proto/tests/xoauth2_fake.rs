@@ -1,13 +1,13 @@
-//! XOAUTH2 mit einer Tokenquelle, gegen nachgeahmte Server — ohne Netz.
+//! XOAUTH2 with a token source, against fake servers — without network.
 //!
-//! Die gelungene Anmeldung prüft `oauth_gegen_greenmail` in mail-core gegen
-//! einen fremden Server. Hier geht es um das, was GreenMail nicht zeigt: die
-//! Ablehnung in der Form von Gmail (erst ein JSON-Block als Aufforderung,
-//! dann eine leere Antwort, dann NO), das eine Erneuern danach, und STARTTLS
-//! auf dem Sendeweg wie bei Microsoft.
+//! The successful login is checked by `oauth_gegen_greenmail` in mail-core
+//! against a third-party server. This is about what GreenMail does not show:
+//! the rejection in Gmail's form (first a JSON block as a challenge, then an
+//! empty response, then NO), the single refresh after it, and STARTTLS on
+//! the sending path as with Microsoft.
 //!
-//! Das Zertifikat unter `zertifikat/` ist selbst ausgestellt, gilt für
-//! `localhost` und schützt nichts; der Schlüssel darf offen liegen.
+//! The certificate under `zertifikat/` is self-signed, valid for `localhost`
+//! and protects nothing; the key may lie in the open.
 #![cfg(feature = "test-support")]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +33,7 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
@@ -49,7 +49,7 @@ async fn line<S: AsyncRead + Unpin>(stream: &mut BufReader<S>, seen: &CommandLog
     let mut line = String::new();
     let _ = stream.read_line(&mut line).await;
     let line = line.trim_end().to_owned();
-    seen.lock().expect("Protokoll").push(line.clone());
+    seen.lock().expect("log").push(line.clone());
     line
 }
 
@@ -58,13 +58,13 @@ async fn send_line<S: AsyncWrite + Unpin>(stream: &mut S, text: &str) {
     let _ = stream.flush().await;
 }
 
-/// Ein IMAP-Server, der nur das Token „gut" nimmt und wie Gmail ablehnt.
+/// An IMAP server that accepts only the token "gut" and rejects like Gmail.
 async fn imap(seen: CommandLog) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let seen = seen.clone();
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
@@ -84,7 +84,10 @@ async fn imap(seen: CommandLog) -> u16 {
                             .encode(r#"{"status":"400","schemes":"Bearer"}"#);
                         send_line(&mut stream, &format!("+ {reason}\r\n")).await;
                         let response = line(&mut stream, &seen).await;
-                        assert_eq!(response, "", "auf die Ablehnung gehört eine leere Antwort");
+                        assert_eq!(
+                            response, "",
+                            "the rejection must be followed by an empty response"
+                        );
                         send_line(&mut stream, &format!("{cursor} NO Invalid credentials\r\n"))
                             .await;
                     } else if rest.starts_with("LIST") {
@@ -105,14 +108,14 @@ async fn imap(seen: CommandLog) -> u16 {
     port
 }
 
-/// Ein Postausgang wie bei Microsoft: Klartext nur bis STARTTLS, AUTH erst
-/// danach. Mit `starttls: false` bietet er den Aufstieg nicht an.
+/// An outgoing server like Microsoft's: plaintext only until STARTTLS, AUTH
+/// only afterwards. With `starttls: false` it does not offer the upgrade.
 async fn smtp(seen: CommandLog, starttls: bool) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let seen = seen.clone();
             tokio::spawn(async move {
                 let mut plain = BufReader::new(tcp);
@@ -130,7 +133,7 @@ async fn smtp(seen: CommandLog, starttls: bool) -> u16 {
                         return;
                     }
                 }
-                seen.lock().expect("Protokoll").push("--TLS--".into());
+                seen.lock().expect("log").push("--TLS--".into());
                 let Ok(stream) = tls().accept(plain.into_inner()).await else {
                     return;
                 };
@@ -156,7 +159,7 @@ async fn smtp(seen: CommandLog, starttls: bool) -> u16 {
     port
 }
 
-/// Liefert `erstes`, und nach einer Ablehnung `zweites`.
+/// Returns `first_secret`, and after a rejection `second_secret`.
 struct FakeTokenSource {
     first_secret: &'static str,
     second_secret: Option<&'static str>,
@@ -212,13 +215,13 @@ async fn a_rejected_token_is_refreshed_once() {
     let folders = backend
         .folders()
         .await
-        .expect("nach dem Erneuern angemeldet");
+        .expect("logged in after the refresh");
 
     assert_eq!(folders.len(), 1);
     assert_eq!(token_source.rejections.load(Ordering::SeqCst), 1);
     let logins = seen
         .lock()
-        .expect("Protokoll")
+        .expect("log")
         .iter()
         .filter(|line| line.contains("AUTHENTICATE"))
         .count();
@@ -231,7 +234,7 @@ async fn if_the_rejection_stays_it_ends_after_the_second_attempt() {
     let token_source = FakeTokenSource::new("alt", Some("auch-schlecht"));
     let backend = backend(imap(seen.clone()).await, 1, token_source.clone());
 
-    let error = backend.folders().await.expect_err("abgelehnt");
+    let error = backend.folders().await.expect_err("rejected");
 
     assert!(
         matches!(error, ProtocolError::LoginRejected(_)),
@@ -250,19 +253,19 @@ async fn send_upgrades_to_tls_and_only_then_logs_in() {
         token_source.clone(),
     );
 
-    backend.check_connection().await.expect("beide Richtungen");
+    backend.check_connection().await.expect("both directions");
 
-    // Einmal für IMAP, einmal für SMTP: Beide haben „alt" abgelehnt.
+    // Once for IMAP, once for SMTP: both rejected "alt".
     assert_eq!(token_source.rejections.load(Ordering::SeqCst), 2);
-    let seen = seen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("log");
     let mut encrypted = false;
     for line in seen.iter() {
         match line.as_str() {
             "--TLS--" => encrypted = true,
-            // Jede neue Verbindung beginnt im Klartext.
+            // Every new connection starts in plaintext.
             "STARTTLS" => encrypted = false,
             line if line.starts_with("AUTH") => {
-                assert!(encrypted, "Token im Klartext: {seen:?}");
+                assert!(encrypted, "token in plaintext: {seen:?}");
             }
             _ => {}
         }
@@ -282,9 +285,9 @@ async fn without_starttls_no_token_goes_over_the_wire() {
     backend
         .check_connection()
         .await
-        .expect_err("kein Rückfall auf Klartext");
+        .expect_err("no fallback to plaintext");
 
-    let seen = seen.lock().expect("Protokoll");
+    let seen = seen.lock().expect("log");
     assert!(
         !seen.iter().any(|line| line.starts_with("AUTH")),
         "{seen:?}"

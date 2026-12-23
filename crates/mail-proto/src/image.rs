@@ -1,22 +1,22 @@
-//! Ein Bild von einem fremden Server holen — nur, wenn die Person es will.
+//! Fetch an image from a foreign server — only if the person wants it.
 //!
-//! Ein externes Bild in einer Mail ist eine Lesebestätigung: Der Abruf
-//! verrät dem Absender, dass, wann und von welcher Adresse gelesen wurde.
-//! Deshalb holt die Oberfläche es nur auf ausdrücklichen Klick je Nachricht
-//! oder für einen Absender, den die Person freigegeben hat und den der
-//! Mailserver bestätigt (`Kern::bilderstand`). Und deshalb geht hier nichts
-//! mit, was mehr verrät als nötig: kein Referer, keine Cookies, ein
-//! allgemeiner User-Agent.
+//! An external image in a mail is a read receipt: fetching it tells the
+//! sender that, when and from which address the mail was read. That is why
+//! the UI fetches it only on an explicit click per message, or for a sender
+//! the person has allowed and the mail server confirms
+//! (`Kern::bilderstand`). And that is why nothing goes along here that
+//! reveals more than needed: no Referer, no cookies, a generic
+//! User-Agent.
 
 use std::time::Duration;
 
 use crate::{ProtocolError, Result};
 
-/// Mehr braucht kein Bild in einer Mail. Ein Server, der mehr schickt, ist
-/// kaputt oder will etwas anderes.
+/// No image in a mail needs more. A server that sends more is broken or
+/// is after something else.
 pub const MAX_SIZE: usize = 10 * 1024 * 1024;
 
-/// Holt ein Bild. Liefert Inhalt und Medientyp.
+/// Fetches an image. Returns content and media type.
 pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
     let lower = address.trim().to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
@@ -73,7 +73,7 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
         return Err(ProtocolError::Unexpected("Bild zu gross".to_owned()));
     }
 
-    // Stückweise lesen und mitzählen: Content-Length kann fehlen oder lügen.
+    // Read chunk by chunk and count along: Content-Length can be missing or lie.
     let mut content = Vec::new();
     while let Some(chunk) = response
         .chunk()

@@ -1,16 +1,17 @@
-//! Anmeldung im Browser: OAuth 2.0 Authorization Code mit PKCE (RFC 6749,
+//! Login in the browser: OAuth 2.0 Authorization Code with PKCE (RFC 6749,
 //! RFC 7636, RFC 8252).
 //!
-//! Hier steht das Protokoll und sonst nichts: die Anmelde-Adresse bauen, die
-//! Rückkehr-Adresse lesen, den Code gegen Token tauschen, ein abgelaufenes
-//! Token erneuern. Wer die Anbieter sind, wo die Token liegen und wer den
-//! Browser öffnet, weiss dieses Modul nicht.
+//! This holds the protocol and nothing else: build the authorization URL,
+//! read the callback URL, exchange the code for tokens, refresh an expired
+//! token. Who the providers are, where the tokens are kept and who opens the
+//! browser, this module does not know.
 //!
-//! **Von Hand statt über die `oauth2`-Kiste**, aus demselben Grund wie bei
-//! JMAP: Es sind zwei POST-Anfragen und ein Hash, und `reqwest` ist schon da.
+//! **By hand instead of via the `oauth2` crate**, for the same reason as
+//! with JMAP: it is two POST requests and a hash, and `reqwest` is already
+//! there.
 //!
-//! **Kein Token in einer Fehlermeldung.** Aus den Antworten des Anbieters
-//! gehen nur `error` und `error_description` nach oben, nie der Körper.
+//! **No token in an error message.** From the provider's responses only
+//! `error` and `error_description` go upwards, never the body.
 
 use std::time::Duration;
 
@@ -20,28 +21,28 @@ use ring::rand::SecureRandom;
 
 use crate::{ProtocolError, Result};
 
-/// Wie ein Anbieter angesprochen wird.
+/// How a provider is addressed.
 #[derive(Debug, Clone)]
 pub struct ProviderConfig {
-    /// Die Client-ID aus der Registrierung.
+    /// The client ID from the registration.
     pub id: String,
-    /// Nur Google vergibt auch für Desktop-Apps ein „Secret" und verlangt es
-    /// beim Tausch. Es steckt in jedem ausgelieferten Programm und ist laut
-    /// Google ausdrücklich kein Geheimnis; die Sicherheit kommt von PKCE.
+    /// Only Google issues a "secret" for desktop apps too and requires it
+    /// for the exchange. It is in every shipped program and, according to
+    /// Google, explicitly not a secret; the security comes from PKCE.
     pub secret: Option<String>,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
-    /// Mit Leerzeichen getrennt, wie sie in die Adresse gehören.
+    /// Space-separated, as they go into the URL.
     pub scopes: String,
-    /// Der Bereich, ohne den die Anmeldung nutzlos ist. Google lässt den
-    /// Nutzer einzelne Haken wegnehmen — dann kommt ein gültiges Token, mit
-    /// dem sich nichts lesen lässt.
+    /// The scope without which the login is useless. Google lets the user
+    /// untick individual boxes — then a valid token arrives with which
+    /// nothing can be read.
     pub required_scope: Option<String>,
-    /// Was der Anbieter zusätzlich in der Anmelde-Adresse braucht.
+    /// What else the provider needs in the authorization URL.
     pub extra_params: Vec<(String, String)>,
 }
 
-/// Der Beweis, dass Anfang und Ende der Anmeldung vom selben Programm kommen.
+/// The proof that start and end of the login come from the same program.
 pub struct Pkce {
     verifier: String,
 }
@@ -63,14 +64,14 @@ impl Pkce {
         &self.verifier
     }
 
-    /// `BASE64URL(SHA256(verifizierer))` ohne Auffüllung (RFC 7636 §4.2).
+    /// `BASE64URL(SHA256(verifier))` without padding (RFC 7636 §4.2).
     pub fn challenge(&self) -> String {
         let hash = ring::digest::digest(&ring::digest::SHA256, self.verifier.as_bytes());
         URL_SAFE_NO_PAD.encode(hash)
     }
 }
 
-/// 32 zufällige Bytes als 43 Zeichen — für den Verifizierer und für `state`.
+/// 32 random bytes as 43 characters — for the verifier and for `state`.
 pub fn random_token() -> Result<String> {
     let mut bytes = [0u8; 32];
     ring::rand::SystemRandom::new()
@@ -79,8 +80,8 @@ pub fn random_token() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Die Adresse, die der Browser öffnet. `adresse_vorschlag` belegt beim
-/// erneuten Anmelden das Konto vor.
+/// The URL the browser opens. `login_hint` prefills the account when
+/// logging in again.
 pub fn authorization_url(
     provider: &ProviderConfig,
     redirect_uri: &str,
@@ -110,7 +111,7 @@ pub fn authorization_url(
     Ok(url.into())
 }
 
-/// Womit der Browser zurückkommt.
+/// What the browser comes back with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Callback {
     pub state: String,
@@ -120,24 +121,24 @@ pub struct Callback {
 #[derive(Clone, PartialEq, Eq)]
 pub enum AuthorizationResponse {
     Code(String),
-    /// Der Nutzer hat auf „Abbrechen" oder „Ablehnen" gedrückt.
+    /// The user pressed "Cancel" or "Deny".
     Cancelled,
     Error(String),
 }
 
-/// Von Hand, damit der Code nicht über `{:?}` ins Protokoll gerät.
+/// By hand, so that the code does not end up in the log via `{:?}`.
 impl std::fmt::Debug for AuthorizationResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Code(_) => f.write_str("Code(…)"),
-            Self::Cancelled => f.write_str("Abgebrochen"),
-            Self::Error(reason) => write!(f, "Fehler({reason:?})"),
+            Self::Cancelled => f.write_str("Cancelled"),
+            Self::Error(reason) => write!(f, "Error({reason:?})"),
         }
     }
 }
 
-/// Liest `?code=…&state=…` oder `?error=…&state=…`. `None`, wenn die Adresse
-/// keins von beidem ist — etwa die Frage des Browsers nach einem Symbol.
+/// Reads `?code=…&state=…` or `?error=…&state=…`. `None` if the URL is
+/// neither — such as the browser asking for a favicon.
 pub fn parse_callback(address: &str) -> Option<Callback> {
     let url = reqwest::Url::parse(address).ok()?;
     let value = |name: &str| {
@@ -157,33 +158,33 @@ pub fn parse_callback(address: &str) -> Option<Callback> {
     Some(Callback { state, response })
 }
 
-/// Was der Token-Endpunkt geliefert hat. Ohne `Debug`: Es stehen Token darin.
+/// What the token endpoint delivered. No `Debug`: it contains tokens.
 pub struct TokenResponse {
     pub access_token: String,
-    /// Fehlt bei einer Erneuerung oft — dann gilt das bisherige weiter.
+    /// Often missing on a refresh — then the previous one stays valid.
     pub refresh_token: Option<String>,
     pub expires_in: Duration,
-    /// Nur bei der ersten Anmeldung.
+    /// Only on the first login.
     pub person: Option<Person>,
 }
 
-/// Wer sich angemeldet hat, aus dem `id_token`.
+/// Who logged in, from the `id_token`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub address: String,
-    /// Der Anmeldename fürs Postfach. Bei Microsoft 365 kann er (UPN) von der
-    /// Adresse abweichen, und anmelden muss man sich mit ihm.
+    /// The login name for the mailbox. With Microsoft 365 it (the UPN) can
+    /// differ from the address, and the login has to use it.
     pub username: String,
-    /// Der Mandant bei Microsoft (`tid`).
+    /// The tenant at Microsoft (`tid`).
     pub tenant: Option<String>,
 }
 
-/// So lange darf der Token-Endpunkt brauchen. Auf ihn wartet jede Anmeldung
-/// des Kontos, also lieber ein Fehler als ein stehender Abgleich.
+/// How long the token endpoint may take. Every login of the account waits
+/// for it, so better an error than a stalled sync.
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Tauscht den Code aus der Rückkehr gegen Token. `umleitung` muss dieselbe
-/// Zeichenkette sein wie in der Anmelde-Adresse.
+/// Exchanges the code from the callback for tokens. `redirect_uri` must be
+/// the same string as in the authorization URL.
 pub async fn exchange_code(
     provider: &ProviderConfig,
     code: &str,
@@ -201,7 +202,7 @@ pub async fn exchange_code(
     )
     .await?;
 
-    // Fehlt `scope`, gilt laut RFC 6749 §5.1, was angefragt wurde.
+    // If `scope` is missing, per RFC 6749 §5.1 what was requested applies.
     if let (Some(required), Some(granted)) = (&provider.required_scope, response["scope"].as_str())
         && !granted.split(' ').any(|scope| scope == required)
     {
@@ -221,10 +222,10 @@ pub async fn exchange_code(
     Ok(finished)
 }
 
-/// Holt ein neues Zugriffstoken. `AnmeldungAbgelehnt` heisst hier: Der
-/// Zugriff ist widerrufen oder verfallen, und nur der Nutzer kann ihn im
-/// Browser erneuern. Alles andere (Netz, Schluckauf des Anbieters) ist
-/// vorübergehend oder ein Fehler der Registrierung.
+/// Fetches a new access token. `LoginRejected` means here: access has been
+/// revoked or has expired, and only the user can renew it in the browser.
+/// Everything else (network, a hiccup at the provider) is temporary or an
+/// error in the registration.
 pub async fn refresh(provider: &ProviderConfig, refresh_token: &str) -> Result<TokenResponse> {
     let response = fetch_token(
         provider,
@@ -243,16 +244,16 @@ async fn fetch_token(
 ) -> Result<serde_json::Value> {
     crate::tls::ensure_crypto_provider();
     let unreachable_error = |error: reqwest::Error| {
-        // `without_url`: Die Adresse trägt hier kein Token, aber sie hilft
-        // dem Leser der Meldung auch nicht.
+        // `without_url`: the URL carries no token here, but it does not help
+        // the reader of the message either.
         ProtocolError::Unreachable(format!("Anmeldedienst: {}", error.without_url()))
     };
     let client = crate::tls::http_client(
         crate::tls::Trust::Platform,
         reqwest::Client::builder()
             .timeout(TOKEN_TIMEOUT)
-            // Ein Token-Endpunkt leitet nicht weiter. Täte er es, ginge das
-            // Refresh-Token an eine Adresse, die niemand geprüft hat.
+            // A token endpoint does not redirect. If it did, the refresh
+            // token would go to an address nobody has checked.
             .redirect(reqwest::redirect::Policy::none()),
     )
     .map_err(|reason| ProtocolError::Unreachable(format!("Anmeldedienst: {reason}")))?;
@@ -292,7 +293,7 @@ fn token_error(status: u16, json: Option<&serde_json::Value>) -> ProtocolError {
     let kind = json.and_then(|json| json["error"].as_str()).unwrap_or("");
     let reason = json
         .and_then(|json| json["error_description"].as_str())
-        // Microsoft hängt Spur-Nummern und Zeitstempel in eigenen Zeilen an.
+        // Microsoft appends trace ids and timestamps on lines of their own.
         .and_then(|text| text.lines().next())
         .filter(|text| !text.is_empty())
         .map(str::to_owned)
@@ -301,8 +302,8 @@ fn token_error(status: u16, json: Option<&serde_json::Value>) -> ProtocolError {
             kind => kind.to_owned(),
         });
     match kind {
-        // Widerrufen, verfallen, Passwort geändert — oder der Anbieter will
-        // den Menschen noch einmal sehen (zweiter Faktor, neue Zustimmung).
+        // Revoked, expired, password changed — or the provider wants to see
+        // the human again (second factor, new consent).
         "invalid_grant" | "interaction_required" | "consent_required" | "login_required" => {
             ProtocolError::LoginRejected(reason)
         }
@@ -328,17 +329,17 @@ fn token_response(json: &serde_json::Value) -> Result<TokenResponse> {
             ProtocolError::Unexpected("der Anmeldedienst liefert kein Token".to_owned())
         })?,
         refresh_token: text("refresh_token"),
-        // Eine Stunde ist bei beiden Anbietern üblich, wenn die Angabe fehlt.
+        // One hour is usual at both providers when the value is missing.
         expires_in: Duration::from_secs(json["expires_in"].as_u64().unwrap_or(3600)),
         person: None,
     })
 }
 
-/// Liest den mittleren Teil des `id_token`.
+/// Reads the middle part of the `id_token`.
 ///
-/// Die Unterschrift wird NICHT geprüft, und das ist erlaubt: Das Token kommt
-/// über TLS geradewegs vom Token-Endpunkt (OpenID Connect Core §3.1.3.7,
-/// Punkt 6). Wer es je aus anderer Hand annimmt, muss sie prüfen.
+/// The signature is NOT checked, and that is allowed: the token comes
+/// straight from the token endpoint over TLS (OpenID Connect Core §3.1.3.7,
+/// item 6). Whoever ever accepts it from other hands must check it.
 fn read_person(id_token: &str, id: &str) -> Result<Person> {
     let unreadable = || ProtocolError::Unexpected("die Angaben zum Konto sind unlesbar".to_owned());
     let payload = id_token.split('.').nth(1).ok_or_else(unreadable)?;
@@ -364,8 +365,8 @@ fn read_person(id_token: &str, id: &str) -> Result<Person> {
             .filter(|value| value.contains('@'))
             .map(str::to_owned)
     };
-    // `preferred_username` ist bei Microsoft der Anmeldename; er kann auch
-    // eine Telefonnummer sein, und die taugt hier für nichts.
+    // `preferred_username` is the login name at Microsoft; it can also be a
+    // phone number, and that is no use here.
     let name = with_at("preferred_username");
     let address = with_at("email").or_else(|| name.clone()).ok_or_else(|| {
         ProtocolError::Unexpected("der Anbieter nennt keine E-Mail-Adresse".to_owned())
@@ -399,7 +400,7 @@ mod tests {
 
     #[test]
     fn the_challenge_is_s256_of_the_verifier() {
-        // Das Beispiel aus RFC 7636, Anhang B — nicht selbst ausgerechnet.
+        // The example from RFC 7636, appendix B — not computed by ourselves.
         let pkce = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
         assert_eq!(
             pkce.challenge(),
@@ -409,9 +410,12 @@ mod tests {
 
     #[test]
     fn every_verifier_is_new_and_long_enough() {
-        let (a, b) = (Pkce::new().expect("Zufall"), Pkce::new().expect("Zufall"));
+        let (a, b) = (
+            Pkce::new().expect("randomness"),
+            Pkce::new().expect("randomness"),
+        );
         assert_ne!(a.verifier(), b.verifier());
-        // RFC 7636: 43 bis 128 Zeichen.
+        // RFC 7636: 43 to 128 characters.
         assert_eq!(a.verifier().len(), 43);
     }
 
@@ -425,8 +429,8 @@ mod tests {
             &pkce,
             Some("ich+post@example.de"),
         )
-        .expect("Adresse");
-        let url = reqwest::Url::parse(&url).expect("gültig");
+        .expect("URL");
+        let url = reqwest::Url::parse(&url).expect("valid");
         let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
         let expected = [
             ("response_type", "code".to_owned()),
@@ -469,7 +473,7 @@ mod tests {
     fn the_person_comes_from_the_id_token() {
         let google = id_token(serde_json::json!({"aud": "kennung-1", "email": "a@gmail.com"}));
         assert_eq!(
-            read_person(&google, "kennung-1").expect("lesbar"),
+            read_person(&google, "kennung-1").expect("readable"),
             Person {
                 address: "a@gmail.com".into(),
                 username: "a@gmail.com".into(),
@@ -480,16 +484,16 @@ mod tests {
             "aud": "kennung-1", "email": "vorname.name@firma.de",
             "preferred_username": "vn@firma.onmicrosoft.com", "tid": "t-1"
         }));
-        let person = read_person(&company, "kennung-1").expect("lesbar");
+        let person = read_person(&company, "kennung-1").expect("readable");
         assert_eq!(person.address, "vorname.name@firma.de");
         assert_eq!(person.username, "vn@firma.onmicrosoft.com");
         assert_eq!(person.tenant.as_deref(), Some("t-1"));
-        // Eine Telefonnummer als Anmeldename zählt nicht.
+        // A phone number as login name does not count.
         let phone = id_token(serde_json::json!({
             "aud": "kennung-1", "email": "a@outlook.com", "preferred_username": "+49170"
         }));
         assert_eq!(
-            read_person(&phone, "kennung-1").expect("lesbar").username,
+            read_person(&phone, "kennung-1").expect("readable").username,
             "a@outlook.com"
         );
     }
@@ -512,7 +516,7 @@ mod tests {
             error(400, "interaction_required"),
             ProtocolError::LoginRejected(_)
         ));
-        // Eine falsche Registrierung behebt der Nutzer nicht durch Anmelden.
+        // A wrong registration is not fixed by the user logging in.
         assert!(matches!(
             error(401, "invalid_client"),
             ProtocolError::Unexpected(_)

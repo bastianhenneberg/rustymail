@@ -1,22 +1,23 @@
-//! STARTTLS beim Senden.
+//! STARTTLS when sending.
 //!
-//! Viele Anbieter bieten den Postausgang **nur** auf 587 mit STARTTLS an —
-//! Hetzners Webhosting etwa, über das die Peppermint-Anwendungen heute
-//! versenden. Ohne diesen Weg fehlt der Client dort ganz.
+//! Many providers offer outgoing mail **only** on 587 with STARTTLS —
+//! Hetzner's web hosting, for example, through which the Peppermint
+//! applications send today. Without this path the client is missing there
+//! entirely.
 //!
-//! **Was hier geprüft wird:** dass aus einer Klartextverbindung eine
-//! verschlüsselte wird und das Zertifikat dabei gegen den Vertrauensspeicher
-//! des Systems geprüft wird.
+//! **What is checked here:** that a plaintext connection becomes an
+//! encrypted one and that the certificate is checked against the system's
+//! trust store along the way.
 //!
-//! **Was nicht geprüft werden kann:** die Anmeldung darüber. Erreichbar ist
-//! hier nur Port 25, und der bietet nach dem Aufstieg kein `AUTH` an — er ist
-//! der Empfangsweg, nicht der Einlieferungsweg. Gemessen am 12.11.2026:
-//! `EHLO` listet `starttls`, nach dem Aufstieg fehlt `auth`. Für den vollen
-//! Nachweis braucht es einen Einlieferungsweg auf 587.
+//! **What cannot be checked:** logging in over it. Only port 25 is reachable
+//! here, and after the upgrade it offers no `AUTH` — it is the receiving
+//! path, not the submission path. Measured on 12.11.2026: `EHLO` lists
+//! `starttls`, after the upgrade `auth` is missing. Full proof needs a
+//! submission path on 587.
 //!
 //! ```sh
 //! RUSTYMAIL_SMTP_HOST=mail.example.de \
-//!   cargo test -p mail-proto --test starttls_gegen_stalwart -- --ignored
+//!   cargo test -p mail-proto --test starttls_against_stalwart -- --ignored
 //! ```
 
 use mail_proto::imap::ImapBackend;
@@ -24,11 +25,10 @@ use mail_proto::{AccountBackend, AuthMethod, OutgoingServer, ServerAccess, TlsMo
 
 fn backend(port: u16, tls_mode: TlsMode) -> ImapBackend {
     let host = std::env::var("RUSTYMAIL_SMTP_HOST")
-        .expect("RUSTYMAIL_SMTP_HOST setzen — siehe Kopf dieser Datei");
+        .expect("set RUSTYMAIL_SMTP_HOST — see the top of this file");
 
     ImapBackend::new(ServerAccess {
-        // Der Posteingang wird hier nicht angefasst; geprüft wird allein der
-        // Sendeweg.
+        // The inbox is not touched here; only the sending path is checked.
         host: host.clone(),
         port: 993,
         username: "probe@beispiel.de".to_owned(),
@@ -44,39 +44,39 @@ fn backend(port: u16, tls_mode: TlsMode) -> ImapBackend {
 }
 
 #[tokio::test]
-#[ignore = "braucht einen erreichbaren Mailserver"]
+#[ignore = "needs a reachable mail server"]
 async fn starttls_upgrades_and_fails_only_at_login() {
-    // Es wird NICHTS verschickt: Der Versuch bricht vor `DATA` ab, weil die
-    // Anmeldung fehlschlägt. Geprüft ist damit alles davor — Verbindung,
-    // EHLO, der Aufstieg nach TLS und die Zertifikatsprüfung.
+    // NOTHING is sent: the attempt stops before `DATA` because the login
+    // fails. That checks everything before it — connection, EHLO, the
+    // upgrade to TLS and the certificate check.
     let backend = backend(25, TlsMode::Starttls);
 
     let error = backend
         .send(b"", "probe@beispiel.de", &["ziel@beispiel.de".to_owned()])
         .await
-        .expect_err("ohne Anmeldung muss es scheitern");
+        .expect_err("without a login it has to fail");
 
-    // Der Prüfpunkt: KEIN `NichtErreichbar` mit TLS-Grund. Wäre der Aufstieg
-    // gescheitert, stünde hier ein Zertifikats- oder Handschlagfehler.
+    // The check: NO `Unreachable` with a TLS reason. Had the upgrade failed,
+    // this would be a certificate or handshake error.
     let text = error.to_string();
     assert!(
         !text.contains("certificate") && !text.contains("TLS:"),
-        "der STARTTLS-Aufstieg ist gescheitert: {text}"
+        "the STARTTLS upgrade failed: {text}"
     );
 }
 
 #[tokio::test]
-#[ignore = "braucht einen erreichbaren Mailserver"]
+#[ignore = "needs a reachable mail server"]
 async fn implicit_tls_on_a_plaintext_port_fails_visibly() {
-    // Gegenprobe. Wer 587 mit implizitem TLS einträgt — ein häufiger
-    // Konfigurationsfehler —, bekommt keine stille Klartextverbindung,
-    // sondern einen Fehler.
+    // Counter-check. Whoever enters 587 with implicit TLS — a common
+    // configuration mistake — gets no silent plaintext connection but an
+    // error.
     let backend = backend(25, TlsMode::Tls);
 
     let error = backend
         .send(b"", "probe@beispiel.de", &["ziel@beispiel.de".to_owned()])
         .await
-        .expect_err("implizites TLS auf einem Klartext-Port kann nicht gehen");
+        .expect_err("implicit TLS on a plaintext port cannot work");
 
-    println!("erwarteter Fehler: {error}");
+    println!("expected error: {error}");
 }

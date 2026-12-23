@@ -1,6 +1,6 @@
-//! Der lückenlose Eingang (#11680) gegen nachgeahmte Server, ohne Netz: was
-//! GreenMail und Stalwart nicht auf Zuruf zeigen. Ein abgelehnter Abruf, eine
-//! Mail, die beim Blättern verschwindet, eine Fehlerseite statt der Mail.
+//! The gapless inbox (#11680) against fake servers, without network: what
+//! GreenMail and Stalwart do not show on demand. A rejected fetch, a mail that
+//! disappears while paging, an error page instead of the mail.
 #![cfg(feature = "test-support")]
 
 use std::sync::{Arc, Mutex};
@@ -35,20 +35,20 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// Ein Ordner, UIDVALIDITY 1, mit den UIDs 3 und 7. UIDNEXT ist 12: Was
-/// dazwischen lag, ist gelöscht. `fetch`: wie der Server FETCH beendet.
+/// One folder, UIDVALIDITY 1, with UIDs 3 and 7. UIDNEXT is 12: whatever lay
+/// in between is deleted. `fetch`: how the server ends FETCH.
 async fn imap(fetch: &'static str) -> (ImapBackend, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("port");
+    let port = listener.local_addr().expect("address").port();
     let commands: Arc<Mutex<Vec<String>>> = Arc::default();
     let transcript = commands.clone();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let transcript = transcript.clone();
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
@@ -61,7 +61,7 @@ async fn imap(fetch: &'static str) -> (ImapBackend, Arc<Mutex<Vec<String>>>) {
                     if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
                         return;
                     }
-                    let (cursor, command) = line.trim_end().split_once(' ').expect("Befehl");
+                    let (cursor, command) = line.trim_end().split_once(' ').expect("command");
                     if command.starts_with("UID") {
                         transcript.lock().unwrap().push(command.to_owned());
                     }
@@ -73,7 +73,7 @@ async fn imap(fetch: &'static str) -> (ImapBackend, Arc<Mutex<Vec<String>>>) {
                     } else if let Some(question) = command.strip_prefix("UID SEARCH ") {
                         let matches_found = match question {
                             "ALL" => " 3 7",
-                            // `n:*` nennt immer die höchste, auch unter n.
+                            // `n:*` always names the highest, even below n.
                             "UID 8:*" | "UID 7" => " 7",
                             _ => "",
                         };
@@ -111,20 +111,20 @@ fn location(uid: &str, uidvalidity: u32) -> Location {
 #[tokio::test]
 async fn imap_the_cursor_follows_the_highest_seen_uid() {
     let (backend, commands) = imap("OK fertig").await;
-    let list = backend.ids("INBOX").await.expect("Kennungen");
+    let list = backend.ids("INBOX").await.expect("ids");
     assert_eq!(list.ids, ["3", "7"]);
     assert_eq!(
         list.cursor.as_deref(),
         Some("8"),
-        "nicht 12: 8 bis 11 hat der Server nie gezeigt"
+        "not 12: the server never showed 8 to 11"
     );
 
     let new_ids_result = backend.new_ids("INBOX", Some(1), "8").await;
-    let new_ids_result = new_ids_result.expect("Runde").expect("gleicher Bestand");
-    assert!(new_ids_result.ids.is_empty(), "7 liegt unter der Marke");
+    let new_ids_result = new_ids_result.expect("round").expect("same contents");
+    assert!(new_ids_result.ids.is_empty(), "7 is below the mark");
     assert_eq!(new_ids_result.cursor.as_deref(), Some("8"));
 
-    // Steht UIDNEXT nicht über der Marke, reicht EXAMINE.
+    // If UIDNEXT is not above the mark, EXAMINE is enough.
     commands.lock().unwrap().clear();
     let new_ids_result = backend.new_ids("INBOX", Some(1), "12").await;
     assert_eq!(
@@ -134,7 +134,7 @@ async fn imap_the_cursor_follows_the_highest_seen_uid() {
     assert!(commands.lock().unwrap().is_empty());
 
     let other_validity = backend.new_ids("INBOX", Some(2), "8").await;
-    assert_eq!(other_validity.expect("Runde"), None);
+    assert_eq!(other_validity.expect("round"), None);
 }
 
 #[tokio::test]
@@ -154,24 +154,21 @@ async fn imap_a_rejected_fetch_is_an_error() {
 async fn imap_gone_and_uidvalidity_changed_are_different() {
     let (backend, _) = imap("OK fertig").await;
     let gone = backend.raw_message_at("INBOX", &location("5", 1)).await;
-    assert_eq!(gone.expect("lesen"), RawLookup::Gone);
+    assert_eq!(gone.expect("read"), RawLookup::Gone);
     let other_validity = backend.raw_message_at("INBOX", &location("7", 9)).await;
-    assert_eq!(
-        other_validity.expect("lesen"),
-        RawLookup::UidValidityChanged
-    );
+    assert_eq!(other_validity.expect("read"), RawLookup::UidValidityChanged);
     let header = backend.headers_of("INBOX", Some(9), &["7".into()]).await;
-    assert!(header.expect("Kopfzeilen").is_none());
+    assert!(header.expect("headers").is_none());
 }
 
 // --- JMAP -----------------------------------------------------------------
 
 type Script = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
 
-/// `blob`: Status und Rumpf beim Herunterladen.
+/// `blob`: status and body on download.
 async fn jmap(blob: (u16, &'static str), script: Script) -> JmapBackend {
-    let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("binden");
-    let base_url = format!("http://{}", http_listener.local_addr().expect("Adresse"));
+    let http_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let base_url = format!("http://{}", http_listener.local_addr().expect("address"));
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = http_listener.accept().await {
             let (mut buffer, mut chunk) = (Vec::new(), [0u8; 4096]);
@@ -223,7 +220,7 @@ async fn jmap(blob: (u16, &'static str), script: Script) -> JmapBackend {
     JmapBackend::new(base_url, "u".into(), "p".into())
 }
 
-/// Blättert zu dritt und kann `anchor`.
+/// Pages in threes and supports `anchor`.
 fn page(contents: &[String], question: &Value) -> Value {
     let start_at = match question.get("anchor").and_then(Value::as_str) {
         None => question["position"].as_u64().unwrap_or(0) as usize,
@@ -236,7 +233,7 @@ fn page(contents: &[String], question: &Value) -> Value {
     json!({ "ids": ids })
 }
 
-/// Während des Blätterns verschwindet `weg` (nach der ersten Seite).
+/// While paging, `gone` disappears (after the first page).
 async fn paged(gone: &'static str) -> Vec<String> {
     let contents: Mutex<Vec<String>> = Mutex::new((0..8).map(|n| format!("e{n}")).collect());
     let backend = jmap(
@@ -252,13 +249,13 @@ async fn paged(gone: &'static str) -> Vec<String> {
         }),
     )
     .await;
-    let list = backend.ids("m1").await.expect("Kennungen");
+    let list = backend.ids("m1").await.expect("ids");
     assert_eq!(list.cursor.as_deref(), Some("s1"));
     list.ids
 }
 
-/// Verschwindet e0, rückt e3 an die Stelle 2 und läge damit auf einer schon
-/// gelesenen Seite. Verschwindet e2, ist der Anker selbst weg.
+/// If e0 disappears, e3 moves up to position 2 and would thus be on a page
+/// already read. If e2 disappears, the anchor itself is gone.
 #[tokio::test]
 async fn jmap_nothing_slips_through_while_paging() {
     let all = ["e7", "e6", "e5", "e4", "e3", "e2", "e1", "e0"];
@@ -269,7 +266,7 @@ async fn jmap_nothing_slips_through_while_paging() {
 
 #[tokio::test]
 async fn jmap_broken_lists_are_an_error_not_an_empty_folder() {
-    // Ein Server, der `anchor` übergeht, liefert ewig dieselbe Seite.
+    // A server that ignores `anchor` returns the same page forever.
     let without_anchor: Script = Arc::new(|_, _| json!({ "ids": ["a"], "state": "s" }));
     let without_ids: Script = Arc::new(|_, _| json!({ "state": "s" }));
     for script in [without_anchor, without_ids] {
@@ -309,14 +306,14 @@ async fn jmap_new_is_what_is_in_the_folder_oldest_first() {
     )
     .await;
     let new_ids_result = backend.new_ids("m1", None, "s1").await;
-    let new_ids_result = new_ids_result.expect("Runde").expect("berechenbar");
+    let new_ids_result = new_ids_result.expect("round").expect("calculable");
     assert_eq!(new_ids_result.ids, ["z", "x"]);
     assert_eq!(new_ids_result.cursor.as_deref(), Some("s3"));
     let old = backend.new_ids("m1", None, "alt").await;
-    assert_eq!(old.expect("Runde"), None);
+    assert_eq!(old.expect("round"), None);
 }
 
-/// Bis hierher galt die Fehlerseite als Rohfassung der Mail, auf beiden Wegen.
+/// Until now the error page counted as the raw mail, on both paths.
 #[tokio::test]
 async fn jmap_an_error_page_is_not_a_mail() {
     let script: Script = Arc::new(|_, question| match question["ids"][0].as_str() {

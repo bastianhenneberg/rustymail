@@ -1,20 +1,20 @@
-//! Was ein Logger von fremden Kisten durchlassen darf.
+//! What a logger may let through from foreign crates.
 //!
-//! Die Kisten, die mit dem Server sprechen, schreiben auf `trace` mit, was
-//! über die Leitung geht — async-imap jede gesendete Zeile, auch LOGIN mit dem
-//! Passwort und AUTHENTICATE mit dem Token. Diese Ziele bekommen höchstens
-//! `debug`, gleich was `RUST_LOG` sagt.
+//! The crates that talk to the server record at `trace` what goes over the
+//! wire — async-imap every line it sends, including LOGIN with the password
+//! and AUTHENTICATE with the token. These targets get at most `debug`, no
+//! matter what `RUST_LOG` says.
 //!
-//! Jede Hülle nimmt [`protokoll_erlaubt`] beim Einrichten ihres Loggers als
-//! festen Filter: der Desktop heute, iOS und Android, sobald sie einen Logger
-//! in Rust einrichten. Zusätzlich nimmt das Merkmal `max_level_debug` der
-//! Kiste `log` deren `trace!` schon beim Bauen heraus (siehe `lib.rs`); die
-//! Liste hier deckt auch, was über `tracing` käme.
+//! Every shell uses [`log_allowed`] as a fixed filter when setting up its
+//! logger: the desktop today, iOS and Android as soon as they set up a
+//! logger in Rust. In addition, the feature `max_level_debug` of the crate
+//! `log` strips its `trace!` at build time (see `lib.rs`); the list here
+//! also covers whatever would come through `tracing`.
 
-/// Ziele (Kistennamen, wie sie in `RUST_LOG` stehen), die höchstens `debug`
-/// melden dürfen. `lettre` und `imap_proto` sind heute nicht im Baum (SMTP
-/// spricht `mail_send`, imap-proto schreibt nichts) und stehen trotzdem da:
-/// Eine Kiste, die später dazukommt, soll nicht erst ein Leck brauchen.
+/// Targets (crate names as they appear in `RUST_LOG`) that may log at most
+/// `debug`. `lettre` and `imap_proto` are not in the tree today (SMTP is
+/// spoken by `mail_send`, imap-proto logs nothing) and are listed anyway:
+/// a crate added later should not need a leak first.
 pub const VERBOSE_TARGETS: &[&str] = &[
     "async_imap",
     "imap_proto",
@@ -28,10 +28,10 @@ pub const VERBOSE_TARGETS: &[&str] = &[
     "tokio_rustls",
 ];
 
-/// Darf eine Meldung von `ziel` auf `stufe` ins Protokoll? `ziel` ist das
-/// Ziel der Meldung, z. B. `async_imap::imap_stream`.
+/// May a record from `target` at `level` go into the log? `target` is the
+/// target of the record, e.g. `async_imap::imap_stream`.
 pub fn log_allowed(target: &str, level: tracing::Level) -> bool {
-    // Bei `tracing` ist die gesprächigere Stufe die grössere: TRACE > DEBUG.
+    // In `tracing` the more verbose level is the greater one: TRACE > DEBUG.
     level <= tracing::Level::DEBUG || !verbose(target)
 }
 
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn the_login_line_from_async_imap_does_not_get_through() {
-        // Das Ziel der Zeile, die im Log stand (Bug #1840).
+        // The target of the line that ended up in the log (bug #1840).
         assert!(!log_allowed("async_imap::imap_stream", Level::TRACE));
         assert!(!log_allowed("reqwest::connect", Level::TRACE));
         assert!(log_allowed("async_imap::imap_stream", Level::DEBUG));

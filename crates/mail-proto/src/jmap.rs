@@ -1,22 +1,22 @@
-//! JMAP (RFC 8620/8621) — die zweite Erfüllung desselben Vertrags.
+//! JMAP (RFC 8620/8621) — the second implementation of the same contract.
 //!
-//! Von Hand gesprochen statt über `jmap-client`: Dessen Vorgabe zieht
-//! `aws-lc-rs` als Krypto-Anbieter, und rustls hätte damit zwei zur Auswahl.
-//! Was ein Mail-Client braucht, sind ausserdem vier Methodenaufrufe —
-//! `Mailbox/get`, `Email/query`, `Email/get`, `Email/set` — und die sind in
-//! JSON überschaubarer als eine fremde API.
+//! Spoken by hand instead of via `jmap-client`: its defaults pull in
+//! `aws-lc-rs` as crypto provider, and rustls would then have two to choose from.
+//! Besides, a mail client needs only four method calls —
+//! `Mailbox/get`, `Email/query`, `Email/get`, `Email/set` — and in JSON
+//! those are easier to follow than a foreign API.
 //!
-//! **Die drei Stellen, an denen JMAP nicht „IMAP mit JSON" ist:**
+//! **The three places where JMAP is not "IMAP with JSON":**
 //!
-//! 1. **Keine UIDs.** `Email/id` ist eine Zeichenkette und gilt über Ordner
-//!    hinweg. Deshalb heisst die Kennung im Vertrag `kennung: String` und
-//!    nicht `uid: u32` — eine für JMAP erfundene Zahl wäre eine Lüge, die
-//!    beim zweiten Abgleich auffliegt.
-//! 2. **Ordner sind Zugehörigkeiten.** Eine Nachricht kann in mehreren
-//!    `mailboxIds` liegen. „Verschieben" heisst hier: die Menge ersetzen.
-//! 3. **Der Server kennt Gespräche selbst** (`threadId`). Die eigene
-//!    Zusammenfassung über References bleibt trotzdem — für IMAP, und damit
-//!    beide Seiten zum selben Ergebnis kommen.
+//! 1. **No UIDs.** `Email/id` is a string and is valid across folders.
+//!    That is why the id in the contract is `id: String` and not
+//!    `uid: u32` — a number invented for JMAP would be a lie that is
+//!    exposed on the second sync.
+//! 2. **Folders are memberships.** A message can sit in several
+//!    `mailboxIds`. "Moving" here means: replacing the set.
+//! 3. **The server knows threads itself** (`threadId`). Our own threading
+//!    via References stays anyway — for IMAP, and so that both sides
+//!    arrive at the same result.
 
 use std::collections::HashSet;
 
@@ -31,22 +31,22 @@ use crate::{
     missing_ids,
 };
 
-/// Was aus dem Sitzungsdokument gebraucht wird.
+/// What is needed from the session document.
 #[derive(Debug, Clone)]
 struct ServerSession {
     api_url: String,
     download_template: String,
     upload_template: String,
     account_id: String,
-    /// Ob der Server Senden über JMAP anbietet. Nicht jeder tut es —
-    /// manche lesen nur und erwarten SMTP für den Versand.
+    /// Whether the server offers sending via JMAP. Not every one does —
+    /// some only read and expect SMTP for sending.
     can_send: bool,
-    /// `eventSourceUrl` (RFC 8620 §7.3): die Vorlage für den Push-Strom.
-    /// Ohne sie bleibt nur der Takt.
+    /// `eventSourceUrl` (RFC 8620 §7.3): the template for the push stream.
+    /// Without it only polling remains.
     event_source_template: Option<String>,
 }
 
-/// Was eine Zeile der Gesprächsliste von einer Email braucht.
+/// What a row of the thread list needs from an Email.
 const HEADER_PROPERTIES: &[&str] = &[
     "id",
     "blobId",
@@ -63,20 +63,20 @@ const HEADER_PROPERTIES: &[&str] = &[
     "references",
 ];
 
-/// Höchstens so viele Runden `Email/changes` (je bis zu 500 Änderungen) —
-/// danach ist der volle Abgleich billiger als das Nachlaufen.
+/// At most this many rounds of `Email/changes` (up to 500 changes each) —
+/// beyond that a full sync is cheaper than chasing.
 const MAX_CHANGES_ROUNDS: usize = 4;
 
-/// Mehr geänderte Emails als das holt der Änderungsweg nicht einzeln: Viele
-/// Server begrenzen `Email/get` (`maxObjectsInGet`, oft 500).
+/// The changes path does not fetch more changed Emails than this one by one:
+/// many servers limit `Email/get` (`maxObjectsInGet`, often 500).
 const MAX_CHANGES: usize = 500;
 
-/// So viele Emails je `Email/get`: Das muss jeder Server können (RFC 8620,
-/// Abschnitt 2, empfiehlt mindestens 500 für `maxObjectsInGet`).
+/// This many Emails per `Email/get`: every server must manage that (RFC 8620,
+/// section 2, recommends at least 500 for `maxObjectsInGet`).
 const PER_REQUEST: usize = 500;
 
-/// So oft fängt `kennungen` von vorn an, wenn die Mail, an der es
-/// weiterblättert, gerade verschwindet.
+/// This often `ids` starts over when the mail it pages on from is just
+/// disappearing.
 const IDS_ATTEMPTS: usize = 5;
 
 const READ_CAPABILITIES: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
@@ -86,24 +86,24 @@ const SEND_CAPABILITIES: &[&str] = &[
     "urn:ietf:params:jmap:submission",
 ];
 
-/// So viele der neuesten Nachrichten sieht `nach_message_id` an.
+/// This many of the newest messages are scanned by `find_by_message_id`.
 const MAX_MESSAGE_ID_SCAN: usize = 200;
 
 pub struct JmapBackend {
-    /// Grundadresse des Servers, z. B. `https://mail.beispiel.de`.
+    /// Base address of the server, e.g. `https://mail.beispiel.de`.
     base_url: String,
     username: String,
     secret: String,
-    /// Scheitert der Bau (TLS nicht einrichtbar), meldet das der erste
-    /// Aufruf — `neu` bleibt unfehlbar wie bei IMAP.
+    /// If building fails (TLS cannot be set up), the first call reports
+    /// it — `new` stays infallible, as with IMAP.
     client: std::result::Result<reqwest::Client, String>,
     session: tokio::sync::OnceCell<ServerSession>,
 }
 
 impl JmapBackend {
     pub fn new(base_url: String, username: String, secret: String) -> Self {
-        // Muss VOR dem Bau des HTTP-Klienten passieren: reqwest greift beim
-        // ersten Aufruf auf den Anbieter des Prozesses zu.
+        // Must happen BEFORE building the HTTP client: reqwest reaches for
+        // the process-wide provider on its first call.
         crate::tls::ensure_crypto_provider();
         Self {
             base_url: base_url.trim_end_matches('/').to_owned(),
@@ -150,9 +150,9 @@ impl JmapBackend {
                     ProtocolError::Unexpected(format!("Sitzungsdokument: {error}"))
                 })?;
 
-                // Das Konto für Mail steht in `primaryAccounts` — NICHT
-                // einfach das erste aus `accounts`: Dort stehen auch geteilte
-                // Postfächer und Kalender-Konten.
+                // The mail account is in `primaryAccounts` — NOT simply
+                // the first one from `accounts`: that also lists shared
+                // mailboxes and calendar accounts.
                 let account_id = document
                     .pointer("/primaryAccounts/urn:ietf:params:jmap:mail")
                     .and_then(Value::as_str)
@@ -201,7 +201,7 @@ impl JmapBackend {
             .await
     }
 
-    /// Die Adressen im Sitzungsdokument dürfen relativ sein.
+    /// The addresses in the session document may be relative.
     fn complete_url(&self, address: &str) -> String {
         if address.starts_with("http://") || address.starts_with("https://") {
             address.to_owned()
@@ -210,14 +210,14 @@ impl JmapBackend {
         }
     }
 
-    /// Ein Methodenaufruf, eine Antwort.
+    /// One method call, one response.
     async fn call(&self, method: &str, arguments: Value) -> Result<Value> {
         self.call_with(READ_CAPABILITIES, method, arguments).await
     }
 
-    /// Wie `aufrufen`, mit eigener Liste der benutzten Fähigkeiten. Die
-    /// Senden-Fähigkeit steht nicht in jedem Aufruf: Ein Server, der sie
-    /// nicht kennt, lehnt sonst auch das Lesen ab.
+    /// Like `call`, with its own list of capabilities used. The submission
+    /// capability is not in every call: a server that does not know it
+    /// would otherwise refuse reading as well.
     async fn call_with(&self, using: &[&str], method: &str, arguments: Value) -> Result<Value> {
         let session = self.session().await?;
 
@@ -250,9 +250,9 @@ impl JmapBackend {
             .pointer("/methodResponses/0")
             .ok_or_else(|| ProtocolError::Unexpected(format!("keine Antwort auf {method}")))?;
 
-        // Ein Fehler kommt als eigene „Methode" zurück, nicht als
-        // HTTP-Status. Wer nur den Status prüft, hält eine Fehlermeldung für
-        // ein Ergebnis und arbeitet mit einer leeren Liste weiter.
+        // An error comes back as a "method" of its own, not as an HTTP
+        // status. Whoever checks only the status takes an error message for
+        // a result and carries on with an empty list.
         let name = first.get(0).and_then(Value::as_str).unwrap_or_default();
         if name == "error" {
             let kind = first
@@ -272,7 +272,7 @@ impl JmapBackend {
         Ok(self.session().await?.account_id.clone())
     }
 
-    /// Lädt eine Rohfassung hoch und gibt die Blob-Kennung zurück.
+    /// Uploads a raw message and returns the blob id.
     async fn upload(&self, raw: &[u8]) -> Result<String> {
         let session = self.session().await?;
         if session.upload_template.is_empty() {
@@ -309,8 +309,8 @@ impl JmapBackend {
             .ok_or_else(|| ProtocolError::Unexpected("Hochladen ohne blobId".to_owned()))
     }
 
-    /// Legt eine hochgeladene Nachricht in einen Ordner und gibt ihre
-    /// Kennung zurück.
+    /// Puts an uploaded message into a folder and returns its
+    /// id.
     async fn import_message(
         &self,
         folders: &str,
@@ -333,9 +333,9 @@ impl JmapBackend {
                         "blobId": blob,
                         "mailboxIds": { folders: true },
                         "keywords": words,
-                        // Das Datum MUSS mit, aus demselben Grund wie bei IMAP
-                        // APPEND: sonst trägt die Kopie den Zeitpunkt des
-                        // Einlegens.
+                        // The date MUST go along, for the same reason as with
+                        // IMAP APPEND: otherwise the copy carries the time of
+                        // the append.
                         "receivedAt": timestamp::to_rfc3339(received_at),
                     }}
                 }),
@@ -357,7 +357,7 @@ impl JmapBackend {
             .ok_or_else(|| ProtocolError::Unexpected("Email/import ohne Kennung".to_owned()))
     }
 
-    /// Der `state` der Email-Objekte, ohne eine einzige zu holen.
+    /// The `state` of the Email objects, without fetching a single one.
     async fn email_state(&self, account: &str) -> Result<Option<String>> {
         let empty = self
             .call("Email/get", json!({ "accountId": account, "ids": [] }))
@@ -368,9 +368,9 @@ impl JmapBackend {
             .map(str::to_owned))
     }
 
-    /// Alle angelegten oder geänderten Emails des Kontos seit `zustand`.
-    /// `None`: Der Server reicht nicht so weit zurück, oder es ist so viel,
-    /// dass ganz durchzublättern billiger ist.
+    /// All Emails of the account created or changed since `state`.
+    /// `None`: the server does not reach back that far, or there is so much
+    /// that paging through everything is cheaper.
     async fn changed_since(&self, account: &str, state: &str) -> Result<Option<Changed>> {
         let mut since = state.to_owned();
         let mut ids: Vec<String> = Vec::new();
@@ -411,7 +411,7 @@ impl JmapBackend {
         Ok(None)
     }
 
-    /// Lädt eine Rohfassung herunter.
+    /// Downloads a raw message.
     async fn download_blob(&self, account: &str, blob_id: &str) -> Result<Vec<u8>> {
         let address = self
             .session()
@@ -428,7 +428,7 @@ impl JmapBackend {
             .send()
             .await
             .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
-        // Ohne diese Frage gilt die Fehlerseite des Servers als Mail.
+        // Without this check the server's error page counts as a mail.
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
@@ -452,7 +452,7 @@ impl JmapBackend {
             .to_vec())
     }
 
-    /// Die Kennung des Ordners mit einer Rolle (`drafts`, `sent` …).
+    /// The id of the folder with a role (`drafts`, `sent` …).
     async fn folder_with_role(&self, role: &str) -> Result<Option<String>> {
         Ok(self
             .folders()
@@ -462,8 +462,8 @@ impl JmapBackend {
             .map(|folders| folders.path))
     }
 
-    /// Die Identität, unter der gesendet wird: die mit der Absenderadresse,
-    /// sonst die erste. Ohne Identität nimmt der Server keine Einlieferung an.
+    /// The identity to send as: the one with the sender address, otherwise
+    /// the first. Without an identity the server accepts no submission.
     async fn identity(&self, sender: &str) -> Result<String> {
         let account = self.account_id().await?;
         let response = self
@@ -526,9 +526,9 @@ impl AccountBackend for JmapBackend {
                     .unwrap_or("")
                     .to_owned();
                 Some(Folder {
-                    // Der Pfad ist die Mailbox-Id: Sie bleibt gleich, wenn
-                    // jemand den Ordner umbenennt. Der Name ist nur zum
-                    // Anzeigen da.
+                    // The path is the Mailbox id: it stays the same when
+                    // someone renames the folder. The name is only for
+                    // display.
                     path: id,
                     name,
                     delimiter: '/',
@@ -540,8 +540,8 @@ impl AccountBackend for JmapBackend {
                         .get("unreadEmails")
                         .and_then(Value::as_u64)
                         .unwrap_or(0) as u32,
-                    // JMAP-Rollen heissen wie die SPECIAL-USE-Merkmale,
-                    // nur klein — „sent", „drafts", „trash", „junk".
+                    // JMAP roles are named like the SPECIAL-USE attributes,
+                    // only lowercase — "sent", "drafts", "trash", "junk".
                     role: entry.get("role").and_then(Value::as_str).map(str::to_owned),
                     uidvalidity: None,
                     highestmodseq: None,
@@ -554,9 +554,9 @@ impl AccountBackend for JmapBackend {
         let account = self.account_id().await?;
         let begin: u64 = cursor.and_then(|value| value.parse().ok()).unwrap_or(0);
 
-        // Den `state` VOR dem Lesen nehmen. Was zwischen ihm und der Abfrage
-        // geschieht, meldet `Email/changes` beim nächsten Mal noch einmal —
-        // doppelt eingeordnet schadet nicht, verschluckt schon.
+        // Take the `state` BEFORE reading. Whatever happens between it and
+        // the query, `Email/changes` reports once more next time — filed
+        // twice does no harm, swallowed does.
         let sync_state = match cursor {
             Some(_) => None,
             None => {
@@ -631,10 +631,10 @@ impl AccountBackend for JmapBackend {
         })
     }
 
-    /// Nur die Kennungen, neueste zuerst, so weit, bis genug fehlt. Gefragt
-    /// wird gleich nach einer mehr, als bekannt sind und geholt werden
-    /// sollen: Ohne Lücken reicht damit eine Anfrage. Gibt der Server weniger
-    /// heraus, geht es dahinter weiter.
+    /// Only the ids, newest first, until enough are missing. It asks right
+    /// away for one more than are known plus are to be fetched: without
+    /// gaps, one request is then enough. If the server hands out fewer, it
+    /// continues behind them.
     async fn backfill(
         &self,
         path: &str,
@@ -659,8 +659,8 @@ impl AccountBackend for JmapBackend {
                     }),
                 )
                 .await?;
-            // Ändert sich der Ordner zwischen zwei Anfragen, verschieben sich
-            // die Stellen, und eine Mail kann dazwischen durchrutschen.
+            // If the folder changes between two requests, the positions
+            // shift, and a mail can slip through in between.
             let now = found.get("queryState").cloned();
             unchanged &= state.is_none() || state == now;
             state = now;
@@ -676,8 +676,8 @@ impl AccountBackend for JmapBackend {
                     .map(str::to_owned),
             );
             let (missing, all) = missing_ids(ids.iter().cloned(), known, refetch, count);
-            // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele der
-            // Server höchstens herausgibt, muss er nicht sagen.
+            // Only an empty page means the end: the server does not have to
+            // say how many it hands out at most.
             if !all || ids.len() == before {
                 break (missing, all);
             }
@@ -711,11 +711,11 @@ impl AccountBackend for JmapBackend {
         })
     }
 
-    /// Blättert mit `anchor` statt nach Stelle: Verschwindet unterwegs eine
-    /// Mail, rücken die Stellen auf, und eine andere rutschte ungesehen durch.
+    /// Pages with `anchor` instead of by position: if a mail disappears on the
+    /// way, the positions move up, and another would slip through unseen.
     async fn ids(&self, path: &str) -> Result<IdList> {
         let account = self.account_id().await?;
-        // Vor dem Blättern: Was währenddessen kommt, meldet `neue_kennungen`.
+        // Before paging: whatever arrives meanwhile is reported by `new_ids`.
         let cursor = self.email_state(&account).await?;
         'from_scratch: for _ in 0..IDS_ATTEMPTS {
             let mut ids: Vec<String> = Vec::new();
@@ -737,8 +737,8 @@ impl AccountBackend for JmapBackend {
                     }
                     response => list(&response?, "ids")?,
                 };
-                // Am Ende ist erst, wer eine leere Seite bekommt: Wie viele
-                // der Server höchstens herausgibt, muss er nicht sagen.
+                // Only an empty page means the end: the server does not
+                // have to say how many it hands out at most.
                 if page.is_empty() {
                     ids.reverse();
                     return Ok(IdList {
@@ -765,9 +765,9 @@ impl AccountBackend for JmapBackend {
         ))
     }
 
-    /// `Email/changes` gilt für das ganze Konto: Welche der geänderten Emails
-    /// im Ordner liegen, sagt erst `Email/get`. Ohne Änderung bleibt es bei
-    /// einer Anfrage.
+    /// `Email/changes` applies to the whole account: which of the changed
+    /// Emails are in the folder only `Email/get` tells. Without a change it
+    /// stays at one request.
     async fn new_ids(
         &self,
         path: &str,
@@ -886,14 +886,14 @@ impl AccountBackend for JmapBackend {
             .collect())
     }
 
-    /// Der Änderungsweg für JMAP: `Email/changes` seit dem gemerkten `state`.
+    /// The changes path for JMAP: `Email/changes` since the remembered `state`.
     ///
-    /// `Email/changes` gilt für das ganze Konto, nicht für eine Mailbox.
-    /// Deshalb holt `Email/get` die geänderten Emails mit `mailboxIds`: Liegt
-    /// eine noch in diesem Ordner, wird sie (mit ihren Flaggen) neu
-    /// eingeordnet; liegt sie nicht mehr darin, ist sie hier entfernt.
-    /// `Email/queryChanges` wäre ordnerbezogen, meldet aber keine
-    /// Flaggenänderungen — `keywords` ist weder Filter noch Sortierung.
+    /// `Email/changes` applies to the whole account, not to one Mailbox.
+    /// That is why `Email/get` fetches the changed Emails with `mailboxIds`: if
+    /// one is still in this folder, it is filed again (with its flags); if
+    /// it is no longer in it, it has been removed here.
+    /// `Email/queryChanges` would be per folder, but reports no flag
+    /// changes — `keywords` is neither a filter nor a sort order.
     async fn changes(
         &self,
         path: &str,
@@ -922,8 +922,8 @@ impl AccountBackend for JmapBackend {
                 .await
             {
                 Ok(response) => response,
-                // Der Server führt das Protokoll nicht so weit zurück (oder
-                // gar nicht). Kein Fehler — nur kein Abkürzungsweg.
+                // The server does not keep its log that far back (or not
+                // at all). Not an error — just no shortcut.
                 Err(ProtocolError::Unexpected(text))
                     if text.ends_with("cannotCalculateChanges") =>
                 {
@@ -1000,7 +1000,7 @@ impl AccountBackend for JmapBackend {
                     removed.push(id.to_owned());
                 }
             }
-            // Zwischen `changes` und `get` gelöscht.
+            // Deleted between `changes` and `get`.
             for id in messages
                 .get("notFound")
                 .and_then(Value::as_array)
@@ -1043,9 +1043,9 @@ impl AccountBackend for JmapBackend {
     async fn set_flags(&self, _path: &str, id: &str, add: &[Flag], remove: &[Flag]) -> Result<()> {
         let account = self.account_id().await?;
 
-        // JMAP setzt einzelne Schlüsselwörter über Pfadangaben:
-        // `keywords/$seen: true` statt einer ganzen Menge. Das ist die
-        // Form, die nebenläufige Änderungen anderer Geräte nicht wegwirft.
+        // JMAP sets single keywords via patch paths:
+        // `keywords/$seen: true` instead of a whole set. That is the
+        // form that does not throw away concurrent changes from other devices.
         let mut changes = serde_json::Map::new();
         for flag in add {
             changes.insert(format!("keywords/{}", to_keyword(flag)), json!(true));
@@ -1067,9 +1067,9 @@ impl AccountBackend for JmapBackend {
     async fn move_message(&self, _from: &str, id: &str, destination: &str) -> Result<()> {
         let account = self.account_id().await?;
 
-        // Die Zugehörigkeit wird ERSETZT, nicht verschoben: Eine Nachricht
-        // kann in JMAP in mehreren Ordnern liegen, und „eine Zugehörigkeit
-        // weg, eine dazu" wäre bei einer Wiederholung nicht dasselbe.
+        // The membership is REPLACED, not moved: in JMAP a message can sit
+        // in several folders, and "one membership off, one on" would not
+        // be the same when repeated.
         let response = self
             .call(
                 "Email/set",
@@ -1090,7 +1090,7 @@ impl AccountBackend for JmapBackend {
             .map(|_| ())
     }
 
-    /// JMAP nennt die Kennung gleich beim Einlegen — kein Suchen nötig.
+    /// JMAP names the id right on import — no search needed.
     async fn append_and_locate(
         &self,
         path: &str,
@@ -1107,10 +1107,10 @@ impl AccountBackend for JmapBackend {
         }))
     }
 
-    /// Über die neuesten Nachrichten des Ordners und nicht über den Filter
-    /// `header`: Den muss ein Server nicht können (RFC 8621 §4.4.1). Gesucht
-    /// wird nur eine eben erst eingelegte Nachricht. Hat der Ordner mehr als
-    /// `NACH_MESSAGE_ID_HOECHSTENS`, ist „nicht gefunden" unklar.
+    /// Via the newest messages of the folder and not via the `header`
+    /// filter: a server need not support that (RFC 8621 §4.4.1). Only a
+    /// message that was just appended is looked for. If the folder has more
+    /// than `MAX_MESSAGE_ID_SCAN`, "not found" is inconclusive.
     async fn find_by_message_id(&self, path: &str, message_id: &str) -> Result<Lookup> {
         let account = self.account_id().await?;
         let matches_found = self
@@ -1163,11 +1163,11 @@ impl AccountBackend for JmapBackend {
         })
     }
 
-    /// EIN `Email/query` über alle Mailboxen mit `filter.text`, dann
-    /// `Email/get` mit `mailboxIds`: Eine Email gehört zu jedem ihrer
-    /// Ordner, der in `pfade` steht. Mailboxen sucht JMAP nicht einzeln ab,
-    /// abgelehnt werden kann deshalb nur alles oder nichts — dann ist es ein
-    /// Fehler.
+    /// ONE `Email/query` across all Mailboxes with `filter.text`, then
+    /// `Email/get` with `mailboxIds`: an Email belongs to each of its
+    /// folders listed in `paths`. JMAP does not search Mailboxes one by one,
+    /// so only all or nothing can be refused — and then it is an
+    /// error.
     async fn search(&self, paths: &[String], query: &str, count: u32) -> Result<ServerSearch> {
         let query = query.trim();
         if query.is_empty() || paths.is_empty() {
@@ -1250,7 +1250,7 @@ impl AccountBackend for JmapBackend {
                     .to_owned()
             });
         match error.as_deref() {
-            // Schon weg ist auch weg.
+            // Already gone counts as gone.
             None | Some("notFound") => Ok(true),
             Some(kind) => Err(ProtocolError::Unexpected(format!(
                 "{} nicht gelöscht: {kind}",
@@ -1279,8 +1279,8 @@ impl AccountBackend for JmapBackend {
             })
     }
 
-    /// JMAP kennt keine PERMANENTFLAGS: Schlüsselwörter sind Teil des
-    /// Protokolls (RFC 8621, 4.1.1), jede Mailbox trägt sie.
+    /// JMAP has no PERMANENTFLAGS: keywords are part of the
+    /// protocol (RFC 8621, 4.1.1), every Mailbox supports them.
     async fn supports_own_keywords(&self, _path: &str) -> Result<bool> {
         Ok(true)
     }
@@ -1321,11 +1321,11 @@ impl AccountBackend for JmapBackend {
             })
     }
 
-    /// Senden heisst bei JMAP: die Nachricht erst als Entwurf einlegen, dann
-    /// einliefern. Der Entwurf wird nach geglückter Einlieferung vom Server
-    /// selbst gelöscht (`onSuccessDestroyEmail`) — die Kopie in „Gesendet"
-    /// legt der Kern danach getrennt ab, mit Blindkopie-Zeile, die hier
-    /// fehlen muss.
+    /// Sending with JMAP means: first import the message as a draft, then
+    /// submit it. After a successful submission the server deletes the
+    /// draft itself (`onSuccessDestroyEmail`) — the copy in "Sent" is
+    /// filed separately by the core afterwards, with the Bcc line, which
+    /// must be missing here.
     async fn send(&self, raw: &[u8], sender: &str, recipients: &[String]) -> Result<()> {
         if !self.session().await?.can_send {
             return Err(ProtocolError::Unexpected(
@@ -1365,9 +1365,9 @@ impl AccountBackend for JmapBackend {
                     "create": { "auftrag": {
                         "identityId": identity,
                         "emailId": draft,
-                        // Der Umschlag ausdrücklich: Ohne ihn liest der
-                        // Server die Empfänger aus den Kopfzeilen — und dort
-                        // steht die Blindkopie nicht.
+                        // The envelope explicitly: without it the server
+                        // reads the recipients from the headers — and the
+                        // Bcc is not there.
                         "envelope": {
                             "mailFrom": { "email": sender },
                             "rcptTo": recipients
@@ -1396,8 +1396,8 @@ impl AccountBackend for JmapBackend {
             Err(_) => None,
         };
         if response.is_err() || error.is_some() {
-            // Den Entwurf nicht liegen lassen: Sonst steht nach jedem
-            // gescheiterten Versuch eine Kopie mehr in den Entwürfen.
+            // Do not leave the draft behind: otherwise every failed attempt
+            // leaves one more copy in Drafts.
             let _ = self
                 .call(
                     "Email/set",
@@ -1414,13 +1414,13 @@ impl AccountBackend for JmapBackend {
 
     async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
         let Some(template) = self.session().await?.event_source_template.clone() else {
-            tracing::info!(base_url = %self.base_url, "JMAP-Server ohne eventSourceUrl — es bleibt der Takt");
+            tracing::info!(base_url = %self.base_url, "JMAP server without eventSourceUrl — polling remains");
             return Ok(None);
         };
-        // Nur Email und Mailbox: Das sind die Typen, nach denen ein Abgleich
-        // fragt. `closeafter=no` hält den Strom offen; `ping` lässt den
-        // Server ein Lebenszeichen schicken, an dessen Ausbleiben eine tote
-        // Verbindung zu erkennen ist.
+        // Only Email and Mailbox: those are the types a sync asks
+        // about. `closeafter=no` keeps the stream open; `ping` makes the
+        // server send a sign of life whose absence reveals a dead
+        // connection.
         let address = template
             .replace("{types}", "Email,Mailbox")
             .replace("{closeafter}", "no")
@@ -1444,7 +1444,7 @@ impl AccountBackend for JmapBackend {
                 response.status()
             )));
         }
-        tracing::debug!(base_url = %self.base_url, "JMAP-Klingel steht");
+        tracing::debug!(base_url = %self.base_url, "JMAP notifier is up");
         Ok(Some(Box::new(JmapNotifier {
             response,
             buffer: Vec::new(),
@@ -1454,37 +1454,37 @@ impl AccountBackend for JmapBackend {
 
     async fn check_connection(&self) -> Result<()> {
         self.folders().await?;
-        // Kein Fehler, wenn der Server JMAP-Senden nicht anbietet: Dann
-        // scheitert erst das Senden, mit einer klaren Meldung. Hier wird nur
-        // protokolliert.
+        // Not an error if the server does not offer JMAP sending: then
+        // only sending fails, with a clear message. Here it is only
+        // logged.
         if !self.session().await?.can_send {
-            tracing::warn!("JMAP-Server bietet kein Senden an");
+            tracing::warn!("JMAP server does not offer sending");
         }
         Ok(())
     }
 }
 
-/// Wie oft der Server ein Lebenszeichen in den Push-Strom schreiben soll.
+/// How often the server should write a sign of life into the push stream.
 const PING: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Kommt so lange gar nichts — nicht einmal ein Ping —, gilt der Strom als
-/// tot. Zwei Pings und etwas Luft: Ein einzelner verspäteter soll nicht
-/// gleich eine neue Verbindung kosten.
+/// If nothing at all arrives for this long — not even a ping — the stream
+/// counts as dead. Two pings and some slack: a single late one should not
+/// cost a new connection right away.
 const DEAD_AFTER_SILENCE: std::time::Duration = std::time::Duration::from_secs(75);
 
-/// JMAP-Push über Server-Sent Events, von Hand gelesen: Das Format sind
-/// Zeilen `event:` und `data:`, getrennt durch eine Leerzeile — dafür keine
-/// eigene Abhängigkeit.
+/// JMAP push via Server-Sent Events, read by hand: the format is
+/// `event:` and `data:` lines, separated by an empty line — not worth a
+/// dependency of its own.
 pub struct JmapNotifier {
     response: reqwest::Response,
-    /// Was vom Strom gelesen, aber noch keine vollständige Nachricht ist.
+    /// What has been read from the stream but is not yet a complete message.
     buffer: Vec<u8>,
-    /// Wann zuletzt irgendetwas kam.
+    /// When anything last arrived.
     last_activity: tokio::time::Instant,
 }
 
-/// Eine vollständige SSE-Nachricht vorn aus dem Puffer, falls schon da.
-/// Gibt den Ereignisnamen zurück (`message`, wenn keiner angegeben ist).
+/// One complete SSE message from the front of the buffer, if already there.
+/// Returns the event name (`message` if none is given).
 fn sse_message(buffer: &mut Vec<u8>) -> Option<String> {
     let end = buffer
         .windows(2)
@@ -1509,7 +1509,7 @@ fn sse_message(buffer: &mut Vec<u8>) -> Option<String> {
             data = true;
         }
     }
-    // Nur Kommentare (`: …`) oder leer: keine Nachricht, aber verbraucht.
+    // Only comments (`: …`) or empty: no message, but consumed.
     if name.is_none() && !data {
         return Some(String::new());
     }
@@ -1521,13 +1521,13 @@ impl Notifier for JmapNotifier {
     async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice> {
         let end = tokio::time::Instant::now() + at_most;
         loop {
-            // Erst, was schon im Puffer liegt. Kamen mehrere Änderungen
-            // auf einmal, läutet es EINMAL — ein Abgleich holt sie alle.
+            // First whatever is already in the buffer. If several changes
+            // came at once, it rings ONCE — one sync fetches them all.
             let mut changed = false;
             while let Some(name) = sse_message(&mut self.buffer) {
-                // `state` ist die Zustandsänderung (RFC 8620 §7.3); ein
-                // Server, der den Namen weglässt, schickt sie als `message`.
-                // `ping` und Kommentare sind nur Lebenszeichen.
+                // `state` is the state change (RFC 8620 §7.3); a server
+                // that omits the name sends it as `message`.
+                // `ping` and comments are only signs of life.
                 if name == "state" || name == "message" {
                     changed = true;
                 }
@@ -1562,19 +1562,19 @@ impl Notifier for JmapNotifier {
     }
 }
 
-/// `Email/set` meldet Fehlschläge je Kennung in `notUpdated` — mit HTTP 200.
-/// Ein Schlüssel als Teil eines JSON-Zeigers (RFC 6901): `~` und `/`
-/// müssen maskiert werden. Mailbox-Ids sind meist harmlos, aber nicht
-/// zugesichert.
-/// Was `Email/changes` gemeldet hat.
+/// `Email/set` reports failures per id in `notUpdated` — with HTTP 200.
+/// A key as part of a JSON pointer (RFC 6901): `~` and `/`
+/// must be escaped. Mailbox ids are usually harmless, but that is not
+/// guaranteed.
+/// What `Email/changes` reported.
 struct Changed {
     ids: Vec<String>,
-    /// Bis hierhin reicht es.
+    /// It reaches up to here.
     state: String,
 }
 
-/// Ein Feld, das eine Liste sein MUSS. Fehlt es, ist das ein Fehler und keine
-/// leere Liste.
+/// A field that MUST be a list. If it is missing, that is an error and not
+/// an empty list.
 fn list(response: &Value, field: &str) -> Result<Vec<Value>> {
     response
         .get(field)
@@ -1706,7 +1706,7 @@ fn to_headers(entry: &Value) -> Option<Headers> {
         flags: entry
             .get("keywords")
             .and_then(Value::as_object)
-            .map(|wörter| wörter.keys().map(|word| from_keyword(word)).collect())
+            .map(|words| words.keys().map(|word| from_keyword(word)).collect())
             .unwrap_or_default(),
     })
 }
@@ -1719,16 +1719,15 @@ mod tests {
 
     type Script = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
 
-    /// Ein JMAP-Server zum Anfassen: beantwortet jeden Methodenaufruf mit dem,
-    /// was das Drehbuch sagt, und schreibt mit, was gefragt wurde. Kein
-    /// Stalwart nötig, und die Grenzfälle (`cannotCalculateChanges`,
-    /// `hasMoreChanges`) lassen sich gezielt auslösen — was ein echter Server
-    /// nur selten tut.
+    /// A JMAP server to poke at: answers every method call with whatever
+    /// the script says, and records what was asked. No Stalwart needed,
+    /// and the edge cases (`cannotCalculateChanges`, `hasMoreChanges`)
+    /// can be triggered on purpose — which a real server rarely does.
     async fn fake_server(script: Script) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
         let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("binden");
-        let base_url = format!("http://{}", http_listener.local_addr().expect("Adresse"));
+            .expect("bind");
+        let base_url = format!("http://{}", http_listener.local_addr().expect("address"));
         let transcript = Arc::new(Mutex::new(Vec::new()));
         let logging = transcript.clone();
         let api = base_url.clone();
@@ -1739,7 +1738,7 @@ mod tests {
                 };
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
-                // Kopf lesen, dann so viel Rumpf, wie Content-Length sagt.
+                // Read the head, then as much body as Content-Length says.
                 let (header_end, length) = loop {
                     let n = stream.read(&mut chunk).await.unwrap_or(0);
                     if n == 0 {
@@ -1774,7 +1773,7 @@ mod tests {
                     })
                 } else {
                     let body: Value =
-                        serde_json::from_slice(&buffer[header_end..]).expect("JSON-Rumpf");
+                        serde_json::from_slice(&buffer[header_end..]).expect("JSON body");
                     let method = body.pointer("/methodCalls/0/0").and_then(Value::as_str);
                     let arguments = body.pointer("/methodCalls/0/1").cloned();
                     let (method, arguments) = (
@@ -1845,13 +1844,13 @@ mod tests {
             backend
                 .delete_permanently("d", &place("da"))
                 .await
-                .expect("da")
+                .expect("present")
         );
         assert!(
             backend
                 .delete_permanently("d", &place("weg"))
                 .await
-                .expect("weg")
+                .expect("gone")
         );
         assert!(
             backend
@@ -1873,7 +1872,7 @@ mod tests {
         let (base_url, transcript) = fake_server(Arc::new(|method, _| match method {
             "Email/query" => json!({ "ids": ["e1", "e2"] }),
             _ => json!({ "list": [
-                // In zwei gesuchten Mailboxen: zwei Funde.
+                // In two searched Mailboxes: two hits.
                 {
                     "id": "e1", "subject": "Grüße",
                     "from": [{ "name": "Eva Klein", "email": "a@b.de" }],
@@ -1882,7 +1881,7 @@ mod tests {
                     "receivedAt": "2026-12-14T10:00:00Z", "size": 10, "keywords": {},
                     "mailboxIds": { "eingang": true, "archiv": true }
                 },
-                // Nur in einer Mailbox, nach der niemand gefragt hat.
+                // Only in a Mailbox nobody asked about.
                 email("e2", "fremd")
             ]}),
         }))
@@ -1891,12 +1890,12 @@ mod tests {
         let result = backend
             .search(&["eingang".into(), "archiv".into()], "  Grüße Müller ", 25)
             .await
-            .expect("suchen");
+            .expect("search");
 
         let transcript = transcript.lock().unwrap();
         let (method, request) = &transcript[0];
         assert_eq!(method, "Email/query");
-        // Eingabe wie getippt (ohne Rand), keine Faltung, kein `inMailbox`.
+        // Input as typed (trimmed), no case folding, no `inMailbox`.
         assert_eq!(request["filter"], json!({ "text": "Grüße Müller" }));
         assert_eq!(request["limit"], json!(25));
         assert_eq!(request["sort"][0]["property"], json!("receivedAt"));
@@ -1906,7 +1905,7 @@ mod tests {
         assert!(
             request["properties"]
                 .as_array()
-                .expect("Eigenschaften")
+                .expect("properties")
                 .contains(&json!("mailboxIds"))
         );
 
@@ -1938,7 +1937,7 @@ mod tests {
             assert!(
                 request["properties"]
                     .as_array()
-                    .expect("Liste")
+                    .expect("list")
                     .contains(&json!(field))
             );
         }
@@ -1952,14 +1951,14 @@ mod tests {
         let result = backend
             .search(&["eingang".into()], "   ", 25)
             .await
-            .expect("leer");
+            .expect("empty");
         assert!(result.hits.is_empty());
         assert!(transcript.lock().unwrap().is_empty());
-        // Kein Treffer: kein Email/get hinterher.
+        // No hit: no Email/get afterwards.
         let result = backend
             .search(&["eingang".into()], "nichts", 25)
             .await
-            .expect("keins");
+            .expect("none");
         assert!(result.hits.is_empty());
         let methods: Vec<String> = transcript
             .lock()
@@ -1984,7 +1983,7 @@ mod tests {
         let matches_found = backend
             .find_by_message_id("d", "entwurf.a.1@rustymail")
             .await
-            .expect("suchen")
+            .expect("search")
             .locations();
         assert_eq!(matches_found.len(), 1);
         assert_eq!(matches_found[0].id, "e1");
@@ -1997,7 +1996,7 @@ mod tests {
         let result = backend
             .changes("m1", &SyncState::default(), &[])
             .await
-            .expect("Ergebnis");
+            .expect("result");
         assert!(result.is_none());
         assert!(transcript.lock().unwrap().is_empty());
     }
@@ -2013,8 +2012,8 @@ mod tests {
         let result = backend
             .changes("m1", &sync_state("s1"), &[])
             .await
-            .expect("kein Fehler");
-        assert!(result.is_none(), "muss auf den vollen Weg zurückfallen");
+            .expect("no error");
+        assert!(result.is_none(), "must fall back to the full path");
     }
 
     #[tokio::test]
@@ -2035,8 +2034,8 @@ mod tests {
         let result = backend
             .changes("m1", &sync_state("s1"), &[])
             .await
-            .expect("Ergebnis")
-            .expect("Änderungsweg");
+            .expect("result")
+            .expect("changes path");
         assert!(result.headers.is_empty() && result.removed.is_empty());
         assert_eq!(result.sync_state.state.as_deref(), Some("s1"));
         let calls: Vec<String> = transcript
@@ -2074,8 +2073,8 @@ mod tests {
         let result = backend
             .changes("m1", &sync_state("s1"), &[])
             .await
-            .expect("Ergebnis")
-            .expect("Änderungsweg");
+            .expect("result")
+            .expect("changes path");
 
         let mut in_folder: Vec<_> = result.headers.iter().map(|k| k.id.as_str()).collect();
         in_folder.sort();
@@ -2086,7 +2085,7 @@ mod tests {
         assert_eq!(removed, vec!["verschoben", "verschwunden", "weg"]);
         assert_eq!(result.sync_state.state.as_deref(), Some("s3"));
 
-        // Email/get fragt nur nach den Geänderten — und nach `mailboxIds`.
+        // Email/get asks only for the changed ones — and for `mailboxIds`.
         let transcript = transcript.lock().unwrap();
         let (_, get) = transcript
             .iter()
@@ -2111,11 +2110,11 @@ mod tests {
         }))
         .await;
         let backend = JmapBackend::new(base_url, "u".into(), "p".into());
-        let page = backend.headers("m1", None, 50).await.expect("Seite");
+        let page = backend.headers("m1", None, 50).await.expect("page");
         assert_eq!(page.sync_state.and_then(|s| s.state).as_deref(), Some("s9"));
 
-        // Der Zustand kommt VOR der Abfrage — sonst ginge verloren, was
-        // dazwischen ankommt.
+        // The state comes BEFORE the query — otherwise whatever arrives in
+        // between would be lost.
         let order: Vec<String> = transcript
             .lock()
             .unwrap()
@@ -2124,14 +2123,14 @@ mod tests {
             .collect();
         assert_eq!(order, vec!["Email/get", "Email/query", "Email/get"]);
 
-        let further = backend.headers("m1", Some("1"), 50).await.expect("Seite 2");
+        let further = backend.headers("m1", Some("1"), 50).await.expect("page 2");
         assert!(
             further.sync_state.is_none(),
-            "nur die erste Seite trägt einen Stand"
+            "only the first page carries a state"
         );
     }
 
-    /// Ein Server, der höchstens drei Kennungen je Anfrage herausgibt.
+    /// A server that hands out at most three ids per request.
     async fn stingy_server(unstable: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
         fake_server(Arc::new(move |method, arguments| match method {
             "Email/query" => {
@@ -2168,7 +2167,7 @@ mod tests {
         let batch = JmapBackend::new(base_url, "u".into(), "p".into())
             .backfill("m1", &set(known), &set(refetch), 2)
             .await
-            .expect("Nachschub");
+            .expect("backfill");
         let ids = batch.headers.into_iter().map(|header| header.id);
         (ids.collect(), batch.complete)
     }
@@ -2176,12 +2175,12 @@ mod tests {
     #[tokio::test]
     async fn backfill_fetches_the_newest_missing() {
         let (base_url, transcript) = stingy_server(false).await;
-        // e0 ist neu seit dem Abgleich und gehört ihm; e2 ist eine Lücke.
+        // e0 is new since the sync and belongs to it; e2 is a gap.
         let (ids, complete) = fetch_backfill(base_url.clone(), &["e1", "e3"], &[]).await;
         assert_eq!((ids, complete), (vec!["e2".into(), "e4".into()], false));
-        // Nicht weiter gefragt als nötig.
+        // Asked no further than needed.
         let requests = transcript.lock().unwrap().len();
-        assert_eq!(requests, 3, "zwei Email/query und ein Email/get");
+        assert_eq!(requests, 3, "two Email/query and one Email/get");
 
         let (ids, complete) =
             fetch_backfill(base_url.clone(), &["e1", "e2", "e3", "e4", "e5"], &[]).await;
@@ -2213,7 +2212,7 @@ mod tests {
         let findings = JmapBackend::new(base_url, "u".into(), "p".into())
             .has_attachments("m1", &ids)
             .await
-            .expect("Befunde");
+            .expect("findings");
         assert_eq!(findings, [("a".to_owned(), true), ("b".to_owned(), false)]);
         let (method, request) = transcript.lock().unwrap()[0].clone();
         assert_eq!(method, "Email/get");
@@ -2221,9 +2220,9 @@ mod tests {
         assert_eq!(request["ids"], json!(["a", "b", "c"]));
     }
 
-    /// Ein Server mit Push-Strom: `/.well-known/jmap` nennt eine
-    /// `eventSourceUrl`, und was der Test in den Kanal legt, geht wörtlich in
-    /// den offenen Strom. Fällt der Kanal, legt der Server auf.
+    /// A server with a push stream: `/.well-known/jmap` names an
+    /// `eventSourceUrl`, and whatever the test puts into the channel goes
+    /// verbatim into the open stream. If the channel drops, the server hangs up.
     async fn fake_push_server() -> (
         String,
         tokio::sync::mpsc::UnboundedSender<&'static str>,
@@ -2231,8 +2230,8 @@ mod tests {
     ) {
         let http_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
-            .expect("binden");
-        let base_url = format!("http://{}", http_listener.local_addr().expect("Adresse"));
+            .expect("bind");
+        let base_url = format!("http://{}", http_listener.local_addr().expect("address"));
         let (sender, recipients) = tokio::sync::mpsc::unbounded_channel::<&'static str>();
         let recipients = Arc::new(tokio::sync::Mutex::new(recipients));
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -2303,8 +2302,8 @@ mod tests {
         let mut notifier = backend
             .notifier("egal")
             .await
-            .expect("Klingel")
-            .expect("Server kann Push");
+            .expect("notifier")
+            .expect("server supports push");
 
         stream
             .send("event: ping\ndata: {\"interval\":30}\n\n")
@@ -2312,11 +2311,11 @@ mod tests {
         let notice = notifier
             .wait(std::time::Duration::from_millis(300))
             .await
-            .expect("warten");
-        assert_eq!(notice, Notice::Quiet, "ein Ping ist keine Änderung");
+            .expect("wait");
+        assert_eq!(notice, Notice::Quiet, "a ping is not a change");
 
-        // Zwei Änderungen in einem Stück, eine davon mit CRLF: läutet
-        // einmal, nicht zweimal.
+        // Two changes in one chunk, one of them with CRLF: rings
+        // once, not twice.
         stream
             .send(
                 "event: state\ndata: {\"@type\":\"StateChange\",\"changed\":{\"konto1\":{\"Email\":\"s2\"}}}\n\n\
@@ -2327,14 +2326,14 @@ mod tests {
         let notice = notifier
             .wait(std::time::Duration::from_secs(5))
             .await
-            .expect("warten");
+            .expect("wait");
         assert_eq!(notice, Notice::Changed);
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
         let notice = notifier
             .wait(std::time::Duration::from_millis(200))
             .await
-            .expect("warten");
-        assert_eq!(notice, Notice::Quiet, "beide Änderungen in einem Läuten");
+            .expect("wait");
+        assert_eq!(notice, Notice::Quiet, "both changes in one ring");
 
         let events = requests
             .lock()
@@ -2342,7 +2341,7 @@ mod tests {
             .iter()
             .find(|z| z.contains("/ereignisse"))
             .cloned()
-            .expect("Push-Strom angefragt");
+            .expect("push stream requested");
         assert!(
             events.contains("types=Email,Mailbox&closeafter=no&ping=30"),
             "{events}"
@@ -2358,7 +2357,7 @@ mod tests {
         let error = notifier
             .wait(std::time::Duration::from_secs(5))
             .await
-            .expect_err("Ende des Stroms");
+            .expect_err("end of stream");
         assert!(matches!(error, ProtocolError::Unreachable(_)), "{error:?}");
     }
 
@@ -2366,12 +2365,6 @@ mod tests {
     async fn no_event_source_no_notifier() {
         let (base_url, _) = fake_server(Arc::new(|_, _| json!({}))).await;
         let backend = JmapBackend::new(base_url, "u".into(), "p".into());
-        assert!(
-            backend
-                .notifier("egal")
-                .await
-                .expect("kein Fehler")
-                .is_none()
-        );
+        assert!(backend.notifier("egal").await.expect("no error").is_none());
     }
 }

@@ -1,23 +1,23 @@
-//! `nach_message_id` gegen einen echten IMAP-Server im eigenen Container:
+//! `find_by_message_id` against a real IMAP server in its own container:
 //! Stalwart, GreenMail, Dovecot.
 //!
-//! Ein Treffer muss genau die gesuchte Nachricht sein: `HEADER` sucht
-//! einen Teil, also träfe sonst auch eine, deren Kennung die gesuchte nur
-//! enthält. Dann löschte das Aufräumen eines Entwurfs eine fremde Nachricht.
+//! A hit must be exactly the wanted message: `HEADER` matches a substring,
+//! so otherwise it would also hit one whose ID merely contains the wanted
+//! one. Cleaning up a draft would then delete someone else's message.
 //!
-//! Stalwart durchsucht die Kopfzeile Message-ID nicht (#1964): `UID SEARCH
-//! HEADER Message-ID …` ist dort immer leer, in jeder Schreibweise und auch
-//! Minuten nach dem Ablegen. Ohne eigenen Vergleich ist dieser Test gegen
-//! Stalwart rot, gegen GreenMail und Dovecot grün.
+//! Stalwart does not search the Message-ID header (#1964): `UID SEARCH
+//! HEADER Message-ID …` is always empty there, in any spelling and even
+//! minutes after appending. Without our own comparison this test is red
+//! against Stalwart, green against GreenMail and Dovecot.
 //!
-//! Er legt Nachrichten im Eingang ab und löscht sie danach wieder. Also nur
-//! gegen ein Postfach, das niemand sonst benutzt.
+//! It appends messages to the inbox and deletes them afterwards. So only
+//! run it against a mailbox nobody else uses.
 //!
 //! ```sh
-//! # Stalwart: Einrichtung wie in nanohive-mail/scripts/against-stalwart.sh
-//! RUSTYMAIL_SUCHE_HOST=127.0.0.1 RUSTYMAIL_SUCHE_PORT=<993 des Containers> \
+//! # Stalwart: set up as in nanohive-mail/scripts/against-stalwart.sh
+//! RUSTYMAIL_SUCHE_HOST=127.0.0.1 RUSTYMAIL_SUCHE_PORT=<the container's 993> \
 //! RUSTYMAIL_SUCHE_BENUTZER=probe RUSTYMAIL_SUCHE_GEHEIMNIS=… \
-//!   cargo test -p mail-proto --features test-support --test message_id_gegen_server \
+//!   cargo test -p mail-proto --features test-support --test message_id_against_server \
 //!   -- --ignored --nocapture
 //! ```
 #![cfg(feature = "test-support")]
@@ -26,11 +26,11 @@ use mail_proto::imap::ImapBackend;
 use mail_proto::{AccountBackend, AuthMethod, Lookup, ServerAccess, TlsMode};
 
 fn env_var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} setzen — siehe Kopf dieser Datei"))
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name} — see the head of this file"))
 }
 
 fn backend() -> ImapBackend {
-    // Ungeprüftes Zertifikat: Jeder Container stellt sich sein eigenes aus.
+    // Unverified certificate: every container issues its own.
     ImapBackend::new_unverified(ServerAccess {
         host: env_var("RUSTYMAIL_SUCHE_HOST"),
         port: env_var("RUSTYMAIL_SUCHE_PORT").parse().expect("Port"),
@@ -56,16 +56,16 @@ fn message(message_id: &str, subject: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
-#[ignore = "braucht einen IMAP-Server im eigenen Container"]
+#[ignore = "needs an IMAP server in its own container"]
 async fn a_just_appended_message_is_found_by_its_message_id() {
     let backend = backend();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .expect("Uhr")
+        .expect("clock")
         .as_nanos();
     let wanted = format!("nanohive-suche-{unique}@rustymail");
-    // Eine Nachbarin, deren Kennung die gesuchte enthält. `HEADER` sucht
-    // einen Teil und findet beide; ein Treffer ist trotzdem nur die eine.
+    // A neighbour whose ID contains the wanted one. `HEADER` matches a
+    // substring and finds both; still only the one is a hit.
     let neighbour = format!("x{wanted}");
     for (message_id, subject) in [(&wanted, "Gesucht"), (&neighbour, "Nachbarin")] {
         backend
@@ -76,61 +76,61 @@ async fn a_just_appended_message_is_found_by_its_message_id() {
                 &[],
             )
             .await
-            .expect("ablegen");
+            .expect("append");
     }
 
     let hits = backend
         .find_by_message_id("INBOX", &wanted)
         .await
-        .expect("suchen")
+        .expect("search")
         .locations();
     let never_there = backend
         .find_by_message_id("INBOX", &format!("nie-abgelegt-{unique}@rustymail"))
         .await
-        .expect("suchen");
+        .expect("search");
     let neighbour_hits = backend
         .find_by_message_id("INBOX", &neighbour)
         .await
-        .expect("suchen")
+        .expect("search")
         .locations();
 
-    // Erst aufräumen, dann urteilen: Ein roter Lauf soll nichts liegen lassen.
+    // Clean up first, then judge: a red run should leave nothing behind.
     for location in hits.iter().chain(&neighbour_hits) {
         backend
             .delete_permanently("INBOX", location)
             .await
-            .expect("aufräumen");
+            .expect("clean up");
     }
 
-    println!("gesucht: {hits:?}, Nachbarin: {neighbour_hits:?}, nie da: {never_there:?}");
-    assert_eq!(hits.len(), 1, "die eben abgelegte Nachricht: {hits:?}");
-    assert_eq!(neighbour_hits.len(), 1, "die Nachbarin: {neighbour_hits:?}");
+    println!("wanted: {hits:?}, neighbour: {neighbour_hits:?}, never there: {never_there:?}");
+    assert_eq!(hits.len(), 1, "the message just appended: {hits:?}");
+    assert_eq!(neighbour_hits.len(), 1, "the neighbour: {neighbour_hits:?}");
     assert_ne!(hits[0].id, neighbour_hits[0].id);
-    // Ein kleiner Ordner ist ganz durchgesehen: Das Nein ist sicher.
+    // A small folder is scanned completely: the no is certain.
     assert_eq!(never_there, Lookup::Absent);
 }
 
-/// Was die eigene Durchsicht kostet. Auf Stalwart trifft jeder neue Entwurf
-/// diesen Weg. Die Ordner in `RUSTYMAIL_SUCHE_ORDNER` (durch Komma getrennt)
-/// müssen schon gefüllt sein, je Nachricht mit
-/// `Message-ID: <fuellung-{ordner}-{nummer}@rustymail>`, Nummern ab 0.
+/// What our own scan costs. On Stalwart every new draft takes this path.
+/// The folders in `RUSTYMAIL_SUCHE_ORDNER` (comma-separated) must already be
+/// filled, each message with
+/// `Message-ID: <fuellung-{folder}-{number}@rustymail>`, numbers from 0.
 #[tokio::test]
-#[ignore = "braucht einen gefüllten IMAP-Server im eigenen Container"]
+#[ignore = "needs a filled IMAP server in its own container"]
 async fn measure_scan() {
     let backend = backend();
-    // Die Anmeldung soll nicht mitgemessen werden.
-    backend.folders().await.expect("anmelden");
+    // The login should not be part of the measurement.
+    backend.folders().await.expect("log in");
     for folders in env_var("RUSTYMAIL_SUCHE_ORDNER").split(',') {
         let count = backend
             .headers(folders, None, 1)
             .await
-            .expect("Ordner")
+            .expect("folder")
             .headers
             .len();
-        assert_eq!(count, 1, "{folders} ist leer");
+        assert_eq!(count, 1, "{folders} is empty");
         for (what, message_id) in [
-            ("fehlt", "gibt-es-nicht@rustymail".to_owned()),
-            ("neueste", newest(&backend, folders).await),
+            ("missing", "gibt-es-nicht@rustymail".to_owned()),
+            ("newest", newest(&backend, folders).await),
         ] {
             let mut times = Vec::new();
             let mut lookup = None;
@@ -140,7 +140,7 @@ async fn measure_scan() {
                     backend
                         .find_by_message_id(folders, &message_id)
                         .await
-                        .expect("suchen"),
+                        .expect("search"),
                 );
                 times.push(start.elapsed().as_millis());
             }
@@ -153,10 +153,10 @@ async fn newest(backend: &ImapBackend, folders: &str) -> String {
     backend
         .headers(folders, None, 1)
         .await
-        .expect("Ordner")
+        .expect("folder")
         .headers
         .into_iter()
         .next()
         .and_then(|header| header.message_id)
-        .expect("Message-ID der neuesten")
+        .expect("Message-ID of the newest")
 }

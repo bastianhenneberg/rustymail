@@ -1,16 +1,16 @@
-//! IMAP über `async-imap`.
+//! IMAP via `async-imap`.
 //!
-//! Was hier bewusst NICHT passiert:
+//! What deliberately does NOT happen here:
 //!
-//! - **Kein Klartext.** STARTTLS (143 beim Lesen, 587 beim Senden) gibt es,
-//!   aber ohne Rückfall: Bietet der Server den Aufstieg nicht an, ist das ein
-//!   Fehler, und es geht weder Benutzername noch Passwort über die Leitung.
-//!   Ein Klartext-Modus existiert gar nicht — auch nicht für „nur lokal",
-//!   weil genau der Schalter später in der Oberfläche landet und dann jemand
-//!   anhakt.
-//! - **Kein `\Seen` durch Lesen.** Geholt wird mit `EXAMINE` und
-//!   `BODY.PEEK[…]`. Ein Client, der beim Vorschauen ungelesen auf gelesen
-//!   dreht, verliert Post im Alltag — und das merkt niemand sofort.
+//! - **No plaintext.** STARTTLS (143 for reading, 587 for sending) exists,
+//!   but without fallback: if the server does not offer the upgrade, that is an
+//!   error, and neither username nor password goes over the wire.
+//!   A plaintext mode does not exist at all — not even for "local only",
+//!   because exactly that switch later ends up in the UI and then someone
+//!   ticks it.
+//! - **No `\Seen` from reading.** Fetching uses `EXAMINE` and
+//!   `BODY.PEEK[…]`. A client that flips unread to seen while previewing
+//!   loses mail in everyday use — and nobody notices right away.
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,25 +40,25 @@ type GuardedStream = LivenessGuard<Compat<tokio_rustls::client::TlsStream<TcpStr
 type ServerSession = Session<GuardedStream>;
 type Outbox = mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>;
 
-/// Der Strom unter der IMAP-Sitzung — mit einem Auge darauf, ob er noch lebt.
+/// The stream under the IMAP session — with an eye on whether it is still alive.
 ///
-/// async-imap liest jede Antwort bis zur getaggten Schlusszeile. Legt der
-/// Server vorher auf, endet der Strom **still**: LIST liefert eine leere
-/// Liste, EXAMINE einen Ordner ohne UIDVALIDITY, NOOP ein Ok. Nichts davon
-/// ist ein Fehler, und doch ist alles falsch — „keine Ordner", „Gesendet
-/// nicht gefunden", und für den Abgleich „alle bekannten Mails gelöscht".
-/// Gefunden am 14.12.2026: GreenMail schliesst eine wiederverwendete
-/// Sitzung nach ein, zwei Minuten Leerlauf.
+/// async-imap reads every response up to the tagged completion line. If the
+/// server hangs up before that, the stream ends **silently**: LIST returns an empty
+/// list, EXAMINE a folder without UIDVALIDITY, NOOP an Ok. None of that
+/// is an error, and yet everything is wrong — "no folders", "Sent
+/// not found", and for the sync "all known mails deleted".
+/// Found on 14.12.2026: GreenMail closes a reused
+/// session after one or two minutes of idling.
 ///
-/// Die Wache merkt sich, wenn ein Lesen das Ende (0 Byte) oder einen Fehler
-/// liefert. `mit_sitzung` macht daraus einen Verbindungsfehler, auch wenn
-/// async-imap ein Ok meldet.
+/// The guard remembers when a read returns the end (0 bytes) or an error.
+/// `with_session` turns that into a connection error, even if
+/// async-imap reports Ok.
 #[derive(Debug)]
 struct LivenessGuard<S> {
     inner: S,
     closed: bool,
-    /// Nur für Tests: tut so, als hätte der Server aufgelegt — Lesen liefert
-    /// das Ende, Schreiben verschwindet. Genau das stille Ende von oben.
+    /// Tests only: pretends the server hung up — reading returns
+    /// the end, writes vanish. Exactly the silent end described above.
     #[cfg(feature = "test-support")]
     dropped: bool,
 }
@@ -141,10 +141,10 @@ impl<S: futures::io::AsyncWrite + Unpin> futures::io::AsyncWrite for LivenessGua
     }
 }
 
-/// Ob ein Befehl nach einem Verbindungsfehler noch einmal geschickt werden
-/// darf. Lesen ja — doppelt gelesen schadet nicht. Einlegen und Verschieben
-/// nein: Ob der Server sie vor dem Abbruch ausgeführt hat, weiss niemand,
-/// und doppelt ausgeführt liegt die Mail zweimal da oder im falschen Ordner.
+/// Whether a command may be sent again after a connection error. Reading
+/// yes — reading twice does no harm. Appending and moving no: whether the
+/// server executed them before the break, nobody knows, and executed twice
+/// the mail lies there twice or in the wrong folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RetryPolicy {
     Retry,
@@ -156,13 +156,13 @@ enum Step<T> {
     Again,
 }
 
-/// Führt einen Block auf der gemerkten Sitzung aus; Regeln in
-/// `ImapBackend::nach_befehl`.
+/// Runs a block on the kept session; rules in
+/// `ImapBackend::after_command`.
 ///
-/// Ein Makro und keine Funktion mit Closure: Eine async-Closure, die eine
-/// `&mut Sitzung` leiht, ist für `async_trait` nicht nachweislich `Send`
-/// („higher-ranked lifetime error"). Als Block im aufrufenden `async fn`
-/// gibt es diese Frage nicht. `return` im Block verlässt nur den Block.
+/// A macro and not a function with a closure: an async closure that borrows
+/// a `&mut ServerSession` is not provably `Send` for `async_trait`
+/// ("higher-ranked lifetime error"). As a block in the calling `async fn`
+/// that question does not arise. `return` in the block only leaves the block.
 macro_rules! with_session {
     ($backend:expr, $retry_policy:expr, |$session:ident| $work:block) => {{
         let backend = $backend;
@@ -172,13 +172,13 @@ macro_rules! with_session {
             if locked.is_none() {
                 *locked = Some(backend.log_in().await?);
             }
-            // Für die Dauer des Befehls herausgenommen. Lässt der Aufrufer
-            // den Future fallen (Frist, Abbruch), geht die Sitzung mit ihrer
-            // halb gelesenen Antwort verloren, statt gemerkt zu bleiben. Sonst
-            // liest der nächste Befehl den Rest des abgebrochenen als seine
-            // Antwort: APPEND scheiterte daran mit „could not append mail to
-            // mailbox“, auf GreenMail, Dovecot und Stalwart (Bug #1963).
-            let mut held = locked.take().expect("eben gesetzt");
+            // Taken out for the duration of the command. If the caller drops
+            // the future (deadline, cancellation), the session with its
+            // half-read response is lost instead of staying kept. Otherwise
+            // the next command reads the rest of the cancelled one as its
+            // response: APPEND failed on that with "could not append mail to
+            // mailbox", on GreenMail, Dovecot and Stalwart (Bug #1963).
+            let mut held = locked.take().expect("just set");
             let result = {
                 let $session: &mut ServerSession = &mut held;
                 async $work.await
@@ -192,41 +192,41 @@ macro_rules! with_session {
     }};
 }
 
-/// Die Kopfzeilen, die für eine Gesprächsliste gebraucht werden — und nur
-/// die. Eine Liste, die `BODY[]` holt, zieht für 50 Zeilen ein paar Megabyte
-/// über eine Mobilverbindung.
+/// The header fields a conversation list needs — and only those.
+/// A list that fetches `BODY[]` pulls a few megabytes for 50 rows
+/// over a mobile connection.
 const HEADER_FIELDS: &str =
     "BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]";
 
 pub struct ImapBackend {
     access: ServerAccess,
-    /// Bei XOAUTH2: woher das Token kommt. Ohne Quelle gilt das feste
-    /// Geheimnis aus dem `Zugang`.
+    /// With XOAUTH2: where the token comes from. Without a source the fixed
+    /// secret from the `ServerAccess` applies.
     token_source: Option<std::sync::Arc<dyn TokenSource>>,
     trust: Trust,
-    /// Eine Verbindung, wiederverwendet. IMAP-Anmeldungen sind teuer, und
-    /// manche Anbieter zählen gleichzeitige Verbindungen scharf mit
-    /// (Gmail: 15, dann „Too many simultaneous connections").
+    /// One connection, reused. IMAP logins are expensive, and
+    /// some providers count simultaneous connections strictly
+    /// (Gmail: 15, then "Too many simultaneous connections").
     session: Mutex<Option<ServerSession>>,
-    /// Wann die Verbindung zuletzt benutzt wurde. Server schliessen stille
-    /// Verbindungen (RFC 9051 erlaubt das nach 30 Minuten, manche früher),
-    /// und das merkt man erst am nächsten Befehl — als Fehler.
+    /// When the connection was last used. Servers close idle
+    /// connections (RFC 9051 allows that after 30 minutes, some do it earlier),
+    /// and one only notices at the next command — as an error.
     last_used: std::sync::Mutex<std::time::Instant>,
     backfill_timeout: std::time::Duration,
 }
 
-/// So lange darf ein Versuch dauern, Älteres nachzuholen. Davor sitzt jemand
-/// und sieht die Ladezeile; verstummt der Server mitten in der Antwort,
-/// drehte sie sich sonst für immer. 200 Kopfzeilen sind rund 90 KB.
+/// How long one attempt to backfill older mail may take. Someone sits in front
+/// of it watching the loading row; if the server falls silent mid-response,
+/// it would otherwise spin forever. 200 headers are about 90 KB.
 const BACKFILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// So oft meldet sich `mit_anhang` nach einer unlesbaren Antwort neu an. Der
-/// Rest bleibt offen bis zum nächsten Abgleich.
+/// How often `has_attachments` logs in again after an unreadable response. The
+/// rest stays open until the next sync.
 const MAX_ABORTS: usize = 5;
 
-/// Nach so langer Stille wird die Verbindung vor dem nächsten Befehl mit
-/// NOOP geprüft. Kürzer kostet bei jedem Klick eine Rundreise, länger lässt
-/// mehr Verbindungen unbemerkt sterben.
+/// After this much silence the connection is checked with NOOP before the next
+/// command. Shorter costs a round trip on every click, longer lets
+/// more connections die unnoticed.
 const CHECK_AFTER_IDLE: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl ImapBackend {
@@ -241,8 +241,8 @@ impl ImapBackend {
         }
     }
 
-    /// Nur für Tests gegen einen lokalen Testserver mit selbst ausgestelltem
-    /// Zertifikat.
+    /// Tests only, against a local test server with a self-signed
+    /// certificate.
     #[cfg(feature = "test-support")]
     pub fn new_unverified(access: ServerAccess) -> Self {
         Self {
@@ -255,11 +255,11 @@ impl ImapBackend {
         }
     }
 
-    /// Nur für Tests: als wäre die Verbindung lange nicht benutzt worden.
+    /// Tests only: as if the connection had not been used for a long time.
     #[cfg(feature = "test-support")]
     pub fn pretend_long_idle(&self) {
         let now = std::time::Instant::now();
-        *self.last_used.lock().expect("Sperre") = now - 2 * CHECK_AFTER_IDLE;
+        *self.last_used.lock().expect("lock") = now - 2 * CHECK_AFTER_IDLE;
     }
 
     #[cfg(feature = "test-support")]
@@ -268,14 +268,14 @@ impl ImapBackend {
         self
     }
 
-    /// Holt das Zugriffstoken vor jeder Anmeldung hier, statt das feste
-    /// Geheimnis aus dem `Zugang` zu nehmen.
+    /// Fetches the access token here before every login, instead of taking the
+    /// fixed secret from the `ServerAccess`.
     pub fn with_token_source(mut self, token_source: std::sync::Arc<dyn TokenSource>) -> Self {
         self.token_source = Some(token_source);
         self
     }
 
-    /// Passwort oder Token für die nächste Anmeldung.
+    /// Password or token for the next login.
     async fn secret(&self) -> Result<String> {
         match &self.token_source {
             Some(token_source) => token_source.token().await,
@@ -283,10 +283,10 @@ impl ImapBackend {
         }
     }
 
-    /// Nach einer gescheiterten Anmeldung: ein Geheimnis, mit dem EIN
-    /// weiterer Versuch lohnt — oder der Fehler, wenn keiner lohnt. Ein
-    /// Anbieter darf ein Token vor seinem Ablauf ungültig machen; ein
-    /// Passwort wird dagegen beim zweiten Mal nicht richtiger.
+    /// After a failed login: a secret worth ONE more attempt — or the
+    /// error, if none is worth it. A provider may invalidate a token
+    /// before it expires; a password, on the other hand, does not become
+    /// more correct the second time.
     async fn fetch_second_secret(
         &self,
         first_secret: &str,
@@ -321,23 +321,23 @@ impl ImapBackend {
                     self.access.host, self.access.port
                 ))
             })?;
-        // Ohne NODELAY hält der Kernel kleine Schreibvorgänge zurück, bis
-        // das ACK der vorigen kommt — und der Server verzögert sein ACK um
-        // bis zu 40 ms. IMAP ist Frage-Antwort mit kleinen Paketen; gemessen
-        // gegen GreenMail (14.12.2026) kostete das ~40 ms je Befehl, ein
-        // Abgleich mit Flaggenabruf fiel von 170 auf 88 ms. Scheitert das
-        // Setzen, geht es langsamer, aber richtig weiter.
+        // Without NODELAY the kernel holds back small writes until the ACK
+        // of the previous one arrives — and the server delays its ACK by
+        // up to 40 ms. IMAP is question-and-answer with small packets; measured
+        // against GreenMail (14.12.2026) that cost ~40 ms per command, a
+        // sync with flag fetch dropped from 170 to 88 ms. If setting it fails,
+        // things go on slower, but correctly.
         if let Err(error) = tcp.set_nodelay(true) {
-            tracing::debug!(%error, "TCP_NODELAY nicht gesetzt");
+            tracing::debug!(%error, "TCP_NODELAY not set");
         }
 
         let name = ServerName::try_from(self.access.host.clone()).map_err(|_| {
             ProtocolError::Unreachable(format!("„{}“ ist kein Hostname", self.access.host))
         })?;
 
-        // Bei STARTTLS spricht die Leitung erst Klartext: Begrüssung,
-        // CAPABILITY, STARTTLS — sonst nichts. Die Begrüssung ist danach
-        // gelesen; über TLS kommt keine zweite.
+        // With STARTTLS the wire speaks plaintext first: greeting,
+        // CAPABILITY, STARTTLS — nothing else. The greeting has been read
+        // after that; no second one comes over TLS.
         let starttls = self.access.tls_mode == TlsMode::Starttls;
         if starttls {
             negotiate_starttls(&mut tcp, &self.access.host, self.access.port).await?;
@@ -354,11 +354,11 @@ impl ImapBackend {
 
         let mut client = async_imap::Client::new(LivenessGuard::new(tls.compat()));
 
-        // Die Begrüssung gehört VOR die Anmeldung gelesen. Sonst hält
-        // `authenticate` sie für den Anfang der Antwort und überliest danach
-        // jede Aufforderung des Servers — und weil Gmail ein abgelaufenes
-        // Token mit einer Aufforderung ablehnt, warteten beide Seiten ewig
-        // aufeinander (gefunden am 14.12.2026).
+        // The greeting must be read BEFORE the login. Otherwise
+        // `authenticate` takes it for the start of the response and then skips
+        // every continuation request of the server — and because Gmail rejects
+        // an expired token with a continuation request, both sides waited for
+        // each other forever (found on 14.12.2026).
         if !starttls
             && client
                 .read_response()
@@ -369,10 +369,10 @@ impl ImapBackend {
             return Err(connection_lost());
         }
 
-        // Der Fehler kommt jeweils als Tupel zurück, mit dem Klienten darin,
-        // damit man es erneut versuchen könnte. Den brauchen wir nicht: Ein
-        // abgelehntes Passwort wird beim zweiten Versuch nicht richtig, und
-        // ein abgelaufenes Token muss erneuert und nicht wiederholt werden.
+        // The error comes back as a tuple each time, with the client in it,
+        // so that one could try again. We do not need it: a rejected
+        // password does not become correct on the second attempt, and
+        // an expired token must be renewed, not retried.
         let session = match self.access.auth_method {
             AuthMethod::Password => client
                 .login(&self.access.username, secret)
@@ -384,14 +384,14 @@ impl ImapBackend {
                 match client.authenticate(mechanism, login).await {
                     Ok(session) => session,
                     Err((error, _client)) => {
-                        // Eine abgerissene Leitung ist keine Ablehnung — sonst
-                        // hiesse ein Netzaussetzer „neu anmelden".
+                        // A broken line is not a rejection — otherwise
+                        // a network dropout would mean "log in again".
                         let converted = convert_error(error);
                         if matches!(converted, ProtocolError::Unreachable(_)) {
                             return Err(converted);
                         }
-                        // Gmail und Outlook antworten bei abgelaufenem Token
-                        // mit derselben Ablehnung wie bei falschem.
+                        // Gmail and Outlook answer an expired token
+                        // with the same rejection as a wrong one.
                         let reason = match converted {
                             ProtocolError::Unexpected(reason) => reason,
                             other_value => other_value.to_string(),
@@ -404,35 +404,35 @@ impl ImapBackend {
             }
         };
 
-        tracing::debug!(host = %self.access.host, "IMAP angemeldet");
+        tracing::debug!(host = %self.access.host, "IMAP logged in");
         Ok(session)
     }
 
     async fn session(&self) -> Result<MutexGuard<'_, Option<ServerSession>>> {
         let mut locked = self.session.lock().await;
 
-        // Lange still gewesen? Dann erst fragen, ob die Verbindung noch
-        // steht. Antwortet sie nicht, neu anmelden statt mit einem Fehler
-        // zurückzukommen, den der Benutzer nicht verursacht hat.
+        // Silent for a long time? Then first ask whether the connection is
+        // still up. If it does not answer, log in again instead of coming
+        // back with an error the user did not cause.
         let idle_long = self
             .last_used
             .lock()
             .map(|last_used| last_used.elapsed() > CHECK_AFTER_IDLE)
             .unwrap_or(true);
         if idle_long {
-            // Herausgenommen: Bricht jemand das Warten ab, ist die Sitzung mit
-            // der offenen Antwort weg statt für den nächsten Befehl da.
+            // Taken out: if someone cancels the wait, the session with the
+            // open response is gone instead of being there for the next command.
             if let Some(mut session) = locked.take() {
-                // Auf eine halb offene Verbindung (Netzwechsel, abgelaufenes
-                // NAT) kommt nie eine Antwort, auch kein Fehler.
+                // A half-open connection (network change, expired NAT)
+                // never answers, not even with an error.
                 let response =
                     tokio::time::timeout(self.backfill_timeout / 3, session.noop()).await;
-                // `noop()` meldet Ok, auch wenn der Server längst aufgelegt
-                // hat (siehe `Wache`). Erst die Wache weiss es.
+                // `noop()` reports Ok even if the server hung up long ago
+                // (see `LivenessGuard`). Only the guard knows.
                 if matches!(response, Ok(Ok(_))) && !session.get_ref().closed {
                     *locked = Some(session);
                 } else {
-                    tracing::debug!(host = %self.access.host, "IMAP-Verbindung war weg, neu anmelden");
+                    tracing::debug!(host = %self.access.host, "IMAP connection was gone, logging in again");
                 }
             }
         }
@@ -446,17 +446,17 @@ impl ImapBackend {
         Ok(locked)
     }
 
-    /// Entscheidet nach einem Befehl, was mit der Sitzung geschieht — der
-    /// Kern von `mit_sitzung!`.
+    /// Decides after a command what happens to the session — the
+    /// core of `with_session!`.
     ///
-    /// Ohne das bleibt eine tote Sitzung gemerkt, und jeder weitere Befehl
-    /// scheitert an ihr („Broken pipe"), bis die App neu startet. Hat die
-    /// Wache das Ende des Stroms gesehen, ist das Ergebnis ein Fehler, auch
-    /// wenn async-imap Ok sagt: Die Antwort ist dann unvollständig.
+    /// Without this a dead session stays kept, and every further command
+    /// fails on it ("Broken pipe") until the app restarts. If the
+    /// guard has seen the end of the stream, the result is an error, even
+    /// if async-imap says Ok: the response is incomplete then.
     ///
-    /// `Weiter::Nochmal` heisst: Verbindungsfehler bei einem wiederholbaren
-    /// Befehl im ersten Versuch — einmal mit frischer Anmeldung wiederholen.
-    /// Der Benutzer hat den Abbruch nicht verursacht und soll ihn nicht sehen.
+    /// `Step::Again` means: connection error on a retryable command in the
+    /// first attempt — retry once with a fresh login.
+    /// The user did not cause the break and should not see it.
     fn after_command<T>(
         &self,
         locked: &mut Option<ServerSession>,
@@ -477,14 +477,14 @@ impl ImapBackend {
         match result {
             Ok(value) => Step::Finished(Ok(value)),
             Err(error) => {
-                // Verwerfen, egal welcher Fehler: Auch nach einem NO kann
-                // ein halb gelesener Strom im Puffer stehen. Eine Anmeldung
-                // mehr ist billiger als ein Befehl, der die Antwort des
-                // vorigen liest.
+                // Discard, whatever the error: even after a NO a half-read
+                // stream can sit in the buffer. One more login
+                // is cheaper than a command that reads the response of the
+                // previous one.
                 *locked = None;
                 let is_connection_error = matches!(error, ProtocolError::Unreachable(_));
                 if is_connection_error && first_attempt && retry_policy == RetryPolicy::Retry {
-                    tracing::debug!(host = %self.access.host, %error, "IMAP neu anmelden und wiederholen");
+                    tracing::debug!(host = %self.access.host, %error, "IMAP: logging in again and retrying");
                     Step::Again
                 } else {
                     Step::Finished(Err(error))
@@ -493,8 +493,8 @@ impl ImapBackend {
         }
     }
 
-    /// Nur für Tests: lässt die gemerkte Sitzung so sterben, wie GreenMail
-    /// sie nach Leerlauf sterben lässt — still.
+    /// Tests only: lets the kept session die the way GreenMail
+    /// lets it die after idling — silently.
     #[cfg(feature = "test-support")]
     pub async fn drop_session(&self) {
         if let Some(session) = self.session.lock().await.as_mut() {
@@ -502,7 +502,7 @@ impl ImapBackend {
         }
     }
 
-    /// Eine angemeldete SMTP-Verbindung zum Postausgang.
+    /// A logged-in SMTP connection to the outgoing server.
     async fn outbox(&self) -> Result<Outbox> {
         let secret = self.secret().await?;
         match self.outbox_with(&secret).await {
@@ -521,8 +521,8 @@ impl ImapBackend {
             ));
         };
 
-        // `new` prüft den Hostnamen und gibt deshalb ein Result zurück —
-        // der Fehler ist eine Zeichenkette, keine Fehlerart.
+        // `new` checks the hostname and therefore returns a Result —
+        // the error is a string, not an error type.
         let login = match self.access.auth_method {
             AuthMethod::Password => mail_send::Credentials::Plain {
                 username: self.access.username.clone(),
@@ -549,13 +549,13 @@ impl ImapBackend {
         builder.connect().await.map_err(convert_smtp_error)
     }
 
-    /// Alle UIDs eines Ordners, absteigend.
+    /// All UIDs of a folder, descending.
     ///
-    /// Ja, das holt bei 40.000 Nachrichten 40.000 Zahlen. IMAP kann kein
-    /// „die neuesten 50" — es gibt kein LIMIT, und Sequenznummern verschieben
-    /// sich, sobald jemand etwas löscht. Sobald der Abgleich (#9864) die UIDs
-    /// lokal führt, fragt diese Stelle den Server gar nicht mehr; bis dahin
-    /// ist eine Zahlenliste das kleinere Übel gegenüber geratenen Fenstern.
+    /// Yes, with 40,000 messages that fetches 40,000 numbers. IMAP cannot do
+    /// "the newest 50" — there is no LIMIT, and sequence numbers shift
+    /// as soon as someone deletes something. Once the sync (#9864) keeps the UIDs
+    /// locally, this place does not ask the server at all any more; until then
+    /// a list of numbers is the lesser evil compared to guessed windows.
     async fn uids_descending(
         session: &mut ServerSession,
         path: &str,
@@ -568,9 +568,9 @@ impl ImapBackend {
     }
 
     #[cfg(feature = "test-support")]
-    /// Entfernt endgültig, was im Ordner als `\Deleted` markiert ist
-    /// (EXPUNGE). Nur für Tests, die „auf einem anderen Gerät gelöscht"
-    /// nachstellen — die App selbst verschiebt in den Papierkorb.
+    /// Permanently removes what is marked `\Deleted` in the folder
+    /// (EXPUNGE). Tests only, which reproduce "deleted on another device"
+    /// — the app itself moves to the trash.
     pub async fn sweep(&self, path: &str) -> Result<()> {
         with_session!(self, RetryPolicy::NoRetry, |session| {
             session.select(path).await.map_err(convert_error)?;
@@ -586,9 +586,9 @@ impl ImapBackend {
 
 #[cfg(feature = "test-support")]
 impl ImapBackend {
-    /// Legt einen Ordner an (CREATE); gibt es ihn schon, ist das kein
-    /// Fehler. Nur für Tests, die „auf einem anderen Gerät verschoben"
-    /// nachstellen und dafür ein Ziel brauchen.
+    /// Creates a folder (CREATE); if it already exists, that is not an
+    /// error. Tests only, which reproduce "moved on another device"
+    /// and need a destination for it.
     pub async fn create_folder(&self, path: &str) -> Result<()> {
         with_session!(self, RetryPolicy::Retry, |session| {
             match session.create(path).await {
@@ -600,57 +600,57 @@ impl ImapBackend {
 }
 
 impl ImapBackend {
-    /// Wie `Kontobackend::klingel`, aber mit dem eigenen Typ — für Tests,
-    /// die die Verbindung der Klingel kappen wollen.
+    /// Like `AccountBackend::notifier`, but with the own type — for tests
+    /// that want to cut the notifier's connection.
     pub async fn imap_notifier(&self, path: &str) -> Result<Option<ImapNotifier>> {
-        // Eigene Anmeldung, NICHT die gemerkte Sitzung: Während des IDLE
-        // nimmt die Verbindung keinen anderen Befehl an.
+        // Own login, NOT the kept session: during IDLE the connection
+        // accepts no other command.
         let mut session = self.log_in().await?;
         let capabilities = session.capabilities().await.map_err(convert_error)?;
         if session.get_ref().closed {
             return Err(connection_lost());
         }
         if !capabilities.has_str("IDLE") {
-            tracing::info!(host = %self.access.host, "Server kann kein IDLE — es bleibt der Takt");
+            tracing::info!(host = %self.access.host, "server has no IDLE — polling remains");
             let _ = session.logout().await;
             return Ok(None);
         }
-        // EXAMINE und nicht SELECT: Die Klingel liest nie, und ein
-        // schreibgeschützt geöffneter Ordner kann auch kein `\Recent`
-        // verbrauchen, das ein anderes Gerät noch sehen will.
+        // EXAMINE and not SELECT: the notifier never reads, and a folder
+        // opened read-only cannot consume a `\Recent` either
+        // that another device still wants to see.
         session.examine(path).await.map_err(convert_error)?;
         if session.get_ref().closed {
             return Err(connection_lost());
         }
-        tracing::debug!(host = %self.access.host, %path, "IMAP-Klingel steht");
+        tracing::debug!(host = %self.access.host, %path, "IMAP notifier is up");
         Ok(Some(ImapNotifier {
             session: Some(session),
         }))
     }
 }
 
-/// So lange darf das Beenden eines IDLE (DONE und die getaggte Antwort)
-/// höchstens dauern. Eine Verbindung, die im Schlaf des Rechners gestorben
-/// ist, nimmt DONE klaglos in den Sendepuffer — und die Antwort käme erst,
-/// wenn TCP nach einer Viertelstunde aufgibt.
+/// The longest that ending an IDLE (DONE and the tagged response) may
+/// take. A connection that died while the computer slept
+/// takes DONE into the send buffer without complaint — and the response would only come
+/// when TCP gives up after a quarter of an hour.
 const IDLE_DONE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Die längste Klartextzeile, die vor dem Aufstieg angenommen wird. Die
-/// Begrüssung und CAPABILITY passen weit hinein; was länger ist, ist kein
-/// IMAP-Server, mit dem es sich zu reden lohnt.
+/// The longest plaintext line accepted before the upgrade. The
+/// greeting and CAPABILITY fit easily; anything longer is not an
+/// IMAP server worth talking to.
 const MAX_PLAINTEXT_LINE: usize = 8 * 1024;
 
-/// Der Klartextteil von STARTTLS (RFC 3501 §6.2.1): Begrüssung lesen,
-/// CAPABILITY fragen, STARTTLS verlangen. Danach gehört die Leitung TLS.
+/// The plaintext part of STARTTLS (RFC 3501 §6.2.1): read the greeting,
+/// ask CAPABILITY, request STARTTLS. After that the wire belongs to TLS.
 ///
-/// Gelesen wird **Byte für Byte, ungepuffert**. Ein Puffer könnte Bytes
-/// halten, die ein Angreifer im Klartext hinter das `OK` gehängt hat — und
-/// die würden danach als Antwort des verschlüsselten Servers gelten (die
-/// Lücke, die als „STARTTLS command injection" bekannt ist). So liegt nach
-/// dem `OK` nichts mehr auf unserer Seite.
+/// Reading is **byte by byte, unbuffered**. A buffer could hold bytes
+/// that an attacker appended in plaintext after the `OK` — and
+/// those would then count as the response of the encrypted server (the
+/// hole known as "STARTTLS command injection"). This way nothing is left
+/// on our side after the `OK`.
 ///
-/// Fehlt STARTTLS in CAPABILITY oder lehnt der Server ab: Fehler. Kein
-/// LOGIN, kein Rückfall.
+/// If STARTTLS is missing from CAPABILITY or the server refuses: error. No
+/// LOGIN, no fallback.
 async fn negotiate_starttls(tcp: &mut TcpStream, host: &str, port: u16) -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -671,8 +671,8 @@ async fn negotiate_starttls(tcp: &mut TcpStream, host: &str, port: u16) -> Resul
         }
     }
 
-    /// Schickt einen Befehl und liest bis zu seiner getaggten Antwort.
-    /// Gibt die ungetaggten Zeilen und die Schlusszeile zurück.
+    /// Sends a command and reads up to its tagged response.
+    /// Returns the untagged lines and the completion line.
     async fn command(
         tcp: &mut TcpStream,
         cursor: &str,
@@ -726,16 +726,16 @@ fn connection_lost() -> ProtocolError {
     ProtocolError::Unreachable("der Server hat die Verbindung geschlossen".to_owned())
 }
 
-/// IMAP IDLE auf einer eigenen Verbindung.
+/// IMAP IDLE on a connection of its own.
 pub struct ImapNotifier {
-    /// `None`, nachdem ein `warten` abgebrochen wurde oder gescheitert ist:
-    /// Die Sitzung steckte da im IDLE-Griff und ist mit ihm gegangen.
+    /// `None` after a `wait` was cancelled or failed: the session
+    /// was held by the IDLE handle then and went with it.
     session: Option<ServerSession>,
 }
 
 impl ImapNotifier {
-    /// Nur für Tests: lässt die Verbindung so sterben, wie ein Server sie
-    /// still schliesst.
+    /// Tests only: lets the connection die the way a server
+    /// closes it silently.
     #[cfg(feature = "test-support")]
     pub fn drop_connection(&mut self) {
         if let Some(session) = self.session.as_mut() {
@@ -750,11 +750,11 @@ impl Notifier for ImapNotifier {
         let session = self.session.take().ok_or_else(|| {
             ProtocolError::Unreachable("die Klingel wurde unterbrochen".to_owned())
         })?;
-        // Was der Server zwischen zwei IDLE meldet — während DONE oder bevor
-        // das nächste IDLE sein „+" bekommt —, legt async-imap nicht als
-        // Antwort ab, sondern in `unsolicited_responses`. Wer dort nicht
-        // nachsieht, verliert die zweite von zwei kurz hintereinander
-        // eingelieferten Mails (gefunden am 14.12.2026).
+        // What the server reports between two IDLEs — during DONE or before
+        // the next IDLE gets its "+" — async-imap does not store as a
+        // response but in `unsolicited_responses`. Whoever does not look
+        // there loses the second of two mails delivered in quick
+        // succession (found on 14.12.2026).
         let unsolicited = session.unsolicited_responses.clone();
         if missed(|| unsolicited.try_recv().is_ok()) {
             self.session = Some(session);
@@ -771,13 +771,13 @@ impl Notifier for ImapNotifier {
             return Ok(Notice::Changed);
         }
         let response = {
-            // Den Stopp-Knopf festhalten: Fällt er, endet das Warten sofort
-            // mit „unterbrochen".
+            // Hold on to the stop button: if it is dropped, the wait ends
+            // at once with "interrupted".
             let (wait, _stop) = handle.wait_with_timeout(at_most);
             wait.await
         };
-        // async-imap meldet das Ende des Stroms als „von Hand unterbrochen" —
-        // dieselbe Stille wie bei jedem anderen Befehl. Die Wache weiss es.
+        // async-imap reports the end of the stream as "manually interrupted" —
+        // the same silence as with every other command. The guard knows.
         if handle.as_mut().closed {
             return Err(connection_lost());
         }
@@ -789,9 +789,9 @@ impl Notifier for ImapNotifier {
             }
         };
         let session = finish_idle(handle).await?;
-        // Was bis zum Ende des DONE kam, gehört zu diesem Läuten: Der
-        // Abgleich danach sieht es ohnehin. So läutet das „RECENT“, das
-        // GreenMail dem „EXISTS“ nachschickt, nicht ein zweites Mal.
+        // What came until the end of DONE belongs to this ring: the
+        // sync afterwards sees it anyway. That way the "RECENT" that
+        // GreenMail sends after the "EXISTS" does not ring a second time.
         let arrived_late = missed(|| unsolicited.try_recv().is_ok());
         self.session = Some(session);
         Ok(if arrived_late {
@@ -802,13 +802,13 @@ impl Notifier for ImapNotifier {
     }
 }
 
-/// Leert den Kanal der unaufgeforderten Antworten. `true`, wenn darin etwas
-/// lag — dann hat sich im Ordner etwas getan, das kein IDLE gemeldet hat.
-/// Lieber einmal zu viel abgleichen als eine Mail verlieren.
+/// Drains the channel of unsolicited responses. `true` if something was
+/// in it — then something happened in the folder that no IDLE reported.
+/// Better to sync once too often than to lose a mail.
 ///
-/// Nimmt das Abholen als Funktion: Der Kanal ist ein `async_channel`, und
-/// dafür eine eigene Abhängigkeit zu ziehen, nur um den Typ zu nennen, lohnt
-/// nicht.
+/// Takes the receiving as a function: the channel is an `async_channel`, and
+/// pulling in a dependency of its own just to name the type is not
+/// worth it.
 fn missed(mut drain_one: impl FnMut() -> bool) -> bool {
     let mut got_any = false;
     while drain_one() {
@@ -817,7 +817,7 @@ fn missed(mut drain_one: impl FnMut() -> bool) -> bool {
     got_any
 }
 
-/// DONE senden und auf die getaggte Antwort warten — mit Frist.
+/// Send DONE and wait for the tagged response — with a deadline.
 async fn finish_idle(
     handle: async_imap::extensions::idle::Handle<GuardedStream>,
 ) -> Result<ServerSession> {
@@ -831,11 +831,11 @@ async fn finish_idle(
     Ok(session)
 }
 
-/// Mehr Neues als das holt der Änderungsweg nicht einzeln nach — dann ist
-/// der volle Abgleich (die neuesten 200) ohnehin das Richtige.
+/// The changes path does not fetch more new mail than this one by one — then
+/// the full sync (the newest 200) is the right thing anyway.
 const MAX_NEW: u32 = 200;
 
-/// Der Stand aus der Antwort auf EXAMINE/SELECT.
+/// The sync state from the response to EXAMINE/SELECT.
 fn sync_state_from(mailbox: &async_imap::types::Mailbox) -> SyncState {
     SyncState {
         uidvalidity: mailbox.uid_validity,
@@ -846,11 +846,11 @@ fn sync_state_from(mailbox: &async_imap::types::Mailbox) -> SyncState {
     }
 }
 
-/// Eine UID-Menge in der knappen IMAP-Schreibweise: `3:7,9,12:14`.
+/// A UID set in the compact IMAP notation: `3:7,9,12:14`.
 ///
-/// Die bekannten UIDs eines Ordners liegen fast immer am Stück, und 200
-/// einzelne Zahlen wären eine Befehlszeile von über einem Kilobyte.
-/// Erwartet aufsteigend sortierte UIDs ohne Doppelte.
+/// The known UIDs of a folder are almost always contiguous, and 200
+/// single numbers would be a command line of over a kilobyte.
+/// Expects UIDs sorted ascending without duplicates.
 fn uid_set(uids: &[u32]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut run: Option<(u32, u32)> = None;
@@ -870,11 +870,11 @@ fn uid_set(uids: &[u32]) -> String {
     parts.join(",")
 }
 
-/// Wie `uid_menge`, auf mehrere Befehle verteilt. Ein Ordner, in dem viel
-/// gelöscht wurde, hat kaum zusammenhängende UIDs; mit einigen Tausend
-/// nachgeholten Mails wird die Zeile sonst länger, als ein Server annimmt —
-/// und dann scheitert jeder Abgleich. 8000 Zeichen müssen Server vertragen
-/// (RFC 7162, Abschnitt 4).
+/// Like `uid_set`, spread over several commands. A folder in which a lot
+/// was deleted has hardly any contiguous UIDs; with a few thousand
+/// backfilled mails the line otherwise gets longer than a server accepts —
+/// and then every sync fails. Servers must handle 8000 characters
+/// (RFC 7162, section 4).
 fn uid_sets(uids: &[u32]) -> Vec<String> {
     const MAX_SET_CHARS: usize = 7_500;
     let mut sets: Vec<String> = Vec::new();
@@ -910,9 +910,9 @@ impl AccountBackend for ImapBackend {
             while let Some(entry) = stream.next().await {
                 let entry = entry.map_err(convert_error)?;
 
-                // Ein Ordner, in dem nichts liegen kann, ist für eine
-                // Ordnerliste trotzdem interessant — er trägt Kinder. Einer, den
-                // man nicht auswählen kann, darf aber nicht anklickbar sein.
+                // A folder that cannot hold anything is still interesting for a
+                // folder list — it carries children. But one that cannot be
+                // selected must not be clickable.
                 let selectable = !entry
                     .attributes()
                     .iter()
@@ -950,10 +950,10 @@ impl AccountBackend for ImapBackend {
         with_session!(self, RetryPolicy::Retry, |session| {
             let (uids, sync_state) = Self::uids_descending(session, path).await?;
             let uidvalidity = sync_state.uidvalidity;
-            // Der Stand gilt nur für die erste Seite: Nur von dort aus beginnt
-            // der nächste Abgleich.
+            // The sync state only applies to the first page: only from there
+            // does the next sync start.
             let sync_state = cursor.is_none().then_some(sync_state);
-            // Die Marke ist bei IMAP die zuletzt gelieferte UID.
+            // With IMAP the cursor is the last UID delivered.
             let begin = match cursor.and_then(|value| value.parse::<u32>().ok()) {
                 Some(bound) => uids
                     .iter()
@@ -993,14 +993,14 @@ impl AccountBackend for ImapBackend {
                 }
             }
 
-            // Der Server liefert in beliebiger Reihenfolge; die Oberfläche will
-            // neueste zuerst.
+            // The server delivers in any order; the UI wants
+            // newest first.
             //
-            // Sortiert wird nach der REIHENFOLGE IM FENSTER, nicht nach der
-            // Kennung: Die ist seit der Umstellung auf JMAP eine Zeichenkette,
-            // und dort steht „10" vor „9". Das Fenster ist bereits absteigend
-            // nach UID gebaut — es ist die richtige Ordnung, und es kostet
-            // nichts, sie zu behalten.
+            // Sorting is by the ORDER IN THE WINDOW, not by the
+            // id: since the switch to JMAP that is a string,
+            // and there "10" comes before "9". The window is already built
+            // descending by UID — it is the right order, and keeping it costs
+            // nothing.
             let order: std::collections::HashMap<String, usize> = window
                 .iter()
                 .enumerate()
@@ -1012,7 +1012,7 @@ impl AccountBackend for ImapBackend {
                 window
                     .last()
                     .copied()
-                    .expect("Fenster ist nicht leer")
+                    .expect("window is not empty")
                     .to_string()
             });
 
@@ -1025,9 +1025,9 @@ impl AccountBackend for ImapBackend {
         })
     }
 
-    /// Gesucht wird von der neuesten bekannten UID abwärts, in Fenstern, die
-    /// sich verdoppeln, bis genug fehlt. `UID SEARCH ALL` nennt bei 100.000
-    /// Mails rund 700 KB Zahlen — je Nachholen, auch auf dem Telefon.
+    /// Searches downwards from the newest known UID, in windows that
+    /// double until enough is missing. `UID SEARCH ALL` lists about 700 KB of
+    /// numbers for 100,000 mails — per backfill, on the phone too.
     async fn backfill(
         &self,
         path: &str,
@@ -1036,8 +1036,8 @@ impl AccountBackend for ImapBackend {
         count: u32,
     ) -> Result<Backfill> {
         let no_response = || ProtocolError::Unreachable("Der Server antwortet nicht".to_owned());
-        // Auch das Warten auf die Sitzung zählt: Vielleicht hängt ein anderer
-        // Befehl an ihr.
+        // Waiting for the session counts too: maybe another
+        // command is stuck on it.
         drop(
             tokio::time::timeout(self.backfill_timeout, self.session())
                 .await
@@ -1059,9 +1059,9 @@ impl AccountBackend for ImapBackend {
         })
     }
 
-    /// Ohne neue Post ist das ein einziges EXAMINE, gleich wie voll der Ordner
-    /// ist. Verschieben vergibt eine neue, höhere UID, also reicht die Suche
-    /// ab der Marke auch dafür.
+    /// Without new mail this is a single EXAMINE, no matter how full the folder
+    /// is. Moving assigns a new, higher UID, so the search from the cursor
+    /// covers that too.
     async fn new_ids(
         &self,
         path: &str,
@@ -1079,7 +1079,7 @@ impl AccountBackend for ImapBackend {
             let mut uids = Vec::new();
             if mailbox.uid_next.is_none_or(|next| next > start_at) {
                 uids = find_uids(session, &format!("UID {start_at}:*")).await?;
-                // `n:*` nennt die höchste UID auch dann, wenn sie unter n liegt.
+                // `n:*` names the highest UID even when it is below n.
                 uids.retain(|uid| *uid >= start_at);
                 uids.sort_unstable();
             }
@@ -1127,8 +1127,8 @@ impl AccountBackend for ImapBackend {
                 .await
                 .map_err(convert_error)?;
             let mut raw = None;
-            // Bis zum Ende lesen: Danach ist die Verbindung frei für die Frage
-            // unten.
+            // Read to the end: after that the connection is free for the
+            // question below.
             while let Some(response) = stream.next().await {
                 let response = response.map_err(convert_error)?;
                 if let Some(raw_data) = response.body() {
@@ -1146,14 +1146,14 @@ impl AccountBackend for ImapBackend {
         })
     }
 
-    /// Fragt nach `BODYSTRUCTURE`, einige hundert Byte je Mail.
+    /// Asks for `BODYSTRUCTURE`, a few hundred bytes per mail.
     ///
-    /// Eine verschachtelte Antwort, die imap-proto nicht versteht (etwa ein
-    /// Dateiname mit falschem Maskierungszeichen), bricht den Strom ab, und
-    /// die Verbindung ist hin. Was davor kam, gilt; die nächste Mail ist
-    /// wahrscheinlich die schuldige und wird allein gefragt. Was auch allein
-    /// nicht lesbar ist, gilt als ohne Anhang, bis jemand die Mail öffnet —
-    /// sonst kostete sie bei jedem Abgleich eine neue Anmeldung.
+    /// A nested response that imap-proto does not understand (say a
+    /// file name with a wrong escape character) breaks off the stream, and
+    /// the connection is gone. What came before counts; the next mail is
+    /// probably the culprit and is asked on its own. What is not readable
+    /// on its own either counts as without attachment until someone opens the
+    /// mail — otherwise it would cost a new login on every sync.
     async fn has_attachments(&self, path: &str, ids: &[String]) -> Result<Vec<(String, bool)>> {
         let mut all: Vec<u32> = ids.iter().filter_map(|uid| uid.parse().ok()).collect();
         all.sort_unstable();
@@ -1178,7 +1178,7 @@ impl AccountBackend for ImapBackend {
                     })
             });
             if result.is_ok() {
-                // Geantwortet, aber ohne lesbaren Aufbau.
+                // Answered, but without a readable structure.
                 for finding in fetched.values_mut() {
                     finding.get_or_insert(false);
                 }
@@ -1197,7 +1197,7 @@ impl AccountBackend for ImapBackend {
             let mut rest = uids;
             rest.retain(|uid| !fetched.contains_key(uid));
             if let [uid] = rest[..] {
-                tracing::warn!(%path, uid, "Aufbau der Mail nicht lesbar");
+                tracing::warn!(%path, uid, "mail structure not readable");
                 findings.push((uid.to_string(), false));
                 continue;
             }
@@ -1211,20 +1211,20 @@ impl AccountBackend for ImapBackend {
         Ok(findings)
     }
 
-    /// Der Änderungsweg für IMAP — ohne QRESYNC, mit CONDSTORE als Abkürzung.
+    /// The changes path for IMAP — without QRESYNC, with CONDSTORE as a shortcut.
     ///
-    /// - **Neu** ist, was ab dem gemerkten UIDNEXT liegt: `UID FETCH n:*`.
-    /// - **Flaggen und Verschwundenes** über die bekannten UIDs:
-    ///   `UID FETCH <bekannte> (UID FLAGS)`. Was der Server dabei nicht
-    ///   zurückgibt, gibt es nicht mehr. Das sind ein paar Byte je Nachricht
-    ///   statt der Kopfzeilen.
-    /// - **Mit CONDSTORE** und unverändertem HIGHESTMODSEQ hat sich an keiner
-    ///   Flagge etwas getan; dann entfällt der Flaggenabruf. Nur wenn die
-    ///   Anzahl nicht aufgeht, fragt `UID SEARCH`, was fehlt.
+    /// - **New** is whatever lies from the remembered UIDNEXT on: `UID FETCH n:*`.
+    /// - **Flags and vanished messages** via the known UIDs:
+    ///   `UID FETCH <known> (UID FLAGS)`. What the server does not return
+    ///   there no longer exists. That is a few bytes per message
+    ///   instead of the headers.
+    /// - **With CONDSTORE** and an unchanged HIGHESTMODSEQ no flag has
+    ///   changed; then the flag fetch is skipped. Only when the
+    ///   count does not add up does `UID SEARCH` ask what is missing.
     ///
-    /// Bewusst NICHT: `CHANGEDSINCE` und `VANISHED` (QRESYNC). Beides spart
-    /// bei grossen Fenstern noch etwas, aber der Testserver kann keines davon,
-    /// und ein Weg, der nur gegen fremde Server läuft, ist ein ungeprüfter.
+    /// Deliberately NOT: `CHANGEDSINCE` and `VANISHED` (QRESYNC). Both save
+    /// a bit more with large windows, but the test server supports neither,
+    /// and a path that only runs against other people's servers is an untested one.
     async fn changes(
         &self,
         path: &str,
@@ -1246,9 +1246,9 @@ impl AccountBackend for ImapBackend {
         with_session!(self, RetryPolicy::Retry, |session| {
             let mailbox = session.examine(path).await.map_err(convert_error)?;
             let now = sync_state_from(&mailbox);
-            // Ein anderer Ordner unter demselben Namen: Jede bekannte UID kann
-            // auf eine fremde Nachricht zeigen. Das entscheidet der volle Weg,
-            // der auch aufräumt.
+            // A different folder under the same name: every known UID may
+            // point to a foreign message. The full path decides that,
+            // and it also cleans up.
             if now.uidvalidity != Some(old_validity) {
                 return Ok(None);
             }
@@ -1268,9 +1268,9 @@ impl AccountBackend for ImapBackend {
                     .map_err(convert_error)?;
                 while let Some(response) = stream.next().await {
                     let response = response.map_err(convert_error)?;
-                    // `n:*` liefert die höchste Nachricht auch dann, wenn sie
-                    // UNTER n liegt — so will es RFC 9051 (`*` ist die höchste
-                    // UID, und `n:*` ist dasselbe wie `*:n`).
+                    // `n:*` returns the highest message even when it lies
+                    // BELOW n — RFC 9051 wants it that way (`*` is the highest
+                    // UID, and `n:*` is the same as `*:n`).
                     if response.uid.is_some_and(|uid| uid >= old_uidnext)
                         && let Some(line) = from_fetch_response(&response)
                     {
@@ -1308,9 +1308,9 @@ impl AccountBackend for ImapBackend {
             } else if now.count == Some(old_count + headers.len() as u32) {
                 present.extend(&known_uids);
             }
-            // Weg ist nur, was die Suche nicht findet. Lehnt der Server das
-            // FETCH oben ab, kommt schlicht nichts — und ohne diese Frage
-            // wäre damit der ganze Ordner „gelöscht".
+            // Gone is only what the search does not find. If the server rejects
+            // the FETCH above, simply nothing comes — and without this question
+            // the whole folder would be "deleted".
             if known_uids.iter().any(|uid| !present.contains(uid)) {
                 present.clear();
                 for set in &sets {
@@ -1356,8 +1356,8 @@ impl AccountBackend for ImapBackend {
 
     async fn set_flags(&self, path: &str, id: &str, add: &[Flag], remove: &[Flag]) -> Result<()> {
         with_session!(self, RetryPolicy::Retry, |session| {
-            // SELECT, nicht EXAMINE: Schreiben braucht einen beschreibbaren
-            // Ordner.
+            // SELECT, not EXAMINE: writing needs a writable
+            // folder.
             session.select(path).await.map_err(convert_error)?;
 
             for (ch, flags) in [('+', add), ('-', remove)] {
@@ -1369,8 +1369,8 @@ impl AccountBackend for ImapBackend {
                     .uid_store(id.to_owned(), format!("{ch}FLAGS.SILENT ({list})"))
                     .await
                     .map_err(convert_error)?;
-                // Der Strom MUSS geleert werden, sonst bleibt die Antwort des
-                // Servers im Puffer und landet als Müll vor der nächsten Antwort.
+                // The stream MUST be drained, otherwise the server's response
+                // stays in the buffer and lands as garbage before the next response.
                 while let Some(response) = stream.next().await {
                     response.map_err(convert_error)?;
                 }
@@ -1399,10 +1399,10 @@ impl AccountBackend for ImapBackend {
                 )
             });
 
-            // Das Datum MUSS mit. Ohne es setzt der Server den Zeitpunkt des
-            // Einlegens, und eine kopierte Nachricht trägt das Datum des
-            // Umzugstags — in einer nach Datum sortierten Liste rutscht sie
-            // damit nach oben und wirkt wie neu.
+            // The date MUST go along. Without it the server sets the time of
+            // the append, and a copied message carries the date of the
+            // moving day — in a list sorted by date it slides to the top
+            // and looks new.
             let date = crate::timestamp::to_imap_date(received_at);
 
             session
@@ -1412,9 +1412,9 @@ impl AccountBackend for ImapBackend {
         })
     }
 
-    /// Je Ordner `EXAMINE` und `UID SEARCH`, dann die Kopfzeilen der
-    /// neuesten `anzahl` Treffer. Ohne ESEARCH/MULTISEARCH geht es nicht
-    /// anders als Ordner für Ordner; alles auf EINER Verbindung.
+    /// Per folder `EXAMINE` and `UID SEARCH`, then the headers of the
+    /// newest `count` hits. Without ESEARCH/MULTISEARCH there is no other way
+    /// than folder by folder; all on ONE connection.
     async fn search(&self, paths: &[String], query: &str, count: u32) -> Result<ServerSearch> {
         let parts = search_parts(query);
         if parts.is_empty() || paths.is_empty() {
@@ -1423,16 +1423,16 @@ impl AccountBackend for ImapBackend {
         with_session!(self, RetryPolicy::Retry, |session| {
             let mut result = ServerSearch::default();
             for path in paths {
-                // Ein NO/BAD liest async-imap bis zur getaggten Schlusszeile:
-                // Die Verbindung ist danach sauber, der nächste Ordner kann
-                // auf ihr weitermachen.
+                // async-imap reads a NO/BAD up to the tagged completion line:
+                // the connection is clean afterwards, the next folder can
+                // carry on with it.
                 let mailbox = match session.examine(path).await {
                     Ok(mailbox) => mailbox,
                     Err(
                         async_imap::error::Error::No(reason)
                         | async_imap::error::Error::Bad(reason),
                     ) => {
-                        tracing::info!(%path, %reason, "Ordner lässt sich zum Suchen nicht öffnen");
+                        tracing::info!(%path, %reason, "folder cannot be opened for searching");
                         result.rejected.push(path.clone());
                         continue;
                     }
@@ -1444,7 +1444,7 @@ impl AccountBackend for ImapBackend {
                 let mut uids = match search_uids(session, &parts).await? {
                     Ok(uids) => uids,
                     Err(reason) => {
-                        tracing::info!(%path, %reason, "Ordner lehnt die Suche ab");
+                        tracing::info!(%path, %reason, "folder rejects the search");
                         result.rejected.push(path.clone());
                         continue;
                     }
@@ -1467,8 +1467,8 @@ impl AccountBackend for ImapBackend {
     }
 
     async fn find_by_message_id(&self, path: &str, message_id: &str) -> Result<Lookup> {
-        // Steht in Anführungszeichen im Befehl; was sie verlassen könnte,
-        // kommt gar nicht erst hinein. Gefragt ist dann niemand.
+        // It stands in quotes in the command; whatever could escape them
+        // does not get in at all. Then nobody is asked.
         if message_id.is_empty()
             || !message_id
                 .chars()
@@ -1484,20 +1484,20 @@ impl AccountBackend for ImapBackend {
                 .map_err(convert_error)?
                 .into_iter()
                 .collect();
-            // HEADER sucht einen Teil: „xa1@rustymail" träfe auch, wer
-            // „a1@rustymail" sucht. Was danach gelöscht oder verschoben
-            // wird, muss genau diese sein.
+            // HEADER searches for a substring: "xa1@rustymail" would also match
+            // a search for "a1@rustymail". What is deleted or moved afterwards
+            // must be exactly this one.
             let mut matches_found = if found.is_empty() {
                 Vec::new()
             } else {
                 exact_matches(session, uid_set(&found), message_id).await?
             };
-            // Stalwart durchsucht die Kopfzeile Message-ID nicht, solange
-            // dort niemand das Indizieren der Kopfzeilen einschaltet: Die
-            // Suche ist immer leer (#1964, gemessen am 21.12.2026, auch
-            // gegen mail.peppermint-digital.com). Ein Nein der Suche heisst
-            // also nichts; dann vergleichen wir selbst. Ein leeres Ergebnis
-            // ist danach nur sicher, wenn der ganze Ordner durchgesehen ist.
+            // Stalwart does not search the Message-ID header unless
+            // someone there turns on header indexing: the
+            // search is always empty (#1964, measured on 21.12.2026, also
+            // against mail.peppermint-digital.com). So a "no" from the search
+            // means nothing; then we compare ourselves. An empty result
+            // is only certain after that if the whole folder was looked through.
             let mut whole = true;
             if matches_found.is_empty() {
                 (matches_found, whole) =
@@ -1527,10 +1527,10 @@ impl AccountBackend for ImapBackend {
             }
             let uid = &location.id;
             let capabilities = session.capabilities().await.map_err(convert_error)?;
-            // Bei Gmail ist ein Ordner ein Label: EXPUNGE in „Entwürfe"
-            // nimmt nur das Label weg, und die Fassung bleibt (bei der
-            // Vorgabe „archivieren") in „Alle Nachrichten" liegen. Endgültig
-            // löscht Gmail nur, was im Papierkorb gelöscht wird.
+            // With Gmail a folder is a label: EXPUNGE in "Drafts"
+            // only removes the label, and the version stays (with the
+            // default "archive") in "All Mail". Gmail only deletes
+            // permanently what is deleted in the trash.
             if capabilities.has_str("X-GM-EXT-1")
                 && let Some(trash) = find_trash(session).await?
                 && trash != path
@@ -1556,23 +1556,23 @@ impl AccountBackend for ImapBackend {
                 }
                 return Ok(true);
             }
-            // Ohne UIDPLUS gibt es nur das nackte EXPUNGE, und das räumt
-            // ALLES weg, was im Ordner als gelöscht markiert ist — auch, was
-            // ein anderes Programm gerade nur vorgemerkt hat. Also nie; die
-            // Fassung bleibt markiert liegen, bis jemand den Ordner leert.
-            // Die Entwurfsliste übergeht Markierte.
+            // Without UIDPLUS there is only the bare EXPUNGE, and that clears
+            // away EVERYTHING marked as deleted in the folder — including what
+            // another program has only just marked. So never; the
+            // version stays marked until someone empties the folder.
+            // The drafts list skips marked ones.
             Ok(true)
         })
     }
 
     async fn create_drafts_folder(&self) -> Result<String> {
         with_session!(self, RetryPolicy::Retry, |session| {
-            // „Drafts", nicht „Entwürfe": Den Namen erkennt jedes Programm
-            // auch ohne SPECIAL-USE, und er braucht kein modifiziertes UTF-7.
+            // "Drafts", not "Entwürfe": every program recognises that name
+            // even without SPECIAL-USE, and it needs no modified UTF-7.
             match session.create("Drafts").await {
                 Ok(()) => Ok("Drafts".to_owned()),
-                // Manche Server (Courier, ältere Cyrus) erlauben Ordner nur
-                // unterhalb des Eingangs.
+                // Some servers (Courier, older Cyrus) only allow folders
+                // below the inbox.
                 Err(async_imap::error::Error::No(_)) => {
                     session
                         .create("INBOX.Drafts")
@@ -1586,7 +1586,7 @@ impl AccountBackend for ImapBackend {
     }
 
     async fn create_sent_folder(&self) -> Result<String> {
-        // „Sent" aus demselben Grund wie „Drafts" oben.
+        // "Sent" for the same reason as "Drafts" above.
         with_session!(self, RetryPolicy::Retry, |session| {
             match session.create("Sent").await {
                 Ok(()) => Ok("Sent".to_owned()),
@@ -1622,9 +1622,9 @@ impl AccountBackend for ImapBackend {
         }
         let name = name.to_owned();
         with_session!(self, RetryPolicy::Retry, |session| {
-            // Gibt es ihn schon, ist er da — egal unter welchem der beiden
-            // Pfade. Erst nachsehen, dann anlegen: Ein NO auf CREATE sagt
-            // nicht, ob der Ordner schon existiert oder verboten ist.
+            // If it exists already, it is there — no matter under which of the
+            // two paths. Look first, then create: a NO to CREATE does not say
+            // whether the folder already exists or is forbidden.
             let mut present = Vec::new();
             {
                 let mut stream = session
@@ -1644,8 +1644,8 @@ impl AccountBackend for ImapBackend {
             }
             match session.create(&name).await {
                 Ok(()) => Ok(name.clone()),
-                // Wie beim Entwürfe-Ordner: manche Server erlauben Ordner nur
-                // unterhalb des Eingangs.
+                // As with the drafts folder: some servers only allow folders
+                // below the inbox.
                 Err(async_imap::error::Error::No(_)) => {
                     session.create(&under_inbox).await.map_err(convert_error)?;
                     Ok(under_inbox)
@@ -1691,27 +1691,27 @@ impl AccountBackend for ImapBackend {
 
     async fn check_connection(&self) -> Result<()> {
         self.folders().await?;
-        // `connect` meldet sich an (EHLO, AUTH) — gesendet wird nichts.
+        // `connect` logs in (EHLO, AUTH) — nothing is sent.
         let client = self.outbox().await?;
         if let Err(error) = client.quit().await {
-            tracing::debug!(%error, "QUIT nach der Prüfung abgelehnt");
+            tracing::debug!(%error, "QUIT after the check rejected");
         }
         Ok(())
     }
 }
 
-/// Die Rolle eines Ordners aus den SPECIAL-USE-Merkmalen (RFC 6154) — nicht
-/// aus dem Namen. Ein Ordner „Archiv" kann ein gewöhnlicher sein, und
-/// „[Gmail]/All Mail" ist keiner, obwohl er wie einer klingt.
+/// The role of a folder from the SPECIAL-USE attributes (RFC 6154) — not
+/// from the name. A folder "Archiv" can be an ordinary one, and
+/// "[Gmail]/All Mail" is none, although it sounds like one.
 ///
-/// **Die typisierten Varianten zuerst.** `imap-proto` übersetzt `\Sent`,
-/// `\Drafts`, `\Trash`, `\Junk`, `\Archive`, `\All` und `\Flagged` in
-/// eigene Aufzählungswerte — sie landen NICHT in `Extension`. Wer nur dort
-/// nachsieht, wirft jede Rolle stillschweigend weg und merkt es nicht:
-/// Ein Server ohne SPECIAL-USE (GreenMail etwa) verhält sich genauso.
-/// Gefunden am 12.11.2026 gegen den echten Stalwart, der alle vier schickt.
-/// Der Ordner mit SPECIAL-USE `\Trash` — bei Gmail je nach Sprache
-/// „[Gmail]/Trash", „[Gmail]/Papierkorb" … Der Name verrät es nicht.
+/// **The typed variants first.** `imap-proto` translates `\Sent`,
+/// `\Drafts`, `\Trash`, `\Junk`, `\Archive`, `\All` and `\Flagged` into
+/// enum values of their own — they do NOT end up in `Extension`. Whoever only
+/// looks there silently throws away every role and does not notice:
+/// a server without SPECIAL-USE (GreenMail, say) behaves the same way.
+/// Found on 12.11.2026 against the real Stalwart, which sends all four.
+/// The folder with SPECIAL-USE `\Trash` — with Gmail, depending on the language,
+/// "[Gmail]/Trash", "[Gmail]/Papierkorb" … The name does not give it away.
 async fn find_trash(session: &mut ServerSession) -> Result<Option<String>> {
     let mut stream = session
         .list(Some(""), Some("*"))
@@ -1732,24 +1732,24 @@ async fn find_trash(session: &mut ServerSession) -> Result<Option<String>> {
     Ok(found)
 }
 
-/// Löscht eine Nachricht bei Gmail so, dass sie auch aus „Alle
-/// Nachrichten" verschwindet: in den Papierkorb verschieben, dort löschen.
-/// Der gewählte Ordner ist der, in dem `uid` liegt.
+/// Deletes a message at Gmail so that it also vanishes from "All
+/// Mail": move it to the trash, delete it there.
+/// The selected folder is the one `uid` lies in.
 ///
-/// Quellen (Google for Developers): Die IMAP-Einstellungen eines
-/// Gmail-Kontos kennen für „als gelöscht markiert und aus dem letzten
-/// sichtbaren Ordner entfernt" nur `archive`, `trash` und `deleteForever`
-/// (`expungeBehavior`), dazu `autoExpunge`
+/// Sources (Google for Developers): the IMAP settings of a
+/// Gmail account know only `archive`, `trash` and `deleteForever`
+/// (`expungeBehavior`) for "marked as deleted and expunged from the last
+/// visible folder", plus `autoExpunge`
 /// (developers.google.com/workspace/gmail/api/reference/rest/v1/ImapSettings).
-/// Wie das Konto eingestellt ist, sieht IMAP nicht — der Weg über den
-/// Papierkorb gilt für jede Einstellung. Im Papierkorb wird die Nachricht
-/// über X-GM-MSGID wiedergefunden, die sich beim Verschieben nicht ändert
+/// IMAP cannot see how the account is set up — the path via the
+/// trash works for every setting. In the trash the message is found again
+/// via X-GM-MSGID, which does not change when moving
 /// (developers.google.com/workspace/gmail/imap/imap-extensions).
 ///
-/// Wichtig ist die Reihenfolge: Erst `\Deleted` im Entwürfe-Ordner zu
-/// setzen hiesse bei Gmails „Auto-Expunge" (Vorgabe), dass die Nachricht
-/// sofort nur noch archiviert ist — und nicht mehr im Ordner liegt, aus dem
-/// sie verschoben werden sollte.
+/// The order matters: setting `\Deleted` in the drafts folder first
+/// would mean, with Gmail's "Auto-Expunge" (the default), that the message
+/// is immediately only archived — and no longer in the folder it
+/// was supposed to be moved from.
 async fn gmail_delete_via_trash(
     session: &mut ServerSession,
     uid: &str,
@@ -1770,7 +1770,7 @@ async fn gmail_delete_via_trash(
             }
         }
     }
-    // Liegt nicht mehr da: schon gelöscht, auf welchem Weg auch immer.
+    // No longer there: already deleted, by whatever path.
     let Some(id) = id else {
         return Ok(());
     };
@@ -1778,8 +1778,8 @@ async fn gmail_delete_via_trash(
     if move_message {
         session.uid_mv(uid, trash).await.map_err(convert_error)?;
     } else {
-        // Ohne MOVE: kopieren und hier wegnehmen. Bei Gmail entfernt das
-        // nur das Label „Entwürfe" — die Kopie im Papierkorb trägt sie.
+        // Without MOVE: copy and remove here. At Gmail that only removes
+        // the label "Drafts" — the copy in the trash carries the message.
         session.uid_copy(uid, trash).await.map_err(convert_error)?;
         mark_and_expunge(session, uid).await?;
     }
@@ -1802,8 +1802,8 @@ async fn gmail_delete_via_trash(
     mark_and_expunge(session, &set).await
 }
 
-/// `\Deleted` setzen und genau diese UIDs entfernen (UID EXPUNGE, UIDPLUS —
-/// Gmail kann das).
+/// Set `\Deleted` and remove exactly these UIDs (UID EXPUNGE, UIDPLUS —
+/// Gmail supports it).
 async fn mark_and_expunge(session: &mut ServerSession, set: &str) -> Result<()> {
     {
         let mut stream = session
@@ -1832,8 +1832,8 @@ fn role_from_attributes(attributes: &[NameAttribute<'_>]) -> Option<String> {
             NameAttribute::Archive => "archive",
             NameAttribute::All => "all",
             NameAttribute::Flagged => "flagged",
-            // Für Server, die eigene Merkmale schicken. Hier steht der
-            // Gegenschrägstrich noch davor.
+            // For servers that send attributes of their own. Here the
+            // backslash is still in front.
             NameAttribute::Extension(value) => {
                 let value = value.trim_start_matches('\\').to_ascii_lowercase();
                 return matches!(
@@ -1859,7 +1859,7 @@ mod tests {
             sender(
                 &MessageParser::default()
                     .parse_headers(raw.as_bytes())
-                    .expect("Kopf"),
+                    .expect("header"),
             )
         };
         let want = |name: Option<&str>| (name.map(str::to_owned), "a@b.de".to_owned());
@@ -1881,7 +1881,7 @@ mod tests {
                    Cc: Team: \"Muster, Max\" <m@b.de>, e@b.de;\r\n\r\n";
         let header = MessageParser::default()
             .parse_headers(raw.as_bytes())
-            .expect("Kopf");
+            .expect("header");
         let want = |name: Option<&str>, address: &str| Address {
             name: name.map(str::to_owned),
             address: address.to_owned(),
@@ -1908,7 +1908,7 @@ mod tests {
     fn long_uid_sets_are_split_over_several_commands() {
         assert_eq!(uid_sets(&[]), Vec::<String>::new());
         assert_eq!(uid_sets(&[3, 4, 5, 9]), ["3:5,9"]);
-        // Jede zweite UID fehlt: nichts lässt sich zusammenfassen.
+        // Every second UID is missing: nothing can be merged.
         let uids: Vec<u32> = (0..10_000).map(|n| 100_000 + 2 * n).collect();
         let sets = uid_sets(&uids);
         assert!(sets.len() > 1);
@@ -1923,8 +1923,8 @@ mod tests {
 
     #[test]
     fn the_typed_attributes_are_recognised() {
-        // Genau der Fall, der still ausfiel: imap-proto liefert `\Sent` als
-        // eigene Variante, nicht als Extension.
+        // Exactly the case that failed silently: imap-proto returns `\Sent` as
+        // a variant of its own, not as Extension.
         assert_eq!(
             role_from_attributes(&[NameAttribute::Sent]).as_deref(),
             Some("sent")
@@ -1968,8 +1968,8 @@ fn to_imap_flag(flag: &Flag) -> String {
         Flag::Answered => "\\Answered".to_owned(),
         Flag::Draft => "\\Draft".to_owned(),
         Flag::Deleted => "\\Deleted".to_owned(),
-        // $Forwarded ist ein Schlüsselwort, kein Systemflag — ohne
-        // Gegenschrägstrich.
+        // $Forwarded is a keyword, not a system flag — without
+        // backslash.
         Flag::Forwarded => "$Forwarded".to_owned(),
         Flag::Keyword(name) => name.clone(),
     }
@@ -1989,7 +1989,7 @@ fn from_imap_flag(flag: &async_imap::types::Flag<'_>) -> Flag {
     }
 }
 
-/// Anzeigename und Adresse des ersten Absenders.
+/// Display name and address of the first sender.
 fn sender(header: &mail_parser::Message<'_>) -> (Option<String>, String) {
     let first = header.from().and_then(|list| list.first());
     let name = first
@@ -2003,7 +2003,7 @@ fn sender(header: &mail_parser::Message<'_>) -> (Option<String>, String) {
     (name, address.to_owned())
 }
 
-/// Alle mit Adresse. `mailboxes()` löst Gruppen auf („Team: a@x, b@x;“).
+/// All with an address. `mailboxes()` resolves groups ("Team: a@x, b@x;").
 fn addresses(list: Option<mail_parser::AddressList<'_>>) -> Vec<Address> {
     let Some(list) = list else {
         return Vec::new();
@@ -2027,9 +2027,9 @@ fn from_fetch_response(response: &async_imap::types::Fetch) -> Option<Headers> {
     let id = uid.to_string();
     let raw_header = response.header().unwrap_or_default();
 
-    // Geparst wird mit `mail-parser`, nicht mit ENVELOPE: Betreffzeilen
-    // kommen als `=?UTF-8?B?…?=` und in Zeichensätzen, die vor 1998 Mode
-    // waren. Das einmal richtig zu machen ist eine Bibliothek wert.
+    // Parsing uses `mail-parser`, not ENVELOPE: subject lines
+    // come as `=?UTF-8?B?…?=` and in charsets that were fashionable before
+    // 1998. Getting that right once is worth a library.
     let parsed = MessageParser::default().parse_headers(raw_header);
 
     let (subject, (from_name, from), sent_at, message_id, in_reply_to, references) = match &parsed {
@@ -2066,8 +2066,8 @@ fn from_fetch_response(response: &async_imap::types::Fetch) -> Option<Headers> {
         from,
         to: addresses(parsed.as_ref().and_then(|header| header.to())),
         cc: addresses(parsed.as_ref().and_then(|header| header.cc())),
-        // Ohne Date-Kopfzeile das Empfangsdatum des Servers nehmen. Eine
-        // Nachricht ohne beides gibt es nicht; eine ohne Date schon.
+        // Without a Date header take the server's received date. A
+        // message without both does not exist; one without Date does.
         sent_at: sent_at
             .or_else(|| response.internal_date().map(|date| date.timestamp_millis()))
             .unwrap_or(0),
@@ -2086,28 +2086,28 @@ fn convert_smtp_error(error: mail_send::Error) -> ProtocolError {
     }
 }
 
-/// Ein Stück eines Suchbefehls: Text, der so in der Zeile steht, oder ein
-/// Literal (RFC 3501 §4.3), dessen Bytes erst nach der Aufforderung des
-/// Servers folgen dürfen.
+/// A piece of a search command: text that stands in the line as is, or a
+/// literal (RFC 3501 §4.3) whose bytes may only follow after the server's
+/// continuation request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SearchPart {
     Text(String),
     Literal(String),
 }
 
-/// Höchstens so viele Wörter gehen zum Server — wie bei der lokalen Suche.
+/// At most this many words go to the server — as with the local search.
 const MAX_SEARCH_TERMS: usize = 8;
 
-/// Die Suchschlüssel für `UID SEARCH`: je Wort ein `TEXT` (Kopf und Text der
-/// Nachricht, Teilzeichenkette), alle müssen passen.
+/// The search keys for `UID SEARCH`: one `TEXT` per word (header and text of the
+/// message, substring), all must match.
 ///
-/// Die Wörter bleiben, wie sie getippt sind — keine Faltung, keine
-/// Kleinschreibung: Der Server vergleicht selbst (meist ohne Rücksicht auf
-/// Gross/klein, aber nur bei ASCII). Reines ASCII geht als Zeichenkette in
-/// Anführungszeichen; alles andere als Literal, denn eine Zeichenkette in
-/// Anführungszeichen darf nur 7-Bit-Zeichen tragen. Dann gehört
-/// `CHARSET UTF-8` davor — und nur dann, weil manche Server den Zusatz
-/// ablehnen, wo er nicht nötig wäre.
+/// The words stay as typed — no folding, no
+/// lowercasing: the server compares itself (mostly case-insensitively,
+/// but only for ASCII). Pure ASCII goes as a quoted string;
+/// everything else as a literal, because a quoted string
+/// may only carry 7-bit characters. Then
+/// `CHARSET UTF-8` goes in front — and only then, because some servers
+/// reject the addition where it would not be needed.
 fn search_parts(query: &str) -> Vec<SearchPart> {
     let mut words: Vec<String> = Vec::new();
     for word in query.split_whitespace() {
@@ -2154,9 +2154,9 @@ fn search_parts(query: &str) -> Vec<SearchPart> {
     parts
 }
 
-/// Die Zeilen, wie sie über die Leitung gehen: Jede Zeile ausser der
-/// letzten endet mit der Längenangabe `{n}` des Literals, das die nächste
-/// Zeile anfängt.
+/// The lines as they go over the wire: every line except the
+/// last ends with the length `{n}` of the literal that starts the next
+/// line.
 fn search_lines(parts: &[SearchPart]) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::from("UID SEARCH ");
@@ -2174,14 +2174,14 @@ fn search_lines(parts: &[SearchPart]) -> Vec<String> {
     lines
 }
 
-/// `UID SEARCH` mit Literalen, von Hand geführt: async-imap schickt einen
-/// Befehl als eine Zeile und kennt keine Literale darin. Nach jeder Zeile,
-/// die mit `{n}` endet, wartet der Client auf die Aufforderung `+` — ohne
-/// die Erweiterung LITERAL+ darf er die Bytes vorher nicht schicken.
+/// `UID SEARCH` with literals, driven by hand: async-imap sends a
+/// command as one line and knows no literals in it. After every line
+/// that ends with `{n}`, the client waits for the continuation request `+` — without
+/// the LITERAL+ extension it must not send the bytes before that.
 ///
-/// Aussen ein Verbindungsfehler; innen `Err(grund)`, wenn der Server den
-/// Befehl abgelehnt hat (`NO`/`BAD`, etwa `BADCHARSET`). Danach ist die
-/// Verbindung sauber: Gelesen wird bis zur eigenen Schlusszeile.
+/// Outer: a connection error; inner: `Err(reason)` when the server rejected
+/// the command (`NO`/`BAD`, e.g. `BADCHARSET`). Afterwards the
+/// connection is clean: reading goes up to its own completion line.
 async fn search_uids(
     session: &mut ServerSession,
     parts: &[SearchPart],
@@ -2190,7 +2190,7 @@ async fn search_uids(
 
     let lines = search_lines(parts);
     let mut lines = lines.iter();
-    let first_entry = lines.next().expect("mindestens eine Zeile");
+    let first_entry = lines.next().expect("at least one line");
     let cursor = session
         .run_command(first_entry)
         .await
@@ -2198,9 +2198,9 @@ async fn search_uids(
     let mut uids = Vec::new();
 
     for line in lines {
-        // Auf die Aufforderung warten. Statt ihrer kann schon die
-        // Schlusszeile kommen: Dann hat der Server abgelehnt, bevor er das
-        // Literal sehen wollte.
+        // Wait for the continuation request. The completion line may come
+        // instead: then the server refused before it wanted to see the
+        // literal.
         loop {
             let response = session
                 .read_response()
@@ -2255,13 +2255,13 @@ async fn search_uids(
                         .to_owned()),
                 });
             }
-            // EXISTS, FLAGS und anderes, das der Server nebenher meldet.
+            // EXISTS, FLAGS and other things the server reports on the side.
             _ => {}
         }
     }
 }
 
-/// Siehe `fehlende`, auf einer offenen Sitzung.
+/// See `backfill`, on an open session.
 async fn fetch_missing(
     session: &mut ServerSession,
     path: &str,
@@ -2295,7 +2295,7 @@ async fn fetch_missing(
         [] => Vec::new(),
         uids => fetch_headers(session, uids).await?,
     };
-    // Ein abgelehntes FETCH sieht aus wie ein leeres.
+    // A rejected FETCH looks like an empty one.
     if headers.is_empty() && !fetch.is_empty() {
         return Err(ProtocolError::Unexpected(
             "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
@@ -2310,7 +2310,7 @@ async fn fetch_missing(
     })
 }
 
-/// `uids` aufsteigend; `ab`: die bisherige Marke, sie geht nie zurück.
+/// `uids` ascending; `start_at`: the previous cursor, it never goes back.
 fn id_list(uids: &[u32], uidvalidity: Option<u32>, start_at: u32) -> IdList {
     let after_last = uids.last().map_or(start_at, |uid| uid.saturating_add(1));
     IdList {
@@ -2325,8 +2325,8 @@ fn to_uid(id: &str) -> Result<u32> {
         .map_err(|_| ProtocolError::Unexpected(format!("{id} ist keine UID")))
 }
 
-/// Ein FETCH brachte nichts. Ein abgelehntes sieht bei async-imap genauso aus
-/// wie eines auf Gelöschtes; die Suche kennt den Unterschied.
+/// A FETCH brought nothing. With async-imap a rejected one looks exactly like
+/// one on deleted messages; the search knows the difference.
 async fn not_rejected(session: &mut ServerSession, uids: &[u32]) -> Result<()> {
     for set in uid_sets(uids) {
         if !find_uids(session, &format!("UID {set}")).await?.is_empty() {
@@ -2338,29 +2338,29 @@ async fn not_rejected(session: &mut ServerSession, uids: &[u32]) -> Result<()> {
     Ok(())
 }
 
-/// `UID SEARCH` mit festen Schlüsseln. `uid_search` aus async-imap gibt für
-/// ein `NO` eine leere Menge zurück — „der Ordner ist leer" statt „der
-/// Server mag gerade nicht".
+/// `UID SEARCH` with fixed keys. `uid_search` from async-imap returns an
+/// empty set for a `NO` — "the folder is empty" instead of "the
+/// server does not feel like it right now".
 async fn find_uids(session: &mut ServerSession, key: &str) -> Result<Vec<u32>> {
     search_uids(session, &[SearchPart::Text(key.to_owned())])
         .await?
         .map_err(|reason| ProtocolError::Unexpected(format!("Suche abgelehnt: {reason}")))
 }
 
-/// So viele der neuesten Nachrichten sieht `selbst_vergleichen` an, je
-/// Abruf `SEITE`. Mehr kostet je Fund ein paar hundert Kilobyte und Sekunden.
-/// Was wir suchen, ist fast immer eben erst abgelegt worden: ein Entwurf,
-/// eine Kopie in „Gesendet".
+/// This many of the newest messages does `compare_locally` look at,
+/// `LOCAL_COMPARE_PAGE` per fetch. More costs a few hundred kilobytes and seconds
+/// per lookup. What we look for has almost always only just been stored: a draft,
+/// a copy in "Sent".
 const MAX_LOCAL_COMPARE: u32 = 5_000;
 const LOCAL_COMPARE_PAGE: u32 = 500;
 
-/// Die UIDs der Nachrichten im geöffneten Ordner, deren Message-ID genau
-/// `message_id` ist, gesucht unter den neuesten `SELBST_VERGLEICHEN_HOECHSTENS`.
-/// Geholt wird nur die eine Kopfzeile, von der neuesten Seite an abwärts.
+/// The UIDs of the messages in the open folder whose Message-ID is exactly
+/// `message_id`, searched among the newest `MAX_LOCAL_COMPARE`.
+/// Only that one header is fetched, from the newest page downwards.
 ///
-/// Genau heisst: dieselbe Kennung, nicht ein Teil davon. Der zweite Wert
-/// sagt, ob der ganze Ordner durchgesehen ist. Liegt die Nachricht weiter
-/// hinten, ist die Liste leer und er `false`: unklar, nie „eine andere".
+/// Exactly means: the same id, not a part of it. The second value
+/// says whether the whole folder was looked through. If the message lies further
+/// back, the list is empty and that value `false`: unclear, never "a different one".
 async fn compare_locally(
     session: &mut ServerSession,
     count: u32,
@@ -2383,7 +2383,7 @@ async fn compare_locally(
 
 const MESSAGE_ID_FETCH: &str = "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])";
 
-/// Von den UIDs `menge` die, deren Message-ID genau `message_id` ist.
+/// Of the UIDs in `set`, those whose Message-ID is exactly `message_id`.
 async fn exact_matches(
     session: &mut ServerSession,
     set: String,
@@ -2396,8 +2396,8 @@ async fn exact_matches(
     with_message_id(stream, message_id).await
 }
 
-/// Die UIDs der Antworten auf `MESSAGE_ID_ABRUF`, deren Message-ID genau
-/// `message_id` ist (mit oder ohne spitze Klammern gesucht).
+/// The UIDs of the responses to `MESSAGE_ID_FETCH` whose Message-ID is exactly
+/// `message_id` (searched with or without angle brackets).
 async fn with_message_id(
     stream: impl futures::Stream<Item = async_imap::error::Result<async_imap::types::Fetch>>,
     message_id: &str,
@@ -2418,7 +2418,7 @@ async fn with_message_id(
     Ok(matches_found)
 }
 
-/// Die Kopfzeilen bestimmter UIDs des geöffneten Ordners.
+/// The headers of given UIDs of the open folder.
 async fn fetch_headers(session: &mut ServerSession, uids: &[u32]) -> Result<Vec<Headers>> {
     let set = uids
         .iter()
@@ -2442,8 +2442,8 @@ async fn fetch_headers(session: &mut ServerSession, uids: &[u32]) -> Result<Vec<
     Ok(headers)
 }
 
-/// Siehe `mit_anhang`, auf einer offenen Sitzung. `unlesbar`: Der Fehler ist
-/// eine Antwort, die imap-proto nicht versteht.
+/// See `has_attachments`, on an open session. `unreadable`: the error is
+/// a response that imap-proto does not understand.
 async fn read_structures(
     session: &mut ServerSession,
     path: &str,
@@ -2464,7 +2464,7 @@ async fn read_structures(
                     if inner.to_string().contains("during parsing of") =>
                 {
                     *unreadable = true;
-                    // Ohne den Wortlaut: Darin steht die Antwort, also Post.
+                    // Without the wording: it contains the response, i.e. mail.
                     return Err(ProtocolError::Unexpected(
                         "BODYSTRUCTURE nicht lesbar".to_owned(),
                     ));
@@ -2472,8 +2472,8 @@ async fn read_structures(
                 Err(error) => return Err(convert_error(error)),
             };
             let Some(uid) = response.uid else { continue };
-            // Zwischendurch kann der Server geänderte Flaggen melden, ohne
-            // den Aufbau: Das ist noch kein Befund.
+            // In between the server may report changed flags without
+            // the structure: that is not a finding yet.
             let finding = fetched.entry(uid).or_default();
             if let Some(structure) = response.bodystructure() {
                 *finding = Some(attachment::in_bodystructure(structure));

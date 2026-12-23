@@ -1,9 +1,9 @@
-//! Suche beim Server über IMAP, gegen einen nachgeahmten Server — ohne Netz.
+//! Server-side search over IMAP, against a fake server — without network.
 //!
-//! Zwei Dinge zeigt GreenMail nicht von selbst: dass ein Wort mit Umlaut als
-//! Literal geht und der Client dafür auf die Aufforderung `+` WARTET (ohne
-//! LITERAL+ darf er die Bytes vorher nicht schicken), und dass ein Ordner,
-//! der den Befehl ablehnt, die übrigen nicht mitreisst.
+//! Two things GreenMail does not show on its own: that a word with an umlaut
+//! goes as a literal and the client WAITS for the `+` continuation for it
+//! (without LITERAL+ it must not send the bytes earlier), and that a folder
+//! that rejects the command does not drag the others down with it.
 #![cfg(feature = "test-support")]
 
 use std::sync::{Arc, Mutex};
@@ -25,32 +25,32 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// Was der Server gesehen hat.
+/// What the server has seen.
 #[derive(Default)]
 struct Transcript {
-    /// Jeder Suchbefehl, Literale an ihrer Stelle eingesetzt.
+    /// Every search command, literals inserted in their place.
     search: Vec<String>,
-    /// Bytes eines Literals kamen, bevor der Server `+` gesagt hat.
+    /// Bytes of a literal arrived before the server said `+`.
     too_early: bool,
-    /// Wie oft sich jemand angemeldet hat.
+    /// How often someone logged in.
     logins: usize,
 }
 
 const HEADER: &str = "Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=\r\nFrom: a@b.de\r\n\
                     Date: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@b.de>\r\n\r\n";
 
-/// Ein Server mit drei Ordnern: INBOX sucht, „Kaputt" lehnt die Suche ab
-/// (`NO [BADCHARSET]`), „Gesperrt" lässt sich nicht öffnen.
+/// A server with three folders: INBOX searches, "Kaputt" rejects the search
+/// (`NO [BADCHARSET]`), "Gesperrt" cannot be opened.
 async fn imap(transcript: Arc<Mutex<Transcript>>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let port = listener.local_addr().expect("address").port();
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let transcript = transcript.clone();
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
@@ -65,8 +65,8 @@ async fn imap(transcript: Arc<Mutex<Transcript>>) -> u16 {
                         return;
                     }
                     let mut command = line.trim_end().to_owned();
-                    // Literale einsammeln: `{n}` am Ende heisst, n Bytes
-                    // folgen — aber erst nach unserem `+`.
+                    // Collect literals: `{n}` at the end means n bytes
+                    // follow — but only after our `+`.
                     while let Some(length) = command
                         .strip_suffix('}')
                         .and_then(|head| head.rsplit_once('{'))
@@ -89,7 +89,7 @@ async fn imap(transcript: Arc<Mutex<Transcript>>) -> u16 {
                         if stream.read_line(&mut rest).await.unwrap_or(0) == 0 {
                             return;
                         }
-                        let end = command.rfind('{').expect("Klammer");
+                        let end = command.rfind('{').expect("brace");
                         command.truncate(end);
                         command.push_str(&String::from_utf8_lossy(&literal));
                         command.push_str(rest.trim_end());
@@ -123,7 +123,7 @@ async fn imap(transcript: Arc<Mutex<Transcript>>) -> u16 {
                         if selected == "Kaputt" {
                             format!("{cursor} NO [BADCHARSET (US-ASCII)] nicht hier\r\n")
                         } else {
-                            // Unaufgefordertes dazwischen stört nicht.
+                            // Unsolicited responses in between do no harm.
                             format!("* 10 EXISTS\r\n* SEARCH 3 9 5\r\n{cursor} OK gesucht\r\n")
                         }
                     } else if upper.starts_with("UID FETCH") {
@@ -172,21 +172,21 @@ async fn umlauts_go_as_literal_and_only_after_the_continuation() {
     let result = backend(port)
         .search(&["INBOX".into()], "Grüße \"Rechnung\" Grüße", 2)
         .await
-        .expect("suchen");
+        .expect("search");
 
     let transcript = transcript.lock().unwrap();
     assert!(
         !transcript.too_early,
-        "Literal vor der Aufforderung geschickt"
+        "literal sent before the continuation"
     );
-    // Wie getippt (kein Falten), doppeltes Wort einmal, Anführungszeichen
-    // maskiert, CHARSET nur weil ein Wort nicht ASCII ist.
+    // As typed (no case folding), the duplicate word once, quotes escaped,
+    // CHARSET only because a word is not ASCII.
     assert_eq!(
         transcript.search,
         vec![r#"UID SEARCH CHARSET UTF-8 TEXT Grüße TEXT "\"Rechnung\"""#.to_owned()]
     );
 
-    // Die neuesten zwei der drei Treffer (9, 5), mit ihren Kopfzeilen.
+    // The newest two of the three hits (9, 5), with their headers.
     let mut ids: Vec<&str> = result
         .hits
         .iter()
@@ -206,7 +206,7 @@ async fn pure_ascii_without_charset_and_without_literal() {
     backend(port)
         .search(&["INBOX".into()], "Rechnung 2026", 10)
         .await
-        .expect("suchen");
+        .expect("search");
     assert_eq!(
         transcript.lock().unwrap().search,
         vec![r#"UID SEARCH TEXT "Rechnung" TEXT "2026""#.to_owned()]
@@ -224,7 +224,7 @@ async fn a_rejecting_folder_does_not_abort_the_search() {
             10,
         )
         .await
-        .expect("suchen");
+        .expect("search");
 
     assert_eq!(
         result.rejected,
@@ -232,6 +232,6 @@ async fn a_rejecting_folder_does_not_abort_the_search() {
     );
     assert_eq!(result.hits.len(), 3);
     assert!(result.hits.iter().all(|hit| hit.path == "INBOX"));
-    // Alles auf EINER Verbindung: Ein NO verwirft die Sitzung nicht.
+    // Everything on ONE connection: a NO does not discard the session.
     assert_eq!(transcript.lock().unwrap().logins, 1);
 }

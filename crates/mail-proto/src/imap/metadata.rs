@@ -1,22 +1,22 @@
-//! IMAP METADATA (RFC 5464): kleine private Einträge am Konto, die kein
-//! Mailprogramm als Ordner oder Nachricht zeigt.
+//! IMAP METADATA (RFC 5464): small private entries on the account that no
+//! mail program shows as a folder or a message.
 //!
-//! Von Hand geführt statt über `Session::get_metadata`: Das macht aus einem
-//! `NO` eine leere Antwort, und „da steht nichts" ist hier etwas anderes als
-//! „der Server sagt es gerade nicht".
+//! Driven by hand instead of via `Session::get_metadata`: that turns a
+//! `NO` into an empty answer, and "nothing is stored there" is something else here than
+//! "the server is not saying right now".
 
 use async_imap::imap_proto::{MailboxDatum, Response, ResponseCode, Status};
 
 use super::{ServerSession, connection_lost, convert_error};
 use crate::{AccountMetadata, ProtocolError, Result};
 
-/// Privat: nur für dieses Konto sichtbar, aber auf jedem seiner Geräte.
+/// Private: visible only to this account, but on every one of its devices.
 fn entry(key: &str) -> String {
     format!("/private/vendor/rustymail/{key}")
 }
 
-/// `METADATA` gilt für Ordner und Server, `METADATA-SERVER` nur für den
-/// Server. Gebraucht wird nur der (leerer Ordnername).
+/// `METADATA` covers folders and the server, `METADATA-SERVER` only the
+/// server. Only the server one is needed (empty folder name).
 async fn supported(session: &mut ServerSession) -> Result<bool> {
     let capabilities = session.capabilities().await.map_err(convert_error)?;
     Ok(capabilities.has_str("METADATA") || capabilities.has_str("METADATA-SERVER"))
@@ -46,7 +46,7 @@ pub(super) async fn read(session: &mut ServerSession, key: &str) -> Result<Accou
     }
 }
 
-/// `None` löscht. `false`: Der Server kann keine privaten Einträge.
+/// `None` deletes. `false`: the server cannot store private entries.
 pub(super) async fn write(
     session: &mut ServerSession,
     key: &str,
@@ -57,8 +57,8 @@ pub(super) async fn write(
     }
     let value = match value {
         None => "NIL".to_owned(),
-        // Nur, was in Anführungszeichen ohne Maskierung auskommt: Die
-        // Bibliothek nimmt Maskierungen beim Lesen nicht zurück.
+        // Only what fits in quotes without escaping: the library does
+        // not undo escapes when reading.
         Some(value)
             if value
                 .bytes()
@@ -82,7 +82,7 @@ pub(super) async fn write(
 
 struct Rejection {
     reason: String,
-    /// `NO [METADATA NOPRIVATE]`: Private Einträge gibt es hier nicht.
+    /// `NO [METADATA NOPRIVATE]`: there are no private entries here.
     no_private: bool,
 }
 
@@ -92,8 +92,8 @@ impl Rejection {
     }
 }
 
-/// Schickt einen Befehl und liest bis zu seiner Schlusszeile. Außen ein
-/// Verbindungsfehler; innen die Ablehnung, wenn der Server `NO`/`BAD` sagt.
+/// Sends a command and reads up to its tagged completion line. Outer: a
+/// connection error; inner: the rejection when the server says `NO`/`BAD`.
 async fn execute(
     session: &mut ServerSession,
     command: &str,

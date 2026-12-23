@@ -1,13 +1,13 @@
-//! Welcher Ordner eine Rolle hat, auch wenn der Server sie nicht nennt.
+//! Which folder has a role, even if the server does not name it.
 
 use crate::Folder;
 
-/// Die Namen, unter denen ein Ordner mit dieser Rolle sonst noch auftaucht.
+/// The other names under which a folder with this role shows up.
 ///
-/// Nur der Rückfall. Die Rolle (SPECIAL-USE, RFC 6154) ist die verlässliche
-/// Antwort — aber längst nicht jeder Server gibt sie heraus. Die Liste ist
-/// bewusst fest und kein „enthält sent": Ein Ordner „Rechnungen gesendet
-/// 2024" ist nicht der Postausgang.
+/// Only the fallback. The role (SPECIAL-USE, RFC 6154) is the reliable
+/// answer — but far from every server hands it out. The list is fixed on
+/// purpose and not a "contains sent": a folder "Rechnungen gesendet
+/// 2024" is not the sent folder.
 fn names_for(role: &str) -> &'static [&'static str] {
     match role {
         "sent" => &[
@@ -33,8 +33,8 @@ fn names_for(role: &str) -> &'static [&'static str] {
     }
 }
 
-/// Sucht einen Ordner mit dieser Rolle — erst über die Rolle, dann über den
-/// Namen.
+/// Looks for a folder with this role — first by the role, then by the
+/// name.
 pub fn folder_with_role(folders: &[Folder], role: &str) -> Option<String> {
     if let Some(by_role) = folders
         .iter()
@@ -48,15 +48,15 @@ pub fn folder_with_role(folders: &[Folder], role: &str) -> Option<String> {
         .iter()
         .find(|entry| {
             let full = entry.path.to_lowercase();
-            // Auch den letzten Pfadteil prüfen: „INBOX.Gesendet" heisst in
-            // der Liste so, der Ordner aber „Gesendet".
+            // Check the last path segment too: "INBOX.Gesendet" is called
+            // that in the list, but the folder is "Gesendet".
             let last_segment = full.rsplit(['/', '.']).next().unwrap_or(&full).to_owned();
             names.contains(&full.as_str())
                 || names.contains(&last_segment.as_str())
                 || names.contains(&entry.name.to_lowercase().as_str())
         })
-        // Gmail hat kein Archiv: Archivieren heisst dort, dass die Mail nur
-        // noch unter „Alle Nachrichten" (\All) steht.
+        // Gmail has no archive: archiving there means the mail only remains
+        // under "All Mail" (\All).
         .or_else(|| {
             folders
                 .iter()

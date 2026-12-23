@@ -1,10 +1,10 @@
-//! `nach_message_id` gegen einen nachgeahmten IMAP-Server, ohne Netz.
+//! `find_by_message_id` against a fake IMAP server, without network.
 //!
-//! Stalwart durchsucht die Kopfzeile Message-ID nicht: `UID SEARCH HEADER
-//! Message-ID …` ist dort immer leer (#1964, gemessen am 21.12.2026 im
-//! Container und am echten Server). Die Nachahmung antwortet genauso und
-//! liefert auf `FETCH` die Message-ID jeder Nachricht. Gegen echte Server
-//! prüft `message_id_gegen_server.rs`.
+//! Stalwart does not search the Message-ID header: `UID SEARCH HEADER
+//! Message-ID …` is always empty there (#1964, measured on 21.12.2026 in the
+//! container and on the real server). The fake answers the same way and
+//! returns the Message-ID of every message on `FETCH`. Real servers are
+//! checked by `message_id_against_server.rs`.
 #![cfg(feature = "test-support")]
 
 use std::sync::{Arc, Mutex};
@@ -25,19 +25,19 @@ fn tls() -> TlsAcceptor {
             vec![certificate.into()],
             rustls::pki_types::PrivateKeyDer::Pkcs8(key.into()),
         )
-        .expect("Testzertifikat");
+        .expect("test certificate");
     TlsAcceptor::from(Arc::new(config))
 }
 
 type CommandLog = Arc<Mutex<Vec<String>>>;
 
-/// Die Nachricht mit der Nummer `nummer` hat UID `nummer + 100`.
+/// The message with sequence number `number` has UID `number + 100`.
 const UID_OFFSET: u32 = 100;
 
-/// Ein Ordner mit `anzahl` Nachrichten, Nummer und UID wie oben. Nummer `n` trägt `<m{n}@x>`, es sei
-/// denn, `besondere` nennt für sie eine andere Message-ID. `suche_kann`: Die
-/// Suche nach der Kopfzeile trifft (wie GreenMail und Dovecot) statt immer
-/// leer zu sein (wie Stalwart).
+/// A folder with `count` messages, number and UID as above. Number `n` carries `<m{n}@x>`,
+/// unless `special` names another Message-ID for it. `search_works`: the
+/// header search hits (like GreenMail and Dovecot) instead of always being
+/// empty (like Stalwart).
 async fn server(
     seen: CommandLog,
     count: u32,
@@ -45,7 +45,7 @@ async fn server(
     search_works: bool,
 ) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-    let port = listener.local_addr().expect("Adresse").port();
+    let port = listener.local_addr().expect("address").port();
     let message_id = move |number: u32| {
         special
             .iter()
@@ -55,7 +55,7 @@ async fn server(
     };
     tokio::spawn(async move {
         loop {
-            let (tcp, _) = listener.accept().await.expect("Verbindung");
+            let (tcp, _) = listener.accept().await.expect("connection");
             let seen = seen.clone();
             tokio::spawn(async move {
                 let Ok(stream) = tls().accept(tcp).await else {
@@ -72,7 +72,7 @@ async fn server(
                     let Some((cursor, rest)) = command.split_once(' ') else {
                         return;
                     };
-                    seen.lock().expect("Protokoll").push(rest.to_owned());
+                    seen.lock().expect("log").push(rest.to_owned());
                     let upper = rest.to_ascii_uppercase();
                     let response = if upper.starts_with("CAPABILITY") {
                         format!("* CAPABILITY IMAP4rev1 UIDPLUS\r\n{cursor} OK\r\n")
@@ -93,7 +93,7 @@ async fn server(
                         .map(|set| (true, set))
                         .or_else(|| upper.strip_prefix("FETCH ").map(|set| (false, set)))
                     {
-                        // Nummern bei FETCH, UIDs bei UID FETCH.
+                        // Sequence numbers for FETCH, UIDs for UID FETCH.
                         let offset = if uid { UID_OFFSET } else { 0 };
                         let numbers = set
                             .split(' ')
@@ -102,8 +102,8 @@ async fn server(
                             .split(',')
                             .flat_map(|part| {
                                 let (from, until) = part.split_once(':').unwrap_or((part, part));
-                                let from: u32 = from.parse().expect("von");
-                                let until: u32 = until.parse().expect("bis");
+                                let from: u32 = from.parse().expect("from");
+                                let until: u32 = until.parse().expect("until");
                                 (from - offset)..=(until - offset).min(count)
                             })
                             .collect::<Vec<_>>();
@@ -145,7 +145,7 @@ fn backend(port: u16) -> ImapBackend {
 
 fn fetches(seen: &CommandLog) -> Vec<String> {
     seen.lock()
-        .expect("Protokoll")
+        .expect("log")
         .iter()
         .filter(|command| command.to_ascii_uppercase().starts_with("FETCH "))
         .map(|command| command.split(' ').nth(1).unwrap_or_default().to_owned())
@@ -156,7 +156,7 @@ async fn lookup(port: u16, message_id: &str) -> Lookup {
     backend(port)
         .find_by_message_id("Drafts", message_id)
         .await
-        .expect("suchen")
+        .expect("search")
 }
 
 async fn uids(port: u16, message_id: &str) -> Vec<String> {
@@ -178,7 +178,7 @@ async fn finds_it_even_if_the_server_search_says_nothing() {
     let port = server(seen.clone(), 5, &[(3, "nanohive-a1@rustymail")], false).await;
 
     assert_eq!(uids(port, "nanohive-a1@rustymail").await, ["103"]);
-    // Mit spitzen Klammern gesucht ist es dieselbe Kennung.
+    // Searched with angle brackets it is the same ID.
     assert_eq!(uids(port, "<nanohive-a1@rustymail>").await, ["103"]);
     assert_eq!(fetches(&seen), ["1:5", "1:5"]);
 }
@@ -193,15 +193,15 @@ async fn only_the_exact_id_is_a_hit() {
     ];
     let port = server(seen.clone(), 5, special, false).await;
 
-    // Fünf Nachrichten, alle angesehen: Das Nein ist sicher.
+    // Five messages, all looked at: the no is certain.
     assert_eq!(lookup(port, "nanohive-a1@rustymail").await, Lookup::Absent);
     assert_eq!(lookup(port, "nanohive-a1").await, Lookup::Absent);
 }
 
 #[tokio::test]
 async fn even_from_the_server_search_only_the_exact_one_counts() {
-    // Wie GreenMail und Dovecot: HEADER sucht einen Teil und trifft auch
-    // Nummer 3 und 4.
+    // Like GreenMail and Dovecot: HEADER matches a substring and also hits
+    // numbers 3 and 4.
     let seen = CommandLog::default();
     let special = &[
         (2, "nanohive-a1@rustymail"),
@@ -248,7 +248,7 @@ async fn further_back_it_stays_empty_rather_than_wrong() {
     let seen = CommandLog::default();
     let port = server(seen.clone(), 5_600, &[(600, "alt@rustymail")], false).await;
 
-    // Nicht „nicht da": Wer bei 5000 aufhört, weiss es nicht.
+    // Not "not there": whoever stops at 5000 does not know.
     assert_eq!(lookup(port, "alt@rustymail").await, Lookup::Unclear);
 }
 

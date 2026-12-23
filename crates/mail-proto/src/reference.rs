@@ -1,10 +1,10 @@
-//! Message-Ids und Antwortpräfixe, wie sie in Kopfzeilen stehen.
+//! Message-Ids and reply prefixes as they appear in headers.
 
 /// `<abc@example.com>` → `abc@example.com`.
 ///
-/// Die spitzen Klammern gehören zur Kopfzeilensyntax, nicht zur Kennung. Wer
-/// sie stehen lässt, vergleicht irgendwann `<a@b>` mit `a@b` und findet
-/// nichts — das ist der Fehler, der Gespräche grundlos aufspaltet.
+/// The angle brackets belong to the header syntax, not to the id. Whoever
+/// leaves them in will at some point compare `<a@b>` with `a@b` and find
+/// nothing — that is the bug that splits threads for no reason.
 pub fn clean_id(raw_data: &str) -> String {
     raw_data
         .trim()
@@ -14,16 +14,16 @@ pub fn clean_id(raw_data: &str) -> String {
         .to_owned()
 }
 
-/// Trägt der Betreff ein Antwort- oder Weiterleitungspräfix?
+/// Does the subject carry a reply or forward prefix?
 pub fn is_reply(subject: &str) -> bool {
     prefix_len(subject.trim_start()) > 0
 }
 
-/// Länge eines führenden Antwortpräfixes in Bytes, oder 0.
+/// Length of a leading reply prefix in bytes, or 0.
 ///
-/// Deutsche Präfixe gehören dazu: In einem deutschen Postfach ist `AW:`
-/// häufiger als `Re:`, und `WG:` ist die Weiterleitung. Ein Client, der nur
-/// `Re:` kennt, zerreisst hier jeden zweiten Strang.
+/// German prefixes are included: in a German mailbox `AW:` is more common
+/// than `Re:`, and `WG:` is the forward. A client that only knows `Re:`
+/// tears every other thread apart here.
 pub fn prefix_len(rest: &str) -> usize {
     const PREFIXES: &[&str] = &[
         "re:",
@@ -43,7 +43,7 @@ pub fn prefix_len(rest: &str) -> usize {
         if lower.starts_with(prefix) {
             return prefix.len();
         }
-        // `Re[2]:` und `Re(2):` kommen von Outlook und einigen Webmailern.
+        // `Re[2]:` and `Re(2):` come from Outlook and some webmailers.
         if let Some(body) = prefix.strip_suffix(':') {
             for (open, closed) in [('[', ']'), ('(', ')')] {
                 let begin = format!("{body}{open}");

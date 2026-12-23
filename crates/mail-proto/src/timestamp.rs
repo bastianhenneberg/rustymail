@@ -1,16 +1,15 @@
-//! Unix-Millisekunden als IMAP-Zeitpunkt.
+//! Unix milliseconds as an IMAP timestamp.
 //!
-//! IMAP verlangt für `APPEND` ein Datum in der Form
-//! `"17-Jul-1996 02:44:25 -0700"` — mit Anführungszeichen, englischem
-//! Monatskürzel und Zonenversatz. Ohne diese Angabe setzt der Server den
-//! Zeitpunkt des Einlegens, und eine verschobene oder kopierte Nachricht
-//! trägt dann das Datum des Umzugstags. In einem nach Datum sortierten
-//! Postfach rutscht sie damit nach oben und wirkt wie neu.
+//! For `APPEND`, IMAP requires a date in the form
+//! `"17-Jul-1996 02:44:25 -0700"` — with quotes, English month abbreviation
+//! and zone offset. Without it the server sets the time of the append, and
+//! a moved or copied message then carries the date of the moving day. In a
+//! mailbox sorted by date it thus slides to the top and looks new.
 //!
-//! Gerechnet wird ohne Fremdbibliothek: Howard Hinnants Verfahren zur
-//! Umrechnung von Tagen seit 1970 in ein bürgerliches Datum. Der Zonenversatz
-//! ist immer `+0000` — der Zeitpunkt stimmt damit, und eine falsche Zone wäre
-//! schlimmer als eine ungewohnte.
+//! The arithmetic uses no third-party library: Howard Hinnant's algorithm
+//! for converting days since 1970 into a civil date. The zone offset is
+//! always `+0000` — the point in time is still right, and a wrong zone
+//! would be worse than an unusual one.
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -32,11 +31,11 @@ pub fn to_imap_date(millis: i64) -> String {
     )
 }
 
-/// Tage seit dem 1.1.1970 → (Jahr, Monat, Tag).
+/// Days since 1.1.1970 → (year, month, day).
 ///
-/// Nach Howard Hinnant: Das Jahr beginnt im März, dadurch fällt der
-/// Schalttag ans Ende und die Fallunterscheidung entfällt. Die
-/// Verschiebung 719_468 setzt den Nullpunkt vom 1.3.0000 auf den 1.1.1970.
+/// After Howard Hinnant: the year starts in March, so the leap day falls at
+/// the end and the case distinction disappears. The shift 719_468 moves the
+/// origin from 1.3.0000 to 1.1.1970.
 fn civil_from_days(days_since_1970: i64) -> (i64, i64, i64) {
     let days = days_since_1970 + 719_468;
     let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
@@ -56,7 +55,7 @@ fn civil_from_days(days_since_1970: i64) -> (i64, i64, i64) {
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-/// Unix-Millisekunden → `2026-11-12T14:07:33Z`, für JMAP `receivedAt`.
+/// Unix milliseconds → `2026-11-12T14:07:33Z`, for JMAP `receivedAt`.
 pub fn to_rfc3339(millis: i64) -> String {
     let seconds = millis.div_euclid(1000);
     let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
@@ -69,12 +68,12 @@ pub fn to_rfc3339(millis: i64) -> String {
     )
 }
 
-/// `2026-11-12T14:07:33Z` → Unix-Millisekunden.
+/// `2026-11-12T14:07:33Z` → Unix milliseconds.
 ///
-/// JMAP gibt Zeitpunkte nach RFC 3339 heraus. Eine Datumsbibliothek dafür
-/// einzubinden wäre viel für ein festes Format — die Umkehrung der Rechnung
-/// oben genügt. Was nicht passt, gibt `None`: Ein geratener Zeitpunkt wäre
-/// schlimmer als keiner, denn danach wird sortiert.
+/// JMAP hands out timestamps per RFC 3339. Pulling in a date library for
+/// that would be a lot for one fixed format — inverting the arithmetic
+/// above is enough. Whatever does not fit gives `None`: a guessed timestamp
+/// would be worse than none, because things are sorted by it.
 pub fn from_rfc3339(text: &str) -> Option<i64> {
     let text = text.trim();
     let (date, rest) = text.split_once('T').or_else(|| text.split_once(' '))?;
@@ -84,7 +83,7 @@ pub fn from_rfc3339(text: &str) -> Option<i64> {
     let month: i64 = date_parts.next()?.parse().ok()?;
     let day: i64 = date_parts.next()?.parse().ok()?;
 
-    // Zonenangabe abtrennen. `Z` heisst UTC; ein Versatz wird verrechnet.
+    // Split off the zone. `Z` means UTC; an offset is applied.
     let (time_part, offset_seconds) = if let Some(stripped) = rest.strip_suffix('Z') {
         (stripped, 0)
     } else if let Some(index) = rest.rfind(['+', '-']) {
@@ -104,15 +103,15 @@ pub fn from_rfc3339(text: &str) -> Option<i64> {
     let minute: i64 = time_parts.next()?.parse().ok()?;
     let second: f64 = time_parts.next().unwrap_or("0").parse().unwrap_or(0.0);
 
-    // Bereiche prüfen, bevor gerechnet wird. Die Tagesrechnung normalisiert
-    // sonst klaglos: Aus „Monat 13, Tag 45, Stunde 99" würde ein gültiger
-    // Zeitpunkt irgendwo im Folgejahr — und eine Liste, die danach sortiert,
-    // zeigt die Nachricht an einer Stelle, an der sie niemand sucht.
+    // Check ranges before computing. Otherwise the day arithmetic normalizes
+    // without complaint: "month 13, day 45, hour 99" would become a valid
+    // timestamp somewhere in the following year — and a list sorted by it
+    // shows the message at a place where nobody looks for it.
     if !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || !(0..=23).contains(&hour)
         || !(0..=59).contains(&minute)
-        // 60 ist erlaubt: Schaltsekunde.
+        // 60 is allowed: leap second.
         || !(0.0..=60.0).contains(&second)
     {
         return None;
@@ -123,7 +122,7 @@ pub fn from_rfc3339(text: &str) -> Option<i64> {
     Some(seconds * 1000)
 }
 
-/// Umkehrung von `buergerliches_datum`.
+/// Inverse of `civil_from_days`.
 fn days_since_1970(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
@@ -140,20 +139,20 @@ mod tests {
 
     #[test]
     fn known_timestamps() {
-        // Der Nullpunkt.
+        // The origin.
         assert_eq!(to_imap_date(0), "\"01-Jan-1970 00:00:00 +0000\"");
-        // Ein Schalttag — der Fall, an dem selbst gebaute Datumsrechnungen
-        // reihenweise scheitern.
+        // A leap day — the case on which home-made date arithmetic fails
+        // in droves.
         assert_eq!(
             to_imap_date(1_709_164_800_000),
             "\"29-Feb-2024 00:00:00 +0000\""
         );
-        // Jahreswechsel, eine Sekunde davor.
+        // Turn of the year, one second before.
         assert_eq!(
             to_imap_date(1_735_689_599_000),
             "\"31-Dec-2024 23:59:59 +0000\""
         );
-        // Ein gewöhnlicher Zeitpunkt mit Uhrzeit.
+        // An ordinary timestamp with time of day.
         assert_eq!(
             to_imap_date(1_763_000_000_000),
             "\"13-Nov-2025 02:13:20 +0000\""
@@ -162,10 +161,9 @@ mod tests {
 
     #[test]
     fn before_1970_does_not_break() {
-        // Kommt vor: Nachrichten mit falsch gestellter Uhr tragen
-        // Zeitstempel aus den Sechzigern. Eine Division, die dabei in die
-        // falsche Richtung rundet, erzeugt den 32. eines Monats — und der
-        // Server lehnt den ganzen APPEND ab.
+        // It happens: messages from a misset clock carry timestamps from the
+        // sixties. A division that rounds the wrong way here produces the
+        // 32nd of a month — and the server rejects the whole APPEND.
         let date = to_imap_date(-86_400_000);
         assert_eq!(date, "\"31-Dec-1969 00:00:00 +0000\"");
     }
@@ -181,12 +179,12 @@ mod tests {
             from_rfc3339("2025-11-13T02:13:20Z"),
             Some(1_763_000_000_000)
         );
-        // Mit Zonenversatz: 12:00 in +02:00 ist 10:00 UTC.
+        // With zone offset: 12:00 at +02:00 is 10:00 UTC.
         assert_eq!(
             from_rfc3339("2025-11-13T12:00:00+02:00"),
             from_rfc3339("2025-11-13T10:00:00Z")
         );
-        // Bruchteile von Sekunden kommen vor und dürfen nicht stören.
+        // Fractions of seconds occur and must not get in the way.
         assert_eq!(
             from_rfc3339("2025-11-13T02:13:20.123Z"),
             Some(1_763_000_000_000)
@@ -195,9 +193,9 @@ mod tests {
 
     #[test]
     fn unreadable_returns_nothing() {
-        // Lieber kein Zeitpunkt als ein geratener — danach wird sortiert.
+        // Better no timestamp than a guessed one — things are sorted by it.
         for garbage in ["", "heute", "2026-13-45T99:99:99Z", "2026-11-12"] {
-            assert_eq!(from_rfc3339(garbage), None, "bei {garbage:?}");
+            assert_eq!(from_rfc3339(garbage), None, "for {garbage:?}");
         }
     }
 
@@ -205,9 +203,9 @@ mod tests {
     fn round_trip_stays_equal() {
         for millis in [0, 1_700_000_000_000, 1_763_000_000_000, -86_400_000] {
             let imap = to_imap_date(millis);
-            // Aus dem IMAP-Format wieder einen Zeitpunkt zu machen ist nicht
-            // Aufgabe dieser Kiste — geprüft wird die RFC-3339-Richtung
-            // gegen dieselbe Tagesrechnung.
+            // Turning the IMAP format back into a timestamp is not this
+            // crate's job — the RFC 3339 direction is checked against the
+            // same day arithmetic.
             assert!(imap.len() > 10);
         }
         assert_eq!(days_since_1970(1970, 1, 1), 0);
@@ -219,7 +217,7 @@ mod tests {
         let date = to_imap_date(1_700_000_000_000);
         assert!(date.starts_with('"') && date.ends_with('"'), "{date}");
         let inner = date.trim_matches('"');
-        assert_eq!(inner.len(), 26, "Länge laut RFC 3501: {inner}");
+        assert_eq!(inner.len(), 26, "length per RFC 3501: {inner}");
         assert!(inner.ends_with(" +0000"));
     }
 

@@ -1,14 +1,14 @@
-"""Hilfen für append-against-server.sh: Ist ein IMAP-Server bereit, und die
-Einrichtung eines frischen Stalwart über seine eigene Schnittstelle.
+"""Helpers for append-against-server.sh: is an IMAP server ready, and the
+setup of a fresh Stalwart through its own API.
 
-Nach dem Vorbild von nanohive-mail tests/stalwart.py.
+Modelled on nanohive-mail tests/stalwart.py.
 
-beginnen <port>: beendet die Ersteinrichtung und gibt die Anmeldung des
-Verwalters aus.
-gruss <port>: gelingt, sobald auf dem Port ein IMAP-Server über TLS grüßt —
-für alle drei Server, nicht nur Stalwart.
-fuellen <port> <anmeldung> <verzeichnis> <benutzer> <geheimnis>: hinterlegt
-server.pem und server.key aus dem Verzeichnis und legt den Benutzer an.
+beginnen <port>: finishes the initial setup and prints the admin's
+credentials.
+gruss <port>: succeeds as soon as an IMAP server greets over TLS on the port —
+for all three servers, not just Stalwart.
+fuellen <port> <credentials> <directory> <user> <secret>: stores server.pem
+and server.key from the directory and creates the user.
 """
 
 import base64
@@ -79,8 +79,8 @@ def fuellen(port, anmeldung, verzeichnis, benutzer, geheimnis):
 
 
 def gruss(port):
-    # Das Zertifikat ist eines nur für diesen Lauf; geprüft wird hier nur, ob
-    # der Server schon antwortet.
+    # The certificate is one for this run only; this only checks whether the
+    # server answers yet.
     kontext = ssl._create_unverified_context()
     with socket.create_connection(("127.0.0.1", int(port)), timeout=3) as roh:
         with kontext.wrap_socket(roh, server_hostname="localhost") as verbindung:
