@@ -27,8 +27,13 @@
 
 mod edit;
 mod html;
+mod revision;
 
 pub use edit::*;
+pub use revision::{
+    DiffKind, DiffPiece, RevisionLine, RevisionPlan, apply_revision, gaps, own_text_end,
+    plan_revision, revision_lines, text_diff,
+};
 #[allow(unused_imports)]
 pub(crate) use html::{FORMATTED_MARKER, blocks_as_html, html_frame};
 pub use html::{
@@ -687,5 +692,7 @@ pub fn compose_document_from_text(text: String) -> ComposeDocument {
     ComposeDocument::from_text(&text)
 }
 
+#[cfg(test)]
+mod revision_tests;
 #[cfg(test)]
 mod tests;
