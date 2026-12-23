@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{Bild, Schreibdokument, Signatur, Signaturart};
@@ -678,41 +678,86 @@ impl Postfach {
         );
     }
 
-    /// Unter dem Text der Schreibmaske: die Signatur als Vorschau und der
-    /// Schalter, ob sie mitgeht. Nur bei einer HTML-Signatur — eine
-    /// Klartext-Signatur steht im Text.
-    pub(crate) fn signatur_in_maske(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let maske = self.schreiben.as_ref()?;
-        if !maske.html_signatur {
-            return None;
-        }
+    /// The signature at the quote boundary of the compose form (#11800):
+    /// where it goes out, between the own text and the quote, with the
+    /// switch whether it goes along. On a white sheet even in the dark,
+    /// because that is how it arrives. Only for an HTML signature — a plain
+    /// text signature stands in the text.
+    fn signatur_in_maske(&self, postfach: &WeakEntity<Postfach>, cx: &App) -> AnyElement {
+        let Some(maske) = self.schreiben.as_ref().filter(|maske| maske.html_signatur) else {
+            return div().into_any_element();
+        };
         let an = maske.mit_signatur;
-        let mut block = v_flex().gap_1().child(
-            h_flex().gap_2().items_center().child(
-                Button::new("signatur-mit")
-                    .ghost()
-                    .xsmall()
-                    .selected(an)
-                    .label(if an {
-                        "✓ Signatur anhängen"
-                    } else {
-                        "Signatur anhängen"
-                    })
-                    .on_click(cx.listener(|dies, _, window, cx| {
+        let umschalten = {
+            let postfach = postfach.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                postfach
+                    .update(cx, |dies, cx| {
                         if let Some(maske) = dies.schreiben.as_mut() {
                             maske.mit_signatur = !maske.mit_signatur;
                         }
                         dies.entwurf_geaendert(window, cx);
                         cx.notify();
-                    })),
-            ),
-        );
+                    })
+                    .ok();
+            }
+        };
+        let kopf = h_flex()
+            .gap_2()
+            .items_center()
+            .child(leise(if an { "Signatur" } else { "Ohne Signatur" }, cx).text_xs())
+            .child(
+                Button::new("signatur-mit")
+                    .ghost()
+                    .xsmall()
+                    .label(if an {
+                        "Weglassen"
+                    } else {
+                        "Signatur einfügen"
+                    })
+                    .tooltip(if an {
+                        "Diese Mail ohne Signatur senden"
+                    } else {
+                        "Die Signatur des Kontos mitsenden"
+                    })
+                    .on_click(umschalten),
+            );
+        let mut block = v_flex()
+            .gap_1()
+            .pt_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(kopf);
         if an {
             block = block.child(self.signatur_vorschau(&maske.konto_id, cx));
-        } else {
-            block = block.child(leise("Diese Mail geht ohne Signatur.", cx));
         }
-        Some(block.into_any_element())
+        block.into_any_element()
+    }
+}
+
+/// The signature as the boundary slot of the compose form's editor. Its own
+/// view, so a new preview or the switch redraws only this and not the text.
+pub(crate) struct SignaturePlace {
+    postfach: WeakEntity<Postfach>,
+    _beobachter: Subscription,
+}
+
+impl SignaturePlace {
+    pub(crate) fn new(postfach: Entity<Postfach>, cx: &mut Context<Self>) -> Self {
+        let beobachter = cx.observe(&postfach, |_, _, cx| cx.notify());
+        Self {
+            postfach: postfach.downgrade(),
+            _beobachter: beobachter,
+        }
+    }
+}
+
+impl Render for SignaturePlace {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.postfach.upgrade() {
+            Some(postfach) => postfach.read(cx).signatur_in_maske(&self.postfach, cx),
+            None => div().into_any_element(),
+        }
     }
 }
 

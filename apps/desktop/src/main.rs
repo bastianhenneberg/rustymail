@@ -261,6 +261,7 @@ fn main() -> std::process::ExitCode {
         // ein Schrägstrich. Esc ausserhalb eines Feldes schliesst die Suche
         // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
         cx.bind_keys(postfach_tasten());
+        cx.bind_keys(entwuerfe::compose_keys());
         editor::tasten_binden(cx);
         #[cfg(target_os = "macos")]
         mac_menue(cx);
@@ -919,9 +920,11 @@ struct Schreibmaske {
     /// die, die er gesehen hat.
     anhaenge: Vec<AnhangAnsicht>,
     entwurf: entwuerfe::Entwurfsstand,
-    /// Cc und Bcc erst auf Wunsch zeigen. Bei „Allen antworten" mit Kopie
-    /// gleich offen, sonst stünde dort ein Empfänger, den niemand sieht.
-    kopie_zeigen: bool,
+    /// Cc and Bcc only on request, each on its own, like Thunderbird and
+    /// Spark. Open from the start when they hold someone (reply all with
+    /// copies, a draft): otherwise a recipient would be hidden.
+    show_cc: bool,
+    show_bcc: bool,
     laeuft: bool,
     /// Das Konto hat eine HTML-Signatur: Die Maske zeigt sie unter dem Text.
     html_signatur: bool,
@@ -1021,17 +1024,14 @@ impl Schreibmaske {
                     .default_value(wert)
             })
         };
-        let kopie_zeigen = !inhalt.kopie.is_empty() || !inhalt.blindkopie.is_empty();
+        let art = inhalt.art;
+        let show_cc = !inhalt.kopie.is_empty();
+        let show_bcc = !inhalt.blindkopie.is_empty();
         let mit_signatur = inhalt.mit_signatur;
         let an = feld(inhalt.an, "Empfänger, durch Komma getrennt", window, cx);
-        let kopie = feld(inhalt.kopie, "Kopie an", window, cx);
-        let blindkopie = feld(
-            inhalt.blindkopie,
-            "Blindkopie an — sieht sonst niemand",
-            window,
-            cx,
-        );
-        let betreff = feld(inhalt.betreff, "Betreff", window, cx);
+        let kopie = feld(inhalt.kopie, "", window, cx);
+        let blindkopie = feld(inhalt.blindkopie, "sieht sonst niemand", window, cx);
+        let betreff = feld(inhalt.betreff, "", window, cx);
         // Die Schreibmarke steht am Anfang — über Signatur und Zitat, wo man
         // zu schreiben anfängt. Ohne Dokument ist es ein Entwurf in „Nur
         // Text“ (oder von vor #11452).
@@ -1040,6 +1040,16 @@ impl Schreibmaske {
             .dokument
             .unwrap_or_else(|| mail_core::Schreibdokument::aus_klartext(&inhalt.text));
         let text = cx.new(|cx| editor::Schreibfeld::new(dokument, bilder, nur_text, window, cx));
+        // The signature stands where it goes out: between the own text and
+        // the quote (#11800). A reply opens with the quote folded, as in
+        // Gmail; a forward shows what it forwards.
+        let postfach = cx.entity();
+        let platz = cx.new(|cx| signatur::SignaturePlace::new(postfach, cx));
+        let falten = matches!(art, Schreibart::Antworten | Schreibart::AllenAntworten);
+        text.update(cx, |feld, cx| {
+            feld.set_boundary_slot(Some(platz.into()), cx);
+            feld.fold_quote(falten, cx);
+        });
         if text_zuerst {
             let fokus = text.read(cx).focus_handle(cx);
             window.focus(&fokus, cx);
@@ -1051,7 +1061,8 @@ impl Schreibmaske {
             konto_id: inhalt.konto_id,
             art: inhalt.art,
             bezug: inhalt.bezug_nachricht_id,
-            kopie_zeigen,
+            show_cc,
+            show_bcc,
             an,
             kopie,
             blindkopie,
@@ -5727,18 +5738,10 @@ impl Postfach {
             .iter()
             .find(|konto| konto.id == maske.konto_id)
             .map(|konto| match &konto.absendername {
-                Some(name) => format!("von {name} <{}>", konto.adresse),
-                None => format!("von {}", konto.adresse),
+                Some(name) => format!("{name} <{}>", konto.adresse),
+                None => konto.adresse.clone(),
             })
             .unwrap_or_default();
-
-        let zeile = |beschriftung: &'static str, feld: &Entity<InputState>, cx: &App| {
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(div().w(px(72.0)).child(leise(beschriftung, cx)))
-                .child(div().flex_1().child(Input::new(feld).small()))
-        };
 
         let leiste = h_flex()
             .h(px(KOPFHOEHE))
@@ -5757,20 +5760,23 @@ impl Postfach {
             )
             .children(maske.entwurf.anzeige().map(|anzeige| {
                 // Gescheitert muss auffallen; der Grund steht unten in der Maske.
-                let text = leise(anzeige.text(), cx);
                 match anzeige {
-                    entwuerfe::Anzeige::Gespeichert => text,
-                    entwuerfe::Anzeige::NichtGesichert => text.text_color(cx.theme().danger),
+                    entwuerfe::Anzeige::Gespeichert => leise(
+                        match maske.entwurf.saved_at() {
+                            Some(um) => format!("Gespeichert · {um}"),
+                            None => anzeige.text().to_owned(),
+                        },
+                        cx,
+                    )
+                    .text_xs(),
+                    entwuerfe::Anzeige::NichtGesichert => leise(anzeige.text(), cx)
+                        .text_xs()
+                        .text_color(cx.theme().danger),
                 }
             }))
             .child(
                 werkzeug("anhaengen", Symbol::Paperclip, "Dateien anhängen")
                     .on_click(cx.listener(|dies, _, window, cx| dies.dateien_waehlen(window, cx))),
-            )
-            .child(
-                werkzeug("verwerfen", Symbol::Trash, "Verwerfen").on_click(
-                    cx.listener(|dies, _, window, cx| dies.schreiben_verwerfen(window, cx)),
-                ),
             )
             .child(
                 werkzeug(
@@ -5789,51 +5795,74 @@ impl Postfach {
                     .icon(Symbol::Send)
                     .loading(maske.laeuft)
                     .label(if maske.laeuft { "sendet…" } else { "Senden" })
+                    .tooltip(concat!("Senden (", taste!("Enter"), ")"))
                     .on_click(cx.listener(|dies, _, window, cx| dies.schreiben_senden(window, cx))),
             );
 
         let mut inhalt = v_flex()
-            .gap_2()
             .w_full()
-            .px_8()
-            .py_6()
-            .children(self.versand_hinweis(cx))
-            .child(leise(absender, cx))
-            .child(zeile("An", &maske.an, cx));
-
-        if maske.kopie_zeigen {
-            inhalt = inhalt.child(zeile("Kopie", &maske.kopie, cx)).child(zeile(
-                "Blindkopie",
-                &maske.blindkopie,
-                cx,
-            ));
-        } else {
-            inhalt = inhalt.child(
-                h_flex().child(
-                    Button::new("kopie-zeigen")
-                        .ghost()
-                        .xsmall()
-                        .label("+ Kopie / Blindkopie")
-                        .on_click(cx.listener(|dies, _, _window, cx| {
-                            if let Some(maske) = dies.schreiben.as_mut() {
-                                maske.kopie_zeigen = true;
-                            }
-                            cx.notify();
-                        })),
+            .children(
+                self.versand_hinweis(cx)
+                    .map(|hinweis| div().px_6().pt_4().child(hinweis)),
+            )
+            .child(entwuerfe::kopfzeile("Von", cx).child(div().text_sm().child(absender)))
+            .child(
+                entwuerfe::kopfzeile("An", cx)
+                    .child(div().flex_1().child(entwuerfe::kopffeld(&maske.an)))
+                    .when(!maske.show_cc, |zeile| {
+                        zeile.child(
+                            Button::new("kopie-zeigen")
+                                .ghost()
+                                .xsmall()
+                                .label("Cc")
+                                .tooltip("Kopie an weitere Empfänger")
+                                .on_click(cx.listener(|dies, _, window, cx| {
+                                    dies.kopfzeile_zeigen(true, window, cx)
+                                })),
+                        )
+                    })
+                    .when(!maske.show_bcc, |zeile| {
+                        zeile.child(
+                            Button::new("blindkopie-zeigen")
+                                .ghost()
+                                .xsmall()
+                                .label("Bcc")
+                                .tooltip("Blindkopie — sieht sonst niemand")
+                                .on_click(cx.listener(|dies, _, window, cx| {
+                                    dies.kopfzeile_zeigen(false, window, cx)
+                                })),
+                        )
+                    }),
+            )
+            .when(maske.show_cc, |inhalt| {
+                inhalt.child(
+                    entwuerfe::kopfzeile("Cc", cx)
+                        .child(div().flex_1().child(entwuerfe::kopffeld(&maske.kopie))),
+                )
+            })
+            .when(maske.show_bcc, |inhalt| {
+                inhalt.child(
+                    entwuerfe::kopfzeile("Bcc", cx)
+                        .child(div().flex_1().child(entwuerfe::kopffeld(&maske.blindkopie))),
+                )
+            })
+            .child(
+                entwuerfe::kopfzeile("Betreff", cx).child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(entwuerfe::kopffeld(&maske.betreff)),
                 ),
             );
-        }
 
-        inhalt = inhalt
-            .child(zeile("Betreff", &maske.betreff, cx))
-            .child(self.schreibfeld_in_maske(maske, cx))
-            .children(self.signatur_in_maske(cx));
-
+        // Under the subject, as in Outlook and on iOS: what goes along is
+        // seen before the text, not after the quote.
         if !maske.anhaenge.is_empty() {
             let chip = |name: String, groesse: u64, cx: &App| {
                 h_flex()
                     .gap_2()
-                    .px_3()
+                    .pl_3()
+                    .pr_1()
                     .py_1()
                     .items_center()
                     .rounded_md()
@@ -5846,9 +5875,15 @@ impl Postfach {
                             .text_color(cx.theme().muted_foreground),
                     )
                     .child(div().text_sm().child(name))
-                    .child(leise(groesse_lesbar(groesse), cx))
+                    .child(leise(groesse_lesbar(groesse), cx).text_xs())
             };
-            let mut ablage = h_flex().gap_2().flex_wrap();
+            let mut ablage = h_flex()
+                .gap_2()
+                .flex_wrap()
+                .px_6()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border);
             for (stelle, anhang) in maske.anhaenge.iter().enumerate() {
                 ablage = ablage.child(
                     chip(anhang.dateiname.clone(), anhang.groesse, cx).child(
@@ -5863,25 +5898,48 @@ impl Postfach {
                     ),
                 );
             }
-            inhalt = inhalt.child(leise("Geht mit:", cx)).child(ablage);
+            inhalt = inhalt.child(ablage);
         }
 
-        if let Some(hinweis) = &self.hinweis {
-            inhalt = inhalt.child(leise(hinweis.clone(), cx));
-        }
+        let fusszeile = h_flex()
+            .flex_shrink_0()
+            .h(px(36.0))
+            .px_6()
+            .gap_4()
+            .items_center()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(leise(concat!(taste!("Enter"), " sendet"), cx).text_xs())
+            .child(div().flex_1())
+            .child(self.schreibweise_knopf(maske, cx))
+            .child(
+                Button::new("verwerfen")
+                    .ghost()
+                    .xsmall()
+                    .icon(Symbol::Trash)
+                    .label("Verwerfen")
+                    .on_click(
+                        cx.listener(|dies, _, window, cx| dies.schreiben_verwerfen(window, cx)),
+                    ),
+            );
 
         v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
+            .key_context(entwuerfe::KONTEXT_MASKE)
+            .on_action(cx.listener(|dies, _: &entwuerfe::SendMail, window, cx| {
+                dies.schreiben_senden(window, cx)
+            }))
             .child(leiste)
-            .child(
-                div()
-                    .id("spalte-schreiben")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(inhalt),
+            .child(inhalt.flex_shrink_0())
+            .child(self.schreibfeld_in_maske(maske))
+            .children(
+                self.hinweis
+                    .clone()
+                    .map(|hinweis| div().px_6().py_1().child(leise(hinweis, cx))),
             )
+            .child(fusszeile)
             .into_any_element()
     }
 
