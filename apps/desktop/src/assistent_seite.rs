@@ -23,7 +23,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Aboerkennung, Abomeldung, Assistentquelle};
+use mail_core::{AssistantSource, SubscriptionDetection, SubscriptionLogin};
 
 use crate::einstellungen::{beschriftet, gruppe, seitenkopf, unterzeile};
 use crate::{Postfach, Symbol, leise, zeitpunkt_lang};
@@ -57,12 +57,12 @@ impl Quellwahl {
         (Quellwahl::Ollama, "Ollama"),
     ];
 
-    pub(crate) fn von(quelle: &Assistentquelle) -> Self {
+    pub(crate) fn von(quelle: &AssistantSource) -> Self {
         match quelle {
-            Assistentquelle::Aus => Self::Aus,
-            Assistentquelle::Anthropic { .. } => Self::Claude,
-            Assistentquelle::ClaudeAbo { .. } => Self::ClaudeAbo,
-            Assistentquelle::Ollama { .. } => Self::Ollama,
+            AssistantSource::Off => Self::Aus,
+            AssistantSource::Anthropic { .. } => Self::Claude,
+            AssistantSource::ClaudeAbo { .. } => Self::ClaudeAbo,
+            AssistantSource::Ollama { .. } => Self::Ollama,
         }
     }
 }
@@ -84,37 +84,39 @@ pub(crate) fn auf_diesem_rechner(adresse: &str) -> bool {
 
 /// Der Satz bei der Einwilligung: wohin der Text der Mails geht. Sachlich,
 /// ohne Versprechen über das, was dort damit geschieht.
-pub(crate) fn zielsatz(quelle: &Assistentquelle) -> Option<String> {
+pub(crate) fn zielsatz(quelle: &AssistantSource) -> Option<String> {
     const ANFANG: &str = "Der Text der Mails, die du zusammenfassen lässt,";
     match quelle {
-        Assistentquelle::Aus => None,
-        Assistentquelle::Anthropic { .. } => Some(format!("{ANFANG} geht an Anthropic (USA).")),
-        Assistentquelle::ClaudeAbo { .. } => Some(format!(
+        AssistantSource::Off => None,
+        AssistantSource::Anthropic { .. } => Some(format!("{ANFANG} geht an Anthropic (USA).")),
+        AssistantSource::ClaudeAbo { .. } => Some(format!(
             "{ANFANG} geht über dein installiertes claude an Anthropic (USA), abgerechnet über \
              dein Abo."
         )),
-        Assistentquelle::Ollama { adresse, .. } if auf_diesem_rechner(adresse) => Some(format!(
+        AssistantSource::Ollama {
+            address: adresse, ..
+        } if auf_diesem_rechner(adresse) => Some(format!(
             "{ANFANG} bleibt auf diesem Rechner (Ollama unter {adresse})."
         )),
-        Assistentquelle::Ollama { adresse, .. } => {
-            Some(format!("{ANFANG} geht an das Ollama unter {adresse}."))
-        }
+        AssistantSource::Ollama {
+            address: adresse, ..
+        } => Some(format!("{ANFANG} geht an das Ollama unter {adresse}.")),
     }
 }
 
 /// Wer den Vorschlag geschrieben hat, für die Marke über einer
 /// Zusammenfassung (`assistent.rs`).
-pub(crate) fn herkunft(quelle: &Assistentquelle) -> Option<String> {
+pub(crate) fn herkunft(quelle: &AssistantSource) -> Option<String> {
     match quelle {
-        Assistentquelle::Aus => None,
-        Assistentquelle::Anthropic { .. } => Some("von Claude".into()),
-        Assistentquelle::ClaudeAbo { .. } => Some("von Claude (Abo)".into()),
-        Assistentquelle::Ollama { modell, .. } => Some(format!("von Ollama {modell}")),
+        AssistantSource::Off => None,
+        AssistantSource::Anthropic { .. } => Some("von Claude".into()),
+        AssistantSource::ClaudeAbo { .. } => Some("von Claude (Abo)".into()),
+        AssistantSource::Ollama { model: modell, .. } => Some(format!("von Ollama {modell}")),
     }
 }
 
 /// Was nach dem Speichern einer Quelle unten steht.
-pub(crate) fn gespeichert_satz(quelle: &Assistentquelle, zurueckgesetzt: bool) -> String {
+pub(crate) fn gespeichert_satz(quelle: &AssistantSource, zurueckgesetzt: bool) -> String {
     let mut satz = match zielsatz(quelle) {
         None => "Der Assistent ist aus.".to_owned(),
         Some(ziel) => format!("Gespeichert. {ziel}"),
@@ -155,7 +157,7 @@ pub(crate) enum Rueckmeldung {
 /// über Quelle und Einwilligungen gesagt hat.
 pub(crate) struct Assistentseite {
     /// Was der Kern gespeichert hat.
-    pub(crate) quelle: Assistentquelle,
+    pub(crate) quelle: AssistantSource,
     /// Was die Knopfreihe zeigt. Weicht nur ab, solange Ollama gewählt,
     /// aber noch kein Modell gespeichert ist.
     pub(crate) wahl: Quellwahl,
@@ -178,7 +180,7 @@ pub(crate) struct Assistentseite {
     /// Claude (Abo): eigenes Modell, leer = Standardmodell des Programms.
     abo_modellfeld: Entity<InputState>,
     /// Wo `claude` liegt und ob es angemeldet ist; `None`: noch nicht gefragt.
-    abo_erkennung: Option<Aboerkennung>,
+    abo_erkennung: Option<SubscriptionDetection>,
     abo_pruefen: bool,
     /// Je Konto: seit wann eingewilligt (`None`: nicht).
     pub(crate) einwilligungen: HashMap<String, Option<i64>>,
@@ -210,7 +212,7 @@ impl Assistentseite {
                 },
             );
         Self {
-            quelle: Assistentquelle::Aus,
+            quelle: AssistantSource::Off,
             wahl: Quellwahl::Aus,
             schluessel_vorhanden: None,
             schluessel_aendern: false,
@@ -276,12 +278,12 @@ impl Postfach {
             window,
             cx,
             async move {
-                let quelle = kern.assistent_einstellung();
-                let schluessel = kern.assistent_schluessel_vorhanden();
+                let quelle = kern.assistant_setting();
+                let schluessel = kern.assistant_has_key();
                 let einwilligungen: Vec<_> = konten
                     .into_iter()
                     .map(|id| {
-                        let stand = kern.assistent_einwilligung(id.clone());
+                        let stand = kern.assistant_consent(id.clone());
                         (id, stand)
                     })
                     .collect();
@@ -291,8 +293,8 @@ impl Postfach {
                 let seite = &mut dies.assistent;
                 match quelle {
                     Ok(quelle) => {
-                        let ollama = matches!(quelle, Assistentquelle::Ollama { .. });
-                        let abo = matches!(quelle, Assistentquelle::ClaudeAbo { .. });
+                        let ollama = matches!(quelle, AssistantSource::Ollama { .. });
+                        let abo = matches!(quelle, AssistantSource::ClaudeAbo { .. });
                         dies.assistent_quelle_uebernehmen(quelle, window, cx);
                         if modelle_holen && ollama {
                             dies.assistent_modelle_holen(window, cx);
@@ -330,13 +332,15 @@ impl Postfach {
     /// die Adresse ins Feld.
     fn assistent_quelle_uebernehmen(
         &mut self,
-        quelle: Assistentquelle,
+        quelle: AssistantSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let seite = &mut self.assistent;
         seite.wahl = Quellwahl::von(&quelle);
-        if let Assistentquelle::Ollama { adresse, .. } = &quelle
+        if let AssistantSource::Ollama {
+            address: adresse, ..
+        } = &quelle
             && seite.adressfeld.read(cx).value().trim() != adresse
         {
             let adresse = adresse.clone();
@@ -344,7 +348,11 @@ impl Postfach {
                 .adressfeld
                 .update(cx, |feld, cx| feld.set_value(adresse, window, cx));
         }
-        if let Assistentquelle::ClaudeAbo { pfad, modell } = &quelle {
+        if let AssistantSource::ClaudeAbo {
+            path: pfad,
+            model: modell,
+        } = &quelle
+        {
             for (feld, wert) in [
                 (seite.abo_pfadfeld.clone(), pfad.clone().unwrap_or_default()),
                 (
@@ -362,13 +370,13 @@ impl Postfach {
     }
 
     /// Claude (Abo), wie es in den Feldern steht.
-    fn assistent_abo_aus_feldern(&self, cx: &App) -> Assistentquelle {
+    fn assistent_abo_aus_feldern(&self, cx: &App) -> AssistantSource {
         let wert = |feld: &Entity<InputState>| {
             Some(feld.read(cx).value().trim().to_owned()).filter(|wert| !wert.is_empty())
         };
-        Assistentquelle::ClaudeAbo {
-            pfad: wert(&self.assistent.abo_pfadfeld),
-            modell: wert(&self.assistent.abo_modellfeld),
+        AssistantSource::ClaudeAbo {
+            path: wert(&self.assistent.abo_pfadfeld),
+            model: wert(&self.assistent.abo_modellfeld),
         }
     }
 
@@ -391,7 +399,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.assistent_abo_erkennen(pfad).await },
+            async move { kern.assistant_detect_subscription(pfad).await },
             |dies, erkennung, _window, _cx| {
                 dies.assistent.abo_pruefen = false;
                 dies.assistent.abo_erkennung = Some(erkennung);
@@ -417,8 +425,8 @@ impl Postfach {
         let adresse = self.assistent.adressfeld.read(cx).value().trim().to_owned();
         let seite = &mut self.assistent;
         seite.adresse = kern
-            .assistent_ollama_pruefen(adresse.clone())
-            .map(|angabe| angabe.hinweis)
+            .assistant_check_ollama(adresse.clone())
+            .map(|angabe| angabe.hint)
             .map_err(|fehler| fehler.to_string());
         if adresse != seite.modelle_fuer {
             seite.modelle = None;
@@ -435,13 +443,13 @@ impl Postfach {
         self.assistent.wahl = wahl;
         self.assistent.rueckmeldung = None;
         match wahl {
-            Quellwahl::Aus => self.assistent_einstellen(Assistentquelle::Aus, window, cx),
+            Quellwahl::Aus => self.assistent_einstellen(AssistantSource::Off, window, cx),
             Quellwahl::Claude => {
                 let modell = match &self.assistent.quelle {
-                    Assistentquelle::Anthropic { modell } => modell.clone(),
+                    AssistantSource::Anthropic { model: modell } => modell.clone(),
                     _ => CLAUDE_MODELLE[0].0.to_owned(),
                 };
-                self.assistent_einstellen(Assistentquelle::Anthropic { modell }, window, cx)
+                self.assistent_einstellen(AssistantSource::Anthropic { model: modell }, window, cx)
             }
             Quellwahl::ClaudeAbo => {
                 let quelle = self.assistent_abo_aus_feldern(cx);
@@ -450,7 +458,7 @@ impl Postfach {
             }
             // Gespeichert wird erst mit dem Modell; vorher die Liste holen.
             Quellwahl::Ollama => {
-                if !matches!(self.assistent.quelle, Assistentquelle::Ollama { .. }) {
+                if !matches!(self.assistent.quelle, AssistantSource::Ollama { .. }) {
                     self.assistent_modelle_holen(window, cx);
                 }
             }
@@ -463,7 +471,7 @@ impl Postfach {
     /// neu gelesen.
     fn assistent_einstellen(
         &mut self,
-        quelle: Assistentquelle,
+        quelle: AssistantSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -477,11 +485,11 @@ impl Postfach {
             window,
             cx,
             async move {
-                let ergebnis = kern.assistent_einstellen(quelle);
+                let ergebnis = kern.assistant_configure(quelle);
                 let einwilligungen: Vec<_> = konten
                     .into_iter()
                     .map(|id| {
-                        let stand = kern.assistent_einwilligung(id.clone());
+                        let stand = kern.assistant_consent(id.clone());
                         (id, stand)
                     })
                     .collect();
@@ -526,7 +534,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.assistent_ollama_modelle(adresse).await },
+            async move { kern.assistant_ollama_models(adresse).await },
             |dies, ergebnis, _window, _cx| {
                 let seite = &mut dies.assistent;
                 seite.modelle_laden = false;
@@ -553,7 +561,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.assistent_schluessel_setzen(schluessel) },
+            async move { kern.assistant_set_key(schluessel) },
             |dies, ergebnis, _window, _cx| {
                 let seite = &mut dies.assistent;
                 seite.laeuft = false;
@@ -581,7 +589,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.assistent_schluessel_loeschen() },
+            async move { kern.assistant_delete_key() },
             |dies, ergebnis, _window, _cx| {
                 let seite = &mut dies.assistent;
                 seite.laeuft = false;
@@ -615,7 +623,7 @@ impl Postfach {
             window,
             cx,
             async move {
-                let stand = kern.assistent_einwilligen(konto_id.clone(), ja);
+                let stand = kern.assistant_grant_consent(konto_id.clone(), ja);
                 (konto_id, stand)
             },
             |dies, (konto_id, stand), _window, _cx| match stand {
@@ -726,7 +734,7 @@ impl Postfach {
     fn assistent_claude(&self, cx: &mut Context<Self>) -> Div {
         let seite = &self.assistent;
         let modell = match &seite.quelle {
-            Assistentquelle::Anthropic { modell } => Some(modell.as_str()),
+            AssistantSource::Anthropic { model: modell } => Some(modell.as_str()),
             _ => None,
         };
         let modellwahl = self.assistent_knopfreihe(
@@ -735,7 +743,7 @@ impl Postfach {
             modell,
             cx,
             |dies, modell, window, cx| {
-                dies.assistent_einstellen(Assistentquelle::Anthropic { modell }, window, cx)
+                dies.assistent_einstellen(AssistantSource::Anthropic { model: modell }, window, cx)
             },
         );
 
@@ -853,7 +861,7 @@ impl Postfach {
         let stand: AnyElement = match &seite.abo_erkennung {
             _ if seite.abo_pruefen => leise("Suche claude …", cx).into_any_element(),
             None => leise("Noch nicht geprüft.", cx).into_any_element(),
-            Some(Aboerkennung { pfad: None, .. }) => v_flex()
+            Some(SubscriptionDetection { path: None, .. }) => v_flex()
                 .gap_1()
                 .child(zeile(
                     Symbol::CircleX,
@@ -867,12 +875,12 @@ impl Postfach {
                     cx,
                 ))
                 .into_any_element(),
-            Some(Aboerkennung {
-                pfad: Some(pfad),
-                anmeldung,
+            Some(SubscriptionDetection {
+                path: Some(pfad),
+                login: anmeldung,
             }) => {
                 let anmeldung = match anmeldung {
-                    Abomeldung::Angemeldet { abo } => zeile(
+                    SubscriptionLogin::LoginResult { subscription: abo } => zeile(
                         Symbol::CircleCheck,
                         theme.success,
                         match abo {
@@ -880,13 +888,13 @@ impl Postfach {
                             None => "Angemeldet.".into(),
                         },
                     ),
-                    Abomeldung::NichtAngemeldet => zeile(
+                    SubscriptionLogin::NotLoggedIn => zeile(
                         Symbol::CircleX,
                         theme.danger,
                         "Nicht angemeldet – bitte im Terminal `claude` starten und anmelden."
                             .into(),
                     ),
-                    Abomeldung::Unbekannt => zeile(
+                    SubscriptionLogin::Unknown => zeile(
                         Symbol::Info,
                         theme.warning,
                         "Ob claude angemeldet ist, ließ sich nicht feststellen.".into(),
@@ -966,9 +974,10 @@ impl Postfach {
         // Feld eine andere, ist für sie noch nichts gespeichert.
         let feld = seite.adressfeld.read(cx).value().trim().to_owned();
         let gespeichert = match &seite.quelle {
-            Assistentquelle::Ollama { modell, adresse } if *adresse == feld => {
-                Some(modell.as_str())
-            }
+            AssistantSource::Ollama {
+                model: modell,
+                address: adresse,
+            } if *adresse == feld => Some(modell.as_str()),
             _ => None,
         };
 
@@ -1046,7 +1055,10 @@ impl Postfach {
                     |dies, modell, window, cx| {
                         let adresse = dies.assistent.adressfeld.read(cx).value().trim().to_owned();
                         dies.assistent_einstellen(
-                            Assistentquelle::Ollama { adresse, modell },
+                            AssistantSource::Ollama {
+                                address: adresse,
+                                model: modell,
+                            },
                             window,
                             cx,
                         )
@@ -1107,7 +1119,7 @@ impl Postfach {
     fn assistent_konten(&self, cx: &mut Context<Self>) -> Div {
         let seite = &self.assistent;
         let ziel = zielsatz(&seite.quelle);
-        let aus = seite.quelle == Assistentquelle::Aus;
+        let aus = seite.quelle == AssistantSource::Off;
         let mut gruppe = gruppe(
             "Konten",
             Some(
@@ -1130,7 +1142,7 @@ impl Postfach {
                             Switch::new(("assistent-konto", nummer))
                                 .checked(seit.is_some())
                                 .disabled(aus && seit.is_none())
-                                .label(format!("{} ({})", konto.beschriftung, konto.adresse))
+                                .label(format!("{} ({})", konto.label, konto.address))
                                 .on_click(cx.listener(move |dies, an: &bool, window, cx| {
                                     dies.assistent_einwilligen(id.clone(), *an, window, cx)
                                 })),
@@ -1161,19 +1173,19 @@ mod tests {
     use super::{
         Quellwahl, auf_diesem_rechner, claude_modelle, gespeichert_satz, herkunft, zielsatz,
     };
-    use mail_core::Assistentquelle;
+    use mail_core::AssistantSource;
 
-    fn ollama(adresse: &str) -> Assistentquelle {
-        Assistentquelle::Ollama {
-            adresse: adresse.into(),
-            modell: "llama3.1:8b".into(),
+    fn ollama(adresse: &str) -> AssistantSource {
+        AssistantSource::Ollama {
+            address: adresse.into(),
+            model: "llama3.1:8b".into(),
         }
     }
 
-    fn abo() -> Assistentquelle {
-        Assistentquelle::ClaudeAbo {
-            pfad: None,
-            modell: None,
+    fn abo() -> AssistantSource {
+        AssistantSource::ClaudeAbo {
+            path: None,
+            model: None,
         }
     }
 
@@ -1228,10 +1240,10 @@ mod tests {
     /// Jede Quelle nennt ihr Ziel; „aus“ hat keins.
     #[test]
     fn zielsatz_nennt_wohin_der_text_geht() {
-        assert_eq!(zielsatz(&Assistentquelle::Aus), None);
+        assert_eq!(zielsatz(&AssistantSource::Off), None);
         assert_eq!(
-            zielsatz(&Assistentquelle::Anthropic {
-                modell: "claude-sonnet-5-5".into()
+            zielsatz(&AssistantSource::Anthropic {
+                model: "claude-sonnet-5-5".into()
             })
             .as_deref(),
             Some("Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).")
@@ -1257,8 +1269,8 @@ mod tests {
     #[test]
     fn zielsatz_verspricht_nichts_weiter() {
         for quelle in [
-            Assistentquelle::Anthropic {
-                modell: "claude-sonnet-5-5".into(),
+            AssistantSource::Anthropic {
+                model: "claude-sonnet-5-5".into(),
             },
             ollama("http://127.0.0.1:11434"),
             ollama("http://192.168.1.20:11434"),
@@ -1283,11 +1295,11 @@ mod tests {
     #[test]
     fn gespeichert_satz_sagt_ziel_und_zuruecksetzen() {
         assert_eq!(
-            gespeichert_satz(&Assistentquelle::Aus, true),
+            gespeichert_satz(&AssistantSource::Off, true),
             "Der Assistent ist aus. Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
         );
-        let claude = Assistentquelle::Anthropic {
-            modell: "claude-sonnet-5-5".into(),
+        let claude = AssistantSource::Anthropic {
+            model: "claude-sonnet-5-5".into(),
         };
         assert_eq!(
             gespeichert_satz(&claude, false),
@@ -1298,10 +1310,10 @@ mod tests {
 
     #[test]
     fn herkunft_nennt_quelle_und_bei_ollama_das_modell() {
-        assert_eq!(herkunft(&Assistentquelle::Aus), None);
+        assert_eq!(herkunft(&AssistantSource::Off), None);
         assert_eq!(
-            herkunft(&Assistentquelle::Anthropic {
-                modell: "claude-opus-5-5".into()
+            herkunft(&AssistantSource::Anthropic {
+                model: "claude-opus-5-5".into()
             })
             .as_deref(),
             Some("von Claude")
@@ -1314,10 +1326,10 @@ mod tests {
 
     #[test]
     fn quellwahl_folgt_der_gespeicherten_quelle() {
-        assert_eq!(Quellwahl::von(&Assistentquelle::Aus), Quellwahl::Aus);
+        assert_eq!(Quellwahl::von(&AssistantSource::Off), Quellwahl::Aus);
         assert_eq!(
-            Quellwahl::von(&Assistentquelle::Anthropic {
-                modell: String::new()
+            Quellwahl::von(&AssistantSource::Anthropic {
+                model: String::new()
             }),
             Quellwahl::Claude
         );
@@ -1344,8 +1356,8 @@ mod tests {
 
     /// Die Vorgabe der Seite ist die des Kerns.
     fn mail_ki_vorgabe() -> String {
-        match Assistentquelle::vorgabe() {
-            Assistentquelle::Anthropic { modell } => modell,
+        match AssistantSource::default_value() {
+            AssistantSource::Anthropic { model: modell } => modell,
             andere => panic!("Vorgabe ist {andere:?}"),
         }
     }

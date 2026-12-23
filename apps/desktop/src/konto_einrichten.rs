@@ -20,9 +20,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use mail_core::{
-    Anmeldeart, Einrichtung, Gesundheit, Kern, Protokoll, Signaturart, Verschluesselung,
-};
+use mail_core::{AuthMethod, Core, CoreConfig, Health, MailProtocol, SignatureKind, TlsMode};
 
 use crate::{Formular, Kanalhoerer, Schluesselbund, datenverzeichnis};
 
@@ -56,9 +54,9 @@ pub(crate) fn ausfuehren(
     let ergebnis = formular_lesen(Path::new(&datei)).and_then(|formular| {
         let verzeichnis = datenverzeichnis();
         println!("Datenverzeichnis: {verzeichnis}");
-        let kern = Kern::neu(
-            Einrichtung {
-                datenverzeichnis: verzeichnis,
+        let kern = Core::new(
+            CoreConfig {
+                data_dir: verzeichnis,
             },
             Arc::new(Schluesselbund),
             Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
@@ -166,18 +164,18 @@ fn formular_aus(text: &str) -> Result<Formular, String> {
     }
 
     let protokoll = match wert("protokoll").trim() {
-        "imap" => Protokoll::Imap,
-        "jmap" => Protokoll::Jmap,
+        "imap" => MailProtocol::Imap,
+        "jmap" => MailProtocol::Jmap,
         _ => return Err("protokoll muss imap oder jmap sein.".to_owned()),
     };
     let verschluesselung = match wert("verschluesselung").trim() {
-        "" | "tls" => Verschluesselung::Tls,
-        "starttls" => Verschluesselung::Starttls,
+        "" | "tls" => TlsMode::Tls,
+        "starttls" => TlsMode::Starttls,
         _ => return Err("verschluesselung muss tls oder starttls sein.".to_owned()),
     };
     // Wie im Formular: Wer STARTTLS wählt, bekommt 143 vorgelegt.
     let port = match (wert("port").trim(), protokoll, verschluesselung) {
-        ("", Protokoll::Imap, Verschluesselung::Starttls) => "143",
+        ("", MailProtocol::Imap, TlsMode::Starttls) => "143",
         (port, ..) => port,
     };
 
@@ -198,24 +196,24 @@ fn formular_aus(text: &str) -> Result<Formular, String> {
 }
 
 /// Prüfen, anlegen, melden. Der Fehlertext ist frei vom Passwort.
-async fn einrichten(kern: &Kern, formular: &Formular) -> Result<String, String> {
+async fn einrichten(kern: &Core, formular: &Formular) -> Result<String, String> {
     anlegen(kern, formular)
         .await
         .map_err(|grund| ohne_geheimnis(&grund, &formular.passwort))
 }
 
-async fn anlegen(kern: &Kern, formular: &Formular) -> Result<String, String> {
-    let text = |fehler: mail_core::Fehler| fehler.to_string();
-    let entwurf = formular.zu_entwurf(Anmeldeart::Passwort)?;
-    let adresse = entwurf.adresse.clone();
+async fn anlegen(kern: &Core, formular: &Formular) -> Result<String, String> {
+    let text = |fehler: mail_core::CoreError| fehler.to_string();
+    let entwurf = formular.zu_entwurf(AuthMethod::Password)?;
+    let adresse = entwurf.address.clone();
 
     let gesucht = adresse.to_lowercase();
     if kern
-        .konten()
+        .accounts()
         .await
         .map_err(text)?
         .iter()
-        .any(|konto| konto.adresse.trim().to_lowercase() == gesucht)
+        .any(|konto| konto.address.trim().to_lowercase() == gesucht)
     {
         return Err(format!(
             "Das Konto {adresse} gibt es schon. Nichts geändert."
@@ -223,28 +221,28 @@ async fn anlegen(kern: &Kern, formular: &Formular) -> Result<String, String> {
     }
 
     match kern
-        .entwurf_pruefen(entwurf.clone(), None)
+        .check_draft(entwurf.clone(), None)
         .await
         .map_err(text)?
     {
-        Gesundheit::Gut => {}
-        Gesundheit::Wacklig { grund }
-        | Gesundheit::Kaputt { grund }
-        | Gesundheit::AnmeldungNoetig { grund } => {
+        Health::Good => {}
+        Health::Degraded { reason: grund }
+        | Health::Broken { reason: grund }
+        | Health::LoginRequired { reason: grund } => {
             return Err(format!("{grund} — nichts angelegt."));
         }
-        Gesundheit::Unbekannt => {
+        Health::Unknown => {
             return Err("Die Verbindung liess sich nicht prüfen — nichts angelegt.".to_owned());
         }
     }
 
-    let id = kern.konto_anlegen(entwurf).await.map_err(text)?;
+    let id = kern.create_account(entwurf).await.map_err(text)?;
     // Ab hier gibt es das Konto. Was noch folgt, sind die Vorgaben, die das
     // Formular für ein neues Konto mitspeichert.
     let gesundheit = vorgaben_setzen(kern, &id).await.map_err(|fehler| {
         format!("Konto {adresse} ist angelegt ({id}), aber unvollständig: {fehler}")
     })?;
-    if gesundheit != Gesundheit::Gut {
+    if gesundheit != Health::Good {
         return Err(format!(
             "Konto {adresse} ist angelegt ({id}), die Verbindung mit dem gespeicherten \
              Passwort ging danach aber nicht."
@@ -256,12 +254,12 @@ async fn anlegen(kern: &Kern, formular: &Formular) -> Result<String, String> {
     ))
 }
 
-async fn vorgaben_setzen(kern: &Kern, id: &str) -> mail_core::Ergebnis<Gesundheit> {
-    kern.signatur_setzen(id.to_owned(), None).await?;
-    kern.signatur_art_setzen(id.to_owned(), Signaturart::Text)
+async fn vorgaben_setzen(kern: &Core, id: &str) -> mail_core::Result<Health> {
+    kern.set_signature(id.to_owned(), None).await?;
+    kern.set_signature_kind(id.to_owned(), SignatureKind::Text)
         .await?;
-    kern.schreibweise_setzen(id.to_owned(), true).await?;
-    kern.verbindung_pruefen(id.to_owned()).await
+    kern.set_compose_format(id.to_owned(), true).await?;
+    kern.check_connection(id.to_owned()).await
 }
 
 /// Der Riegel hinter allem anderen: Ein Server darf in seiner Absage
@@ -276,7 +274,7 @@ pub(crate) fn ohne_geheimnis(text: &str, geheimnis: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use mail_core::Tresor;
+    use mail_core::Keyring;
     use std::path::PathBuf;
     use std::sync::Mutex;
 
@@ -314,26 +312,26 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Taschentresor(pub(crate) Mutex<HashMap<String, String>>);
 
-    impl Tresor for Taschentresor {
-        fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
+    impl Keyring for Taschentresor {
+        fn read(&self, kennung: String) -> mail_core::Result<Option<String>> {
             Ok(self.0.lock().expect("sperre").get(&kennung).cloned())
         }
 
-        fn schreib(&self, kennung: String, geheimnis: String) -> mail_core::Ergebnis<()> {
+        fn write(&self, kennung: String, geheimnis: String) -> mail_core::Result<()> {
             self.0.lock().expect("sperre").insert(kennung, geheimnis);
             Ok(())
         }
 
-        fn loesche(&self, kennung: String) -> mail_core::Ergebnis<()> {
+        fn delete(&self, kennung: String) -> mail_core::Result<()> {
             self.0.lock().expect("sperre").remove(&kennung);
             Ok(())
         }
     }
 
-    pub(crate) fn kern(verzeichnis: &Wegwerf, tresor: Arc<Taschentresor>) -> Arc<Kern> {
-        Kern::neu(
-            Einrichtung {
-                datenverzeichnis: verzeichnis.0.display().to_string(),
+    pub(crate) fn kern(verzeichnis: &Wegwerf, tresor: Arc<Taschentresor>) -> Arc<Core> {
+        Core::new(
+            CoreConfig {
+                data_dir: verzeichnis.0.display().to_string(),
             },
             tresor,
             Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
@@ -379,14 +377,14 @@ pub(crate) mod tests {
     fn die_datei_fuellt_das_formular() {
         let entwurf = formular_aus(DATEI)
             .expect("lesbar")
-            .zu_entwurf(Anmeldeart::Passwort)
+            .zu_entwurf(AuthMethod::Password)
             .expect("Entwurf");
-        assert_eq!(entwurf.adresse, "probe@example.org");
-        assert_eq!(entwurf.beschriftung, "Probe");
-        assert_eq!(entwurf.protokoll, Protokoll::Jmap);
-        assert_eq!(entwurf.verbindung.benutzer, "probe@example.org");
-        assert_eq!(entwurf.verbindung.port, 1);
-        assert_eq!(entwurf.geheimnis, GEHEIM);
+        assert_eq!(entwurf.address, "probe@example.org");
+        assert_eq!(entwurf.label, "Probe");
+        assert_eq!(entwurf.protocol, MailProtocol::Jmap);
+        assert_eq!(entwurf.connection.username, "probe@example.org");
+        assert_eq!(entwurf.connection.port, 1);
+        assert_eq!(entwurf.secret, GEHEIM);
     }
 
     #[test]
@@ -397,9 +395,9 @@ pub(crate) mod tests {
             );
             let entwurf = formular_aus(&text)
                 .expect("lesbar")
-                .zu_entwurf(Anmeldeart::Passwort)
+                .zu_entwurf(AuthMethod::Password)
                 .expect("Entwurf");
-            assert_eq!(entwurf.verbindung.port, port, "{verschluesselung}");
+            assert_eq!(entwurf.connection.port, port, "{verschluesselung}");
         }
     }
 
@@ -454,7 +452,12 @@ pub(crate) mod tests {
         let grund = absage(laufzeit.block_on(einrichten(&kern, &verrutscht)));
         assert!(grund.contains("kein Port"), "{grund}");
 
-        assert!(laufzeit.block_on(kern.konten()).expect("Konten").is_empty());
+        assert!(
+            laufzeit
+                .block_on(kern.accounts())
+                .expect("Konten")
+                .is_empty()
+        );
         assert!(tresor.0.lock().expect("sperre").is_empty());
     }
 
@@ -468,9 +471,9 @@ pub(crate) mod tests {
         let mut formular = formular_aus(DATEI).expect("lesbar");
         formular.adresse = "Probe@Example.org".to_owned();
         formular.passwort = "das alte".to_owned();
-        let entwurf = formular.zu_entwurf(Anmeldeart::Passwort).expect("Entwurf");
+        let entwurf = formular.zu_entwurf(AuthMethod::Password).expect("Entwurf");
         laufzeit
-            .block_on(kern.konto_anlegen(entwurf))
+            .block_on(kern.create_account(entwurf))
             .expect("anlegen");
         let vorher = tresor.0.lock().expect("sperre").clone();
 
@@ -478,6 +481,6 @@ pub(crate) mod tests {
         let grund = absage(laufzeit.block_on(einrichten(&kern, &neu)));
         assert!(grund.contains("gibt es schon"), "{grund}");
         assert_eq!(*tresor.0.lock().expect("sperre"), vorher);
-        assert_eq!(laufzeit.block_on(kern.konten()).expect("Konten").len(), 1);
+        assert_eq!(laufzeit.block_on(kern.accounts()).expect("Konten").len(), 1);
     }
 }

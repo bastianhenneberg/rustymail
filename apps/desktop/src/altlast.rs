@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mail_core::Tresor;
+use mail_core::Keyring;
 
 /// Unter diesem Namen lag der Schlüssel im Tresor.
 const KENNUNG: &str = "nanohive:zugang";
@@ -30,12 +30,12 @@ fn ortsdatei(verzeichnis: &Path) -> PathBuf {
 
 /// Erst der Schlüssel, dann die Datei: Bleibt der Schlüssel stehen, bleibt
 /// auch die Datei, und der nächste Start fragt wieder.
-pub(crate) fn aufraeumen(tresor: &dyn Tresor, verzeichnis: &Path) {
+pub(crate) fn aufraeumen(tresor: &dyn Keyring, verzeichnis: &Path) {
     let ort = ortsdatei(verzeichnis);
     if std::fs::symlink_metadata(&ort).is_err() {
         return;
     }
-    if let Err(fehler) = tresor.loesche(KENNUNG.to_owned()) {
+    if let Err(fehler) = tresor.delete(KENNUNG.to_owned()) {
         tracing::warn!(%fehler, "Alter nanohive-Schlüssel nicht gelöscht, nächster Start versucht es wieder");
         return;
     }
@@ -59,10 +59,10 @@ mod tests {
         let verzeichnis = Wegwerf::neu(&format!("altlast-{name}"));
         let tresor = Taschentresor::default();
         tresor
-            .schreib(KENNUNG.to_owned(), "nh_nur-ein-test".to_owned())
+            .write(KENNUNG.to_owned(), "nh_nur-ein-test".to_owned())
             .expect("Tresor");
         tresor
-            .schreib(KONTO.to_owned(), "geheim".to_owned())
+            .write(KONTO.to_owned(), "geheim".to_owned())
             .expect("Tresor");
         std::fs::write(
             ortsdatei(&verzeichnis.0),
@@ -78,10 +78,10 @@ mod tests {
         let (verzeichnis, tresor) = alter_stand("alles");
 
         aufraeumen(&tresor, &verzeichnis.0);
-        assert_eq!(tresor.lies(KENNUNG.to_owned()).unwrap(), None);
+        assert_eq!(tresor.read(KENNUNG.to_owned()).unwrap(), None);
         assert!(!ortsdatei(&verzeichnis.0).exists());
         assert_eq!(
-            tresor.lies(KONTO.to_owned()).unwrap().as_deref(),
+            tresor.read(KONTO.to_owned()).unwrap().as_deref(),
             Some("geheim")
         );
         assert_eq!(
@@ -92,7 +92,7 @@ mod tests {
         // Beim nächsten Start: nichts mehr da, nichts passiert.
         aufraeumen(&tresor, &verzeichnis.0);
         assert_eq!(
-            tresor.lies(KONTO.to_owned()).unwrap().as_deref(),
+            tresor.read(KONTO.to_owned()).unwrap().as_deref(),
             Some("geheim")
         );
     }
@@ -108,14 +108,14 @@ mod tests {
     /// Ein Schlüsselbund, der nichts löschen lässt (gesperrt, abgelehnt).
     struct Stur(Taschentresor);
 
-    impl Tresor for Stur {
-        fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
-            self.0.lies(kennung)
+    impl Keyring for Stur {
+        fn read(&self, kennung: String) -> mail_core::Result<Option<String>> {
+            self.0.read(kennung)
         }
-        fn schreib(&self, kennung: String, geheimnis: String) -> mail_core::Ergebnis<()> {
-            self.0.schreib(kennung, geheimnis)
+        fn write(&self, kennung: String, geheimnis: String) -> mail_core::Result<()> {
+            self.0.write(kennung, geheimnis)
         }
-        fn loesche(&self, _: String) -> mail_core::Ergebnis<()> {
+        fn delete(&self, _: String) -> mail_core::Result<()> {
             panic!("Der Schlüsselbund wurde gefragt");
         }
     }
@@ -124,23 +124,23 @@ mod tests {
     #[test]
     fn verweigert_der_schluesselbund_bleibt_die_datei() {
         struct Gesperrt(Taschentresor);
-        impl Tresor for Gesperrt {
-            fn lies(&self, kennung: String) -> mail_core::Ergebnis<Option<String>> {
-                self.0.lies(kennung)
+        impl Keyring for Gesperrt {
+            fn read(&self, kennung: String) -> mail_core::Result<Option<String>> {
+                self.0.read(kennung)
             }
-            fn schreib(&self, kennung: String, geheimnis: String) -> mail_core::Ergebnis<()> {
-                self.0.schreib(kennung, geheimnis)
+            fn write(&self, kennung: String, geheimnis: String) -> mail_core::Result<()> {
+                self.0.write(kennung, geheimnis)
             }
-            fn loesche(&self, _: String) -> mail_core::Ergebnis<()> {
-                Err(mail_core::Fehler::Speicher {
-                    grund: "Tresoreintrag nicht löschbar: gesperrt".to_owned(),
+            fn delete(&self, _: String) -> mail_core::Result<()> {
+                Err(mail_core::CoreError::Store {
+                    reason: "Tresoreintrag nicht löschbar: gesperrt".to_owned(),
                 })
             }
         }
         let (verzeichnis, tresor) = alter_stand("gesperrt");
         let tresor = Gesperrt(tresor);
         aufraeumen(&tresor, &verzeichnis.0);
-        assert!(tresor.lies(KENNUNG.to_owned()).unwrap().is_some());
+        assert!(tresor.read(KENNUNG.to_owned()).unwrap().is_some());
         assert!(ortsdatei(&verzeichnis.0).exists());
     }
 }

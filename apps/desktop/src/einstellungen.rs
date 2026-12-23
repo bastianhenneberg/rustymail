@@ -18,7 +18,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Anmeldeart, Gesundheit, Protokoll, Verschluesselung};
+use mail_core::{AuthMethod, Health, MailProtocol, TlsMode};
 
 use crate::{Einstellungen, Farbmodus, Farbschema, Formular, Postfach, Symbol, leise, mailschrift};
 
@@ -59,13 +59,13 @@ enum Ton {
     Leise,
 }
 
-fn kontozustand(gesundheit: &Gesundheit) -> (&'static str, Ton) {
+fn kontozustand(gesundheit: &Health) -> (&'static str, Ton) {
     match gesundheit {
-        Gesundheit::Gut => ("Verbunden", Ton::Gut),
-        Gesundheit::Wacklig { .. } => ("Verbindung wacklig", Ton::Achtung),
-        Gesundheit::Kaputt { .. } => ("Gestört", Ton::Fehler),
-        Gesundheit::AnmeldungNoetig { .. } => ("Anmeldung nötig", Ton::Fehler),
-        Gesundheit::Unbekannt => ("Noch nicht geprüft", Ton::Leise),
+        Health::Good => ("Verbunden", Ton::Gut),
+        Health::Degraded { .. } => ("Verbindung wacklig", Ton::Achtung),
+        Health::Broken { .. } => ("Gestört", Ton::Fehler),
+        Health::LoginRequired { .. } => ("Anmeldung nötig", Ton::Fehler),
+        Health::Unknown => ("Noch nicht geprüft", Ton::Leise),
     }
 }
 
@@ -287,13 +287,13 @@ impl Postfach {
         for (nummer, konto) in self.konten.iter().enumerate() {
             let gewaehlt =
                 auf_konto && einstellungen.konto_id.as_deref() == Some(konto.id.as_str());
-            let (_, ton) = kontozustand(&konto.gesundheit);
+            let (_, ton) = kontozustand(&konto.health);
             let id = konto.id.clone();
             let zeile = self
                 .seitenzeile(
                     ElementId::from(("einst-konto", nummer)),
                     Symbol::CircleUser,
-                    konto.beschriftung.clone(),
+                    konto.label.clone(),
                     0,
                     gewaehlt,
                     cx,
@@ -390,7 +390,7 @@ impl Postfach {
             cx,
         );
         let felder = &self.felder;
-        let jmap = einstellungen.protokoll == Protokoll::Jmap;
+        let jmap = einstellungen.protokoll == MailProtocol::Jmap;
         let neu = einstellungen.konto_id.is_none();
         let gesperrt = einstellungen.laedt || einstellungen.laeuft;
         let konto = einstellungen
@@ -401,15 +401,15 @@ impl Postfach {
         // Kopf: Name des Kontos, darunter Adresse und Zustand.
         let kopf = match konto {
             Some(konto) => {
-                let (zustand, ton) = kontozustand(&konto.gesundheit);
+                let (zustand, ton) = kontozustand(&konto.health);
                 seitenkopf(
-                    konto.beschriftung.clone(),
+                    konto.label.clone(),
                     h_flex()
                         .gap_2()
                         .items_center()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(konto.adresse.clone())
+                        .child(konto.address.clone())
                         .child("·")
                         .child(zustandspunkt(ton, cx))
                         .child(zustand),
@@ -432,17 +432,17 @@ impl Postfach {
 
         let protokollwahl = self.wahl(
             "protokoll",
-            &[(Protokoll::Imap, "IMAP + SMTP"), (Protokoll::Jmap, "JMAP")],
+            &[
+                (MailProtocol::Imap, "IMAP + SMTP"),
+                (MailProtocol::Jmap, "JMAP"),
+            ],
             einstellungen.protokoll,
             cx,
             |dies, protokoll, window, cx| dies.protokoll_waehlen(protokoll, window, cx),
         );
         let verschluesselungswahl = self.wahl(
             "verschluesselung",
-            &[
-                (Verschluesselung::Tls, "TLS"),
-                (Verschluesselung::Starttls, "STARTTLS"),
-            ],
+            &[(TlsMode::Tls, "TLS"), (TlsMode::Starttls, "STARTTLS")],
             einstellungen.verschluesselung,
             cx,
             |dies, verschluesselung, window, cx| {
@@ -532,7 +532,7 @@ impl Postfach {
                 &felder.passwort,
                 cx,
             ));
-            if einstellungen.anmeldeart == Anmeldeart::XOauth2 {
+            if einstellungen.anmeldeart == AuthMethod::XOauth2 {
                 server = server.child(leise(
                     "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein \
                      Zugriffstoken.",
@@ -625,7 +625,7 @@ impl Postfach {
         // Die Leiste unten: Speichern, Prüfen, und was dabei herauskam.
         let theme = cx.theme();
         let ergebnis: Option<AnyElement> = match &einstellungen.pruefung {
-            Some(Gesundheit::Gut) => Some(
+            Some(Health::Good) => Some(
                 h_flex()
                     .gap_1p5()
                     .items_center()
@@ -640,9 +640,9 @@ impl Postfach {
                     .into_any_element(),
             ),
             Some(
-                Gesundheit::Kaputt { grund }
-                | Gesundheit::Wacklig { grund }
-                | Gesundheit::AnmeldungNoetig { grund },
+                Health::Broken { reason: grund }
+                | Health::Degraded { reason: grund }
+                | Health::LoginRequired { reason: grund },
             ) => Some(
                 h_flex()
                     .gap_1p5()
@@ -659,7 +659,7 @@ impl Postfach {
                     )
                     .into_any_element(),
             ),
-            Some(Gesundheit::Unbekannt) | None => None,
+            Some(Health::Unknown) | None => None,
         };
         let leiste = h_flex()
             .flex_shrink_0()
@@ -857,7 +857,7 @@ mod tests {
     // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
     // überdeckt `#[test]` (#7313).
     use super::{Ton, kontozustand};
-    use mail_core::Gesundheit;
+    use mail_core::Health;
 
     /// Jeder Zustand hat ein eigenes Wort, und alles, was den Abgleich
     /// anhält, ist rot — das Warnzeichen in der Navigation hängt daran.
@@ -865,11 +865,11 @@ mod tests {
     fn jeder_kontozustand_hat_wort_und_ton() {
         let grund = || "x".to_owned();
         let faelle = [
-            (Gesundheit::Gut, Ton::Gut),
-            (Gesundheit::Wacklig { grund: grund() }, Ton::Achtung),
-            (Gesundheit::Kaputt { grund: grund() }, Ton::Fehler),
-            (Gesundheit::AnmeldungNoetig { grund: grund() }, Ton::Fehler),
-            (Gesundheit::Unbekannt, Ton::Leise),
+            (Health::Good, Ton::Gut),
+            (Health::Degraded { reason: grund() }, Ton::Achtung),
+            (Health::Broken { reason: grund() }, Ton::Fehler),
+            (Health::LoginRequired { reason: grund() }, Ton::Fehler),
+            (Health::Unknown, Ton::Leise),
         ];
         let mut woerter = Vec::new();
         for (gesundheit, ton) in faelle {

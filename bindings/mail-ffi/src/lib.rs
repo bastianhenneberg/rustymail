@@ -38,11 +38,10 @@ pub use mail_core::*;
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_de_rustymail_app_Tls_einrichten<'aufrufer>(
-    mut umgebung: jni::EnvUnowned<'aufrufer>,
-    _klasse: jni::objects::JClass<'aufrufer>,
-    kontext: jni::objects::JObject<'aufrufer>,
+    mut env: jni::EnvUnowned<'aufrufer>,
+    _class: jni::objects::JClass<'aufrufer>,
+    context: jni::objects::JObject<'aufrufer>,
 ) {
-    umgebung
-        .with_env(|umgebung| rustls_platform_verifier::android::init_with_env(umgebung, kontext))
+    env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }

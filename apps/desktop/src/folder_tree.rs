@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use mail_core::OrdnerAnsicht;
+use mail_core::FolderInfo;
 
 /// One step of indentation in the sidebar, in pixels: the step under the
 /// account and again per level below. The sidebar is laid out on a 4 px
@@ -21,7 +21,7 @@ pub(crate) const INDENT_STEP: f32 = 12.0;
 /// wants among siblings; a folder moves directly below its parent, and its
 /// own subfolders follow it. A folder whose parent is not in the list stays
 /// on level 0 rather than disappear.
-pub(crate) fn tree<'a>(sorted: &[&'a OrdnerAnsicht]) -> Vec<(&'a OrdnerAnsicht, usize)> {
+pub(crate) fn tree<'a>(sorted: &[&'a FolderInfo]) -> Vec<(&'a FolderInfo, usize)> {
     let position: HashMap<&str, usize> = sorted
         .iter()
         .enumerate()
@@ -72,23 +72,23 @@ pub(crate) fn tree<'a>(sorted: &[&'a OrdnerAnsicht]) -> Vec<(&'a OrdnerAnsicht, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mail_core::Ordnerrolle;
+    use mail_core::FolderRole;
 
-    fn folder(id: &str, parent: Option<&str>) -> OrdnerAnsicht {
-        OrdnerAnsicht {
+    fn folder(id: &str, parent: Option<&str>) -> FolderInfo {
+        FolderInfo {
             id: id.into(),
-            pfad: id.into(),
-            beschriftung: id.into(),
-            rolle: Ordnerrolle::Sonstiger,
-            gesamt: 0,
-            ungelesen: 0,
-            serverrolle: None,
+            path: id.into(),
+            label: id.into(),
+            role: FolderRole::Other,
+            total: 0,
+            unread: 0,
+            server_role: None,
             parent_id: parent.map(str::to_owned),
         }
     }
 
-    fn shown(folders: &[OrdnerAnsicht]) -> Vec<(String, usize)> {
-        let sorted: Vec<&OrdnerAnsicht> = folders.iter().collect();
+    fn shown(folders: &[FolderInfo]) -> Vec<(String, usize)> {
+        let sorted: Vec<&FolderInfo> = folders.iter().collect();
         tree(&sorted)
             .into_iter()
             .map(|(folder, level)| (folder.id.clone(), level))

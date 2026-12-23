@@ -4,11 +4,11 @@
 
 use gpui_kit::component::{Icon, Sizable as _, Theme};
 use gpui_kit::{Div, FontWeight, ParentElement as _, Styled as _, div, px, rgb};
-use mail_core::Absenderbild;
+use mail_core::SenderAvatar;
 
 /// Ohne Bild — der Empfänger ist noch nicht bekannt — steht eine Person in
 /// einem unbunten Kreis. So fangen die Zeilen trotzdem untereinander an.
-pub(crate) fn absenderkreis(bild: Option<&Absenderbild>, theme: &Theme) -> Div {
+pub(crate) fn absenderkreis(bild: Option<&SenderAvatar>, theme: &Theme) -> Div {
     let kreis = div()
         .size(px(34.0))
         .flex_shrink_0()
@@ -18,11 +18,11 @@ pub(crate) fn absenderkreis(bild: Option<&Absenderbild>, theme: &Theme) -> Div {
         .rounded_full();
     match bild {
         Some(bild) => kreis
-            .bg(rgb(bild.farbe))
-            .text_color(rgb(bild.schrift))
+            .bg(rgb(bild.color))
+            .text_color(rgb(bild.font))
             .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
-            .child(bild.initialen.clone()),
+            .child(bild.initials.clone()),
         None => kreis
             .bg(theme.secondary)
             .text_color(theme.muted_foreground)

@@ -22,7 +22,7 @@ use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Absenderbild, Ordnerrolle};
+use mail_core::{FolderRole, SenderAvatar};
 
 use crate::rechtsklick::Ziel;
 use crate::{Postfach, Symbol};
@@ -147,7 +147,7 @@ impl Postfach {
             cx.notify();
             return;
         }
-        self.wegraeumen(Ordnerrolle::Papierkorb, target, window, cx);
+        self.wegraeumen(FolderRole::Trash, target, window, cx);
     }
 
     /// Ctrl+A: every conversation of the list.
@@ -165,7 +165,7 @@ impl Postfach {
     pub(crate) fn sender_or_check(
         &self,
         stelle: usize,
-        bild: Option<&Absenderbild>,
+        bild: Option<&SenderAvatar>,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -229,7 +229,7 @@ impl Postfach {
             tool("auswahl-archivieren", Symbol::Archive, "Archivieren")
                 .disabled(stand.archiv.is_none())
                 .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.wegraeumen(Ordnerrolle::Archiv, target.clone(), window, cx)
+                    dies.wegraeumen(FolderRole::Archive, target.clone(), window, cx)
                 }))
         };
         let delete = {
@@ -237,7 +237,7 @@ impl Postfach {
             tool("auswahl-loeschen", Symbol::Trash, "Löschen (Entf)")
                 .disabled(stand.papierkorb.is_none())
                 .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.wegraeumen(Ordnerrolle::Papierkorb, target.clone(), window, cx)
+                    dies.wegraeumen(FolderRole::Trash, target.clone(), window, cx)
                 }))
         };
         let move_to = {

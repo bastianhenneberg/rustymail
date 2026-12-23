@@ -2,143 +2,143 @@
 //! ohne Netz und ohne Registrierung. Ein Postfach gibt es hier nicht: Die
 //! Ports sind zu, und „nicht erreichbar" ist die erwartete Gesundheit.
 
-mod hilfe;
+mod support;
 
-use hilfe::{Anmeldedienst, Aufbau, aufbau, tausch};
-use mail_core::{Anbieter, Ereignis, Fehler, Gesundheit};
+use mail_core::{CoreError, Event, Health, Provider};
 use serde_json::json;
+use support::{LoginService, Setup, exchange, setup};
 
-const ADRESSE: &str = "ich@gmail.example";
+const ADDRESS: &str = "ich@gmail.example";
 
-async fn angemeldet(gilt: u64) -> (Aufbau, String) {
-    let dienst = Anmeldedienst::neu(move |_| tausch(ADRESSE, "z1", "r1", gilt)).await;
+async fn logged_in(valid_for: u64) -> (Setup, String) {
+    let service = LoginService::new(move |_| exchange(ADDRESS, "z1", "r1", valid_for)).await;
     // Port 1 ist zu: Der Verbindungsversuch scheitert sofort.
-    let aufbau = aufbau(dienst, None, 1, 1).await;
-    let fertig = aufbau.anmelden(None).await.expect("angemeldet");
-    assert!(fertig.neu);
-    (aufbau, fertig.konto_id)
+    let setup = setup(service, None, 1, 1).await;
+    let done = setup.log_in(None).await.expect("angemeldet");
+    assert!(done.new);
+    (setup, done.account_id)
 }
 
 #[tokio::test]
-async fn ohne_registrierung_erklaert_der_kern_statt_zu_brechen() {
-    let dienst = Anmeldedienst::neu(|_| (500, json!({}))).await;
-    let aufbau = aufbau(dienst, None, 1, 1).await;
-    aufbau
-        .kern
-        .anbieter_ersetzen(Anbieter::Microsoft, |profil| profil.oauth.id.clear())
+async fn without_registration_the_core_explains_instead_of_breaking() {
+    let service = LoginService::new(|_| (500, json!({}))).await;
+    let setup = setup(service, None, 1, 1).await;
+    setup
+        .core
+        .replace_provider(Provider::Microsoft, |profile| profile.oauth.id.clear())
         .expect("Ersatz");
 
-    let fehler = aufbau
-        .kern
-        .anmeldung_beginnen(Anbieter::Microsoft, "http://localhost:1".into(), None)
+    let error = setup
+        .core
+        .begin_login(Provider::Microsoft, "http://localhost:1".into(), None)
         .await
         .expect_err("ohne Kennung geht es nicht");
 
-    assert!(matches!(&fehler, Fehler::Eingabe { grund } if grund.contains("Microsoft")));
+    assert!(matches!(&error, CoreError::InvalidInput { reason } if reason.contains("Microsoft")));
 }
 
 #[tokio::test]
-async fn der_tausch_traegt_verifizierer_und_umleitung_und_das_konto_entsteht() {
-    let (aufbau, konto_id) = angemeldet(3600).await;
+async fn the_exchange_carries_verifier_and_redirect_and_the_account_is_created() {
+    let (setup, account_id) = logged_in(3600).await;
 
     {
-        let anfragen = aufbau.dienst.anfragen.lock().expect("Anfragen");
-        let tausch = &anfragen[0];
-        assert_eq!(tausch["grant_type"], "authorization_code");
-        assert_eq!(tausch["code"], "4/code");
-        assert_eq!(tausch["redirect_uri"], "http://127.0.0.1:4711");
-        assert_eq!(tausch["client_id"], "test-kennung");
-        assert_eq!(tausch["client_secret"], "test-geheimnis");
-        assert_eq!(tausch["code_verifier"].len(), 43);
+        let requests = setup.service.requests.lock().expect("Anfragen");
+        let exchange = &requests[0];
+        assert_eq!(exchange["grant_type"], "authorization_code");
+        assert_eq!(exchange["code"], "4/code");
+        assert_eq!(exchange["redirect_uri"], "http://127.0.0.1:4711");
+        assert_eq!(exchange["client_id"], "test-kennung");
+        assert_eq!(exchange["client_secret"], "test-geheimnis");
+        assert_eq!(exchange["code_verifier"].len(), 43);
     }
 
-    let konto = aufbau
-        .kern
-        .konto_einstellungen(konto_id)
+    let account = setup
+        .core
+        .account_settings(account_id)
         .await
         .expect("Konto");
-    assert_eq!(konto.adresse, ADRESSE);
-    assert_eq!(konto.verbindung.benutzer, ADRESSE);
-    assert_eq!(konto.verbindung.anbieter, Some(Anbieter::Google));
+    assert_eq!(account.address, ADDRESS);
+    assert_eq!(account.connection.username, ADDRESS);
+    assert_eq!(account.connection.provider, Some(Provider::Google));
     // Im Tresor das Refresh-Token und nur das.
-    assert_eq!(aufbau.tresor.inhalt(), ["r1"]);
+    assert_eq!(setup.keyring.content(), ["r1"]);
 }
 
 #[tokio::test]
-async fn kein_token_steht_in_den_dateien_des_kerns() {
-    let dienst = Anmeldedienst::neu(|_| {
-        tausch(
-            ADRESSE,
+async fn no_token_is_in_the_files_of_the_core() {
+    let service = LoginService::new(|_| {
+        exchange(
+            ADDRESS,
             "ZUGRIFF-UNVERKENNBAR",
             "REFRESH-UNVERKENNBAR",
             3600,
         )
     })
     .await;
-    let aufbau = aufbau(dienst, None, 1, 1).await;
-    aufbau.anmelden(None).await.expect("angemeldet");
+    let setup = setup(service, None, 1, 1).await;
+    setup.log_in(None).await.expect("angemeldet");
 
-    let mut gelesen = 0;
-    for datei in std::fs::read_dir(aufbau.verzeichnis.path()).expect("Verzeichnis") {
-        let bytes = std::fs::read(datei.expect("Datei").path()).expect("lesbar");
-        gelesen += bytes.len();
-        let suche = b"UNVERKENNBAR";
-        assert!(!bytes.windows(suche.len()).any(|stueck| stueck == suche));
+    let mut read = 0;
+    for file in std::fs::read_dir(setup.dir.path()).expect("Verzeichnis") {
+        let bytes = std::fs::read(file.expect("Datei").path()).expect("lesbar");
+        read += bytes.len();
+        let search = b"UNVERKENNBAR";
+        assert!(!bytes.windows(search.len()).any(|piece| piece == search));
     }
-    assert!(gelesen > 0, "nichts geprüft");
+    assert!(read > 0, "nichts geprüft");
 }
 
 #[tokio::test]
-async fn eine_rueckkehr_mit_falschem_state_wird_abgelehnt() {
-    let dienst = Anmeldedienst::neu(|_| tausch(ADRESSE, "z", "r", 3600)).await;
-    let aufbau = aufbau(dienst, None, 1, 1).await;
-    let beginn = aufbau
-        .kern
-        .anmeldung_beginnen(Anbieter::Google, "http://127.0.0.1:1".into(), None)
+async fn a_callback_with_wrong_state_is_rejected() {
+    let service = LoginService::new(|_| exchange(ADDRESS, "z", "r", 3600)).await;
+    let setup = setup(service, None, 1, 1).await;
+    let start = setup
+        .core
+        .begin_login(Provider::Google, "http://127.0.0.1:1".into(), None)
         .await
         .expect("Beginn");
-    let abschliessen = |state: &str| {
-        aufbau
-            .kern
-            .anmeldung_abschliessen(format!("http://127.0.0.1:1/?code=c&state={state}"))
+    let finish = |state: &str| {
+        setup
+            .core
+            .finish_login(format!("http://127.0.0.1:1/?code=c&state={state}"))
     };
 
-    let fehler = abschliessen("falsch").await.expect_err("fremd");
-    assert!(matches!(fehler, Fehler::AnmeldungAbgelehnt { .. }));
-    assert_eq!(aufbau.dienst.anzahl("authorization_code"), 0);
+    let error = finish("falsch").await.expect_err("fremd");
+    assert!(matches!(error, CoreError::LoginRejected { .. }));
+    assert_eq!(setup.service.count("authorization_code"), 0);
 
     // Die echte geht danach noch, aber nur einmal.
-    abschliessen(&beginn.kennung).await.expect("die echte");
-    abschliessen(&beginn.kennung).await.expect_err("verbraucht");
-    assert_eq!(aufbau.dienst.anzahl("authorization_code"), 1);
+    finish(&start.id).await.expect("die echte");
+    finish(&start.id).await.expect_err("verbraucht");
+    assert_eq!(setup.service.count("authorization_code"), 1);
 }
 
 #[tokio::test]
-async fn ohne_den_haken_fuer_mails_entsteht_kein_konto() {
-    let dienst = Anmeldedienst::neu(|_| {
-        let (status, mut json) = tausch(ADRESSE, "z", "r", 3600);
+async fn without_the_mail_checkbox_no_account_is_created() {
+    let service = LoginService::new(|_| {
+        let (status, mut json) = exchange(ADDRESS, "z", "r", 3600);
         json["scope"] = json!("openid");
         (status, json)
     })
     .await;
-    let aufbau = aufbau(dienst, None, 1, 1).await;
+    let setup = setup(service, None, 1, 1).await;
 
-    let fehler = aufbau.anmelden(None).await.expect_err("nutzloses Token");
+    let error = setup.log_in(None).await.expect_err("nutzloses Token");
 
-    assert!(fehler.to_string().contains("Haken"), "{fehler}");
-    assert!(aufbau.kern.konten().await.expect("Konten").is_empty());
-    assert!(aufbau.tresor.inhalt().is_empty());
+    assert!(error.to_string().contains("Haken"), "{error}");
+    assert!(setup.core.accounts().await.expect("Konten").is_empty());
+    assert!(setup.keyring.content().is_empty());
 }
 
 #[tokio::test]
-async fn ein_ablaufendes_token_wird_still_erneuert_und_das_neue_refresh_token_abgelegt() {
+async fn an_expiring_token_is_refreshed_silently_and_the_new_refresh_token_stored() {
     // Gilt nur noch eine Sekunde, also kürzer als der Vorlauf.
-    let (aufbau, konto_id) = angemeldet(1).await;
+    let (setup, account_id) = logged_in(1).await;
     // Die Prüfung nach dem Anmelden hat schon einmal erneuert.
-    let vorher = aufbau.dienst.anzahl("refresh_token");
-    assert_eq!(vorher, 1);
-    aufbau.dienst.aendern(|formular| {
-        assert_eq!(formular["refresh_token"], "r1");
+    let before = setup.service.count("refresh_token");
+    assert_eq!(before, 1);
+    setup.service.change(|form| {
+        assert_eq!(form["refresh_token"], "r1");
         (
             200,
             json!({"access_token": "z2", "refresh_token": "r2", "expires_in": 3600}),
@@ -146,187 +146,174 @@ async fn ein_ablaufendes_token_wird_still_erneuert_und_das_neue_refresh_token_ab
     });
 
     for _ in 0..3 {
-        let gesundheit = aufbau
-            .kern
-            .verbindung_pruefen(konto_id.clone())
+        let health = setup
+            .core
+            .check_connection(account_id.clone())
             .await
             .expect("Prüfung");
-        assert!(
-            matches!(gesundheit, Gesundheit::Kaputt { .. }),
-            "Port 1 ist zu"
-        );
+        assert!(matches!(health, Health::Broken { .. }), "Port 1 ist zu");
     }
 
     // Drei Prüfungen, eine Erneuerung: Das neue Token gilt eine Stunde.
-    assert_eq!(aufbau.dienst.anzahl("refresh_token"), vorher + 1);
-    assert_eq!(aufbau.tresor.inhalt(), ["r2"]);
+    assert_eq!(setup.service.count("refresh_token"), before + 1);
+    assert_eq!(setup.keyring.content(), ["r2"]);
 }
 
 #[tokio::test]
-async fn gleichzeitige_anfragen_erneuern_nur_einmal() {
-    let (aufbau, konto_id) = angemeldet(1).await;
-    let vorher = aufbau.dienst.anzahl("refresh_token");
-    aufbau
-        .dienst
-        .aendern(|_| (200, json!({"access_token": "z2", "expires_in": 3600})));
+async fn concurrent_requests_refresh_only_once() {
+    let (setup, account_id) = logged_in(1).await;
+    let before = setup.service.count("refresh_token");
+    setup
+        .service
+        .change(|_| (200, json!({"access_token": "z2", "expires_in": 3600})));
 
-    let pruefen = || aufbau.kern.verbindung_pruefen(konto_id.clone());
-    let _ = tokio::join!(pruefen(), pruefen(), pruefen(), pruefen());
+    let validate = || setup.core.check_connection(account_id.clone());
+    let _ = tokio::join!(validate(), validate(), validate(), validate());
 
-    assert_eq!(aufbau.dienst.anzahl("refresh_token"), vorher + 1);
+    assert_eq!(setup.service.count("refresh_token"), before + 1);
     // Kein neues Refresh-Token in der Antwort: Das alte bleibt.
-    assert_eq!(aufbau.tresor.inhalt(), ["r1"]);
+    assert_eq!(setup.keyring.content(), ["r1"]);
 }
 
 #[tokio::test]
-async fn ein_widerruf_meldet_anmeldung_noetig_und_fragt_nicht_weiter() {
-    let (aufbau, konto_id) = angemeldet(1).await;
-    aufbau.dienst.aendern(|_| {
+async fn a_revocation_reports_login_required_and_stops_asking() {
+    let (setup, account_id) = logged_in(1).await;
+    setup.service.change(|_| {
         (
             400,
             json!({"error": "invalid_grant", "error_description": "Token has been revoked."}),
         )
     });
-    let vorher = aufbau.dienst.anzahl("refresh_token");
+    let before = setup.service.count("refresh_token");
 
     for _ in 0..3 {
-        let gesundheit = aufbau
-            .kern
-            .verbindung_pruefen(konto_id.clone())
+        let health = setup
+            .core
+            .check_connection(account_id.clone())
             .await
             .expect("Prüfung");
-        assert!(
-            matches!(gesundheit, Gesundheit::AnmeldungNoetig { .. }),
-            "{gesundheit:?}"
-        );
+        assert!(matches!(health, Health::LoginRequired { .. }), "{health:?}");
     }
 
-    assert_eq!(aufbau.dienst.anzahl("refresh_token"), vorher + 1);
-    let konten = aufbau.kern.konten().await.expect("Konten");
-    assert!(matches!(
-        konten[0].gesundheit,
-        Gesundheit::AnmeldungNoetig { .. }
-    ));
-    let gemeldet = aufbau
-        .merker
+    assert_eq!(setup.service.count("refresh_token"), before + 1);
+    let accounts = setup.core.accounts().await.expect("Konten");
+    assert!(matches!(accounts[0].health, Health::LoginRequired { .. }));
+    let reported = setup
+        .recorder
         .0
         .lock()
         .expect("Merker")
         .iter()
-        .filter(|ereignis| {
+        .filter(|event| {
             matches!(
-                ereignis,
-                Ereignis::KontoZustand {
-                    gesundheit: Gesundheit::AnmeldungNoetig { .. },
+                event,
+                Event::AccountHealth {
+                    health: Health::LoginRequired { .. },
                     ..
                 }
             )
         })
         .count();
-    assert_eq!(gemeldet, 1);
+    assert_eq!(reported, 1);
 
     // Neu anmelden heilt dasselbe Konto, statt ein zweites anzulegen.
-    aufbau.dienst.aendern(|_| tausch(ADRESSE, "z3", "r3", 3600));
-    let fertig = aufbau
-        .anmelden(Some(konto_id.clone()))
+    setup
+        .service
+        .change(|_| exchange(ADDRESS, "z3", "r3", 3600));
+    let done = setup
+        .log_in(Some(account_id.clone()))
         .await
         .expect("neu angemeldet");
-    assert_eq!(fertig.konto_id, konto_id);
-    assert!(!fertig.neu);
-    assert!(!matches!(
-        fertig.gesundheit,
-        Gesundheit::AnmeldungNoetig { .. }
-    ));
-    assert_eq!(aufbau.tresor.inhalt(), ["r3"]);
+    assert_eq!(done.account_id, account_id);
+    assert!(!done.new);
+    assert!(!matches!(done.health, Health::LoginRequired { .. }));
+    assert_eq!(setup.keyring.content(), ["r3"]);
 }
 
 #[tokio::test]
-async fn ein_schluckauf_des_anbieters_ist_kein_widerruf() {
-    let (aufbau, konto_id) = angemeldet(1).await;
-    aufbau.dienst.aendern(|_| (503, json!({})));
+async fn a_provider_hiccup_is_no_revocation() {
+    let (setup, account_id) = logged_in(1).await;
+    setup.service.change(|_| (503, json!({})));
 
-    let gesundheit = aufbau
-        .kern
-        .verbindung_pruefen(konto_id)
+    let health = setup
+        .core
+        .check_connection(account_id)
         .await
         .expect("Prüfung");
 
-    assert!(
-        matches!(gesundheit, Gesundheit::Kaputt { .. }),
-        "{gesundheit:?}"
-    );
+    assert!(matches!(health, Health::Broken { .. }), "{health:?}");
 }
 
 #[tokio::test]
-async fn neu_anmelden_mit_einem_anderen_konto_wird_abgelehnt() {
-    let (aufbau, konto_id) = angemeldet(3600).await;
-    aufbau
-        .dienst
-        .aendern(|_| tausch("andere@gmail.example", "z", "fremd", 3600));
+async fn logging_in_again_with_another_account_is_refused() {
+    let (setup, account_id) = logged_in(3600).await;
+    setup
+        .service
+        .change(|_| exchange("andere@gmail.example", "z", "fremd", 3600));
 
-    let fehler = aufbau
-        .anmelden(Some(konto_id))
+    let error = setup
+        .log_in(Some(account_id))
         .await
         .expect_err("fremdes Konto");
 
-    assert!(matches!(fehler, Fehler::Eingabe { .. }), "{fehler:?}");
-    assert_eq!(aufbau.tresor.inhalt(), ["r1"]);
+    assert!(matches!(error, CoreError::InvalidInput { .. }), "{error:?}");
+    assert_eq!(setup.keyring.content(), ["r1"]);
 }
 
 #[tokio::test]
-async fn dasselbe_konto_zweimal_hinzufuegen_gibt_kein_zweites() {
-    let (aufbau, konto_id) = angemeldet(3600).await;
-    let fertig = aufbau.anmelden(None).await.expect("noch einmal");
-    assert_eq!(fertig.konto_id, konto_id);
-    assert!(!fertig.neu);
-    assert_eq!(aufbau.kern.konten().await.expect("Konten").len(), 1);
+async fn adding_the_same_account_twice_gives_no_second_one() {
+    let (setup, account_id) = logged_in(3600).await;
+    let done = setup.log_in(None).await.expect("noch einmal");
+    assert_eq!(done.account_id, account_id);
+    assert!(!done.new);
+    assert_eq!(setup.core.accounts().await.expect("Konten").len(), 1);
 }
 
 #[tokio::test]
-async fn bearbeiten_laesst_anmeldung_und_server_stehen() {
-    let (aufbau, konto_id) = angemeldet(3600).await;
-    let vorher = aufbau
-        .kern
-        .konto_einstellungen(konto_id.clone())
+async fn edit_keeps_login_and_server() {
+    let (setup, account_id) = logged_in(3600).await;
+    let before = setup
+        .core
+        .account_settings(account_id.clone())
         .await
         .expect("Konto");
-    let mut verbindung = vorher.verbindung.clone();
-    verbindung.host = "anderswo.example".into();
-    verbindung.anbieter = None;
+    let mut connection = before.connection.clone();
+    connection.host = "anderswo.example".into();
+    connection.provider = None;
 
-    aufbau
-        .kern
-        .konto_bearbeiten(
-            konto_id.clone(),
-            mail_core::Kontoaenderung {
-                beschriftung: "Privat".into(),
-                adresse: vorher.adresse,
-                absendername: Some("Ich".into()),
-                protokoll: vorher.protokoll,
-                verbindung,
-                geheimnis: Some("getippt".into()),
+    setup
+        .core
+        .edit_account(
+            account_id.clone(),
+            mail_core::AccountChange {
+                label: "Privat".into(),
+                address: before.address,
+                sender_name: Some("Ich".into()),
+                protocol: before.protocol,
+                connection,
+                secret: Some("getippt".into()),
             },
         )
         .await
         .expect("bearbeitet");
 
-    let nachher = aufbau
-        .kern
-        .konto_einstellungen(konto_id)
+    let after = setup
+        .core
+        .account_settings(account_id)
         .await
         .expect("Konto");
-    assert_eq!(nachher.beschriftung, "Privat");
-    assert_eq!(nachher.verbindung, vorher.verbindung);
-    assert_eq!(aufbau.tresor.inhalt(), ["r1"]);
+    assert_eq!(after.label, "Privat");
+    assert_eq!(after.connection, before.connection);
+    assert_eq!(setup.keyring.content(), ["r1"]);
 }
 
 #[tokio::test]
-async fn entfernen_raeumt_den_tresor() {
-    let (aufbau, konto_id) = angemeldet(3600).await;
-    aufbau
-        .kern
-        .konto_entfernen(konto_id)
+async fn removing_clears_the_keyring() {
+    let (setup, account_id) = logged_in(3600).await;
+    setup
+        .core
+        .remove_account(account_id)
         .await
         .expect("entfernt");
-    assert!(aufbau.tresor.inhalt().is_empty());
+    assert!(setup.keyring.content().is_empty());
 }

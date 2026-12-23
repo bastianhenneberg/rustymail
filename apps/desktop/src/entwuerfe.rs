@@ -13,7 +13,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::*;
-use mail_core::{Entwurf, Entwurfsinhalt, Kern, Ordnerrolle, Schreibart};
+use mail_core::{ComposeKind, Core, Draft, DraftContent, FolderRole};
 
 use crate::editor::Schreibereignis;
 use crate::{Postfach, Schreibmaske, dateien_lesen, leise, zeitpunkt_lang};
@@ -76,7 +76,7 @@ pub(crate) struct Entwurfsstand {
     /// Was zuletzt gesichert wurde, am Anfang die Vorbelegung: Eine Antwort,
     /// in der niemand etwas geschrieben hat, ist kein Entwurf. `None` nach
     /// einem Fehler — dann gilt alles als ungesichert.
-    gesichert: Option<Entwurfsinhalt>,
+    gesichert: Option<DraftContent>,
     /// Ob es ihn im Kern schon gibt.
     angelegt: bool,
     /// Dateien werden gerade gelesen. Jetzt zu senden hiesse: ohne sie.
@@ -153,7 +153,7 @@ impl Entwurfsstand {
 
     /// Die Pause ist vorbei. Der Stand für den Kern, oder `None`, wenn schon
     /// gesichert ist, was in der Maske steht.
-    fn sicherung_beginnt(&mut self, inhalt: &Entwurfsinhalt) -> Option<i64> {
+    fn sicherung_beginnt(&mut self, inhalt: &DraftContent) -> Option<i64> {
         self.ungesichert_seit = None;
         if self.gesichert.as_ref() == Some(inhalt) {
             return None;
@@ -165,7 +165,7 @@ impl Entwurfsstand {
 
     /// Der Kern hat geantwortet — auf `stand`, mit dem `inhalt` von damals.
     /// Die Antworten können sich überholen.
-    fn sicherung_zurueck(&mut self, stand: i64, inhalt: Entwurfsinhalt, fehler: Option<String>) {
+    fn sicherung_zurueck(&mut self, stand: i64, inhalt: DraftContent, fehler: Option<String>) {
         match fehler {
             None => {
                 self.angelegt = true;
@@ -246,34 +246,29 @@ impl Schreibmaske {
         self.entwurf._felder = felder;
     }
 
-    pub(crate) fn inhalt(&self, cx: &App) -> Entwurfsinhalt {
+    pub(crate) fn inhalt(&self, cx: &App) -> DraftContent {
         let feld = self.text.read(cx);
-        Entwurfsinhalt {
-            konto_id: self.konto_id.clone(),
-            art: self.art,
-            bezug_nachricht_id: self.bezug.clone(),
-            an: self.an.read(cx).value().to_string(),
-            kopie: self.kopie.read(cx).value().to_string(),
-            blindkopie: self.blindkopie.read(cx).value().to_string(),
-            betreff: self.betreff.read(cx).value().to_string(),
-            text: feld.dokument().als_text(),
-            mit_signatur: self.mit_signatur,
-            dokument: (!feld.ist_nur_text()).then(|| feld.dokument().clone()),
+        DraftContent {
+            account_id: self.konto_id.clone(),
+            kind: self.art,
+            reference_local_id: self.bezug.clone(),
+            to: self.an.read(cx).value().to_string(),
+            cc: self.kopie.read(cx).value().to_string(),
+            bcc: self.blindkopie.read(cx).value().to_string(),
+            subject: self.betreff.read(cx).value().to_string(),
+            text: feld.dokument().as_text(),
+            with_signature: self.mit_signatur,
+            document: (!feld.ist_nur_text()).then(|| feld.dokument().clone()),
         }
     }
 
-    fn leer(&self, inhalt: &Entwurfsinhalt) -> bool {
+    fn leer(&self, inhalt: &DraftContent) -> bool {
         self.anhaenge.is_empty()
             && !self.entwurf.haengt_an
-            && [
-                &inhalt.an,
-                &inhalt.kopie,
-                &inhalt.blindkopie,
-                &inhalt.betreff,
-            ]
-            .iter()
-            .all(|feld| feld.trim().is_empty())
-            && ohne_eigenen_text(inhalt.art, &inhalt.text)
+            && [&inhalt.to, &inhalt.cc, &inhalt.bcc, &inhalt.subject]
+                .iter()
+                .all(|feld| feld.trim().is_empty())
+            && ohne_eigenen_text(inhalt.kind, &inhalt.text)
     }
 }
 
@@ -323,9 +318,9 @@ impl Postfach {
 
 /// Nichts geschrieben. In einer neuen Mail zählt auch die Signatur allein
 /// nicht; in einer Antwort steht darunter noch das Zitat.
-pub(crate) fn ohne_eigenen_text(art: Schreibart, text: &str) -> bool {
+pub(crate) fn ohne_eigenen_text(art: ComposeKind, text: &str) -> bool {
     let text = text.trim();
-    text.is_empty() || (art == Schreibart::Neu && text.starts_with("-- \n"))
+    text.is_empty() || (art == ComposeKind::New && text.starts_with("-- \n"))
 }
 
 /// Womit das Textfeld beginnt. Oben bleibt Platz zum Schreiben, darunter die
@@ -343,7 +338,7 @@ impl Postfach {
     pub(crate) fn ist_entwuerfe(&self, ordner_id: &str) -> bool {
         self.ordner
             .iter()
-            .any(|ordner| ordner.id == ordner_id && ordner.rolle == Ordnerrolle::Entwuerfe)
+            .any(|ordner| ordner.id == ordner_id && ordner.role == FolderRole::Drafts)
     }
 
     /// Zeigt die Liste gerade den Ordner „Entwürfe"?
@@ -430,11 +425,11 @@ impl Postfach {
             window,
             cx,
             async move {
-                let anhaenge = kern.entwurf_speichern(id.clone(), stand, inhalt).await?;
+                let anhaenge = kern.save_draft(id.clone(), stand, inhalt).await?;
                 if !bilder.is_empty() {
-                    kern.entwurf_bilder_ablegen(id, bilder).await?;
+                    kern.save_draft_images(id, bilder).await?;
                 }
-                Ok::<_, mail_core::Fehler>(anhaenge)
+                Ok::<_, mail_core::CoreError>(anhaenge)
             },
             move |dies, ergebnis, window, cx| {
                 if ergebnis.is_err() {
@@ -501,11 +496,11 @@ impl Postfach {
         let gesichert = self.laufzeit.block_on({
             let inhalt = inhalt.clone();
             async move {
-                let anhaenge = kern.entwurf_speichern(id.clone(), stand, inhalt).await?;
+                let anhaenge = kern.save_draft(id.clone(), stand, inhalt).await?;
                 if !bilder.is_empty() {
-                    kern.entwurf_bilder_ablegen(id, bilder).await?;
+                    kern.save_draft_images(id, bilder).await?;
                 }
-                Ok::<_, mail_core::Fehler>(anhaenge)
+                Ok::<_, mail_core::CoreError>(anhaenge)
             }
         });
         if gesichert.is_err() {
@@ -586,15 +581,15 @@ impl Postfach {
             && !self
                 .ordner
                 .iter()
-                .any(|ordner| ordner.rolle == Ordnerrolle::Entwuerfe);
+                .any(|ordner| ordner.role == FolderRole::Drafts);
         let angefragt = konto_id.clone();
         self.im_kern(
             window,
             cx,
             async move {
-                kern.entwuerfe_abgleichen(konto_id.clone()).await?;
+                kern.sync_drafts(konto_id.clone()).await?;
                 if ordner_fehlt {
-                    return kern.ordner(konto_id).await.map(Some);
+                    return kern.folders(konto_id).await.map(Some);
                 }
                 Ok(None)
             },
@@ -700,7 +695,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.entwurf_verwerfen(maske.entwurf.id.clone()).await },
+            async move { kern.discard_draft(maske.entwurf.id.clone()).await },
             move |dies, ergebnis, window, cx| match ergebnis {
                 Ok(()) => {
                     if dies.entwuerfe_gewaehlt() {
@@ -756,7 +751,7 @@ impl Postfach {
                         .unwrap_or_else(|grund| (Vec::new(), vec![grund.to_string()]));
                 let anhaenge = match dateien.is_empty() {
                     true => None,
-                    false => match kern.entwurf_anhaengen(id, dateien).await {
+                    false => match kern.attach_to_draft(id, dateien).await {
                         Ok(anhaenge) => Some(anhaenge),
                         Err(grund) => {
                             fehler.push(grund.to_string());
@@ -794,7 +789,7 @@ impl Postfach {
             maske
                 .anhaenge
                 .get(stelle)
-                .map(|anhang| (anhang.id.clone(), anhang.dateiname.clone()))
+                .map(|anhang| (anhang.id.clone(), anhang.file_name.clone()))
         };
         let Some((_, name)) = self.schreiben.as_ref().and_then(gemeint) else {
             return;
@@ -825,7 +820,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.entwurf_anhang_entfernen(id, anhang_id).await },
+            async move { kern.remove_draft_attachment(id, anhang_id).await },
             move |dies, ergebnis, window, cx| match ergebnis {
                 Ok(anhaenge) => {
                     if let Some(maske) = dies.maske_mit(&angefragt) {
@@ -842,7 +837,7 @@ impl Postfach {
     /// Gespräch zu zeigen.
     pub(crate) fn entwurf_oeffnen(
         &mut self,
-        kern: Arc<Kern>,
+        kern: Arc<Core>,
         ordner_id: String,
         schluessel: String,
         window: &mut Window,
@@ -853,19 +848,19 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.entwurf_oeffnen(ordner_id, schluessel).await },
+            async move { kern.open_draft(ordner_id, schluessel).await },
             |dies, ergebnis, window, cx| match ergebnis {
                 // Inzwischen eine andere Maske? Dann gilt die.
                 Ok(_) if dies.schreiben.is_some() => {}
                 Ok(entwurf) => {
-                    if entwurf.verliert_formatierung {
+                    if entwurf.loses_formatting {
                         dies.hinweis = Some(
                             "Dieser Entwurf kam mit Formatierung aus einem anderen Programm. \
                              Schreibst du hier weiter, bleibt davon nur der Text."
                                 .to_owned(),
                         );
                     }
-                    let konto_id = entwurf.inhalt.konto_id.clone();
+                    let konto_id = entwurf.content.account_id.clone();
                     dies.schreiben = Some(Schreibmaske::aus_entwurf(entwurf, window, cx));
                     dies.signatur_laden(konto_id, window, cx);
                     // Ein fremder ist jetzt ein eigener und hat damit eine
@@ -943,7 +938,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.entwurf_versand_klaeren(id, gesendet).await },
+            async move { kern.resolve_draft_submission(id, gesendet).await },
             move |dies, ergebnis, window, cx| match ergebnis {
                 Ok(()) if gesendet => {
                     if dies.maske_mit(&angefragt).is_some() {
@@ -982,12 +977,12 @@ impl Entwurfsstand {
         self.angelegt || self.stand == 0
     }
 
-    pub(crate) fn aus(entwurf: &Entwurf) -> Self {
+    pub(crate) fn aus(entwurf: &Draft) -> Self {
         Self {
-            stand: entwurf.stand,
-            bestaetigt: entwurf.stand,
+            stand: entwurf.state,
+            bestaetigt: entwurf.state,
             angelegt: true,
-            versand_unklar_seit: entwurf.versand_unklar_seit,
+            versand_unklar_seit: entwurf.sending_unclear_since,
             ..Self::neu(entwurf.id.clone())
         }
     }
@@ -997,21 +992,21 @@ impl Entwurfsstand {
 mod tests {
     // Nicht `super::*`: Darin steckt GPUIs eigenes `test`.
     use super::{
-        Anzeige, Entwurfsinhalt, Entwurfsstand, Instant, Schreibart, ohne_eigenen_text, vorbelegung,
+        Anzeige, ComposeKind, DraftContent, Entwurfsstand, Instant, ohne_eigenen_text, vorbelegung,
     };
 
-    fn inhalt(text: &str) -> Entwurfsinhalt {
-        Entwurfsinhalt {
-            konto_id: "k".into(),
-            art: Schreibart::Neu,
-            bezug_nachricht_id: None,
-            an: "a@b.de".into(),
-            kopie: String::new(),
-            blindkopie: String::new(),
-            betreff: "B".into(),
+    fn inhalt(text: &str) -> DraftContent {
+        DraftContent {
+            account_id: "k".into(),
+            kind: ComposeKind::New,
+            reference_local_id: None,
+            to: "a@b.de".into(),
+            cc: String::new(),
+            bcc: String::new(),
+            subject: "B".into(),
             text: text.into(),
-            mit_signatur: false,
-            dokument: None,
+            with_signature: false,
+            document: None,
         }
     }
 
@@ -1176,13 +1171,13 @@ mod tests {
 
     #[test]
     fn die_signatur_allein_ist_keine_nachricht() {
-        assert!(ohne_eigenen_text(Schreibart::Neu, "\n\n-- \nBastian"));
-        assert!(ohne_eigenen_text(Schreibart::Antworten, " \n"));
-        assert!(!ohne_eigenen_text(Schreibart::Neu, "Hallo\n\n-- \nBastian"));
-        // Darunter steht das Zitat; das war schon immer erlaubt.
+        assert!(ohne_eigenen_text(ComposeKind::New, "\n\n-- \nBastian"));
+        assert!(ohne_eigenen_text(ComposeKind::Reply, " \n"));
         assert!(!ohne_eigenen_text(
-            Schreibart::Antworten,
-            "\n\n-- \nB\n\n> x"
+            ComposeKind::New,
+            "Hallo\n\n-- \nBastian"
         ));
+        // Darunter steht das Zitat; das war schon immer erlaubt.
+        assert!(!ohne_eigenen_text(ComposeKind::Reply, "\n\n-- \nB\n\n> x"));
     }
 }

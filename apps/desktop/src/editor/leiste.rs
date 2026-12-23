@@ -6,8 +6,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::schreibdokument::{self as sd, Absatzform, Merkmal};
-use mail_core::{Ausrichtung, Datei, Schriftgroesse};
+use mail_core::compose_document::{self as sd, ParagraphFormat, StyleFlag};
+use mail_core::{DraftFile, FontSize, TextAlign};
 
 use super::{Schreibereignis, Schreibfeld};
 
@@ -103,17 +103,17 @@ impl Schreibfeld {
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| "bild".into());
                     let groesse = std::fs::metadata(&pfad).map(|m| m.len()).unwrap_or(0);
-                    if groesse > sd::BILD_HOECHSTENS as u64 {
+                    if groesse > sd::MAX_IMAGE as u64 {
                         return Err(format!(
                             "„{name}“ ist zu groß für ein Bild im Text — als Anhang geht es."
                         ));
                     }
                     let inhalt =
                         std::fs::read(&pfad).map_err(|grund| format!("„{name}“: {grund}"))?;
-                    sd::bild_vorbereiten(Datei {
-                        dateiname: name,
-                        medientyp: None,
-                        inhalt,
+                    sd::prepare_image(DraftFile {
+                        file_name: name,
+                        media_type: None,
+                        content: inhalt,
                     })
                     .map_err(|fehler| fehler.to_string())
                 })
@@ -150,10 +150,10 @@ impl Schreibfeld {
         // "Aa" shows that something from the second row is in effect here,
         // even while the row is closed.
         let mehr_aktiv = self.more_formats
-            || self.merkmal_an(Merkmal::Durchgestrichen)
-            || matches!(form, Some(Absatzform::Ueberschrift(_)))
-            || self.groesse() != Schriftgroesse::Normal
-            || self.ausrichtung() != Ausrichtung::Links;
+            || self.merkmal_an(StyleFlag::Strikethrough)
+            || matches!(form, Some(ParagraphFormat::Heading(_)))
+            || self.groesse() != FontSize::Normal
+            || self.ausrichtung() != TextAlign::Left;
         v_flex()
             .id("schreibleiste")
             .w_full()
@@ -176,27 +176,27 @@ impl Schreibfeld {
                             "fett",
                             Symbol::Bold,
                             concat!("Fett (", taste!("B"), ")"),
-                            self.merkmal_an(Merkmal::Fett),
+                            self.merkmal_an(StyleFlag::Bold),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Fett, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Bold, cx))),
                     )
                     .child(
                         knopf(
                             "kursiv",
                             Symbol::Italic,
                             concat!("Kursiv (", taste!("I"), ")"),
-                            self.merkmal_an(Merkmal::Kursiv),
+                            self.merkmal_an(StyleFlag::Italic),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Kursiv, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Italic, cx))),
                     )
                     .child(
                         knopf(
                             "unterstrichen",
                             Symbol::Underline,
                             concat!("Unterstrichen (", taste!("U"), ")"),
-                            self.merkmal_an(Merkmal::Unterstrichen),
+                            self.merkmal_an(StyleFlag::Underline),
                         )
-                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Unterstrichen, cx))),
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Underline, cx))),
                     )
                     .child(trenner())
                     .child(
@@ -204,10 +204,10 @@ impl Schreibfeld {
                             "aufzaehlung",
                             Symbol::List,
                             "Aufzählung",
-                            form == Some(Absatzform::Aufzaehlung),
+                            form == Some(ParagraphFormat::Bullet),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
-                            f.absatzform_setzen(Absatzform::Aufzaehlung, cx)
+                            f.absatzform_setzen(ParagraphFormat::Bullet, cx)
                         })),
                     )
                     .child(
@@ -215,10 +215,10 @@ impl Schreibfeld {
                             "nummeriert",
                             Symbol::ListOrdered,
                             "Nummerierte Liste",
-                            form == Some(Absatzform::Nummeriert),
+                            form == Some(ParagraphFormat::Numbered),
                         )
                         .on_click(cx.listener(|f, _, _, cx| {
-                            f.absatzform_setzen(Absatzform::Nummeriert, cx)
+                            f.absatzform_setzen(ParagraphFormat::Numbered, cx)
                         })),
                     )
                     .child(
@@ -299,7 +299,7 @@ impl Schreibfeld {
                     "absatz",
                     Symbol::Heading,
                     "Überschrift oder Absatz",
-                    matches!(form, Some(Absatzform::Ueberschrift(_))),
+                    matches!(form, Some(ParagraphFormat::Heading(_))),
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Absatz, cx))),
             )
@@ -308,7 +308,7 @@ impl Schreibfeld {
                     "groesse",
                     Symbol::ALargeSmall,
                     "Schriftgröße",
-                    self.groesse() != Schriftgroesse::Normal,
+                    self.groesse() != FontSize::Normal,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Groesse, cx))),
             )
@@ -321,9 +321,9 @@ impl Schreibfeld {
                     "durchgestrichen",
                     Symbol::Strikethrough,
                     "Durchgestrichen",
-                    self.merkmal_an(Merkmal::Durchgestrichen),
+                    self.merkmal_an(StyleFlag::Strikethrough),
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Durchgestrichen, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.merkmal(StyleFlag::Strikethrough, cx))),
             )
             .child(trenner())
             .child(
@@ -354,27 +354,27 @@ impl Schreibfeld {
                     "links",
                     Symbol::TextAlignStart,
                     "Linksbündig",
-                    ausrichtung == Ausrichtung::Links,
+                    ausrichtung == TextAlign::Left,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(Ausrichtung::Links, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Left, cx))),
             )
             .child(
                 knopf(
                     "mitte",
                     Symbol::TextAlignCenter,
                     "Zentriert",
-                    ausrichtung == Ausrichtung::Mitte,
+                    ausrichtung == TextAlign::Center,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(Ausrichtung::Mitte, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Center, cx))),
             )
             .child(
                 knopf(
                     "rechts",
                     Symbol::TextAlignEnd,
                     "Rechtsbündig",
-                    ausrichtung == Ausrichtung::Rechts,
+                    ausrichtung == TextAlign::Right,
                 )
-                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(Ausrichtung::Rechts, cx))),
+                .on_click(cx.listener(|f, _, _, cx| f.ausrichtung_setzen(TextAlign::Right, cx))),
             )
             .child(trenner())
             .child(
@@ -513,9 +513,9 @@ impl Schreibfeld {
                         .child(div().text_sm().mr_1().child("Größe des Absatzes"))
                         .children(
                             [
-                                (Schriftgroesse::Klein, "Klein"),
-                                (Schriftgroesse::Normal, "Normal"),
-                                (Schriftgroesse::Gross, "Groß"),
+                                (FontSize::Small, "Klein"),
+                                (FontSize::Normal, "Normal"),
+                                (FontSize::Large, "Groß"),
                             ]
                             .into_iter()
                             .map(|(groesse, text)| {
@@ -534,10 +534,10 @@ impl Schreibfeld {
                         .child(div().text_sm().mr_1().child("Absatzart"))
                         .children(
                             [
-                                (Absatzform::Absatz, "Absatz"),
-                                (Absatzform::Ueberschrift(1), "Überschrift 1"),
-                                (Absatzform::Ueberschrift(2), "Überschrift 2"),
-                                (Absatzform::Ueberschrift(3), "Überschrift 3"),
+                                (ParagraphFormat::Paragraph, "Absatz"),
+                                (ParagraphFormat::Heading(1), "Überschrift 1"),
+                                (ParagraphFormat::Heading(2), "Überschrift 2"),
+                                (ParagraphFormat::Heading(3), "Überschrift 3"),
                             ]
                             .into_iter()
                             .map(|(form, text)| {

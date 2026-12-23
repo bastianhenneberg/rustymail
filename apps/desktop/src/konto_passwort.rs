@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use mail_core::{Anmeldeart, Einrichtung, Gesundheit, Kern, Kontoaenderung, Kontoentwurf};
+use mail_core::{AccountChange, AuthMethod, Core, CoreConfig, Health, NewAccount};
 
 use crate::konto_einrichten::{geschuetzt_lesen, ohne_geheimnis, werte_lesen};
 use crate::{Kanalhoerer, Schluesselbund, datenverzeichnis};
@@ -39,9 +39,9 @@ pub(crate) fn ausfuehren(
         .and_then(|auftrag| {
             let verzeichnis = datenverzeichnis();
             println!("Datenverzeichnis: {verzeichnis}");
-            let kern = Kern::neu(
-                Einrichtung {
-                    datenverzeichnis: verzeichnis,
+            let kern = Core::new(
+                CoreConfig {
+                    data_dir: verzeichnis,
                 },
                 Arc::new(Schluesselbund),
                 Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
@@ -79,19 +79,19 @@ fn auftrag_aus(text: &str) -> Result<Auftrag, String> {
 }
 
 /// Prüfen, speichern, melden. Der Fehlertext ist frei vom Passwort.
-async fn erneuern(kern: &Kern, auftrag: &Auftrag) -> Result<String, String> {
+async fn erneuern(kern: &Core, auftrag: &Auftrag) -> Result<String, String> {
     setzen(kern, auftrag)
         .await
         .map_err(|grund| ohne_geheimnis(&grund, &auftrag.passwort))
 }
 
-async fn setzen(kern: &Kern, auftrag: &Auftrag) -> Result<String, String> {
-    let text = |fehler: mail_core::Fehler| fehler.to_string();
+async fn setzen(kern: &Core, auftrag: &Auftrag) -> Result<String, String> {
+    let text = |fehler: mail_core::CoreError| fehler.to_string();
     let gesucht = auftrag.adresse.to_lowercase();
-    let konten = kern.konten().await.map_err(text)?;
+    let konten = kern.accounts().await.map_err(text)?;
     let mut treffer = konten
         .iter()
-        .filter(|konto| konto.adresse.trim().to_lowercase() == gesucht);
+        .filter(|konto| konto.address.trim().to_lowercase() == gesucht);
     let id = match (treffer.next(), treffer.next()) {
         (Some(konto), None) => konto.id.clone(),
         (None, _) => {
@@ -108,52 +108,52 @@ async fn setzen(kern: &Kern, auftrag: &Auftrag) -> Result<String, String> {
         }
     };
 
-    let alt = kern.konto_einstellungen(id.clone()).await.map_err(text)?;
-    if alt.verbindung.anbieter.is_some() || alt.verbindung.anmeldeart != Anmeldeart::Passwort {
+    let alt = kern.account_settings(id.clone()).await.map_err(text)?;
+    if alt.connection.provider.is_some() || alt.connection.auth_method != AuthMethod::Password {
         return Err(format!(
             "{} meldet sich nicht mit einem Passwort an. Nichts geändert.",
-            alt.adresse
+            alt.address
         ));
     }
 
-    let entwurf = Kontoentwurf {
-        beschriftung: alt.beschriftung.clone(),
-        adresse: alt.adresse.clone(),
-        absendername: alt.absendername.clone(),
-        protokoll: alt.protokoll,
-        verbindung: alt.verbindung.clone(),
-        geheimnis: auftrag.passwort.clone(),
+    let entwurf = NewAccount {
+        label: alt.label.clone(),
+        address: alt.address.clone(),
+        sender_name: alt.sender_name.clone(),
+        protocol: alt.protocol,
+        connection: alt.connection.clone(),
+        secret: auftrag.passwort.clone(),
     };
-    match kern.entwurf_pruefen(entwurf, None).await.map_err(text)? {
-        Gesundheit::Gut => {}
-        Gesundheit::Wacklig { grund }
-        | Gesundheit::Kaputt { grund }
-        | Gesundheit::AnmeldungNoetig { grund } => {
+    match kern.check_draft(entwurf, None).await.map_err(text)? {
+        Health::Good => {}
+        Health::Degraded { reason: grund }
+        | Health::Broken { reason: grund }
+        | Health::LoginRequired { reason: grund } => {
             return Err(format!("{grund} — nichts geändert."));
         }
-        Gesundheit::Unbekannt => {
+        Health::Unknown => {
             return Err("Die Verbindung liess sich nicht prüfen — nichts geändert.".to_owned());
         }
     }
 
-    let adresse = alt.adresse.clone();
-    let aenderung = Kontoaenderung {
-        beschriftung: alt.beschriftung,
-        adresse: alt.adresse,
-        absendername: alt.absendername,
-        protokoll: alt.protokoll,
-        verbindung: alt.verbindung,
-        geheimnis: Some(auftrag.passwort.clone()),
+    let adresse = alt.address.clone();
+    let aenderung = AccountChange {
+        label: alt.label,
+        address: alt.address,
+        sender_name: alt.sender_name,
+        protocol: alt.protocol,
+        connection: alt.connection,
+        secret: Some(auftrag.passwort.clone()),
     };
-    kern.konto_bearbeiten(id.clone(), aenderung)
+    kern.edit_account(id.clone(), aenderung)
         .await
         .map_err(text)?;
     // Jetzt mit dem, was wirklich im Schlüsselbund steht.
     let gesundheit = kern
-        .verbindung_pruefen(id.clone())
+        .check_connection(id.clone())
         .await
         .map_err(|fehler| format!("Das neue Passwort ist gespeichert, aber: {fehler}"))?;
-    if gesundheit != Gesundheit::Gut {
+    if gesundheit != Health::Good {
         return Err(format!(
             "Das neue Passwort von {adresse} ist gespeichert, die Verbindung damit ging \
              danach aber nicht."
@@ -169,7 +169,7 @@ async fn setzen(kern: &Kern, auftrag: &Auftrag) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::konto_einrichten::tests::{Taschentresor, Wegwerf, kern};
-    use mail_core::{Protokoll, Verbindungsdaten, Verschluesselung};
+    use mail_core::{ConnectionSettings, MailProtocol, TlsMode};
 
     /// Kommt sonst nirgends vor: Steht es in einer Meldung, ist es das Leck.
     const GEHEIM: &str = "Qx9-frisch=gesetzt";
@@ -186,24 +186,24 @@ mod tests {
         auftrag_aus(&format!("adresse={adresse}\npasswort={GEHEIM}\n")).expect("lesbar")
     }
 
-    fn bestand(host: &str, port: u16, benutzer: &str, geheimnis: &str) -> Kontoentwurf {
-        Kontoentwurf {
-            beschriftung: "Probe".to_owned(),
-            adresse: "probe@example.org".to_owned(),
-            absendername: Some("Pia Probe".to_owned()),
-            protokoll: Protokoll::Imap,
-            verbindung: Verbindungsdaten {
+    fn bestand(host: &str, port: u16, benutzer: &str, geheimnis: &str) -> NewAccount {
+        NewAccount {
+            label: "Probe".to_owned(),
+            address: "probe@example.org".to_owned(),
+            sender_name: Some("Pia Probe".to_owned()),
+            protocol: MailProtocol::Imap,
+            connection: ConnectionSettings {
                 host: host.to_owned(),
                 port,
-                benutzer: benutzer.to_owned(),
-                verschluesselung: Verschluesselung::Tls,
-                jmap_sitzung: None,
-                anmeldeart: Anmeldeart::Passwort,
-                anbieter: None,
+                username: benutzer.to_owned(),
+                tls_mode: TlsMode::Tls,
+                jmap_session: None,
+                auth_method: AuthMethod::Password,
+                provider: None,
                 smtp_host: Some("post.example.org".to_owned()),
                 smtp_port: Some(465),
             },
-            geheimnis: geheimnis.to_owned(),
+            secret: geheimnis.to_owned(),
         }
     }
 
@@ -235,7 +235,7 @@ mod tests {
         let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
         let kern = kern(&verzeichnis, tresor.clone());
         laufzeit
-            .block_on(kern.konto_anlegen(bestand("127.0.0.1", 1, "probe", "das alte")))
+            .block_on(kern.create_account(bestand("127.0.0.1", 1, "probe", "das alte")))
             .expect("anlegen");
         let vorher = tresor.0.lock().expect("sperre").clone();
 
@@ -253,17 +253,22 @@ mod tests {
 
         let grund = absage(laufzeit.block_on(erneuern(&kern, &auftrag("probe@example.org"))));
         assert!(grund.contains("gibt es hier nicht"), "{grund}");
-        assert!(laufzeit.block_on(kern.konten()).expect("Konten").is_empty());
+        assert!(
+            laufzeit
+                .block_on(kern.accounts())
+                .expect("Konten")
+                .is_empty()
+        );
 
         let mut token = bestand("127.0.0.1", 1, "probe", "ein Token");
-        token.verbindung.anmeldeart = Anmeldeart::XOauth2;
-        laufzeit.block_on(kern.konto_anlegen(token)).expect("eins");
+        token.connection.auth_method = AuthMethod::XOauth2;
+        laufzeit.block_on(kern.create_account(token)).expect("eins");
         let vorher = tresor.0.lock().expect("sperre").clone();
         let grund = absage(laufzeit.block_on(erneuern(&kern, &auftrag("probe@example.org"))));
         assert!(grund.contains("nicht mit einem Passwort"), "{grund}");
 
         laufzeit
-            .block_on(kern.konto_anlegen(bestand("127.0.0.1", 1, "probe", "das alte")))
+            .block_on(kern.create_account(bestand("127.0.0.1", 1, "probe", "das alte")))
             .expect("zwei");
         let grund = absage(laufzeit.block_on(erneuern(&kern, &auftrag("probe@example.org"))));
         assert!(grund.contains("mehrfach"), "{grund}");

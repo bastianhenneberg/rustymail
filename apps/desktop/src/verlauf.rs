@@ -16,7 +16,7 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::NachrichtAnsicht;
+use mail_core::MessageInfo;
 
 /// Wo die Linie steht: Mitte des Absenderkreises (Rand 32 px + halber Kreis).
 pub(crate) const LINIE_X: f32 = 32.0 + crate::AVATAR / 2.0;
@@ -89,13 +89,13 @@ pub(crate) enum Glied {
 /// stands above its day (now above its newest message) and the bundle of
 /// older messages ends up below the newer ones.
 pub(crate) fn glieder(
-    nachrichten: &[NachrichtAnsicht],
+    nachrichten: &[MessageInfo],
     gebuendelt: Option<Range<usize>>,
     order: TimeOrder,
 ) -> Vec<Glied> {
     let mut glieder = Vec::with_capacity(nachrichten.len() + 4);
     let mut letzter_tag: Option<NaiveDate> = None;
-    let in_order: Box<dyn Iterator<Item = (usize, &NachrichtAnsicht)>> = match order {
+    let in_order: Box<dyn Iterator<Item = (usize, &MessageInfo)>> = match order {
         TimeOrder::OldestFirst => Box::new(nachrichten.iter().enumerate()),
         TimeOrder::NewestFirst => Box::new(nachrichten.iter().enumerate().rev()),
     };
@@ -117,9 +117,9 @@ pub(crate) fn glieder(
             letzter_tag = None;
             continue;
         }
-        let heute = tag(nachricht.gesendet_am);
+        let heute = tag(nachricht.sent_at);
         if heute.is_some() && heute != letzter_tag {
-            glieder.push(Glied::Tag(nachricht.gesendet_am));
+            glieder.push(Glied::Tag(nachricht.sent_at));
         }
         letzter_tag = heute.or(letzter_tag);
         glieder.push(Glied::Karte(stelle));
@@ -131,7 +131,7 @@ pub(crate) fn glieder(
 /// dazu, was jemand schon aufgeklappt hat und noch da ist. Was man kennt,
 /// ist eine Zeile; was neu ist, liest man (Bastian, 19.12.2026).
 pub(crate) fn offen_beim_oeffnen(
-    nachrichten: &[NachrichtAnsicht],
+    nachrichten: &[MessageInfo],
     bisher: &HashSet<String>,
 ) -> HashSet<String> {
     let mut offen: HashSet<String> = bisher
@@ -145,7 +145,7 @@ pub(crate) fn offen_beim_oeffnen(
     offen.extend(
         nachrichten
             .iter()
-            .filter(|nachricht| nachricht.ungelesen)
+            .filter(|nachricht| nachricht.unread)
             .map(|nachricht| nachricht.id.clone()),
     );
     offen
@@ -157,14 +157,14 @@ pub(crate) fn offen_beim_oeffnen(
 ///
 /// "First" in the order shown: with the newest on top that is the topmost
 /// unread one, so nothing unread sits above the place the view rolls to.
-pub(crate) fn bildlaufziel(nachrichten: &[NachrichtAnsicht], glieder: &[Glied]) -> Option<usize> {
+pub(crate) fn bildlaufziel(nachrichten: &[MessageInfo], glieder: &[Glied]) -> Option<usize> {
     let card = |glied: &Glied| match glied {
         Glied::Karte(stelle) => Some(*stelle),
         _ => None,
     };
     let unread = glieder
         .iter()
-        .position(|glied| card(glied).is_some_and(|stelle| nachrichten[stelle].ungelesen));
+        .position(|glied| card(glied).is_some_and(|stelle| nachrichten[stelle].unread));
     let newest = || {
         let newest = nachrichten.len().checked_sub(1)?;
         glieder
@@ -310,7 +310,7 @@ mod tests {
     use super::*;
     // Siehe `main.rs`: `gpui_kit::*` überdeckt sonst `#[test]`.
     use core::prelude::v1::test;
-    use mail_core::Adresse;
+    use mail_core::Address;
 
     /// `stunde` Uhr UTC am `tag` im Dezember. Um die Mittagszeit, damit
     /// jede Zeitzone denselben Tag sieht.
@@ -322,27 +322,27 @@ mod tests {
             .timestamp_millis()
     }
 
-    fn nachricht(id: &str, gesendet_am: i64, ungelesen: bool) -> NachrichtAnsicht {
-        NachrichtAnsicht {
+    fn nachricht(id: &str, gesendet_am: i64, ungelesen: bool) -> MessageInfo {
+        MessageInfo {
             id: id.to_owned(),
             thread_id: "t".into(),
-            betreff: "Angebot".into(),
-            von: Adresse {
+            subject: "Angebot".into(),
+            from: Address {
                 name: None,
-                adresse: "a@beispiel.de".into(),
+                address: "a@beispiel.de".into(),
             },
-            an: Vec::new(),
-            kopie: Vec::new(),
-            blindkopie: Vec::new(),
-            gesendet_am,
-            ungelesen,
-            koerper: mail_core::Koerper::Text {
-                inhalt: String::new(),
+            to: Vec::new(),
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            sent_at: gesendet_am,
+            unread: ungelesen,
+            body: mail_core::Body::Text {
+                content: String::new(),
             },
-            anhaenge: Vec::new(),
-            von_mir: false,
-            antwort_auf: None,
-            faltung: None,
+            attachments: Vec::new(),
+            from_me: false,
+            reply_to_id: None,
+            quote_fold: None,
         }
     }
 

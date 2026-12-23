@@ -16,7 +16,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{Assistentfehler, Assistentquelle};
+use mail_core::{AssistantError, AssistantSource};
 
 use crate::assistent_seite::herkunft;
 use crate::einstellungen::Bereich;
@@ -63,39 +63,39 @@ pub(crate) fn konto_von(ordner_id: &str) -> &str {
 /// Ein Fehler des Kerns als Satz für die Anzeige, und ob die Einstellungen
 /// helfen. Die Sätze des Kerns sind schon deutsch und enthalten weder
 /// Schlüssel noch Mail; hier wird nur ergänzt, was der Mensch tun kann.
-pub(crate) fn fehler_anzeige(fehler: &Assistentfehler) -> Anzeige {
-    use Assistentfehler as F;
+pub(crate) fn fehler_anzeige(fehler: &AssistantError) -> Anzeige {
+    use AssistantError as F;
     let (meldung, zu_einstellungen) = match fehler {
-        F::KeineEinwilligung { .. } => {
+        F::NoConsent { .. } => {
             return Anzeige::Hinweis {
                 meldung: "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts \
                           verschickt."
                     .to_owned(),
             };
         }
-        F::KeinSchluessel => (
+        F::MissingKey => (
             "Für Claude ist noch kein API-Schlüssel hinterlegt.".to_owned(),
             true,
         ),
-        F::SchluesselAbgelehnt => (
+        F::KeyRejected => (
             "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder \
              neu eintragen."
                 .to_owned(),
             true,
         ),
-        F::ZuVieleAnfragen {
-            erneut_in_s: Some(sekunden),
+        F::TooManyRequests {
+            retry_in_s: Some(sekunden),
         } => (
             format!(
                 "Zu viele Anfragen an das Modell. Bitte in etwa {sekunden} Sekunden noch einmal."
             ),
             false,
         ),
-        F::Aus
-        | F::ModellNichtGefunden { .. }
-        | F::OllamaNichtErreichbar { .. }
-        | F::ModellNichtGeladen { .. }
-        | F::AdresseUngueltig { .. } => (fehler.to_string(), true),
+        F::Off
+        | F::ModelNotFound { .. }
+        | F::OllamaUnreachable { .. }
+        | F::ModelNotLoaded { .. }
+        | F::InvalidAddress { .. } => (fehler.to_string(), true),
         anderer => (anderer.to_string(), false),
     };
     Anzeige::Fehler {
@@ -137,7 +137,7 @@ impl Postfach {
     /// ist; ohne Einwilligung für das Konto sagt der Hinweis, warum er nichts
     /// schickt.
     pub(crate) fn zusammenfassen_knopf(&self, cx: &mut Context<Self>) -> Option<Button> {
-        if self.assistent.quelle == Assistentquelle::Aus || self.nachrichten.is_empty() {
+        if self.assistent.quelle == AssistantSource::Off || self.nachrichten.is_empty() {
             return None;
         }
         let (konto, _) = self.zusammenfassung_schluessel()?;
@@ -173,8 +173,8 @@ impl Postfach {
         if !self.assistent.eingewilligt(&schluessel.0) {
             self.zusammenfassungen.je.insert(
                 schluessel,
-                fehler_anzeige(&Assistentfehler::KeineEinwilligung {
-                    konto_id: String::new(),
+                fehler_anzeige(&AssistantError::NoConsent {
+                    account_id: String::new(),
                 }),
             );
             cx.notify();
@@ -182,7 +182,7 @@ impl Postfach {
         }
         let quelle = self.assistent.quelle.clone();
         let herkunft = herkunft(&quelle).unwrap_or_default();
-        let ollama = matches!(quelle, Assistentquelle::Ollama { .. });
+        let ollama = matches!(quelle, AssistantSource::Ollama { .. });
         self.zusammenfassungen.je.insert(
             schluessel.clone(),
             Anzeige::Laeuft {
@@ -194,7 +194,7 @@ impl Postfach {
         self.im_kern(
             window,
             cx,
-            async move { kern.assistent_zusammenfassen(ordner, gespraech).await },
+            async move { kern.assistant_summarize(ordner, gespraech).await },
             move |dies, ergebnis, _window, _cx| {
                 let anzeige = match ergebnis {
                     Ok(text) => Anzeige::Fertig { text, herkunft },
@@ -216,7 +216,7 @@ impl Postfach {
             .je
             .remove(&(konto_von(&ordner).to_owned(), gespraech.clone()));
         if let Some(kern) = &self.kern
-            && let Err(fehler) = kern.assistent_lage_vergessen(ordner, gespraech)
+            && let Err(fehler) = kern.assistant_forget_state(ordner, gespraech)
         {
             tracing::warn!(%fehler, "Assistent: Lage nicht vergessen");
         }
@@ -366,7 +366,7 @@ mod tests {
     // Nicht `super::*`: Das holt `gpui_kit::*` herein, und dessen `test`
     // überdeckt `#[test]` (#7313).
     use super::{Anzeige, fehler_anzeige, konto_von, laufsatz};
-    use mail_core::Assistentfehler;
+    use mail_core::AssistantError;
 
     #[test]
     fn konto_aus_der_ordnerkennung() {
@@ -390,23 +390,23 @@ mod tests {
     #[test]
     fn fehler_mit_und_ohne_weg_in_die_einstellungen() {
         let mit = [
-            Assistentfehler::Aus,
-            Assistentfehler::KeinSchluessel,
-            Assistentfehler::SchluesselAbgelehnt,
-            Assistentfehler::ModellNichtGefunden { modell: "x".into() },
-            Assistentfehler::OllamaNichtErreichbar {
-                adresse: "http://127.0.0.1:11434".into(),
+            AssistantError::Off,
+            AssistantError::MissingKey,
+            AssistantError::KeyRejected,
+            AssistantError::ModelNotFound { model: "x".into() },
+            AssistantError::OllamaUnreachable {
+                address: "http://127.0.0.1:11434".into(),
             },
-            Assistentfehler::ModellNichtGeladen { modell: "x".into() },
+            AssistantError::ModelNotLoaded { model: "x".into() },
         ];
         for fehler in mit {
             assert!(zerlegt(fehler_anzeige(&fehler)).1, "{fehler:?}");
         }
         let ohne = [
-            Assistentfehler::Abgelehnt,
-            Assistentfehler::Zeitueberschreitung { sekunden: 180 },
-            Assistentfehler::Dienst { status: 500 },
-            Assistentfehler::ZuVieleAnfragen { erneut_in_s: None },
+            AssistantError::Rejected,
+            AssistantError::Timeout { seconds: 180 },
+            AssistantError::Service { status: 500 },
+            AssistantError::TooManyRequests { retry_in_s: None },
         ];
         for fehler in ohne {
             assert!(!zerlegt(fehler_anzeige(&fehler)).1, "{fehler:?}");
@@ -417,12 +417,12 @@ mod tests {
     /// dazu, dass nichts hinausging.
     #[test]
     fn fehlersaetze() {
-        let (satz, _) = zerlegt(fehler_anzeige(&Assistentfehler::SchluesselAbgelehnt));
+        let (satz, _) = zerlegt(fehler_anzeige(&AssistantError::KeyRejected));
         assert!(satz.starts_with("Anthropic hat den API-Schlüssel abgelehnt."));
         // Keine Einwilligung ist kein Fehler, sondern ein Hinweis, und er
         // sagt, dass nichts hinausging.
-        match fehler_anzeige(&Assistentfehler::KeineEinwilligung {
-            konto_id: "k1".into(),
+        match fehler_anzeige(&AssistantError::NoConsent {
+            account_id: "k1".into(),
         }) {
             Anzeige::Hinweis { meldung } => {
                 assert!(
@@ -433,13 +433,13 @@ mod tests {
             }
             andere => panic!("kein Hinweis: {andere:?}"),
         }
-        let (satz, _) = zerlegt(fehler_anzeige(&Assistentfehler::ZuVieleAnfragen {
-            erneut_in_s: Some(30),
+        let (satz, _) = zerlegt(fehler_anzeige(&AssistantError::TooManyRequests {
+            retry_in_s: Some(30),
         }));
         assert!(satz.contains("30 Sekunden"), "{satz}");
         for fehler in [
-            Assistentfehler::Abgelehnt,
-            Assistentfehler::Zeitueberschreitung { sekunden: 180 },
+            AssistantError::Rejected,
+            AssistantError::Timeout { seconds: 180 },
         ] {
             let (satz, _) = zerlegt(fehler_anzeige(&fehler));
             assert!(satz.ends_with('.'), "{satz}");

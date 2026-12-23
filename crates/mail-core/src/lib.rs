@@ -15,79 +15,79 @@
 //! soll so bleiben: Es ist der Unterschied zwischen „ich kann die Logik
 //! prüfen" und „ich erfahre nach 15 Minuten Cloud-Build, ob sie stimmt".
 
-mod abgleich;
-mod absenderbild;
-pub mod anhang;
-mod anhangbefund;
-pub mod anmeldung;
-pub mod ansicht;
-pub mod assistent;
-mod beobachter;
-pub mod dokument;
-pub mod bilderfreigabe;
-pub mod entwurf;
-pub mod ereignis;
-pub mod faden;
-pub mod fehler;
-mod gegenueber;
-pub mod kern;
-pub mod koerper;
-pub mod konto;
-mod nachholen;
-mod neue_post;
-pub mod registrierung;
-pub mod rueckweg;
-pub mod schlummern;
-pub mod schreiben;
-pub mod schreibdokument;
-pub mod signatur;
-mod sortierung;
-pub mod suche;
-pub mod tresor;
-mod versand;
-pub mod ziehen;
+pub mod account;
+pub mod assistant;
+pub mod attachment;
+mod attachment_check;
+mod backfill;
+pub mod body;
+pub mod compose;
+pub mod compose_document;
+pub mod core;
+mod correspondents;
+pub mod document;
+pub mod draft;
+pub mod drag;
+pub mod error;
+pub mod event;
+pub mod info;
+pub mod keyring;
+pub mod login;
+pub mod loopback;
+mod new_mail;
+pub mod registration;
+pub mod remote_content;
+pub mod search;
+mod sender_avatar;
+mod sending;
+pub mod signature;
+pub mod snooze;
+mod sort_order;
+mod sync;
+pub mod thread;
+mod watcher;
 
-pub use absenderbild::{Absenderbild, sender_avatar};
-pub use anhang::Anhanginhalt;
-pub use anmeldung::{Angemeldet, Browseranmeldung};
-pub use ansicht::*;
-pub use assistent::{
-    Aboerkennung, Abomeldung, Assistentauftrag, Assistentfehler, Assistentlage, Assistentquelle,
-    Assistentstand, Ollamaangabe, Ordnervorschlag, assistant_error_text,
+pub use account::{
+    AccountChange, AccountSettings, AuthMethod, ConnectionSettings, MailProtocol, NewAccount,
+    TlsMode,
+};
+pub use assistant::{
+    AssistantAction, AssistantError, AssistantResult, AssistantSource, AssistantState,
+    FolderSuggestion, OllamaAddressInfo, SubscriptionDetection, SubscriptionLogin,
+    assistant_error_text,
 };
 #[cfg(feature = "test-support")]
-pub use assistent::{TESTBAU_CLAUDE, TESTBAU_SUCHPFAD};
-pub use beobachter::Beobachtung;
-pub use bilderfreigabe::{Bilderfreigabe, Bilderstand};
-pub use entwurf::{Entwurf, Entwurfsinhalt};
-pub use ereignis::{Ereignis, EreignisHoerer, NeueNachricht};
-pub use faden::Faltung;
-pub use fehler::{Ergebnis, Fehler};
-pub use kern::{Einrichtung, Kern};
-pub use konto::{
-    Anmeldeart, Kontoaenderung, Kontoeinstellungen, Kontoentwurf, Protokoll, Verbindungsdaten,
-    Verschluesselung,
+pub use assistant::{TEST_BUILD_CLAUDE, TEST_BUILD_SEARCH_PATH};
+pub use attachment::AttachmentContent;
+pub use backfill::BackfillResult;
+pub use compose::{
+    ComposeKind, ComposeTemplate, DraftFile, MAX_ATTACHMENTS, OutgoingMail, Quote,
+    addresses_as_field, guess_media_type, read_addresses,
 };
-pub use registrierung::Anbieter;
-pub use rueckweg::Rueckweg;
-pub use schreiben::{
-    ANHAENGE_HOECHSTENS, Datei, Schreibart, Schreibvorlage, Sendeauftrag, Zitat, adressen_als_feld,
-    adressen_lesen,
-    medientyp_raten,
+pub use compose_document::{
+    BlockKind, ComposeBlock, ComposeDocument, ComposeImage, EmbeddedImage, FontSize, InlineImage,
+    Insertion, Run, TextAlign, TextStyle,
 };
-pub use signatur::{
-    SIGNATURBILD_HOECHSTENS, SIGNATURBILD_PIXEL_HOECHSTENS, Signatur, Signaturart, Signaturbild,
-};
-pub use schreibdokument::{
-    Ausrichtung, Auszeichnung, Bild, Blockart, Eingebettet, Einfuegung, Inlinebild, Lauf,
-    Schreibblock, Schreibdokument, Schriftgroesse,
-};
-pub use nachholen::Nachgeholt;
-pub use sortierung::{Listenfilter, Sortierung};
-pub use tresor::Tresor;
-pub use ziehen::{Verschiebung, folder_for_role, ordner_fuer_rolle};
+pub use core::{Core, CoreConfig};
+pub use draft::{Draft, DraftContent};
+pub use drag::{MoveReceipt, folder_for_role, folder_info_for_role};
+pub use error::{CoreError, Result};
+pub use event::{Event, EventListener, NewMessage};
+pub use info::*;
+pub use keyring::Keyring;
+pub use login::{BrowserLogin, LoginResult};
+pub use loopback::LoopbackListener;
+pub use registration::Provider;
+pub use remote_content::{RemoteContentPermission, RemoteContentState};
+pub use sender_avatar::{SenderAvatar, sender_avatar};
 #[cfg(feature = "test-support")]
-pub use versand::{Sendestelle, absturz_vormerken};
+pub use sending::{SendStage, schedule_crash};
+pub use signature::{
+    SIGNATURE_IMAGE_MAX, SIGNATURE_IMAGE_PIXELS_MAX, Signature, SignatureImage, SignatureKind,
+};
+pub use sort_order::{ListFilter, SortOrder};
+pub use thread::QuoteFold;
+pub use watcher::Watch;
 
 /// Der feste Filter für jeden Logger einer Hülle — siehe
 /// `mail_proto::protokoll`. Hier, damit keine Hülle mail-proto selbst kennen

@@ -15,7 +15,7 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
-use mail_core::Schreibdokument;
+use mail_core::ComposeDocument;
 
 use super::Schreibfeld;
 
@@ -31,16 +31,16 @@ pub(crate) enum Part {
 }
 
 /// Where the quote begins; without a quote the length of the document.
-pub(crate) fn quote_boundary(dokument: &Schreibdokument) -> usize {
-    dokument.zitat_beginn().min(dokument.bloecke.len())
+pub(crate) fn quote_boundary(dokument: &ComposeDocument) -> usize {
+    dokument.quote_start().min(dokument.blocks.len())
 }
 
 /// The order in which the editor draws the document: the own text, then
 /// the slot (if the host set one), then — if there is a quote — the fold
 /// control and, unless folded, the quote. The same split as sending.
-pub(crate) fn order(dokument: &Schreibdokument, with_slot: bool, folded: bool) -> Vec<Part> {
+pub(crate) fn order(dokument: &ComposeDocument, with_slot: bool, folded: bool) -> Vec<Part> {
     let grenze = quote_boundary(dokument);
-    let laenge = dokument.bloecke.len();
+    let laenge = dokument.blocks.len();
     let mut teile: Vec<Part> = (0..grenze).map(Part::Block).collect();
     if with_slot {
         teile.push(Part::Slot);
@@ -171,7 +171,7 @@ mod tests {
     // `gpui_kit::*` brings its own `test` macro; this is the ordinary one.
     use core::prelude::v1::test;
 
-    use mail_core::schreibdokument::{Lauf, Schreibblock, neues_dokument, zitat_dokument};
+    use mail_core::compose_document::{ComposeBlock, Run, new_document, quote_document};
 
     use super::*;
 
@@ -181,24 +181,24 @@ mod tests {
     const EINLEITUNG: &str = "Am 23.12.2026 um 03:35 schrieb Anna Berger <anna.berger@localhost>:";
 
     /// A reply as the compose form opens it, with one own line typed.
-    fn antwort() -> Schreibdokument {
-        let mut dokument = zitat_dokument(
+    fn antwort() -> ComposeDocument {
+        let mut dokument = quote_document(
             true,
             None,
             EINLEITUNG.to_owned(),
-            Schreibdokument::aus_klartext(&format!("Hallo,\n\n{ZITAT}\n\nViele Grüße")),
+            ComposeDocument::from_plain_text(&format!("Hallo,\n\n{ZITAT}\n\nViele Grüße")),
         );
-        dokument.bloecke[0] = Schreibblock::absatz(vec![Lauf::text(EIGEN)]);
+        dokument.blocks[0] = ComposeBlock::paragraph(vec![Run::text(EIGEN)]);
         dokument
     }
 
     /// The editor's order as text: blocks by their text, the slot as the
     /// signature it shows.
-    fn als_text(dokument: &Schreibdokument, teile: &[Part]) -> Vec<String> {
+    fn als_text(dokument: &ComposeDocument, teile: &[Part]) -> Vec<String> {
         teile
             .iter()
             .filter_map(|teil| match teil {
-                Part::Block(nummer) => Some(dokument.bloecke[*nummer].text()),
+                Part::Block(nummer) => Some(dokument.blocks[*nummer].text()),
                 Part::Slot => Some(SIGNATUR.to_owned()),
                 Part::Fold => None,
             })
@@ -220,7 +220,7 @@ mod tests {
         let dokument = antwort();
         let teile = order(&dokument, true, false);
         let grenze = quote_boundary(&dokument);
-        assert!(grenze > 0 && grenze < dokument.bloecke.len());
+        assert!(grenze > 0 && grenze < dokument.blocks.len());
         let slot = teile.iter().position(|t| *t == Part::Slot).expect("Platz");
         // Everything above the slot is own text, everything below the
         // fold is the quote — the split of `koerper_formatiert`.
@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(teile[slot + 1], Part::Fold);
         // The quote starts with its introduction, as in the sent mail.
         assert_eq!(teile[slot + 2], Part::Block(grenze));
-        assert_eq!(dokument.bloecke[grenze].text(), EINLEITUNG);
+        assert_eq!(dokument.blocks[grenze].text(), EINLEITUNG);
         let [eigen, signatur, zitat] = stellen(&als_text(&dokument, &teile));
         assert!(eigen < signatur && signatur < zitat);
     }
@@ -249,12 +249,12 @@ mod tests {
                 .all(|t| !matches!(t, Part::Block(n) if *n >= grenze))
         );
         // Nothing is taken out of what is sent.
-        assert!(dokument.als_text().contains(ZITAT));
+        assert!(dokument.as_text().contains(ZITAT));
     }
 
     #[test]
     fn a_new_mail_has_the_signature_at_the_end_and_nothing_to_fold() {
-        let dokument = neues_dokument(None);
+        let dokument = new_document(None);
         assert_eq!(
             order(&dokument, true, true),
             vec![Part::Block(0), Part::Slot]
@@ -265,15 +265,15 @@ mod tests {
 
     #[test]
     fn a_forward_puts_the_signature_above_the_forwarded_header() {
-        let dokument = zitat_dokument(
+        let dokument = quote_document(
             false,
             None,
             "---------- Weitergeleitete Nachricht ----------\nVon: Anna Berger".to_owned(),
-            Schreibdokument::aus_klartext(ZITAT),
+            ComposeDocument::from_plain_text(ZITAT),
         );
         let grenze = quote_boundary(&dokument);
         assert!(
-            dokument.bloecke[grenze]
+            dokument.blocks[grenze]
                 .text()
                 .contains("Weitergeleitete Nachricht")
         );
@@ -379,7 +379,7 @@ mod tests {
             kern.entwurf_senden(id).await.expect("senden");
 
             let eingang = kern
-                .ordner(konto_id)
+                .folders(konto_id)
                 .await
                 .expect("Ordner")
                 .into_iter()
