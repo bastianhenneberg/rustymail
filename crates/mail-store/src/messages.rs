@@ -1007,6 +1007,99 @@ impl Store {
         Ok(())
     }
 
+    /// Sets or clears one word in `flags`; the others stay as they are.
+    pub fn save_flag(&self, local_id: &str, flag: &str, set: bool) -> Result<()> {
+        let Some(stored) = self
+            .connection()
+            .query_row(
+                "SELECT flags FROM messages WHERE id = ?1",
+                [local_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Ok(());
+        };
+        let mut words: Vec<&str> = stored
+            .split(',')
+            .filter(|word| !word.is_empty() && *word != flag)
+            .collect();
+        if set {
+            words.push(flag);
+        }
+        self.connection().execute(
+            "UPDATE messages SET flags = ?2 WHERE id = ?1",
+            params![local_id, words.join(",")],
+        )?;
+        Ok(())
+    }
+
+    /// Where the message lies that a reply or a forward refers to: under its
+    /// local id, or — if that one is no longer here — every message of the
+    /// account with this Message-Id.
+    pub fn locate_reference(
+        &self,
+        account_id: &str,
+        local_id: Option<&str>,
+        message_id: Option<&str>,
+    ) -> Result<Vec<MessagePlace>> {
+        let places = |condition: &str, value: &str| -> Result<Vec<MessagePlace>> {
+            let rows = self
+                .connection()
+                .prepare(&format!(
+                    "SELECT id, folder_id, thread_key FROM messages
+                     WHERE +account_id = ?1 AND {condition} = ?2",
+                ))?
+                .query_map([account_id, value], |row| {
+                    Ok(MessagePlace {
+                        local_id: row.get(0)?,
+                        folder_id: row.get(1)?,
+                        thread_key: row.get(2)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        };
+        if let Some(local_id) = local_id {
+            let here = places("id", local_id)?;
+            if !here.is_empty() {
+                return Ok(here);
+            }
+        }
+        match message_id {
+            Some(message_id) if !message_id.is_empty() => places("message_id", message_id),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// The messages of a thread in the folder and in `sent`, as far as
+    /// "answered" needs them.
+    pub fn thread_messages(
+        &self,
+        folder_id: &str,
+        sent: Option<&str>,
+        thread_key: &str,
+    ) -> Result<Vec<ThreadMessage>> {
+        // `+`: via the thread it is a handful of rows (as in `list.rs`).
+        let rows = self
+            .connection()
+            .prepare_cached(
+                "SELECT folder_id, from_address, subject, flags, sent_at FROM messages
+                 WHERE thread_key = ?1 AND (+folder_id = ?2 OR +folder_id = ?3)",
+            )?
+            .query_map(params![thread_key, folder_id, sent], |row| {
+                Ok(ThreadMessage {
+                    folder_id: row.get(0)?,
+                    from_address: row.get(1)?,
+                    subject: row.get(2)?,
+                    flags: row.get(3)?,
+                    sent_at: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
     pub fn save_flagged(&self, local_id: &str, flagged: bool) -> Result<()> {
         self.connection().execute(
             "UPDATE messages SET flagged = ?2 WHERE id = ?1",
@@ -1014,6 +1107,25 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+/// Where a message lies locally.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagePlace {
+    pub local_id: String,
+    pub folder_id: String,
+    pub thread_key: String,
+}
+
+/// A message of a thread without body, for `Store::thread_messages`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadMessage {
+    pub folder_id: String,
+    pub from_address: String,
+    pub subject: String,
+    /// The text list, as in `messages.flags`.
+    pub flags: String,
+    pub sent_at: i64,
 }
 
 /// The sync state of a folder, as it is in `folders`.

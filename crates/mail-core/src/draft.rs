@@ -264,6 +264,7 @@ impl Core {
                     count: 1,
                     unread: false,
                     flagged: false,
+                    answered: false,
                     has_attachment,
                     snoozed_until: None,
                     sender_avatar,
@@ -895,7 +896,7 @@ fn kind_as_text(kind: ComposeKind) -> &'static str {
     }
 }
 
-fn kind_from_text(text: &str) -> ComposeKind {
+pub(crate) fn kind_from_text(text: &str) -> ComposeKind {
     match text {
         "antworten" => ComposeKind::Reply,
         "allen_antworten" => ComposeKind::ReplyAll,

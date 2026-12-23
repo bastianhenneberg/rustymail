@@ -222,6 +222,7 @@ impl Core {
     fn list_row(&self, folder_id: &str, row: ThreadRow) -> Result<ThreadSummary> {
         let correspondents = self.correspondents(folder_id, &row.thread_key)?;
         let count = self.count_with_sent(folder_id, &row.thread_key, row.count)?;
+        let answered = self.is_answered(folder_id, &row.thread_key)?;
         Ok(ThreadSummary {
             sender_avatar: correspondents.image,
             participants: correspondents.names,
@@ -237,6 +238,7 @@ impl Core {
             count,
             unread: row.unread,
             flagged: row.flagged,
+            answered,
             has_attachment: row.has_attachment,
             snoozed_until: row.snoozed_until,
         })

@@ -20,6 +20,7 @@
         <item quantity="one">… and %1$d more</item>
         <item quantity="other">… and %1$d more</item>
     </plurals>
+    <string name="answered">Replied</string>
     <string name="api_key">API key</string>
     <string name="api_key_rejected_check_settings">Anthropic rejected the API key. Please check it in the settings or enter it again.</string>
     <string name="api_key_removed">API key removed.</string>

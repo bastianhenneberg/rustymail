@@ -90,7 +90,7 @@ internal fun Zeile(
     }
 }
 
-/** Wer, wie viele Nachrichten, wann. */
+/** Ob beantwortet, wer, wie viele Nachrichten, wann. */
 @Composable
 private fun Kopf(
     zeile: ThreadSummary,
@@ -98,6 +98,16 @@ private fun Kopf(
 ) {
     val gewicht = if (zeile.unread) FontWeight.Bold else FontWeight.Normal
     Row(verticalAlignment = Alignment.CenterVertically) {
+        // In front of the names, as on the desktop and on iOS: always at the
+        // same spot, however long the names are.
+        if (zeile.answered) {
+            Icon(
+                Symbole.Antworten,
+                contentDescription = stringResource(R.string.answered),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 4.dp).size(16.dp),
+            )
+        }
         Text(
             text =
                 beteiligte(

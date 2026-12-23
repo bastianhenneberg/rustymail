@@ -206,6 +206,24 @@
         }
       }
     },
+    "answered" : {
+      "comment" : "The arrow in a row of the list: the last message from somebody else already has a reply. Tooltip, or what the screen reader says.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beantwortet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replied"
+          }
+        }
+      }
+    },
     "api_key" : {
       "extractionState" : "manual",
       "localizations" : {

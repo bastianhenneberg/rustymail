@@ -20,6 +20,7 @@
         <item quantity="one">… und %1$d weitere</item>
         <item quantity="other">… und %1$d weitere</item>
     </plurals>
+    <string name="answered">Beantwortet</string>
     <string name="api_key">API-Schlüssel</string>
     <string name="api_key_rejected_check_settings">Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen.</string>
     <string name="api_key_removed">API-Schlüssel entfernt.</string>

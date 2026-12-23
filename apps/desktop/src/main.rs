@@ -4679,6 +4679,9 @@ impl Mailbox {
                             .items_center()
                             .text_xs()
                             .text_color(theme.muted_foreground)
+                            // In front of the names, as on the phones: always
+                            // at the same spot, however long the names are.
+                            .when(thread.answered, |row| row.child(answered_icon(position)))
                             .child(
                                 div()
                                     .min_w_0()
@@ -6815,6 +6818,18 @@ fn count_badge(count: u32, theme: &Theme) -> Div {
         .child(count.to_string())
 }
 
+/// In front of the names: the last message from somebody else already has a
+/// reply (#11834). Whether that is so, the core decides.
+fn answered_icon(position: usize) -> impl IntoElement {
+    div()
+        .id(("beantwortet", position))
+        .flex_shrink_0()
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(mail_texts::answered()).build(window, cx)
+        })
+        .child(Icon::new(Symbol::Reply).xsmall())
+}
+
 /// The circle of a message in the timeline. Own ones carry a ring in the
 /// color that means "own or selected" in this app.
 fn timeline_circle(message: &MessageInfo, cx: &App) -> Div {
@@ -7266,6 +7281,7 @@ mod tests {
                 count: 1,
                 unread: false,
                 flagged: false,
+                answered: false,
                 has_attachment: false,
                 snoozed_until: None,
                 sender_avatar: None,

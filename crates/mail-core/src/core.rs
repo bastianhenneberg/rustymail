@@ -847,7 +847,15 @@ impl Core {
             document: None,
             images: &[],
         };
-        self.submit(&account, &outgoing).await
+        self.submit(&account, &outgoing).await?;
+        self.mark_reference(
+            &action.account_id,
+            action.kind,
+            action.reference_local_id.as_deref(),
+            reference_id.as_deref(),
+        )
+        .await;
+        Ok(())
     }
 }
 
@@ -1559,7 +1567,7 @@ impl Core {
     ///
     /// `only`: limited to these messages of the thread; `None` means the
     /// whole one.
-    async fn set_flag(
+    pub(crate) async fn set_flag(
         &self,
         folder_id: &str,
         thread_id: &str,
@@ -1594,6 +1602,9 @@ impl Core {
                             reason: error.to_string(),
                         }
                     })?,
+                    crate::answered::ANSWERED | crate::answered::FORWARDED => store
+                        .save_flag(&message.id, flag, set_to)
+                        .map_err(store_error)?,
                     other => {
                         return Err(CoreError::NotFound {
                             what: mail_texts::what_flag(other),
@@ -1716,8 +1727,19 @@ impl Core {
                 let flag = match flag.as_str() {
                     "gelesen" => mail_proto::Flag::Seen,
                     "markiert" => mail_proto::Flag::Flagged,
+                    crate::answered::ANSWERED => mail_proto::Flag::Answered,
+                    crate::answered::FORWARDED => mail_proto::Flag::Forwarded,
                     other => mail_proto::Flag::Keyword(other.to_owned()),
                 };
+
+                // `$Forwarded` is a keyword, and not every IMAP server keeps
+                // those (`snooze.rs`). There the job would fail until it is
+                // stuck, for a mark that only other programs show.
+                if flag == mail_proto::Flag::Forwarded
+                    && !backend.supports_own_keywords(&path).await?
+                {
+                    return Ok(());
+                }
 
                 let (set, delete): (&[mail_proto::Flag], &[mail_proto::Flag]) = if set_to {
                     (std::slice::from_ref(&flag), &[])
@@ -2079,9 +2101,10 @@ fn search_hits(rows: Vec<mail_store::SearchRow>, query: &str) -> Vec<SearchHit> 
                 row: ThreadSummary {
                     thread_id: row.thread_key,
                     subject,
-                    // Both are set by `Core::with_correspondents`.
+                    // All three are set by `Core::with_correspondents`.
                     participants: Vec::new(),
                     sender_avatar: None,
+                    answered: false,
                     preview: snippet.iter().map(|piece| piece.text.as_str()).collect(),
                     last_message_at: row.last_message_at,
                     count: row.count,

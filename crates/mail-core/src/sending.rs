@@ -25,7 +25,7 @@ use mail_store::Submission;
 
 use crate::compose;
 use crate::core::{Core, folder_with_role, now_ms, store_error};
-use crate::draft::{OWN, absent, as_attachments, read_chain};
+use crate::draft::{OWN, absent, as_attachments, kind_from_text, read_chain};
 use crate::error::{CoreError, Result};
 
 /// The points on the sending path where a test lets the app "die"
@@ -112,7 +112,7 @@ impl Core {
         let draft = self.draft_row(&draft_id)?;
         if let Some(sending) = &draft.submission {
             return match self.check_server(&draft.account_id, sending).await? {
-                Finding::Sent => self.finish_as_sent(&draft_id),
+                Finding::Sent => self.finish_as_sent(&draft_id).await,
                 Finding::Unclear => Err(CoreError::SendingUnclear { since: sending.at }),
             };
         }
@@ -184,7 +184,7 @@ impl Core {
             return Err(error);
         }
         checkpoint(&submission_id, SendStage::Filed)?;
-        self.finish_as_sent(&draft_id)
+        self.finish_as_sent(&draft_id).await
     }
 
     /// The person's answer to `CoreError::SendingUnclear`. `sent`: the mail
@@ -198,7 +198,7 @@ impl Core {
             });
         };
         if sent {
-            self.finish_as_sent(&draft_id)
+            self.finish_as_sent(&draft_id).await
         } else {
             self.store()?
                 .forget_draft_submission(&draft_id)
@@ -258,7 +258,7 @@ impl Core {
             }
             if let Finding::Sent = self.check_server(account_id, &sending).await? {
                 tracing::info!(draft = %id, "interrupted sending had arrived");
-                self.finish_as_sent(&id)?;
+                self.finish_as_sent(&id).await?;
                 finished.push(id);
             }
         }
@@ -282,7 +282,25 @@ impl Core {
         })
     }
 
-    fn finish_as_sent(&self, draft_id: &str) -> Result<()> {
+    async fn finish_as_sent(&self, draft_id: &str) -> Result<()> {
+        // First the flag at the replied-to message, then the draft: if the
+        // app dies in between, the draft is still there and the next sync
+        // comes by here again. Setting it twice changes nothing.
+        let draft = self
+            .store()
+            .and_then(|store| store.draft(draft_id).map_err(store_error));
+        if let Ok(Some(draft)) = draft
+            && draft.state != "beendet"
+        {
+            self.mark_reference(
+                &draft.account_id,
+                kind_from_text(&draft.kind),
+                draft.reference_id.as_deref(),
+                draft.in_reply_to.as_deref(),
+            )
+            .await;
+        }
+
         // From here on the mail is gone. An error while cleaning up must not
         // turn this into a failed send — otherwise someone sends twice.
         // The record then stays, and the next sync finds the mail in

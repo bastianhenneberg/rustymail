@@ -108,7 +108,7 @@ pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
 }
 
 /// "WG:", "Fwd:" … — there the quote is the content.
-fn is_forward(subject: &str) -> bool {
+pub(crate) fn is_forward(subject: &str) -> bool {
     let lower = subject.trim_start().to_lowercase();
     ["wg:", "fw:", "fwd:", "wtr:", "tr:", "weitergeleitet:"]
         .iter()
