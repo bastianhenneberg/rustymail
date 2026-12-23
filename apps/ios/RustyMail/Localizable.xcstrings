@@ -3013,6 +3013,24 @@
         }
       }
     },
+    "new_mail_title" : {
+      "comment" : "Title of the compose form. Four buttons stand beside it: on a small iPhone there is room for about 115 points, „Neue Nachricht“ needs 124.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neue Mail"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New message"
+          }
+        }
+      }
+    },
     "new_mails" : {
       "comment" : "Picker in the account settings: formatted or plain text.",
       "extractionState" : "manual",
@@ -3044,23 +3062,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Applies to the next new mail. In each mail it can be changed under “More”."
-          }
-        }
-      }
-    },
-    "new_message" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neue Nachricht"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New message"
           }
         }
       }

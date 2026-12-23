@@ -79,10 +79,13 @@ impl LanguageChoice {
         }
     }
 
-    /// Sets the language of the app and the core for this choice.
+    /// Sets the language of the app, the core and the ready-made components
+    /// (`component_texts.rs`) for this choice.
     pub(crate) fn apply(self) {
         let preferred: Vec<String> = sys_locale::get_locales().collect();
-        mail_core::set_language(self.resolve(preferred.iter().map(String::as_str)));
+        let language = self.resolve(preferred.iter().map(String::as_str));
+        mail_core::set_language(language);
+        gpui_kit::component::set_locale(language.code());
     }
 }
 

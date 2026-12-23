@@ -570,3 +570,7 @@ note = "Before: two literals joined with +."
 [signature_html]
 de = "HTML der Signatur"
 en = "HTML of the signature"
+
+[new_message]
+de = "Neue Nachricht"
+en = "New message"

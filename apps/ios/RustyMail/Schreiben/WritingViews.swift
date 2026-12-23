@@ -126,11 +126,12 @@ struct WritingSheet: View {
             .toolbar {
                 if case .preview = panel {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button(T.discard) { writing.close() }
+                        // Symbols: between two words „Rechtschreibung“ does not fit.
+                        Button(T.discard, systemImage: "xmark") { writing.close() }
                             .accessibilityIdentifier("ueberarbeitungVerwerfen")
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(T.apply) { writing.adopt() }
+                        Button(T.apply, systemImage: "checkmark") { writing.adopt() }
                             .accessibilityIdentifier("ueberarbeitungUebernehmen")
                     }
                 } else {
@@ -201,8 +202,15 @@ private let addedColor = Color(uiColor: UIColor { traits in
 })
 
 /// Removed red and struck through, added green and underlined: not by colour alone.
+///
+/// Between the old and the new word stands a zero-width space. Without it iOS
+/// takes „pastpasst“ for one word and hyphenates it at the end of the line,
+/// with a hyphen that looks struck out.
 func compared(_ pieces: [DiffPiece], removed: Color, added: Color) -> AttributedString {
-    pieces.reduce(into: AttributedString()) { whole, piece in
+    var before: DiffKind?
+    return pieces.reduce(into: AttributedString()) { whole, piece in
+        if before == .removed, piece.kind == .added { whole += AttributedString("\u{200B}") }
+        before = piece.kind
         var part = AttributedString(piece.text)
         switch piece.kind {
         case .same:

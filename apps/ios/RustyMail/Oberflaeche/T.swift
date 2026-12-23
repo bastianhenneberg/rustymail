@@ -384,12 +384,12 @@ enum T {
     static var needsServer: String { NSLocalizedString("needs_server", comment: "") }
     /// Neuer API-Schlüssel
     static var newApiKey: String { NSLocalizedString("new_api_key", comment: "") }
+    /// Neue Mail
+    static var newMailTitle: String { NSLocalizedString("new_mail_title", comment: "") }
     /// Neue Mails
     static var newMails: String { NSLocalizedString("new_mails", comment: "") }
     /// Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen.
     static var newMailsFormatExplained: String { NSLocalizedString("new_mails_format_explained", comment: "") }
-    /// Neue Nachricht
-    static var newMessage: String { NSLocalizedString("new_message", comment: "") }
     /// Neues Passwort (leer: bleibt)
     static var newPasswordKeep: String { NSLocalizedString("new_password_keep", comment: "") }
     /// Nächste Woche

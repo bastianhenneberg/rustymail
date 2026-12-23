@@ -539,3 +539,8 @@ note = "An error that is neither the core's nor the assistant's; {kind} is the S
 de = "Mehr zu dieser Nachricht"
 en = "More about this message"
 note = "VoiceOver label of the menu button on a message."
+
+[new_mail_title]
+de = "Neue Mail"
+en = "New message"
+note = "Title of the compose form. Four buttons stand beside it: on a small iPhone there is room for about 115 points, „Neue Nachricht“ needs 124."
