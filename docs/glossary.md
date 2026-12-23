@@ -378,9 +378,21 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 
 | German | English | Note |
 |---|---|---|
-| Beweis, beweisen | proof, prove | |
+| Absenderprüfung | sender verification | |
+| Beweis, beweisen, bewiesen | proof, prove, proven | |
 | Schreiber | Writer | the server that wrote the `Authentication-Results` |
+| Ergebnis (Authentication-Results) | AuthResult | one `method=result` entry |
+| Verfahren / Urteil / Eigenschaft | method / result / property | RFC 8601 |
+| Feld, Felder (Kopf) | field, fields | |
+| streng gelesen | strict | |
+| Leser | Reader | |
+| Gegenleser | cross reader | the second, independent reader in the fuzz crate |
+| angemeldet (Absender) | authenticated | submission on 465/587 or JMAP |
+| Umschlag | envelope | SMTP MAIL FROM |
+| stillgelegt (Schlüssel) | disabled | |
+| Schutzregel | safeguard | |
 | Probe, Proben | sample, samples | test mails in `samples*/` |
+| Kollege | colleague | a sender with an account on the same server (samples) |
 
 ## Core and apps (R2–R4, for reference)
 
