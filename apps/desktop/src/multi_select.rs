@@ -89,7 +89,7 @@ impl BatchOutcome {
         Some(if self.total == 1 {
             reason.to_owned()
         } else {
-            format!("{} von {} {what}. {reason}", self.done, self.total)
+            mail_texts::batch_partly_failed(self.done as u64, self.total as u64, what, reason)
         })
     }
 }
@@ -102,8 +102,8 @@ pub(crate) fn partial_text(text: &str, moved: usize, requested: usize) -> String
         return text.to_owned();
     }
     match text.strip_prefix(&format!("{requested} ")) {
-        Some(rest) => format!("{moved} von {requested} {rest}"),
-        None => format!("{text} ({moved} von {requested})"),
+        Some(rest) => mail_texts::partial_count(moved as u64, requested as u64, rest),
+        None => mail_texts::partial_count_after(text, moved as u64, requested as u64),
     }
 }
 
@@ -143,7 +143,7 @@ impl Mailbox {
             return;
         };
         if self.menu_state(&target).trash.is_none() {
-            self.hint = Some("Hier gibt es keinen Papierkorb.".to_owned());
+            self.hint = Some(mail_texts::no_trash_here().to_owned());
             cx.notify();
             return;
         }
@@ -226,23 +226,31 @@ impl Mailbox {
 
         let archive = {
             let target = target.clone();
-            tool("auswahl-archivieren", Symbol::Archive, "Archivieren")
-                .disabled(state.archive.is_none())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.clear_away(FolderRole::Archive, target.clone(), window, cx)
-                }))
+            tool(
+                "auswahl-archivieren",
+                Symbol::Archive,
+                mail_texts::archive(),
+            )
+            .disabled(state.archive.is_none())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.clear_away(FolderRole::Archive, target.clone(), window, cx)
+            }))
         };
         let delete = {
             let target = target.clone();
-            tool("auswahl-loeschen", Symbol::Trash, "Löschen (Entf)")
-                .disabled(state.trash.is_none())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.clear_away(FolderRole::Trash, target.clone(), window, cx)
-                }))
+            tool(
+                "auswahl-loeschen",
+                Symbol::Trash,
+                mail_texts::delete_with_key(),
+            )
+            .disabled(state.trash.is_none())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.clear_away(FolderRole::Trash, target.clone(), window, cx)
+            }))
         };
         let move_to = {
             let (target, places) = (target.clone(), state.filing_places.clone());
-            let button = tool("auswahl-verschieben", Symbol::Folder, "Verschieben nach")
+            let button = tool("auswahl-verschieben", Symbol::Folder, mail_texts::move_to())
                 .disabled(places.is_empty());
             if places.is_empty() {
                 button.into_any_element()
@@ -257,13 +265,17 @@ impl Mailbox {
         };
         let spam = {
             let (target, spam) = (target.clone(), state.spam.clone());
-            tool("auswahl-spam", Symbol::OctagonAlert, "Als Spam verschieben")
-                .disabled(spam.is_none())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if let Some((after, name)) = spam.clone() {
-                        this.file(target.clone(), after, name, window, cx)
-                    }
-                }))
+            tool(
+                "auswahl-spam",
+                Symbol::OctagonAlert,
+                mail_texts::move_to_spam(),
+            )
+            .disabled(spam.is_none())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Some((after, name)) = spam.clone() {
+                    this.file(target.clone(), after, name, window, cx)
+                }
+            }))
         };
         let read = {
             let target = target.clone();
@@ -275,9 +287,9 @@ impl Mailbox {
                     Symbol::Mail
                 },
                 if unread {
-                    "Als gelesen markieren"
+                    mail_texts::mark_read()
                 } else {
-                    "Als ungelesen markieren"
+                    mail_texts::mark_unread()
                 },
             )
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -294,9 +306,9 @@ impl Mailbox {
                 })
                 .when(flag, |button| button.icon(Symbol::Star))
                 .tooltip(if flag {
-                    "Markieren"
+                    mail_texts::flag()
                 } else {
-                    "Markierung entfernen"
+                    mail_texts::unflag()
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.text_selection(flag, target.clone(), window, cx)
@@ -319,7 +331,7 @@ impl Mailbox {
                         .ghost()
                         .small()
                         .icon(Symbol::X)
-                        .tooltip("Auswahl aufheben (Esc)")
+                        .tooltip(mail_texts::clear_selection_with_key())
                         .on_click(cx.listener(|this, _, _window, cx| {
                             this.filing.selection.clear();
                             cx.notify();
@@ -333,7 +345,7 @@ impl Mailbox {
                         .truncate()
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{count} ausgewählt")),
+                        .child(mail_texts::selected_count(count as u64)),
                 )
                 .child(archive)
                 .child(delete)

@@ -167,16 +167,11 @@ impl Mailbox {
         }
 
         let text = match (loaded, permission) {
-            (true, _) => format!("Bilder von {sender} laden automatisch."),
-            (false, RemoteContentPermission::Unverified) => format!(
-                "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
-            ),
-            (false, _) if foreign == 1 => {
-                "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned()
+            (true, _) => mail_texts::images_load_automatically_from(&sender),
+            (false, RemoteContentPermission::Unverified) => {
+                mail_texts::sender_unverified_images_off(&sender)
             }
-            (false, _) => format!(
-                "{foreign} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
-            ),
+            (false, _) => mail_texts::external_images_not_loaded(foreign as u64),
         };
         let theme = cx.theme();
         let bar = h_flex()
@@ -202,7 +197,7 @@ impl Mailbox {
                     Button::new(("bilder-nicht-mehr", position))
                         .ghost()
                         .xsmall()
-                        .label("Nicht mehr automatisch laden")
+                        .label(mail_texts::stop_loading_automatically())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.change_remote_content(sender.clone(), false, window, cx)
                         })),
@@ -217,7 +212,7 @@ impl Mailbox {
                 Button::new(("bilder", position))
                     .outline()
                     .xsmall()
-                    .label("Bilder laden")
+                    .label(mail_texts::load_images())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.allow_remote_images(id.clone(), window, cx)
                     })),
@@ -229,7 +224,7 @@ impl Mailbox {
                         Button::new(("bilder-immer", position))
                             .outline()
                             .xsmall()
-                            .label(format!("Immer von {} laden", crate::short(&sender)))
+                            .label(mail_texts::always_load_from(crate::short(&sender)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.change_remote_content(sender.clone(), true, window, cx)
                             })),
@@ -258,7 +253,7 @@ impl Mailbox {
                             .child(sender.clone()),
                     )
                     .child(
-                        tool(("bilderfreigabe", index), Symbol::X, "Entfernen")
+                        tool(("bilderfreigabe", index), Symbol::X, mail_texts::remove())
                             .xsmall()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.change_remote_content(remove.clone(), false, window, cx)
@@ -268,9 +263,9 @@ impl Mailbox {
         }
         section.child(quiet(
             if self.remote_content_permissions.sender.is_empty() {
-                "Noch kein Absender. In einer Mail mit externen Bildern: „Immer von … laden“."
+                mail_texts::no_approved_sender_yet()
             } else {
-                "Diese Absender erfahren, wann du ihre Mails öffnest."
+                mail_texts::approved_senders_learn()
             },
             cx,
         ))

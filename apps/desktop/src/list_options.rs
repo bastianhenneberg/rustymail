@@ -138,28 +138,28 @@ impl ListRequest {
 
 fn filter_name(filter: ListFilter) -> &'static str {
     match filter {
-        ListFilter::All => "Alle",
-        ListFilter::Unread => "Ungelesen",
-        ListFilter::Flagged => "Markiert",
-        ListFilter::WithAttachment => "Mit Anhang",
+        ListFilter::All => mail_texts::filter_all(),
+        ListFilter::Unread => mail_texts::filter_unread(),
+        ListFilter::Flagged => mail_texts::filter_flagged(),
+        ListFilter::WithAttachment => mail_texts::filter_with_attachment(),
     }
 }
 
 fn sort_name(sorting: SortOrder) -> &'static str {
     match sorting {
-        SortOrder::NewestFirst => "Neueste zuerst",
-        SortOrder::OldestFirst => "Älteste zuerst",
-        SortOrder::Sender => "Absender A–Z",
+        SortOrder::NewestFirst => mail_texts::sort_newest_first(),
+        SortOrder::OldestFirst => mail_texts::sort_oldest_first(),
+        SortOrder::Sender => mail_texts::sort_sender(),
     }
 }
 
 /// What is shown when the list is empty.
 pub(crate) fn empty_hint(filter: ListFilter, folder: &str) -> String {
     match filter {
-        ListFilter::All => "Keine Nachrichten in diesem Ordner.".to_owned(),
-        ListFilter::Unread => format!("Keine ungelesenen Mails in {folder}."),
-        ListFilter::Flagged => format!("Keine markierten Mails in {folder}."),
-        ListFilter::WithAttachment => format!("Keine Mails mit Anhang in {folder}."),
+        ListFilter::All => mail_texts::no_messages_in_folder().to_owned(),
+        ListFilter::Unread => mail_texts::no_unread_mails_in(folder),
+        ListFilter::Flagged => mail_texts::no_flagged_mails_in(folder),
+        ListFilter::WithAttachment => mail_texts::no_mails_with_attachment_in(folder),
     }
 }
 
@@ -295,9 +295,9 @@ impl Mailbox {
                 .ghost()
                 .small()
                 .icon(symbol)
-                .tooltip(format!("Filtern und sortieren ({})", sort_name(sorting)))
+                .tooltip(mail_texts::filter_and_sort_with(sort_name(sorting)))
                 .dropdown_menu(move |mut menu, _window, _cx| {
-                    menu = menu.item(PopupMenuItem::label("Anzeigen"));
+                    menu = menu.item(PopupMenuItem::label(mail_texts::show()));
                     for choice in [
                         ListFilter::All,
                         ListFilter::Unread,
@@ -317,7 +317,7 @@ impl Mailbox {
                     }
                     menu = menu
                         .separator()
-                        .item(PopupMenuItem::label("Sortieren (dieser Ordner)"));
+                        .item(PopupMenuItem::label(mail_texts::sort_this_folder()));
                     for choice in [
                         SortOrder::NewestFirst,
                         SortOrder::OldestFirst,
@@ -353,12 +353,12 @@ impl Mailbox {
                 Chip::Filter(filter) => (
                     "filter-aufheben",
                     filter_name(filter),
-                    "Filter aufheben (Esc)",
+                    mail_texts::clear_filter_with_key(),
                 ),
                 Chip::Sorting(sorting) => (
                     "sortierung-zuruecksetzen",
                     sort_name(sorting),
-                    "Wieder neueste zuerst (dieser Ordner)",
+                    mail_texts::back_to_newest_first_this_folder(),
                 ),
             };
             Button::new(id)

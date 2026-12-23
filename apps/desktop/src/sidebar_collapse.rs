@@ -146,11 +146,11 @@ impl Mailbox {
             return None;
         }
         if self.selected_account.as_deref() == Some(account_id) {
-            return self.loading.then_some("lädt…");
+            return self.loading.then_some(mail_texts::loading_short());
         }
         match self.other_accounts.get(account_id) {
-            Some(OtherFolders::Loading) => Some("lädt…"),
-            Some(OtherFolders::Error) => Some("Ordner nicht erreichbar"),
+            Some(OtherFolders::Loading) => Some(mail_texts::loading_short()),
+            Some(OtherFolders::Error) => Some(mail_texts::folder_unreachable()),
             _ => None,
         }
     }
@@ -177,9 +177,13 @@ impl Mailbox {
                 .xsmall()
                 .text_color(cx.theme().muted_foreground),
             )
-            .accessibility_label(format!("Ordner von {}", account.label))
+            .accessibility_label(mail_texts::folders_of(&account.label))
             .aria_expanded(is_open)
-            .tooltip(if is_open { "Zuklappen" } else { "Aufklappen" })
+            .tooltip(if is_open {
+                mail_texts::collapse()
+            } else {
+                mail_texts::expand()
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Otherwise the header below would take the same click and
                 // select.
@@ -221,9 +225,7 @@ impl Mailbox {
             .save_to(&CollapseState::file(&data_dir()))
         {
             tracing::warn!(%error, "sidebar not saved");
-            self.hint = Some(format!(
-                "Seitenleiste gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::sidebar_not_saved(error));
         }
     }
 

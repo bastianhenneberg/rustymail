@@ -18,8 +18,8 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla};
 
 const COLOR_TABLE: &str = include_str!("../../../farben/bienenstock.json");
-const BEEHIVE_LIGHT: &str = "Bienenstock Hell";
-const BEEHIVE_DARK: &str = "Bienenstock Dunkel";
+const BEEHIVE_LIGHT: &str = "Bienenstock Hell"; // i18n: keep — theme id in the kit's registry, never shown
+const BEEHIVE_DARK: &str = "Bienenstock Dunkel"; // i18n: keep — theme id, never shown
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum ColorScheme {

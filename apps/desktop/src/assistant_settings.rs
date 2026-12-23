@@ -33,9 +33,11 @@ pub(crate) const OLLAMA_DEFAULT: &str = "http://127.0.0.1:11434";
 /// Anthropic's models to choose from; the first one is the default
 /// (Bastian, 22.12.2026: "Sonnet 5.5").
 pub(crate) const CLAUDE_MODELS: [(&str, &str); 3] = [
+    // i18n: keep-start — product names
     ("claude-sonnet-5-5", "Sonnet 5.5"),
     ("claude-opus-5-5", "Opus 5.5"),
     ("claude-haiku-5-5", "Haiku 5.5"),
+    // i18n: keep-end
 ];
 
 /// The button row "Quelle". Unlike [`AssistantSource`], without details:
@@ -89,20 +91,16 @@ pub(crate) fn on_this_machine(address: &str) -> bool {
 /// The sentence at the consent: where the text of the mails goes. Factual,
 /// without promises about what happens to it there.
 pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
-    const START: &str = "Der Text der Mails, die du zusammenfassen lässt,";
     match source {
         AssistantSource::Off => None,
-        AssistantSource::Anthropic { .. } => Some(format!("{START} geht an Anthropic (USA).")),
-        AssistantSource::ClaudeSubscription { .. } => Some(format!(
-            "{START} geht über dein installiertes claude an Anthropic (USA), abgerechnet über \
-             dein Abo."
-        )),
-        AssistantSource::Ollama { address, .. } if on_this_machine(address) => Some(format!(
-            "{START} bleibt auf diesem Rechner (Ollama unter {address})."
-        )),
-        AssistantSource::Ollama { address, .. } => {
-            Some(format!("{START} geht an das Ollama unter {address}."))
+        AssistantSource::Anthropic { .. } => Some(mail_texts::target_anthropic().to_owned()),
+        AssistantSource::ClaudeSubscription { .. } => {
+            Some(mail_texts::target_subscription().to_owned())
         }
+        AssistantSource::Ollama { address, .. } if on_this_machine(address) => {
+            Some(mail_texts::target_ollama_this_computer(address))
+        }
+        AssistantSource::Ollama { address, .. } => Some(mail_texts::target_ollama_remote(address)),
     }
 }
 
@@ -111,27 +109,26 @@ pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
 pub(crate) fn origin(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
-        AssistantSource::Anthropic { .. } => Some("von Claude".into()),
-        AssistantSource::ClaudeSubscription { .. } => Some("von Claude (Abo)".into()),
-        AssistantSource::Ollama { model, .. } => Some(format!("von Ollama {model}")),
+        AssistantSource::Anthropic { .. } => Some(mail_texts::origin_claude().into()),
+        AssistantSource::ClaudeSubscription { .. } => {
+            Some(mail_texts::origin_claude_subscription().into())
+        }
+        AssistantSource::Ollama { model, .. } => Some(mail_texts::origin_ollama(model)),
     }
 }
 
 /// What is shown at the bottom after a source is saved.
 pub(crate) fn stored_sentence(source: &AssistantSource, reset: bool) -> String {
     let mut sentence = match target_sentence(source) {
-        None => "Der Assistent ist aus.".to_owned(),
-        Some(target) => format!("Gespeichert. {target}"),
+        None => mail_texts::assistant_is_off().to_owned(),
+        Some(target) => mail_texts::saved_sentence(target),
     };
     if reset {
-        sentence.push_str(" Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.");
+        sentence.push(' ');
+        sentence.push_str(mail_texts::accounts_switched_off_again());
     }
     sentence
 }
-
-/// The sentence before a switch, while accounts are switched on.
-pub(crate) const SWITCH_SENTENCE: &str =
-    "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten.";
 
 /// The model buttons for Claude: the known ones, plus a differently stored
 /// model with its own name, so that it is not chosen invisibly.
@@ -194,13 +191,15 @@ impl AssistantSettings {
         let key_field = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("sk-ant-…")
+                .placeholder("sk-ant-…") // i18n: keep — the key's format
         });
         let address_field = cx.new(|cx| InputState::new(window, cx).default_value(OLLAMA_DEFAULT));
-        let subscription_path_field =
-            cx.new(|cx| InputState::new(window, cx).placeholder("leer: automatisch suchen"));
-        let subscription_model_field =
-            cx.new(|cx| InputState::new(window, cx).placeholder("leer: Standardmodell von claude"));
+        let subscription_path_field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(mail_texts::auto_search_placeholder())
+        });
+        let subscription_model_field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(mail_texts::claude_default_model_placeholder())
+        });
         let subscription = cx.subscribe_in(
             &address_field,
             window,
@@ -578,7 +577,7 @@ impl Mailbox {
                     Ok(()) => {
                         page.key_present = Some(true);
                         page.change_key = false;
-                        page.feedback = Some(Feedback::Good("API-Schlüssel gespeichert.".into()));
+                        page.feedback = Some(Feedback::Good(mail_texts::api_key_saved().into()));
                     }
                     Err(error) => page.feedback = Some(Feedback::Error(error.to_string())),
                 }
@@ -603,7 +602,7 @@ impl Mailbox {
                     Ok(()) => {
                         page.key_present = Some(false);
                         page.change_key = false;
-                        page.feedback = Some(Feedback::Good("API-Schlüssel entfernt.".into()));
+                        page.feedback = Some(Feedback::Good(mail_texts::api_key_removed().into()));
                     }
                     Err(error) => page.feedback = Some(Feedback::Error(error.to_string())),
                 }
@@ -686,22 +685,20 @@ impl Mailbox {
 
         let mut content = v_flex()
             .child(page_header(
-                "Assistent",
-                subline(
-                    "Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche \
-                     Konten er lesen darf, steht unten.",
-                    cx,
-                ),
+                mail_texts::assistant(),
+                subline(mail_texts::assistant_page_hint(), cx),
                 cx,
             ))
             .child(
                 group(
-                    "Quelle",
-                    Some("Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."),
+                    mail_texts::source(),
+                    Some(mail_texts::source_explained()),
                     cx,
                 )
                 .child(h_flex().child(source_choice))
-                .when(page.allowed() > 0, |group| group.child(quiet(SWITCH_SENTENCE, cx))),
+                .when(page.allowed() > 0, |group| {
+                    group.child(quiet(mail_texts::switch_target_warning(), cx))
+                }),
             );
 
         content = match page.choice {
@@ -765,14 +762,14 @@ impl Mailbox {
                             .text_sm()
                             .text_color(cx.theme().success)
                             .child(Icon::new(Symbol::CircleCheck).small())
-                            .child("Gespeichert"),
+                            .child(mail_texts::saved()),
                     )
                     .child(
                         Button::new("assistent-schluessel-aendern")
                             .outline()
                             .small()
                             .disabled(page.running)
-                            .label("Ändern")
+                            .label(mail_texts::change())
                             .on_click(cx.listener(|this, _, _window, cx| {
                                 this.assistant.change_key = true;
                                 cx.notify();
@@ -783,7 +780,7 @@ impl Mailbox {
                             .danger()
                             .small()
                             .disabled(page.running)
-                            .label("Entfernen")
+                            .label(mail_texts::remove())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.assistant_remove_key(window, cx)
                             })),
@@ -802,9 +799,9 @@ impl Mailbox {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(if page.change_key {
-                                        "Neuer API-Schlüssel"
+                                        mail_texts::new_api_key()
                                     } else {
-                                        "API-Schlüssel"
+                                        mail_texts::api_key()
                                     }),
                             )
                             .child(Input::new(&page.key_field).small()),
@@ -815,7 +812,7 @@ impl Mailbox {
                             .small()
                             .loading(page.running)
                             .disabled(page.running)
-                            .label("Speichern")
+                            .label(mail_texts::save())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.assistant_save_key(window, cx)
                             })),
@@ -825,7 +822,7 @@ impl Mailbox {
                             Button::new("assistent-schluessel-abbrechen")
                                 .ghost()
                                 .small()
-                                .label("Abbrechen")
+                                .label(mail_texts::cancel())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.assistant.change_key = false;
                                     this.assistant
@@ -839,16 +836,12 @@ impl Mailbox {
             };
 
         group(
-            "Claude",
-            Some(
-                "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt \
-                 im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder \
-                 angezeigt.",
-            ),
+            "Claude", // i18n: keep — product name
+            Some(mail_texts::claude_api_key_hint()),
             cx,
         )
         .child(key)
-        .child(labelled("Modell", model_choice, cx))
+        .child(labelled(mail_texts::model(), model_choice, cx))
     }
 
     /// Claude (Abo): whether `claude` is found (with its path), whether it is
@@ -866,21 +859,18 @@ impl Mailbox {
                 .child(div().flex_1().min_w_0().whitespace_normal().child(text))
         };
         let state: AnyElement = match &page.subscription_detection {
-            _ if page.check_subscription => quiet("Suche claude …", cx).into_any_element(),
-            None => quiet("Noch nicht geprüft.", cx).into_any_element(),
+            _ if page.check_subscription => {
+                quiet(mail_texts::searching_claude(), cx).into_any_element()
+            }
+            None => quiet(mail_texts::not_checked_yet_sentence(), cx).into_any_element(),
             Some(SubscriptionDetection { path: None, .. }) => v_flex()
                 .gap_1()
                 .child(row(
                     Symbol::CircleX,
                     theme.danger,
-                    "claude nicht gefunden.".into(),
+                    mail_texts::claude_not_found().into(),
                 ))
-                .child(quiet(
-                    "Gesucht in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, \
-                     ~/.npm-global/bin, dann im PATH. Liegt es woanders, trag den Pfad unten \
-                     ein.",
-                    cx,
-                ))
+                .child(quiet(mail_texts::claude_search_paths(), cx))
                 .into_any_element(),
             Some(SubscriptionDetection {
                 path: Some(path),
@@ -891,20 +881,19 @@ impl Mailbox {
                         Symbol::CircleCheck,
                         theme.success,
                         match subscription {
-                            Some(subscription) => format!("Angemeldet (Abo: {subscription})."),
-                            None => "Angemeldet.".into(),
+                            Some(subscription) => mail_texts::logged_in_subscription(subscription),
+                            None => mail_texts::logged_in().into(),
                         },
                     ),
                     SubscriptionLogin::NotLoggedIn => row(
                         Symbol::CircleX,
                         theme.danger,
-                        "Nicht angemeldet – bitte im Terminal `claude` starten und anmelden."
-                            .into(),
+                        mail_texts::claude_not_logged_in().into(),
                     ),
                     SubscriptionLogin::Unknown => row(
                         Symbol::Info,
                         theme.warning,
-                        "Ob claude angemeldet ist, ließ sich nicht feststellen.".into(),
+                        mail_texts::claude_login_unknown().into(),
                     ),
                 };
                 v_flex()
@@ -912,7 +901,7 @@ impl Mailbox {
                     .child(row(
                         Symbol::CircleCheck,
                         theme.success,
-                        format!("Gefunden: {path}"),
+                        mail_texts::found_at(path),
                     ))
                     .child(login)
                     .into_any_element()
@@ -933,21 +922,17 @@ impl Mailbox {
         };
 
         group(
-            "Claude (Abo)",
-            Some(
-                "Über das auf diesem Rechner installierte claude (Claude Code) und das Abo, mit \
-                 dem es angemeldet ist. RustyMail ruft es ohne Werkzeuge auf: Es bekommt nur \
-                 den Text der Mails und kann keine Dateien lesen und keine Befehle ausführen.",
-            ),
+            mail_texts::claude_subscription_choice(),
+            Some(mail_texts::claude_subscription_hint()),
             cx,
         )
         .child(state)
         .child(field(
-            "Eigener Pfad zu claude",
+            mail_texts::own_claude_path(),
             &page.subscription_path_field,
         ))
         .child(field(
-            "Modell (z. B. sonnet oder opus)",
+            mail_texts::model_example_field(),
             &page.subscription_model_field,
         ))
         .child(
@@ -959,7 +944,7 @@ impl Mailbox {
                         .small()
                         .loading(page.running)
                         .disabled(page.running)
-                        .label("Speichern")
+                        .label(mail_texts::save())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.assistant_save_subscription(window, cx)
                         })),
@@ -970,7 +955,7 @@ impl Mailbox {
                         .small()
                         .loading(page.check_subscription)
                         .disabled(page.check_subscription)
-                        .label("Erneut prüfen")
+                        .label(mail_texts::check_again())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.assistant_detect_subscription(window, cx)
                         })),
@@ -1025,7 +1010,7 @@ impl Mailbox {
 
         let models: AnyElement = match &page.models {
             None if page.load_models => {
-                quiet("Frage Ollama nach seinen Modellen …", cx).into_any_element()
+                quiet(mail_texts::asking_ollama_models(), cx).into_any_element()
             }
             None => match stored {
                 // Stored, but the list not fetched yet: the model as the only
@@ -1039,7 +1024,7 @@ impl Mailbox {
                         |_, _, _, _| {},
                     )
                     .into_any_element(),
-                None => quiet("Noch keine Modelle abgerufen.", cx).into_any_element(),
+                None => quiet(mail_texts::no_models_fetched_yet(), cx).into_any_element(),
             },
             Some(Err(error)) => div()
                 .text_sm()
@@ -1047,12 +1032,9 @@ impl Mailbox {
                 .text_color(theme.danger)
                 .child(error.clone())
                 .into_any_element(),
-            Some(Ok(list)) if list.is_empty() => quiet(
-                "Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit \
-                 „ollama pull“ auf dem Rechner, auf dem Ollama läuft.",
-                cx,
-            )
-            .into_any_element(),
+            Some(Ok(list)) if list.is_empty() => {
+                quiet(mail_texts::ollama_has_no_models(), cx).into_any_element()
+            }
             Some(Ok(list)) => self
                 .assistant_button_row(
                     "assistent-ollama-modell",
@@ -1078,11 +1060,8 @@ impl Mailbox {
         };
 
         group(
-            "Ollama",
-            Some(
-                "Ein Ollama, das schon läuft — auf diesem Rechner oder einem anderen im Netz \
-                 oder VPN. RustyMail startet und installiert nichts.",
-            ),
+            "Ollama", // i18n: keep — product name
+            Some(mail_texts::ollama_hint()),
             cx,
         )
         .child(
@@ -1098,7 +1077,7 @@ impl Mailbox {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Adresse"),
+                                .child(mail_texts::address()),
                         )
                         .child(Input::new(&page.address_field).small()),
                 )
@@ -1108,20 +1087,16 @@ impl Mailbox {
                         .small()
                         .loading(page.load_models)
                         .disabled(page.load_models || page.address.is_err())
-                        .label("Modelle abrufen")
+                        .label(mail_texts::fetch_models())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.assistant_fetch_models(window, cx)
                         })),
                 ),
         )
         .children(address_hint)
-        .child(labelled("Modell", models, cx))
+        .child(labelled(mail_texts::model(), models, cx))
         .when(stored.is_none(), |group| {
-            group.child(quiet(
-                "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bisherige \
-                 Quelle.",
-                cx,
-            ))
+            group.child(quiet(mail_texts::saved_when_model_chosen(), cx))
         })
     }
 
@@ -1131,15 +1106,12 @@ impl Mailbox {
         let target = target_sentence(&page.source);
         let off = page.source == AssistantSource::Off;
         let mut group = group(
-            "Konten",
-            Some(
-                "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem \
-                 Gespräch „Zusammenfassen“ drückst.",
-            ),
+            mail_texts::accounts(),
+            Some(mail_texts::assistant_accounts_hint()),
             cx,
         );
         if self.accounts.is_empty() {
-            return group.child(quiet("Noch kein Konto eingerichtet.", cx));
+            return group.child(quiet(mail_texts::no_account_yet(), cx));
         }
         for (index, account) in self.accounts.iter().enumerate() {
             let since = page.consents.get(&account.id).copied().flatten();
@@ -1161,7 +1133,7 @@ impl Mailbox {
                     .when_some(since.zip(target.clone()), |row, (since, target)| {
                         row.child(
                             quiet(
-                                format!("{target} Eingeschaltet am {}.", timestamp_long(since)),
+                                mail_texts::target_switched_on_at(&target, timestamp_long(since)),
                                 cx,
                             )
                             .pl_10()
@@ -1171,7 +1143,7 @@ impl Mailbox {
             );
         }
         group.when(off, |group| {
-            group.child(quiet("Erst eine Quelle wählen.", cx))
+            group.child(quiet(mail_texts::pick_source_first(), cx))
         })
     }
 }

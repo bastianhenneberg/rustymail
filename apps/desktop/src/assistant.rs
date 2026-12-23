@@ -68,29 +68,14 @@ pub(crate) fn error_display(error: &AssistantError) -> Display {
     let (notice, to_settings) = match error {
         F::NoConsent { .. } => {
             return Display::Hint {
-                notice: "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts \
-                          verschickt."
-                    .to_owned(),
+                notice: mail_texts::assistant_not_enabled_nothing_sent().to_owned(),
             };
         }
-        F::MissingKey => (
-            "Für Claude ist noch kein API-Schlüssel hinterlegt.".to_owned(),
-            true,
-        ),
-        F::KeyRejected => (
-            "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder \
-             neu eintragen."
-                .to_owned(),
-            true,
-        ),
+        F::MissingKey => (mail_texts::claude_no_api_key().to_owned(), true),
+        F::KeyRejected => (mail_texts::anthropic_key_rejected_check().to_owned(), true),
         F::TooManyRequests {
             retry_in_s: Some(seconds),
-        } => (
-            format!(
-                "Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal."
-            ),
-            false,
-        ),
+        } => (mail_texts::too_many_requests_retry_in(*seconds), false),
         F::Off
         | F::ModelNotFound { .. }
         | F::OllamaUnreachable { .. }
@@ -108,14 +93,16 @@ pub(crate) fn error_display(error: &AssistantError) -> Display {
 /// but is not loaded is loaded by Ollama itself on the first call, and
 /// RustyMail does not ask whether it is loaded already.
 pub(crate) fn running_sentence(origin: &str, ollama: bool) -> String {
-    let who = origin.strip_prefix("von ").unwrap_or(origin);
+    // "von Claude" / "by Claude" → "Claude": the origin is made in the
+    // language of the moment, which may have changed since.
+    let who = ["von ", "by "] // i18n: keep — prefixes of origin_* in both languages
+        .iter()
+        .find_map(|prefix| origin.strip_prefix(prefix))
+        .unwrap_or(origin);
     if ollama {
-        format!(
-            "{who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das \
-             kann eine Weile dauern."
-        )
+        mail_texts::summarizing_ollama(who)
     } else {
-        format!("{who} fasst zusammen …")
+        mail_texts::summarizing(who)
     }
 }
 
@@ -147,11 +134,11 @@ impl Mailbox {
             .ghost()
             .small()
             .icon(Symbol::Sparkles)
-            .label("Zusammenfassen")
+            .label(mail_texts::summarize())
             .tooltip(if self.assistant.consented(&account) {
-                "Das Gespräch zusammenfassen lassen"
+                mail_texts::summarize_tooltip()
             } else {
-                "Für dieses Konto nicht eingeschaltet"
+                mail_texts::not_enabled_for_account()
             })
             .loading(running)
             .disabled(running)
@@ -254,7 +241,7 @@ impl Mailbox {
                 .text_sm()
                 .font_weight(FontWeight::NORMAL)
         };
-        let close = tool("zusammenfassung-schliessen", Symbol::X, "Schließen")
+        let close = tool("zusammenfassung-schliessen", Symbol::X, mail_texts::close())
             .xsmall()
             .on_click(cx.listener(|this, _, _window, cx| this.close_summary(cx)));
 
@@ -286,10 +273,10 @@ impl Mailbox {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Zusammenfassung"),
+                                .child(mail_texts::summary()),
                         )
                         .child(
-                            quiet(format!("Vorschlag {origin} · bitte prüfen"), cx)
+                            quiet(mail_texts::suggestion_check(&origin), cx)
                                 .flex_1()
                                 .min_w_0()
                                 .truncate(),
@@ -317,7 +304,7 @@ impl Mailbox {
                                 Button::new("zusammenfassung-einschalten")
                                     .outline()
                                     .small()
-                                    .label("Einstellungen → Assistent")
+                                    .label(mail_texts::settings_assistant())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.assistant_show_settings(window, cx)
                                     })),
@@ -345,7 +332,7 @@ impl Mailbox {
                                     Button::new("zusammenfassung-einstellungen")
                                         .outline()
                                         .small()
-                                        .label("Einstellungen → Assistent")
+                                        .label(mail_texts::settings_assistant())
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.assistant_show_settings(window, cx)
                                         })),

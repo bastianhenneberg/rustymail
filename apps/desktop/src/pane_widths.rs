@@ -251,9 +251,7 @@ impl Mailbox {
         self.drags = false;
         if let Err(error) = save_to(&self.pane_widths, &file(&data_dir())) {
             tracing::warn!(%error, "pane widths not saved");
-            self.hint = Some(format!(
-                "Spaltenbreite gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::pane_widths_not_saved(error));
         }
         cx.notify();
     }

@@ -15,8 +15,19 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::{App, AppContext, Entity, SharedString, Window};
 use mail_html::{DefaultFont, GenericFamily};
 
-/// The first entry of the font choice: no specific font.
-pub(crate) const SYSTEM_DEFAULT: &str = "Systemstandard";
+/// The first entry of the font choice: no specific font. In the app's
+/// language.
+pub(crate) fn system_default() -> &'static str {
+    mail_texts::system_default_font()
+}
+
+/// The entry "no specific font" in either language: a choice list built
+/// before the language changed still reports it under the old name.
+fn is_system_default(name: &str) -> bool {
+    [mail_texts::Language::German, mail_texts::Language::English]
+        .into_iter()
+        .any(|language| name == mail_texts::system_default_font_in(language))
+}
 
 pub(crate) type FontChoice = SelectState<SearchableVec<SharedString>>;
 
@@ -69,7 +80,7 @@ pub(crate) fn selection(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<FontChoice> {
-    let mut names: Vec<SharedString> = vec![SYSTEM_DEFAULT.into()];
+    let mut names: Vec<SharedString> = vec![system_default().into()];
     names.extend(
         mail_html::installed_fonts()
             .iter()
@@ -95,7 +106,7 @@ pub(crate) fn selection(
 pub(crate) fn font_from_choice(value: Option<&SharedString>) -> Option<String> {
     value
         .map(SharedString::to_string)
-        .filter(|name| name != SYSTEM_DEFAULT && !name.trim().is_empty())
+        .filter(|name| !is_system_default(name) && !name.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -133,7 +144,8 @@ mod tests {
     #[test]
     fn system_default_is_no_font() {
         assert_eq!(font_from_choice(None), None);
-        assert_eq!(font_from_choice(Some(&SYSTEM_DEFAULT.into())), None);
+        assert_eq!(font_from_choice(Some(&system_default().into())), None);
+        assert_eq!(font_from_choice(Some(&"System default".into())), None);
         assert_eq!(
             font_from_choice(Some(&"Inter".into())),
             Some("Inter".to_owned())

@@ -197,8 +197,8 @@ pub(crate) enum Display {
 impl Display {
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Display::Stored => "Entwurf gespeichert",
-            Display::NotSaved => "Entwurf nicht gesichert",
+            Display::Stored => mail_texts::draft_saved(),
+            Display::NotSaved => mail_texts::draft_not_saved(),
         }
     }
 }
@@ -289,14 +289,14 @@ impl Mailbox {
             .ghost()
             .xsmall()
             .label(if plain_text {
-                "Formatiert schreiben"
+                mail_texts::write_formatted()
             } else {
-                "Nur Text"
+                mail_texts::plain_text()
             })
             .tooltip(if plain_text {
-                "Mit Formatierung, Listen, Verweisen und Bildern"
+                mail_texts::write_formatted_tooltip()
             } else {
-                "Ohne Formatierung — die Mail geht als reiner Text"
+                mail_texts::plain_text_tooltip()
             })
             .on_click(cx.listener(move |_, _, _, cx| {
                 field.update(cx, |field, cx| field.set_plain_text(!plain_text, cx));
@@ -434,10 +434,7 @@ impl Mailbox {
                     tracing::debug!(draft = %asked, "save answered, form already closed");
                     return;
                 };
-                let hint = result
-                    .as_ref()
-                    .err()
-                    .map(|error| format!("Der Entwurf ließ sich nicht sichern: {error}"));
+                let hint = result.as_ref().err().map(mail_texts::draft_save_failed);
                 let before = compose_form.draft.error.clone();
                 compose_form.draft.save_back(state, then, hint);
                 let after = compose_form.draft.error.clone();
@@ -502,10 +499,7 @@ impl Mailbox {
                 .update(cx, |field, _| field.return_images(&back));
         }
         let before = compose_form.draft.error.clone();
-        let hint = saved
-            .as_ref()
-            .err()
-            .map(|error| format!("Der Entwurf ließ sich nicht sichern: {error}"));
+        let hint = saved.as_ref().err().map(mail_texts::draft_save_failed);
         compose_form.draft.save_back(state, then, hint);
         let after = compose_form.draft.error.clone();
         let ok = match saved {
@@ -692,9 +686,7 @@ impl Mailbox {
                     }
                     this.drafts_to_server(account_id, window, cx);
                 }
-                Err(error) => {
-                    this.hint = Some(format!("Der Entwurf ließ sich nicht verwerfen: {error}"))
-                }
+                Err(error) => this.hint = Some(mail_texts::draft_discard_failed(error)),
             },
         );
     }
@@ -842,11 +834,7 @@ impl Mailbox {
                 Ok(_) if this.compose.is_some() => {}
                 Ok(draft) => {
                     if draft.loses_formatting {
-                        this.hint = Some(
-                            "Dieser Entwurf kam mit Formatierung aus einem anderen Programm. \
-                             Schreibst du hier weiter, bleibt davon nur der Text."
-                                .to_owned(),
-                        );
+                        this.hint = Some(mail_texts::draft_formatting_from_elsewhere().to_owned());
                     }
                     let account_id = draft.content.account_id.clone();
                     this.compose = Some(ComposeForm::from_draft(draft, window, cx));
@@ -874,11 +862,7 @@ impl Mailbox {
     pub(crate) fn sending_hint(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let compose_form = self.compose.as_ref()?;
         let since = compose_form.draft.sending_unclear_since?;
-        let text = format!(
-            "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. \
-             Beim Senden am {} brach die App ab.",
-            timestamp_long(since)
-        );
+        let text = mail_texts::sending_unclear(timestamp_long(since));
         Some(
             v_flex()
                 .gap_2()
@@ -894,7 +878,7 @@ impl Mailbox {
                         .child(
                             Button::new("versand-trotzdem")
                                 .small()
-                                .label("Trotzdem senden")
+                                .label(mail_texts::send_anyway())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.resolve_sending(false, window, cx)
                                 })),
@@ -902,7 +886,7 @@ impl Mailbox {
                         .child(
                             Button::new("versand-als-gesendet")
                                 .small()
-                                .label("Als gesendet behandeln")
+                                .label(mail_texts::treat_as_sent())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.resolve_sending(true, window, cx)
                                 })),
@@ -932,7 +916,7 @@ impl Mailbox {
                     if this.compose_form_with(&asked).is_some() {
                         this.compose = None;
                     }
-                    this.hint = Some("Als gesendet abgelegt.".to_owned());
+                    this.hint = Some(mail_texts::filed_as_sent().to_owned());
                     if this.drafts_chosen() {
                         this.reload_list(window, cx);
                     }

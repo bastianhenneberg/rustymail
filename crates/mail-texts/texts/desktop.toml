@@ -772,3 +772,605 @@ en = "No conversation selected"
 de = "Du"
 en = "You"
 note = "Avatar circle for one's own messages."
+
+# ---------------------------------------------------------------- Smaller views
+
+[system_default_font]
+de = "Systemstandard"
+en = "System default"
+note = "First entry of the font choice: no specific font."
+
+[pane_widths_not_saved]
+de = "Spaltenbreite gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Column width applies until you quit — saving failed: {error}"
+
+[sidebar_not_saved]
+de = "Seitenleiste gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Sidebar applies until you quit — saving failed: {error}"
+
+[show_quoted_message]
+de = "Zitierte Nachricht anzeigen"
+en = "Show quoted message"
+
+[collapse_quote]
+de = "Zitat einklappen"
+en = "Collapse quote"
+
+[image_format_not_for_mail]
+de = "Dieses Bildformat geht nicht in eine Mail."
+en = "This image format cannot go into a mail."
+
+[pasted_image_name]
+de = "Bild.{extension}"
+en = "Image.{extension}"
+note = "File name of an image pasted into a mail."
+
+[new_messages_count]
+de = "{count:n} neue Nachrichten"
+en = "{count:n} new messages"
+note = "Heading of a notification for several messages; never 1."
+
+[link_names_other_domain]
+de = "Der Text des Verweises nennt „{named}“, er führt aber zu „{target}“."
+en = "The link text names “{named}”, but it leads to “{target}”."
+
+[link_has_user_part]
+de = "Vor dem Ziel steht „{username}@“ — das ist nur ein Benutzername. Der Verweis führt zu „{target}“."
+en = "Before the target stands “{username}@” — that is only a user name. The link leads to “{target}”."
+
+[link_idn_host]
+de = "Der Rechnername enthält Sonderzeichen; in ASCII heisst er „{host}“. Buchstaben aus anderen Schriften können wie lateinische aussehen."
+en = "The host name contains special characters; in ASCII it is “{host}”. Letters from other scripts can look like Latin ones."
+
+[link_leads_to]
+de = "Dieser Verweis führt zu:"
+en = "This link leads to:"
+
+[copy_address]
+de = "Adresse kopieren"
+en = "Copy address"
+
+[folder_unreachable]
+de = "Ordner nicht erreichbar"
+en = "Folder unreachable"
+
+[folders_of]
+de = "Ordner von {account}"
+en = "Folders of {account}"
+note = "Accessibility label of the arrow at an account."
+
+[offline_older_missing]
+de = "Offline. Ältere Mails fehlen noch."
+en = "Offline. Older mails are still missing."
+
+[fetching_older_short]
+de = "Ältere werden geholt …"
+en = "Fetching older …"
+
+[sender_unverified_images_off]
+de = "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
+en = "Sender not confirmed, images stay off — the mail names {sender}, but your mail server could not confirm that."
+
+[external_images_not_loaded]
+de.one = "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
+de.other = "{count:n} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
+en.one = "1 external image not loaded — loading tells the sender that and when you read it."
+en.other = "{count:n} external images not loaded — loading tells the sender that and when you read it."
+
+[no_approved_sender_yet]
+de = "Noch kein Absender. In einer Mail mit externen Bildern: „Immer von … laden“."
+en = "No sender yet. In a mail with external images: “Always load from …”."
+
+# ---------------------------------------------------------------- Assistant
+
+[assistant_not_enabled_nothing_sent]
+de = "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+en = "The assistant is not switched on for this account. Nothing was sent."
+
+[anthropic_key_rejected_check]
+de = "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen."
+en = "Anthropic rejected the API key. Please check it in the settings or enter it again."
+
+[summarize_tooltip]
+de = "Das Gespräch zusammenfassen lassen"
+en = "Have the conversation summarized"
+
+[not_enabled_for_account]
+de = "Für dieses Konto nicht eingeschaltet"
+en = "Not switched on for this account"
+
+# ---------------------------------------------------------------- List, selection, menu
+
+[no_unread_mails_in]
+de = "Keine ungelesenen Mails in {folder}."
+en = "No unread mails in {folder}."
+
+[no_flagged_mails_in]
+de = "Keine markierten Mails in {folder}."
+en = "No flagged mails in {folder}."
+
+[no_mails_with_attachment_in]
+de = "Keine Mails mit Anhang in {folder}."
+en = "No mails with attachments in {folder}."
+
+[filter_and_sort_with]
+de = "Filtern und sortieren ({sorting})"
+en = "Filter and sort ({sorting})"
+
+[clear_filter_with_key]
+de = "Filter aufheben (Esc)"
+en = "Clear filter (Esc)"
+
+[back_to_newest_first_this_folder]
+de = "Wieder neueste zuerst (dieser Ordner)"
+en = "Newest first again (this folder)"
+
+[no_trash_here]
+de = "Hier gibt es keinen Papierkorb."
+en = "There is no trash here."
+
+[delete_with_key]
+de = "Löschen (Entf)"
+en = "Delete (Del)"
+
+[move_to_spam]
+de = "Als Spam verschieben"
+en = "Move to spam"
+
+[clear_selection_with_key]
+de = "Auswahl aufheben (Esc)"
+en = "Clear selection (Esc)"
+
+# ---------------------------------------------------------------- Drafts, signature, browser login
+
+[draft_saved]
+de = "Entwurf gespeichert"
+en = "Draft saved"
+
+[draft_not_saved]
+de = "Entwurf nicht gesichert"
+en = "Draft not saved"
+
+[write_formatted_tooltip]
+de = "Mit Formatierung, Listen, Verweisen und Bildern"
+en = "With formatting, lists, links and images"
+
+[plain_text_tooltip]
+de = "Ohne Formatierung — die Mail geht als reiner Text"
+en = "Without formatting — the mail goes as plain text"
+
+[draft_save_failed]
+de = "Der Entwurf ließ sich nicht sichern: {error}"
+en = "The draft could not be saved: {error}"
+
+[draft_discard_failed]
+de = "Der Entwurf ließ sich nicht verwerfen: {error}"
+en = "The draft could not be discarded: {error}"
+
+[draft_formatting_from_elsewhere]
+de = "Dieser Entwurf kam mit Formatierung aus einem anderen Programm. Schreibst du hier weiter, bleibt davon nur der Text."
+en = "This draft came with formatting from another program. If you go on writing here, only its text stays."
+
+[sending_unclear]
+de = "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim Senden am {when} brach die App ab."
+en = "Whether the mail went out is unclear — not found in “Sent”. The app broke off while sending on {when}."
+
+[filed_as_sent]
+de = "Als gesendet abgelegt."
+en = "Filed as sent."
+
+[signature_text_placeholder]
+de = "Viele Grüße …"
+en = "Best regards …"
+
+[signature_html_placeholder]
+de = "<table>…</table> — HTML der Signatur hier einfügen"
+en = "<table>…</table> — paste the signature's HTML here"
+
+[write_new_mails]
+de = "Neue Mails schreiben"
+en = "Write new mails"
+
+[signature_under_every_mail]
+de = "Signatur (steht unter jeder neuen Mail)"
+en = "Signature (stands under every new mail)"
+
+[save_signature]
+de = "Signatur speichern"
+en = "Save signature"
+
+[signature_html_source_hint]
+de = "HTML aus Outlook, einem Generator oder vom Webdesigner. Skripte, Formulare und fremdes CSS entfernt RustyMail; danach steht es oben im Editor und lässt sich weiter bearbeiten."
+en = "HTML from Outlook, a generator or a web designer. RustyMail removes scripts, forms and foreign CSS; after that it stands in the editor above and can be edited further."
+
+[insert_into_editor]
+de = "Einsetzen"
+en = "Insert"
+
+[signature_preserved_parts]
+de = "{count:n} Teil(e) mit Tabellen oder Layout bleiben genau so erhalten, wie sie eingesetzt wurden (gestrichelt umrandet). Der Editor ändert sie nicht; markieren und löschen entfernt sie als Ganzes."
+en = "{count:n} part(s) with tables or layout stay exactly as they were inserted (dashed outline). The editor does not change them; selecting and deleting removes them as a whole."
+
+[signature_foreign_images]
+de = "Diese Signatur lädt Bilder von einem fremden Server. Viele Empfänger blockieren das — „Bilder übernehmen“ holt sie einmal und bettet sie ein."
+en = "This signature loads images from a foreign server. Many recipients block that — “Take over images” fetches them once and embeds them."
+
+[signature_preview_heading]
+de = "So sieht sie beim Empfänger aus (gespeicherter Stand):"
+en = "This is how recipients see it (saved state):"
+
+[load_html]
+de = "HTML laden"
+en = "Load HTML"
+note = "Button of the file dialog that picks a signature file."
+
+[too_big_for_signature]
+de = "„{name}“ ist zu groß für eine Signatur."
+en = "“{name}” is too big for a signature."
+
+[without_signature]
+de = "Ohne Signatur"
+en = "Without signature"
+
+[leave_out]
+de = "Weglassen"
+en = "Leave out"
+
+[insert_signature]
+de = "Signatur einfügen"
+en = "Insert signature"
+
+[send_without_signature]
+de = "Diese Mail ohne Signatur senden"
+en = "Send this mail without signature"
+
+[send_with_account_signature]
+de = "Die Signatur des Kontos mitsenden"
+en = "Send the account's signature along"
+
+[browser_return_failed]
+de = "Rückkehr aus dem Browser: {error}"
+en = "Return from the browser: {error}"
+
+[account_created]
+de = "Konto angelegt."
+en = "Account created."
+
+[logged_in_again]
+de = "Neu angemeldet."
+en = "Logged in again."
+
+[log_in_at_browser]
+de = "Bitte im Browser bei {provider} anmelden. Danach geht es hier weiter."
+en = "Please log in at {provider} in the browser. Then it continues here."
+
+[no_browser_copy_address]
+de = "Kein Browser offen? Adresse kopieren"
+en = "No browser open? Copy address"
+
+[logged_in_via]
+de = "Angemeldet über {provider}."
+en = "Logged in via {provider}."
+
+[log_in_with_google]
+de = "Mit Google anmelden"
+en = "Log in with Google"
+
+[log_in_with_microsoft]
+de = "Mit Microsoft anmelden"
+en = "Log in with Microsoft"
+
+[or_other_mailbox]
+de = "Oder ein anderes Postfach mit Server und Passwort:"
+en = "Or another mailbox with server and password:"
+
+# ---------------------------------------------------------------- Settings
+
+[account_connected]
+de = "Verbunden"
+en = "Connected"
+
+[account_shaky]
+de = "Verbindung wacklig"
+en = "Connection shaky"
+
+[account_broken]
+de = "Gestört"
+en = "Disrupted"
+
+[account_login_needed]
+de = "Anmeldung nötig"
+en = "Login needed"
+
+[account_not_checked]
+de = "Noch nicht geprüft"
+en = "Not checked yet"
+
+[settings_general]
+de = "Allgemein"
+en = "General"
+
+[back_to_mail]
+de = "Zurück zur Post"
+en = "Back to mail"
+
+[set_up_mailbox_here]
+de = "Ein Postfach auf diesem Gerät einrichten."
+en = "Set up a mailbox on this device."
+
+[loading_ellipsis]
+de = "Wird geladen …"
+en = "Loading …"
+
+[log_in_in_browser]
+de = "Im Browser anmelden"
+en = "Log in in the browser"
+
+[provider_sets_server]
+de = "Server und Zugang legt der Anbieter fest; ein Passwort gibt es für dieses Konto nicht."
+en = "The provider sets server and access; there is no password for this account."
+
+[sender_group]
+de = "Absender"
+en = "Sender"
+
+[sender_group_hint]
+de = "So erscheinst du bei den Empfängern."
+en = "This is how recipients see you."
+
+[sender_name_field]
+de = "Absendername (steht im „Von“)"
+en = "Sender name (stands in “From”)"
+
+[email_address_field]
+de = "E-Mail-Adresse"
+en = "Email address"
+
+[account_label_field]
+de = "Bezeichnung (nur für dich, in der Seitenleiste)"
+en = "Label (only for you, in the sidebar)"
+
+[server_and_login]
+de = "Server und Anmeldung"
+en = "Server and login"
+
+[jmap_encryption_hint]
+de = "Verschlüsselung: HTTPS. Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+en = "Encryption: HTTPS. RustyMail never logs in without encryption."
+
+[no_login_without_encryption]
+de = "Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+en = "RustyMail never logs in without encryption."
+
+[jmap_server]
+de = "JMAP-Server"
+en = "JMAP server"
+
+[imap_server]
+de = "IMAP-Server"
+en = "IMAP server"
+
+[port_empty_means]
+de = "Port (leer = {port})"
+en = "Port (empty = {port})"
+
+[encryption_for_reading]
+de = "Verschlüsselung beim Lesen"
+en = "Encryption for reading"
+
+[session_address_field]
+de = "Sitzungsadresse (leer = https://Server)"
+en = "Session address (empty = https://server)"
+
+[username_field]
+de = "Benutzername (leer = Adresse)"
+en = "User name (empty = address)"
+
+[new_password_field]
+de = "Neues Passwort (leer = unverändert)"
+en = "New password (empty = unchanged)"
+
+[xoauth2_hint]
+de = "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein Zugriffstoken."
+en = "This account logs in with XOAUTH2. The password field then takes an access token."
+
+[smtp_ports_hint]
+de = "465 mit TLS, 587 mit STARTTLS."
+en = "465 with TLS, 587 with STARTTLS."
+
+[smtp_server_field]
+de = "SMTP-Server (leer = wie IMAP)"
+en = "SMTP server (empty = like IMAP)"
+
+[writing_and_signature]
+de = "Schreiben und Signatur"
+en = "Writing and signature"
+
+[remove_account_explanation]
+de = "Löscht die Kopie auf diesem Rechner und das gespeicherte Passwort. Das Postfach auf dem Server bleibt, wie es ist."
+en = "Deletes the copy on this computer and the stored password. The mailbox on the server stays as it is."
+
+[really_remove]
+de = "Wirklich entfernen?"
+en = "Really remove?"
+
+[yes_remove]
+de = "Ja, entfernen"
+en = "Yes, remove"
+
+[remove_account_ellipsis]
+de = "Konto entfernen …"
+en = "Remove account …"
+
+[login_works]
+de = "Anmeldung klappt."
+en = "Login works."
+
+[login_works_both]
+de = "Anmeldung klappt — Posteingang und Postausgang."
+en = "Login works — incoming and outgoing."
+
+[system_shows_dark]
+de = "Das System zeigt gerade: dunkel"
+en = "The system shows right now: dark"
+
+[system_shows_light]
+de = "Das System zeigt gerade: hell"
+en = "The system shows right now: light"
+
+[applies_all_accounts_at_once]
+de = "Gilt für alle Konten auf diesem Gerät und wirkt sofort."
+en = "Applies to all accounts on this device, at once."
+
+[light_or_dark]
+de = "Hell oder dunkel"
+en = "Light or dark"
+
+[specific_font]
+de = "Bestimmte Schrift"
+en = "Specific font"
+
+[search_font]
+de = "Schrift suchen"
+en = "Search font"
+
+[applies_all_accounts]
+de = "Gilt für alle Konten auf diesem Gerät."
+en = "Applies to all accounts on this device."
+
+[order_in_conversation]
+de = "Reihenfolge im Gespräch"
+en = "Order in a conversation"
+
+[order_in_conversation_hint]
+de = "Wo die neueste Nachricht steht: unten, wie in einem Chat, oder oben."
+en = "Where the newest message stands: at the bottom, like in a chat, or at the top."
+
+[remote_images_hint]
+de = "Bilder aus dem Netz lädt RustyMail nur von diesen Absendern ohne Nachfrage."
+en = "RustyMail loads images from the web without asking only from these senders."
+
+[applies_this_device]
+de = "Gilt für dieses Gerät."
+en = "Applies to this device."
+
+[new_mail_notification_hint]
+de = "Wenn das Fenster nicht vorn ist: Absender und Betreff neuer Mails im Eingang."
+en = "When the window is not in front: sender and subject of new mails in the inbox."
+
+[notify_on_new_mail]
+de = "Bei neuer Post benachrichtigen"
+en = "Notify on new mail"
+
+# ---------------------------------------------------------------- Settings: assistant
+
+[auto_search_placeholder]
+de = "leer: automatisch suchen"
+en = "empty: search automatically"
+
+[claude_default_model_placeholder]
+de = "leer: Standardmodell von claude"
+en = "empty: claude's default model"
+
+[assistant_page_hint]
+de = "Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes a conversation at the press of a button. Applies to this device; which accounts it may read is below."
+
+[claude_api_key_hint]
+de = "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder angezeigt."
+en = "With your own API key from Anthropic (console.anthropic.com). It lives in the system's keyring, not in the database, and is never shown here again."
+
+[searching_claude]
+de = "Suche claude …"
+en = "Searching for claude …"
+
+[not_checked_yet_sentence]
+de = "Noch nicht geprüft."
+en = "Not checked yet."
+
+[claude_not_found]
+de = "claude nicht gefunden."
+en = "claude not found."
+
+[claude_search_paths]
+de = "Gesucht in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, ~/.npm-global/bin, dann im PATH. Liegt es woanders, trag den Pfad unten ein."
+en = "Searched in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, ~/.npm-global/bin, then in PATH. If it is somewhere else, enter the path below."
+
+[logged_in_subscription]
+de = "Angemeldet (Abo: {subscription})."
+en = "Logged in (subscription: {subscription})."
+
+[logged_in]
+de = "Angemeldet."
+en = "Logged in."
+
+[claude_not_logged_in]
+de = "Nicht angemeldet – bitte im Terminal `claude` starten und anmelden."
+en = "Not logged in – please start `claude` in a terminal and log in."
+
+[claude_login_unknown]
+de = "Ob claude angemeldet ist, ließ sich nicht feststellen."
+en = "Whether claude is logged in could not be determined."
+
+[found_at]
+de = "Gefunden: {path}"
+en = "Found: {path}"
+
+[claude_subscription_hint]
+de = "Über das auf diesem Rechner installierte claude (Claude Code) und das Abo, mit dem es angemeldet ist. RustyMail ruft es ohne Werkzeuge auf: Es bekommt nur den Text der Mails und kann keine Dateien lesen und keine Befehle ausführen."
+en = "Through the claude installed on this computer (Claude Code) and the subscription it is logged in with. RustyMail calls it without tools: it only gets the text of the mails and can read no files and run no commands."
+
+[own_claude_path]
+de = "Eigener Pfad zu claude"
+en = "Own path to claude"
+
+[model_example_field]
+de = "Modell (z. B. sonnet oder opus)"
+en = "Model (e.g. sonnet or opus)"
+
+[check_again]
+de = "Erneut prüfen"
+en = "Check again"
+
+[asking_ollama_models]
+de = "Frage Ollama nach seinen Modellen …"
+en = "Asking Ollama for its models …"
+
+[no_models_fetched_yet]
+de = "Noch keine Modelle abgerufen."
+en = "No models fetched yet."
+
+[ollama_has_no_models]
+de = "Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit „ollama pull“ auf dem Rechner, auf dem Ollama läuft."
+en = "This Ollama has no models. RustyMail downloads none; that works with “ollama pull” on the computer Ollama runs on."
+
+[ollama_hint]
+de = "Ein Ollama, das schon läuft — auf diesem Rechner oder einem anderen im Netz oder VPN. RustyMail startet und installiert nichts."
+en = "An Ollama that is already running — on this computer or another one in the network or VPN. RustyMail starts and installs nothing."
+
+[saved_when_model_chosen]
+de = "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bisherige Quelle."
+en = "It is saved as soon as a model is chosen. Until then the previous source applies."
+
+[assistant_accounts_hint]
+de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
+en = "Which accounts the assistant may read mails of. It only reads when you press “Summarize” in a conversation."
+
+[target_switched_on_at]
+de = "{target} Eingeschaltet am {when}."
+en = "{target} Switched on {when}."
+
+# ---------------------------------------------------------------- Editor field
+
+[link_target_placeholder]
+de = "https://… oder name@…"
+en = "https://… or name@…"
+
+[message_placeholder]
+de = "Nachricht"
+en = "Message"
+note = "Placeholder of the empty compose field."
+
+[preserved_block_tooltip]
+de = "Übernommen, wie es war (Tabelle oder Layout). Bleibt beim Senden unverändert; markieren und löschen nimmt es heraus."
+en = "Taken over as it was (table or layout). Stays unchanged when sent; selecting and deleting takes it out."

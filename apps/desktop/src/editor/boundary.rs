@@ -137,9 +137,9 @@ impl ComposeField {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(if closed {
-                        "Zitierte Nachricht anzeigen"
+                        mail_texts::show_quoted_message()
                     } else {
-                        "Zitat einklappen"
+                        mail_texts::collapse_quote()
                     }),
             )
             // Not a click on the text: the caret stays where it is.

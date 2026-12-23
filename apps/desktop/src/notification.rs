@@ -155,7 +155,7 @@ impl Notifications {
 pub(crate) fn notice(account: Option<&str>, new_items: &[NewMessage]) -> (String, String) {
     let subject = |new: &NewMessage| {
         if new.subject.trim().is_empty() {
-            "(kein Betreff)".to_owned()
+            mail_texts::no_subject_notification().to_owned()
         } else {
             new.subject.clone()
         }
@@ -169,10 +169,10 @@ pub(crate) fn notice(account: Option<&str>, new_items: &[NewMessage]) -> (String
                 .map(|new| format!("{}: {}", new.from, subject(new)))
                 .collect();
             if new_items.len() > MAX_NAMED {
-                lines.push(format!("… und {} weitere", new_items.len() - MAX_NAMED));
+                lines.push(mail_texts::and_more((new_items.len() - MAX_NAMED) as u64));
             }
             (
-                format!("{} neue Nachrichten", new_items.len()),
+                mail_texts::new_messages_count(new_items.len() as u64),
                 lines.join("\n"),
             )
         }

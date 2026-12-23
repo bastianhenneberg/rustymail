@@ -92,8 +92,6 @@ impl Paging {
     }
 }
 
-const OFFLINE: &str = "Offline. Ältere Mails fehlen noch.";
-
 impl Mailbox {
     fn list_end(&self) -> Option<ListEnd> {
         if self.loading || self.selected_folder.is_none() {
@@ -281,15 +279,15 @@ impl Mailbox {
         match self.list_end() {
             Some(ListEnd::Loading) => row
                 .child(Spinner::new().small())
-                .child(quiet("Ältere Mails werden geholt …", cx)),
-            Some(ListEnd::Button) => row.child(self.fetch_button("Ältere vom Server holen", cx)),
+                .child(quiet(mail_texts::fetching_older(), cx)),
+            Some(ListEnd::Button) => row.child(self.fetch_button(mail_texts::fetch_older(), cx)),
             Some(ListEnd::Offline) => row
-                .child(quiet(OFFLINE, cx))
-                .child(self.fetch_button("Erneut versuchen", cx)),
+                .child(quiet(mail_texts::offline_older_missing(), cx))
+                .child(self.fetch_button(mail_texts::retry(), cx)),
             Some(ListEnd::Error(reason)) => row
                 .child(error_text(&reason, cx))
-                .child(self.fetch_button("Erneut versuchen", cx)),
-            Some(ListEnd::All) => row.child(quiet("Keine älteren Mails in diesem Ordner.", cx)),
+                .child(self.fetch_button(mail_texts::retry(), cx)),
+            Some(ListEnd::All) => row.child(quiet(mail_texts::no_older_mails(), cx)),
             None => row,
         }
     }
@@ -309,12 +307,15 @@ impl Mailbox {
     /// Below the chips, when the list does not backfill by itself.
     pub(crate) fn backfill_hint(&self, cx: &mut Context<Self>) -> AnyElement {
         let (text, label) = match &self.list_options.paging.supply {
-            Supply::Running => (None, "Ältere werden geholt …"),
-            Supply::Offline => (Some(quiet(OFFLINE, cx).id("offline")), "Erneut versuchen"),
-            Supply::Error(reason) => (Some(error_text(reason, cx)), "Erneut versuchen"),
+            Supply::Running => (None, mail_texts::fetching_older_short()),
+            Supply::Offline => (
+                Some(quiet(mail_texts::offline_older_missing(), cx).id("offline")),
+                mail_texts::retry(),
+            ),
+            Supply::Error(reason) => (Some(error_text(reason, cx)), mail_texts::retry()),
             Supply::Waiting | Supply::Ready | Supply::OnButtonPress => (
-                Some(quiet("Nur Mails auf diesem Gerät.", cx).id("nur-hier")),
-                "Ältere vom Server holen",
+                Some(quiet(mail_texts::only_mails_on_device(), cx).id("nur-hier")),
+                mail_texts::fetch_older(),
             ),
         };
         h_flex()
@@ -329,7 +330,7 @@ impl Mailbox {
 
 /// What went wrong, in one line; in full it is in the tooltip under the pointer.
 fn error_text(reason: &str, cx: &App) -> Stateful<Div> {
-    let text: SharedString = format!("Nicht geholt: {reason}").into();
+    let text: SharedString = mail_texts::not_fetched(reason).into();
     div()
         .id("nachholen-fehler")
         .min_w_0()
