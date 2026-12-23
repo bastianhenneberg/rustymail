@@ -64,7 +64,7 @@ impl Core {
         };
         let more_at_server = self
             .store()?
-            .may_have_older(&folder_id, FIRST_WINDOW)
+            .may_have_older(&folder_id)
             .map_err(store_error)?;
         tracing::info!(%folder_id, new_ones, more_at_server, "Backfilled older mails");
         Ok(BackfillResult {
