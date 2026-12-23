@@ -42,7 +42,18 @@ final class ParityTour: XCTestCase {
         for _ in 0..<4 { app.swipeDown() }
         sleep(1)
         picture("92-zeitleiste-anfang-\(mode)", app)
+        // The end of the mail stays readable above the floating buttons.
+        for _ in 0..<8 { app.swipeUp() }
+        sleep(1)
+        picture("113-gespraech-ende-\(mode)", app)
         back(app)
+        // And the end of the list.
+        warten(thread, 10, "Das Postfach")
+        for _ in 0..<6 { app.swipeUp() }
+        sleep(1)
+        picture("114-liste-ende-\(mode)", app)
+        for _ in 0..<6 { app.swipeDown() }
+        sleep(1)
 
         // 3 — Settings → Lesen, and the timeline the other way round.
         app.buttons["einstellungen"].tap()

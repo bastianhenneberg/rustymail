@@ -67,6 +67,9 @@ struct GespraechBildschirm: View {
             .scrollTargetLayout()
         }
         .scrollPosition($position, anchor: .top)
+        // Room under the last line, so the end of the mail stays readable above
+        // the floating buttons of the bottom bar.
+        .contentMargins(.bottom, 24, for: .scrollContent)
         .onChange(of: modell.laedt) { _, laedt in
             // Once: afterwards the reader decides where to stand.
             let shown = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
