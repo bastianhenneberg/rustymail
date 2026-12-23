@@ -30,7 +30,7 @@ final class NachzugRundgang: XCTestCase {
         zeile(Self.gespraech, app).tap()
         warten(app.buttons["buendel"], 60, "Das Bündel — ohne eigene Antworten gibt es keines")
         original(app)
-        XCTAssertTrue(app.buttons["buendel"].label.contains("4 weitere Nachrichten"), app.buttons["buendel"].label)
+        XCTAssertTrue(app.buttons["buendel"].label.contains("4 ältere Nachrichten"), app.buttons["buendel"].label)
         XCTAssertTrue(zugeklappt("Du", app).exists, "„Du“ an der eigenen Antwort fehlt")
         XCTAssertEqual(app.buttons["verlaufUmklappen"].label, "Verlauf zeigen")
         bild("33-stapel", app)

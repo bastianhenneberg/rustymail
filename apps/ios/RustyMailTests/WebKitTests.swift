@@ -117,7 +117,7 @@ struct WebKitTests {
         let bilder = Mailbilder(quelle: FesteQuelle(attrappe: Attrappe()))
         func ansicht(_ html: String) -> some View {
             ScrollView {
-                Originalblatt(html: html, nachrichtId: "n1", bilder: bilder, regeln: regeln, versagt: {}, verweis: { _ in })
+                Originalblatt(html: html, nachrichtId: "n1", bilder: bilder, regeln: regeln, font: .sansSerif, versagt: {}, verweis: { _ in })
             }
         }
         let halter = UIHostingController(rootView: ansicht("<p>leer</p>"))

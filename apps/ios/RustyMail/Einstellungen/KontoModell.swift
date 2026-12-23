@@ -17,6 +17,13 @@ final class KontoModell {
     let signaturEditor = EditorSteuerung()
     /// Neue Mails formatiert schreiben (sonst „Nur Text“).
     var formatiert = true
+    /// Which signature applies, plain text or formatted — as on Android. The
+    /// other one stays stored.
+    var signatureKind: Signaturart = .text
+    /// The plain-text signature, edited in a simple field.
+    var plainSignature = ""
+    private var loadedKind: Signaturart = .text
+    private var loadedPlain = ""
     /// Was beim letzten Laden oder Einsetzen der Signatur bekannt wurde.
     private(set) var signaturHinweise: [String] = []
     /// Bilder der Signatur, die noch von fremden Servern kämen.
@@ -79,7 +86,18 @@ final class KontoModell {
         do {
             let kern = try await quelle.kern()
             try await kern.kontoBearbeiten(kontoId: kontoId, aenderung: aenderung)
-            if signaturGeaendert {
+            if signatureKind == .text {
+                if plainSignature != loadedPlain {
+                    let text = plainSignature.trimmingCharacters(in: .whitespacesAndNewlines)
+                    try await kern.signaturSetzen(kontoId: kontoId, signatur: text.isEmpty ? nil : plainSignature)
+                    loadedPlain = plainSignature
+                }
+                if loadedKind != .text {
+                    _ = try await kern.signaturArtSetzen(kontoId: kontoId, art: .text)
+                    loadedKind = .text
+                }
+            } else if signaturGeaendert || loadedKind != .html {
+                // Storing the document switches the account to formatted.
                 let bilder = signaturEditor.neueBilderNehmen()
                 do {
                     _ = try await kern.signaturDokumentSetzen(kontoId: kontoId, dokument: signaturEditor.dokument(), bilder: bilder)
@@ -88,6 +106,7 @@ final class KontoModell {
                     throw error
                 }
                 signaturGeaendert = false
+                loadedKind = .html
             }
             if formatiert != formatiertGeladen {
                 try await kern.schreibweiseSetzen(kontoId: kontoId, formatiert: formatiert)
@@ -143,6 +162,10 @@ final class KontoModell {
         signaturHinweise = signatur.hinweise
         fremdeBilder = signatur.fremdeBilder
         signaturGeaendert = false
+        signatureKind = signatur.art
+        loadedKind = signatur.art
+        plainSignature = signatur.text ?? klartext ?? ""
+        loadedPlain = plainSignature
     }
 
     func entfernen() async {

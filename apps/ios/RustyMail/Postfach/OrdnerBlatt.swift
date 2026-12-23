@@ -31,13 +31,16 @@ struct OrdnerBlatt: View {
                         }
                     }
                     Section(modell.gewaehltesKonto?.beschriftung ?? "Ordner") {
-                        ForEach(modell.ordner, id: \.id) { ordner in
+                        ForEach(folderTree(modell.ordner), id: \.folder.id) { entry in
+                            let ordner = entry.folder
                             Button {
                                 schliessen()
                                 Task { await modell.ordnerWaehlen(ordner.id) }
                             } label: {
                                 HStack {
                                     Label(ordner.beschriftung, systemImage: symbol(ordner.rolle))
+                                        // A subfolder one step in under its parent.
+                                        .padding(.leading, CGFloat(entry.level) * 20)
                                     Spacer()
                                     if ordner.ungelesen > 0 {
                                         Zaehler(anzahl: ordner.ungelesen)

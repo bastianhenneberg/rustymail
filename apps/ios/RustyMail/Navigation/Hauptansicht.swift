@@ -90,6 +90,10 @@ private struct Bildschirme: View {
                 umgebung.wache.kontenGeaendert()
                 app.zurueck()
             }
+        case .imageApprovals:
+            ImageApprovalsScreen(umgebung: umgebung)
+        case .assistant:
+            AssistantSettingsScreen(umgebung: umgebung)
         }
     }
 }

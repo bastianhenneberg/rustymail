@@ -18,6 +18,7 @@ protocol KernDienst: Sendable {
     func htmlSignaturSetzen(kontoId: String, html: String) async throws -> Signatur
     func signaturDokumentSetzen(kontoId: String, dokument: Schreibdokument, bilder: [Bild]) async throws -> Signatur
     func signaturBilderUebernehmen(kontoId: String) async throws -> Signatur
+    func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur
     func schreibweise(kontoId: String) async throws -> Bool
     func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws
     func anmeldungBeginnen(anbieter: Anbieter, umleitung: String, kontoId: String?) async throws -> Browseranmeldung
@@ -40,6 +41,25 @@ protocol KernDienst: Sendable {
     func markieren(ordnerId: String, threadId: String, markiert: Bool) async throws
     func inlineBild(nachrichtId: String, contentId: String) async throws -> Anhanginhalt
     func fremdesBild(adresse: String) async throws -> Anhanginhalt
+    func anhang(anhangId: String) async throws -> Anhanginhalt
+    func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand]
+    func bilderfreigabeSetzen(absender: String) async throws
+    func bilderfreigabeEntfernen(absender: String) async throws
+    func bilderfreigaben() async throws -> [String]
+
+    // The assistant (#11776): one source for every account, consent per account.
+    func assistentEinstellung() async throws -> Assistentquelle
+    func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle
+    func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe
+    func assistentOllamaModelle(adresse: String) async throws -> [String]
+    func assistentSchluesselSetzen(schluessel: String) async throws
+    func assistentSchluesselLoeschen() async throws
+    func assistentSchluesselVorhanden() async throws -> Bool
+    func assistentEinwilligung(kontoId: String) async throws -> Int64?
+    func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64?
+    func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String
+    func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage
+    func assistentLageVergessen(ordnerId: String, threadId: String) async throws
 
     func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung
     func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung
@@ -52,6 +72,8 @@ protocol KernDienst: Sendable {
     func entwurfOeffnen(ordnerId: String, schluessel: String) async throws -> Entwurf
     func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht]
     func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws
+    func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht]
+    func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht]
     func entwurfVerwerfen(entwurfId: String) async throws
     func entwurfSenden(entwurfId: String) async throws
     func entwurfVersandKlaeren(entwurfId: String, gesendet: Bool) async throws

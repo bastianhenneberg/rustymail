@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 @preconcurrency import RustyMailKern
 
 /// Die Schreibmaske, als Blatt über allem. Schließen fragt nicht: Was in der
@@ -11,6 +12,7 @@ struct SchreibenBildschirm: View {
     @State private var nurTextFragen = false
     @State private var kopienOffen = false
     @State private var signaturZeigen = false
+    @State private var choosingFiles = false
     @Environment(\.dismiss) private var schliessen
     @Environment(\.farben) private var farben
     @Environment(\.scenePhase) private var phase
@@ -69,6 +71,11 @@ struct SchreibenBildschirm: View {
                         .accessibilityIdentifier("schliessen")
                 }
                 ToolbarItem(placement: .primaryAction) {
+                    Button("Anhängen", systemImage: "paperclip") { choosingFiles = true }
+                        .disabled(modell.inhalt == nil || modell.attaching)
+                        .accessibilityIdentifier("anhaengen")
+                }
+                ToolbarItem(placement: .primaryAction) {
                     Menu("Mehr", systemImage: "ellipsis.circle") {
                         Picker("Schreibweise", selection: Binding(
                             get: { modell.formatiert },
@@ -114,6 +121,12 @@ struct SchreibenBildschirm: View {
                         .background(farben.fehler.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
                         .padding()
                         .accessibilityIdentifier("schreibenMeldung")
+                }
+            }
+            .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                switch result {
+                case let .success(files): Task { await modell.attach(files) }
+                case let .failure(error): modell.meldung = alsMeldung(error)
                 }
             }
             .confirmationDialog("Als reinen Text schreiben?", isPresented: $nurTextFragen, titleVisibility: .visible) {
@@ -193,6 +206,12 @@ struct SchreibenBildschirm: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 11)
+        if !modell.attachments.isEmpty || modell.attaching {
+            Divider().padding(.leading)
+            DraftAttachments(attachments: modell.attachments, busy: modell.attaching) { id in
+                Task { await modell.removeAttachment(id) }
+            }
+        }
         if modell.htmlSignatur != nil {
             Divider().padding(.leading)
             HStack {
@@ -243,5 +262,45 @@ private struct Sendeknopf: View {
 
     private var knopf: some View {
         Button("Senden", systemImage: "paperplane.fill", action: senden)
+    }
+}
+
+/// The files going with the mail, side by side under the subject; the cross
+/// takes one off again. Scrolls sideways so the text keeps its room.
+private struct DraftAttachments: View {
+    let attachments: [AnhangAnsicht]
+    let busy: Bool
+    let remove: (String) -> Void
+    @Environment(\.farben) private var farben
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments, id: \.id) { attachment in
+                    HStack(spacing: 6) {
+                        Image(systemName: "paperclip").foregroundStyle(.secondary)
+                        Text(attachment.dateiname).lineLimit(1).truncationMode(.middle)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.groesse), countStyle: .file))
+                            .foregroundStyle(.secondary)
+                        Button("\(attachment.dateiname) entfernen", systemImage: "xmark.circle.fill") { remove(attachment.id) }
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("anhangEntfernen")
+                    }
+                    .font(.footnote)
+                    .frame(maxWidth: 260)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 6)
+                    .background(farben.flaeche, in: Capsule())
+                    .accessibilityIdentifier("entwurfAnhang")
+                }
+                if busy { ProgressView().controlSize(.small) }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .disabled(busy)
     }
 }

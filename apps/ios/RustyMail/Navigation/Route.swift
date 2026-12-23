@@ -9,6 +9,10 @@ enum Route: Hashable {
     case konto(kontoId: String)
     /// Ein weiteres Konto einrichten.
     case einrichten
+    /// Senders whose images load without asking.
+    case imageApprovals
+    /// The assistant's source and the accounts it may read.
+    case assistant
 }
 
 /// Womit die Schreibmaske beginnt. Sie liegt als Blatt über allem.

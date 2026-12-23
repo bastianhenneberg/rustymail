@@ -289,6 +289,73 @@ actor Attrappe: KernDienst {
         return Anhanginhalt(dateiname: "x", medientyp: "text/html", inhalt: Data())
     }
 
+    // MARK: Images, attachments, signature kind (#11776)
+
+    /// Sender → approved, like the core's `bilderfreigaben`.
+    var imageApprovals: Set<String> = []
+    /// Message → what `bilderstand` reports for it; missing ones: no approval.
+    var imageStates: [String: Bilderstand] = [:]
+    /// What `entwurfAnhaengen` received, call by call.
+    private(set) var attached: [[Datei]] = []
+    var draftAttachments: [AnhangAnsicht] = []
+
+    func anhang(anhangId: String) async throws -> Anhanginhalt {
+        try ruf("anhang:\(anhangId)")
+        return Anhanginhalt(dateiname: "rechnung.pdf", medientyp: "application/pdf", inhalt: Data("%PDF".utf8))
+    }
+
+    func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand] {
+        try ruf("bilderstand")
+        return nachrichtIds.map { id in
+            imageStates[id] ?? Bilderstand(nachrichtId: id, absender: "", freigabe: .keine)
+        }
+    }
+
+    func bilderfreigabeSetzen(absender: String) async throws {
+        try ruf("bilderfreigabeSetzen:\(absender)")
+        imageApprovals.insert(absender.lowercased())
+    }
+
+    func bilderfreigabeEntfernen(absender: String) async throws {
+        try ruf("bilderfreigabeEntfernen:\(absender)")
+        imageApprovals.remove(absender.lowercased())
+    }
+
+    func bilderfreigaben() async throws -> [String] {
+        try ruf("bilderfreigaben")
+        return imageApprovals.sorted()
+    }
+
+    func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht] {
+        try ruf("entwurfAnhaengen")
+        attached.append(dateien)
+        draftAttachments += dateien.enumerated().map { offset, datei in
+            AnhangAnsicht(
+                id: "\(entwurfId)/\(draftAttachments.count + offset)", dateiname: datei.dateiname,
+                medientyp: datei.medientyp ?? "application/octet-stream", groesse: UInt64(datei.inhalt.count),
+                inline: false, contentId: nil
+            )
+        }
+        return draftAttachments
+    }
+
+    func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht] {
+        try ruf("entwurfAnhangEntfernen:\(anhangId)")
+        draftAttachments.removeAll { $0.id == anhangId }
+        return draftAttachments
+    }
+
+    func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur {
+        try ruf("signaturArtSetzen:\(art)")
+        let stand = try await signatur(kontoId: kontoId)
+        let neu = Signatur(
+            art: art, text: stand.text, html: stand.html, bilder: stand.bilder, textfassung: stand.textfassung,
+            fremdeBilder: stand.fremdeBilder, hinweise: []
+        )
+        signaturStand = neu
+        return neu
+    }
+
     /// Wie der Kern: Was umzieht, fehlt danach im Ordner.
     private func umziehen(_ ordnerId: String, _ threadIds: [String]) -> Verschiebung {
         zeilenJeOrdner[ordnerId]?.removeAll { threadIds.contains($0.threadId) }
@@ -338,7 +405,7 @@ actor Attrappe: KernDienst {
     func entwurfSpeichern(entwurfId: String, stand: Int64, inhalt: Entwurfsinhalt) async throws -> [AnhangAnsicht] {
         try ruf("entwurfSpeichern")
         gespeichert.append((stand, inhalt))
-        return []
+        return draftAttachments
     }
 
     func entwurfBilderAblegen(entwurfId: String, bilder: [Bild]) async throws {
@@ -371,6 +438,91 @@ actor Attrappe: KernDienst {
     func sucheNachtragen(anzahl: UInt32) async throws -> UInt32 {
         try ruf("sucheNachtragen")
         return 0
+    }
+
+    // MARK: The assistant (#11776)
+
+    var assistantSource: Assistentquelle = .aus
+    var assistantKey = false
+    var consents: [String: Int64] = [:]
+    var ollamaModels: [String] = []
+    /// What summarizing answers, or how it fails.
+    var summary = "Kurz gesagt."
+    var summaryFailure: Assistentfehler?
+    var situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+
+    func assistentEinstellung() async throws -> Assistentquelle {
+        try ruf("assistentEinstellung")
+        return assistantSource
+    }
+
+    /// Like the core: another target revokes every consent.
+    func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle {
+        try ruf("assistentEinstellen")
+        if target(assistantSource) != target(quelle) { consents = [:] }
+        assistantSource = quelle
+        return quelle
+    }
+
+    private func target(_ quelle: Assistentquelle) -> String? {
+        switch quelle {
+        case .aus: nil
+        case .anthropic: "anthropic"
+        case .claudeAbo: "claude_abo"
+        case let .ollama(adresse, _): "ollama \(adresse)"
+        }
+    }
+
+    func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe {
+        try ruf("assistentOllamaPruefen")
+        return Ollamaangabe(adresse: adresse.trimmingCharacters(in: .whitespaces), hinweis: nil)
+    }
+
+    func assistentOllamaModelle(adresse: String) async throws -> [String] {
+        try ruf("assistentOllamaModelle")
+        return ollamaModels
+    }
+
+    func assistentSchluesselSetzen(schluessel: String) async throws {
+        try ruf("assistentSchluesselSetzen")
+        assistantKey = true
+    }
+
+    func assistentSchluesselLoeschen() async throws {
+        try ruf("assistentSchluesselLoeschen")
+        assistantKey = false
+    }
+
+    func assistentSchluesselVorhanden() async throws -> Bool {
+        try ruf("assistentSchluesselVorhanden")
+        return assistantKey
+    }
+
+    func assistentEinwilligung(kontoId: String) async throws -> Int64? {
+        try ruf("assistentEinwilligung")
+        return consents[kontoId]
+    }
+
+    func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64? {
+        try ruf("assistentEinwilligen:\(ja)")
+        consents[kontoId] = ja ? 1_766_400_000_000 : nil
+        return consents[kontoId]
+    }
+
+    func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String {
+        try ruf("assistentZusammenfassen")
+        if let summaryFailure { throw summaryFailure }
+        return summary
+    }
+
+    func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage {
+        try ruf("assistentLage")
+        return situation
+    }
+
+    func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
+        try ruf("assistentLageVergessen")
+        situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
     }
 }
 

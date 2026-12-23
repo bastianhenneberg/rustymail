@@ -2,8 +2,9 @@ import SwiftUI
 import WebKit
 @preconcurrency import RustyMailKern
 
-/// Ein Gespräch als Stapel, älteste Nachricht zuerst: Neues offen, Bekanntes
-/// eine Zeile. HTML steht sofort im Original da.
+/// Ein Gespräch als Stapel auf einer Zeitleiste (#11760), in der Reihenfolge
+/// aus den Einstellungen: Neues offen, Bekanntes eine Zeile. HTML steht sofort
+/// im Original da. Beim Öffnen rollt es zur ersten ungelesenen, sonst zur neuesten.
 struct GespraechBildschirm: View {
     @Environment(AppModell.self) private var app
     @Environment(\.openURL) private var oeffnen
@@ -15,11 +16,20 @@ struct GespraechBildschirm: View {
     @State private var bilder: Mailbilder
     @Environment(\.farben) private var farben
     @State private var sperre = Sperre.laedt
+    /// Where the view stands; set once when the conversation has arrived.
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var jumped = false
+    /// Where the conversation opened, as long as the reader has not scrolled
+    /// themselves: the original gets its height only after the first layout, and
+    /// the jump is repeated then, or the view would stay at the top.
+    @State private var jumpTarget: String?
+    @State private var summary: SummaryModel
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
         self.umgebung = umgebung
         self.betreff = betreff
         _bilder = State(initialValue: Mailbilder(quelle: umgebung.quelle))
+        _summary = State(initialValue: SummaryModel(quelle: umgebung.quelle, ordnerId: ordnerId, threadId: threadId))
         _modell = State(initialValue: GespraechModell(
             quelle: umgebung.quelle,
             ordnerId: ordnerId,
@@ -30,28 +40,55 @@ struct GespraechBildschirm: View {
     }
 
     var body: some View {
+        let entries = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(betreff.isEmpty ? "(ohne Betreff)" : betreff)
                     .font(.title3.bold())
                     .foregroundStyle(farben.text)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 4)
                     .accessibilityIdentifier("betreff")
-                ForEach(eintraege(modell.nachrichten, modell.stapel)) { eintrag in
-                    VStack(spacing: 0) {
-                        Divider().overlay(farben.linie ?? .clear)
-                        switch eintrag {
-                        case let .buendel(anzahl):
-                            Buendelzeile(anzahl: anzahl) { umklappen { $0.buendelOffen = true } }
-                        case let .zu(nachricht, bezug):
-                            Zugeklappt(nachricht: nachricht, bezug: bezug) { umklappen { $0.offen.umschalten(nachricht.id) } }
-                        case let .offen(nachricht, bezug):
-                            offen(nachricht, bezug: bezug)
+                SummaryCard(model: summary) { app.oeffnen(.assistant) }
+                    .id("summary")
+                ForEach(entries) { entry in
+                    let above = entry.id != entries.first?.id
+                    let below = entry.id != entries.last?.id
+                    switch entry {
+                    case let .day(ms):
+                        DayRow(ms: ms, above: above, below: below)
+                    case let .entry(.buendel(anzahl)):
+                        Buendelzeile(anzahl: anzahl, above: above, below: below) { umklappen { $0.buendelOffen = true } }
+                    case let .entry(.zu(nachricht, bezug)):
+                        Zugeklappt(nachricht: nachricht, bezug: bezug, above: above, below: below) {
+                            umklappen { $0.offen.umschalten(nachricht.id) }
                         }
+                    case let .entry(.offen(nachricht, bezug)):
+                        offen(nachricht, bezug: bezug, above: above, below: below)
                     }
                 }
             }
+            .scrollTargetLayout()
+        }
+        .scrollPosition($position, anchor: .top)
+        // Room under the last line, so the end of the mail stays readable above
+        // the floating buttons of the bottom bar.
+        .contentMargins(.bottom, 24, for: .scrollContent)
+        .onChange(of: modell.laedt) { _, laedt in
+            // Once: afterwards the reader decides where to stand.
+            let shown = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
+            guard !laedt, !jumped, let target = scrollTarget(modell.nachrichten, shown) else { return }
+            jumped = true
+            jumpTarget = target
+            position.scrollTo(id: target, anchor: .top)
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, _ in
+            guard let jumpTarget else { return }
+            position.scrollTo(id: jumpTarget, anchor: .top)
+        }
+        .onScrollPhaseChange { _, phase in
+            // From the first touch on, the reader decides where to stand.
+            if phase == .interacting { jumpTarget = nil }
         }
         .background(farben.grund ?? .clear)
         .overlay {
@@ -74,6 +111,15 @@ struct GespraechBildschirm: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if summary.available {
+                    Button("Zusammenfassen", systemImage: "sparkles") {
+                        jumpTarget = nil
+                        withAnimation { position.scrollTo(edge: .top) }
+                        Task { await summary.summarize() }
+                    }
+                    .disabled(summary.running || modell.nachrichten.isEmpty)
+                    .accessibilityIdentifier("zusammenfassen")
+                }
                 Button(modell.markiert ? "Markierung entfernen" : "Markieren", systemImage: modell.markiert ? "star.fill" : "star") {
                     Task { await modell.markieren() }
                 }
@@ -93,6 +139,12 @@ struct GespraechBildschirm: View {
                             Button(ziel.beschriftung) {
                                 Task { await modell.verschieben(nachOrdnerId: ziel.id) }
                             }
+                        }
+                    }
+                    // The core finds the spam folder, by role or by name.
+                    if let spam = folderForRole(folders: modell.ordner, role: .spam) {
+                        Button("Als Spam", systemImage: "xmark.bin") {
+                            Task { await modell.verschieben(nachOrdnerId: spam.id) }
                         }
                     }
                 }
@@ -123,6 +175,10 @@ struct GespraechBildschirm: View {
         }
         .task { await modell.laden() }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        // Again on every return, e.g. from the assistant's settings.
+        .task { await summary.load() }
+        // Which senders may load images at once; again when messages come in.
+        .task(id: modell.nachrichten.map(\.id)) { await bilder.refresh(modell.nachrichten.map(\.id)) }
         .onChange(of: app.schreiben) { _, neu in
             // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
             // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
@@ -140,7 +196,7 @@ struct GespraechBildschirm: View {
         }
     }
 
-    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?) -> some View {
+    private func offen(_ nachricht: NachrichtAnsicht, bezug: String?, above: Bool, below: Bool) -> some View {
         Nachrichtenkarte(
             nachricht: nachricht,
             bezug: bezug,
@@ -153,11 +209,16 @@ struct GespraechBildschirm: View {
             schreiben: { art in
                 app.schreiben = .vorlage(kontoId: modell.kontoId, art: art, bezugNachrichtId: nachricht.id)
             },
-            verweis: { verweis = $0 }
+            verweis: { verweis = $0 },
+            above: above,
+            below: below,
+            font: umgebung.reading.font,
+            quelle: umgebung.quelle
         )
     }
 
     private func umklappen(_ schritt: @escaping (inout Stapel) -> Void) {
+        jumpTarget = nil
         Task { await modell.umklappen(schritt) }
     }
 }

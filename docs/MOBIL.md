@@ -183,6 +183,9 @@ apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; 
                                         # docs/nachzug_testpost.py laufen lassen
 apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
                                         # docs/sortierung_testpost.py laufen lassen
+apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilder, Anhänge,
+                                        # Auswahl, Mailschrift, Assistent (schickt nichts);
+                                        # vorher docs/parity_testpost.py
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail
@@ -250,6 +253,32 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   (`Listenabschluss`) mit `.task(id:)` über Länge, Marke und Stand: Nur beim
   Erscheinen zu fragen genügt nicht, weil sie beim schnellen Wischen in Sicht
   bleiben kann, während eine Seite kommt.
+- Das offene Gespräch ist seit #11776 eine Zeitleiste wie auf dem Desktop
+  (`Timeline.swift`, `TimelineRail.swift`): Tageszeilen, eine Linie durch die
+  Kreise, eigene Nachrichten leicht getönt. Es öffnet an der ersten
+  ungelesenen (sonst der neuesten) über `ScrollPosition`, einmal je Öffnen.
+  „Älteste zuerst“/„Neueste zuerst“ und die Mailschrift gelten je Gerät und
+  liegen als Dateien neben `darstellung` (`conversation_order`, `mailschrift`,
+  `ReadingPreferences`). Den Kreis je Nachricht liefert `sender_avatar`, den
+  Spam-Ordner für „Als Spam“ `folder_for_role` — in Swift nachgebaut wird
+  beides nicht.
+- Der Assistent (`Assistent/`): Einstellungen → Assistent wählt die Quelle
+  (Aus, Claude mit API-Schlüssel, Ollama unter einer Adresse im Netz; Claude
+  per Abo gibt es nur am Rechner) und je Konto die Einwilligung mit dem Satz,
+  wohin der Mailtext geht. Der Schlüssel geht in den Tresor des Kerns, also
+  den Schlüsselbund, und kommt nicht zurück. Im Gespräch fasst
+  „Zusammenfassen“ nur auf Knopfdruck zusammen; die Karte heisst „Vorschlag …
+  · bitte prüfen“ und lebt nur im Arbeitsspeicher des Kerns. Die
+  Einstellungsaufrufe des Kerns sind synchron (SQLite, Schlüsselbund):
+  `HintergrundKern` legt auch sie mit `@concurrent` vom Hauptthread.
+- Bilder: „Immer von … laden“ merkt den Absender im Kern
+  (`bilderfreigabe_setzen`); Einstellungen → „Bilder automatisch laden“ nimmt
+  die Freigabe zurück. Anhänge öffnet Quick Look, „Teilen“ holt die Datei
+  erst beim Antippen; die Kopie liegt mit `completeFileProtection` im
+  temporären Ordner. Beim Schreiben hängt die Büroklammer Dateien an den
+  Entwurf (`entwurf_anhaengen`).
+- „Auswählen“ in der Liste wählt mehrere Gespräche für Archivieren,
+  Verschieben, Löschen, Schlummern, gelesen und markieren (`SelectionBar`).
 - Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
   (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
   `Color.accentColor` direkt — die folgen dem Farbschema nicht.
@@ -268,8 +297,8 @@ der Plattform-Prüfer über das Security-Framework und meldet
 `errSecNotTrusted`.
 
 **Nicht in dieser Runde:** Benachrichtigungen (siehe unten), Anmeldung über
-Google/Microsoft (der Knopf zeigt, was der Kern sagt), HTML-Signaturen
-(#11448; die Klartext-Signatur ist angebunden), Anhänge öffnen.
+Google/Microsoft (der Knopf zeigt, was der Kern sagt). Nur auf dem Desktop
+bleiben Tastenkürzel und Ziehen und Ablegen.
 
 ## Was die Oberflächen selbst mitbringen müssen
 

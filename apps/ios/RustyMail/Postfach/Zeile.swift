@@ -24,11 +24,7 @@ struct Zeile: View {
                     Text(beteiligteLesbar(zeile, entwurf: entwurf))
                         .font(.subheadline.weight(zeile.ungelesen ? .bold : .regular))
                         .lineLimit(1)
-                    if zeile.anzahl > 1 {
-                        Text("\(zeile.anzahl)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    if zeile.anzahl > 1 { MessageCount(count: zeile.anzahl) }
                     Spacer(minLength: 4)
                     if zeile.hatAnhang {
                         Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
@@ -76,4 +72,27 @@ func beteiligteLesbar(_ zeile: ThreadZeile, entwurf: Bool) -> String {
     let namen = zeile.beteiligte.joined(separator: ", ")
     if !namen.isEmpty { return namen }
     return entwurf ? "Entwurf" : "(unbekannt)"
+}
+
+/// How many messages a conversation holds, own replies from “Gesendet”
+/// included (the core counts them, `gespraech_anzahl`). A small box like on
+/// the desktop, so it reads as a count and not as part of the name. One
+/// message shows no number.
+struct MessageCount: View {
+    let count: UInt32
+    @Environment(\.farben) private var farben
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption.weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(farben.text)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 20)
+            .background(farben.flaeche, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(farben.linie ?? Color(uiColor: .separator)))
+            .fixedSize()
+            .accessibilityLabel("\(count) Nachrichten")
+            .accessibilityIdentifier("anzahl")
+    }
 }

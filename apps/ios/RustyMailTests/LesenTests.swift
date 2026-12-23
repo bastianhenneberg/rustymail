@@ -248,3 +248,57 @@ struct OffenesGespraechTests {
         #expect(modell.nachrichten.allSatisfy { !$0.ungelesen })
     }
 }
+
+/// Approved senders (#11657): the core decides per message, the app follows.
+@MainActor
+@Suite("Image approvals")
+struct ImageApprovalTests {
+    let attrappe = Attrappe()
+
+    @Test func anApprovedAndConfirmedSenderLoadsAtOnce() async {
+        await attrappe.aendern {
+            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
+            $0.imageStates["n2"] = Bilderstand(nachrichtId: "n2", absender: "fake@x.example", freigabe: .nichtBestaetigt)
+        }
+        let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
+        await bilder.refresh(["n1", "n2", "n3"])
+        #expect(bilder.allowed("n1"))
+        // Not confirmed by the mail server: blocked, though the address is approved.
+        #expect(!bilder.allowed("n2"))
+        #expect(!bilder.allowed("n3"))
+        _ = await bilder.holen("n2", .fremd(adresse: "https://x.example/a.png"))
+        #expect(await !attrappe.aufrufe.contains("fremdesBild"))
+    }
+
+    @Test func approvingAsksTheCoreAgain() async throws {
+        await attrappe.aendern {
+            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .keine)
+        }
+        let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
+        await bilder.refresh(["n1"])
+        #expect(!bilder.allowed("n1"))
+        await attrappe.aendern {
+            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
+        }
+        try await bilder.approve("shop@x.example")
+        #expect(await attrappe.imageApprovals == ["shop@x.example"])
+        #expect(bilder.allowed("n1"))
+    }
+
+    /// Revoking keeps what is open loaded; only the next mail asks again.
+    @Test func revokingKeepsTheOpenMail() async throws {
+        await attrappe.aendern {
+            $0.imageApprovals = ["shop@x.example"]
+            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .sofort)
+        }
+        let bilder = Mailbilder(quelle: FesteQuelle(attrappe: attrappe))
+        await bilder.refresh(["n1"])
+        await attrappe.aendern {
+            $0.imageStates["n1"] = Bilderstand(nachrichtId: "n1", absender: "shop@x.example", freigabe: .keine)
+        }
+        try await bilder.revoke("shop@x.example")
+        #expect(await attrappe.imageApprovals.isEmpty)
+        #expect(bilder.allowed("n1"))
+        #expect(bilder.states["n1"]?.freigabe == .keine)
+    }
+}

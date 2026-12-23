@@ -86,6 +86,7 @@ private struct Trefferzeile: View {
                     Text(beteiligteLesbar(treffer.zeile, entwurf: false))
                         .font(.subheadline.weight(treffer.zeile.ungelesen ? .bold : .regular))
                         .lineLimit(1)
+                    if treffer.zeile.anzahl > 1 { MessageCount(count: treffer.zeile.anzahl) }
                     Spacer()
                     Text(kurzeZeit(treffer.zeile.letzteNachrichtAm))
                         .font(.caption)

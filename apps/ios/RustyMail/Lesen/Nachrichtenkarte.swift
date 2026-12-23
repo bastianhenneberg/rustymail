@@ -18,26 +18,44 @@ struct Nachrichtenkarte: View {
     let sperre: Sperre
     let schreiben: (Schreibart) -> Void
     let verweis: (URL) -> Void
+    /// The timeline line comes from above / goes on below.
+    let above: Bool
+    let below: Bool
+    /// The mail font from the settings, for mails that name none.
+    let font: GenericFamily
+    /// For attachments, fetched only when opened or shared.
+    let quelle: any KernQuelle
     @State private var schlicht = false
     @Environment(\.farben) private var farben
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                if let zuklappen {
-                    Button(action: zuklappen) {
+            HStack(alignment: .top, spacing: 12) {
+                TimelineCircle(message: nachricht)
+                HStack(alignment: .top, spacing: 8) {
+                    if let zuklappen {
+                        Button(action: zuklappen) {
+                            Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Klappt die Nachricht zu")
+                        .accessibilityIdentifier("zuklappen")
+                    } else {
                         Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Klappt die Nachricht zu")
-                    .accessibilityIdentifier("zuklappen")
-                } else {
-                    Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                    menue
                 }
-                menue
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.trailing, 16)
+            .padding(.vertical, TimelineMetrics.top)
+            let attachments = nachricht.anhaenge.filter { !$0.inline }
+            if !attachments.isEmpty {
+                // Outside the header: it is a button that folds the message.
+                AttachmentList(attachments: attachments, quelle: quelle)
+                    .padding(.leading, TimelineMetrics.content)
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 8)
+            }
             Faltleiste(nachricht: nachricht, stapel: stapel, umklappen: umklappen)
             if let html {
                 switch sperre {
@@ -45,7 +63,7 @@ struct Nachrichtenkarte: View {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 case let .da(regeln) where !schlicht:
                     Originalblatt(
-                        html: html, nachrichtId: nachricht.id, bilder: bilder, regeln: regeln,
+                        html: html, nachrichtId: nachricht.id, bilder: bilder, regeln: regeln, font: font,
                         versagt: { schlicht = true }, verweis: verweis
                     )
                 case .da, .fehlt:
@@ -55,6 +73,8 @@ struct Nachrichtenkarte: View {
                 text
             }
         }
+        .timelineRail(above: above, below: below)
+        .background(nachricht.vonMir ? farben.ownMessage : .clear)
     }
 
     private var html: String? {
@@ -64,9 +84,12 @@ struct Nachrichtenkarte: View {
 
     private var text: some View {
         Koerperansicht(koerper: koerper)
+            .fontDesign(font == .serif ? .serif : .default)
             .schemaschrift(farben)
             .tint(farben.verweis)
-            .padding(.horizontal, 16)
+            // Right of the line, like the header.
+            .padding(.leading, TimelineMetrics.content)
+            .padding(.trailing, 16)
             .padding(.top, 8)
             .padding(.bottom, 16)
     }
@@ -110,17 +133,10 @@ private struct Nachrichtenkopf: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            Text(langeZeit(nachricht.gesendetAm))
+            // The date stands in the day row above.
+            Text(timeOfDay(nachricht.gesendetAm))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ForEach(nachricht.anhaenge.filter { !$0.inline }, id: \.id) { anhang in
-                Label(
-                    "\(anhang.dateiname) · \(ByteCountFormatter.string(fromByteCount: Int64(anhang.groesse), countStyle: .file))",
-                    systemImage: "paperclip"
-                )
-                .font(.footnote)
-                .padding(.top, 4)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .schemaschrift(farben)
@@ -132,53 +148,68 @@ private struct Nachrichtenkopf: View {
 struct Zugeklappt: View {
     let nachricht: NachrichtAnsicht
     let bezug: String?
+    let above: Bool
+    let below: Bool
     let aufklappen: () -> Void
     @Environment(\.farben) private var farben
 
     var body: some View {
         Button(action: aufklappen) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    if nachricht.ungelesen {
-                        Circle().fill(farben.ungelesen).frame(width: 8, height: 8)
-                            .accessibilityLabel("ungelesen")
-                    }
-                    Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.ungelesen ? .bold : .regular))
-                    Spacer(minLength: 0)
-                    Text(kurzeZeit(nachricht.gesendetAm))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let bezug { Bezugszeile(text: bezug) }
-                Text(vorschau(nachricht.koerper))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            HStack(alignment: .top, spacing: 12) {
+                TimelineCircle(message: nachricht)
+                closedText
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.trailing, 16)
+            .padding(.vertical, TimelineMetrics.top)
             .frame(maxWidth: .infinity, alignment: .leading)
             .schemaschrift(farben)
             .contentShape(Rectangle())
+            .timelineRail(above: above, below: below)
+            .background(nachricht.vonMir ? farben.ownMessage : .clear)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Klappt die Nachricht auf")
         .accessibilityIdentifier("zugeklappt")
     }
+
+    private var closedText: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                if nachricht.ungelesen {
+                    Circle().fill(farben.ungelesen).frame(width: 8, height: 8)
+                        .accessibilityLabel("ungelesen")
+                }
+                Absendername(nachricht: nachricht, schrift: .subheadline.weight(nachricht.ungelesen ? .bold : .regular))
+                Spacer(minLength: 0)
+                Text(timeOfDay(nachricht.gesendetAm))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let bezug { Bezugszeile(text: bezug) }
+            Text(vorschau(nachricht.koerper))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
 }
 
-/// „3 weitere Nachrichten“: ältere gelesene. Antippen löst das Bündel für dieses Gespräch auf.
+/// „3 ältere Nachrichten“: ältere gelesene. Antippen löst das Bündel für dieses Gespräch auf.
 struct Buendelzeile: View {
     let anzahl: Int
+    let above: Bool
+    let below: Bool
     let oeffnen: () -> Void
 
     var body: some View {
         Button(action: oeffnen) {
-            Label("\(anzahl) weitere Nachrichten", systemImage: "chevron.down")
+            Label("\(anzahl) ältere Nachrichten", systemImage: "chevron.up.chevron.down")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.leading, TimelineMetrics.content)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
+                .timelineRail(above: above, below: below, anchor: nil)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("buendel")

@@ -9,6 +9,8 @@ struct Originalblatt: View {
     let nachrichtId: String
     let bilder: Mailbilder
     let regeln: WKContentRuleList
+    /// For mails that name no font.
+    let font: GenericFamily
     /// Der Zeichenprozess stirbt an dieser Mail immer wieder.
     let versagt: () -> Void
     let verweis: (URL) -> Void
@@ -22,16 +24,13 @@ struct Originalblatt: View {
     private static let versuche = 3
 
     private var kennung: Blattkennung {
-        Blattkennung(html: html, fremdeErlaubt: bilder.erlaubt.contains(nachrichtId), breite: breite, versuch: abstuerze)
+        Blattkennung(html: html, fremdeErlaubt: bilder.allowed(nachrichtId), breite: breite, versuch: abstuerze, font: font)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if hatFremdes, !bilder.erlaubt.contains(nachrichtId) {
-                Hinweiszeile(
-                    text: "Bilder gesperrt: Sie verraten dem Absender, wann du liest.",
-                    knopf: "Bilder laden", kennung: "bilderLaden"
-                ) { bilder.erlauben(nachrichtId) }
+            if hatFremdes {
+                ImageBar(messageId: nachrichtId, bilder: bilder)
             }
             if breite > 0 {
                 let blatt = kennung

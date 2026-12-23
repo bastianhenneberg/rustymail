@@ -297,6 +297,13 @@ final class PostfachModell {
         }
     }
 
+    /// The account's spam folder, which the core finds by role or name
+    /// (`folder_for_role`); `nil` there and when the list already shows it.
+    var spamFolder: OrdnerAnsicht? {
+        guard let spam = folderForRole(folders: ordner, role: .spam), spam.id != ordnerId else { return nil }
+        return spam
+    }
+
     func verschieben(_ threadIds: [String], nachOrdnerId: String) async {
         let name = ordner.first { $0.id == nachOrdnerId }?.beschriftung ?? "anderswo"
         await umziehen(threadIds) { kern, ordnerId in
@@ -311,6 +318,52 @@ final class PostfachModell {
         let wann = wannLesbar(bis: Date(millisekunden: bis), jetzt: .now)
         await umziehen(threadIds) { kern, ordnerId in
             quittung(try await kern.schlummern(ordnerId: ordnerId, threadIds: threadIds, bis: bis), "schlummern bis \(wann)")
+        }
+    }
+
+    // MARK: Flags and replies from the list (#11776)
+
+    /// Read or unread, for one conversation or a selection. The rows change
+    /// at once; the core and the server follow.
+    func markRead(_ threadIds: [String], read: Bool) async {
+        guard let ordnerId, !threadIds.isEmpty else { return }
+        change(threadIds) { $0.ungelesen = !read }
+        await versuchen {
+            let kern = try await quelle.kern()
+            for threadId in threadIds {
+                try await kern.gelesenSetzen(ordnerId: ordnerId, threadId: threadId, gelesen: read)
+            }
+            try await zaehlen()
+        }
+    }
+
+    func flag(_ threadIds: [String], flagged: Bool) async {
+        guard let ordnerId, !threadIds.isEmpty else { return }
+        change(threadIds) { $0.markiert = flagged }
+        await versuchen {
+            let kern = try await quelle.kern()
+            for threadId in threadIds {
+                try await kern.markieren(ordnerId: ordnerId, threadId: threadId, markiert: flagged)
+            }
+        }
+    }
+
+    /// What a reply from the list refers to: the newest message of the
+    /// conversation, as on the desktop. `nil` if it cannot be read.
+    func replyTarget(_ threadId: String) async -> String? {
+        guard let ordnerId else { return nil }
+        do {
+            return try await quelle.kern().gespraech(ordnerId: ordnerId, threadId: threadId).last?.id
+        } catch {
+            meldung = alsMeldung(error)
+            return nil
+        }
+    }
+
+    private func change(_ threadIds: [String], _ edit: (inout ThreadZeile) -> Void) {
+        let chosen = Set(threadIds)
+        for position in zeilen.indices where chosen.contains(zeilen[position].threadId) {
+            edit(&zeilen[position])
         }
     }
 
@@ -474,6 +527,37 @@ func sortiert(_ ordner: [OrdnerAnsicht]) -> [OrdnerAnsicht] {
         if a != b { return a < b }
         return links.beschriftung.lowercased() < rechts.beschriftung.lowercased()
     }
+}
+
+/// The folders as a tree (#11775), as the desktop draws them: a subfolder
+/// directly below its parent, one level further in. The parent comes from the
+/// core (`parent_id`); nothing is guessed from names. `sorted` gives the order
+/// among siblings. A folder whose parent is not listed stays on level 0, and
+/// folders in a cycle (no server should send one) come last on level 0.
+func folderTree(_ sorted: [OrdnerAnsicht]) -> [(folder: OrdnerAnsicht, level: Int)] {
+    let position = Dictionary(sorted.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+    var children = Array(repeating: [Int](), count: sorted.count)
+    var roots: [Int] = []
+    for (index, folder) in sorted.enumerated() {
+        if let parent = folder.parentId.flatMap({ position[$0] }), parent != index {
+            children[parent].append(index)
+        } else {
+            roots.append(index)
+        }
+    }
+    var shown: [(folder: OrdnerAnsicht, level: Int)] = []
+    var seen = Array(repeating: false, count: sorted.count)
+    var stack = roots.reversed().map { ($0, 0) }
+    while let (index, level) = stack.popLast() {
+        guard !seen[index] else { continue }
+        seen[index] = true
+        shown.append((sorted[index], level))
+        stack.append(contentsOf: children[index].reversed().map { ($0, level + 1) })
+    }
+    for index in sorted.indices where !seen[index] {
+        shown.append((sorted[index], 0))
+    }
+    return shown
 }
 
 extension Date {
