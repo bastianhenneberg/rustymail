@@ -26,11 +26,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import de.rustymail.app.ui.kurzeZeit
-import de.rustymail.app.ui.langeZeit
+import de.rustymail.app.ui.clockTime
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Adresse
 import de.rustymail.kern.Koerper
@@ -46,18 +46,18 @@ import de.rustymail.kern.NachrichtAnsicht
 internal fun Nachricht(
     eintrag: Eintrag.Offen,
     zustand: GespraechZustand,
-    umklappen: ((Stapel) -> Stapel) -> Unit,
-    bilder: Bilderquelle,
-    verweis: (String) -> Unit,
+    tools: MessageTools,
+    place: RailPlace,
 ) {
+    val (umklappen, bilder, verweis) = tools
     val nachricht = eintrag.nachricht
     var schlicht by rememberSaveable { mutableStateOf(false) }
     val koerper = sichtbar(nachricht, zustand)
     val html = (koerper as? Koerper.Html)?.html?.takeIf { it.isNotBlank() }
     // Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
     val zuklappen = { umklappen { it.nachrichtUmklappen(nachricht.id) } }.takeIf { zustand.nachrichten.size > 1 }
-    Column(Modifier.fillMaxWidth()) {
-        Nachrichtenkopf(eintrag, zuklappen) {
+    Column(Modifier.fillMaxWidth().background(ownBackground(nachricht))) {
+        Nachrichtenkopf(eintrag, zuklappen, place) {
             if (html != null) {
                 TextButton(onClick = { schlicht = !schlicht }) {
                     Text(if (schlicht) "Originalansicht" else "Schlichte Ansicht")
@@ -88,13 +88,34 @@ internal fun Nachricht(
 private fun Nachrichtenkopf(
     eintrag: Eintrag.Offen,
     zuklappen: (() -> Unit)?,
+    place: RailPlace,
+    umschalter: @Composable () -> Unit,
+) {
+    val nachricht = eintrag.nachricht
+    val antippbar =
+        zuklappen?.let { Modifier.clickable(onClickLabel = "Zuklappen", onClick = it) } ?: Modifier
+    // The body below covers the line: it runs through the header only.
+    Row(
+        antippbar
+            .fillMaxWidth()
+            .rail(railColor(), place.first, place.last, CARD_MIDDLE)
+            .padding(start = 16.dp, end = 4.dp, top = CARD_TOP, bottom = 8.dp),
+    ) {
+        Verlaufskreis(nachricht, place.avatar)
+        Column(Modifier.padding(start = CONTENT_START - 16.dp - AVATAR).weight(1f)) {
+            Kopfzeilen(eintrag, umschalter)
+        }
+    }
+}
+
+@Composable
+private fun Kopfzeilen(
+    eintrag: Eintrag.Offen,
     umschalter: @Composable () -> Unit,
 ) {
     val nachricht = eintrag.nachricht
     val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
-    val antippbar =
-        zuklappen?.let { Modifier.clickable(onClickLabel = "Zuklappen", onClick = it) } ?: Modifier
-    Column(antippbar.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 8.dp)) {
+    Column {
         Absender(nachricht, Modifier.padding(end = 12.dp)) {
             Text(
                 name(nachricht.von),
@@ -117,7 +138,7 @@ private fun Nachrichtenkopf(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                langeZeit(nachricht.gesendetAm),
+                clockTime(nachricht.gesendetAm),
                 style = MaterialTheme.typography.bodySmall,
                 color = gedaempft,
                 modifier = Modifier.weight(1f),
@@ -139,23 +160,41 @@ private fun Nachrichtenkopf(
 internal fun Zugeklappt(
     nachricht: NachrichtAnsicht,
     bezug: String?,
+    place: RailPlace,
     aufklappen: () -> Unit,
 ) {
     val gewicht = if (nachricht.ungelesen) FontWeight.Bold else FontWeight.Normal
     val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
+            .background(ownBackground(nachricht))
             .clickable(onClickLabel = "Aufklappen", onClick = aufklappen)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .rail(railColor(), place.first, place.last, CARD_MIDDLE)
+            .padding(start = 16.dp, end = 16.dp, top = CARD_TOP, bottom = 12.dp),
     ) {
+        Verlaufskreis(nachricht, place.avatar)
+        Column(Modifier.padding(start = CONTENT_START - 16.dp - AVATAR).weight(1f)) {
+            ZugeklapptText(nachricht, bezug, gewicht, gedaempft)
+        }
+    }
+}
+
+@Composable
+private fun ZugeklapptText(
+    nachricht: NachrichtAnsicht,
+    bezug: String?,
+    gewicht: FontWeight,
+    gedaempft: Color,
+) {
+    Column {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (nachricht.ungelesen) Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
             Absender(nachricht, Modifier.weight(1f)) {
                 Text(name(nachricht.von), fontWeight = gewicht, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                kurzeZeit(nachricht.gesendetAm),
+                clockTime(nachricht.gesendetAm),
                 style = MaterialTheme.typography.labelMedium,
                 color = gedaempft,
             )
@@ -176,15 +215,17 @@ internal fun Zugeklappt(
 @Composable
 internal fun Buendelzeile(
     anzahl: Int,
+    place: RailPlace,
     oeffnen: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClickLabel = "Alle zeigen", onClick = oeffnen)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            .heightIn(min = BUNDLE_ROW)
+            .rail(railColor(), place.first, place.last, BUNDLE_ROW / 2)
+            .padding(start = CONTENT_START, end = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant

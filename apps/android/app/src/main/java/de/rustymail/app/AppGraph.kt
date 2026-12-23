@@ -23,6 +23,7 @@ import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
 import de.rustymail.app.kern.Postmelder
 import de.rustymail.app.kern.Quittungen
+import de.rustymail.app.kern.ReadingOrderChoice
 import de.rustymail.app.kern.RustKern
 import de.rustymail.app.kern.RustLauscher
 import de.rustymail.app.kern.SystemAnzeige
@@ -79,6 +80,9 @@ class AppGraph(
 
     /** Standard oder Bienenstock, daneben in einer eigenen Datei. */
     val farbwahl = Farbwahl(File(kontext.filesDir, "farbschema"))
+
+    /** Oldest or newest first in a conversation, for this device. */
+    val readingOrder = ReadingOrderChoice(File(kontext.filesDir, "reading_order"))
 
     /** Rückgängig für Bildschirme, die nach dem Umzug zugehen. */
     val quittungen = Quittungen()

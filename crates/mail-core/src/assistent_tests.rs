@@ -1189,3 +1189,18 @@ fn testbau_suche_nimmt_nie_den_wechsler() {
     // Ohne Suchpfad und ohne ausdrücklichen Pfad: nichts, wie bisher.
     assert_eq!(testbau_suchen(None, None, None), None);
 }
+
+/// The exported text is the core's sentence, with the fields filled in.
+#[test]
+fn assistant_error_text_is_the_core_sentence() {
+    assert_eq!(
+        assistant_error_text(Assistentfehler::OllamaNichtErreichbar {
+            adresse: "http://100.97.10.160:11434".into()
+        }),
+        "Ollama läuft nicht unter http://100.97.10.160:11434."
+    );
+    assert_eq!(
+        assistant_error_text(Assistentfehler::KeinSchluessel),
+        "Für Anthropic ist kein API-Schlüssel hinterlegt."
+    );
+}

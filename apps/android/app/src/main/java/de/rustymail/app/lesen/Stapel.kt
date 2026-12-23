@@ -2,6 +2,9 @@ package de.rustymail.app.lesen
 
 import de.rustymail.kern.Koerper
 import de.rustymail.kern.NachrichtAnsicht
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Was in einem Gespräch offen steht. Ein Gespräch ist ein Stapel: Neues ist
@@ -64,25 +67,48 @@ internal sealed interface Eintrag {
     ) : Eintrag {
         override val kennung get() = "buendel"
     }
+
+    /** A new day begins; [at] is the time of its first message. */
+    data class Day(
+        val date: LocalDate,
+        val at: Long,
+    ) : Eintrag {
+        override val kennung get() = "day-$date"
+    }
 }
 
+/**
+ * The conversation as a timeline, oldest first: a [Eintrag.Day] wherever the
+ * date changes, then the messages. A bundle stands at its first message and
+ * has no day of its own: after it, a day row appears whenever the next message
+ * is on another day than the last row shown. (The desktop compares with the
+ * bundle's last day instead; on the emulator that put a Monday reply under
+ * „Sonntag“.)
+ */
 internal fun eintraege(
     nachrichten: List<NachrichtAnsicht>,
     stapel: Stapel,
+    zone: ZoneId = ZoneId.systemDefault(),
 ): List<Eintrag> {
     val gebuendelt = if (stapel.buendelOffen) null else buendel(nachrichten.map { it.id in stapel.offen })
-    return nachrichten.mapIndexedNotNull { stelle, nachricht ->
-        when {
-            // Das Bündel steht an der Stelle seiner ersten Nachricht.
-            gebuendelt != null && stelle == gebuendelt.first -> Eintrag.Buendel(gebuendelt.count())
-
-            gebuendelt != null && stelle in gebuendelt -> null
-
-            nachricht.id in stapel.offen -> Eintrag.Offen(nachricht, bezug(nachrichten, stelle))
-
-            else -> Eintrag.Zu(nachricht, bezug(nachrichten, stelle))
+    val entries = mutableListOf<Eintrag>()
+    var lastDay: LocalDate? = null
+    nachrichten.forEachIndexed { stelle, nachricht ->
+        val day = Instant.ofEpochMilli(nachricht.gesendetAm).atZone(zone).toLocalDate()
+        if (gebuendelt != null && stelle in gebuendelt) {
+            if (stelle == gebuendelt.first) entries += Eintrag.Buendel(gebuendelt.count())
+            return@forEachIndexed
         }
+        if (day != lastDay) entries += Eintrag.Day(day, nachricht.gesendetAm)
+        lastDay = day
+        entries +=
+            if (nachricht.id in stapel.offen) {
+                Eintrag.Offen(nachricht, bezug(nachrichten, stelle))
+            } else {
+                Eintrag.Zu(nachricht, bezug(nachrichten, stelle))
+            }
     }
+    return entries
 }
 
 /**

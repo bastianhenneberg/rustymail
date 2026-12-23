@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -20,7 +21,6 @@ import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,8 +59,10 @@ fun GespraechScreen(
     zustand: GespraechZustand,
     aktionen: GespraechAktionen,
     bilder: Bilderquelle,
+    look: ReadingLook = ReadingLook(),
 ) {
     val leiste = remember { SnackbarHostState() }
+    val liste = rememberLazyListState()
     var verweis: String? by remember { mutableStateOf(null) }
     zustand.meldung?.let { meldung ->
         LaunchedEffect(meldung) {
@@ -74,23 +76,42 @@ fun GespraechScreen(
         snackbarHost = { Meldungsleiste(leiste) },
     ) { innen ->
         if (zustand.laedt) LinearProgressIndicator(Modifier.padding(innen).fillMaxWidth())
-        LazyColumn(Modifier.padding(innen).fillMaxSize()) {
+        val entries = inOrder(eintraege(zustand.nachrichten, zustand.stapel), look.newestFirst)
+        // Once, when the messages are there: to the first unread, otherwise the newest (+1: the subject).
+        val target = scrollTarget(entries)
+        LaunchedEffect(target != null) { target?.let { liste.scrollToItem(it + 1) } }
+        LazyColumn(Modifier.padding(innen).fillMaxSize(), state = liste) {
             item(key = "betreff") { Betreff(betreff) }
-            itemsIndexed(eintraege(zustand.nachrichten, zustand.stapel), key = { _, es -> es.kennung }) { stelle, es ->
-                if (stelle > 0) HorizontalDivider()
+            itemsIndexed(entries, key = { _, es -> es.kennung }) { stelle, es ->
+                val place = { nachricht: NachrichtAnsicht? ->
+                    RailPlace(
+                        first = stelle == 0,
+                        last = stelle == entries.lastIndex,
+                        avatar = nachricht?.let { look.avatar(it.von) },
+                    )
+                }
                 when (es) {
+                    is Eintrag.Day -> {
+                        DayRow(es, first = stelle == 0, last = stelle == entries.lastIndex)
+                    }
+
                     is Eintrag.Buendel -> {
-                        Buendelzeile(es.anzahl) { aktionen.umklappen(Stapel::buendelOeffnen) }
+                        Buendelzeile(es.anzahl, place(null)) { aktionen.umklappen(Stapel::buendelOeffnen) }
                     }
 
                     is Eintrag.Zu -> {
-                        Zugeklappt(es.nachricht, es.bezug) {
+                        Zugeklappt(es.nachricht, es.bezug, place(es.nachricht)) {
                             aktionen.umklappen { it.nachrichtUmklappen(es.nachricht.id) }
                         }
                     }
 
                     is Eintrag.Offen -> {
-                        Nachricht(es, zustand, aktionen::umklappen, bilder) { verweis = it }
+                        Nachricht(
+                            es,
+                            zustand,
+                            MessageTools(aktionen::umklappen, bilder) { verweis = it },
+                            place(es.nachricht),
+                        )
                     }
                 }
             }

@@ -38,3 +38,9 @@ fun zitatZeit(
     ms: Long,
     zone: ZoneId = ZoneId.systemDefault(),
 ): String = ZITAT.format(Instant.ofEpochMilli(ms).atZone(zone))
+
+/** In the conversation, under a day row: only the time, „14:03“. */
+fun clockTime(
+    ms: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String = UHRZEIT.format(Instant.ofEpochMilli(ms).atZone(zone))
