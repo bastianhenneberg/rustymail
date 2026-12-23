@@ -184,21 +184,28 @@ struct Finding {
 /// Finds user text in one source file. `name` decides the language.
 fn scan(name: &str, source: &str) -> Vec<Finding> {
     let rust = name.ends_with(".rs");
-    // Rust: everything from a top-level test module on is test code.
-    let source = if rust {
-        match source.find("\n#[cfg(test)]\nmod ") {
-            Some(at) => &source[..at],
-            None => source,
-        }
-    } else {
-        source
-    };
     let mut findings = Vec::new();
     let mut in_block_comment = false;
     let mut in_log = false;
     let mut in_kept_block = false;
+    // Rust: a top-level test module is test code, up to its closing brace
+    // in the first column. Code may follow it (mail-proto's imap.rs has
+    // 500 lines after its tests).
+    let mut after_cfg_test = false;
+    let mut in_test_module = false;
     for (number, line) in source.lines().enumerate() {
         let trimmed = line.trim_start();
+        if rust {
+            if in_test_module {
+                in_test_module = line != "}";
+                continue;
+            }
+            if after_cfg_test && line.starts_with("mod ") && line.ends_with('{') {
+                in_test_module = true;
+                continue;
+            }
+            after_cfg_test = line == "#[cfg(test)]";
+        }
         if line.contains("i18n: keep-start") {
             in_kept_block = true;
             continue;
@@ -412,6 +419,25 @@ mod tests {
         scan("after.rs", &after.replace("#[cfg(test)]", "#[cfg(nope)]")).len(),
         2
     );
+}
+
+#[test]
+fn code_after_a_test_module_is_still_read() {
+    let rust = "\
+fn f() {}
+
+#[cfg(test)]
+mod tests {
+    fn t() { assert_eq!(x, \"Für dich\"); }
+}
+
+fn g() {
+    fail(\"der Server antwortet nicht\");
+}
+";
+    let found = scan("middle.rs", rust);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].line, 9);
 }
 
 #[test]
