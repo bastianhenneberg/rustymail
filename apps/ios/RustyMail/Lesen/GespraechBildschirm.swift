@@ -19,6 +19,10 @@ struct GespraechBildschirm: View {
     /// Where the view stands; set once when the conversation has arrived.
     @State private var position = ScrollPosition(idType: String.self)
     @State private var jumped = false
+    /// Where the conversation opened, as long as the reader has not scrolled
+    /// themselves: the original gets its height only after the first layout, and
+    /// the jump is repeated then, or the view would stay at the top.
+    @State private var jumpTarget: String?
     @State private var summary: SummaryModel
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
@@ -75,7 +79,16 @@ struct GespraechBildschirm: View {
             let shown = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
             guard !laedt, !jumped, let target = scrollTarget(modell.nachrichten, shown) else { return }
             jumped = true
+            jumpTarget = target
             position.scrollTo(id: target, anchor: .top)
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentSize.height }) { _, _ in
+            guard let jumpTarget else { return }
+            position.scrollTo(id: jumpTarget, anchor: .top)
+        }
+        .onScrollPhaseChange { _, phase in
+            // From the first touch on, the reader decides where to stand.
+            if phase == .interacting { jumpTarget = nil }
         }
         .background(farben.grund ?? .clear)
         .overlay {
@@ -100,6 +113,7 @@ struct GespraechBildschirm: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if summary.available {
                     Button("Zusammenfassen", systemImage: "sparkles") {
+                        jumpTarget = nil
                         withAnimation { position.scrollTo(edge: .top) }
                         Task { await summary.summarize() }
                     }
@@ -204,6 +218,7 @@ struct GespraechBildschirm: View {
     }
 
     private func umklappen(_ schritt: @escaping (inout Stapel) -> Void) {
+        jumpTarget = nil
         Task { await modell.umklappen(schritt) }
     }
 }

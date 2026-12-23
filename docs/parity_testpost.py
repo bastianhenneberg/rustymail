@@ -5,8 +5,10 @@
 
 Dieselbe Post wie `nachzug_testpost.py` (das Gespräch über mehrere Tage mit
 eigenen Antworten und einer ungelesenen, der Newsletter mit fremdem Bild),
-dazu eine ungelesene Mail mit einem PDF-Anhang. Leert vorher nur die
-genannten Konten; Passwort ist die Adresse.
+dazu eine ungelesene Mail mit einem PDF-Anhang und 30 ältere, gelesene
+Gespräche, damit die Liste länger als ein Bildschirm ist. Alle Absender und
+Inhalte sind erfunden. Leert vorher nur die genannten Konten; Passwort ist die
+Adresse.
 """
 
 import email.utils
@@ -42,6 +44,10 @@ def pdf(zeile):
     return bytes(aus)
 
 
+LANGE_NAMEN = ["Mara Lindner", "Oskar Feld", "Ida Brunner", "Theo Kranich", "Nele Sand", "Jonas Weide"]
+THEMEN = ["Heckenschnitt", "Rasen im Frühjahr", "Teichpumpe", "Obstbäume", "Kompost", "Zaun am Hang"]
+
+
 def einliefern(konto):
     nachzug.einliefern(konto)
     ich = f"Bastian Test <{konto}>"
@@ -54,6 +60,16 @@ def einliefern(konto):
     datum = imaplib.Time2Internaldate(email.utils.parsedate_to_datetime(m["Date"]).timestamp())
     ok, antwort = imap.append("INBOX", "()", datum, m.as_bytes())
     assert ok == "OK", antwort
+    # 30 older, read conversations below everything else: the end of a long
+    # list must stay readable above the bottom bar.
+    for nr in range(30):
+        name = LANGE_NAMEN[nr % len(LANGE_NAMEN)]
+        alt = nachzug.mail(f"{name} <{name.split()[0].lower()}@beispiel.example>", ich,
+                           f"Anfrage {nr + 1:02d}: {THEMEN[nr % len(THEMEN)]}", 30 + nr,
+                           text=f"Guten Tag, eine erfundene Anfrage Nummer {nr + 1} für den Rundgang.")
+        datum = imaplib.Time2Internaldate(email.utils.parsedate_to_datetime(alt["Date"]).timestamp())
+        ok, antwort = imap.append("INBOX", "(\\Seen)", datum, alt.as_bytes())
+        assert ok == "OK", antwort
     print(konto, "INBOX", imap.select("INBOX")[1][0].decode())
     imap.logout()
 

@@ -37,6 +37,7 @@ final class ParityTour: XCTestCase {
         // 1 — The timeline: opens at the first unread, with its day row.
         thread.tap()
         warten(app.descendants(matching: .any)["tag"].firstMatch, 30, "Eine Tageszeile")
+        waitForOriginal(app)
         sleep(2)
         picture("91-zeitleiste-ungelesen-\(mode)", app)
         for _ in 0..<4 { app.swipeDown() }
@@ -49,10 +50,11 @@ final class ParityTour: XCTestCase {
         back(app)
         // And the end of the list.
         warten(thread, 10, "Das Postfach")
-        for _ in 0..<6 { app.swipeUp() }
+        for _ in 0..<12 { app.swipeUp() }
         sleep(1)
+        warten(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Anfrage 30")).firstMatch, 10, "Das Ende der langen Liste")
         picture("114-liste-ende-\(mode)", app)
-        for _ in 0..<6 { app.swipeDown() }
+        for _ in 0..<12 { app.swipeDown() }
         sleep(1)
 
         // 3 — Settings → Lesen, and the timeline the other way round.
@@ -214,10 +216,48 @@ final class ParityTour: XCTestCase {
         warten(app.buttons["zuAssistent"], 20, "Der Fehler ohne Schlüssel")
         sleep(1)
         picture("112-zusammenfassen-ohne-schluessel", app)
+
+        // 9 — A real summary from Ollama on kiserver over NetBird, of the
+        // invented conversation. One model call per tour.
+        app.buttons["zuAssistent"].tap()
+        warten(app.buttons["Ollama"], 10, "Die Wahl der Quelle")
+        app.buttons["Ollama"].tap()
+        let address = app.textFields["ollamaAdresse"]
+        warten(address, 10, "Das Feld für die Adresse")
+        address.tap()
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60) + Self.ollama + "\n")
+        let model = app.buttons["ollamaModell"]
+        warten(model, 30, "Die Modelle von Ollama")
+        if !model.label.contains(Self.ollamaModel) {
+            model.tap()
+            warten(app.buttons[Self.ollamaModel], 10, "Das Modell \(Self.ollamaModel)")
+            app.buttons[Self.ollamaModel].tap()
+        }
+        app.buttons["ollamaSpeichern"].tap()
+        sleep(2)
+        // A new target: the consent has to be given again.
+        let consentAgain = app.switches.matching(identifier: "einwilligung").firstMatch
+        reveal(consentAgain, app)
+        if (consentAgain.value as? String) != "1" {
+            consentAgain.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            sleep(1)
+        }
+        picture("115-assistent-ollama", app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        warten(app.buttons["zusammenfassen"], 20, "Zurück im Gespräch")
+        app.buttons["zusammenfassen"].tap()
+        // A small model on a home server: give it time.
+        warten(app.descendants(matching: .any)["zusammenfassung"].firstMatch, 300, "Die Zusammenfassung von Ollama")
+        sleep(1)
+        picture("116-zusammenfassung-ollama", app)
         back(app)
     }
 
     // MARK: Helpers
+
+    /// kiserver's Ollama over NetBird, and its model (keeper, 23.12.2026).
+    static let ollama = "http://100.97.10.160:11434"
+    static let ollamaModel = "qwen3:8b"
 
     @MainActor
     private func setUpAccount() throws -> XCUIApplication {
