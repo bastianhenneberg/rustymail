@@ -347,6 +347,8 @@ pub(crate) struct Schreibfeld {
     nur_text: bool,
     platzhalter: SharedString,
     pub(crate) ausklapp: Option<Ausklapp>,
+    /// The second toolbar row ("Aa"): the formats one needs now and then.
+    pub(crate) more_formats: bool,
     verweisfeld: Entity<InputState>,
     _abos: Vec<Subscription>,
 }
@@ -385,6 +387,7 @@ impl Schreibfeld {
             nur_text,
             platzhalter: "Nachricht".into(),
             ausklapp: None,
+            more_formats: false,
             verweisfeld,
             _abos: abos,
         };

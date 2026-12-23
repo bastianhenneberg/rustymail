@@ -3,7 +3,7 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::schreibdokument::{self as sd, Absatzform, Merkmal};
@@ -130,7 +130,150 @@ impl Schreibfeld {
         .detach();
     }
 
+    /// The toolbar above the text. One row with what a mail needs most —
+    /// bold, italic, underline, lists, quote, link, picture — and "Aa" for
+    /// a second row with the rest. No other mail program shows twenty
+    /// buttons at once; Gmail, Outlook on the web and Mimestream fold their
+    /// formatting away. The free space on the right is kept for the
+    /// assistant (#754): its buttons come when they work, not before.
     pub(super) fn leiste(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let form = self.absatzform();
+        let knopf = |id: &'static str, symbol: Symbol, hinweis: &'static str, an: bool| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(Icon::new(symbol))
+                .selected(an)
+                .tooltip(hinweis)
+        };
+        let trenner = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
+        // "Aa" shows that something from the second row is in effect here,
+        // even while the row is closed.
+        let mehr_aktiv = self.more_formats
+            || self.merkmal_an(Merkmal::Durchgestrichen)
+            || matches!(form, Some(Absatzform::Ueberschrift(_)))
+            || self.groesse() != Schriftgroesse::Normal
+            || self.ausrichtung() != Ausrichtung::Links;
+        v_flex()
+            .id("schreibleiste")
+            .w_full()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            // Ein Klick auf die Leiste nimmt dem Text nicht den Fokus.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap_0p5()
+                    .px_2()
+                    .py_1()
+                    .child(
+                        knopf(
+                            "fett",
+                            Symbol::Bold,
+                            concat!("Fett (", taste!("B"), ")"),
+                            self.merkmal_an(Merkmal::Fett),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Fett, cx))),
+                    )
+                    .child(
+                        knopf(
+                            "kursiv",
+                            Symbol::Italic,
+                            concat!("Kursiv (", taste!("I"), ")"),
+                            self.merkmal_an(Merkmal::Kursiv),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Kursiv, cx))),
+                    )
+                    .child(
+                        knopf(
+                            "unterstrichen",
+                            Symbol::Underline,
+                            concat!("Unterstrichen (", taste!("U"), ")"),
+                            self.merkmal_an(Merkmal::Unterstrichen),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Unterstrichen, cx))),
+                    )
+                    .child(trenner())
+                    .child(
+                        knopf(
+                            "aufzaehlung",
+                            Symbol::List,
+                            "Aufzählung",
+                            form == Some(Absatzform::Aufzaehlung),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| {
+                            f.absatzform_setzen(Absatzform::Aufzaehlung, cx)
+                        })),
+                    )
+                    .child(
+                        knopf(
+                            "nummeriert",
+                            Symbol::ListOrdered,
+                            "Nummerierte Liste",
+                            form == Some(Absatzform::Nummeriert),
+                        )
+                        .on_click(cx.listener(|f, _, _, cx| {
+                            f.absatzform_setzen(Absatzform::Nummeriert, cx)
+                        })),
+                    )
+                    .child(
+                        knopf("zitat", Symbol::TextQuote, "Zitat", self.im_zitat())
+                            .on_click(cx.listener(|f, _, _, cx| f.zitat_umschalten(cx))),
+                    )
+                    .child(trenner())
+                    .child(
+                        knopf(
+                            "verweis",
+                            Symbol::Link,
+                            concat!("Verweis (", taste!("K"), ")"),
+                            self.verweis_hier().is_some(),
+                        )
+                        .on_click(cx.listener(|f, _, window, cx| f.verweis_oeffnen(window, cx))),
+                    )
+                    .child(
+                        knopf(
+                            "bild",
+                            Symbol::Image,
+                            concat!("Bild einfügen (auch mit ", taste!("V"), ")"),
+                            false,
+                        )
+                        .on_click(cx.listener(|f, _, window, cx| f.bild_waehlen(window, cx))),
+                    )
+                    .child(trenner())
+                    .child(
+                        Button::new("mehr-formate")
+                            .ghost()
+                            .small()
+                            .label("Aa")
+                            .icon(Icon::new(if self.more_formats {
+                                Symbol::ChevronUp
+                            } else {
+                                Symbol::ChevronDown
+                            }))
+                            .selected(mehr_aktiv)
+                            .tooltip(if self.more_formats {
+                                "Weniger Formate"
+                            } else {
+                                "Mehr Formate: Überschrift, Größe, Farbe, Ausrichtung …"
+                            })
+                            .on_click(cx.listener(|f, _, _, cx| {
+                                f.more_formats = !f.more_formats;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(self.more_formats, |leiste| {
+                leiste.child(self.mehr_zeile(cx))
+            })
+    }
+
+    /// The second row behind "Aa".
+    fn mehr_zeile(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.absatzform();
         let ausrichtung = self.ausrichtung();
         let knopf = |id: &'static str, symbol: Symbol, hinweis: &'static str, an: bool| {
@@ -143,56 +286,14 @@ impl Schreibfeld {
         };
         let trenner = || div().w(px(1.0)).h(px(18.0)).mx_1().bg(cx.theme().border);
         h_flex()
-            .id("schreibleiste")
+            .id("schreibleiste-mehr")
             .w_full()
             .flex_wrap()
             .gap_0p5()
             .px_2()
             .py_1()
-            .border_b_1()
+            .border_t_1()
             .border_color(cx.theme().border)
-            // Ein Klick auf die Leiste nimmt dem Text nicht den Fokus.
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-            })
-            .child(
-                knopf(
-                    "fett",
-                    Symbol::Bold,
-                    concat!("Fett (", taste!("B"), ")"),
-                    self.merkmal_an(Merkmal::Fett),
-                )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Fett, cx))),
-            )
-            .child(
-                knopf(
-                    "kursiv",
-                    Symbol::Italic,
-                    concat!("Kursiv (", taste!("I"), ")"),
-                    self.merkmal_an(Merkmal::Kursiv),
-                )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Kursiv, cx))),
-            )
-            .child(
-                knopf(
-                    "unterstrichen",
-                    Symbol::Underline,
-                    concat!("Unterstrichen (", taste!("U"), ")"),
-                    self.merkmal_an(Merkmal::Unterstrichen),
-                )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Unterstrichen, cx))),
-            )
-            .child(
-                knopf(
-                    "durchgestrichen",
-                    Symbol::Strikethrough,
-                    "Durchgestrichen",
-                    self.merkmal_an(Merkmal::Durchgestrichen),
-                )
-                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Durchgestrichen, cx))),
-            )
-            .child(trenner())
             .child(
                 knopf(
                     "absatz",
@@ -204,26 +305,27 @@ impl Schreibfeld {
             )
             .child(
                 knopf(
-                    "aufzaehlung",
-                    Symbol::List,
-                    "Aufzählung",
-                    form == Some(Absatzform::Aufzaehlung),
+                    "groesse",
+                    Symbol::ALargeSmall,
+                    "Schriftgröße",
+                    self.groesse() != Schriftgroesse::Normal,
                 )
-                .on_click(
-                    cx.listener(|f, _, _, cx| f.absatzform_setzen(Absatzform::Aufzaehlung, cx)),
-                ),
+                .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Groesse, cx))),
+            )
+            .child(
+                knopf("farbe", Symbol::Palette, "Textfarbe", false)
+                    .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Farbe, cx))),
             )
             .child(
                 knopf(
-                    "nummeriert",
-                    Symbol::ListOrdered,
-                    "Nummerierte Liste",
-                    form == Some(Absatzform::Nummeriert),
+                    "durchgestrichen",
+                    Symbol::Strikethrough,
+                    "Durchgestrichen",
+                    self.merkmal_an(Merkmal::Durchgestrichen),
                 )
-                .on_click(
-                    cx.listener(|f, _, _, cx| f.absatzform_setzen(Absatzform::Nummeriert, cx)),
-                ),
+                .on_click(cx.listener(|f, _, _, cx| f.merkmal(Merkmal::Durchgestrichen, cx))),
             )
+            .child(trenner())
             .child(
                 knopf(
                     "ausruecken",
@@ -245,33 +347,6 @@ impl Schreibfeld {
                 .on_click(cx.listener(|f, _, _, cx| {
                     f.einruecken(1, cx);
                 })),
-            )
-            .child(
-                knopf("zitat", Symbol::TextQuote, "Zitat", self.im_zitat())
-                    .on_click(cx.listener(|f, _, _, cx| f.zitat_umschalten(cx))),
-            )
-            .child(trenner())
-            .child(
-                knopf(
-                    "verweis",
-                    Symbol::Link,
-                    concat!("Verweis (", taste!("K"), ")"),
-                    self.verweis_hier().is_some(),
-                )
-                .on_click(cx.listener(|f, _, window, cx| f.verweis_oeffnen(window, cx))),
-            )
-            .child(
-                knopf(
-                    "groesse",
-                    Symbol::ALargeSmall,
-                    "Schriftgröße",
-                    self.groesse() != Schriftgroesse::Normal,
-                )
-                .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Groesse, cx))),
-            )
-            .child(
-                knopf("farbe", Symbol::Palette, "Textfarbe", false)
-                    .on_click(cx.listener(|f, _, _, cx| f.umschalten(Ausklapp::Farbe, cx))),
             )
             .child(trenner())
             .child(
@@ -310,15 +385,6 @@ impl Schreibfeld {
                     false,
                 )
                 .on_click(cx.listener(|f, _, _, cx| f.formatierung_entfernen(cx))),
-            )
-            .child(
-                knopf(
-                    "bild",
-                    Symbol::Image,
-                    concat!("Bild einfügen (auch mit ", taste!("V"), ")"),
-                    false,
-                )
-                .on_click(cx.listener(|f, _, window, cx| f.bild_waehlen(window, cx))),
             )
             .child(trenner())
             .child(
