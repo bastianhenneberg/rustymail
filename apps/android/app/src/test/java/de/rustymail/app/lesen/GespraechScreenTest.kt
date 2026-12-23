@@ -21,15 +21,15 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import de.rustymail.app.nachricht
-import de.rustymail.kern.Abschnitt
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Bilderfreigabe
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Block
-import de.rustymail.kern.Dokument
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.Block
+import de.rustymail.core.Body
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.MailDocument
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.RemoteContentPermission
+import de.rustymail.core.RemoteContentState
+import de.rustymail.core.TextSection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
@@ -51,7 +51,7 @@ class GespraechScreenTest {
     private var gezeigt = 0
     private var summarized = 0
     private val opened = mutableListOf<String>()
-    private val geschrieben = mutableListOf<Pair<Schreibart, String>>()
+    private val geschrieben = mutableListOf<Pair<ComposeKind, String>>()
     private val freigegeben = mutableListOf<Pair<String, Boolean>>()
     private val gefragt = mutableListOf<Pair<String, String>>()
 
@@ -60,8 +60,8 @@ class GespraechScreenTest {
             override fun zurueck() = Unit
 
             override fun schreiben(
-                art: Schreibart,
-                nachricht: NachrichtAnsicht,
+                art: ComposeKind,
+                nachricht: MessageInfo,
             ) {
                 geschrieben += art to nachricht.id
             }
@@ -88,11 +88,11 @@ class GespraechScreenTest {
 
             override fun assistantSettings() = Unit
 
-            override fun openAttachment(anhang: AnhangAnsicht) {
+            override fun openAttachment(anhang: AttachmentInfo) {
                 opened += anhang.id
             }
 
-            override fun shareAttachment(anhang: AnhangAnsicht) = Unit
+            override fun shareAttachment(anhang: AttachmentInfo) = Unit
 
             override fun verschieben(nachOrdnerId: String) = Unit
 
@@ -104,7 +104,7 @@ class GespraechScreenTest {
     private val bilder =
         object : Bilderquelle {
             override val erlaubt = MutableStateFlow(emptySet<String>())
-            override val stand = MutableStateFlow(emptyMap<String, Bilderstand>())
+            override val stand = MutableStateFlow(emptyMap<String, RemoteContentState>())
 
             override fun erlauben(nachrichtId: String) = erlaubt.update { it + nachrichtId }
 
@@ -127,24 +127,24 @@ class GespraechScreenTest {
     private fun absatz(
         text: String,
         ebene: UInt = 0u,
-    ) = Block.Absatz(schlicht(text), ebene)
+    ) = Block.Paragraph(schlicht(text), ebene)
 
-    private fun schlicht(text: String) = listOf(Abschnitt(text, fett = false, kursiv = false, verweis = null))
+    private fun schlicht(text: String) = listOf(TextSection(text, bold = false, italic = false, link = null))
 
     private val html =
-        Koerper.Html(
-            dokument =
-                Dokument(
+        Body.Html(
+            document =
+                MailDocument(
                     listOf(
-                        Block.Ueberschrift(1u, schlicht("Werkstattbrief")),
+                        Block.Heading(1u, schlicht("Werkstattbrief")),
                         absatz("Liebe Leserin"),
-                        Block.Listenpunkt(schlicht("Neue Hobelbank"), 0u, null),
+                        Block.ListItem(schlicht("Neue Hobelbank"), 0u, null),
                         absatz("Das Holz arbeitet immer", ebene = 1u),
-                        Block.Bild("https://example.org/logo.png", "Logo"),
-                        Block.Tabellenzeile(listOf("Termin", "Ort"), kopfzeile = true),
+                        Block.ComposeImage("https://example.org/logo.png", "Logo"),
+                        Block.TableRow(listOf("Termin", "Ort"), headerLine = true),
                     ),
                 ),
-            textErsatz = "",
+            textFallback = "",
             html = "",
         )
 
@@ -153,7 +153,7 @@ class GespraechScreenTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun der_betreff_steht_einmal_und_ganz_ueber_den_nachrichten() {
         val lang = "Rückfrage zum Angebot für die Grünflächenpflege am Standort Nord im nächsten Frühjahr"
-        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
         compose.setContent { GespraechScreen(lang, zustand, aktionen, bilder) }
         val betreff = compose.onNodeWithText(lang).getBoundsInRoot()
         val knoepfe = compose.onNodeWithContentDescription("Archivieren").getBoundsInRoot()
@@ -169,7 +169,7 @@ class GespraechScreenTest {
     /** The assistant's suggestion stands above the messages, marked as one; the menu asks for it. */
     @Test
     fun a_summary_is_marked_as_a_suggestion_and_the_menu_asks_for_one() {
-        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
         val summary =
             SummaryState(available = true, shown = Summary.Done("Lena fragt nach einem Termin.", "von Ollama qwen3:8b"))
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder, ReadingLook(summary = summary)) }
@@ -183,7 +183,7 @@ class GespraechScreenTest {
     /** Counter-check: with the assistant off the menu does not offer it. */
     @Test
     fun without_a_source_there_is_no_summarize() {
-        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Guten Tag"))), laedt = false)
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Zusammenfassen").assertDoesNotExist()
@@ -202,8 +202,8 @@ class GespraechScreenTest {
 
     @Test
     fun das_dokument_des_kerns_wird_block_fuer_block_gezeichnet() {
-        val anhang = AnhangAnsicht("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
-        val brief = nachricht("n1", html).copy(anhaenge = listOf(anhang))
+        val anhang = AttachmentInfo("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        val brief = nachricht("n1", html).copy(attachments = listOf(anhang))
         val zustand = GespraechZustand(nachrichten = listOf(brief), laedt = false)
         compose.setContent { GespraechScreen("Brief aus der Werkstatt", zustand, aktionen, bilder) }
         compose.onNodeWithText("Liebe Leserin").assertExists()
@@ -221,8 +221,8 @@ class GespraechScreenTest {
     /** Tapping an attachment opens it; sharing has its own button with the name. */
     @Test
     fun an_attachment_opens_on_tap_and_can_be_shared() {
-        val anhang = AnhangAnsicht("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
-        val brief = nachricht("n1", Koerper.Text("Anbei")).copy(anhaenge = listOf(anhang))
+        val anhang = AttachmentInfo("a1", "plan.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+        val brief = nachricht("n1", Body.Text("Anbei")).copy(attachments = listOf(anhang))
         compose.setContent {
             GespraechScreen("Plan", GespraechZustand(nachrichten = listOf(brief), laedt = false), aktionen, bilder)
         }
@@ -235,18 +235,18 @@ class GespraechScreenTest {
     fun antworten_bezieht_sich_auf_die_letzte_nachricht() {
         val zustand =
             GespraechZustand(
-                nachrichten = listOf(nachricht("n1", Koerper.Text("Erste")), nachricht("n2", Koerper.Text("Zweite"))),
+                nachrichten = listOf(nachricht("n1", Body.Text("Erste")), nachricht("n2", Body.Text("Zweite"))),
                 laedt = false,
             )
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
         compose.onNodeWithText("Erste").assertExists()
         compose.onNodeWithText("Antworten").performClick()
         compose.onNodeWithText("Weiterleiten").performClick()
-        assertEquals(listOf(Schreibart.ANTWORTEN to "n2", Schreibart.WEITERLEITEN to "n2"), geschrieben)
+        assertEquals(listOf(ComposeKind.REPLY to "n2", ComposeKind.FORWARD to "n2"), geschrieben)
     }
 
     private fun leisteMitSchrift(faktor: Float) {
-        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Koerper.Text("Erste"))), laedt = false)
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Erste"))), laedt = false)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, faktor)) {
                 GespraechScreen("Betreff", zustand, aktionen, bilder)
@@ -295,14 +295,14 @@ class GespraechScreenTest {
             ?.toString(Charsets.UTF_8)
             .orEmpty()
 
-    private fun zeigen(vararg nachrichten: NachrichtAnsicht) {
+    private fun zeigen(vararg nachrichten: MessageInfo) {
         val zustand = GespraechZustand(nachrichten = nachrichten.toList(), laedt = false)
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
     }
 
     @Test
     fun eine_html_mail_steht_sofort_im_original_eine_textmail_nicht() {
-        zeigen(nachricht("n2", mitHtml("<h1>Werkstattbrief</h1>")), nachricht("n1", Koerper.Text("Schlicht")))
+        zeigen(nachricht("n2", mitHtml("<h1>Werkstattbrief</h1>")), nachricht("n1", Body.Text("Schlicht")))
         val blatt = blaetter().single()
         assertTrue(blatt.quelltext(), blatt.quelltext().contains("<h1>Werkstattbrief</h1>"))
         compose.onNodeWithText("Liebe Leserin").assertDoesNotExist()
@@ -364,17 +364,17 @@ class GespraechScreenTest {
     }
 
     private fun fremdeMail(
-        freigabe: Bilderfreigabe,
+        freigabe: RemoteContentPermission,
         erlaubt: Boolean,
     ) {
-        bilder.stand.value = mapOf("n1" to Bilderstand("n1", "shop@beispiel.de", freigabe))
+        bilder.stand.value = mapOf("n1" to RemoteContentState("n1", "shop@beispiel.de", freigabe))
         if (erlaubt) bilder.erlauben("n1")
         zeigen(nachricht("n1", mitHtml("""<img src="https://tracker.example/p.gif">""")))
     }
 
     @Test
     fun neben_bilder_laden_steht_immer_von_diesem_absender() {
-        fremdeMail(Bilderfreigabe.KEINE, erlaubt = false)
+        fremdeMail(RemoteContentPermission.NOT_ALLOWED, erlaubt = false)
         compose.onNodeWithText("Bilder laden").assertExists()
         compose.onNodeWithText("Immer von shop@beispiel.de laden").performScrollTo().performClick()
         assertEquals(listOf("shop@beispiel.de" to true), freigegeben)
@@ -382,7 +382,7 @@ class GespraechScreenTest {
 
     @Test
     fun die_freigabe_laesst_sich_an_der_mail_zuruecknehmen() {
-        fremdeMail(Bilderfreigabe.SOFORT, erlaubt = true)
+        fremdeMail(RemoteContentPermission.ALLOWED, erlaubt = true)
         compose.onNodeWithText("Bilder laden").assertDoesNotExist()
         compose.onNodeWithText("Nicht mehr automatisch laden").performScrollTo().performClick()
         assertEquals(listOf("shop@beispiel.de" to false), freigegeben)
@@ -390,7 +390,7 @@ class GespraechScreenTest {
 
     @Test
     fun ein_nicht_bestaetigter_absender_wird_genannt_und_bleibt_ohne_bilder() {
-        fremdeMail(Bilderfreigabe.NICHT_BESTAETIGT, erlaubt = false)
+        fremdeMail(RemoteContentPermission.UNVERIFIED, erlaubt = false)
         compose.onNodeWithText("Absender nicht bestätigt, Bilder bleiben aus", substring = true).assertExists()
         compose.onNodeWithText("Immer von", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Bilder laden").performScrollTo().performClick()

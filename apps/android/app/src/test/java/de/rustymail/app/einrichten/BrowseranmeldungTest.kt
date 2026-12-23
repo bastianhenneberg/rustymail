@@ -7,12 +7,12 @@ import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Lauscher
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Angemeldet
-import de.rustymail.kern.Browseranmeldung
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.BrowserLogin
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Health
+import de.rustymail.core.LoginResult
+import de.rustymail.core.Provider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -31,32 +31,32 @@ class BrowseranmeldungTest {
     private var geschlossen = 0
     private val lauscher =
         object : Lauscher {
-            override fun umleitung(anbieter: Anbieter) = "http://localhost:4711"
+            override fun umleitung(anbieter: Provider) = "http://localhost:4711"
 
-            override suspend fun warten(anmeldung: Browseranmeldung): String = rueckkehr.await()
+            override suspend fun warten(anmeldung: BrowserLogin): String = rueckkehr.await()
 
             override fun schliessen() {
                 geschlossen++
             }
         }
-    private val begonnen = mutableListOf<Pair<Anbieter, String>>()
+    private val begonnen = mutableListOf<Pair<Provider, String>>()
     private val abgeschlossen = mutableListOf<String>()
 
-    private fun kern(ablehnen: Fehler? = null): KernInterface =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun anmeldungBeginnen(
-                anbieter: Anbieter,
-                umleitung: String,
-                kontoId: String?,
-            ): Browseranmeldung {
+    private fun kern(ablehnen: CoreException? = null): CoreInterface =
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun beginLogin(
+                provider: Provider,
+                redirect: String,
+                accountId: String?,
+            ): BrowserLogin {
                 ablehnen?.let { throw it }
-                begonnen += anbieter to umleitung
-                return Browseranmeldung("https://anbieter.example/anmelden?state=z", "z")
+                begonnen += provider to redirect
+                return BrowserLogin("https://anbieter.example/anmelden?state=z", "z")
             }
 
-            override suspend fun anmeldungAbschliessen(rueckkehr: String): Angemeldet {
-                abgeschlossen += rueckkehr
-                return Angemeldet("k1", true, Gesundheit.Gut)
+            override suspend fun finishLogin(callback: String): LoginResult {
+                abgeschlossen += callback
+                return LoginResult("k1", true, Health.Good)
             }
         }
 
@@ -65,7 +65,7 @@ class BrowseranmeldungTest {
     private var freigegeben = 0
 
     private fun einrichten(
-        kern: KernInterface,
+        kern: CoreInterface,
         vorn: CompletableDeferred<Unit> = this.vorn,
     ) = EinrichtenViewModel(
         quelle(kern),
@@ -84,13 +84,13 @@ class BrowseranmeldungTest {
     fun die_anmeldeseite_geht_auf_und_mit_der_rueckkehr_steht_das_konto() =
         runTest(haupt.dispatcher) {
             val einrichten = einrichten(kern())
-            einrichten.mitAnbieter(Anbieter.MICROSOFT)
+            einrichten.mitAnbieter(Provider.MICROSOFT)
             testScheduler.advanceUntilIdle()
 
             val stand = einrichten.zustand.value
-            assertEquals(Anbieter.MICROSOFT, stand.imBrowser)
+            assertEquals(Provider.MICROSOFT, stand.imBrowser)
             assertEquals("https://anbieter.example/anmelden?state=z", stand.browserOeffnen)
-            assertEquals(listOf(Anbieter.MICROSOFT to "http://localhost:4711"), begonnen)
+            assertEquals(listOf(Provider.MICROSOFT to "http://localhost:4711"), begonnen)
             einrichten.browserGeoeffnet()
             assertNull(einrichten.zustand.value.browserOeffnen)
             // Weggewischt: die Seite noch einmal.
@@ -112,7 +112,7 @@ class BrowseranmeldungTest {
         runTest(haupt.dispatcher) {
             val hinten = CompletableDeferred<Unit>()
             val einrichten = einrichten(kern(), vorn = hinten)
-            einrichten.mitAnbieter(Anbieter.MICROSOFT)
+            einrichten.mitAnbieter(Provider.MICROSOFT)
             testScheduler.runCurrent()
             rueckkehr.complete("http://127.0.0.1:4711/?code=c&state=z")
             testScheduler.runCurrent()
@@ -129,7 +129,7 @@ class BrowseranmeldungTest {
     fun kommt_die_app_nicht_nach_vorn_wird_nach_der_frist_trotzdem_getauscht() =
         runTest(haupt.dispatcher) {
             val einrichten = einrichten(kern(), vorn = CompletableDeferred())
-            einrichten.mitAnbieter(Anbieter.GOOGLE)
+            einrichten.mitAnbieter(Provider.GOOGLE)
             testScheduler.runCurrent()
             rueckkehr.complete("http://127.0.0.1:4711/?code=c&state=z")
             testScheduler.advanceUntilIdle()
@@ -140,7 +140,7 @@ class BrowseranmeldungTest {
     fun abbrechen_beendet_das_warten_und_gibt_den_port_frei() =
         runTest(haupt.dispatcher) {
             val einrichten = einrichten(kern())
-            einrichten.mitAnbieter(Anbieter.GOOGLE)
+            einrichten.mitAnbieter(Provider.GOOGLE)
             testScheduler.advanceUntilIdle()
             einrichten.browserAbbrechen()
             testScheduler.advanceUntilIdle()
@@ -156,8 +156,8 @@ class BrowseranmeldungTest {
     fun fehlt_die_registrierung_sagt_der_kern_warum() =
         runTest(haupt.dispatcher) {
             val grund = "RustyMail ist bei Google noch nicht registriert."
-            val einrichten = einrichten(kern(ablehnen = Fehler.Eingabe(grund)))
-            einrichten.mitAnbieter(Anbieter.GOOGLE)
+            val einrichten = einrichten(kern(ablehnen = CoreException.InvalidInput(grund)))
+            einrichten.mitAnbieter(Provider.GOOGLE)
             testScheduler.advanceUntilIdle()
 
             assertEquals(grund, einrichten.zustand.value.anbieterMeldung)
@@ -171,11 +171,11 @@ class BrowseranmeldungTest {
     fun ein_zweiter_knopfdruck_beginnt_keine_zweite_anmeldung() =
         runTest(haupt.dispatcher) {
             val einrichten = einrichten(kern())
-            einrichten.mitAnbieter(Anbieter.GOOGLE)
+            einrichten.mitAnbieter(Provider.GOOGLE)
             testScheduler.advanceUntilIdle()
-            einrichten.mitAnbieter(Anbieter.MICROSOFT)
+            einrichten.mitAnbieter(Provider.MICROSOFT)
             testScheduler.advanceUntilIdle()
             assertEquals(1, begonnen.size)
-            assertEquals(Anbieter.GOOGLE, einrichten.zustand.value.imBrowser)
+            assertEquals(Provider.GOOGLE, einrichten.zustand.value.imBrowser)
         }
 }

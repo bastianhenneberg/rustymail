@@ -22,9 +22,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Absenderkreis
-import de.rustymail.kern.Absenderbild
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.Address
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.SenderAvatar
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -123,7 +123,7 @@ private val DAY_ROW = 36.dp
  */
 internal fun scrollTarget(entries: List<Eintrag>): Int? {
     val messages = entries.mapNotNull { (it as? Eintrag.Offen)?.nachricht ?: (it as? Eintrag.Zu)?.nachricht }
-    val target = messages.firstOrNull { it.ungelesen } ?: messages.maxByOrNull { it.gesendetAm }
+    val target = messages.firstOrNull { it.unread } ?: messages.maxByOrNull { it.sentAt }
     val index = entries.indexOfFirst { it.kennung == target?.id }
     return when {
         index < 0 -> null
@@ -146,7 +146,7 @@ internal data class MessageTools(
 data class ReadingLook(
     val newestFirst: Boolean = false,
     /** The core's `senderAvatar`; nothing in tests without the core. */
-    val avatar: (Adresse) -> Absenderbild? = { null },
+    val avatar: (Address) -> SenderAvatar? = { null },
     val summary: SummaryState = SummaryState(),
     val attachmentBusy: String? = null,
 )
@@ -174,26 +174,26 @@ internal fun inOrder(
 internal data class RailPlace(
     val first: Boolean,
     val last: Boolean,
-    val avatar: Absenderbild? = null,
+    val avatar: SenderAvatar? = null,
 )
 
 /** The sender's circle on the line. Own messages wear a ring in the colour of „Du“. */
 @Composable
 internal fun Verlaufskreis(
-    nachricht: NachrichtAnsicht,
-    avatar: Absenderbild?,
+    nachricht: MessageInfo,
+    avatar: SenderAvatar?,
 ) {
     val ring =
         MaterialTheme.colorScheme.primary
-            .takeIf { nachricht.vonMir }
+            .takeIf { nachricht.fromMe }
             ?.copy(alpha = RINGKRAFT)
     Absenderkreis(avatar, size = AVATAR, ring = ring)
 }
 
 /** Own messages lie on a breath of the colour of „Du“, as on the desktop. */
 @Composable
-internal fun ownBackground(nachricht: NachrichtAnsicht): Color {
-    if (!nachricht.vonMir) return Color.Transparent
+internal fun ownBackground(nachricht: MessageInfo): Color {
+    if (!nachricht.fromMe) return Color.Transparent
     val farben = MaterialTheme.colorScheme
     val dark = farben.background.luminance() < HALF
     return farben.primary.copy(alpha = if (dark) OWN_DARK else OWN_LIGHT)

@@ -2,9 +2,9 @@ package de.rustymail.app.kern
 
 import de.rustymail.app.konto
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.KontoAnsicht
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Health
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -20,15 +20,15 @@ class HintergrundKernTest {
 
     /** Merkt sich, auf welchem Thread der Kern gerufen wurde. */
     private val echt =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun konten(): List<KontoAnsicht> {
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accounts(): List<AccountInfo> {
                 gesehen = Thread.currentThread()
                 return listOf(konto())
             }
 
-            override suspend fun verbindungPruefen(kontoId: String): Gesundheit {
+            override suspend fun checkConnection(accountId: String): Health {
                 gesehen = Thread.currentThread()
-                return Gesundheit.Gut
+                return Health.Good
             }
         }
 
@@ -41,12 +41,12 @@ class HintergrundKernTest {
             val rufer = Thread.currentThread()
             val kern = HintergrundKern(echt, io.asCoroutineDispatcher())
 
-            assertEquals(listOf(konto()), kern.konten())
+            assertEquals(listOf(konto()), kern.accounts())
             assertEquals(ioThread, gesehen)
             assertNotEquals(rufer, gesehen)
 
             gesehen = null
-            assertEquals(Gesundheit.Gut, kern.verbindungPruefen("k1"))
+            assertEquals(Health.Good, kern.checkConnection("k1"))
             assertEquals(ioThread, gesehen)
         }
 
@@ -55,7 +55,7 @@ class HintergrundKernTest {
         runBlocking {
             // Gegenprobe: Der nackte Kern rechnet auf dem Thread, der ihn ruft —
             // auf Android also auf dem Hauptthread.
-            echt.konten()
+            echt.accounts()
             assertEquals(Thread.currentThread(), gesehen)
         }
 }

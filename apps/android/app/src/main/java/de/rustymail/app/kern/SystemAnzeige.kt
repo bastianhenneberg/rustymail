@@ -62,7 +62,7 @@ class SystemAnzeige(
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setNumber(gemeldet.nachrichten.size)
                 .setCategory(Notification.CATEGORY_EMAIL)
-                .setWhen(gemeldet.nachrichten.maxOf { it.gesendetAm })
+                .setWhen(gemeldet.nachrichten.maxOf { it.sentAt })
                 .setShowWhen(true)
                 .setContentIntent(oeffnen)
                 .setAutoCancel(true)

@@ -34,7 +34,7 @@ import de.rustymail.app.schreiben.editor.Editorflaeche
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Werkzeugleiste
 import de.rustymail.app.ui.dateiLesen
-import de.rustymail.kern.Signaturart
+import de.rustymail.core.SignatureKind
 
 /**
  * Die Signatur eines Kontos: Text wie bisher, oder formatiert im selben
@@ -62,7 +62,7 @@ internal fun Signaturfelder(
         }
         Text("Signatur", style = MaterialTheme.typography.titleMedium)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(Signaturart.TEXT to "Text", Signaturart.HTML to "Formatiert").forEachIndexed {
+            listOf(SignatureKind.TEXT to "Text", SignatureKind.HTML to "Formatiert").forEachIndexed {
                 stelle,
                 (art, name),
                 ->
@@ -74,7 +74,7 @@ internal fun Signaturfelder(
             }
         }
         val editor = zustand.editor
-        if (zustand.signaturart == Signaturart.TEXT) {
+        if (zustand.signaturart == SignatureKind.TEXT) {
             OutlinedTextField(
                 value = zustand.signatur,
                 onValueChange = aktionen::signaturAendern,
@@ -102,7 +102,7 @@ private fun FormatierteSignatur(
             beschriftung = "Signatur",
         )
     }
-    val fremde = zustand.htmlSignatur?.fremdeBilder ?: 0u
+    val fremde = zustand.htmlSignatur?.remoteImages ?: 0u
     Importknoepfe(frei = !zustand.signaturLaeuft, fremde = fremde, aktionen)
     if (fremde > 0u) {
         Text(
@@ -129,7 +129,7 @@ private fun Importknoepfe(
     var einfuegenZeigen by remember { mutableStateOf(false) }
     val htmlWahl =
         rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            uri?.let { dateiLesen(kontext, it) }?.let { aktionen.htmlImportieren(it.inhalt.decodeToString()) }
+            uri?.let { dateiLesen(kontext, it) }?.let { aktionen.htmlImportieren(it.content.decodeToString()) }
         }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { einfuegenZeigen = true }, enabled = frei) { Text("HTML einfügen") }

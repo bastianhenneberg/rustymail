@@ -1,7 +1,7 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Tresor
+import de.rustymail.core.CoreException
+import de.rustymail.core.Keyring
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -43,9 +43,9 @@ class DateiTresor(
     private val versiegler: Versiegler,
     private val melden: (Exception) -> Unit = {},
     private val warten: (Long) -> Unit = Thread::sleep,
-) : Tresor {
-    override fun lies(kennung: String): String? {
-        val datei = datei(kennung)
+) : Keyring {
+    override fun read(id: String): String? {
+        val datei = datei(id)
         if (!datei.exists()) return null
         return try {
             val versiegelt = datei.readBytes()
@@ -59,14 +59,14 @@ class DateiTresor(
         }
     }
 
-    override fun schreib(
-        kennung: String,
-        geheimnis: String,
+    override fun write(
+        id: String,
+        secret: String,
     ) {
         try {
             verzeichnis.mkdirs()
-            val klartext = geheimnis.toByteArray(Charsets.UTF_8)
-            ersetzen(datei(kennung), geduldig { versiegler.versiegeln(klartext) })
+            val klartext = secret.toByteArray(Charsets.UTF_8)
+            ersetzen(datei(id), geduldig { versiegler.versiegeln(klartext) })
         } catch (fehler: GeneralSecurityException) {
             throw speicherfehler("Zugangsdaten nicht verschliessbar", fehler)
         } catch (fehler: IOException) {
@@ -74,9 +74,9 @@ class DateiTresor(
         }
     }
 
-    override fun loesche(kennung: String) {
-        val datei = datei(kennung)
-        if (datei.exists() && !datei.delete()) throw Fehler.Speicher("$datei nicht löschbar")
+    override fun delete(id: String) {
+        val datei = datei(id)
+        if (datei.exists() && !datei.delete()) throw CoreException.Store("$datei nicht löschbar")
     }
 
     /**
@@ -144,7 +144,7 @@ private fun ersetzen(
 private fun speicherfehler(
     was: String,
     ursache: Exception,
-): Fehler.Speicher {
+): CoreException.Store {
     val einzelheit = if (ursache is IOException) ursache.message else null
-    return Fehler.Speicher("$was: ${einzelheit ?: ursache.javaClass.simpleName}").apply { initCause(ursache) }
+    return CoreException.Store("$was: ${einzelheit ?: ursache.javaClass.simpleName}").apply { initCause(ursache) }
 }

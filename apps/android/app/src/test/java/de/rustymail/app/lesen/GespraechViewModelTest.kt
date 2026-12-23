@@ -6,13 +6,13 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.nachricht
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Bilderfreigabe.KEINE
-import de.rustymail.kern.Bilderfreigabe.SOFORT
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.Body
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Event
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.RemoteContentPermission.ALLOWED
+import de.rustymail.core.RemoteContentPermission.NOT_ALLOWED
+import de.rustymail.core.RemoteContentState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
@@ -24,7 +24,7 @@ import org.junit.Test
 class GespraechViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
-    private val ereignisse = MutableSharedFlow<Ereignis>(extraBufferCapacity = 8)
+    private val ereignisse = MutableSharedFlow<Event>(extraBufferCapacity = 8)
     private val abgeglichen = mutableListOf<String>()
     private val gelesen = mutableListOf<List<String>>()
     private var geholt = 0
@@ -33,40 +33,40 @@ class GespraechViewModelTest {
         id: String,
         am: Long,
         ungelesen: Boolean = false,
-    ) = nachricht(id, Koerper.Text("Text $id")).copy(ungelesen = ungelesen, gesendetAm = am)
+    ) = nachricht(id, Body.Text("Text $id")).copy(unread = ungelesen, sentAt = am)
 
     private var bestand = listOf(mail("1", 10), mail("3", 30, ungelesen = true))
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun gespraech(
-                ordnerId: String,
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun thread(
+                folderId: String,
                 threadId: String,
-            ): List<NachrichtAnsicht> {
+            ): List<MessageInfo> {
                 geholt++
                 return bestand
             }
 
-            override suspend fun bilderstand(nachrichtIds: List<String>) =
-                nachrichtIds.map { Bilderstand(it, "lena@localhost", if (it == "1") SOFORT else KEINE) }
+            override suspend fun remoteContentState(localIds: List<String>) =
+                localIds.map { RemoteContentState(it, "lena@localhost", if (it == "1") ALLOWED else NOT_ALLOWED) }
 
-            override suspend fun gelesenSetzen(
-                ordnerId: String,
+            override suspend fun setSeen(
+                folderId: String,
                 threadId: String,
-                gelesen: Boolean,
+                read: Boolean,
             ) = Unit
 
-            override suspend fun nachrichtenGelesenSetzen(
-                ordnerId: String,
+            override suspend fun setMessagesSeen(
+                folderId: String,
                 threadId: String,
-                nachrichtIds: List<String>,
-                gelesen: Boolean,
+                localIds: List<String>,
+                read: Boolean,
             ) {
-                this@GespraechViewModelTest.gelesen += nachrichtIds
+                this@GespraechViewModelTest.gelesen += localIds
             }
 
-            override suspend fun gesendetAbgleichen(kontoId: String): Boolean {
-                abgeglichen += kontoId
+            override suspend fun syncSent(accountId: String): Boolean {
+                abgeglichen += accountId
                 return true
             }
         }
@@ -78,7 +78,7 @@ class GespraechViewModelTest {
         ordnerId: String,
         geaendert: Boolean,
         kontoId: String = "k1",
-    ) = Ereignis.AbgleichFertig(kontoId, ordnerId, 0u, geaendert)
+    ) = Event.SyncFinished(kontoId, ordnerId, 0u, geaendert)
 
     @Test
     fun eine_eigene_antwort_aus_gesendet_kommt_dazu_ohne_etwas_zuzuklappen() =
@@ -88,7 +88,7 @@ class GespraechViewModelTest {
             assertEquals(setOf("3"), gespraech.zustand.value.stapel.offen)
             assertFalse(
                 gespraech.zustand.value.nachrichten
-                    .any { it.ungelesen },
+                    .any { it.unread },
             )
 
             bestand = listOf(mail("1", 10), mail("2", 20), mail("3", 30), mail("4", 40))
@@ -130,7 +130,7 @@ class GespraechViewModelTest {
         runTest(haupt.dispatcher) {
             val gespraech = gespraech()
             testScheduler.advanceUntilIdle()
-            bestand = bestand.map { it.copy(ungelesen = false) } + mail("5", 50, ungelesen = true)
+            bestand = bestand.map { it.copy(unread = false) } + mail("5", 50, ungelesen = true)
             ereignisse.emit(fertig("k1/INBOX", geaendert = true))
             testScheduler.advanceUntilIdle()
             gespraech.lesestand.umklappen { it.nachrichtUmklappen("1") }
@@ -141,7 +141,7 @@ class GespraechViewModelTest {
             assertEquals(listOf(listOf("5")), gelesen)
             assertFalse(
                 gespraech.zustand.value.nachrichten
-                    .any { it.ungelesen },
+                    .any { it.unread },
             )
         }
 

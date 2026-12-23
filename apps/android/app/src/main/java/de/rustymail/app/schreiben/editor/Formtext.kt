@@ -1,9 +1,9 @@
 package de.rustymail.app.schreiben.editor
 
-import de.rustymail.kern.Ausrichtung
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Inlinebild
-import de.rustymail.kern.Schriftgroesse
+import de.rustymail.core.BlockKind
+import de.rustymail.core.FontSize
+import de.rustymail.core.InlineImage
+import de.rustymail.core.TextAlign
 
 /**
  * Wie ein Zeichen ausgezeichnet ist. Ein Bild ist ein Zeichen (U+FFFC) mit
@@ -18,7 +18,7 @@ data class Zeichenform(
     /** `#rrggbb`, klein geschrieben, wie im Kern. */
     val farbe: String? = null,
     val verweis: String? = null,
-    val bild: Inlinebild? = null,
+    val bild: InlineImage? = null,
 ) {
     fun mit(
         merkmal: Merkmal,
@@ -49,16 +49,16 @@ enum class Merkmal { FETT, KURSIV, UNTERSTRICHEN, DURCHGESTRICHEN }
 
 /** Die Form eines Absatzes: alles am `Schreibblock` ausser seinen Läufen. */
 data class Blockform(
-    val art: Blockart = Blockart.Absatz,
+    val art: BlockKind = BlockKind.Paragraph,
     val zitat: UInt = 0u,
-    val groesse: Schriftgroesse = Schriftgroesse.NORMAL,
-    val ausrichtung: Ausrichtung = Ausrichtung.LINKS,
+    val groesse: FontSize = FontSize.NORMAL,
+    val ausrichtung: TextAlign = TextAlign.LEFT,
 ) {
     val listenebene: UInt?
         get() =
             when (val a = art) {
-                is Blockart.Aufzaehlung -> a.ebene
-                is Blockart.Nummeriert -> a.ebene
+                is BlockKind.Bullet -> a.depth
+                is BlockKind.Numbered -> a.depth
                 else -> null
             }
 
@@ -234,9 +234,9 @@ class Formtext(
         val zitatEndet = block.zitat > 0u && (naechster == null || naechster.zitat < block.zitat)
         return when {
             !zeileLeer(zeile) -> null
-            ebene == 0u -> block.copy(art = Blockart.Absatz)
-            ebene != null && block.art is Blockart.Aufzaehlung -> block.copy(art = Blockart.Aufzaehlung(ebene - 1u))
-            ebene != null -> block.copy(art = Blockart.Nummeriert(ebene - 1u))
+            ebene == 0u -> block.copy(art = BlockKind.Paragraph)
+            ebene != null && block.art is BlockKind.Bullet -> block.copy(art = BlockKind.Bullet(ebene - 1u))
+            ebene != null -> block.copy(art = BlockKind.Numbered(ebene - 1u))
             zitatEndet -> block.copy(zitat = block.zitat - 1u)
             else -> null
         }
@@ -247,7 +247,7 @@ class Formtext(
         val block = bloecke.getOrNull(zeile)
         return when {
             block == null -> null
-            block.listenebene != null -> block.copy(art = Blockart.Absatz)
+            block.listenebene != null -> block.copy(art = BlockKind.Paragraph)
             block.zitat > bloecke[zeile - 1].zitat -> block.copy(zitat = block.zitat - 1u)
             else -> null
         }
@@ -286,8 +286,8 @@ class Formtext(
             val oben = bloecke[zeile]
             val amAnfang = d.anfang == zeilenanfang && entfernteZeilen == 0 && !zeileWarLeer
             val folge =
-                if (oben.art is Blockart.Ueberschrift) oben.copy(art = Blockart.Absatz) else oben
-            if (amAnfang && oben.art is Blockart.Ueberschrift && neueZeilen == 1) {
+                if (oben.art is BlockKind.Heading) oben.copy(art = BlockKind.Paragraph) else oben
+            if (amAnfang && oben.art is BlockKind.Heading && neueZeilen == 1) {
                 bloecke[zeile] = folge
                 bloecke.add(zeile + 1, oben)
             } else {
@@ -464,9 +464,9 @@ class Formtext(
             val block = bloecke[z]
             bloecke[z] =
                 block.copy(
-                    art = if (block.art is Blockart.Ueberschrift) Blockart.Absatz else block.art,
-                    groesse = Schriftgroesse.NORMAL,
-                    ausrichtung = Ausrichtung.LINKS,
+                    art = if (block.art is BlockKind.Heading) BlockKind.Paragraph else block.art,
+                    groesse = FontSize.NORMAL,
+                    ausrichtung = TextAlign.LEFT,
                 )
         }
     }
@@ -493,10 +493,10 @@ class Formtext(
             val ebene = block.listenebene ?: 0u
             val art =
                 when (form) {
-                    Absatzform.Absatz -> Blockart.Absatz
-                    is Absatzform.Ueberschrift -> Blockart.Ueberschrift(form.stufe.coerceIn(1u, 3u))
-                    Absatzform.Aufzaehlung -> if (schon) Blockart.Absatz else Blockart.Aufzaehlung(ebene)
-                    Absatzform.Nummeriert -> if (schon) Blockart.Absatz else Blockart.Nummeriert(ebene)
+                    Absatzform.Absatz -> BlockKind.Paragraph
+                    is Absatzform.Ueberschrift -> BlockKind.Heading(form.stufe.coerceIn(1u, 3u))
+                    Absatzform.Aufzaehlung -> if (schon) BlockKind.Paragraph else BlockKind.Bullet(ebene)
+                    Absatzform.Nummeriert -> if (schon) BlockKind.Paragraph else BlockKind.Numbered(ebene)
                 }
             bloecke[z] = block.copy(art = art)
         }
@@ -521,9 +521,9 @@ class Formtext(
                 }
             val neueArt =
                 when {
-                    neu == null -> Blockart.Absatz
-                    art is Blockart.Aufzaehlung -> Blockart.Aufzaehlung(neu)
-                    else -> Blockart.Nummeriert(neu)
+                    neu == null -> BlockKind.Paragraph
+                    art is BlockKind.Bullet -> BlockKind.Bullet(neu)
+                    else -> BlockKind.Numbered(neu)
                 }
             if (neueArt != art) {
                 bloecke[z] = block.copy(art = neueArt)
@@ -550,7 +550,7 @@ class Formtext(
     fun groesseSetzen(
         von: Int,
         bis: Int,
-        groesse: Schriftgroesse,
+        groesse: FontSize,
     ) {
         for (z in zeilenBereich(von, bis)) bloecke[z] = bloecke[z].copy(groesse = groesse)
     }
@@ -558,7 +558,7 @@ class Formtext(
     fun ausrichtungSetzen(
         von: Int,
         bis: Int,
-        ausrichtung: Ausrichtung,
+        ausrichtung: TextAlign,
     ) {
         for (z in zeilenBereich(von, bis)) bloecke[z] = bloecke[z].copy(ausrichtung = ausrichtung)
     }
@@ -578,7 +578,7 @@ class Formtext(
                 zaehler.clear()
                 null
             } else {
-                val nummeriert = block.art is Blockart.Nummeriert
+                val nummeriert = block.art is BlockKind.Numbered
                 zaehler.retainAll { it.zitat == block.zitat && it.ebene <= ebene }
                 val eintrag = zaehler.find { it.ebene == ebene }
                 when {
@@ -604,11 +604,11 @@ class Formtext(
     fun istLeer(): Boolean = text.all { it == '\n' }
 }
 
-private fun absatzformVon(art: Blockart): Absatzform =
+private fun absatzformVon(art: BlockKind): Absatzform =
     when (art) {
-        is Blockart.Ueberschrift -> Absatzform.Ueberschrift(art.stufe)
-        is Blockart.Aufzaehlung -> Absatzform.Aufzaehlung
-        is Blockart.Nummeriert -> Absatzform.Nummeriert
+        is BlockKind.Heading -> Absatzform.Ueberschrift(art.level)
+        is BlockKind.Bullet -> Absatzform.Aufzaehlung
+        is BlockKind.Numbered -> Absatzform.Nummeriert
         else -> Absatzform.Absatz
     }
 

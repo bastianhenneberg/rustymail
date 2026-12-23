@@ -1,7 +1,7 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
+import de.rustymail.core.Event
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -16,10 +16,10 @@ class Gesendetabruf(
 ) {
     private val erledigt = mutableSetOf<String>()
 
-    suspend fun hoeren(ereignisse: Flow<Ereignis>) =
+    suspend fun hoeren(ereignisse: Flow<Event>) =
         ereignisse.collect { ereignis ->
-            if (ereignis is Ereignis.AbgleichFertig && ereignis.kontoId !in erledigt) {
-                if (holen(ereignis.kontoId)) erledigt += ereignis.kontoId
+            if (ereignis is Event.SyncFinished && ereignis.accountId !in erledigt) {
+                if (holen(ereignis.accountId)) erledigt += ereignis.accountId
             }
         }
 
@@ -30,8 +30,8 @@ class Gesendetabruf(
      */
     suspend fun holen(kontoId: String): Boolean =
         try {
-            quelle.kern().gesendetAbgleichen(kontoId)
-        } catch (_: Fehler) {
+            quelle.kern().syncSent(kontoId)
+        } catch (_: CoreException) {
             false
         }
 }

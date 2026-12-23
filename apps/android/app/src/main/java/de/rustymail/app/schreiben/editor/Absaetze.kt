@@ -10,9 +10,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import de.rustymail.kern.Ausrichtung
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Schriftgroesse
+import de.rustymail.core.BlockKind
+import de.rustymail.core.FontSize
+import de.rustymail.core.TextAlign as CoreTextAlign
 
 // Wie die Absätze aussehen: Einzug, Ausrichtung, Größe — und wie sie in
 // Compose voneinander getrennt werden.
@@ -30,13 +30,13 @@ private const val KLEIN = 0.75f
 private const val GROSS = 1.125f
 
 private fun faktor(
-    art: Blockart,
-    groesse: Schriftgroesse,
+    art: BlockKind,
+    groesse: FontSize,
 ): Float? =
     when {
-        art is Blockart.Ueberschrift -> UEBERSCHRIFT[(art.stufe.toInt() - 1).coerceIn(0, UEBERSCHRIFT.lastIndex)]
-        groesse == Schriftgroesse.KLEIN -> KLEIN
-        groesse == Schriftgroesse.GROSS -> GROSS
+        art is BlockKind.Heading -> UEBERSCHRIFT[(art.level.toInt() - 1).coerceIn(0, UEBERSCHRIFT.lastIndex)]
+        groesse == FontSize.SMALL -> KLEIN
+        groesse == FontSize.LARGE -> GROSS
         else -> null
     }
 
@@ -116,9 +116,9 @@ private fun absatzstil(
     val einzugDp = block.zitat.toFloat() * ZITATEINZUG_DP + (block.listenebene?.toFloat() ?: 0f) * LISTENEINZUG_DP
     val ausrichtung =
         when (block.ausrichtung) {
-            Ausrichtung.MITTE -> TextAlign.Center
-            Ausrichtung.RECHTS -> TextAlign.End
-            Ausrichtung.LINKS -> TextAlign.Unspecified
+            CoreTextAlign.CENTER -> TextAlign.Center
+            CoreTextAlign.RIGHT -> TextAlign.End
+            CoreTextAlign.LEFT -> TextAlign.Unspecified
         }
     val ersteZeile = with(stil.dichte) { einzugDp.dp.toSp().value }
     // Die Marke hängt: Folgezeilen beginnen unter dem Text, nicht unter ihr.
@@ -141,7 +141,7 @@ private fun groesseDarstellen(
     puffer.addStyle(
         SpanStyle(
             fontSize = faktor.em,
-            fontWeight = if (block.art is Blockart.Ueberschrift) FontWeight.Bold else null,
+            fontWeight = if (block.art is BlockKind.Heading) FontWeight.Bold else null,
         ),
         ort.ausAnfang,
         ort.ausEnde,

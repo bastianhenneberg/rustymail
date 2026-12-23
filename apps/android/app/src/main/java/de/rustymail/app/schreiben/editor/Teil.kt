@@ -1,6 +1,6 @@
 package de.rustymail.app.schreiben.editor
 
-import de.rustymail.kern.Schreibblock
+import de.rustymail.core.ComposeBlock
 
 /**
  * Ein Stück des Editors: bearbeitbarer Text oder ein bewahrter Block
@@ -12,6 +12,6 @@ sealed interface Teil {
     ) : Teil
 
     data class Bewahrt(
-        val block: Schreibblock,
+        val block: ComposeBlock,
     ) : Teil
 }

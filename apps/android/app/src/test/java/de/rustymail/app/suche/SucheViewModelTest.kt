@@ -6,10 +6,10 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Suchergebnis
-import de.rustymail.kern.Suchtreffer
-import de.rustymail.kern.Textstueck
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.SearchHit
+import de.rustymail.core.SearchResult
+import de.rustymail.core.TextPiece
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -27,35 +27,35 @@ class SucheViewModelTest {
     private fun treffer(
         ordner: String,
         id: String,
-    ) = Suchtreffer("k1/$ordner", ordner, zeile(id), listOf(Textstueck(id, true)), emptyList())
+    ) = SearchHit("k1/$ordner", ordner, zeile(id), listOf(TextPiece(id, true)), emptyList())
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun suchen(
-                kontoId: String,
-                abfrage: String,
-                anzahl: UInt,
-            ): Suchergebnis {
-                gefragt += abfrage
-                return Suchergebnis(
-                    abfrage,
-                    listOf(treffer("INBOX", abfrage)),
-                    nurLokal = true,
-                    nichtDurchsucht = emptyList(),
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun search(
+                accountId: String,
+                query: String,
+                count: UInt,
+            ): SearchResult {
+                gefragt += query
+                return SearchResult(
+                    query,
+                    listOf(treffer("INBOX", query)),
+                    localOnly = true,
+                    notSearchedFolders = emptyList(),
                 )
             }
 
-            override suspend fun suchenAufServer(
-                kontoId: String,
-                abfrage: String,
-                anzahl: UInt,
-            ): Suchergebnis {
-                beimServer += abfrage
-                return Suchergebnis(
-                    abfrage,
-                    listOf(treffer("INBOX", abfrage), treffer("Archiv", "alt")),
-                    nurLokal = false,
-                    nichtDurchsucht = listOf("k1/Kaputt"),
+            override suspend fun searchOnServer(
+                accountId: String,
+                query: String,
+                count: UInt,
+            ): SearchResult {
+                beimServer += query
+                return SearchResult(
+                    query,
+                    listOf(treffer("INBOX", query), treffer("Archiv", "alt")),
+                    localOnly = false,
+                    notSearchedFolders = listOf("k1/Kaputt"),
                 )
             }
         }
@@ -75,7 +75,7 @@ class SucheViewModelTest {
             assertEquals(listOf("werk"), beimServer)
             assertFalse(zustand.nurLokal)
             assertFalse(zustand.suchtAufDemServer)
-            assertEquals(listOf("werk", "alt"), zustand.treffer.map { it.zeile.threadId })
+            assertEquals(listOf("werk", "alt"), zustand.treffer.map { it.row.threadId })
             assertEquals(listOf("k1/Kaputt"), zustand.nichtDurchsucht)
 
             // Weitergetippt: wieder nur hier, und der Knopf ist wieder da.
@@ -85,7 +85,7 @@ class SucheViewModelTest {
             assertEquals(
                 listOf("werkzeug"),
                 suche.zustand.value.treffer
-                    .map { it.zeile.threadId },
+                    .map { it.row.threadId },
             )
             assertEquals(emptyList<String>(), suche.zustand.value.nichtDurchsucht)
         }
@@ -123,7 +123,7 @@ class SucheViewModelTest {
             assertEquals(
                 listOf("werk"),
                 suche.zustand.value.treffer
-                    .map { it.zeile.threadId },
+                    .map { it.row.threadId },
             )
         }
 
@@ -135,6 +135,6 @@ class SucheViewModelTest {
             testScheduler.advanceUntilIdle()
             suche.eingeben("")
             testScheduler.advanceUntilIdle()
-            assertEquals(emptyList<Suchtreffer>(), suche.zustand.value.treffer)
+            assertEquals(emptyList<SearchHit>(), suche.zustand.value.treffer)
         }
 }

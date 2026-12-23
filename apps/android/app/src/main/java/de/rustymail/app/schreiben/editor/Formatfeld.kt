@@ -183,7 +183,7 @@ internal data class Ausgabe(
     val zeilenanfaenge: IntArray,
     val zeilenenden: IntArray,
     val zitat: IntArray,
-    val bilder: List<Pair<Int, de.rustymail.kern.Inlinebild>>,
+    val bilder: List<Pair<Int, de.rustymail.core.InlineImage>>,
     /** Länge der Listenmarke am Anfang jeder Zeile (0 ohne Marke). */
     val marken: IntArray = IntArray(zeilenanfaenge.size),
     /** Der dargestellte Text selbst. */

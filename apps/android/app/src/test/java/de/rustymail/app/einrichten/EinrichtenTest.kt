@@ -5,11 +5,11 @@ package de.rustymail.app.einrichten
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Kontoentwurf
-import de.rustymail.kern.Verschluesselung
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Health
+import de.rustymail.core.NewAccount
+import de.rustymail.core.TlsMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -55,22 +55,22 @@ class EinrichtenTest {
     @Test
     fun aus_dem_formular_wird_ein_imap_entwurf_mit_adresse_als_benutzer() {
         val entwurf = entwurf(ausgefuellt)
-        assertEquals("abgleich@localhost", entwurf.verbindung.benutzer)
-        assertEquals(3993.toUShort(), entwurf.verbindung.port)
-        assertEquals(Verschluesselung.TLS, entwurf.verbindung.verschluesselung)
-        assertEquals(3465.toUShort(), entwurf.verbindung.smtpPort)
-        assertNull(entwurf.absendername)
+        assertEquals("abgleich@localhost", entwurf.connection.username)
+        assertEquals(3993.toUShort(), entwurf.connection.port)
+        assertEquals(TlsMode.TLS, entwurf.connection.tlsMode)
+        assertEquals(3465.toUShort(), entwurf.connection.smtpPort)
+        assertNull(entwurf.senderName)
         // STARTTLS ist eine eigene Wahl, auch auf einem eigenen Port (GreenMail: 3143).
-        val starttls = entwurf(ausgefuellt.copy(imapPort = "3143", starttls = true)).verbindung
-        assertEquals(Verschluesselung.STARTTLS, starttls.verschluesselung)
+        val starttls = entwurf(ausgefuellt.copy(imapPort = "3143", starttls = true)).connection
+        assertEquals(TlsMode.STARTTLS, starttls.tlsMode)
         assertEquals(3143.toUShort(), starttls.port)
     }
 
     @Test
     fun unbrauchbare_eingaben_sagen_warum() {
-        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(adresse = "ohne-at")) }
-        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(passwort = "")) }
-        assertThrows(Fehler.Eingabe::class.java) { entwurf(ausgefuellt.copy(imapPort = "99999")) }
+        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(adresse = "ohne-at")) }
+        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(passwort = "")) }
+        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(imapPort = "99999")) }
     }
 
     @Test
@@ -78,13 +78,13 @@ class EinrichtenTest {
         runTest(haupt.dispatcher) {
             var angelegt = 0
             val kern =
-                object : KernInterface by unbenutzterKern() {
-                    override suspend fun entwurfPruefen(
-                        entwurf: Kontoentwurf,
-                        kontoId: String?,
-                    ) = Gesundheit.Kaputt("Passwort falsch")
+                object : CoreInterface by unbenutzterKern() {
+                    override suspend fun checkDraft(
+                        draft: NewAccount,
+                        accountId: String?,
+                    ) = Health.Broken("Passwort falsch")
 
-                    override suspend fun kontoAnlegen(entwurf: Kontoentwurf): String {
+                    override suspend fun createAccount(draft: NewAccount): String {
                         angelegt++
                         return "k1"
                     }
@@ -101,16 +101,16 @@ class EinrichtenTest {
     @Test
     fun ein_guter_zugang_wird_angelegt() =
         runTest(haupt.dispatcher) {
-            var angelegt: Kontoentwurf? = null
+            var angelegt: NewAccount? = null
             val kern =
-                object : KernInterface by unbenutzterKern() {
-                    override suspend fun entwurfPruefen(
-                        entwurf: Kontoentwurf,
-                        kontoId: String?,
-                    ) = Gesundheit.Gut
+                object : CoreInterface by unbenutzterKern() {
+                    override suspend fun checkDraft(
+                        draft: NewAccount,
+                        accountId: String?,
+                    ) = Health.Good
 
-                    override suspend fun kontoAnlegen(entwurf: Kontoentwurf): String {
-                        angelegt = entwurf
+                    override suspend fun createAccount(draft: NewAccount): String {
+                        angelegt = draft
                         return "k1"
                     }
                 }
@@ -119,6 +119,6 @@ class EinrichtenTest {
             einrichten.anlegen()
             testScheduler.advanceUntilIdle()
             assertTrue(einrichten.zustand.value.fertig)
-            assertEquals("beispiel", angelegt?.geheimnis)
+            assertEquals("beispiel", angelegt?.secret)
         }
 }

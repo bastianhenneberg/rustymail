@@ -1,7 +1,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.ordner
-import de.rustymail.kern.Ordnerrolle
+import de.rustymail.core.FolderRole
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -9,7 +9,7 @@ class FolderTreeTest {
     private fun unter(
         pfad: String,
         eltern: String?,
-    ) = ordner(pfad, Ordnerrolle.SONSTIGER).copy(parentId = eltern?.let { "k1/$it" })
+    ) = ordner(pfad, FolderRole.OTHER).copy(parentId = eltern?.let { "k1/$it" })
 
     /** A subfolder moves directly below its parent; siblings keep their order. */
     @Test
@@ -17,7 +17,7 @@ class FolderTreeTest {
         val tree =
             folderTree(
                 listOf(
-                    ordner("INBOX", Ordnerrolle.EINGANG),
+                    ordner("INBOX", FolderRole.INBOX),
                     unter("Projekte", null),
                     unter("Rechnungen", "INBOX"),
                     unter("Garten", "Projekte"),
@@ -26,7 +26,7 @@ class FolderTreeTest {
             )
         assertEquals(
             listOf("INBOX" to 0, "Rechnungen" to 1, "Projekte" to 0, "Garten" to 1, "Beete" to 2),
-            tree.map { it.folder.pfad to it.level },
+            tree.map { it.folder.path to it.level },
         )
     }
 
@@ -41,6 +41,6 @@ class FolderTreeTest {
                     unter("B", "A"),
                 ),
             )
-        assertEquals(listOf("Waise" to 0, "A" to 0, "B" to 0), tree.map { it.folder.pfad to it.level })
+        assertEquals(listOf("Waise" to 0, "A" to 0, "B" to 0), tree.map { it.folder.path to it.level })
     }
 }

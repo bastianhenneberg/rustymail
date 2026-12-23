@@ -4,7 +4,7 @@ import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
-import de.rustymail.kern.KontoAnsicht
+import de.rustymail.core.AccountInfo
 
 /** Wie die App aussieht. */
 data class Aussehen(
@@ -22,7 +22,7 @@ data class Meldestand(
 
 /** Was der Kern über die Einstellungen weiss. */
 data class Kernstand(
-    val konten: List<KontoAnsicht> = emptyList(),
+    val konten: List<AccountInfo> = emptyList(),
     /** Absender, deren fremde Bilder ohne Nachfrage laden. */
     val bilderfreigaben: List<String> = emptyList(),
 )

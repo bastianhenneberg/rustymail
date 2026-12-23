@@ -238,10 +238,10 @@ private fun Bewahrtteil(
     editor: Schreibeditor,
     teil: Editorteil.Bewahrt,
 ) {
-    val html = (teil.block.art as? de.rustymail.kern.Blockart.Bewahrt)?.html ?: return
+    val html = (teil.block.kind as? de.rustymail.core.BlockKind.Preserved)?.html ?: return
     val form = MaterialTheme.shapes.small
     // Im Zitat eingerückt, mit denselben Balken wie der Text davor und danach.
-    val tiefe = teil.block.zitat.toInt()
+    val tiefe = teil.block.quote.toInt()
     val balken = MaterialTheme.colorScheme.outline
     Column(
         Modifier
@@ -273,7 +273,9 @@ private fun Bewahrtteil(
                     Abschottung.antworten(
                         adresse,
                         fremdeErlaubt = false,
-                        inline = { kennung -> editor.bild(kennung)?.let { Abschottung.Bild(it.medientyp, it.inhalt) } },
+                        inline = { kennung ->
+                            editor.bild(kennung)?.let { Abschottung.Bild(it.mediaType, it.content) }
+                        },
                         fremd = { null },
                     )
                 },

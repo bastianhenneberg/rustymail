@@ -9,7 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import de.rustymail.kern.Anbieter
+import de.rustymail.core.Provider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +22,7 @@ class EinrichtenScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var zustand by mutableStateOf(EinrichtenZustand())
-    private val gewaehlt = mutableListOf<Anbieter>()
+    private val gewaehlt = mutableListOf<Provider>()
     private val geoeffnet = mutableListOf<Boolean>()
     private var abgebrochen = 0
 
@@ -32,7 +32,7 @@ class EinrichtenScreenTest {
 
             override fun anlegen() = Unit
 
-            override fun mitAnbieter(anbieter: Anbieter) {
+            override fun mitAnbieter(anbieter: Provider) {
                 gewaehlt += anbieter
             }
 
@@ -55,7 +55,7 @@ class EinrichtenScreenTest {
         compose.setContent { EinrichtenScreen(zustand, aktionen) }
         compose.onNodeWithText("Mit Microsoft").performClick()
         compose.onNodeWithText("Mit Google").performClick()
-        assertEquals(listOf(Anbieter.MICROSOFT, Anbieter.GOOGLE), gewaehlt)
+        assertEquals(listOf(Provider.MICROSOFT, Provider.GOOGLE), gewaehlt)
     }
 
     @Test
@@ -68,7 +68,7 @@ class EinrichtenScreenTest {
 
     @Test
     fun die_anmeldeseite_geht_als_custom_tab_auf_und_laesst_sich_abbrechen() {
-        zustand = EinrichtenZustand(imBrowser = Anbieter.MICROSOFT, browserOeffnen = "https://anbieter.example/a")
+        zustand = EinrichtenZustand(imBrowser = Provider.MICROSOFT, browserOeffnen = "https://anbieter.example/a")
         compose.setContent { EinrichtenScreen(zustand, aktionen) }
         compose.waitForIdle()
 

@@ -1,49 +1,49 @@
 package de.rustymail.app
 
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.KontoAnsicht
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.Address
+import de.rustymail.core.Body
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.ThreadSummary
 import java.lang.reflect.Proxy
 
 /**
  * Ein Kern ohne .so: Jeder Test überschreibt, was er braucht; jeder andere
  * Aufruf wirft und fällt damit auf, statt still etwas zu liefern.
  */
-fun unbenutzterKern(): KernInterface =
-    Proxy.newProxyInstance(KernInterface::class.java.classLoader, arrayOf(KernInterface::class.java)) { _, methode, _ ->
+fun unbenutzterKern(): CoreInterface =
+    Proxy.newProxyInstance(CoreInterface::class.java.classLoader, arrayOf(CoreInterface::class.java)) { _, methode, _ ->
         throw UnsupportedOperationException("Attrappe: ${methode.name} nicht vorgesehen")
-    } as KernInterface
+    } as CoreInterface
 
-fun quelle(kern: KernInterface) = KernQuelle { kern }
+fun quelle(kern: CoreInterface) = KernQuelle { kern }
 
 fun konto(id: String = "k1") =
-    KontoAnsicht(
+    AccountInfo(
         id = id,
-        beschriftung = "$id@localhost",
-        adresse = "$id@localhost",
-        absendername = null,
-        gesundheit = de.rustymail.kern.Gesundheit.Gut,
-        ungelesen = 0u,
+        label = "$id@localhost",
+        address = "$id@localhost",
+        senderName = null,
+        health = de.rustymail.core.Health.Good,
+        unread = 0u,
     )
 
 fun ordner(
     pfad: String,
-    rolle: Ordnerrolle,
+    rolle: FolderRole,
     ungelesen: UInt = 0u,
     konto: String = "k1",
-) = OrdnerAnsicht(
+) = FolderInfo(
     id = "$konto/$pfad",
-    pfad = pfad,
-    beschriftung = pfad,
-    rolle = rolle,
-    gesamt = 10u,
-    ungelesen = ungelesen,
+    path = pfad,
+    label = pfad,
+    role = rolle,
+    total = 10u,
+    unread = ungelesen,
 )
 
 fun zeile(
@@ -51,33 +51,33 @@ fun zeile(
     betreff: String = "Betreff $id",
     am: Long = 1_000L,
     ungelesen: Boolean = false,
-) = ThreadZeile(
+) = ThreadSummary(
     threadId = id,
-    betreff = betreff,
-    beteiligte = listOf("Lena Sommer"),
-    vorschau = "",
-    letzteNachrichtAm = am,
-    anzahl = 1u,
-    ungelesen = ungelesen,
-    markiert = false,
-    hatAnhang = false,
-    schlummertBis = null,
+    subject = betreff,
+    participants = listOf("Lena Sommer"),
+    preview = "",
+    lastMessageAt = am,
+    count = 1u,
+    unread = ungelesen,
+    flagged = false,
+    hasAttachment = false,
+    snoozedUntil = null,
 )
 
 fun nachricht(
     id: String,
-    koerper: Koerper,
-    von: Adresse = Adresse("Lena Sommer", "lena@localhost"),
-) = NachrichtAnsicht(
+    koerper: Body,
+    von: Address = Address("Lena Sommer", "lena@localhost"),
+) = MessageInfo(
     id = id,
     threadId = "t1",
-    betreff = "Betreff",
-    von = von,
-    an = listOf(Adresse(null, "abgleich@localhost")),
-    kopie = emptyList(),
-    blindkopie = emptyList(),
-    gesendetAm = 1_765_800_000_000L,
-    ungelesen = true,
-    koerper = koerper,
-    anhaenge = emptyList(),
+    subject = "Betreff",
+    from = von,
+    to = listOf(Address(null, "abgleich@localhost")),
+    cc = emptyList(),
+    bcc = emptyList(),
+    sentAt = 1_765_800_000_000L,
+    unread = true,
+    body = koerper,
+    attachments = emptyList(),
 )

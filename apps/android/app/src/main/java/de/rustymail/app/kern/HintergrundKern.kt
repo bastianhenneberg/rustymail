@@ -1,42 +1,42 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Angemeldet
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Anhanginhalt
-import de.rustymail.kern.Assistentlage
-import de.rustymail.kern.Assistentquelle
-import de.rustymail.kern.Beobachtung
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Browseranmeldung
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Entwurf
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.KontoAnsicht
-import de.rustymail.kern.Kontoaenderung
-import de.rustymail.kern.Kontoeinstellungen
-import de.rustymail.kern.Kontoentwurf
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Nachgeholt
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Ollamaangabe
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Ordnervorschlag
-import de.rustymail.kern.Schreibart
-import de.rustymail.kern.Schreibdokument
-import de.rustymail.kern.Schreibvorlage
-import de.rustymail.kern.Sendeauftrag
-import de.rustymail.kern.Signatur
-import de.rustymail.kern.Signaturart
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.Suchergebnis
-import de.rustymail.kern.ThreadSeite
-import de.rustymail.kern.ThreadZeile
-import de.rustymail.kern.Verschiebung
+import de.rustymail.core.AccountChange
+import de.rustymail.core.AccountInfo
+import de.rustymail.core.AccountSettings
+import de.rustymail.core.AssistantSource
+import de.rustymail.core.AssistantState
+import de.rustymail.core.AttachmentContent
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.BackfillResult
+import de.rustymail.core.BrowserLogin
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.ComposeTemplate
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Draft
+import de.rustymail.core.DraftContent
+import de.rustymail.core.DraftFile
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
+import de.rustymail.core.FolderSuggestion
+import de.rustymail.core.Health
+import de.rustymail.core.ListFilter
+import de.rustymail.core.LoginResult
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.MoveReceipt
+import de.rustymail.core.NewAccount
+import de.rustymail.core.OllamaAddressInfo
+import de.rustymail.core.OutgoingMail
+import de.rustymail.core.Provider
+import de.rustymail.core.RemoteContentState
+import de.rustymail.core.SearchResult
+import de.rustymail.core.Signature
+import de.rustymail.core.SignatureKind
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadPage
+import de.rustymail.core.ThreadSummary
+import de.rustymail.core.Watch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -56,314 +56,313 @@ import kotlinx.coroutines.withContext
  */
 @Suppress("TooManyFunctions")
 class HintergrundKern(
-    private val kern: KernInterface,
+    private val kern: CoreInterface,
     private val io: CoroutineDispatcher,
-) : KernInterface {
-    private suspend fun <T> auf(aufruf: suspend KernInterface.() -> T): T = withContext(io) { kern.aufruf() }
+) : CoreInterface {
+    private suspend fun <T> auf(aufruf: suspend CoreInterface.() -> T): T = withContext(io) { kern.aufruf() }
 
-    override suspend fun anmeldungAbschliessen(rueckkehr: String): Angemeldet = auf { anmeldungAbschliessen(rueckkehr) }
+    override suspend fun finishLogin(callback: String): LoginResult = auf { finishLogin(callback) }
 
-    override suspend fun anmeldungBeginnen(
-        anbieter: Anbieter,
-        umleitung: String,
-        kontoId: String?,
-    ): Browseranmeldung = auf { anmeldungBeginnen(anbieter, umleitung, kontoId) }
+    override suspend fun beginLogin(
+        provider: Provider,
+        redirect: String,
+        accountId: String?,
+    ): BrowserLogin = auf { beginLogin(provider, redirect, accountId) }
 
-    override suspend fun entwuerfe(ordnerId: String): List<ThreadZeile> = auf { entwuerfe(ordnerId) }
+    override suspend fun drafts(folderId: String): List<ThreadSummary> = auf { drafts(folderId) }
 
-    override suspend fun entwuerfeAbgleichen(kontoId: String) = auf { entwuerfeAbgleichen(kontoId) }
+    override suspend fun syncDrafts(accountId: String) = auf { syncDrafts(accountId) }
 
-    override suspend fun entwurfAnhaengen(
-        entwurfId: String,
-        dateien: List<Datei>,
-    ): List<AnhangAnsicht> = auf { entwurfAnhaengen(entwurfId, dateien) }
+    override suspend fun attachToDraft(
+        draftId: String,
+        files: List<DraftFile>,
+    ): List<AttachmentInfo> = auf { attachToDraft(draftId, files) }
 
-    override suspend fun entwurfBilderAblegen(
-        entwurfId: String,
-        bilder: List<Bild>,
-    ) = auf { entwurfBilderAblegen(entwurfId, bilder) }
+    override suspend fun saveDraftImages(
+        draftId: String,
+        images: List<ComposeImage>,
+    ) = auf { saveDraftImages(draftId, images) }
 
-    override suspend fun entwurfAnhangEntfernen(
-        entwurfId: String,
-        anhangId: String,
-    ): List<AnhangAnsicht> = auf { entwurfAnhangEntfernen(entwurfId, anhangId) }
+    override suspend fun removeDraftAttachment(
+        draftId: String,
+        attachmentId: String,
+    ): List<AttachmentInfo> = auf { removeDraftAttachment(draftId, attachmentId) }
 
-    override suspend fun entwurfOeffnen(
-        ordnerId: String,
-        schluessel: String,
-    ): Entwurf = auf { entwurfOeffnen(ordnerId, schluessel) }
+    override suspend fun openDraft(
+        folderId: String,
+        key: String,
+    ): Draft = auf { openDraft(folderId, key) }
 
-    override suspend fun entwurfSpeichern(
-        entwurfId: String,
-        stand: Long,
-        inhalt: Entwurfsinhalt,
-    ): List<AnhangAnsicht> = auf { entwurfSpeichern(entwurfId, stand, inhalt) }
+    override suspend fun saveDraft(
+        draftId: String,
+        state: Long,
+        content: DraftContent,
+    ): List<AttachmentInfo> = auf { saveDraft(draftId, state, content) }
 
-    override suspend fun entwurfVerwerfen(entwurfId: String) = auf { entwurfVerwerfen(entwurfId) }
+    override suspend fun discardDraft(draftId: String) = auf { discardDraft(draftId) }
 
-    override suspend fun signaturSetzen(
-        kontoId: String,
-        signatur: String?,
-    ) = auf { signaturSetzen(kontoId, signatur) }
+    override suspend fun setSignature(
+        accountId: String,
+        signature: String?,
+    ) = auf { setSignature(accountId, signature) }
 
-    override suspend fun signatur(kontoId: String): Signatur = auf { signatur(kontoId) }
+    override suspend fun signature(accountId: String): Signature = auf { signature(accountId) }
 
-    override suspend fun signaturArtSetzen(
-        kontoId: String,
-        art: Signaturart,
-    ): Signatur = auf { signaturArtSetzen(kontoId, art) }
+    override suspend fun setSignatureKind(
+        accountId: String,
+        kind: SignatureKind,
+    ): Signature = auf { setSignatureKind(accountId, kind) }
 
-    override suspend fun htmlSignaturSetzen(
-        kontoId: String,
+    override suspend fun setHtmlSignature(
+        accountId: String,
         html: String,
-    ): Signatur = auf { htmlSignaturSetzen(kontoId, html) }
+    ): Signature = auf { setHtmlSignature(accountId, html) }
 
-    override suspend fun signaturBildEinfuegen(
-        kontoId: String,
-        datei: Datei,
-    ): Signatur = auf { signaturBildEinfuegen(kontoId, datei) }
+    override suspend fun insertSignatureImage(
+        accountId: String,
+        file: DraftFile,
+    ): Signature = auf { insertSignatureImage(accountId, file) }
 
-    override suspend fun signaturDokumentSetzen(
-        kontoId: String,
-        dokument: Schreibdokument,
-        bilder: List<Bild>,
-    ): Signatur = auf { signaturDokumentSetzen(kontoId, dokument, bilder) }
+    override suspend fun setSignatureDocument(
+        accountId: String,
+        document: ComposeDocument,
+        images: List<ComposeImage>,
+    ): Signature = auf { setSignatureDocument(accountId, document, images) }
 
-    override suspend fun schreibweise(kontoId: String): Boolean = auf { schreibweise(kontoId) }
+    override suspend fun composeFormat(accountId: String): Boolean = auf { composeFormat(accountId) }
 
-    override suspend fun schreibweiseSetzen(
-        kontoId: String,
-        formatiert: Boolean,
-    ) = auf { schreibweiseSetzen(kontoId, formatiert) }
+    override suspend fun setComposeFormat(
+        accountId: String,
+        formatted: Boolean,
+    ) = auf { setComposeFormat(accountId, formatted) }
 
-    override suspend fun signaturBilderUebernehmen(kontoId: String): Signatur =
-        auf { signaturBilderUebernehmen(kontoId) }
+    override suspend fun adoptSignatureImages(accountId: String): Signature = auf { adoptSignatureImages(accountId) }
 
-    override suspend fun abgleichen(ordnerId: String) = auf { abgleichen(ordnerId) }
+    override suspend fun sync(folderId: String) = auf { sync(folderId) }
 
-    override suspend fun anhang(anhangId: String): Anhanginhalt = auf { anhang(anhangId) }
+    override suspend fun attachment(attachmentId: String): AttachmentContent = auf { attachment(attachmentId) }
 
-    override suspend fun antworten(
-        ordnerId: String,
+    override suspend fun reply(
+        folderId: String,
         threadId: String,
         text: String,
-    ) = auf { antworten(ordnerId, threadId, text) }
+    ) = auf { reply(folderId, threadId, text) }
 
-    override suspend fun archivieren(
-        ordnerId: String,
+    override suspend fun archive(
+        folderId: String,
         threadId: String,
-    ) = auf { archivieren(ordnerId, threadId) }
+    ) = auf { archive(folderId, threadId) }
 
-    override suspend fun beobachten(kontoId: String): Beobachtung = auf { beobachten(kontoId) }
+    override suspend fun watch(accountId: String): Watch = auf { watch(accountId) }
 
-    override suspend fun entwurfPruefen(
-        entwurf: Kontoentwurf,
-        kontoId: String?,
-    ): Gesundheit = auf { entwurfPruefen(entwurf, kontoId) }
+    override suspend fun checkDraft(
+        draft: NewAccount,
+        accountId: String?,
+    ): Health = auf { checkDraft(draft, accountId) }
 
-    override suspend fun fremdesBild(adresse: String): Anhanginhalt = auf { fremdesBild(adresse) }
+    override suspend fun remoteImage(address: String): AttachmentContent = auf { remoteImage(address) }
 
-    override suspend fun bilderstand(nachrichtIds: List<String>): List<Bilderstand> = auf { bilderstand(nachrichtIds) }
+    override suspend fun remoteContentState(localIds: List<String>): List<RemoteContentState> =
+        auf { remoteContentState(localIds) }
 
-    override suspend fun bilderfreigabeSetzen(absender: String) = auf { bilderfreigabeSetzen(absender) }
+    override suspend fun setRemoteContent(sender: String) = auf { setRemoteContent(sender) }
 
-    override suspend fun bilderfreigabeEntfernen(absender: String) = auf { bilderfreigabeEntfernen(absender) }
+    override suspend fun removeRemoteContent(sender: String) = auf { removeRemoteContent(sender) }
 
-    override suspend fun bilderfreigaben(): List<String> = auf { bilderfreigaben() }
+    override suspend fun remoteContentPermissions(): List<String> = auf { remoteContentPermissions() }
 
-    override suspend fun gelesenSetzen(
-        ordnerId: String,
+    override suspend fun setSeen(
+        folderId: String,
         threadId: String,
-        gelesen: Boolean,
-    ) = auf { gelesenSetzen(ordnerId, threadId, gelesen) }
+        read: Boolean,
+    ) = auf { setSeen(folderId, threadId, read) }
 
-    override suspend fun gespraech(
-        ordnerId: String,
+    override suspend fun thread(
+        folderId: String,
         threadId: String,
-    ): List<NachrichtAnsicht> = auf { gespraech(ordnerId, threadId) }
+    ): List<MessageInfo> = auf { thread(folderId, threadId) }
 
-    override suspend fun gesendetAbgleichen(kontoId: String): Boolean = auf { gesendetAbgleichen(kontoId) }
+    override suspend fun syncSent(accountId: String): Boolean = auf { syncSent(accountId) }
 
-    override suspend fun inlineBild(
-        nachrichtId: String,
+    override suspend fun inlineImage(
+        localId: String,
         contentId: String,
-    ): Anhanginhalt = auf { inlineBild(nachrichtId, contentId) }
+    ): AttachmentContent = auf { inlineImage(localId, contentId) }
 
-    override suspend fun konten(): List<KontoAnsicht> = auf { konten() }
+    override suspend fun accounts(): List<AccountInfo> = auf { accounts() }
 
-    override suspend fun kontoAnlegen(entwurf: Kontoentwurf): String = auf { kontoAnlegen(entwurf) }
+    override suspend fun createAccount(draft: NewAccount): String = auf { createAccount(draft) }
 
-    override suspend fun kontoBearbeiten(
-        kontoId: String,
-        aenderung: Kontoaenderung,
-    ) = auf { kontoBearbeiten(kontoId, aenderung) }
+    override suspend fun editAccount(
+        accountId: String,
+        change: AccountChange,
+    ) = auf { editAccount(accountId, change) }
 
-    override suspend fun kontoEinstellungen(kontoId: String): Kontoeinstellungen = auf { kontoEinstellungen(kontoId) }
+    override suspend fun accountSettings(accountId: String): AccountSettings = auf { accountSettings(accountId) }
 
-    override suspend fun kontoEntfernen(kontoId: String) = auf { kontoEntfernen(kontoId) }
+    override suspend fun removeAccount(accountId: String) = auf { removeAccount(accountId) }
 
-    override suspend fun loeschen(
-        ordnerId: String,
+    override suspend fun delete(
+        folderId: String,
         threadId: String,
-    ) = auf { loeschen(ordnerId, threadId) }
+    ) = auf { delete(folderId, threadId) }
 
-    override suspend fun markieren(
-        ordnerId: String,
+    override suspend fun setFlagged(
+        folderId: String,
         threadId: String,
-        markiert: Boolean,
-    ) = auf { markieren(ordnerId, threadId, markiert) }
+        flagged: Boolean,
+    ) = auf { setFlagged(folderId, threadId, flagged) }
 
-    override suspend fun nachricht(nachrichtId: String): NachrichtAnsicht = auf { nachricht(nachrichtId) }
+    override suspend fun message(localId: String): MessageInfo = auf { message(localId) }
 
-    override suspend fun nachrichtenGelesenSetzen(
-        ordnerId: String,
+    override suspend fun setMessagesSeen(
+        folderId: String,
         threadId: String,
-        nachrichtIds: List<String>,
-        gelesen: Boolean,
-    ) = auf { nachrichtenGelesenSetzen(ordnerId, threadId, nachrichtIds, gelesen) }
+        localIds: List<String>,
+        read: Boolean,
+    ) = auf { setMessagesSeen(folderId, threadId, localIds, read) }
 
-    override suspend fun offeneAuftraege(kontoId: String): UInt = auf { offeneAuftraege(kontoId) }
+    override suspend fun pendingJobs(accountId: String): UInt = auf { pendingJobs(accountId) }
 
-    override suspend fun ordner(kontoId: String): List<OrdnerAnsicht> = auf { ordner(kontoId) }
+    override suspend fun folders(accountId: String): List<FolderInfo> = auf { folders(accountId) }
 
-    override suspend fun schreibvorlage(
-        kontoId: String,
-        art: Schreibart,
-        bezugNachrichtId: String?,
-    ): Schreibvorlage = auf { schreibvorlage(kontoId, art, bezugNachrichtId) }
+    override suspend fun composeTemplate(
+        accountId: String,
+        kind: ComposeKind,
+        referenceLocalId: String?,
+    ): ComposeTemplate = auf { composeTemplate(accountId, kind, referenceLocalId) }
 
-    override suspend fun senden(auftrag: Sendeauftrag) = auf { senden(auftrag) }
+    override suspend fun send(action: OutgoingMail) = auf { send(action) }
 
-    override suspend fun sucheNachtragen(anzahl: UInt): UInt = auf { sucheNachtragen(anzahl) }
+    override suspend fun fillInSearch(count: UInt): UInt = auf { fillInSearch(count) }
 
-    override suspend fun suchen(
-        kontoId: String,
-        abfrage: String,
-        anzahl: UInt,
-    ): Suchergebnis = auf { suchen(kontoId, abfrage, anzahl) }
+    override suspend fun search(
+        accountId: String,
+        query: String,
+        count: UInt,
+    ): SearchResult = auf { search(accountId, query, count) }
 
-    override suspend fun suchenAufServer(
-        kontoId: String,
-        abfrage: String,
-        anzahl: UInt,
-    ): Suchergebnis = auf { suchenAufServer(kontoId, abfrage, anzahl) }
+    override suspend fun searchOnServer(
+        accountId: String,
+        query: String,
+        count: UInt,
+    ): SearchResult = auf { searchOnServer(accountId, query, count) }
 
     override suspend fun threads(
-        ordnerId: String,
-        marke: String?,
-        anzahl: UInt,
-    ): ThreadSeite = auf { threads(ordnerId, marke, anzahl) }
+        folderId: String,
+        marker: String?,
+        count: UInt,
+    ): ThreadPage = auf { threads(folderId, marker, count) }
 
-    override suspend fun gespraechsliste(
-        ordnerId: String,
-        filter: Listenfilter,
-        marke: String?,
-        anzahl: UInt,
-        behalten: String?,
-    ): ThreadSeite = auf { gespraechsliste(ordnerId, filter, marke, anzahl, behalten) }
+    override suspend fun threadList(
+        folderId: String,
+        filter: ListFilter,
+        marker: String?,
+        count: UInt,
+        keep: String?,
+    ): ThreadPage = auf { threadList(folderId, filter, marker, count, keep) }
 
-    override suspend fun aeltereNachholen(ordnerId: String): Nachgeholt = auf { aeltereNachholen(ordnerId) }
+    override suspend fun backfillOlder(folderId: String): BackfillResult = auf { backfillOlder(folderId) }
 
-    override suspend fun sortierung(ordnerId: String): Sortierung = auf { sortierung(ordnerId) }
+    override suspend fun sortOrder(folderId: String): SortOrder = auf { sortOrder(folderId) }
 
-    override suspend fun sortierungSetzen(
-        ordnerId: String,
-        sortierung: Sortierung,
-    ) = auf { sortierungSetzen(ordnerId, sortierung) }
+    override suspend fun setSortOrder(
+        folderId: String,
+        sortOrder: SortOrder,
+    ) = auf { setSortOrder(folderId, sortOrder) }
 
-    override suspend fun ungelesenZaehlen(kontoId: String): Map<String, UInt> = auf { ungelesenZaehlen(kontoId) }
+    override suspend fun countUnread(accountId: String): Map<String, UInt> = auf { countUnread(accountId) }
 
-    override suspend fun verbindungPruefen(kontoId: String): Gesundheit = auf { verbindungPruefen(kontoId) }
+    override suspend fun checkConnection(accountId: String): Health = auf { checkConnection(accountId) }
 
-    override suspend fun vorladen(
-        ordnerId: String,
-        anzahl: UInt,
-    ): UInt = auf { vorladen(ordnerId, anzahl) }
+    override suspend fun preload(
+        folderId: String,
+        count: UInt,
+    ): UInt = auf { preload(folderId, count) }
 
-    override suspend fun warteschlangeAbarbeiten(kontoId: String): UInt = auf { warteschlangeAbarbeiten(kontoId) }
+    override suspend fun processQueue(accountId: String): UInt = auf { processQueue(accountId) }
 
-    override suspend fun naechsteWeckzeit(kontoId: String): Long? = auf { naechsteWeckzeit(kontoId) }
+    override suspend fun nextWakeAt(accountId: String): Long? = auf { nextWakeAt(accountId) }
 
-    override suspend fun schlummerWecken(kontoId: String): UInt = auf { schlummerWecken(kontoId) }
+    override suspend fun wakeSnoozed(accountId: String): UInt = auf { wakeSnoozed(accountId) }
 
-    override suspend fun schlummern(
-        ordnerId: String,
+    override suspend fun snooze(
+        folderId: String,
         threadIds: List<String>,
-        bis: Long,
-    ): Verschiebung = auf { schlummern(ordnerId, threadIds, bis) }
+        until: Long,
+    ): MoveReceipt = auf { snooze(folderId, threadIds, until) }
 
-    override suspend fun entwurfSenden(entwurfId: String) = auf { entwurfSenden(entwurfId) }
+    override suspend fun sendDraft(draftId: String) = auf { sendDraft(draftId) }
 
-    override suspend fun entwurfVersandKlaeren(
-        entwurfId: String,
-        gesendet: Boolean,
-    ) = auf { entwurfVersandKlaeren(entwurfId, gesendet) }
+    override suspend fun resolveDraftSubmission(
+        draftId: String,
+        sent: Boolean,
+    ) = auf { resolveDraftSubmission(draftId, sent) }
 
-    override suspend fun gespraecheVerschieben(
-        ordnerId: String,
+    override suspend fun moveThreads(
+        folderId: String,
         threadIds: List<String>,
-        nachOrdnerId: String,
-    ): Verschiebung = auf { gespraecheVerschieben(ordnerId, threadIds, nachOrdnerId) }
+        toFolderId: String,
+    ): MoveReceipt = auf { moveThreads(folderId, threadIds, toFolderId) }
 
-    override suspend fun gespraecheWegraeumen(
-        ordnerId: String,
+    override suspend fun putThreadsAway(
+        folderId: String,
         threadIds: List<String>,
-        ziel: Ordnerrolle,
-    ): Verschiebung = auf { gespraecheWegraeumen(ordnerId, threadIds, ziel) }
+        target: FolderRole,
+    ): MoveReceipt = auf { putThreadsAway(folderId, threadIds, target) }
 
-    override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) =
-        auf { verschiebenRueckgaengig(verschiebung) }
+    override suspend fun undoMove(receipt: MoveReceipt) = auf { undoMove(receipt) }
 
     // The assistant. The core's synchronous calls (SQLite, Keystore vault)
     // cannot be moved here without changing their signature: callers run
     // them on the IO dispatcher themselves (AssistantSettingsViewModel).
 
-    override fun assistentEinstellung(): Assistentquelle = kern.assistentEinstellung()
+    override fun assistantSetting(): AssistantSource = kern.assistantSetting()
 
-    override fun assistentEinstellen(quelle: Assistentquelle): Assistentquelle = kern.assistentEinstellen(quelle)
+    override fun assistantConfigure(source: AssistantSource): AssistantSource = kern.assistantConfigure(source)
 
-    override fun assistentEinschalten(): Assistentquelle = kern.assistentEinschalten()
+    override fun assistantEnable(): AssistantSource = kern.assistantEnable()
 
-    override fun assistentOllamaPruefen(adresse: String): Ollamaangabe = kern.assistentOllamaPruefen(adresse)
+    override fun assistantCheckOllama(address: String): OllamaAddressInfo = kern.assistantCheckOllama(address)
 
-    override suspend fun assistentOllamaModelle(adresse: String): List<String> = auf { assistentOllamaModelle(adresse) }
+    override suspend fun assistantOllamaModels(address: String): List<String> = auf { assistantOllamaModels(address) }
 
-    override fun assistentSchluesselSetzen(schluessel: String) = kern.assistentSchluesselSetzen(schluessel)
+    override fun assistantSetKey(key: String) = kern.assistantSetKey(key)
 
-    override fun assistentSchluesselLoeschen() = kern.assistentSchluesselLoeschen()
+    override fun assistantDeleteKey() = kern.assistantDeleteKey()
 
-    override fun assistentSchluesselVorhanden(): Boolean = kern.assistentSchluesselVorhanden()
+    override fun assistantHasKey(): Boolean = kern.assistantHasKey()
 
-    override fun assistentEinwilligung(kontoId: String): Long? = kern.assistentEinwilligung(kontoId)
+    override fun assistantConsent(accountId: String): Long? = kern.assistantConsent(accountId)
 
-    override fun assistentEinwilligen(
-        kontoId: String,
-        ja: Boolean,
-    ): Long? = kern.assistentEinwilligen(kontoId, ja)
+    override fun assistantGrantConsent(
+        accountId: String,
+        granted: Boolean,
+    ): Long? = kern.assistantGrantConsent(accountId, granted)
 
-    override suspend fun assistentZusammenfassen(
-        ordnerId: String,
+    override suspend fun assistantSummarize(
+        folderId: String,
         threadId: String,
-    ): String = auf { assistentZusammenfassen(ordnerId, threadId) }
+    ): String = auf { assistantSummarize(folderId, threadId) }
 
-    override suspend fun assistentAntwortVorschlagen(
-        ordnerId: String,
+    override suspend fun assistantSuggestReply(
+        folderId: String,
         threadId: String,
-        hinweis: String?,
-    ): String = auf { assistentAntwortVorschlagen(ordnerId, threadId, hinweis) }
+        hint: String?,
+    ): String = auf { assistantSuggestReply(folderId, threadId, hint) }
 
-    override suspend fun assistentOrdnerVorschlagen(
-        ordnerId: String,
+    override suspend fun assistantSuggestFolder(
+        folderId: String,
         threadId: String,
-    ): Ordnervorschlag = auf { assistentOrdnerVorschlagen(ordnerId, threadId) }
+    ): FolderSuggestion = auf { assistantSuggestFolder(folderId, threadId) }
 
-    override fun assistentLage(
-        ordnerId: String,
+    override fun assistantState(
+        folderId: String,
         threadId: String,
-    ): Assistentlage = kern.assistentLage(ordnerId, threadId)
+    ): AssistantState = kern.assistantState(folderId, threadId)
 
-    override fun assistentLageVergessen(
-        ordnerId: String,
+    override fun assistantForgetState(
+        folderId: String,
         threadId: String,
-    ) = kern.assistentLageVergessen(ordnerId, threadId)
+    ) = kern.assistantForgetState(folderId, threadId)
 }

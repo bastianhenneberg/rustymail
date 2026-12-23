@@ -1,7 +1,7 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.nachricht
-import de.rustymail.kern.Koerper
+import de.rustymail.core.Body
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -17,9 +17,9 @@ class TimelineTest {
         day: Int,
         hour: Int = 9,
         unread: Boolean = false,
-    ) = nachricht(id, Koerper.Text("Text $id")).copy(
-        ungelesen = unread,
-        gesendetAm =
+    ) = nachricht(id, Body.Text("Text $id")).copy(
+        unread = unread,
+        sentAt =
             LocalDate
                 .of(2026, 12, day)
                 .atTime(hour, 0)

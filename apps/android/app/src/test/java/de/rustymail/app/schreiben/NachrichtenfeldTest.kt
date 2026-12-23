@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.absatz
 import de.rustymail.app.schreiben.editor.Schreibeditor
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Schreibdokument
+import de.rustymail.core.BlockKind
+import de.rustymail.core.ComposeDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,7 +45,7 @@ class NachrichtenfeldTest {
     private val ruhig = Color(0xFF00FF00)
     private val betont = Color(0xFFFF0000)
 
-    private fun leererEditor() = Schreibeditor(Schreibdokument(listOf(absatz(""))))
+    private fun leererEditor() = Schreibeditor(ComposeDocument(listOf(absatz(""))))
 
     private fun zeigen(editor: Schreibeditor) =
         compose.setContent {
@@ -85,9 +85,9 @@ class NachrichtenfeldTest {
     fun ein_leerer_listenpunkt_ist_kein_leeres_feld() {
         val editor = leererEditor()
         assertTrue(editor.istUnberuehrt())
-        val punkt = absatz("").copy(art = Blockart.Aufzaehlung(0u))
-        assertFalse(Schreibeditor(Schreibdokument(listOf(punkt))).istUnberuehrt())
-        assertFalse(Schreibeditor(Schreibdokument(listOf(absatz(""), absatz("")))).istUnberuehrt())
+        val punkt = absatz("").copy(kind = BlockKind.Bullet(0u))
+        assertFalse(Schreibeditor(ComposeDocument(listOf(punkt))).istUnberuehrt())
+        assertFalse(Schreibeditor(ComposeDocument(listOf(absatz(""), absatz("")))).istUnberuehrt())
     }
 
     private fun maske(

@@ -22,11 +22,11 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.absatz
 import de.rustymail.app.lauf
-import de.rustymail.kern.Ausrichtung
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Schreibblock
-import de.rustymail.kern.Schreibdokument
-import de.rustymail.kern.Schriftgroesse
+import de.rustymail.core.BlockKind
+import de.rustymail.core.ComposeBlock
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.FontSize
+import de.rustymail.core.TextAlign
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -46,11 +46,11 @@ class SchreibeditorTest {
     @get:Rule val compose = createComposeRule()
 
     private val tabelle =
-        Schreibblock(
-            Blockart.Bewahrt("<table><tr><td>T</td></tr></table>"),
+        ComposeBlock(
+            BlockKind.Preserved("<table><tr><td>T</td></tr></table>"),
             0u,
-            Schriftgroesse.NORMAL,
-            Ausrichtung.LINKS,
+            FontSize.NORMAL,
+            TextAlign.LEFT,
             emptyList(),
         )
 
@@ -66,7 +66,7 @@ class SchreibeditorTest {
     @Test
     fun getippt_fett_geschaltet_weitergetippt() {
         var meldungen = 0
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz(""))), beiAenderung = { meldungen++ })
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz(""))), beiAenderung = { meldungen++ })
         zeigen(editor)
         val feld = compose.onNodeWithContentDescription("Nachricht")
         feld.performTextInput("Hallo ")
@@ -74,19 +74,19 @@ class SchreibeditorTest {
         feld.performTextInput("Welt")
         compose.waitForIdle()
         assertEquals(
-            listOf(lauf("Hallo "), lauf("Welt").copy(fett = true)),
+            listOf(lauf("Hallo "), lauf("Welt").copy(bold = true)),
             editor
                 .dokument()
-                .bloecke
+                .blocks
                 .single()
-                .laeufe,
+                .runs,
         )
         assertTrue("der Besitzer hört jede Änderung", meldungen >= 3)
     }
 
     @Test
     fun auswahl_als_liste_und_rueckgaengig() {
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz("eins"), absatz("zwei"))))
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz("eins"), absatz("zwei"))))
         zeigen(editor)
         val feld = compose.onNodeWithContentDescription("Nachricht")
         feld.performTextInputSelection(TextRange(0, 9))
@@ -94,15 +94,15 @@ class SchreibeditorTest {
         compose.onNodeWithContentDescription("Aufzählung").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(
-            listOf(Blockart.Aufzaehlung(0u), Blockart.Aufzaehlung(0u)),
-            editor.dokument().bloecke.map { it.art },
+            listOf(BlockKind.Bullet(0u), BlockKind.Bullet(0u)),
+            editor.dokument().blocks.map { it.kind },
         )
         compose.onNodeWithContentDescription("Rückgängig").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(listOf(absatz("eins"), absatz("zwei")), editor.dokument().bloecke)
+        assertEquals(listOf(absatz("eins"), absatz("zwei")), editor.dokument().blocks)
         compose.onNodeWithContentDescription("Wiederholen").performScrollTo().performClick()
         compose.waitForIdle()
-        assertEquals(Blockart.Aufzaehlung(0u), editor.dokument().bloecke[0].art)
+        assertEquals(BlockKind.Bullet(0u), editor.dokument().blocks[0].kind)
     }
 
     /** Eingabe in einem leeren Listenpunkt beendet die Liste — durch das echte Textfeld. */
@@ -110,13 +110,13 @@ class SchreibeditorTest {
     fun eingabe_im_leeren_listenpunkt_ueber_das_textfeld() {
         val editor =
             Schreibeditor(
-                Schreibdokument(
+                ComposeDocument(
                     listOf(
-                        Schreibblock(
-                            Blockart.Aufzaehlung(0u),
+                        ComposeBlock(
+                            BlockKind.Bullet(0u),
                             0u,
-                            Schriftgroesse.NORMAL,
-                            Ausrichtung.LINKS,
+                            FontSize.NORMAL,
+                            TextAlign.LEFT,
                             listOf(lauf("a")),
                         ),
                     ),
@@ -131,59 +131,59 @@ class SchreibeditorTest {
         compose.waitForIdle()
         assertEquals(
             listOf(
-                Schreibblock(Blockart.Aufzaehlung(0u), 0u, Schriftgroesse.NORMAL, Ausrichtung.LINKS, listOf(lauf("a"))),
+                ComposeBlock(BlockKind.Bullet(0u), 0u, FontSize.NORMAL, TextAlign.LEFT, listOf(lauf("a"))),
                 absatz("b"),
             ),
-            editor.dokument().bloecke,
+            editor.dokument().blocks,
         )
     }
 
     @Test
     fun eingefuegtes_mit_tabelle_teilt_das_feld_und_entfernen_fuegt_es_wieder_zusammen() {
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz("vorher nachher"))))
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz("vorher nachher"))))
         zeigen(editor)
         compose.onNodeWithContentDescription("Nachricht").performTextInputSelection(TextRange(7))
         compose.runOnIdle {
-            editor.einfuegen(Schreibdokument(listOf(absatz("neu"), tabelle, absatz("auch"))), emptyList())
+            editor.einfuegen(ComposeDocument(listOf(absatz("neu"), tabelle, absatz("auch"))), emptyList())
         }
         compose.waitForIdle()
         assertEquals(
             listOf(absatz("vorher neu"), tabelle, absatz("auchnachher")),
-            editor.dokument().bloecke,
+            editor.dokument().blocks,
         )
         assertEquals(3, editor.teile.size)
         compose.runOnIdle { editor.bewahrtEntfernen(editor.teile[1] as Editorteil.Bewahrt) }
         compose.waitForIdle()
-        assertEquals(listOf(absatz("vorher neu"), absatz("auchnachher")), editor.dokument().bloecke)
+        assertEquals(listOf(absatz("vorher neu"), absatz("auchnachher")), editor.dokument().blocks)
         assertEquals(1, editor.teile.size)
         compose.runOnIdle { editor.rueckgaengig() }
-        assertEquals(listOf(absatz("vorher neu"), tabelle, absatz("auchnachher")), editor.dokument().bloecke)
+        assertEquals(listOf(absatz("vorher neu"), tabelle, absatz("auchnachher")), editor.dokument().blocks)
     }
 
     @Test
     fun nach_einer_tabelle_am_ende_laesst_sich_weiterschreiben() {
-        val editor = Schreibeditor(Schreibdokument(listOf(tabelle)))
+        val editor = Schreibeditor(ComposeDocument(listOf(tabelle)))
         assertEquals(1, editor.teile.size)
         editor.absatzDanach(editor.teile[0] as Editorteil.Bewahrt)
-        assertEquals(listOf(tabelle, absatz("")), editor.dokument().bloecke)
+        assertEquals(listOf(tabelle, absatz("")), editor.dokument().blocks)
     }
 
     @Test
     fun neue_bilder_sind_nur_die_noch_benutzten() {
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz(""))))
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz(""))))
         zeigen(editor)
-        val bild = de.rustymail.kern.Bild("bild.a@rustymail", "a.png", "image/png", byteArrayOf(1))
+        val bild = de.rustymail.core.ComposeImage("bild.a@rustymail", "a.png", "image/png", byteArrayOf(1))
         compose.runOnIdle {
             editor
                 .bildEinfuegen(
-                    de.rustymail.kern.Eingebettet(bild, de.rustymail.kern.Inlinebild(bild.contentId, 4u, 4u, "a")),
+                    de.rustymail.core.EmbeddedImage(bild, de.rustymail.core.InlineImage(bild.contentId, 4u, 4u, "a")),
                 )
         }
         assertEquals(listOf(bild), editor.neueBilder())
         compose.runOnIdle { editor.rueckgaengig() }
         assertEquals(
             "rückgängig gemacht, zeigt nichts mehr darauf",
-            emptyList<de.rustymail.kern.Bild>(),
+            emptyList<de.rustymail.core.ComposeImage>(),
             editor.neueBilder(),
         )
     }
@@ -192,11 +192,11 @@ class SchreibeditorTest {
     fun kopiert_wird_schlichter_text_ohne_unsichtbare_zeichen() {
         val editor =
             Schreibeditor(
-                Schreibdokument(
+                ComposeDocument(
                     listOf(
                         absatz("Hallo"),
-                        absatz("eins").copy(art = Blockart.Aufzaehlung(0u)),
-                        absatz("zwei").copy(art = Blockart.Nummeriert(0u)),
+                        absatz("eins").copy(kind = BlockKind.Bullet(0u)),
+                        absatz("zwei").copy(kind = BlockKind.Numbered(0u)),
                         // Selbst getippt, keine Marke: bleibt.
                         absatz("1. Mai"),
                     ),
@@ -234,7 +234,7 @@ class SchreibeditorTest {
 
     @Test
     fun tipp_unter_den_text_setzt_die_marke_ans_ende() {
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz("Hallo"))))
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz("Hallo"))))
         hochZeigen(editor)
         untenTippen()
         val feld = compose.onNodeWithContentDescription("Nachricht")
@@ -246,10 +246,10 @@ class SchreibeditorTest {
 
     @Test
     fun tipp_unter_eine_tabelle_am_ende_oeffnet_einen_absatz() {
-        val editor = Schreibeditor(Schreibdokument(listOf(absatz("Hallo"), tabelle)))
+        val editor = Schreibeditor(ComposeDocument(listOf(absatz("Hallo"), tabelle)))
         hochZeigen(editor)
         untenTippen()
-        assertEquals(listOf(absatz("Hallo"), tabelle, absatz("")), editor.dokument().bloecke)
+        assertEquals(listOf(absatz("Hallo"), tabelle, absatz("")), editor.dokument().blocks)
         val neu = editor.teile.last() as Editorteil.Feld
         assertSame(neu.feld, editor.aktiv)
         compose.onAllNodesWithContentDescription("Nachricht")[1].assertIsFocused()

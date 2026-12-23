@@ -29,7 +29,7 @@ import de.rustymail.app.kern.RustKern
 import de.rustymail.app.kern.RustLauscher
 import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -131,9 +131,9 @@ class AppGraph(
     val postmelder =
         Postmelder(benachrichtigungen, SystemAnzeige(kontext), { vorn }) { kontoId ->
             try {
-                val konten = kern.kern().konten()
-                if (konten.size > 1) konten.firstOrNull { it.id == kontoId }?.beschriftung else null
-            } catch (_: Fehler) {
+                val konten = kern.kern().accounts()
+                if (konten.size > 1) konten.firstOrNull { it.id == kontoId }?.label else null
+            } catch (_: CoreException) {
                 null
             }
         }
@@ -152,9 +152,9 @@ class AppGraph(
             try {
                 val kern = kern.kern()
                 do {
-                    val nachgetragen = kern.sucheNachtragen(STAPEL)
+                    val nachgetragen = kern.fillInSearch(STAPEL)
                 } while (nachgetragen > 0u)
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Beim nächsten Start weiter.
             }
         }

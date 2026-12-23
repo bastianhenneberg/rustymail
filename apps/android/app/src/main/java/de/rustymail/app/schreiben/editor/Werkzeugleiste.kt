@@ -47,10 +47,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.rustymail.app.ui.fotoLesen
-import de.rustymail.kern.Ausrichtung
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Schriftgroesse
+import de.rustymail.core.BlockKind
+import de.rustymail.core.DraftFile
+import de.rustymail.core.FontSize
+import de.rustymail.core.TextAlign
 
 /** Dieselben Farben wie auf dem Desktop. */
 private val FARBEN =
@@ -73,7 +73,7 @@ private val FARBEN =
 @Composable
 fun Werkzeugleiste(
     editor: Schreibeditor,
-    bildEinfuegen: (Datei) -> Unit,
+    bildEinfuegen: (DraftFile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val feld = editor.aktiv
@@ -144,10 +144,10 @@ private fun Absatzknoepfe(
     block: Blockform,
 ) {
     Absatzwahl(block, editor)
-    Knopf(Symbole.aufzaehlung, "Aufzählung", block.art is Blockart.Aufzaehlung) {
+    Knopf(Symbole.aufzaehlung, "Aufzählung", block.art is BlockKind.Bullet) {
         editor.anwenden { von, bis -> absatzformSetzen(von, bis, Absatzform.Aufzaehlung).let { null } }
     }
-    Knopf(Symbole.nummeriert, "Nummerierte Liste", block.art is Blockart.Nummeriert) {
+    Knopf(Symbole.nummeriert, "Nummerierte Liste", block.art is BlockKind.Numbered) {
         editor.anwenden { von, bis -> absatzformSetzen(von, bis, Absatzform.Nummeriert).let { null } }
     }
     Knopf(Symbole.ausruecken, "Ausrücken", an = false, frei = block.listenebene != null) {
@@ -263,9 +263,9 @@ private fun Absatzwahl(
     val art = block.art
     val kurz =
         when {
-            art is Blockart.Ueberschrift -> "H${art.stufe}"
-            block.groesse == Schriftgroesse.KLEIN -> "Klein"
-            block.groesse == Schriftgroesse.GROSS -> "Groß"
+            art is BlockKind.Heading -> "H${art.level}"
+            block.groesse == FontSize.SMALL -> "Klein"
+            block.groesse == FontSize.LARGE -> "Groß"
             else -> "Text"
         }
     Box {
@@ -290,15 +290,15 @@ private fun Absatzwahl(
             HorizontalDivider()
             wahl("Text klein", t.bodySmall) { v, b ->
                 absatzformSetzen(v, b, Absatzform.Absatz)
-                groesseSetzen(v, b, Schriftgroesse.KLEIN)
+                groesseSetzen(v, b, FontSize.SMALL)
             }
             wahl("Text normal", t.bodyLarge) { v, b ->
                 if (absatzform(v, b) is Absatzform.Ueberschrift) absatzformSetzen(v, b, Absatzform.Absatz)
-                groesseSetzen(v, b, Schriftgroesse.NORMAL)
+                groesseSetzen(v, b, FontSize.NORMAL)
             }
             wahl("Text groß", t.titleLarge.copy(fontWeight = FontWeight.Normal)) { v, b ->
                 absatzformSetzen(v, b, Absatzform.Absatz)
-                groesseSetzen(v, b, Schriftgroesse.GROSS)
+                groesseSetzen(v, b, FontSize.LARGE)
             }
         }
     }
@@ -306,14 +306,14 @@ private fun Absatzwahl(
 
 @Composable
 private fun Ausrichtungswahl(
-    jetzt: Ausrichtung,
-    setzen: (Ausrichtung) -> Unit,
+    jetzt: TextAlign,
+    setzen: (TextAlign) -> Unit,
 ) {
     var offen by remember { mutableStateOf(false) }
-    val reihe = listOf(Ausrichtung.LINKS to "Links", Ausrichtung.MITTE to "Zentriert", Ausrichtung.RECHTS to "Rechts")
+    val reihe = listOf(TextAlign.LEFT to "Links", TextAlign.CENTER to "Zentriert", TextAlign.RIGHT to "Rechts")
     Box {
         val symbol = Symbole.ausrichtung(reihe.indexOfFirst { it.first == jetzt })
-        Knopf(symbol, "Ausrichtung", jetzt != Ausrichtung.LINKS) { offen = true }
+        Knopf(symbol, "Ausrichtung", jetzt != TextAlign.LEFT) { offen = true }
         DropdownMenu(expanded = offen, onDismissRequest = { offen = false }) {
             reihe.forEachIndexed { i, (wo, name) ->
                 DropdownMenuItem(

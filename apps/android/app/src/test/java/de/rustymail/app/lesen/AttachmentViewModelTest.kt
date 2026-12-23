@@ -3,10 +3,10 @@ package de.rustymail.app.lesen
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Anhanginhalt
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.AttachmentContent
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -26,15 +26,15 @@ class AttachmentViewModelTest {
     private var missing = false
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun anhang(anhangId: String): Anhanginhalt {
-                if (missing) throw Fehler.NichtGefunden("n1/anhang/0")
-                return Anhanginhalt(name, "application/PDF; name=x", "%PDF-1.4".toByteArray())
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun attachment(attachmentId: String): AttachmentContent {
+                if (missing) throw CoreException.NotFound("n1/anhang/0")
+                return AttachmentContent(name, "application/PDF; name=x", "%PDF-1.4".toByteArray())
             }
         }
 
     private fun anhang(id: String = "n1/anhang/0") =
-        AnhangAnsicht(id, name, "application/pdf", 8u, inline = false, contentId = null)
+        AttachmentInfo(id, name, "application/pdf", 8u, inline = false, contentId = null)
 
     @Test
     fun an_attachment_is_handed_over_as_a_file_of_its_own() =

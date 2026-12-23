@@ -2,9 +2,9 @@ package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Sortierung
+import de.rustymail.core.CoreException
+import de.rustymail.core.ListFilter
+import de.rustymail.core.SortOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -20,18 +20,18 @@ class Listenwahl(
     private val bereich: CoroutineScope,
     private val lesen: suspend () -> Unit,
 ) {
-    fun filtern(filter: Listenfilter) {
+    fun filtern(filter: ListFilter) {
         gewaehlt { it.copy(filter = filter) }
         bereich.launch { lesen() }
     }
 
-    fun sortieren(sortierung: Sortierung) {
+    fun sortieren(sortierung: SortOrder) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
         gewaehlt { it.copy(sortierung = sortierung) }
         bereich.launch {
             try {
-                quelle.kern().sortierungSetzen(ordnerId, sortierung)
-            } catch (fehler: Fehler) {
+                quelle.kern().setSortOrder(ordnerId, sortierung)
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
             // Auch wenn das Merken scheiterte: Dann zeigt sie wieder, was gilt.

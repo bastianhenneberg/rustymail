@@ -9,7 +9,7 @@ import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Postziel
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 import kotlinx.coroutines.launch
 
 /**
@@ -43,11 +43,11 @@ class AppViewModel(
         startFehler = null
         viewModelScope.launch {
             try {
-                val konten = quelle.kern().konten()
+                val konten = quelle.kern().accounts()
                 ersetzen(if (konten.isEmpty()) Route.Einrichten(erstes = true) else Route.Postfach)
                 wartend?.let(::postOeffnen)
                 wartend = null
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 startFehler = fehler.alsMeldung()
             }
         }
@@ -89,12 +89,12 @@ class AppViewModel(
     fun kontoEntfernt() {
         viewModelScope.launch {
             try {
-                if (quelle.kern().konten().isEmpty()) {
+                if (quelle.kern().accounts().isEmpty()) {
                     ersetzen(Route.Einrichten(erstes = true))
                 } else {
                     zurueck()
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 startFehler = fehler.alsMeldung()
                 ersetzen(Route.Start)
             }

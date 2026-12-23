@@ -1,8 +1,8 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Verschiebung
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.FolderRole
+import de.rustymail.core.MoveReceipt
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.asSharedFlow
  */
 data class Quittung(
     val text: String,
-    val verschiebung: Verschiebung?,
+    val verschiebung: MoveReceipt?,
 )
 
 /**
@@ -32,11 +32,11 @@ class Quittungen {
 
 /** Wohin Archivieren und Löschen gehen. */
 enum class Ziel(
-    val rolle: Ordnerrolle,
+    val rolle: FolderRole,
     val verb: String,
 ) {
-    ARCHIV(Ordnerrolle.ARCHIV, "archiviert"),
-    PAPIERKORB(Ordnerrolle.PAPIERKORB, "gelöscht"),
+    ARCHIV(FolderRole.ARCHIVE, "archiviert"),
+    PAPIERKORB(FolderRole.TRASH, "gelöscht"),
 }
 
 /**
@@ -44,19 +44,19 @@ enum class Ziel(
  * Quittung, also zurücknehmbar. Den Zielordner sucht der Kern, auch auf
  * Servern, die seine Rolle nicht nennen.
  */
-suspend fun KernInterface.umziehen(
+suspend fun CoreInterface.umziehen(
     ordnerId: String,
     threadIds: List<String>,
     ziel: Ziel,
-): Quittung = quittung(gespraecheWegraeumen(ordnerId, threadIds, ziel.rolle), ziel.verb)
+): Quittung = quittung(putThreadsAway(ordnerId, threadIds, ziel.rolle), ziel.verb)
 
 /** „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen". */
 fun quittung(
-    verschiebung: Verschiebung,
+    verschiebung: MoveReceipt,
     was: String,
 ): Quittung {
-    val satz = "${anzahl(verschiebung.gespraeche.toInt())} $was"
-    val ohne = verschiebung.ohneKennung.toInt()
+    val satz = "${anzahl(verschiebung.threads.toInt())} $was"
+    val ohne = verschiebung.withoutId.toInt()
     return when {
         verschiebung.messageIds.isEmpty() -> Quittung("$satz — nicht zurücknehmbar (ohne Message-ID)", null)
         ohne > 0 -> Quittung("$satz — $ohne davon ohne Message-ID, die bleiben", verschiebung)

@@ -50,8 +50,8 @@ import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Schreibart
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.MessageInfo
 
 @Composable
 fun GespraechScreen(
@@ -89,11 +89,11 @@ fun GespraechScreen(
                 item(key = "summary") { SummaryCard(it, aktionen::closeSummary, aktionen::assistantSettings) }
             }
             itemsIndexed(entries, key = { _, es -> es.kennung }) { stelle, es ->
-                val place = { nachricht: NachrichtAnsicht? ->
+                val place = { nachricht: MessageInfo? ->
                     RailPlace(
                         first = stelle == 0,
                         last = stelle == entries.lastIndex,
-                        avatar = nachricht?.let { look.avatar(it.von) },
+                        avatar = nachricht?.let { look.avatar(it.from) },
                     )
                 }
                 when (es) {
@@ -199,15 +199,15 @@ private fun Kopfleiste(
 /** Antworten, allen antworten, weiterleiten — auf die letzte offene Nachricht ([antwortziel]). */
 @Composable
 private fun Antwortleiste(
-    ziel: NachrichtAnsicht,
+    ziel: MessageInfo,
     aktionen: GespraechAktionen,
 ) {
     BottomAppBar {
-        Antwortknopf("Antworten", Symbole.Antworten) { aktionen.schreiben(Schreibart.ANTWORTEN, ziel) }
+        Antwortknopf("Antworten", Symbole.Antworten) { aktionen.schreiben(ComposeKind.REPLY, ziel) }
         Antwortknopf("Allen antworten", Symbole.AllenAntworten) {
-            aktionen.schreiben(Schreibart.ALLEN_ANTWORTEN, ziel)
+            aktionen.schreiben(ComposeKind.REPLY_ALL, ziel)
         }
-        Antwortknopf("Weiterleiten", Symbole.Weiterleiten) { aktionen.schreiben(Schreibart.WEITERLEITEN, ziel) }
+        Antwortknopf("Weiterleiten", Symbole.Weiterleiten) { aktionen.schreiben(ComposeKind.FORWARD, ziel) }
     }
 }
 

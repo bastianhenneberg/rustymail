@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Fehler
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -54,9 +54,9 @@ class AttachmentViewModel(
         viewModelScope.launch { withContext(io) { clear() } }
     }
 
-    fun open(anhang: AnhangAnsicht) = handOver(anhang, share = false)
+    fun open(anhang: AttachmentInfo) = handOver(anhang, share = false)
 
-    fun share(anhang: AnhangAnsicht) = handOver(anhang, share = true)
+    fun share(anhang: AttachmentInfo) = handOver(anhang, share = true)
 
     /** No app for this kind of file: say so, and point to sharing. */
     fun noApp(name: String) {
@@ -68,23 +68,23 @@ class AttachmentViewModel(
     }
 
     private fun handOver(
-        anhang: AnhangAnsicht,
+        anhang: AttachmentInfo,
         share: Boolean,
     ) {
         if (busyFlow.value != null) return
         busyFlow.value = anhang.id
         viewModelScope.launch {
             try {
-                val inhalt = quelle.kern().anhang(anhang.id)
+                val inhalt = quelle.kern().attachment(anhang.id)
                 val file =
                     withContext(io) {
                         clear()
                         // A folder per handover: two attachments of the same name never meet.
                         val own = File(folder, System.nanoTime().toString()).apply { mkdirs() }
-                        File(own, safeName(inhalt.dateiname)).apply { writeBytes(inhalt.inhalt) }
+                        File(own, safeName(inhalt.fileName)).apply { writeBytes(inhalt.content) }
                     }
-                handovers.send(Handover(file, mediaType(inhalt.medientyp), share))
-            } catch (fehler: Fehler) {
+                handovers.send(Handover(file, mediaType(inhalt.mediaType), share))
+            } catch (fehler: CoreException) {
                 messageFlow.value = fehler.alsMeldung()
             } catch (_: IOException) {
                 messageFlow.value = "Der Anhang ließ sich auf dem Gerät nicht ablegen."

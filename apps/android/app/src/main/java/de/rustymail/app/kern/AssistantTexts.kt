@@ -1,6 +1,6 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Assistentquelle
+import de.rustymail.core.AssistantSource
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -22,36 +22,36 @@ val CLAUDE_MODELS =
 private const val START = "Der Text der Mails, die du zusammenfassen lässt,"
 
 /** The sentence beside the consent: where the text of the mails goes. `null`: nowhere (off). */
-fun targetSentence(source: Assistentquelle): String? =
+fun targetSentence(source: AssistantSource): String? =
     when (source) {
-        is Assistentquelle.Aus -> {
+        is AssistantSource.Off -> {
             null
         }
 
-        is Assistentquelle.Anthropic -> {
+        is AssistantSource.Anthropic -> {
             "$START geht an Anthropic (USA)."
         }
 
-        is Assistentquelle.Ollama -> {
-            if (onThisDevice(source.adresse)) {
-                "$START bleibt auf diesem Gerät (Ollama unter ${source.adresse})."
+        is AssistantSource.Ollama -> {
+            if (onThisDevice(source.address)) {
+                "$START bleibt auf diesem Gerät (Ollama unter ${source.address})."
             } else {
-                "$START geht an das Ollama unter ${source.adresse}."
+                "$START geht an das Ollama unter ${source.address}."
             }
         }
 
         // Only a computer can choose this; a phone shares no database with one.
-        is Assistentquelle.ClaudeAbo -> {
+        is AssistantSource.ClaudeAbo -> {
             null
         }
     }
 
 /** Who wrote a suggestion, for the label above a summary. */
-fun origin(source: Assistentquelle): String? =
+fun origin(source: AssistantSource): String? =
     when (source) {
-        is Assistentquelle.Anthropic -> "von Claude"
-        is Assistentquelle.Ollama -> "von Ollama ${source.modell}"
-        is Assistentquelle.Aus, is Assistentquelle.ClaudeAbo -> null
+        is AssistantSource.Anthropic -> "von Claude"
+        is AssistantSource.Ollama -> "von Ollama ${source.model}"
+        is AssistantSource.Off, is AssistantSource.ClaudeAbo -> null
     }
 
 /**

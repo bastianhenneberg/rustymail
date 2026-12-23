@@ -3,11 +3,11 @@ package de.rustymail.app.lesen
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Assistentfehler
-import de.rustymail.kern.Assistentlage
-import de.rustymail.kern.Assistentquelle
-import de.rustymail.kern.Assistentstand
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.AssistantException
+import de.rustymail.core.AssistantResult
+import de.rustymail.core.AssistantSource
+import de.rustymail.core.AssistantState
+import de.rustymail.core.CoreInterface
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,29 +19,29 @@ import org.junit.Test
 class SummaryViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
-    private var source: Assistentquelle = Assistentquelle.Ollama("http://100.97.10.160:11434", "qwen3:8b")
+    private var source: AssistantSource = AssistantSource.Ollama("http://100.97.10.160:11434", "qwen3:8b")
     private var answer: () -> String = { "Lena und Jonas planen das Sommerfest." }
-    private var known = Assistentlage(null, null, null)
+    private var known = AssistantState(null, null, null)
     private var forgotten = 0
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override fun assistentEinstellung() = source
+        object : CoreInterface by unbenutzterKern() {
+            override fun assistantSetting() = source
 
-            override fun assistentLage(
-                ordnerId: String,
+            override fun assistantState(
+                folderId: String,
                 threadId: String,
             ) = known
 
-            override fun assistentLageVergessen(
-                ordnerId: String,
+            override fun assistantForgetState(
+                folderId: String,
                 threadId: String,
             ) {
                 forgotten++
             }
 
-            override suspend fun assistentZusammenfassen(
-                ordnerId: String,
+            override suspend fun assistantSummarize(
+                folderId: String,
                 threadId: String,
             ) = answer()
         }
@@ -74,7 +74,7 @@ class SummaryViewModelTest {
     @Test
     fun without_consent_there_is_a_hint_not_an_error() =
         runTest(haupt.dispatcher) {
-            answer = { throw Assistentfehler.KeineEinwilligung("k1") }
+            answer = { throw AssistantException.NoConsent("k1") }
             val summary = summary()
             testScheduler.advanceUntilIdle()
             summary.summarize()
@@ -88,24 +88,24 @@ class SummaryViewModelTest {
     @Test
     fun errors_are_the_core_sentence_and_say_whether_settings_help() =
         runTest(haupt.dispatcher) {
-            answer = { throw Assistentfehler.OllamaNichtErreichbar("http://100.97.10.160:11434") }
+            answer = { throw AssistantException.OllamaUnreachable("http://100.97.10.160:11434") }
             val summary = summary()
             testScheduler.advanceUntilIdle()
             summary.summarize()
             testScheduler.advanceUntilIdle()
-            assertEquals(Summary.Failed("Kern: OllamaNichtErreichbar", toSettings = true), summary.state.value.shown)
+            assertEquals(Summary.Failed("Kern: OllamaUnreachable", toSettings = true), summary.state.value.shown)
 
-            answer = { throw Assistentfehler.Abgebrochen() }
+            answer = { throw AssistantException.Truncated() }
             summary.summarize()
             testScheduler.advanceUntilIdle()
-            assertEquals(Summary.Failed("Kern: Abgebrochen", toSettings = false), summary.state.value.shown)
+            assertEquals(Summary.Failed("Kern: Truncated", toSettings = false), summary.state.value.shown)
         }
 
     /** Counter-check: with the assistant off there is nothing to offer. */
     @Test
     fun off_offers_nothing() =
         runTest(haupt.dispatcher) {
-            source = Assistentquelle.Aus
+            source = AssistantSource.Off
             val summary = summary()
             testScheduler.advanceUntilIdle()
             assertFalse(summary.state.value.available)
@@ -117,7 +117,7 @@ class SummaryViewModelTest {
     @Test
     fun a_known_summary_comes_back() =
         runTest(haupt.dispatcher) {
-            known = Assistentlage(Assistentstand.Zusammenfassung("Schon da."), null, null)
+            known = AssistantState(AssistantResult.Summary("Schon da."), null, null)
             val summary = summary()
             testScheduler.advanceUntilIdle()
             assertEquals(Summary.Done("Schon da.", "von Ollama qwen3:8b"), summary.state.value.shown)

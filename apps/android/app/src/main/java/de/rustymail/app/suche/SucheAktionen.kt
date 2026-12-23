@@ -1,6 +1,6 @@
 package de.rustymail.app.suche
 
-import de.rustymail.kern.Suchtreffer
+import de.rustymail.core.SearchHit
 
 /** Was die Suche tun kann. */
 interface SucheAktionen {
@@ -9,7 +9,7 @@ interface SucheAktionen {
     /** „Auch auf dem Server suchen“ — Knopf oder Suchtaste der Tastatur. */
     fun aufDemServerSuchen()
 
-    fun oeffnen(treffer: Suchtreffer)
+    fun oeffnen(treffer: SearchHit)
 
     fun zurueck()
 }

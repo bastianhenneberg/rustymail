@@ -4,11 +4,11 @@ package de.rustymail.app.lesen
 
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
-import de.rustymail.kern.Anhanginhalt
-import de.rustymail.kern.Bilderfreigabe
-import de.rustymail.kern.Bilderstand
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
+import de.rustymail.core.AttachmentContent
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.RemoteContentPermission
+import de.rustymail.core.RemoteContentState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -22,40 +22,40 @@ class MailbilderTest {
     private val geholt = mutableListOf<String>()
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun inlineBild(
-                nachrichtId: String,
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun inlineImage(
+                localId: String,
                 contentId: String,
-            ): Anhanginhalt {
-                geholt += "$nachrichtId cid:$contentId"
-                if (contentId == "fehlt") throw Fehler.NichtGefunden("Bild")
-                return Anhanginhalt("logo.png", "image/png", byteArrayOf(1))
+            ): AttachmentContent {
+                geholt += "$localId cid:$contentId"
+                if (contentId == "fehlt") throw CoreException.NotFound("Bild")
+                return AttachmentContent("logo.png", "image/png", byteArrayOf(1))
             }
 
-            override suspend fun fremdesBild(adresse: String): Anhanginhalt {
-                geholt += adresse
-                return Anhanginhalt("p.gif", "image/gif", byteArrayOf(2))
+            override suspend fun remoteImage(address: String): AttachmentContent {
+                geholt += address
+                return AttachmentContent("p.gif", "image/gif", byteArrayOf(2))
             }
 
             /** n1 kommt wirklich vom Shop, n2 gibt sich nur dafür aus. */
-            override suspend fun bilderstand(nachrichtIds: List<String>) =
-                nachrichtIds.map {
+            override suspend fun remoteContentState(localIds: List<String>) =
+                localIds.map {
                     val freigabe =
                         when {
-                            "shop@beispiel.de" !in freigaben -> Bilderfreigabe.KEINE
-                            it == "n1" -> Bilderfreigabe.SOFORT
-                            else -> Bilderfreigabe.NICHT_BESTAETIGT
+                            "shop@beispiel.de" !in freigaben -> RemoteContentPermission.NOT_ALLOWED
+                            it == "n1" -> RemoteContentPermission.ALLOWED
+                            else -> RemoteContentPermission.UNVERIFIED
                         }
-                    Bilderstand(it, "shop@beispiel.de", freigabe)
+                    RemoteContentState(it, "shop@beispiel.de", freigabe)
                 }
 
-            override suspend fun bilderfreigabeSetzen(absender: String) {
-                if (absender.isEmpty()) throw Fehler.Eingabe("keine Adresse")
-                freigaben += absender
+            override suspend fun setRemoteContent(sender: String) {
+                if (sender.isEmpty()) throw CoreException.InvalidInput("keine Adresse")
+                freigaben += sender
             }
 
-            override suspend fun bilderfreigabeEntfernen(absender: String) {
-                freigaben -= absender
+            override suspend fun removeRemoteContent(sender: String) {
+                freigaben -= sender
             }
         }
 

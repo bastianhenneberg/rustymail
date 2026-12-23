@@ -1,10 +1,10 @@
 package de.rustymail.app.postfach
 
-import de.rustymail.kern.OrdnerAnsicht
+import de.rustymail.core.FolderInfo
 
 /** One folder in the drawer with its level: 0 on the top level, 1 for a subfolder, and so on. */
 data class TreeRow(
-    val folder: OrdnerAnsicht,
+    val folder: FolderInfo,
     val level: Int,
 )
 
@@ -15,7 +15,7 @@ data class TreeRow(
  * A folder whose parent is not in the list stays on level 0 rather than
  * disappear, and so do the folders of a cycle no server should send.
  */
-fun folderTree(folders: List<OrdnerAnsicht>): List<TreeRow> {
+fun folderTree(folders: List<FolderInfo>): List<TreeRow> {
     val position = folders.withIndex().associate { (index, folder) -> folder.id to index }
     val children = List(folders.size) { mutableListOf<Int>() }
     val roots = mutableListOf<Int>()

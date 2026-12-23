@@ -1,6 +1,6 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 
 /**
  * Ein Fehler des Kerns als Satz für die Person. Jeder Fall des Kerns hat hier
@@ -8,14 +8,14 @@ import de.rustymail.kern.Fehler
  */
 fun Throwable.alsMeldung(): String =
     when (this) {
-        is Fehler.NichtErreichbar -> "Der Server ist nicht erreichbar: $grund"
-        is Fehler.AnmeldungAbgelehnt -> "Die Anmeldung wurde abgelehnt: $grund"
-        is Fehler.Unerwartet -> "Der Server antwortet unerwartet: $grund"
-        is Fehler.Speicher -> "Der Speicher auf dem Gerät meldet: $grund"
-        is Fehler.NichtGefunden -> "Nicht gefunden: $was"
-        is Fehler.NochNichtGebaut -> "Das gibt es noch nicht: $was"
-        is Fehler.Eingabe -> grund
-        is Fehler.MitteStumm -> "Keine Antwort: $grund"
-        is Fehler.VersandUnklar -> "Ob die Mail beim letzten Versuch rausging, ist unklar."
+        is CoreException.Unreachable -> "Der Server ist nicht erreichbar: $reason"
+        is CoreException.LoginRejected -> "Die Anmeldung wurde abgelehnt: $reason"
+        is CoreException.Unexpected -> "Der Server antwortet unerwartet: $reason"
+        is CoreException.Store -> "Der Speicher auf dem Gerät meldet: $reason"
+        is CoreException.NotFound -> "Nicht gefunden: $what"
+        is CoreException.NotYetBuilt -> "Das gibt es noch nicht: $what"
+        is CoreException.InvalidInput -> reason
+        is CoreException.HubUnresponsive -> "Keine Antwort: $reason"
+        is CoreException.SendingUnclear -> "Ob die Mail beim letzten Versuch rausging, ist unklar."
         else -> "Unerwarteter Fehler in der App: ${javaClass.simpleName}"
     }

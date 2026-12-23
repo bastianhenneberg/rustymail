@@ -1,16 +1,16 @@
 package de.rustymail.app
 
 import de.rustymail.app.schreiben.editor.Schreibhilfe
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Blockart
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Einfuegung
-import de.rustymail.kern.Eingebettet
-import de.rustymail.kern.Inlinebild
-import de.rustymail.kern.Lauf
-import de.rustymail.kern.Schreibblock
-import de.rustymail.kern.Schreibdokument
-import de.rustymail.kern.Schriftgroesse
+import de.rustymail.core.BlockKind
+import de.rustymail.core.ComposeBlock
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.DraftFile
+import de.rustymail.core.EmbeddedImage
+import de.rustymail.core.FontSize
+import de.rustymail.core.InlineImage
+import de.rustymail.core.Insertion
+import de.rustymail.core.Run
 
 /**
  * Die freien Funktionen des Kerns ohne .so: so weit nachgebaut, wie die
@@ -21,7 +21,7 @@ class SchreibhilfeAttrappe : Schreibhilfe {
     val eingefuegt = mutableListOf<String>()
 
     override fun neuesDokument(signatur: String?) =
-        Schreibdokument(
+        ComposeDocument(
             listOf(absatz("")) + signatur?.let { listOf(absatz("")) + it.lines().map(::absatz) }.orEmpty(),
         )
 
@@ -29,43 +29,43 @@ class SchreibhilfeAttrappe : Schreibhilfe {
         antwort: Boolean,
         signatur: String?,
         einleitung: String,
-        original: Schreibdokument,
-    ): Schreibdokument {
-        val bloecke = neuesDokument(signatur).bloecke.toMutableList()
+        original: ComposeDocument,
+    ): ComposeDocument {
+        val bloecke = neuesDokument(signatur).blocks.toMutableList()
         bloecke += absatz("")
         bloecke += einleitung.trimEnd('\n').lines().map(::absatz)
         if (!antwort) bloecke += absatz("")
-        bloecke += original.bloecke.map { if (antwort) it.copy(zitat = it.zitat + 1u) else it }
-        return Schreibdokument(bloecke)
+        bloecke += original.blocks.map { if (antwort) it.copy(quote = it.quote + 1u) else it }
+        return ComposeDocument(bloecke)
     }
 
-    override fun alsText(dokument: Schreibdokument) =
-        dokument.bloecke
+    override fun alsText(dokument: ComposeDocument) =
+        dokument.blocks
             .joinToString("\n") { block ->
-                val zitat = if (block.zitat > 0u) ">".repeat(block.zitat.toInt()) + " " else ""
-                val marke = if (block.art is Blockart.Aufzaehlung) "- " else ""
-                zitat + marke + block.laeufe.joinToString("") { it.text }
+                val zitat = if (block.quote > 0u) ">".repeat(block.quote.toInt()) + " " else ""
+                val marke = if (block.kind is BlockKind.Bullet) "- " else ""
+                zitat + marke + block.runs.joinToString("") { it.text }
             }.trimEnd()
 
     override fun ausText(text: String) =
-        Schreibdokument(
+        ComposeDocument(
             text.lines().map { zeile ->
                 val tiefe = zeile.takeWhile { it == '>' }.length
                 val rest = zeile.drop(tiefe).removePrefix(" ")
-                absatz(rest).copy(zitat = tiefe.toUInt())
+                absatz(rest).copy(quote = tiefe.toUInt())
             },
         )
 
     /** `<b>` wird fett, `<table>` bewahrt, alles andere Text. */
-    override fun ausHtml(html: String): Schreibdokument {
+    override fun ausHtml(html: String): ComposeDocument {
         val bloecke =
             Regex("<table.*?</table>|<p>(.*?)</p>").findAll(html).map { treffer ->
                 if (treffer.value.startsWith("<table")) {
-                    Schreibblock(
-                        Blockart.Bewahrt(treffer.value),
+                    ComposeBlock(
+                        BlockKind.Preserved(treffer.value),
                         0u,
-                        Schriftgroesse.NORMAL,
-                        de.rustymail.kern.Ausrichtung.LINKS,
+                        FontSize.NORMAL,
+                        de.rustymail.core.TextAlign.LEFT,
                         emptyList(),
                     )
                 } else {
@@ -73,30 +73,30 @@ class SchreibhilfeAttrappe : Schreibhilfe {
                     val laeufe =
                         Regex("<b>(.*?)</b>|([^<]+)").findAll(innen).map {
                             if (it.value.startsWith("<b>")) {
-                                lauf(it.groupValues[1]).copy(fett = true)
+                                lauf(it.groupValues[1]).copy(bold = true)
                             } else {
                                 lauf(
                                     it.value,
                                 )
                             }
                         }
-                    absatz("").copy(laeufe = laeufe.toList())
+                    absatz("").copy(runs = laeufe.toList())
                 }
             }
-        return Schreibdokument(bloecke.toList().ifEmpty { listOf(absatz("")) })
+        return ComposeDocument(bloecke.toList().ifEmpty { listOf(absatz("")) })
     }
 
-    override fun einfuegen(html: String): Einfuegung {
+    override fun einfuegen(html: String): Insertion {
         eingefuegt += html
         val hinweise = if (html.contains("<script")) listOf("Beim Bereinigen entfernt: Skripte.") else emptyList()
-        return Einfuegung(ausHtml(html.replace(Regex("<script>.*?</script>"), "")), emptyList(), hinweise)
+        return Insertion(ausHtml(html.replace(Regex("<script>.*?</script>"), "")), emptyList(), hinweise)
     }
 
-    override fun bildVorbereiten(datei: Datei): Eingebettet {
-        val kennung = "bild.${datei.dateiname}@rustymail"
-        return Eingebettet(
-            Bild(kennung, datei.dateiname, "image/png", datei.inhalt),
-            Inlinebild(kennung, 10u, 10u, datei.dateiname.substringBefore('.')),
+    override fun bildVorbereiten(datei: DraftFile): EmbeddedImage {
+        val kennung = "bild.${datei.fileName}@rustymail"
+        return EmbeddedImage(
+            ComposeImage(kennung, datei.fileName, "image/png", datei.content),
+            InlineImage(kennung, 10u, 10u, datei.fileName.substringBefore('.')),
         )
     }
 
@@ -110,13 +110,13 @@ class SchreibhilfeAttrappe : Schreibhilfe {
         }
 }
 
-fun lauf(text: String) = Lauf(text, false, false, false, false, null, null, null)
+fun lauf(text: String) = Run(text, false, false, false, false, null, null, null)
 
 fun absatz(text: String) =
-    Schreibblock(
-        Blockart.Absatz,
+    ComposeBlock(
+        BlockKind.Paragraph,
         0u,
-        Schriftgroesse.NORMAL,
-        de.rustymail.kern.Ausrichtung.LINKS,
+        FontSize.NORMAL,
+        de.rustymail.core.TextAlign.LEFT,
         if (text.isEmpty()) emptyList() else listOf(lauf(text)),
     )

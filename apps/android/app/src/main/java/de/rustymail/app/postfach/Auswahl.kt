@@ -44,8 +44,8 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.Ordnerrolle
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
 
 /** Statt der Kopfleiste, solange Gespräche gewählt sind: was mit allen geschehen soll. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,7 +121,7 @@ private fun ReadToggle(
     gewaehlt: List<String>,
     aktionen: PostfachAktionen,
 ) {
-    val anyUnread = zustand.zeilen.any { it.threadId in zustand.auswahl && it.ungelesen }
+    val anyUnread = zustand.zeilen.any { it.threadId in zustand.auswahl && it.unread }
     IconButton(onClick = { aktionen.setSeen(gewaehlt, seen = anyUnread) }) {
         if (anyUnread) {
             Icon(Icons.Outlined.MailOutline, contentDescription = "Als gelesen markieren")
@@ -144,7 +144,7 @@ private fun Mehrmenue(
 ) {
     val zeilen = zustand.zeilen.filter { it.threadId in zustand.auswahl }
     val gewaehlt = zeilen.map { it.threadId }
-    val allFlagged = zeilen.all { it.markiert }
+    val allFlagged = zeilen.all { it.flagged }
     // In the spam folder itself „Als Spam" would move nowhere.
     val spam = zustand.spamFolder?.takeIf { it.id != zustand.ordnerId }
     val eintrag = @Composable { text: String, tun: () -> Unit ->
@@ -164,7 +164,7 @@ private fun Mehrmenue(
 /** Wohin verschieben: jeder Ordner des Kontos ausser dem gezeigten und den Entwürfen. */
 @Composable
 internal fun Ordnerwahl(
-    ordner: List<OrdnerAnsicht>,
+    ordner: List<FolderInfo>,
     aktuell: String?,
     schliessen: () -> Unit,
     waehlen: (String) -> Unit,
@@ -174,9 +174,9 @@ internal fun Ordnerwahl(
         title = { Text("Verschieben nach") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                ordner.filter { it.id != aktuell && it.rolle != Ordnerrolle.ENTWUERFE }.forEach { ziel ->
+                ordner.filter { it.id != aktuell && it.role != FolderRole.DRAFTS }.forEach { ziel ->
                     Text(
-                        ziel.beschriftung,
+                        ziel.label,
                         style = MaterialTheme.typography.bodyLarge,
                         modifier =
                             Modifier

@@ -9,16 +9,16 @@ import de.rustymail.app.ordner
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.OrdnerAnsicht
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.ThreadSeite
-import de.rustymail.kern.ThreadZeile
-import de.rustymail.kern.Verschiebung
+import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.Event
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
+import de.rustymail.core.ListFilter
+import de.rustymail.core.MoveReceipt
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadPage
+import de.rustymail.core.ThreadSummary
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
@@ -32,116 +32,116 @@ import org.junit.Test
 class PostfachViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
-    private val ereignisse = MutableSharedFlow<Ereignis>(extraBufferCapacity = 8)
+    private val ereignisse = MutableSharedFlow<Event>(extraBufferCapacity = 8)
     private val gezeigt = mutableListOf<Pair<String, String?>>()
     private val abgeglichen = mutableListOf<String>()
     private val gelesen = mutableListOf<String>()
-    private val gefragt = mutableListOf<Triple<Listenfilter, Sortierung?, String?>>()
-    private val gemerkt = mutableMapOf<String, Sortierung>()
+    private val gefragt = mutableListOf<Triple<ListFilter, SortOrder?, String?>>()
+    private val gemerkt = mutableMapOf<String, SortOrder>()
     private var weitereMarke: String? = null
     private var vorgeladen = 0u
     private var tresorKlemmt = false
-    private var spaeter = emptyList<OrdnerAnsicht>()
-    private var entwuerfe = emptyList<ThreadZeile>()
-    private var beimServer = emptyList<ThreadZeile>()
+    private var spaeter = emptyList<FolderInfo>()
+    private var entwuerfe = emptyList<ThreadSummary>()
+    private var beimServer = emptyList<ThreadSummary>()
     private var eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000))
 
     private val kern =
-        object : KernInterface by unbenutzterKern() {
-            override suspend fun konten() = listOf(konto("k1"))
+        object : CoreInterface by unbenutzterKern() {
+            override suspend fun accounts() = listOf(konto("k1"))
 
-            override suspend fun ordner(kontoId: String): List<OrdnerAnsicht> {
-                if (tresorKlemmt) throw Fehler.Speicher("Zugangsdaten nicht lesbar")
+            override suspend fun folders(accountId: String): List<FolderInfo> {
+                if (tresorKlemmt) throw CoreException.Store("Zugangsdaten nicht lesbar")
                 return listOf(
-                    ordner("Sent", Ordnerrolle.GESENDET),
-                    ordner("Zeug", Ordnerrolle.SONSTIGER),
-                    ordner("INBOX", Ordnerrolle.EINGANG, ungelesen = 1u),
-                    ordner("Drafts", Ordnerrolle.ENTWUERFE),
-                    ordner("Archive", Ordnerrolle.ARCHIV),
+                    ordner("Sent", FolderRole.SENT),
+                    ordner("Zeug", FolderRole.OTHER),
+                    ordner("INBOX", FolderRole.INBOX, ungelesen = 1u),
+                    ordner("Drafts", FolderRole.DRAFTS),
+                    ordner("Archive", FolderRole.ARCHIVE),
                 ) + spaeter
             }
 
-            override suspend fun gespraechsliste(
-                ordnerId: String,
-                filter: Listenfilter,
-                marke: String?,
-                anzahl: UInt,
-                behalten: String?,
-            ): ThreadSeite {
-                gelesen += ordnerId
-                gefragt += Triple(filter, gemerkt[ordnerId], marke)
-                val zeilen = if (ordnerId == "k1/INBOX") eingang else emptyList()
-                val passend = if (filter == Listenfilter.UNGELESEN) zeilen.filter { it.ungelesen } else zeilen
-                return ThreadSeite(passend, weitereMarke.takeIf { marke == null })
+            override suspend fun threadList(
+                folderId: String,
+                filter: ListFilter,
+                marker: String?,
+                count: UInt,
+                keep: String?,
+            ): ThreadPage {
+                gelesen += folderId
+                gefragt += Triple(filter, gemerkt[folderId], marker)
+                val zeilen = if (folderId == "k1/INBOX") eingang else emptyList()
+                val passend = if (filter == ListFilter.UNREAD) zeilen.filter { it.unread } else zeilen
+                return ThreadPage(passend, weitereMarke.takeIf { marker == null })
             }
 
-            override suspend fun sortierung(ordnerId: String) = gemerkt[ordnerId] ?: Sortierung.NEUESTE_ZUERST
+            override suspend fun sortOrder(folderId: String) = gemerkt[folderId] ?: SortOrder.NEWEST_FIRST
 
-            override suspend fun sortierungSetzen(
-                ordnerId: String,
-                sortierung: Sortierung,
+            override suspend fun setSortOrder(
+                folderId: String,
+                sortOrder: SortOrder,
             ) {
-                gemerkt[ordnerId] = sortierung
+                gemerkt[folderId] = sortOrder
             }
 
-            override suspend fun abgleichen(ordnerId: String) {
-                abgeglichen += ordnerId
-                if (ordnerId == "k1/Drafts") entwuerfe = beimServer
+            override suspend fun sync(folderId: String) {
+                abgeglichen += folderId
+                if (folderId == "k1/Drafts") entwuerfe = beimServer
             }
 
-            override suspend fun entwuerfeAbgleichen(kontoId: String) {
-                abgeglichen += "Entwürfe von $kontoId"
+            override suspend fun syncDrafts(accountId: String) {
+                abgeglichen += "Entwürfe von $accountId"
             }
 
-            override suspend fun entwuerfe(ordnerId: String) = entwuerfe
+            override suspend fun drafts(folderId: String) = entwuerfe
 
-            override suspend fun vorladen(
-                ordnerId: String,
-                anzahl: UInt,
+            override suspend fun preload(
+                folderId: String,
+                count: UInt,
             ) = vorgeladen
 
-            override suspend fun ungelesenZaehlen(kontoId: String) = mapOf("k1/INBOX" to 3u)
+            override suspend fun countUnread(accountId: String) = mapOf("k1/INBOX" to 3u)
 
-            override suspend fun gespraecheVerschieben(
-                ordnerId: String,
+            override suspend fun moveThreads(
+                folderId: String,
                 threadIds: List<String>,
-                nachOrdnerId: String,
-            ): Verschiebung {
-                umzuege += Triple(ordnerId, threadIds, nachOrdnerId)
+                toFolderId: String,
+            ): MoveReceipt {
+                umzuege += Triple(folderId, threadIds, toFolderId)
                 eingang = eingang.filter { it.threadId !in threadIds }
-                return Verschiebung(ordnerId, nachOrdnerId, threadIds.size.toUInt(), listOf("<m@x>"), 0u, null, false)
+                return MoveReceipt(folderId, toFolderId, threadIds.size.toUInt(), listOf("<m@x>"), 0u, null, false)
             }
 
-            override suspend fun gespraecheWegraeumen(
-                ordnerId: String,
+            override suspend fun putThreadsAway(
+                folderId: String,
                 threadIds: List<String>,
-                ziel: Ordnerrolle,
-            ): Verschiebung {
+                target: FolderRole,
+            ): MoveReceipt {
                 // Wie der Kern: Ohne Message-ID gibt es keine Quittung zum Zurücknehmen.
-                val nach = if (ziel == Ordnerrolle.ARCHIV) "k1/Archive" else "k1/Trash"
-                return gespraecheVerschieben(ordnerId, threadIds, nach).copy(
-                    messageIds = if (ziel == Ordnerrolle.ARCHIV) listOf("<m@x>") else emptyList(),
+                val nach = if (target == FolderRole.ARCHIVE) "k1/Archive" else "k1/Trash"
+                return moveThreads(folderId, threadIds, nach).copy(
+                    messageIds = if (target == FolderRole.ARCHIVE) listOf("<m@x>") else emptyList(),
                 )
             }
 
-            override suspend fun verschiebenRueckgaengig(verschiebung: Verschiebung) {
-                zurueck += verschiebung
+            override suspend fun undoMove(receipt: MoveReceipt) {
+                zurueck += receipt
             }
 
-            override suspend fun gelesenSetzen(
-                ordnerId: String,
+            override suspend fun setSeen(
+                folderId: String,
                 threadId: String,
-                gelesen: Boolean,
+                read: Boolean,
             ) {
-                marked += "$ordnerId $threadId seen=$gelesen"
+                marked += "$folderId $threadId seen=$read"
             }
 
-            override suspend fun markieren(
-                ordnerId: String,
+            override suspend fun setFlagged(
+                folderId: String,
                 threadId: String,
-                markiert: Boolean,
+                flagged: Boolean,
             ) {
-                marked += "$ordnerId $threadId flag=$markiert"
+                marked += "$folderId $threadId flag=$flagged"
             }
         }
 
@@ -157,8 +157,8 @@ class PostfachViewModelTest {
             postfach.umzug.auswahlWechseln("a")
             postfach.flags.setSeen(listOf("a"), seen = true)
             val stand = postfach.zustand.value
-            assertFalse(stand.zeilen.first { it.threadId == "a" }.ungelesen)
-            assertTrue(stand.zeilen.first { it.threadId == "b" }.ungelesen)
+            assertFalse(stand.zeilen.first { it.threadId == "a" }.unread)
+            assertTrue(stand.zeilen.first { it.threadId == "b" }.unread)
             assertTrue(stand.auswahl.isEmpty())
             postfach.flags.setFlagged(listOf("a", "b"), flagged = true)
             testScheduler.advanceUntilIdle()
@@ -177,8 +177,8 @@ class PostfachViewModelTest {
                     quelle(kern),
                     ereignisse,
                     zeigen = { _, _ -> },
-                    anzeigename = { it.beschriftung },
-                    spamFolder = { alle -> alle.firstOrNull { it.pfad == "Archive" } },
+                    anzeigename = { it.label },
+                    spamFolder = { alle -> alle.firstOrNull { it.path == "Archive" } },
                 )
             testScheduler.advanceUntilIdle()
             assertEquals(
@@ -189,14 +189,14 @@ class PostfachViewModelTest {
         }
 
     private val umzuege = mutableListOf<Triple<String, List<String>, String>>()
-    private val zurueck = mutableListOf<Verschiebung>()
+    private val zurueck = mutableListOf<MoveReceipt>()
 
     private fun postfach() =
         PostfachViewModel(
             quelle(kern),
             ereignisse,
             zeigen = { konto, ordner -> gezeigt += konto to ordner },
-            anzeigename = { if (it.rolle == Ordnerrolle.EINGANG) "Posteingang" else it.beschriftung },
+            anzeigename = { if (it.role == FolderRole.INBOX) "Posteingang" else it.label },
         )
 
     /** Das Absenderbild von Gesendetem zeigt den Empfänger, und der steht erst im geholten Text. */
@@ -265,15 +265,15 @@ class PostfachViewModelTest {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
             val stand = postfach.zustand.value
-            assertEquals(listOf("INBOX", "Drafts", "Sent", "Archive", "Zeug"), stand.ordner.map { it.pfad })
+            assertEquals(listOf("INBOX", "Drafts", "Sent", "Archive", "Zeug"), stand.ordner.map { it.path })
             // Die Namen kommen vom Kern (hier nachgeahmt), nicht vom Server.
-            assertEquals("Posteingang", stand.ordner.first().beschriftung)
+            assertEquals("Posteingang", stand.ordner.first().label)
             assertEquals("k1/INBOX", stand.ordnerId)
             assertEquals(listOf("a", "b"), stand.zeilen.map { it.threadId })
             assertEquals(listOf("k1/INBOX"), abgeglichen)
             assertEquals(listOf("k1" to "k1/INBOX"), gezeigt)
             // Nach dem Abgleich zählt der eigene Bestand.
-            assertEquals(3u, stand.ordner.first().ungelesen)
+            assertEquals(3u, stand.ordner.first().unread)
             assertFalse(stand.laedt)
             assertFalse(stand.gleichtAb)
         }
@@ -284,7 +284,7 @@ class PostfachViewModelTest {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
             eingang = listOf(zeile("neu", am = 3_000, ungelesen = true)) + eingang
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 1u, true))
             testScheduler.advanceUntilIdle()
             assertEquals(
                 listOf("neu", "a", "b"),
@@ -300,13 +300,13 @@ class PostfachViewModelTest {
             tresorKlemmt = true
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
-            assertEquals(emptyList<OrdnerAnsicht>(), postfach.zustand.value.ordner)
+            assertEquals(emptyList<FolderInfo>(), postfach.zustand.value.ordner)
 
             tresorKlemmt = false
-            ereignisse.emit(Ereignis.AbgleichFertig("k2", "k2/INBOX", 0u, false))
+            ereignisse.emit(Event.SyncFinished("k2", "k2/INBOX", 0u, false))
             testScheduler.advanceUntilIdle()
             assertNull(postfach.zustand.value.ordnerId)
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 0u, false))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 0u, false))
             testScheduler.advanceUntilIdle()
             val stand = postfach.zustand.value
             assertEquals("k1/INBOX", stand.ordnerId)
@@ -318,13 +318,13 @@ class PostfachViewModelTest {
         runTest(haupt.dispatcher) {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
-            ereignisse.emit(Ereignis.ZeilenWeg("k1/INBOX", listOf("b")))
-            ereignisse.emit(Ereignis.ZeilenGeaendert("k1/INBOX", listOf(zeile("a", betreff = "Gelesen", am = 2_000))))
+            ereignisse.emit(Event.RowsGone("k1/INBOX", listOf("b")))
+            ereignisse.emit(Event.RowsChanged("k1/INBOX", listOf(zeile("a", betreff = "Gelesen", am = 2_000))))
             testScheduler.advanceUntilIdle()
             assertEquals(
                 listOf("Gelesen"),
                 postfach.zustand.value.zeilen
-                    .map { it.betreff },
+                    .map { it.subject },
             )
         }
 
@@ -333,7 +333,7 @@ class PostfachViewModelTest {
         runTest(haupt.dispatcher) {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
-            ereignisse.emit(Ereignis.Stoerung("Server schweigt"))
+            ereignisse.emit(Event.Failure("Server schweigt"))
             testScheduler.advanceUntilIdle()
             assertEquals("Server schweigt", postfach.zustand.value.meldung)
             postfach.meldungGezeigt()
@@ -378,7 +378,7 @@ class PostfachViewModelTest {
             weitereMarke = "weiter"
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
-            postfach.liste.filtern(Listenfilter.UNGELESEN)
+            postfach.liste.filtern(ListFilter.UNREAD)
             testScheduler.advanceUntilIdle()
             assertEquals(
                 listOf("b"),
@@ -387,16 +387,16 @@ class PostfachViewModelTest {
             )
             postfach.mehr()
             testScheduler.advanceUntilIdle()
-            assertEquals(Triple(Listenfilter.UNGELESEN, null, "weiter"), gefragt.last())
+            assertEquals(Triple(ListFilter.UNREAD, null, "weiter"), gefragt.last())
             // Auch neue Post liest die gefilterte Liste.
-            ereignisse.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 1u, true))
             testScheduler.advanceUntilIdle()
-            assertEquals(Triple(Listenfilter.UNGELESEN, null, null), gefragt.last())
+            assertEquals(Triple(ListFilter.UNREAD, null, null), gefragt.last())
 
             postfach.ordnerWaehlen("k1/Archive")
             testScheduler.advanceUntilIdle()
-            assertEquals(Listenfilter.ALLE, postfach.zustand.value.filter)
-            assertEquals(Triple(Listenfilter.ALLE, null, null), gefragt.last())
+            assertEquals(ListFilter.ALL, postfach.zustand.value.filter)
+            assertEquals(Triple(ListFilter.ALL, null, null), gefragt.last())
         }
 
     @Test
@@ -404,18 +404,18 @@ class PostfachViewModelTest {
         runTest(haupt.dispatcher) {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
-            postfach.liste.sortieren(Sortierung.AELTESTE_ZUERST)
+            postfach.liste.sortieren(SortOrder.OLDEST_FIRST)
             testScheduler.advanceUntilIdle()
-            assertEquals(mapOf("k1/INBOX" to Sortierung.AELTESTE_ZUERST), gemerkt)
+            assertEquals(mapOf("k1/INBOX" to SortOrder.OLDEST_FIRST), gemerkt)
             // Gelesen wurde erst nach dem Merken.
-            assertEquals(Sortierung.AELTESTE_ZUERST, gefragt.last().second)
+            assertEquals(SortOrder.OLDEST_FIRST, gefragt.last().second)
 
             postfach.ordnerWaehlen("k1/Archive")
             testScheduler.advanceUntilIdle()
-            assertEquals(Sortierung.NEUESTE_ZUERST, postfach.zustand.value.sortierung)
+            assertEquals(SortOrder.NEWEST_FIRST, postfach.zustand.value.sortierung)
             postfach.ordnerWaehlen("k1/INBOX")
             testScheduler.advanceUntilIdle()
-            assertEquals(Sortierung.AELTESTE_ZUERST, postfach.zustand.value.sortierung)
+            assertEquals(SortOrder.OLDEST_FIRST, postfach.zustand.value.sortierung)
         }
 
     @Test
@@ -443,7 +443,7 @@ class PostfachViewModelTest {
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
             // Das erste Schlummern legt „Schlummern" beim Server an.
-            spaeter = listOf(ordner("Schlummern", Ordnerrolle.SCHLUMMERN))
+            spaeter = listOf(ordner("Schlummern", FolderRole.SNOOZED))
             postfach.aktualisieren()
             testScheduler.advanceUntilIdle()
             // Gleich hinter dem Eingang, wie auf dem Desktop.
@@ -451,7 +451,7 @@ class PostfachViewModelTest {
                 listOf("INBOX", "Schlummern"),
                 postfach.zustand.value.ordner
                     .take(2)
-                    .map { it.pfad },
+                    .map { it.path },
             )
             assertEquals("k1/INBOX", postfach.zustand.value.ordnerId)
         }

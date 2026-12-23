@@ -2,7 +2,7 @@ package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -93,18 +93,18 @@ class Blaettern(
         unterwegs = diese
         bereich.launch {
             try {
-                val seite = quelle.kern().gespraechsliste(ordnerId, stand.filter, marke, SEITE, null)
+                val seite = quelle.kern().threadList(ordnerId, stand.filter, marke, SEITE, null)
                 zustandFluss.update { jetzt ->
                     // Inzwischen neu gelesen, und sie endet woanders: Angehängt fehlten dazwischen Zeilen.
                     if (jetzt.listenstand != stand.listenstand || jetzt.weitereMarke != marke) return@update jetzt
                     val schon = jetzt.zeilen.map { it.threadId }.toSet()
                     jetzt.copy(
-                        zeilen = jetzt.zeilen + seite.zeilen.filter { it.threadId !in schon },
-                        weitereMarke = seite.weitereMarke,
+                        zeilen = jetzt.zeilen + seite.rows.filter { it.threadId !in schon },
+                        weitereMarke = seite.nextCursor,
                         geblaettert = true,
                     )
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
             if (unterwegs == diese) unterwegs = null
@@ -120,14 +120,14 @@ class Blaettern(
         bereich.launch {
             val danach =
                 try {
-                    quelle.kern().aeltereNachholen(ordnerId)
+                    quelle.kern().backfillOlder(ordnerId)
                     val vorher = zustandFluss.value.zeilen.size
                     // Ganz neu: Eine alte Mail kann auch in ein Gespräch fallen, das schon dasteht.
                     if (gilt(stand)) lesen(SEITE)
                     if (zustandFluss.value.zeilen.size > vorher) Nachschub.Bereit else Nachschub.AufKnopfdruck
-                } catch (_: Fehler.NichtErreichbar) {
+                } catch (_: CoreException.Unreachable) {
                     Nachschub.Offline
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     Nachschub.Gescheitert(fehler.alsMeldung())
                 }
             zustandFluss.update {

@@ -1,11 +1,11 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.nachricht
-import de.rustymail.kern.Adresse
-import de.rustymail.kern.Dokument
-import de.rustymail.kern.Faltung
-import de.rustymail.kern.Koerper
-import de.rustymail.kern.NachrichtAnsicht
+import de.rustymail.core.Address
+import de.rustymail.core.Body
+import de.rustymail.core.MailDocument
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.QuoteFold
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -14,12 +14,12 @@ class StapelTest {
     private fun gelesen(
         id: String,
         am: Long = 0,
-    ) = nachricht(id, Koerper.Text("Text $id")).copy(ungelesen = false, gesendetAm = am)
+    ) = nachricht(id, Body.Text("Text $id")).copy(unread = false, sentAt = am)
 
     private fun faden(anzahl: Int) = (1..anzahl).map { gelesen("$it") }
 
     private fun zeilen(
-        nachrichten: List<NachrichtAnsicht>,
+        nachrichten: List<MessageInfo>,
         stapel: Stapel,
     ) = eintraege(nachrichten, stapel)
         .filterNot { it is Eintrag.Day }
@@ -27,7 +27,7 @@ class StapelTest {
 
     @Test
     fun offen_sind_anfangs_die_neueste_und_alle_ungelesenen() {
-        val nachrichten = faden(5).map { if (it.id == "2") it.copy(ungelesen = true) else it }
+        val nachrichten = faden(5).map { if (it.id == "2") it.copy(unread = true) else it }
         assertEquals(setOf("2", "5"), Stapel.anfangs(nachrichten).offen)
         assertEquals(emptySet<String>(), Stapel.anfangs(emptyList()).offen)
     }
@@ -57,11 +57,11 @@ class StapelTest {
     fun der_bezug_steht_nur_wo_ein_seitenstrang_ansetzt() {
         val nachrichten =
             listOf(
-                gelesen("1").copy(vonMir = true),
-                gelesen("2").copy(antwortAuf = "1", von = Adresse("Jana", "jana@localhost")),
-                gelesen("3").copy(antwortAuf = "1"),
-                gelesen("4").copy(antwortAuf = "2"),
-                gelesen("5").copy(antwortAuf = "fehlt"),
+                gelesen("1").copy(fromMe = true),
+                gelesen("2").copy(replyToId = "1", from = Address("Jana", "jana@localhost")),
+                gelesen("3").copy(replyToId = "1"),
+                gelesen("4").copy(replyToId = "2"),
+                gelesen("5").copy(replyToId = "fehlt"),
             )
         assertEquals(
             listOf(null, null, "auf deine Nachricht", "auf Jana", null),
@@ -79,20 +79,20 @@ class StapelTest {
     fun die_vorschau_laesst_zitate_weg() {
         assertEquals(
             "Ja, gern. Gruß",
-            vorschau(Koerper.Text(listOf("Ja, gern.", "", "> Kommst du?", "Gruß").joinToString("\n"))),
+            vorschau(Body.Text(listOf("Ja, gern.", "", "> Kommst du?", "Gruß").joinToString("\n"))),
         )
     }
 
     @Test
     fun eine_eigene_antwort_rueckt_an_ihre_stelle_und_die_faltung_geht_mit() {
-        val faltung = Faltung("kurz", 1u, null, null)
+        val faltung = QuoteFold("kurz", 1u, null, null)
         val nachher =
             nachgezogen(
                 listOf(gelesen("1", am = 10), gelesen("3", am = 30)),
-                listOf(gelesen("3", am = 30).copy(faltung = faltung), gelesen("2", am = 20), gelesen("1", am = 10)),
+                listOf(gelesen("3", am = 30).copy(quoteFold = faltung), gelesen("2", am = 20), gelesen("1", am = 10)),
             )
         assertEquals(listOf("1", "2", "3"), nachher.map { it.id })
-        assertEquals(faltung, nachher.last().faltung)
+        assertEquals(faltung, nachher.last().quoteFold)
     }
 
     /** Anderswo archiviert: Der Text bleibt stehen, während jemand ihn liest. */
@@ -104,9 +104,9 @@ class StapelTest {
 
     @Test
     fun die_gefaltete_fassung_gilt_fuer_original_und_schlichte_ansicht() {
-        val kurz = Dokument(emptyList())
-        val html = Koerper.Html(dokument = Dokument(emptyList()), textErsatz = "", html = "<p>neu</p><hr>alt")
-        val brief = nachricht("n1", html).copy(faltung = Faltung("<p>neu</p>", 1u, null, null))
+        val kurz = MailDocument(emptyList())
+        val html = Body.Html(document = MailDocument(emptyList()), textFallback = "", html = "<p>neu</p><hr>alt")
+        val brief = nachricht("n1", html).copy(quoteFold = QuoteFold("<p>neu</p>", 1u, null, null))
         val zerlegt = mutableListOf<String>()
         val fassungen =
             fassungen(listOf(brief, gelesen("n2"))) {
@@ -116,7 +116,7 @@ class StapelTest {
         assertEquals(setOf("n1"), fassungen.keys)
         assertEquals(listOf("<p>neu</p>"), zerlegt)
         val zustand = GespraechZustand(listOf(brief), fassungen = fassungen)
-        assertEquals("<p>neu</p>", (sichtbar(brief, zustand) as Koerper.Html).html)
+        assertEquals("<p>neu</p>", (sichtbar(brief, zustand) as Body.Html).html)
         val offen = zustand.copy(stapel = zustand.stapel.verlaufUmklappen("n1"))
         assertEquals(html, sichtbar(brief, offen))
     }

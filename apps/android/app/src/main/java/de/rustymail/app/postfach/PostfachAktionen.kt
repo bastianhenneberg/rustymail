@@ -1,16 +1,16 @@
 package de.rustymail.app.postfach
 
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.ThreadZeile
+import de.rustymail.core.ListFilter
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadSummary
 
 /** Welche Gespräche die Liste zeigt, und in welcher Folge. */
 interface ListenAktionen {
     /** Nur diese Gespräche zeigen, bis ein Ordner gewählt wird. */
-    fun filtern(filter: Listenfilter)
+    fun filtern(filter: ListFilter)
 
     /** Diesen Ordner künftig so sortieren. */
-    fun sortieren(sortierung: Sortierung)
+    fun sortieren(sortierung: SortOrder)
 
     /** Ältere Mails dieses Ordners vom Server holen. */
     fun aeltereHolen()
@@ -29,7 +29,7 @@ interface PostfachAktionen :
 
     fun mehr()
 
-    fun oeffnen(zeile: ThreadZeile)
+    fun oeffnen(zeile: ThreadSummary)
 
     fun schreiben()
 

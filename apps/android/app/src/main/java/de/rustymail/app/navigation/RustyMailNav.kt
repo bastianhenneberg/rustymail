@@ -65,20 +65,20 @@ import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.app.ui.LocalMailFont
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Entwurfsinhalt
-import de.rustymail.kern.Listenfilter
-import de.rustymail.kern.NachrichtAnsicht
-import de.rustymail.kern.Ordnerrolle
-import de.rustymail.kern.Schreibart
-import de.rustymail.kern.Signaturart
-import de.rustymail.kern.Sortierung
-import de.rustymail.kern.Suchtreffer
-import de.rustymail.kern.ThreadZeile
-import de.rustymail.kern.folderForRole
-import de.rustymail.kern.senderAvatar
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.ComposeKind
+import de.rustymail.core.DraftContent
+import de.rustymail.core.DraftFile
+import de.rustymail.core.FolderRole
+import de.rustymail.core.ListFilter
+import de.rustymail.core.MessageInfo
+import de.rustymail.core.Provider
+import de.rustymail.core.SearchHit
+import de.rustymail.core.SignatureKind
+import de.rustymail.core.SortOrder
+import de.rustymail.core.ThreadSummary
+import de.rustymail.core.folderForRole
+import de.rustymail.core.senderAvatar
 
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
 @Composable
@@ -159,7 +159,7 @@ private fun Einrichten(
 
                 override fun anlegen() = einrichten.anlegen()
 
-                override fun mitAnbieter(anbieter: Anbieter) = einrichten.mitAnbieter(anbieter)
+                override fun mitAnbieter(anbieter: Provider) = einrichten.mitAnbieter(anbieter)
 
                 override fun browserGeoeffnet(fehlt: Boolean) =
                     if (fehlt) {
@@ -190,7 +190,7 @@ private fun Postfach(
                 graph.ereignisse.alle,
                 graph.wache::ordnerZeigen,
                 graph.quittungen.alle,
-                spamFolder = { folderForRole(it, Ordnerrolle.SPAM) },
+                spamFolder = { folderForRole(it, FolderRole.SPAM) },
             )
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
@@ -210,9 +210,9 @@ private fun Postfach(
 
                 override fun ordnerWaehlen(ordnerId: String) = postfach.ordnerWaehlen(ordnerId)
 
-                override fun filtern(filter: Listenfilter) = postfach.liste.filtern(filter)
+                override fun filtern(filter: ListFilter) = postfach.liste.filtern(filter)
 
-                override fun sortieren(sortierung: Sortierung) = postfach.liste.sortieren(sortierung)
+                override fun sortieren(sortierung: SortOrder) = postfach.liste.sortieren(sortierung)
 
                 override fun aeltereHolen() = postfach.blaettern.aeltereHolen()
 
@@ -220,21 +220,21 @@ private fun Postfach(
 
                 override fun mehr() = postfach.mehr()
 
-                override fun oeffnen(zeile: ThreadZeile) {
+                override fun oeffnen(zeile: ThreadSummary) {
                     val stand = postfach.zustand.value
                     val ordnerId = stand.ordnerId ?: return
                     navigation.oeffnen(
                         if (stand.istEntwuerfe) {
                             Route.Schreiben(Schreibauftrag.Entwurf(ordnerId, zeile.threadId))
                         } else {
-                            Route.Gespraech(ordnerId, zeile.threadId, zeile.betreff, zeile.markiert)
+                            Route.Gespraech(ordnerId, zeile.threadId, zeile.subject, zeile.flagged)
                         },
                     )
                 }
 
                 override fun schreiben() {
                     val kontoId = postfach.zustand.value.kontoId ?: return
-                    navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, Schreibart.NEU)))
+                    navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, ComposeKind.NEW)))
                 }
 
                 override fun suchen() {
@@ -340,8 +340,8 @@ private fun Gespraech(
                 override fun zurueck() = navigation.zurueck()
 
                 override fun schreiben(
-                    art: Schreibart,
-                    nachricht: NachrichtAnsicht,
+                    art: ComposeKind,
+                    nachricht: MessageInfo,
                 ) = navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, art, nachricht.id)))
 
                 override fun umklappen(schritt: (Stapel) -> Stapel) = gespraech.lesestand.umklappen(schritt)
@@ -376,9 +376,9 @@ private fun Gespraech(
 
                 override fun assistantSettings() = navigation.oeffnen(Route.Assistant)
 
-                override fun openAttachment(anhang: AnhangAnsicht) = attachments.open(anhang)
+                override fun openAttachment(anhang: AttachmentInfo) = attachments.open(anhang)
 
-                override fun shareAttachment(anhang: AnhangAnsicht) = attachments.share(anhang)
+                override fun shareAttachment(anhang: AttachmentInfo) = attachments.share(anhang)
             }
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
@@ -412,7 +412,7 @@ private fun Schreiben(
     val aktionen =
         remember(schreiben) {
             object : SchreibenAktionen {
-                override fun aendern(aenderung: (Entwurfsinhalt) -> Entwurfsinhalt) = schreiben.aendern(aenderung)
+                override fun aendern(aenderung: (DraftContent) -> DraftContent) = schreiben.aendern(aenderung)
 
                 override fun senden() = schreiben.senden()
 
@@ -430,9 +430,9 @@ private fun Schreiben(
 
                 override fun htmlEinfuegen(html: String) = schreiben.htmlEinfuegen(html)
 
-                override fun bildEinfuegen(datei: Datei) = schreiben.bildEinfuegen(datei)
+                override fun bildEinfuegen(datei: DraftFile) = schreiben.bildEinfuegen(datei)
 
-                override fun attach(dateien: List<Datei>) = schreiben.attach(dateien)
+                override fun attach(dateien: List<DraftFile>) = schreiben.attach(dateien)
 
                 override fun removeAttachment(anhangId: String) = schreiben.removeAttachment(anhangId)
             }
@@ -455,9 +455,9 @@ private fun Suche(
 
                 override fun aufDemServerSuchen() = suche.aufDemServerSuchen()
 
-                override fun oeffnen(treffer: Suchtreffer) =
+                override fun oeffnen(treffer: SearchHit) =
                     navigation.oeffnen(
-                        with(treffer.zeile) { Route.Gespraech(treffer.ordnerId, threadId, betreff, markiert) },
+                        with(treffer.row) { Route.Gespraech(treffer.folderId, threadId, subject, flagged) },
                     )
 
                 override fun zurueck() = navigation.zurueck()
@@ -543,11 +543,11 @@ private fun Konto(
 
                 override fun signaturAendern(text: String) = konto.signaturAendern(text)
 
-                override fun signaturartWaehlen(art: Signaturart) = konto.signaturartWaehlen(art)
+                override fun signaturartWaehlen(art: SignatureKind) = konto.signaturartWaehlen(art)
 
                 override fun htmlImportieren(html: String) = konto.htmlImportieren(html)
 
-                override fun bildEinfuegen(datei: Datei) = konto.bildEinfuegen(datei)
+                override fun bildEinfuegen(datei: DraftFile) = konto.bildEinfuegen(datei)
 
                 override fun formatiertWaehlen(formatiert: Boolean) = konto.formatiertWaehlen(formatiert)
 

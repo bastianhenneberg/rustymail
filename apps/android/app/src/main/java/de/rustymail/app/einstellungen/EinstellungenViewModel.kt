@@ -3,7 +3,7 @@ package de.rustymail.app.einstellungen
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.kern.Fehler
+import de.rustymail.core.CoreException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +20,7 @@ class EinstellungenViewModel(
         viewModelScope.launch {
             try {
                 lesen()
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Die Liste bleibt, wie sie war; das Postfach meldet Störungen.
             }
         }
@@ -30,9 +30,9 @@ class EinstellungenViewModel(
     fun bilderfreigabeEntfernen(absender: String) {
         viewModelScope.launch {
             try {
-                quelle.kern().bilderfreigabeEntfernen(absender)
+                quelle.kern().removeRemoteContent(absender)
                 lesen()
-            } catch (_: Fehler) {
+            } catch (_: CoreException) {
                 // Siehe oben.
             }
         }
@@ -40,6 +40,6 @@ class EinstellungenViewModel(
 
     private suspend fun lesen() {
         val kern = quelle.kern()
-        standFluss.value = Kernstand(kern.konten(), kern.bilderfreigaben())
+        standFluss.value = Kernstand(kern.accounts(), kern.remoteContentPermissions())
     }
 }

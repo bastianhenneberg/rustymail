@@ -23,8 +23,8 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.lesen.groesse
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.attachmentRead
-import de.rustymail.kern.AnhangAnsicht
-import de.rustymail.kern.Datei
+import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.DraftFile
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun AttachButton(
     enabled: Boolean,
-    attach: (List<Datei>) -> Unit,
+    attach: (List<DraftFile>) -> Unit,
     io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     val context = LocalContext.current
@@ -55,7 +55,7 @@ internal fun AttachButton(
 /** What goes with the mail, below the subject; the cross takes one away again. */
 @Composable
 internal fun AttachmentChips(
-    attachments: List<AnhangAnsicht>,
+    attachments: List<AttachmentInfo>,
     remove: (String) -> Unit,
 ) {
     FlowRow(
@@ -68,7 +68,7 @@ internal fun AttachmentChips(
                 onClick = {},
                 label = {
                     Text(
-                        "${anhang.dateiname} · ${groesse(anhang.groesse)}",
+                        "${anhang.fileName} · ${groesse(anhang.size)}",
                         maxLines = 1,
                         overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.widthIn(max = 240.dp),
@@ -81,7 +81,7 @@ internal fun AttachmentChips(
                     IconButton(onClick = { remove(anhang.id) }, modifier = Modifier.size(24.dp)) {
                         Icon(
                             Icons.Filled.Close,
-                            contentDescription = "${anhang.dateiname} entfernen",
+                            contentDescription = "${anhang.fileName} entfernen",
                             modifier = Modifier.size(InputChipDefaults.IconSize),
                         )
                     }

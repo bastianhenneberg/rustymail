@@ -5,16 +5,16 @@ import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
-import de.rustymail.kern.Anbieter
-import de.rustymail.kern.Anmeldeart
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.Kontoaenderung
-import de.rustymail.kern.Kontoeinstellungen
-import de.rustymail.kern.Kontoentwurf
-import de.rustymail.kern.Protokoll
-import de.rustymail.kern.Verbindungsdaten
-import de.rustymail.kern.Verschluesselung
+import de.rustymail.core.AccountChange
+import de.rustymail.core.AccountSettings
+import de.rustymail.core.AuthMethod
+import de.rustymail.core.ConnectionSettings
+import de.rustymail.core.CoreException
+import de.rustymail.core.Health
+import de.rustymail.core.MailProtocol
+import de.rustymail.core.NewAccount
+import de.rustymail.core.Provider
+import de.rustymail.core.TlsMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  * [imapHost] der Server und [imapPort] sein Port; SMTP gibt es dort nicht.
  */
 data class Kontoformular(
-    val protokoll: Protokoll = Protokoll.IMAP,
+    val protokoll: MailProtocol = MailProtocol.IMAP,
     val adresse: String = "",
     val absendername: String = "",
     val passwort: String = "",
@@ -47,7 +47,7 @@ data class EinrichtenZustand(
     /** Angelegt: Die Oberfläche geht zum Postfach. */
     val fertig: Boolean = false,
     /** Die Anmeldung im Browser läuft bei diesem Anbieter. */
-    val imBrowser: Anbieter? = null,
+    val imBrowser: Provider? = null,
     /**
      * Diese Anmeldeseite soll die Oberfläche öffnen (Custom Tab). Sie meldet
      * mit [EinrichtenViewModel.browserGeoeffnet] zurück; die Adresse bleibt
@@ -81,7 +81,7 @@ class EinrichtenViewModel(
      * schon, erneuert der Kern nur dessen Zugriff — so kommt ein Konto
      * zurück, dessen Anmeldung abgelaufen ist.
      */
-    fun mitAnbieter(anbieter: Anbieter) {
+    fun mitAnbieter(anbieter: Provider) {
         val lauf = browserlauf ?: return
         if (imBrowser?.isActive == true) return
         zustandFluss.update { it.copy(imBrowser = anbieter, anbieterMeldung = null) }
@@ -94,7 +94,7 @@ class EinrichtenViewModel(
                     // Auch wenn das Postfach gerade nicht antwortet: Das Konto
                     // steht, und das Postfach sagt selbst, was los ist.
                     zustandFluss.update { it.copy(fertig = true) }
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     zustandFluss.update { it.copy(anbieterMeldung = fehler.alsMeldung()) }
                 } finally {
                     zustandFluss.update { it.copy(imBrowser = null, browserOeffnen = null, anmeldeseite = null) }
@@ -120,29 +120,29 @@ class EinrichtenViewModel(
         val entwurf =
             try {
                 entwurf(zustandFluss.value.formular)
-            } catch (fehler: Fehler.Eingabe) {
-                zustandFluss.update { it.copy(meldung = fehler.grund) }
+            } catch (fehler: CoreException.InvalidInput) {
+                zustandFluss.update { it.copy(meldung = fehler.reason) }
                 return
             }
         zustandFluss.update { it.copy(laeuft = true, meldung = null) }
         viewModelScope.launch {
             try {
                 val kern = quelle.kern()
-                when (val befund = kern.entwurfPruefen(entwurf, null)) {
-                    is Gesundheit.Kaputt -> {
-                        abbrechen(befund.grund)
+                when (val befund = kern.checkDraft(entwurf, null)) {
+                    is Health.Broken -> {
+                        abbrechen(befund.reason)
                     }
 
-                    is Gesundheit.AnmeldungNoetig -> {
-                        abbrechen(befund.grund)
+                    is Health.LoginRequired -> {
+                        abbrechen(befund.reason)
                     }
 
                     else -> {
-                        kern.kontoAnlegen(entwurf)
+                        kern.createAccount(entwurf)
                         zustandFluss.update { it.copy(laeuft = false, fertig = true) }
                     }
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 abbrechen(fehler.alsMeldung())
             }
         }
@@ -177,7 +177,7 @@ internal fun vorbelegen(
     } else {
         feld
     }
-    val jmap = nachher.protokoll == Protokoll.JMAP
+    val jmap = nachher.protokoll == MailProtocol.JMAP
     return nachher.copy(
         imapHost = if (jmap) nachher.imapHost else mitziehen(nachher.imapHost, "imap"),
         smtpHost = mitziehen(nachher.smtpHost, "smtp"),
@@ -187,16 +187,16 @@ internal fun vorbelegen(
 private fun domain(adresse: String): String = adresse.substringAfter('@', "").trim()
 
 /** Das Formular als Entwurf für den Kern, oder [Fehler.Eingabe] mit dem Grund. */
-internal fun entwurf(formular: Kontoformular): Kontoentwurf {
-    mangel(formular, passwortNoetig = true)?.let { throw Fehler.Eingabe(it) }
+internal fun entwurf(formular: Kontoformular): NewAccount {
+    mangel(formular, passwortNoetig = true)?.let { throw CoreException.InvalidInput(it) }
     val adresse = formular.adresse.trim()
-    return Kontoentwurf(
-        beschriftung = adresse,
-        adresse = adresse,
-        absendername = formular.absendername.trim().ifEmpty { null },
-        protokoll = formular.protokoll,
-        verbindung = verbindung(formular, Anmeldeart.PASSWORT),
-        geheimnis = formular.passwort,
+    return NewAccount(
+        label = adresse,
+        address = adresse,
+        senderName = formular.absendername.trim().ifEmpty { null },
+        protocol = formular.protokoll,
+        connection = verbindung(formular, AuthMethod.PASSWORD),
+        secret = formular.passwort,
     )
 }
 
@@ -208,30 +208,30 @@ internal fun entwurf(formular: Kontoformular): Kontoentwurf {
 internal fun aenderung(
     formular: Kontoformular,
     beschriftung: String,
-    anmeldeart: Anmeldeart,
-): Kontoaenderung {
-    mangel(formular, passwortNoetig = false)?.let { throw Fehler.Eingabe(it) }
-    return Kontoaenderung(
-        beschriftung = beschriftung.trim(),
-        adresse = formular.adresse.trim(),
-        absendername = formular.absendername.trim().ifEmpty { null },
-        protokoll = formular.protokoll,
-        verbindung = verbindung(formular, anmeldeart),
-        geheimnis = formular.passwort.ifEmpty { null },
+    anmeldeart: AuthMethod,
+): AccountChange {
+    mangel(formular, passwortNoetig = false)?.let { throw CoreException.InvalidInput(it) }
+    return AccountChange(
+        label = beschriftung.trim(),
+        address = formular.adresse.trim(),
+        senderName = formular.absendername.trim().ifEmpty { null },
+        protocol = formular.protokoll,
+        connection = verbindung(formular, anmeldeart),
+        secret = formular.passwort.ifEmpty { null },
     )
 }
 
 /** Das Formular aus den Einstellungen eines Kontos — ohne Passwort, das bleibt im Tresor. */
-internal fun formular(einstellungen: Kontoeinstellungen): Kontoformular =
-    with(einstellungen.verbindung) {
+internal fun formular(einstellungen: AccountSettings): Kontoformular =
+    with(einstellungen.connection) {
         Kontoformular(
-            protokoll = einstellungen.protokoll,
-            adresse = einstellungen.adresse,
-            absendername = einstellungen.absendername.orEmpty(),
-            benutzer = benutzer.takeUnless { it == einstellungen.adresse }.orEmpty(),
+            protokoll = einstellungen.protocol,
+            adresse = einstellungen.address,
+            absendername = einstellungen.senderName.orEmpty(),
+            benutzer = username.takeUnless { it == einstellungen.address }.orEmpty(),
             imapHost = host,
             imapPort = port.toString(),
-            starttls = verschluesselung == Verschluesselung.STARTTLS,
+            starttls = tlsMode == TlsMode.STARTTLS,
             smtpHost = smtpHost.orEmpty(),
             smtpPort = (smtpPort ?: SMTPS_PORT.toUShort()).toString(),
         )
@@ -239,18 +239,18 @@ internal fun formular(einstellungen: Kontoeinstellungen): Kontoformular =
 
 private fun verbindung(
     formular: Kontoformular,
-    anmeldeart: Anmeldeart,
-): Verbindungsdaten {
-    val jmap = formular.protokoll == Protokoll.JMAP
+    anmeldeart: AuthMethod,
+): ConnectionSettings {
+    val jmap = formular.protokoll == MailProtocol.JMAP
     val port = port(formular.imapPort, if (jmap) "Server" else "Posteingang")
-    return Verbindungsdaten(
+    return ConnectionSettings(
         host = formular.imapHost.trim(),
         port = port,
-        benutzer = formular.benutzer.trim().ifEmpty { formular.adresse.trim() },
-        verschluesselung = if (!jmap && formular.starttls) Verschluesselung.STARTTLS else Verschluesselung.TLS,
-        jmapSitzung = null,
-        anmeldeart = anmeldeart,
-        anbieter = null,
+        username = formular.benutzer.trim().ifEmpty { formular.adresse.trim() },
+        tlsMode = if (!jmap && formular.starttls) TlsMode.STARTTLS else TlsMode.TLS,
+        jmapSession = null,
+        authMethod = anmeldeart,
+        provider = null,
         // JMAP sendet über HTTP: Ein SMTP-Feld würde nur mitgespeichert, nie benutzt.
         smtpHost = if (jmap) null else formular.smtpHost.trim().ifEmpty { null },
         smtpPort = if (jmap) null else port(formular.smtpPort, "Postausgang"),
@@ -277,7 +277,7 @@ private fun mangel(
  */
 internal fun protokollWechseln(
     formular: Kontoformular,
-    protokoll: Protokoll,
+    protokoll: MailProtocol,
 ): Kontoformular {
     val alt = vorgabeport(formular.protokoll).toString()
     val port =
@@ -291,14 +291,14 @@ internal fun protokollWechseln(
     val vorbelegt = domain(formular.adresse).let { if (it.isEmpty()) "" else "imap.$it" }
     val server =
         when {
-            protokoll == Protokoll.JMAP && formular.imapHost == vorbelegt -> ""
-            protokoll == Protokoll.IMAP && formular.imapHost.isBlank() -> vorbelegt
+            protokoll == MailProtocol.JMAP && formular.imapHost == vorbelegt -> ""
+            protokoll == MailProtocol.IMAP && formular.imapHost.isBlank() -> vorbelegt
             else -> formular.imapHost
         }
     return formular.copy(protokoll = protokoll, imapPort = port, imapHost = server)
 }
 
-private fun vorgabeport(protokoll: Protokoll): Int = if (protokoll == Protokoll.JMAP) JMAP_PORT else IMAPS_PORT
+private fun vorgabeport(protokoll: MailProtocol): Int = if (protokoll == MailProtocol.JMAP) JMAP_PORT else IMAPS_PORT
 
 private const val JMAP_PORT = 443
 private const val IMAPS_PORT = 993
@@ -313,4 +313,4 @@ private fun port(
         .toIntOrNull()
         ?.takeIf { it in 1..UShort.MAX_VALUE.toInt() }
         ?.toUShort()
-        ?: throw Fehler.Eingabe("Der Port für den $wofuer ist keine Zahl zwischen 1 und 65535.")
+        ?: throw CoreException.InvalidInput("Der Port für den $wofuer ist keine Zahl zwischen 1 und 65535.")

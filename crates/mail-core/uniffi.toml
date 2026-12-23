@@ -1,11 +1,12 @@
-# Wie die Kotlin-Bindings aussehen (apps/android). UniFFI liest diese Datei
-# bei der Kiste, die die exportierten Typen definiert — also hier, nicht in
-# bindings/mail-ffi. Swift braucht (noch) nichts.
+# What the Kotlin bindings look like (apps/android). UniFFI reads this file
+# from the crate that defines the exported types — so here, not in
+# bindings/mail-ffi. Swift needs nothing (yet).
 [bindings.kotlin]
-# Statt der Vorgabe uniffi.mail_core: ein Paket, das zur App gehört.
-package_name = "de.rustymail.kern"
-# `val` statt `var` in den Records: Compose hält sie damit für stabil.
+# Instead of the default uniffi.mail_core: a package that belongs to the app.
+package_name = "de.rustymail.core"
+# `val` instead of `var` in the records: Compose then treats them as stable.
 generate_immutable_records = true
-# Androids eigener Cleaner statt java.lang.ref.Cleaner, den es erst ab API 33
-# gibt; ohne das stürzt die App auf älteren Geräten beim ersten Kernobjekt ab.
+# Android's own Cleaner instead of java.lang.ref.Cleaner, which only exists
+# from API 33; without it the app crashes on older devices at the first core
+# object.
 android = true

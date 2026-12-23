@@ -1,10 +1,10 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Einrichtung
-import de.rustymail.kern.EreignisHoerer
-import de.rustymail.kern.Kern
-import de.rustymail.kern.KernInterface
-import de.rustymail.kern.Tresor
+import de.rustymail.core.Core
+import de.rustymail.core.CoreConfig
+import de.rustymail.core.CoreInterface
+import de.rustymail.core.EventListener
+import de.rustymail.core.Keyring
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,7 +13,7 @@ import java.io.File
 
 /** Woher die Bildschirme den Kern bekommen. In den Tests eine Attrappe ohne .so. */
 fun interface KernQuelle {
-    suspend fun kern(): KernInterface
+    suspend fun kern(): CoreInterface
 }
 
 /**
@@ -24,17 +24,17 @@ fun interface KernQuelle {
  */
 class RustKern(
     private val datenverzeichnis: File,
-    private val tresor: Tresor,
-    private val hoerer: EreignisHoerer,
+    private val tresor: Keyring,
+    private val hoerer: EventListener,
     private val io: CoroutineDispatcher,
 ) : KernQuelle {
     private val sperre = Mutex()
-    private var offen: KernInterface? = null
+    private var offen: CoreInterface? = null
 
-    override suspend fun kern(): KernInterface =
+    override suspend fun kern(): CoreInterface =
         sperre.withLock {
             offen ?: HintergrundKern(
-                withContext(io) { Kern.neu(Einrichtung(datenverzeichnis.path), tresor, hoerer) },
+                withContext(io) { Core(CoreConfig(datenverzeichnis.path), tresor, hoerer) },
                 io,
             ).also { offen = it }
         }

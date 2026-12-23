@@ -9,16 +9,16 @@ import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
-import de.rustymail.kern.Anmeldeart
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Datei
-import de.rustymail.kern.Fehler
-import de.rustymail.kern.Gesundheit
-import de.rustymail.kern.Kontoaenderung
-import de.rustymail.kern.Kontoentwurf
-import de.rustymail.kern.Protokoll
-import de.rustymail.kern.Signatur
-import de.rustymail.kern.Signaturart
+import de.rustymail.core.AccountChange
+import de.rustymail.core.AuthMethod
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.CoreException
+import de.rustymail.core.DraftFile
+import de.rustymail.core.Health
+import de.rustymail.core.MailProtocol
+import de.rustymail.core.NewAccount
+import de.rustymail.core.Signature
+import de.rustymail.core.SignatureKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +31,7 @@ data class KontoZustand(
     val beschriftung: String = "",
     val signatur: String = "",
     /** Text oder HTML (#11448). Gilt erst mit „Speichern“. */
-    val signaturart: Signaturart = Signaturart.TEXT,
+    val signaturart: SignatureKind = SignatureKind.TEXT,
     /**
      * Die HTML-Signatur im Editor (#11455): bearbeitet wie eine Mail,
      * gespeichert als Schreibdokument. `null`, solange sie lädt.
@@ -40,7 +40,7 @@ data class KontoZustand(
     /** Neue Mails dieses Kontos beginnen formatiert (sonst als reiner Text). */
     val formatiert: Boolean = true,
     /** Die gespeicherte HTML-Signatur, für Vorschau und „Bilder übernehmen“. */
-    val htmlSignatur: Signatur? = null,
+    val htmlSignatur: Signature? = null,
     /** Was beim letzten Übernehmen entfernt oder abgelehnt wurde. */
     val hinweise: List<String> = emptyList(),
     val signaturLaeuft: Boolean = false,
@@ -74,32 +74,32 @@ class KontoViewModel(
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(KontoZustand())
     val zustand: StateFlow<KontoZustand> = zustandFluss.asStateFlow()
-    private var anmeldeart = Anmeldeart.PASSWORT
+    private var anmeldeart = AuthMethod.PASSWORD
 
     init {
         viewModelScope.launch {
             try {
-                val einstellungen = quelle.kern().kontoEinstellungen(kontoId)
-                anmeldeart = einstellungen.verbindung.anmeldeart
+                val einstellungen = quelle.kern().accountSettings(kontoId)
+                anmeldeart = einstellungen.connection.authMethod
                 zustandFluss.update {
                     it.copy(
                         formular = formular(einstellungen),
-                        beschriftung = einstellungen.beschriftung,
-                        signatur = einstellungen.signatur.orEmpty(),
-                        browseranmeldung = einstellungen.verbindung.anbieter != null,
+                        beschriftung = einstellungen.label,
+                        signatur = einstellungen.signature.orEmpty(),
+                        browseranmeldung = einstellungen.connection.provider != null,
                     )
                 }
-                val signatur = quelle.kern().signatur(kontoId)
-                val formatiert = quelle.kern().schreibweise(kontoId)
+                val signatur = quelle.kern().signature(kontoId)
+                val formatiert = quelle.kern().composeFormat(kontoId)
                 zustandFluss.update {
                     it.copy(
-                        signaturart = signatur.art,
+                        signaturart = signatur.kind,
                         editor = editorFuer(signatur, hilfe),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
                         formatiert = formatiert,
                     )
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
             }
         }
@@ -114,7 +114,7 @@ class KontoViewModel(
 
     fun signaturAendern(text: String) = zustandFluss.update { it.copy(signatur = text) }
 
-    fun signaturartWaehlen(art: Signaturart) = zustandFluss.update { it.copy(signaturart = art) }
+    fun signaturartWaehlen(art: SignatureKind) = zustandFluss.update { it.copy(signaturart = art) }
 
     fun formatiertWaehlen(formatiert: Boolean) = zustandFluss.update { it.copy(formatiert = formatiert) }
 
@@ -126,15 +126,15 @@ class KontoViewModel(
     fun htmlImportieren(html: String) {
         val editor = zustandFluss.value.editor ?: return
         val einfuegung = hilfe.einfuegen(html)
-        editor.laden(einfuegung.dokument, einfuegung.bilder)
-        zustandFluss.update { it.copy(signaturart = Signaturart.HTML, hinweise = einfuegung.hinweise) }
+        editor.laden(einfuegung.document, einfuegung.images)
+        zustandFluss.update { it.copy(signaturart = SignatureKind.HTML, hinweise = einfuegung.hints) }
     }
 
-    fun bildEinfuegen(datei: Datei) {
+    fun bildEinfuegen(datei: DraftFile) {
         val editor = zustandFluss.value.editor ?: return
         try {
             editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
-        } catch (fehler: Fehler) {
+        } catch (fehler: CoreException) {
             zustandFluss.update { it.copy(hinweise = listOf(fehler.alsMeldung())) }
         }
     }
@@ -149,16 +149,16 @@ class KontoViewModel(
         zustandFluss.update { it.copy(signaturLaeuft = true, meldung = null) }
         viewModelScope.launch {
             try {
-                val signatur = quelle.kern().signaturBilderUebernehmen(kontoId)
+                val signatur = quelle.kern().adoptSignatureImages(kontoId)
                 zustandFluss.update {
                     it.copy(
                         signaturLaeuft = false,
                         editor = editorFuer(signatur, hilfe),
                         htmlSignatur = signatur.takeIf { s -> s.html != null },
-                        hinweise = signatur.hinweise,
+                        hinweise = signatur.hints,
                     )
                 }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(signaturLaeuft = false, hinweise = listOf(fehler.alsMeldung())) }
             }
         }
@@ -179,13 +179,13 @@ class KontoViewModel(
                     val kern = quelle.kern()
                     val gesundheit =
                         if (stand.browseranmeldung) {
-                            kern.verbindungPruefen(kontoId)
+                            kern.checkConnection(kontoId)
                         } else {
                             val aenderung = aenderung(formular, stand.beschriftung, anmeldeart)
-                            kern.entwurfPruefen(pruefentwurf(aenderung), kontoId)
+                            kern.checkDraft(pruefentwurf(aenderung), kontoId)
                         }
                     pruefung(gesundheit, formular.protokoll)
-                } catch (fehler: Fehler) {
+                } catch (fehler: CoreException) {
                     Pruefung(gut = false, fehler.alsMeldung())
                 }
             zustandFluss.update {
@@ -201,28 +201,28 @@ class KontoViewModel(
         val aenderung =
             try {
                 aenderung(formular, stand.beschriftung, anmeldeart)
-            } catch (fehler: Fehler.Eingabe) {
-                zustandFluss.update { it.copy(meldung = fehler.grund) }
+            } catch (fehler: CoreException.InvalidInput) {
+                zustandFluss.update { it.copy(meldung = fehler.reason) }
                 return
             }
         zustandFluss.update { it.copy(laeuft = true) }
         viewModelScope.launch {
             try {
                 val kern = quelle.kern()
-                kern.kontoBearbeiten(kontoId, aenderung)
-                kern.signaturSetzen(kontoId, stand.signatur.ifBlank { null })
+                kern.editAccount(kontoId, aenderung)
+                kern.setSignature(kontoId, stand.signatur.ifBlank { null })
                 // Die Klartext-Signatur bleibt in jedem Fall stehen; welche gilt, sagt die Art.
                 val editor = stand.editor
-                if (stand.signaturart == Signaturart.HTML && editor != null) {
+                if (stand.signaturart == SignatureKind.HTML && editor != null) {
                     val neue = editor.neueBilder()
-                    kern.signaturDokumentSetzen(kontoId, editor.dokument(), neue)
+                    kern.setSignatureDocument(kontoId, editor.dokument(), neue)
                     editor.bilderAbgelegt(neue)
                 } else {
-                    kern.signaturArtSetzen(kontoId, Signaturart.TEXT)
+                    kern.setSignatureKind(kontoId, SignatureKind.TEXT)
                 }
-                kern.schreibweiseSetzen(kontoId, stand.formatiert)
+                kern.setComposeFormat(kontoId, stand.formatiert)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.GESPEICHERT) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
             }
         }
@@ -232,9 +232,9 @@ class KontoViewModel(
         zustandFluss.update { it.copy(laeuft = true) }
         viewModelScope.launch {
             try {
-                quelle.kern().kontoEntfernen(kontoId)
+                quelle.kern().removeAccount(kontoId)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.ENTFERNT) }
-            } catch (fehler: Fehler) {
+            } catch (fehler: CoreException) {
                 zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
             }
         }
@@ -243,45 +243,45 @@ class KontoViewModel(
 
 /** Die gespeicherte Signatur im Editor; ohne HTML ein leeres Dokument. */
 private fun editorFuer(
-    signatur: Signatur,
+    signatur: Signature,
     hilfe: Schreibhilfe,
 ): Schreibeditor {
     val html = signatur.html
     val dokument = if (html.isNullOrBlank()) hilfe.neuesDokument(null) else hilfe.ausHtml(html)
-    val bilder = signatur.bilder.map { Bild(it.contentId, it.dateiname, it.medientyp, it.inhalt) }
+    val bilder = signatur.images.map { ComposeImage(it.contentId, it.fileName, it.mediaType, it.content) }
     return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis)
 }
 
-private fun pruefentwurf(aenderung: Kontoaenderung) =
-    Kontoentwurf(
-        beschriftung = aenderung.beschriftung,
-        adresse = aenderung.adresse,
-        absendername = aenderung.absendername,
-        protokoll = aenderung.protokoll,
-        verbindung = aenderung.verbindung,
-        geheimnis = aenderung.geheimnis.orEmpty(),
+private fun pruefentwurf(aenderung: AccountChange) =
+    NewAccount(
+        label = aenderung.label,
+        address = aenderung.address,
+        senderName = aenderung.senderName,
+        protocol = aenderung.protocol,
+        connection = aenderung.connection,
+        secret = aenderung.secret.orEmpty(),
     )
 
 private fun pruefung(
-    gesundheit: Gesundheit,
-    protokoll: Protokoll,
+    gesundheit: Health,
+    protokoll: MailProtocol,
 ): Pruefung =
     when (gesundheit) {
-        is Gesundheit.Kaputt -> {
-            Pruefung(gut = false, gesundheit.grund)
+        is Health.Broken -> {
+            Pruefung(gut = false, gesundheit.reason)
         }
 
-        is Gesundheit.Wacklig -> {
-            Pruefung(gut = false, gesundheit.grund)
+        is Health.Degraded -> {
+            Pruefung(gut = false, gesundheit.reason)
         }
 
-        is Gesundheit.AnmeldungNoetig -> {
-            Pruefung(gut = false, gesundheit.grund)
+        is Health.LoginRequired -> {
+            Pruefung(gut = false, gesundheit.reason)
         }
 
         // Der Kern antwortet auf eine Prüfung nie mit „unbekannt“.
-        Gesundheit.Gut, Gesundheit.Unbekannt -> {
-            val was = if (protokoll == Protokoll.JMAP) "." else ": Posteingang und Postausgang."
+        Health.Good, Health.Unknown -> {
+            val was = if (protokoll == MailProtocol.JMAP) "." else ": Posteingang und Postausgang."
             Pruefung(gut = true, "Anmeldung klappt$was")
         }
     }

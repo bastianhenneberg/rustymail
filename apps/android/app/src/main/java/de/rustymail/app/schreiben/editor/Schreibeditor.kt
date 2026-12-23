@@ -10,10 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextRange
-import de.rustymail.kern.Bild
-import de.rustymail.kern.Eingebettet
-import de.rustymail.kern.Schreibblock
-import de.rustymail.kern.Schreibdokument
+import de.rustymail.core.ComposeBlock
+import de.rustymail.core.ComposeDocument
+import de.rustymail.core.ComposeImage
+import de.rustymail.core.EmbeddedImage
 
 /** Ein Teil des Editors zur Laufzeit: ein Textfeld oder ein bewahrter Block. */
 sealed interface Editorteil {
@@ -22,7 +22,7 @@ sealed interface Editorteil {
     ) : Editorteil
 
     class Bewahrt(
-        val block: Schreibblock,
+        val block: ComposeBlock,
     ) : Editorteil
 }
 
@@ -43,8 +43,8 @@ sealed interface Editorteil {
 @Suppress("TooManyFunctions")
 @Stable
 class Schreibeditor(
-    dokument: Schreibdokument,
-    bilder: List<Bild> = emptyList(),
+    dokument: ComposeDocument,
+    bilder: List<ComposeImage> = emptyList(),
     private val beiAenderung: () -> Unit = {},
     /** Was als Link-Ziel getippt wurde, als Ziel — oder `null` (im Kern `verweis_vervollstaendigen`). */
     val verweisPruefen: (String) -> String? = { null },
@@ -55,7 +55,7 @@ class Schreibeditor(
     var aktiv: Formatfeld? by mutableStateOf(null)
 
     /** Die Bilder, auf die das Dokument zeigen kann, nach Content-ID. */
-    private val bilderNachId = LinkedHashMap<String, Bild>()
+    private val bilderNachId = LinkedHashMap<String, ComposeImage>()
 
     /** Eingefügte Bilder, die der Besitzer noch ablegen muss (Entwurf, Signatur). */
     private val neu = LinkedHashSet<String>()
@@ -78,12 +78,12 @@ class Schreibeditor(
 
     // --- Dokument -----------------------------------------------------------
 
-    fun dokument(): Schreibdokument = dokument(teile.map(::alsTeil))
+    fun dokument(): ComposeDocument = dokument(teile.map(::alsTeil))
 
     /** Ersetzt den ganzen Inhalt (Import einer Signatur, Umschalten). Rückgängig bleibt möglich. */
     fun laden(
-        dokument: Schreibdokument,
-        bilder: List<Bild> = emptyList(),
+        dokument: ComposeDocument,
+        bilder: List<ComposeImage> = emptyList(),
     ) {
         merken()
         bilderDazu(bilder, alsNeu = true)
@@ -102,18 +102,18 @@ class Schreibeditor(
     }
 
     /** Bilder, die eingefügt und noch nicht abgelegt sind, soweit das Dokument noch auf sie zeigt. */
-    fun neueBilder(): List<Bild> {
-        val benutzt = dokument().bloecke.flatMap { b -> b.laeufe.mapNotNull { it.bild?.contentId } }.toSet()
+    fun neueBilder(): List<ComposeImage> {
+        val benutzt = dokument().blocks.flatMap { b -> b.runs.mapNotNull { it.image?.contentId } }.toSet()
         return neu.filter { it in benutzt }.mapNotNull { bilderNachId[it] }
     }
 
     /** Der Besitzer hat sie abgelegt. */
-    fun bilderAbgelegt(bilder: List<Bild>) {
+    fun bilderAbgelegt(bilder: List<ComposeImage>) {
         bilder.forEach { neu.remove(it.contentId) }
     }
 
     fun bilderDazu(
-        bilder: List<Bild>,
+        bilder: List<ComposeImage>,
         alsNeu: Boolean,
     ) {
         for (bild in bilder) {
@@ -123,7 +123,7 @@ class Schreibeditor(
         }
     }
 
-    fun bild(contentId: String): Bild? = bilderNachId[contentId]
+    fun bild(contentId: String): ComposeImage? = bilderNachId[contentId]
 
     /** Breite und Höhe der Datei in Pixeln. */
     fun bildmasse(contentId: String): Pair<Int, Int>? = grafik(contentId)?.let { it.width to it.height }
@@ -131,7 +131,7 @@ class Schreibeditor(
     /** Das Bild zum Zeichnen; einmal entschlüsselt, dann gemerkt. */
     fun grafik(contentId: String): ImageBitmap? =
         grafiken.getOrPut(contentId) {
-            bilderNachId[contentId]?.inhalt?.let { bytes ->
+            bilderNachId[contentId]?.content?.let { bytes ->
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }
         }
@@ -147,8 +147,8 @@ class Schreibeditor(
     fun merkmal(merkmal: Merkmal) = anwenden { von, bis -> merkmalUmschalten(von, bis, merkmal).let { null } }
 
     /** Fügt ein vorbereitetes Bild (`bild_vorbereiten`) an der Schreibmarke ein. */
-    fun bildEinfuegen(eingebettet: Eingebettet) {
-        bilderDazu(listOf(eingebettet.bild), alsNeu = true)
+    fun bildEinfuegen(eingebettet: EmbeddedImage) {
+        bilderDazu(listOf(eingebettet.image), alsNeu = true)
         val teil = Formtext(BILDZEICHEN.toString(), listOf(Zeichenform(bild = eingebettet.inline)))
         anwenden { von, bis -> einsetzen(von, bis, teil) }
     }
@@ -159,8 +159,8 @@ class Schreibeditor(
      * geteilt.
      */
     fun einfuegen(
-        dokument: Schreibdokument,
-        bilder: List<Bild>,
+        dokument: ComposeDocument,
+        bilder: List<ComposeImage>,
     ) {
         val feld = aktiv
         val index = teile.indexOfFirst { it is Editorteil.Feld && it.feld === feld }

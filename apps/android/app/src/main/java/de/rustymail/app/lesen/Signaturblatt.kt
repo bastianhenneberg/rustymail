@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import de.rustymail.kern.Signatur
+import de.rustymail.core.Signature
 
 /**
  * Die HTML-Signatur, wie sie beim Empfänger aussieht: in derselben
@@ -17,7 +17,7 @@ import de.rustymail.kern.Signatur
  */
 @Composable
 fun Signaturblatt(
-    signatur: Signatur,
+    signatur: Signature,
     modifier: Modifier = Modifier,
 ) {
     val html = signatur.html ?: return
@@ -33,7 +33,7 @@ fun Signaturblatt(
     // Die WebView behält die Wand, die sie beim ersten Zeichnen bekam, und
     // damit deren Lambda: Es muss die Bilder von jetzt lesen, nicht die von
     // damals — sonst fehlt ein eben eingefügtes Logo.
-    val bilder by rememberUpdatedState(signatur.bilder)
+    val bilder by rememberUpdatedState(signatur.images)
     Mailblatt(
         dokument,
         dunkel = false,
@@ -45,13 +45,13 @@ fun Signaturblatt(
 /** Nur die eigenen Bilder der Signatur; alles andere lehnt die Wand ab. */
 internal fun signaturAnfrage(
     adresse: String,
-    bilder: List<de.rustymail.kern.Signaturbild>,
+    bilder: List<de.rustymail.core.SignatureImage>,
 ): Abschottung.Antwort =
     Abschottung.antworten(
         adresse,
         fremdeErlaubt = false,
         inline = { kennung ->
-            bilder.firstOrNull { it.contentId == kennung }?.let { Abschottung.Bild(it.medientyp, it.inhalt) }
+            bilder.firstOrNull { it.contentId == kennung }?.let { Abschottung.Bild(it.mediaType, it.content) }
         },
         fremd = { null },
     )

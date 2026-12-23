@@ -2,8 +2,8 @@
 
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.NeueNachricht
+import de.rustymail.core.Event
+import de.rustymail.core.NewMessage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
@@ -49,12 +49,12 @@ class PostmelderTest {
         id: String,
         von: String = "kunde@beispiel.de",
         betreff: String = "Angebot $id",
-    ) = NeueNachricht(id, "t-$id", von, betreff, 1_000)
+    ) = NewMessage(id, "t-$id", von, betreff, 1_000)
 
     private fun post(
-        vararg nachrichten: NeueNachricht,
+        vararg nachrichten: NewMessage,
         konto: String = "k1",
-    ) = Ereignis.NeuePost(konto, "$konto/INBOX", nachrichten.toList())
+    ) = Event.NewMail(konto, "$konto/INBOX", nachrichten.toList())
 
     @Test
     fun eine_neue_nachricht_hinten_meldet_absender_und_betreff_und_zielt_aufs_gespraech() =
@@ -105,7 +105,7 @@ class PostmelderTest {
             melder.melden(post(neu("b"), neu("a")))
             val (gemeldet, ueberschrift, _) = schirm.gezeigt.last()
             assertEquals("2 neue Nachrichten", ueberschrift)
-            assertEquals(listOf("a", "b"), gemeldet.nachrichten.map { it.nachrichtId })
+            assertEquals(listOf("a", "b"), gemeldet.nachrichten.map { it.localId })
             assertEquals(Postziel("k1", "k1/INBOX"), gemeldet.ziel)
 
             melder.gesehen()
@@ -129,10 +129,10 @@ class PostmelderTest {
     @Test
     fun hoert_nur_auf_neue_post() =
         runTest {
-            val fluss = MutableSharedFlow<Ereignis>()
+            val fluss = MutableSharedFlow<Event>()
             melder.hoeren(fluss, backgroundScope)
             runCurrent()
-            fluss.emit(Ereignis.AbgleichFertig("k1", "k1/INBOX", 1u, true))
+            fluss.emit(Event.SyncFinished("k1", "k1/INBOX", 1u, true))
             fluss.emit(post(neu("a")))
             runCurrent()
             assertEquals(1, schirm.gezeigt.size)

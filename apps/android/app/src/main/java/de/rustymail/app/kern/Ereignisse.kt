@@ -1,7 +1,7 @@
 package de.rustymail.app.kern
 
-import de.rustymail.kern.Ereignis
-import de.rustymail.kern.EreignisHoerer
+import de.rustymail.core.Event
+import de.rustymail.core.EventListener
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -12,14 +12,14 @@ import kotlinx.coroutines.flow.asSharedFlow
  * nie auf dem Hauptthread: Hier wird nur weitergereicht, die Bildschirme
  * sammeln [alle] in ihrem eigenen Takt.
  */
-class Ereignisse : EreignisHoerer {
+class Ereignisse : EventListener {
     private val fluss =
-        MutableSharedFlow<Ereignis>(extraBufferCapacity = PUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        MutableSharedFlow<Event>(extraBufferCapacity = PUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    val alle: SharedFlow<Ereignis> = fluss.asSharedFlow()
+    val alle: SharedFlow<Event> = fluss.asSharedFlow()
 
-    override fun hoere(ereignis: Ereignis) {
-        fluss.tryEmit(ereignis)
+    override fun onEvent(event: Event) {
+        fluss.tryEmit(event)
     }
 
     private companion object {
