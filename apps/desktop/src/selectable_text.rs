@@ -65,11 +65,11 @@ impl SelectableText {
     /// pointer leaves one).
     pub(crate) fn links(
         mut self,
-        pane_widths: Vec<Range<usize>>,
+        ranges: Vec<Range<usize>>,
         click: impl Fn(usize, &mut Window, &mut App) + 'static,
         hover: impl Fn(Option<usize>, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.links = Rc::from(pane_widths);
+        self.links = Rc::from(ranges);
         self.on_click = Some(Rc::new(click));
         self.on_hover = Some(Rc::new(hover));
         self

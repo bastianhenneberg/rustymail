@@ -70,9 +70,9 @@ fn colors_and_formats() {
             ..Run::text("rot")
         },
     ]);
-    let pane_widths = color_ranges(&block);
-    assert_eq!(pane_widths.len(), 1);
-    assert_eq!(pane_widths[0].0, 2..5);
+    let ranges = color_ranges(&block);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].0, 2..5);
     assert!(read_color("#zzzzzz").is_none());
     assert!(matches!(image_format("IMAGE/PNG"), Some(ImageFormat::Png)));
     assert!(image_format("application/pdf").is_none());
